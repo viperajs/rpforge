@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RP Forge — AI Tools for GTA 6 Roleplay Servers</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body class="min-h-screen overflow-x-hidden">
+
+<!-- ════════════════════════════════════════════════════ NAV -->
+<nav class="sticky top-0 z-50 border-b border-white/[0.07] bg-[#07070b]/80 backdrop-blur-xl">
+  <div class="max-w-6xl mx-auto px-5 py-3.5 flex items-center justify-between">
+    <a href="index.html" class="flex items-center gap-2.5">
+      <span class="font-black text-xl tracking-tight text-gradient" style="font-family:'Outfit',sans-serif">RP Forge</span>
+      <span class="badge badge-amber">BETA</span>
+    </a>
+    <div class="hidden sm:flex items-center gap-0.5">
+      <a href="index.html" class="nav-link active">Home</a>
+      <a href="pricing.html" class="nav-link">Pricing</a>
+      <a href="generator.html" class="nav-link">Generator</a>
+      <a href="scriptforge.html" class="nav-link">ScriptForge</a>
+      <a href="dashboard.html" class="nav-link">Dashboard</a>
+    </div>
+    <div class="flex items-center gap-2" id="nav-auth">
+      <button onclick="openModal('login')" class="btn-ghost text-sm">Log In</button>
+      <a href="pricing.html" class="btn-primary text-sm py-2 px-4">Get Started</a>
+    </div>
+  </div>
+</nav>
+
+<!-- ════════════════════════════════════════════════════ HERO -->
+<section class="hero-gradient relative pt-24 pb-20 px-4 text-center overflow-hidden">
+  <!-- Glow orbs -->
+  <div class="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full"
+         style="background:radial-gradient(circle, rgba(249,115,22,0.07) 0%, transparent 65%)"></div>
+    <div class="absolute top-1/3 left-1/4 w-[300px] h-[300px] rounded-full"
+         style="background:radial-gradient(circle, rgba(239,68,68,0.04) 0%, transparent 60%)"></div>
+    <!-- Floating dots -->
+    <div class="absolute top-16 right-20 w-2 h-2 rounded-full bg-orange-500 opacity-50 animate-pulse"></div>
+    <div class="absolute top-32 left-16 w-1.5 h-1.5 rounded-full bg-red-500 opacity-40 animate-pulse" style="animation-delay:0.7s"></div>
+    <div class="absolute bottom-24 left-32 w-1 h-1 rounded-full bg-orange-400 opacity-30 animate-pulse" style="animation-delay:1.4s"></div>
+    <div class="absolute bottom-16 right-40 w-1.5 h-1.5 rounded-full bg-orange-500 opacity-35 animate-pulse" style="animation-delay:0.3s"></div>
+  </div>
+
+  <div class="relative max-w-4xl mx-auto">
+    <!-- Pill badge -->
+    <div class="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-8 tracking-wide uppercase" style="font-family:'Outfit',sans-serif">
+      <span class="w-1.5 h-1.5 bg-orange-400 rounded-full animate-pulse"></span>
+      AI-Powered · Built for GTA 6 RP
+    </div>
+
+    <h1 class="text-[clamp(2.8rem,9vw,6rem)] font-black leading-[0.92] tracking-tighter mb-7" style="font-family:'Outfit',sans-serif">
+      <span style="color:#f0f0f5">Build Your</span><br>
+      <span class="text-gradient">GTA 6 RP Server</span><br>
+      <span style="color:#f0f0f5">with AI</span>
+    </h1>
+
+    <p class="text-lg sm:text-xl text-[#71717a] max-w-2xl mx-auto mb-10 leading-relaxed">
+      Generate immersive lore, cinematic missions, memorable NPCs, and FiveM scripts —
+      everything your roleplay server needs, in seconds.
+    </p>
+
+    <div class="flex flex-col sm:flex-row gap-3 justify-center mb-10">
+      <a href="generator.html" class="btn-primary text-base px-8 py-3.5 glow-pulse">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        Start Generating Free
+      </a>
+      <a href="#demo" class="btn-outline text-base px-8 py-3.5">See It In Action ↓</a>
+    </div>
+
+    <p class="text-[#3f3f50] text-sm">No credit card required · 3 free generations on signup</p>
+  </div>
+
+  <!-- Stats bar -->
+  <div class="relative max-w-3xl mx-auto mt-16">
+    <div class="grid grid-cols-3 gap-px bg-white/[0.05] rounded-2xl overflow-hidden border border-white/[0.07]">
+      <div class="bg-[#0d0d13] px-6 py-5 text-center">
+        <div class="stat-number mb-1">6</div>
+        <div class="text-[#71717a] text-xs font-semibold uppercase tracking-wider" style="font-family:'Outfit',sans-serif">AI Generators</div>
+      </div>
+      <div class="bg-[#0d0d13] px-6 py-5 text-center">
+        <div class="stat-number mb-1" style="background:linear-gradient(135deg,#f97316,#ef4444);-webkit-background-clip:text;-webkit-text-fill-color:transparent">∞</div>
+        <div class="text-[#71717a] text-xs font-semibold uppercase tracking-wider" style="font-family:'Outfit',sans-serif">Content Types</div>
+      </div>
+      <div class="bg-[#0d0d13] px-6 py-5 text-center">
+        <div class="stat-number mb-1">~10s</div>
+        <div class="text-[#71717a] text-xs font-semibold uppercase tracking-wider" style="font-family:'Outfit',sans-serif">Per Generation</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════════════════════════════════ FEATURES -->
+<section class="py-24 px-4">
+  <div class="max-w-6xl mx-auto">
+    <div class="text-center mb-16">
+      <div class="inline-block text-[#f97316] text-xs font-bold uppercase tracking-widest mb-4 px-3 py-1 rounded-full border border-orange-500/20 bg-orange-500/8" style="font-family:'Outfit',sans-serif">What We Build</div>
+      <h2 class="text-3xl sm:text-5xl font-black mb-4 tracking-tight" style="font-family:'Outfit',sans-serif">Everything Your Server Needs</h2>
+      <p class="text-[#71717a] text-lg max-w-xl mx-auto">Six AI-powered tools built specifically for GTA RP admins and server developers.</p>
+    </div>
+
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">🏴</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Gang Lore Generator</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Full faction backstory, leadership hierarchy, territory rules, rivals, and recruitment lore — all in one click.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">Origin Story</span>
+          <span class="badge badge-amber">Leadership</span>
+          <span class="badge badge-amber">Territory</span>
+        </div>
+      </div>
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">🎯</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Mission Builder</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Heists, contracts, deliveries — complete mission briefs with objectives, NPC names, rewards, and plot twists.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">Heist</span>
+          <span class="badge badge-amber">Escort</span>
+          <span class="badge badge-amber">Recon</span>
+        </div>
+      </div>
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">👤</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">NPC Creator</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Unique characters with backstories, personalities, and ready-to-use dialogue lines that admins can paste directly.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">Dialogue</span>
+          <span class="badge badge-amber">Backstory</span>
+          <span class="badge badge-amber">Personality</span>
+        </div>
+      </div>
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">🏢</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Business Lore</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Legit businesses or criminal fronts — complete with staff names, services, backstory, and hidden operations.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">Front Ops</span>
+          <span class="badge badge-amber">Staff</span>
+          <span class="badge badge-amber">Menus</span>
+        </div>
+      </div>
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">📜</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">FiveM Script Generator</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">ESX</span>
+          <span class="badge badge-amber">QBCore</span>
+          <span class="badge badge-amber">Standalone</span>
+        </div>
+      </div>
+
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 group">
+        <div class="feature-icon mb-5">🔄</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Framework Converter</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed mb-4">Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="badge badge-amber">Auto Convert</span>
+          <span class="badge badge-amber">Preserve Logic</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════════════════════════════════════ HOW IT WORKS -->
+<section class="py-20 px-4 border-y border-white/[0.05]" style="background:linear-gradient(180deg, transparent, rgba(13,13,19,0.8), transparent)">
+  <div class="max-w-4xl mx-auto">
+    <div class="text-center mb-14">
+      <div class="inline-block text-[#f97316] text-xs font-bold uppercase tracking-widest mb-4 px-3 py-1 rounded-full border border-orange-500/20 bg-orange-500/8" style="font-family:'Outfit',sans-serif">Simple Process</div>
+      <h2 class="text-3xl sm:text-4xl font-black tracking-tight" style="font-family:'Outfit',sans-serif">Up and Running in Minutes</h2>
+    </div>
+
+    <div class="grid sm:grid-cols-3 gap-8">
+      <div class="text-center">
+        <div class="step-number mx-auto mb-5">1</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Create Your Account</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed">Sign up free — no credit card needed. Get 3 generations instantly to explore the tools.</p>
+      </div>
+      <div class="text-center">
+        <div class="step-number mx-auto mb-5">2</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Choose a Generator</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed">Pick from Gang Lore, Mission Builder, NPC Creator, Business Lore, Script Generator, or Converter.</p>
+      </div>
+      <div class="text-center">
+        <div class="step-number mx-auto mb-5">3</div>
+        <h3 class="font-bold text-lg mb-2 text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Copy & Deploy</h3>
+        <p class="text-[#71717a] text-sm leading-relaxed">Export as TXT or JSON, copy to clipboard, and paste directly into your server's documents or scripts.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════════════ DEMO -->
+<section id="demo" class="py-24 px-4">
+  <div class="max-w-5xl mx-auto">
+    <div class="text-center mb-14">
+      <div class="inline-block text-[#f97316] text-xs font-bold uppercase tracking-widest mb-4 px-3 py-1 rounded-full border border-orange-500/20 bg-orange-500/8" style="font-family:'Outfit',sans-serif">Live Output</div>
+      <h2 class="text-3xl sm:text-4xl font-black mb-4 tracking-tight" style="font-family:'Outfit',sans-serif">See It In Action</h2>
+      <p class="text-[#71717a]">Real output from the Gang Lore Generator — zero editing required.</p>
+    </div>
+
+    <div class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden shadow-2xl">
+      <!-- Terminal bar -->
+      <div class="flex items-center gap-2 px-5 py-3.5 border-b border-white/[0.07]" style="background:#0a0a10">
+        <div class="w-3 h-3 rounded-full bg-red-500/60"></div>
+        <div class="w-3 h-3 rounded-full bg-yellow-500/60"></div>
+        <div class="w-3 h-3 rounded-full bg-green-500/60"></div>
+        <span class="ml-3 text-[#71717a] text-xs font-mono">Gang Lore Generator · Street · Downtown · Gritty</span>
+        <div class="ml-auto flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>
+          <span class="text-green-400 text-xs font-semibold" style="font-family:'Outfit',sans-serif">Generated</span>
+        </div>
+      </div>
+
+      <div class="p-6 grid sm:grid-cols-2 gap-4">
+        <div class="output-section visible">
+          <h3>Origin</h3>
+          <p>The <strong class="text-orange-400">Iron Saints</strong> were born in 2019 from the ashes of a failed police crackdown on Vespucci Beach. Three former associates — Rico "Toro" Medina, Delia Voss, and an unnamed enforcer known only as "The Clerk" — pooled what cash they had left and set up a protection racket in the Eastern Downtown alleys.</p>
+        </div>
+        <div class="output-section visible" style="transition-delay:0.08s">
+          <h3>Leadership</h3>
+          <p><strong class="text-orange-400">Rico "Toro" Medina</strong> (35) — Founder & shot-caller. Rarely seen, speaks through intermediaries. Rumored to have a standing debt to the Vega Cartel that shapes every major decision.</p>
+          <p class="mt-2"><strong class="text-orange-400">Delia Voss</strong> (29) — Operations. Runs the books and knows where every body is buried — figuratively and literally.</p>
+        </div>
+        <div class="output-section visible" style="transition-delay:0.16s">
+          <h3>Territory</h3>
+          <p>The Saints control a six-block stretch between <strong class="text-orange-400">Innocents Boulevard</strong> and the old meatpacking district. Trespassers receive one warning — a chalk outline drawn outside their door.</p>
+        </div>
+        <div class="output-section visible" style="transition-delay:0.24s">
+          <h3>Business Operations</h3>
+          <p>Front businesses include <strong class="text-orange-400">Saints Auto Detail</strong> (money laundering), a 24-hour bodega on Exceptionalist Way (watch post), and a vending-machine route that doubles as a dead-drop network.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="text-center mt-8">
+      <a href="generator.html" class="btn-primary px-8 py-3.5">Generate Your Own →</a>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════ PRICING PREVIEW -->
+<section class="py-24 px-4 border-t border-white/[0.05]">
+  <div class="max-w-5xl mx-auto">
+    <div class="text-center mb-14">
+      <div class="inline-block text-[#f97316] text-xs font-bold uppercase tracking-widest mb-4 px-3 py-1 rounded-full border border-orange-500/20 bg-orange-500/8" style="font-family:'Outfit',sans-serif">Pricing</div>
+      <h2 class="text-3xl sm:text-4xl font-black mb-4 tracking-tight" style="font-family:'Outfit',sans-serif">Simple, Transparent Pricing</h2>
+      <p class="text-[#71717a]">Start free, scale when your server grows.</p>
+    </div>
+
+    <div class="grid sm:grid-cols-3 gap-5">
+      <!-- Starter -->
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-7 flex flex-col">
+        <div class="text-[#71717a] font-bold text-xs tracking-widest uppercase mb-3" style="font-family:'Outfit',sans-serif">Starter</div>
+        <div class="flex items-end gap-1 mb-2">
+          <span class="text-5xl font-black text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">$9</span>
+          <span class="text-[#71717a] text-sm pb-2">/mo</span>
+        </div>
+        <p class="text-[#71717a] text-sm mb-6">For new servers getting started.</p>
+        <ul class="space-y-2.5 flex-1">
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> 20 AI generations/month</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> Gang Lore Generator</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> Basic templates</li>
+        </ul>
+        <a href="pricing.html" class="btn-outline mt-7 text-center justify-center text-sm">Get Starter</a>
+      </div>
+
+      <!-- Pro — highlighted -->
+      <div class="card-hover plan-popular bg-[#0d0d13] border rounded-2xl p-7 flex flex-col">
+        <div class="absolute -top-3.5 left-1/2 -translate-x-1/2">
+          <span class="bg-gradient-to-r from-orange-500 to-red-500 text-white text-xs font-black px-4 py-1 rounded-full shadow-lg" style="font-family:'Outfit',sans-serif">MOST POPULAR</span>
+        </div>
+        <div class="text-orange-400 font-bold text-xs tracking-widest uppercase mb-3" style="font-family:'Outfit',sans-serif">Pro</div>
+        <div class="flex items-end gap-1 mb-2">
+          <span class="text-5xl font-black text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">$29</span>
+          <span class="text-[#71717a] text-sm pb-2">/mo</span>
+        </div>
+        <p class="text-[#71717a] text-sm mb-6">For active, growing RP communities.</p>
+        <ul class="space-y-2.5 flex-1">
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> 200 AI generations/month</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> All 6 generators</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> NPC Dialogues + Missions</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> Export JSON / TXT</li>
+        </ul>
+        <a href="pricing.html" class="btn-primary mt-7 text-center justify-center text-sm amber-glow-sm">Get Pro</a>
+      </div>
+
+      <!-- Studio -->
+      <div class="card-hover bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-7 flex flex-col">
+        <div class="text-[#71717a] font-bold text-xs tracking-widest uppercase mb-3" style="font-family:'Outfit',sans-serif">Studio</div>
+        <div class="flex items-end gap-1 mb-2">
+          <span class="text-5xl font-black text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">$79</span>
+          <span class="text-[#71717a] text-sm pb-2">/mo</span>
+        </div>
+        <p class="text-[#71717a] text-sm mb-6">For large servers and networks.</p>
+        <ul class="space-y-2.5 flex-1">
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> Unlimited generations</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> API access</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> Priority support</li>
+          <li class="flex items-center gap-2.5 text-sm text-[#c4c4d4]"><span class="text-orange-400 text-base">✓</span> White-label branding</li>
+        </ul>
+        <a href="pricing.html" class="btn-outline mt-7 text-center justify-center text-sm">Get Studio</a>
+      </div>
+    </div>
+
+    <p class="text-center text-[#3f3f50] text-sm mt-8">Free plan available · 3 generations on signup · No credit card</p>
+  </div>
+</section>
+
+<!-- ════════════════════════════════════════════════════ CTA -->
+<section class="py-24 px-4 text-center relative overflow-hidden">
+  <div class="absolute inset-0 pointer-events-none" aria-hidden="true"
+       style="background:radial-gradient(ellipse 70% 60% at 50% 100%, rgba(249,115,22,0.08) 0%, transparent 70%)"></div>
+  <div class="relative max-w-2xl mx-auto">
+    <h2 class="text-4xl sm:text-6xl font-black mb-5 tracking-tight" style="font-family:'Outfit',sans-serif">
+      Ready to <span class="text-gradient">Build?</span>
+    </h2>
+    <p class="text-[#71717a] text-lg mb-10">Join GTA 6 RP admins using AI to create richer worlds — free to start.</p>
+    <a href="generator.html" class="btn-primary text-lg px-12 py-4 glow-pulse">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+      Start Building Free
+    </a>
+  </div>
+</section>
+
+<!-- ════════════════════════════════════════════════════ FOOTER -->
+<footer class="border-t border-white/[0.06] py-12 px-4">
+  <div class="max-w-6xl mx-auto">
+    <div class="flex flex-col sm:flex-row items-center justify-between gap-6">
+      <div>
+        <div class="text-xl font-black text-gradient mb-1" style="font-family:'Outfit',sans-serif">RP Forge</div>
+        <div class="text-[#3f3f50] text-xs">AI-powered tools for GTA 6 roleplay servers.</div>
+      </div>
+      <nav class="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[#71717a]">
+        <a href="index.html" class="hover:text-[#f0f0f5] transition-colors">Home</a>
+        <a href="pricing.html" class="hover:text-[#f0f0f5] transition-colors">Pricing</a>
+        <a href="generator.html" class="hover:text-[#f0f0f5] transition-colors">Generator</a>
+        <a href="scriptforge.html" class="hover:text-[#f0f0f5] transition-colors">ScriptForge</a>
+        <a href="dashboard.html" class="hover:text-[#f0f0f5] transition-colors">Dashboard</a>
+      </nav>
+      <div class="text-[#3f3f50] text-xs text-center">© 2026 RP Forge · Built with Claude AI</div>
+    </div>
+  </div>
+</footer>
+
+<!-- ════════════════════════════════════════════════ AUTH MODAL -->
+<div id="auth-modal" class="modal-overlay hidden" onclick="if(event.target===this) closeModal()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="flex justify-between items-center mb-6">
+      <div>
+        <h2 class="text-xl font-bold" id="modal-title" style="font-family:'Outfit',sans-serif">Log In</h2>
+        <p class="text-[#71717a] text-xs mt-0.5">Welcome back to RP Forge</p>
+      </div>
+      <button onclick="closeModal()" class="text-[#71717a] hover:text-[#f0f0f5] text-xl leading-none">✕</button>
+    </div>
+    <div class="flex bg-[#13131a] rounded-lg p-1 mb-6 border border-white/[0.07]">
+      <button onclick="switchAuthTab('login')" id="tab-login" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all bg-[#0d0d13] text-[#f0f0f5]" style="font-family:'Outfit',sans-serif">Log In</button>
+      <button onclick="switchAuthTab('register')" id="tab-register" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all text-[#71717a]" style="font-family:'Outfit',sans-serif">Register</button>
+    </div>
+    <form id="auth-form" onsubmit="submitAuth(event)" class="space-y-4">
+      <div>
+        <label class="field-label">Email</label>
+        <input type="email" id="auth-email" class="input-dark" placeholder="you@example.com" required />
+      </div>
+      <div>
+        <label class="field-label">Password</label>
+        <input type="password" id="auth-password" class="input-dark" placeholder="••••••••" required />
+      </div>
+      <button type="submit" class="btn-primary w-full justify-center" id="auth-submit-btn">Log In</button>
+      <p class="text-center text-xs" id="auth-error"></p>
+    </form>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+  const API = 'http://localhost:8000';
+  let authMode = 'login';
+
+  function updateNav() {
+    const token = localStorage.getItem('rpforge_token');
+    const user = JSON.parse(localStorage.getItem('rpforge_user') || 'null');
+    if (token && user) {
+      document.getElementById('nav-auth').innerHTML = `
+        <a href="dashboard.html" class="nav-link">${user.email.split('@')[0]}</a>
+        <button onclick="logout()" class="btn-ghost text-sm">Log Out</button>
+      `;
+    }
+  }
+
+  function openModal(mode = 'login') {
+    authMode = mode;
+    document.getElementById('auth-modal').classList.remove('hidden');
+    switchAuthTab(mode);
+  }
+  function closeModal() { document.getElementById('auth-modal').classList.add('hidden'); }
+
+  function switchAuthTab(mode) {
+    authMode = mode;
+    document.getElementById('modal-title').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    const tl = document.getElementById('tab-login'), tr = document.getElementById('tab-register');
+    if (mode === 'login') {
+      tl.classList.add('bg-[#0d0d13]', 'text-[#f0f0f5]'); tl.classList.remove('text-[#71717a]');
+      tr.classList.remove('bg-[#0d0d13]', 'text-[#f0f0f5]'); tr.classList.add('text-[#71717a]');
+    } else {
+      tr.classList.add('bg-[#0d0d13]', 'text-[#f0f0f5]'); tr.classList.remove('text-[#71717a]');
+      tl.classList.remove('bg-[#0d0d13]', 'text-[#f0f0f5]'); tl.classList.add('text-[#71717a]');
+    }
+    document.getElementById('auth-error').textContent = '';
+  }
+
+  async function submitAuth(e) {
+    e.preventDefault();
+    const email = document.getElementById('auth-email').value;
+    const password = document.getElementById('auth-password').value;
+    const btn = document.getElementById('auth-submit-btn');
+    btn.disabled = true; btn.textContent = '…';
+    try {
+      const res = await fetch(`${API}/auth/${authMode}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Auth failed');
+      localStorage.setItem('rpforge_token', data.access_token);
+      localStorage.setItem('rpforge_user', JSON.stringify(data.user));
+      closeModal();
+      showToast('Welcome to RP Forge!', 'success');
+      updateNav();
+    } catch (err) {
+      const errEl = document.getElementById('auth-error');
+      errEl.textContent = err.message;
+      errEl.style.color = '#f87171';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = authMode === 'login' ? 'Log In' : 'Create Account';
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem('rpforge_token');
+    localStorage.removeItem('rpforge_user');
+    location.reload();
+  }
+
+  function showToast(message, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast toast-${type}`;
+    const icons = { success: '✓', error: '✕', info: 'ℹ' };
+    el.innerHTML = `<span>${icons[type] || 'ℹ'}</span><span>${message}</span>`;
+    document.getElementById('toast-container').appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  updateNav();
+</script>
+</body>
+</html>

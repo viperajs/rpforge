@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScriptForge — RP Forge</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="assets/style.css" />
+  <!-- highlight.js for Lua syntax highlighting -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/lua.min.js"></script>
+  <style>
+    /* File tab bar */
+    .file-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 0; }
+    .file-tab {
+      padding: 6px 14px; border-radius: 6px 6px 0 0;
+      font-size: 0.75rem; font-weight: 600; font-family: monospace;
+      background: #1a1a1a; border: 1px solid #2a2a2a; border-bottom: none;
+      color: #666; cursor: pointer; transition: all 0.15s;
+    }
+    .file-tab.active { background: #111827; color: #f59e0b; border-color: #374151; }
+    .file-tab:hover:not(.active) { color: #aaa; }
+
+    /* Code block wrapper */
+    .code-wrapper {
+      background: #111827; border: 1px solid #374151; border-radius: 0 8px 8px 8px;
+      overflow: hidden;
+    }
+    .code-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 14px; background: #0f172a; border-bottom: 1px solid #1e293b;
+    }
+    .code-header span { font-size: 0.7rem; color: #64748b; font-family: monospace; }
+    .code-copy-btn {
+      font-size: 0.7rem; padding: 3px 10px; border-radius: 4px;
+      background: #1e293b; border: 1px solid #334155; color: #94a3b8;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .code-copy-btn:hover { background: #334155; color: #f59e0b; }
+    pre.hljs-pre { margin: 0; padding: 16px; overflow-x: auto; font-size: 0.8rem; line-height: 1.6; }
+    pre.hljs-pre code { font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace; }
+
+    /* Changes list */
+    .changes-list { counter-reset: change-counter; list-style: none; padding: 0; }
+    .changes-list li {
+      counter-increment: change-counter; position: relative;
+      padding: 8px 12px 8px 40px; border-bottom: 1px solid #1e1e1e;
+      font-size: 0.82rem; color: #ccc; font-family: monospace;
+    }
+    .changes-list li::before {
+      content: counter(change-counter);
+      position: absolute; left: 12px; top: 8px;
+      background: #f59e0b22; color: #f59e0b;
+      font-size: 0.7rem; font-weight: 700;
+      width: 20px; height: 20px; border-radius: 4px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    /* Framework badge */
+    .fw-badge {
+      display: inline-block; padding: 2px 10px; border-radius: 99px;
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    .fw-esx     { background: #3b82f622; color: #60a5fa; border: 1px solid #3b82f633; }
+    .fw-qbcore  { background: #10b98122; color: #34d399; border: 1px solid #10b98133; }
+    .fw-standalone { background: #8b5cf622; color: #a78bfa; border: 1px solid #8b5cf633; }
+
+    /* Textarea */
+    textarea.input-dark {
+      width: 100%; background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 8px;
+      color: #e5e7eb; padding: 12px; font-size: 0.85rem; font-family: 'Consolas', monospace;
+      resize: vertical; outline: none; transition: border-color 0.15s;
+    }
+    textarea.input-dark:focus { border-color: #f59e0b; }
+    textarea.input-dark::placeholder { color: #444; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+<!-- NAV -->
+<nav class="sticky top-0 z-50 border-b border-white/[0.07] bg-[#07070b]/80 backdrop-blur-xl">
+  <div class="max-w-6xl mx-auto px-5 py-3.5 flex items-center justify-between">
+    <a href="index.html" class="font-black text-xl tracking-tight text-gradient" style="font-family:'Outfit',sans-serif">RP Forge</a>
+    <div class="hidden sm:flex items-center gap-0.5">
+      <a href="index.html" class="nav-link">Home</a>
+      <a href="pricing.html" class="nav-link">Pricing</a>
+      <a href="generator.html" class="nav-link">Generator</a>
+      <a href="scriptforge.html" class="nav-link active">ScriptForge</a>
+      <a href="dashboard.html" class="nav-link">Dashboard</a>
+    </div>
+    <div class="flex items-center gap-2" id="nav-auth">
+      <button onclick="openAuthModal('login')" class="btn-ghost text-sm">Log In</button>
+      <button onclick="openAuthModal('register')" class="btn-primary text-sm py-2 px-4">Sign Up</button>
+    </div>
+  </div>
+</nav>
+
+<!-- PAGE HEADER -->
+<section class="hero-gradient pt-12 pb-8 px-4">
+  <div class="max-w-5xl mx-auto">
+    <div class="flex items-center justify-between flex-wrap gap-4">
+      <div>
+        <div class="flex items-center gap-2 mb-1">
+          <span class="text-2xl">⚙️</span>
+          <h1 class="text-3xl font-black">ScriptForge</h1>
+          <span class="badge badge-amber">AI</span>
+        </div>
+        <p class="text-gray-500 text-sm">Generate complete FiveM resources or convert between ESX, QBCore & Standalone.</p>
+      </div>
+      <div id="usage-badge" class="bg-[#111] border border-white/[0.07] rounded-xl px-4 py-2 text-sm hidden">
+        <span class="text-gray-400">Generations: </span>
+        <span class="text-amber-400 font-bold" id="usage-count">—</span>
+        <span class="text-gray-600"> / </span>
+        <span class="text-gray-300" id="usage-limit">—</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- MAIN LAYOUT -->
+<div class="max-w-5xl mx-auto px-4 pb-16 pt-4">
+
+  <!-- TAB BAR -->
+  <div class="tab-bar mb-6">
+    <button class="tab-btn active" onclick="switchTab('generator', this)">
+      🛠 Script Generator
+    </button>
+    <button class="tab-btn" onclick="switchTab('converter', this)">
+      🔄 Framework Converter
+    </button>
+  </div>
+
+  <!-- ══════════════════════════════════ SCRIPT GENERATOR TAB -->
+  <div id="tab-generator" class="tab-content">
+    <div class="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+
+      <!-- Form panel -->
+      <div class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
+        <div class="flex items-center gap-2 mb-5">
+          <span class="text-2xl">🛠</span>
+          <div>
+            <h2 class="font-bold text-white">Script Generator</h2>
+            <p class="text-gray-500 text-xs">Describe your script — get a full resource</p>
+          </div>
+        </div>
+
+        <form id="form-script" onsubmit="generateScript(event)" class="space-y-4">
+          <div>
+            <label class="field-label">Framework</label>
+            <div class="flex gap-2">
+              <label class="flex-1 flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all">
+                <input type="radio" name="framework" value="QBCore" class="accent-amber-500" required />
+                <span class="text-sm text-gray-300">QBCore</span>
+              </label>
+              <label class="flex-1 flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all">
+                <input type="radio" name="framework" value="ESX" class="accent-amber-500" />
+                <span class="text-sm text-gray-300">ESX</span>
+              </label>
+              <label class="flex-1 flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all">
+                <input type="radio" name="framework" value="Standalone" class="accent-amber-500" />
+                <span class="text-sm text-gray-300">Standalone</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label">Features <span class="text-gray-600 font-normal normal-case">(optional)</span></label>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="progress bar" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">Progress Bar</span>
+              </label>
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="police alert" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">Police Alert</span>
+              </label>
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="NUI menu" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">NUI Menu</span>
+              </label>
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="MySQL database" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">MySQL / DB</span>
+              </label>
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="job check" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">Job Check</span>
+              </label>
+              <label class="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all">
+                <input type="checkbox" name="features" value="item system" class="accent-amber-500" />
+                <span class="text-xs text-gray-400">Item System</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label">Script Description</label>
+            <textarea name="description" class="input-dark" rows="6"
+              placeholder="Describe what your script should do. Be specific — include job requirements, trigger key, items used, reward amounts, etc.
+
+e.g. A QBCore drug lab where players with the chemist job craft cocaine. 30 second progress bar. Sends police alert when crafting starts."
+              required maxlength="1200"></textarea>
+            <p class="text-gray-600 text-xs mt-1">More detail = better output</p>
+          </div>
+
+          <button type="submit" class="btn-primary w-full justify-center mt-2" id="submit-script">
+            ⚙️ Generate Script
+          </button>
+        </form>
+      </div>
+
+      <!-- Output panel — script generator -->
+      <div id="script-output-panel" class="min-h-[400px]">
+        <div id="script-empty" class="h-full min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8">
+          <div class="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">⚙️</div>
+          <h3 class="text-white font-bold text-lg mb-2">Your resource files will appear here</h3>
+          <p class="text-gray-500 text-sm max-w-xs">Describe your script, pick a framework, and click Generate. You'll get a complete, ready-to-install FiveM resource.</p>
+        </div>
+
+        <div id="script-loading" class="hidden h-full min-h-[400px] flex flex-col items-center justify-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8 text-center">
+          <div class="spinner mb-6"></div>
+          <p class="text-amber-400 font-semibold text-sm">Writing your script…</p>
+          <p class="text-gray-600 text-xs mt-1">This can take 20–60 seconds for a full resource</p>
+        </div>
+
+        <div id="script-result" class="hidden space-y-4">
+          <!-- Result header -->
+          <div class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5">
+            <div class="flex items-start justify-between flex-wrap gap-3">
+              <div>
+                <h3 class="text-white font-bold text-lg" id="script-title"></h3>
+                <div class="flex items-center gap-2 mt-1">
+                  <span id="script-fw-badge" class="fw-badge"></span>
+                  <span class="text-gray-600 text-xs" id="script-file-count"></span>
+                </div>
+              </div>
+              <button onclick="copyAllFiles()" class="btn-ghost text-xs py-1.5 px-3">Copy All</button>
+            </div>
+          </div>
+
+          <!-- File tabs + code block -->
+          <div class="bg-[#0d0d0d] border border-[#1e1e1e] rounded-2xl p-4">
+            <div class="file-tabs" id="file-tabs"></div>
+            <div id="file-content-area"></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div><!-- end generator tab -->
+
+  <!-- ══════════════════════════════════ FRAMEWORK CONVERTER TAB -->
+  <div id="tab-converter" class="tab-content hidden">
+    <div class="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+
+      <!-- Form panel -->
+      <div class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
+        <div class="flex items-center gap-2 mb-5">
+          <span class="text-2xl">🔄</span>
+          <div>
+            <h2 class="font-bold text-white">Framework Converter</h2>
+            <p class="text-gray-500 text-xs">ESX ↔ QBCore ↔ Standalone</p>
+          </div>
+        </div>
+
+        <form id="form-convert" onsubmit="convertScript(event)" class="space-y-4">
+          <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+            <div>
+              <label class="field-label">From</label>
+              <select name="from_framework" id="from-fw" class="input-dark" required onchange="validateFrameworks()">
+                <option value="">Select…</option>
+                <option>ESX</option>
+                <option>QBCore</option>
+                <option>Standalone</option>
+              </select>
+            </div>
+            <div class="text-gray-500 mt-5 text-lg">→</div>
+            <div>
+              <label class="field-label">To</label>
+              <select name="to_framework" id="to-fw" class="input-dark" required onchange="validateFrameworks()">
+                <option value="">Select…</option>
+                <option>ESX</option>
+                <option>QBCore</option>
+                <option>Standalone</option>
+              </select>
+            </div>
+          </div>
+          <p class="text-red-400 text-xs hidden" id="fw-error">Source and target must be different.</p>
+
+          <div>
+            <label class="field-label">Paste Your Lua Script</label>
+            <textarea name="code" class="input-dark" rows="14"
+              placeholder="-- Paste your Lua server.lua or client.lua here…
+
+ESX = nil
+TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
+
+RegisterNetEvent('myresource:server:doSomething')
+AddEventHandler('myresource:server:doSomething', function()
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    xPlayer.addMoney(500)
+end)"
+              required maxlength="8000"></textarea>
+          </div>
+
+          <button type="submit" class="btn-primary w-full justify-center mt-2" id="submit-convert">
+            🔄 Convert Script
+          </button>
+        </form>
+      </div>
+
+      <!-- Output panel — converter -->
+      <div id="convert-output-panel" class="min-h-[400px]">
+        <div id="convert-empty" class="h-full min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8">
+          <div class="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">🔄</div>
+          <h3 class="text-white font-bold text-lg mb-2">Converted script will appear here</h3>
+          <p class="text-gray-500 text-sm max-w-xs">Paste your script, select source and target frameworks, and click Convert.</p>
+        </div>
+
+        <div id="convert-loading" class="hidden h-full min-h-[400px] flex flex-col items-center justify-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8 text-center">
+          <div class="spinner mb-6"></div>
+          <p class="text-amber-400 font-semibold text-sm">Converting your script…</p>
+          <p class="text-gray-600 text-xs mt-1">Usually takes 10–30 seconds</p>
+        </div>
+
+        <div id="convert-result" class="hidden space-y-4">
+          <!-- Result header -->
+          <div class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5">
+            <div class="flex items-start justify-between flex-wrap gap-3">
+              <div>
+                <h3 class="text-white font-bold text-lg">Converted Script</h3>
+                <div class="flex items-center gap-2 mt-1">
+                  <span id="convert-from-badge" class="fw-badge"></span>
+                  <span class="text-gray-500 text-xs">→</span>
+                  <span id="convert-to-badge" class="fw-badge"></span>
+                </div>
+              </div>
+              <button onclick="copyConverted()" class="btn-ghost text-xs py-1.5 px-3">Copy Code</button>
+            </div>
+          </div>
+
+          <!-- Converted code -->
+          <div class="bg-[#0d0d0d] border border-[#1e1e1e] rounded-2xl overflow-hidden">
+            <div class="code-header">
+              <span id="convert-filename">converted.lua</span>
+              <button class="code-copy-btn" onclick="copyConverted()">Copy</button>
+            </div>
+            <pre class="hljs-pre"><code class="language-lua" id="convert-code-block"></code></pre>
+          </div>
+
+          <!-- Changes list -->
+          <div id="convert-changes-wrap" class="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5 hidden">
+            <h4 class="text-white font-semibold text-sm mb-3">Changes Made</h4>
+            <ul class="changes-list" id="convert-changes-list"></ul>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div><!-- end converter tab -->
+
+</div>
+
+<!-- AUTH MODAL -->
+<div id="auth-modal" class="modal-overlay hidden" onclick="if(event.target===this) closeAuthModal()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="flex justify-between items-center mb-6">
+      <div>
+        <h2 class="text-xl font-bold" id="modal-title">Log In</h2>
+        <p class="text-gray-500 text-xs mt-0.5">You need an account to generate scripts.</p>
+      </div>
+      <button onclick="closeAuthModal()" class="text-gray-500 hover:text-white text-xl">✕</button>
+    </div>
+    <div class="flex bg-[#1a1a1a] rounded-lg p-1 mb-6">
+      <button onclick="switchAuthTab('login')" id="tab-login" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all bg-[#111] text-white">Log In</button>
+      <button onclick="switchAuthTab('register')" id="tab-register" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all text-gray-500">Register</button>
+    </div>
+    <form id="auth-form" onsubmit="submitAuth(event)" class="space-y-4">
+      <div>
+        <label class="field-label">Email</label>
+        <input type="email" id="auth-email" class="input-dark" placeholder="you@example.com" required />
+      </div>
+      <div>
+        <label class="field-label">Password</label>
+        <input type="password" id="auth-password" class="input-dark" placeholder="••••••••" required />
+      </div>
+      <button type="submit" class="btn-primary w-full justify-center" id="auth-submit-btn">Log In</button>
+      <p class="text-center text-sm" id="auth-error"></p>
+    </form>
+  </div>
+</div>
+
+<!-- UPGRADE MODAL -->
+<div id="upgrade-modal" class="modal-overlay hidden" onclick="if(event.target===this) document.getElementById('upgrade-modal').classList.add('hidden')">
+  <div class="modal-box text-center" onclick="event.stopPropagation()">
+    <div class="text-5xl mb-4">⚙️</div>
+    <h2 class="text-xl font-bold mb-2">Generation Limit Reached</h2>
+    <p class="text-gray-400 text-sm mb-2">You've used all <strong id="upgrade-limit" class="text-white"></strong> generations on your <strong id="upgrade-plan" class="text-amber-400"></strong> plan.</p>
+    <p class="text-gray-500 text-sm mb-6">Upgrade to keep scripting.</p>
+    <div class="flex gap-3 justify-center">
+      <button onclick="document.getElementById('upgrade-modal').classList.add('hidden')" class="btn-ghost">Later</button>
+      <a href="pricing.html" class="btn-primary">View Plans →</a>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+  const API = 'http://localhost:8000';
+  let currentTab    = 'generator';
+  let authMode      = 'login';
+  let lastFiles     = [];      // [{name, language, content}]
+  let activeFileIdx = 0;
+  let lastConverted = '';
+
+  // ─── Auth ───────────────────────────────────────────────────────────────────
+  function getToken() { return localStorage.getItem('rpforge_token'); }
+
+  function updateNav() {
+    const token = getToken();
+    const user  = JSON.parse(localStorage.getItem('rpforge_user') || 'null');
+    const el    = document.getElementById('nav-auth');
+    if (token && user) {
+      el.innerHTML = `
+        <a href="dashboard.html" class="nav-link">${user.email.split('@')[0]}</a>
+        <button onclick="logout()" class="btn-ghost text-sm">Log Out</button>
+      `;
+    }
+  }
+
+  async function loadUsage() {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const res = await fetch(`${API}/user/plan`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById('usage-count').textContent = data.generations_used;
+      document.getElementById('usage-limit').textContent = data.generations_limit >= 9000000 ? '∞' : data.generations_limit;
+      document.getElementById('usage-badge').classList.remove('hidden');
+    } catch (_) {}
+  }
+
+  function openAuthModal(mode) {
+    authMode = mode;
+    document.getElementById('auth-modal').classList.remove('hidden');
+    switchAuthTab(mode);
+  }
+  function closeAuthModal() { document.getElementById('auth-modal').classList.add('hidden'); }
+
+  function switchAuthTab(mode) {
+    authMode = mode;
+    document.getElementById('modal-title').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    const tl = document.getElementById('tab-login');
+    const tr = document.getElementById('tab-register');
+    if (mode === 'login') {
+      tl.classList.add('bg-[#111]', 'text-white'); tl.classList.remove('text-gray-500');
+      tr.classList.remove('bg-[#111]', 'text-white'); tr.classList.add('text-gray-500');
+    } else {
+      tr.classList.add('bg-[#111]', 'text-white'); tr.classList.remove('text-gray-500');
+      tl.classList.remove('bg-[#111]', 'text-white'); tl.classList.add('text-gray-500');
+    }
+    document.getElementById('auth-error').textContent = '';
+  }
+
+  async function submitAuth(e) {
+    e.preventDefault();
+    const email    = document.getElementById('auth-email').value;
+    const password = document.getElementById('auth-password').value;
+    const btn      = document.getElementById('auth-submit-btn');
+    btn.disabled = true; btn.textContent = '...';
+    try {
+      const res  = await fetch(`${API}/auth/${authMode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Auth failed');
+      localStorage.setItem('rpforge_token', data.access_token);
+      localStorage.setItem('rpforge_user', JSON.stringify(data.user));
+      closeAuthModal();
+      showToast('Welcome!', 'success');
+      updateNav();
+      loadUsage();
+    } catch (err) {
+      document.getElementById('auth-error').textContent = err.message;
+      document.getElementById('auth-error').style.color = '#f87171';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = authMode === 'login' ? 'Log In' : 'Create Account';
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem('rpforge_token');
+    localStorage.removeItem('rpforge_user');
+    location.reload();
+  }
+
+  // ─── Tab switching ───────────────────────────────────────────────────────────
+  function switchTab(tab, btn) {
+    currentTab = tab;
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+    document.getElementById(`tab-${tab}`).classList.remove('hidden');
+    document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+
+  // ─── Framework validator ─────────────────────────────────────────────────────
+  function validateFrameworks() {
+    const from = document.getElementById('from-fw').value;
+    const to   = document.getElementById('to-fw').value;
+    const err  = document.getElementById('fw-error');
+    if (from && to && from === to) {
+      err.classList.remove('hidden');
+      return false;
+    }
+    err.classList.add('hidden');
+    return true;
+  }
+
+  // ─── Script Generator ────────────────────────────────────────────────────────
+  async function generateScript(e) {
+    e.preventDefault();
+    const token = getToken();
+    if (!token) { openAuthModal('register'); return; }
+
+    const form   = e.target;
+    const data   = Object.fromEntries(new FormData(form));
+
+    // Collect checked features
+    const featureBoxes = form.querySelectorAll('input[name="features"]:checked');
+    const features = Array.from(featureBoxes).map(cb => cb.value).join(', ');
+
+    setScriptLoading(true);
+    try {
+      const res = await fetch(`${API}/generate/script`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body:    JSON.stringify({
+          description: data.description,
+          framework:   data.framework,
+          features:    features,
+        }),
+      });
+      const json = await res.json();
+
+      if (res.status === 402) {
+        const detail = json.detail || {};
+        document.getElementById('upgrade-limit').textContent = detail.limit || '?';
+        document.getElementById('upgrade-plan').textContent  = detail.plan  || 'free';
+        document.getElementById('upgrade-modal').classList.remove('hidden');
+        setScriptLoading(false);
+        return;
+      }
+      if (!res.ok) throw new Error(json.detail || 'Generation failed');
+
+      renderScript(json.result);
+      loadUsage();
+      showToast('Script generated!', 'success');
+    } catch (err) {
+      setScriptLoading(false);
+      showToast(err.message, 'error');
+    }
+  }
+
+  function setScriptLoading(active) {
+    document.getElementById('script-empty').classList.add('hidden');
+    document.getElementById('script-result').classList.add('hidden');
+    if (active) {
+      document.getElementById('script-loading').classList.remove('hidden');
+      const btn = document.getElementById('submit-script');
+      btn.disabled = true; btn.textContent = 'Generating…';
+    } else {
+      document.getElementById('script-loading').classList.add('hidden');
+      const btn = document.getElementById('submit-script');
+      btn.disabled = false; btn.textContent = '⚙️ Generate Script';
+    }
+  }
+
+  function fwClass(fw) {
+    if (!fw) return '';
+    const f = fw.toLowerCase();
+    if (f === 'esx')        return 'fw-esx';
+    if (f === 'qbcore')     return 'fw-qbcore';
+    if (f === 'standalone') return 'fw-standalone';
+    return 'fw-standalone';
+  }
+
+  function renderScript(result) {
+    setScriptLoading(false);
+    lastFiles     = result.files || [];
+    activeFileIdx = 0;
+
+    document.getElementById('script-title').textContent = result.title || 'Generated Resource';
+    const fwBadge = document.getElementById('script-fw-badge');
+    fwBadge.textContent  = result.framework || '';
+    fwBadge.className    = `fw-badge ${fwClass(result.framework)}`;
+    document.getElementById('script-file-count').textContent = `${lastFiles.length} file${lastFiles.length !== 1 ? 's' : ''}`;
+
+    // Build file tabs
+    const tabsEl = document.getElementById('file-tabs');
+    tabsEl.innerHTML = '';
+    lastFiles.forEach((file, i) => {
+      const btn = document.createElement('button');
+      btn.className    = `file-tab${i === 0 ? ' active' : ''}`;
+      btn.textContent  = file.name;
+      btn.onclick      = () => showFile(i);
+      tabsEl.appendChild(btn);
+    });
+
+    showFile(0);
+    document.getElementById('script-result').classList.remove('hidden');
+  }
+
+  function showFile(idx) {
+    activeFileIdx = idx;
+    const file = lastFiles[idx];
+    if (!file) return;
+
+    // Update tab active states
+    document.querySelectorAll('.file-tab').forEach((btn, i) => {
+      btn.classList.toggle('active', i === idx);
+    });
+
+    const area = document.getElementById('file-content-area');
+    const escaped = escapeHTML(file.content);
+    area.innerHTML = `
+      <div class="code-wrapper">
+        <div class="code-header">
+          <span>${file.name}</span>
+          <button class="code-copy-btn" onclick="copyFile(${idx})">Copy</button>
+        </div>
+        <pre class="hljs-pre"><code class="language-${file.language}" id="code-block-${idx}">${escaped}</code></pre>
+      </div>
+    `;
+    // Highlight
+    const codeEl = document.getElementById(`code-block-${idx}`);
+    if (codeEl) hljs.highlightElement(codeEl);
+  }
+
+  function copyFile(idx) {
+    const file = lastFiles[idx];
+    if (!file) return;
+    navigator.clipboard.writeText(file.content).then(() => showToast('Copied!', 'success'));
+  }
+
+  function copyAllFiles() {
+    if (!lastFiles.length) return;
+    const all = lastFiles.map(f => `-- === ${f.name} ===\n${f.content}`).join('\n\n');
+    navigator.clipboard.writeText(all).then(() => showToast('All files copied!', 'success'));
+  }
+
+  // ─── Framework Converter ─────────────────────────────────────────────────────
+  async function convertScript(e) {
+    e.preventDefault();
+    const token = getToken();
+    if (!token) { openAuthModal('register'); return; }
+
+    if (!validateFrameworks()) return;
+
+    const form = e.target;
+    const data = Object.fromEntries(new FormData(form));
+
+    setConvertLoading(true);
+    try {
+      const res = await fetch(`${API}/generate/convert`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body:    JSON.stringify({
+          code:           data.code,
+          from_framework: data.from_framework,
+          to_framework:   data.to_framework,
+        }),
+      });
+      const json = await res.json();
+
+      if (res.status === 402) {
+        const detail = json.detail || {};
+        document.getElementById('upgrade-limit').textContent = detail.limit || '?';
+        document.getElementById('upgrade-plan').textContent  = detail.plan  || 'free';
+        document.getElementById('upgrade-modal').classList.remove('hidden');
+        setConvertLoading(false);
+        return;
+      }
+      if (!res.ok) throw new Error(json.detail || 'Conversion failed');
+
+      renderConvert(json.result);
+      loadUsage();
+      showToast('Script converted!', 'success');
+    } catch (err) {
+      setConvertLoading(false);
+      showToast(err.message, 'error');
+    }
+  }
+
+  function setConvertLoading(active) {
+    document.getElementById('convert-empty').classList.add('hidden');
+    document.getElementById('convert-result').classList.add('hidden');
+    if (active) {
+      document.getElementById('convert-loading').classList.remove('hidden');
+      const btn = document.getElementById('submit-convert');
+      btn.disabled = true; btn.textContent = 'Converting…';
+    } else {
+      document.getElementById('convert-loading').classList.add('hidden');
+      const btn = document.getElementById('submit-convert');
+      btn.disabled = false; btn.textContent = '🔄 Convert Script';
+    }
+  }
+
+  function renderConvert(result) {
+    setConvertLoading(false);
+    lastConverted = result.converted_code || '';
+
+    // Framework badges
+    const fromBadge = document.getElementById('convert-from-badge');
+    const toBadge   = document.getElementById('convert-to-badge');
+    fromBadge.textContent = result.from_framework || '';
+    fromBadge.className   = `fw-badge ${fwClass(result.from_framework)}`;
+    toBadge.textContent   = result.to_framework || '';
+    toBadge.className     = `fw-badge ${fwClass(result.to_framework)}`;
+
+    document.getElementById('convert-filename').textContent =
+      `converted_${(result.to_framework || 'output').toLowerCase()}.lua`;
+
+    // Syntax highlighted code
+    const codeEl = document.getElementById('convert-code-block');
+    codeEl.textContent = lastConverted;
+    hljs.highlightElement(codeEl);
+
+    // Changes list
+    const changesWrap = document.getElementById('convert-changes-wrap');
+    const changesList = document.getElementById('convert-changes-list');
+    const changesText = (result.changes_text || '').trim();
+
+    if (changesText) {
+      // Parse numbered list lines
+      const lines = changesText.split('\n')
+        .map(l => l.replace(/^\d+\.\s*/, '').trim())
+        .filter(l => l.length > 0);
+
+      if (lines.length) {
+        changesList.innerHTML = lines.map(l =>
+          `<li>${escapeHTML(l)}</li>`
+        ).join('');
+        changesWrap.classList.remove('hidden');
+      } else {
+        changesWrap.classList.add('hidden');
+      }
+    } else {
+      changesWrap.classList.add('hidden');
+    }
+
+    document.getElementById('convert-result').classList.remove('hidden');
+  }
+
+  function copyConverted() {
+    if (!lastConverted) return;
+    navigator.clipboard.writeText(lastConverted).then(() => showToast('Copied!', 'success'));
+  }
+
+  // ─── Utilities ───────────────────────────────────────────────────────────────
+  function escapeHTML(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showToast(message, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast toast-${type}`;
+    const icons = { success: '✓', error: '✕', info: 'ℹ' };
+    el.innerHTML = `<span>${icons[type] || 'ℹ'}</span><span>${message}</span>`;
+    document.getElementById('toast-container').appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  // ─── Init ────────────────────────────────────────────────────────────────────
+  updateNav();
+  loadUsage();
+</script>
+</body>
+</html>

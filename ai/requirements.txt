@@ -1,0 +1,20 @@
+# Fine-tuning (Unsloth — 2x faster than standard HuggingFace, uses less VRAM)
+unsloth[colab-new] @ git+https://github.com/unslothai/unsloth.git
+torch>=2.1.0
+transformers>=4.43.0
+datasets>=2.20.0
+trl>=0.9.0
+accelerate>=0.30.0
+bitsandbytes>=0.43.0
+peft>=0.11.0
+xformers
+
+# Inference server
+fastapi==0.111.0
+uvicorn[standard]==0.30.1
+python-dotenv==1.0.1
+
+# Utilities
+requests==2.31.0
+jsonlines==4.0.0
+rich==13.7.1

@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — RP Forge</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body class="min-h-screen">
+
+<!-- NAV -->
+<nav class="sticky top-0 z-50 border-b border-white/[0.07] bg-[#07070b]/80 backdrop-blur-xl">
+  <div class="max-w-6xl mx-auto px-5 py-3.5 flex items-center justify-between">
+    <a href="index.html" class="font-black text-xl tracking-tight text-gradient" style="font-family:'Outfit',sans-serif">RP Forge</a>
+    <div class="hidden sm:flex items-center gap-0.5">
+      <a href="index.html" class="nav-link">Home</a>
+      <a href="pricing.html" class="nav-link">Pricing</a>
+      <a href="generator.html" class="nav-link">Generator</a>
+      <a href="scriptforge.html" class="nav-link">ScriptForge</a>
+      <a href="dashboard.html" class="nav-link active">Dashboard</a>
+    </div>
+    <div class="flex items-center gap-2" id="nav-auth"></div>
+  </div>
+</nav>
+
+<!-- AUTH GATE — shown if not logged in -->
+<div id="auth-gate" class="hidden min-h-[80vh] flex items-center justify-center px-4">
+  <div class="text-center max-w-sm">
+    <div class="text-5xl mb-4">🔒</div>
+    <h2 class="text-2xl font-bold mb-2">Sign In Required</h2>
+    <p class="text-gray-500 text-sm mb-6">Create a free account to access your dashboard and generation history.</p>
+    <div class="flex gap-3 justify-center">
+      <button onclick="openAuthModal('login')" class="btn-outline">Log In</button>
+      <button onclick="openAuthModal('register')" class="btn-primary">Create Account</button>
+    </div>
+  </div>
+</div>
+
+<!-- DASHBOARD CONTENT -->
+<div id="dashboard-content" class="hidden max-w-6xl mx-auto px-4 pb-16 pt-8">
+
+  <!-- Page header -->
+  <div class="flex items-center justify-between flex-wrap gap-4 mb-8">
+    <div>
+      <h1 class="text-2xl font-black mb-0.5">Dashboard</h1>
+      <p class="text-gray-500 text-sm" id="user-email-display">Loading…</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="exportAll('txt')" class="btn-ghost text-sm">Export All TXT</button>
+      <button onclick="exportAll('json')" class="btn-ghost text-sm">Export All JSON</button>
+      <a href="generator.html" class="btn-primary text-sm">New Generation →</a>
+    </div>
+  </div>
+
+  <!-- Stats row -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+    <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
+      <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">Plan</div>
+      <div class="text-2xl font-black text-amber-400 capitalize" id="stat-plan">—</div>
+    </div>
+    <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
+      <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">Used</div>
+      <div class="text-2xl font-black text-white" id="stat-used">—</div>
+    </div>
+    <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
+      <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">Remaining</div>
+      <div class="text-2xl font-black text-green-400" id="stat-remaining">—</div>
+    </div>
+    <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
+      <div class="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">Limit</div>
+      <div class="text-2xl font-black text-gray-300" id="stat-limit">—</div>
+    </div>
+  </div>
+
+  <!-- Usage progress -->
+  <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 mb-8">
+    <div class="flex items-center justify-between mb-3">
+      <div class="font-semibold text-sm text-white">Monthly Usage</div>
+      <div class="text-sm text-gray-400" id="usage-text">— / —</div>
+    </div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="usage-bar" style="width: 0%"></div>
+    </div>
+    <div class="flex items-center justify-between mt-3">
+      <span class="text-gray-600 text-xs">Resets monthly</span>
+      <a href="pricing.html" id="upgrade-cta" class="text-amber-400 text-xs font-semibold hover:text-amber-300 hidden">Upgrade Plan →</a>
+    </div>
+  </div>
+
+  <!-- Generation history -->
+  <div class="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
+    <div class="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
+      <h2 class="font-bold text-white">Recent Generations</h2>
+      <span class="text-gray-600 text-xs">Last 10</span>
+    </div>
+
+    <!-- Loading -->
+    <div id="history-loading" class="px-5 py-10 text-center">
+      <div class="spinner mx-auto mb-3" style="width:28px;height:28px;border-width:2px"></div>
+      <p class="text-gray-600 text-sm">Loading history…</p>
+    </div>
+
+    <!-- Empty state -->
+    <div id="history-empty" class="hidden px-5 py-12 text-center">
+      <div class="text-4xl mb-3">📭</div>
+      <p class="text-gray-500">No generations yet.</p>
+      <a href="generator.html" class="btn-primary mt-4 inline-flex text-sm">Start Generating →</a>
+    </div>
+
+    <!-- History table -->
+    <div id="history-table" class="hidden divide-y divide-[#1a1a1a]"></div>
+
+  </div>
+
+</div>
+
+<!-- GENERATION DETAIL MODAL -->
+<div id="detail-modal" class="modal-overlay hidden" onclick="if(event.target===this) closeDetail()">
+  <div class="modal-box max-w-2xl w-full max-h-[85vh] overflow-y-auto" onclick="event.stopPropagation()" style="max-width:680px">
+    <div class="flex items-start justify-between mb-5">
+      <div>
+        <h2 class="text-xl font-bold" id="detail-title">—</h2>
+        <div class="flex items-center gap-2 mt-1 flex-wrap" id="detail-meta"></div>
+      </div>
+      <button onclick="closeDetail()" class="text-gray-500 hover:text-white text-xl ml-4 flex-shrink-0">✕</button>
+    </div>
+    <div id="detail-sections" class="space-y-3"></div>
+    <div class="flex gap-2 mt-5 pt-4 border-t border-[#222]">
+      <button onclick="exportDetailTXT()" class="btn-ghost text-sm">Export TXT</button>
+      <button onclick="exportDetailJSON()" class="btn-ghost text-sm">Export JSON</button>
+    </div>
+  </div>
+</div>
+
+<!-- AUTH MODAL -->
+<div id="auth-modal" class="modal-overlay hidden" onclick="if(event.target===this) closeAuthModal()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="flex justify-between items-center mb-6">
+      <h2 class="text-xl font-bold" id="modal-title">Log In</h2>
+      <button onclick="closeAuthModal()" class="text-gray-500 hover:text-white text-xl">✕</button>
+    </div>
+    <div class="flex bg-[#1a1a1a] rounded-lg p-1 mb-6">
+      <button onclick="switchAuthTab('login')" id="tab-login" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all bg-[#111] text-white">Log In</button>
+      <button onclick="switchAuthTab('register')" id="tab-register" class="flex-1 py-2 rounded-md text-sm font-semibold transition-all text-gray-500">Register</button>
+    </div>
+    <form id="auth-form" onsubmit="submitAuth(event)" class="space-y-4">
+      <div>
+        <label class="field-label">Email</label>
+        <input type="email" id="auth-email" class="input-dark" placeholder="you@example.com" required />
+      </div>
+      <div>
+        <label class="field-label">Password</label>
+        <input type="password" id="auth-password" class="input-dark" placeholder="••••••••" required />
+      </div>
+      <button type="submit" class="btn-primary w-full justify-center" id="auth-submit-btn">Log In</button>
+      <p class="text-center text-sm" id="auth-error"></p>
+    </form>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+  const API = 'http://localhost:8000';
+  let authMode = 'login';
+  let currentHistory = [];
+  let detailData = null;
+
+  const TYPE_ICONS = { lore: '🏴', mission: '🎯', npc: '👤', business: '🏢' };
+  const TYPE_LABELS = { lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business' };
+
+  // ─── Init ──────────────────────────────────────────────────────────────────
+  function init() {
+    const token = localStorage.getItem('rpforge_token');
+    if (!token) {
+      document.getElementById('auth-gate').classList.remove('hidden');
+      updateNavLoggedOut();
+      return;
+    }
+    document.getElementById('dashboard-content').classList.remove('hidden');
+    updateNavLoggedIn();
+    loadDashboard(token);
+
+    // Check for Stripe success redirect
+    if (new URLSearchParams(location.search).get('success') === '1') {
+      showToast('Plan upgraded successfully!', 'success');
+      history.replaceState({}, '', 'dashboard.html');
+    }
+  }
+
+  async function loadDashboard(token) {
+    await Promise.all([loadPlan(token), loadHistory(token)]);
+  }
+
+  async function loadPlan(token) {
+    try {
+      const res = await fetch(`${API}/user/plan`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) { if (res.status === 401) doLogout(); return; }
+      const data = await res.json();
+
+      const user = JSON.parse(localStorage.getItem('rpforge_user') || '{}');
+      document.getElementById('user-email-display').textContent = user.email || '';
+      document.getElementById('stat-plan').textContent = data.plan.charAt(0).toUpperCase() + data.plan.slice(1);
+      document.getElementById('stat-used').textContent = data.generations_used;
+      document.getElementById('stat-remaining').textContent = data.remaining >= 9000000 ? '∞' : data.remaining;
+      document.getElementById('stat-limit').textContent = data.generations_limit >= 9000000 ? '∞' : data.generations_limit;
+
+      // Progress bar
+      const pct = data.generations_limit >= 9000000 ? 5 : Math.min(100, Math.round(data.generations_used / data.generations_limit * 100));
+      document.getElementById('usage-bar').style.width = `${pct}%`;
+      document.getElementById('usage-text').textContent = `${data.generations_used} / ${data.generations_limit >= 9000000 ? '∞' : data.generations_limit}`;
+
+      // Show upgrade CTA if at >75% usage and not studio
+      if (pct > 75 && data.plan !== 'studio') {
+        document.getElementById('upgrade-cta').classList.remove('hidden');
+      }
+      // Warn if over 90%
+      if (pct >= 90 && data.plan !== 'studio') {
+        document.getElementById('usage-bar').style.background = 'linear-gradient(90deg, #ef4444, #dc2626)';
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  async function loadHistory(token) {
+    try {
+      const res = await fetch(`${API}/user/generations`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) { if (res.status === 401) doLogout(); return; }
+      const gens = await res.json();
+      currentHistory = gens;
+      document.getElementById('history-loading').classList.add('hidden');
+
+      if (gens.length === 0) {
+        document.getElementById('history-empty').classList.remove('hidden');
+        return;
+      }
+
+      const tableEl = document.getElementById('history-table');
+      tableEl.innerHTML = '';
+      tableEl.classList.remove('hidden');
+
+      gens.forEach((gen, idx) => {
+        const title = gen.output?.title || 'Failed generation';
+        const icon = TYPE_ICONS[gen.type] || '⚡';
+        const label = TYPE_LABELS[gen.type] || gen.type;
+        const date = new Date(gen.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const wc = gen.output?.word_count ? `${gen.output.word_count} words` : '';
+        const tags = (gen.output?.tags || []).slice(0, 3);
+        const failed = !gen.output;
+
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-4 px-5 py-4 hover:bg-[#161616] transition-colors cursor-pointer';
+        row.onclick = () => openDetail(idx);
+        row.innerHTML = `
+          <div class="w-10 h-10 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg">${icon}</div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-semibold text-sm text-white truncate">${escHTML(title)}</span>
+              ${failed ? '<span class="badge badge-red">Failed</span>' : ''}
+            </div>
+            <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+              <span class="badge badge-amber text-xs">${label}</span>
+              ${tags.map(t => `<span class="text-gray-600 text-xs">${escHTML(t)}</span>`).join(' · ')}
+            </div>
+          </div>
+          <div class="text-right flex-shrink-0">
+            <div class="text-gray-500 text-xs">${date}</div>
+            <div class="text-gray-600 text-xs mt-0.5">${wc}</div>
+          </div>
+          ${!failed ? '<span class="text-gray-700 text-sm">›</span>' : ''}
+        `;
+        if (failed) row.classList.add('opacity-50');
+        tableEl.appendChild(row);
+      });
+    } catch (err) {
+      document.getElementById('history-loading').innerHTML = '<p class="text-gray-500 text-sm py-8 text-center">Failed to load history.</p>';
+    }
+  }
+
+  // ─── Detail modal ──────────────────────────────────────────────────────────
+  function openDetail(idx) {
+    const gen = currentHistory[idx];
+    if (!gen || !gen.output) return;
+    detailData = gen;
+
+    const result = gen.output;
+    document.getElementById('detail-title').textContent = result.title || 'Generation';
+    const meta = document.getElementById('detail-meta');
+    const date = new Date(gen.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    meta.innerHTML = `
+      <span class="badge badge-amber">${TYPE_LABELS[gen.type] || gen.type}</span>
+      <span class="text-gray-600 text-xs">${date}</span>
+      ${result.word_count ? `<span class="text-gray-600 text-xs">${result.word_count} words</span>` : ''}
+    `;
+
+    const sectionsEl = document.getElementById('detail-sections');
+    sectionsEl.innerHTML = (result.sections || []).map(s => `
+      <div class="output-section visible">
+        <h3>${escHTML(s.heading)}</h3>
+        <div>${formatContent(s.content)}</div>
+      </div>
+    `).join('');
+
+    document.getElementById('detail-modal').classList.remove('hidden');
+  }
+
+  function closeDetail() { document.getElementById('detail-modal').classList.add('hidden'); }
+
+  // ─── Export ───────────────────────────────────────────────────────────────
+  function exportAll(format) {
+    const gens = currentHistory.filter(g => g.output);
+    if (gens.length === 0) { showToast('No successful generations to export.', 'info'); return; }
+
+    if (format === 'json') {
+      downloadFile(JSON.stringify(gens.map(g => g.output), null, 2), 'rpforge_all.json', 'application/json');
+    } else {
+      let text = 'RP FORGE — All Generations\n' + '='.repeat(30) + '\n\n';
+      gens.forEach(g => {
+        text += `${g.output.title}\n${'-'.repeat(g.output.title.length)}\n`;
+        (g.output.sections || []).forEach(s => { text += `\n${s.heading.toUpperCase()}\n${s.content}\n`; });
+        text += '\n\n';
+      });
+      downloadFile(text, 'rpforge_all.txt', 'text/plain');
+    }
+    showToast('Downloaded!', 'success');
+  }
+
+  function exportDetailTXT() {
+    if (!detailData?.output) return;
+    const r = detailData.output;
+    let text = `${r.title}\n${'='.repeat(r.title.length)}\n\n`;
+    (r.sections || []).forEach(s => { text += `${s.heading.toUpperCase()}\n${s.content}\n\n`; });
+    downloadFile(text, `${r.title.replace(/[^a-z0-9]/gi,'_')}.txt`, 'text/plain');
+  }
+
+  function exportDetailJSON() {
+    if (!detailData?.output) return;
+    const r = detailData.output;
+    downloadFile(JSON.stringify(r, null, 2), `${r.title.replace(/[^a-z0-9]/gi,'_')}.json`, 'application/json');
+  }
+
+  function downloadFile(content, filename, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = filename;
+    a.click();
+  }
+
+  // ─── Auth modal ───────────────────────────────────────────────────────────
+  function openAuthModal(mode = 'login') {
+    authMode = mode;
+    document.getElementById('auth-modal').classList.remove('hidden');
+    switchAuthTab(mode);
+  }
+  function closeAuthModal() { document.getElementById('auth-modal').classList.add('hidden'); }
+
+  function switchAuthTab(mode) {
+    authMode = mode;
+    document.getElementById('modal-title').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Log In' : 'Create Account';
+    const tl = document.getElementById('tab-login');
+    const tr = document.getElementById('tab-register');
+    if (mode === 'login') {
+      tl.classList.add('bg-[#111]', 'text-white'); tl.classList.remove('text-gray-500');
+      tr.classList.remove('bg-[#111]', 'text-white'); tr.classList.add('text-gray-500');
+    } else {
+      tr.classList.add('bg-[#111]', 'text-white'); tr.classList.remove('text-gray-500');
+      tl.classList.remove('bg-[#111]', 'text-white'); tl.classList.add('text-gray-500');
+    }
+    document.getElementById('auth-error').textContent = '';
+  }
+
+  async function submitAuth(e) {
+    e.preventDefault();
+    const email = document.getElementById('auth-email').value;
+    const password = document.getElementById('auth-password').value;
+    const btn = document.getElementById('auth-submit-btn');
+    btn.disabled = true; btn.textContent = '…';
+    try {
+      const res = await fetch(`${API}/auth/${authMode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Auth failed');
+      localStorage.setItem('rpforge_token', data.access_token);
+      localStorage.setItem('rpforge_user', JSON.stringify(data.user));
+      closeAuthModal();
+      location.reload();
+    } catch (err) {
+      const errEl = document.getElementById('auth-error');
+      errEl.textContent = err.message;
+      errEl.style.color = '#f87171';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = authMode === 'login' ? 'Log In' : 'Create Account';
+    }
+  }
+
+  // ─── Nav ──────────────────────────────────────────────────────────────────
+  function updateNavLoggedIn() {
+    const user = JSON.parse(localStorage.getItem('rpforge_user') || '{}');
+    document.getElementById('nav-auth').innerHTML = `
+      <span class="text-gray-400 text-sm hidden sm:block">${user.email || ''}</span>
+      <button onclick="doLogout()" class="btn-ghost text-sm">Log Out</button>
+    `;
+  }
+  function updateNavLoggedOut() {
+    document.getElementById('nav-auth').innerHTML = `
+      <button onclick="openAuthModal('login')" class="btn-ghost text-sm">Log In</button>
+      <button onclick="openAuthModal('register')" class="btn-primary text-sm py-2">Sign Up</button>
+    `;
+  }
+  function doLogout() {
+    localStorage.removeItem('rpforge_token');
+    localStorage.removeItem('rpforge_user');
+    location.reload();
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+  function escHTML(str) {
+    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function formatContent(text) {
+    if (!text) return '';
+    text = text.replace(/\*\*(.*?)\*\*/g, '<strong class="text-amber-300">$1</strong>');
+    text = text.replace(/^\d+\.\s(.+)$/gm, '<li>$1</li>');
+    text = text.replace(/^[-•]\s(.+)$/gm, '<li>$1</li>');
+    text = text.replace(/((<li>.*<\/li>\n?)+)/g, '<ul>$1</ul>');
+    const parts = text.split(/\n\n+/);
+    return parts.map(p => p.trim() ? (p.includes('<ul>') ? p : `<p class="text-gray-300 text-sm leading-relaxed mb-2">${p.replace(/\n/g,'<br>')}</p>`) : '').join('');
+  }
+
+  function showToast(message, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast toast-${type}`;
+    const icons = { success: '✓', error: '✕', info: 'ℹ' };
+    el.innerHTML = `<span>${icons[type] || 'ℹ'}</span><span>${message}</span>`;
+    document.getElementById('toast-container').appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  init();
+</script>
+</body>
+</html>
