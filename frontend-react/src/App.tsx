@@ -1,0 +1,33 @@
+import { Routes, Route } from 'react-router-dom';
+import { AuthProvider } from './lib/auth';
+import { ToastProvider } from './lib/toast';
+import { GenerationProvider } from './lib/generation';
+import Layout from './components/Layout';
+import Home from './pages/Home';
+import Pricing from './pages/Pricing';
+import Generator from './pages/Generator';
+import ScriptForge from './pages/ScriptForge';
+import Dashboard from './pages/Dashboard';
+import Admin from './pages/Admin';
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <ToastProvider>
+        <GenerationProvider>
+        <Layout>
+          <Routes>
+            <Route path="/"             element={<Home />} />
+            <Route path="/pricing"      element={<Pricing />} />
+            <Route path="/generator"    element={<Generator />} />
+            <Route path="/scriptforge"  element={<ScriptForge />} />
+            <Route path="/dashboard"    element={<Dashboard />} />
+            <Route path="/admin"        element={<Admin />} />
+            <Route path="*"             element={<Home />} />
+          </Routes>
+        </Layout>
+        </GenerationProvider>
+      </ToastProvider>
+    </AuthProvider>
+  );
+}

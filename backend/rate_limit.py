@@ -1,0 +1,104 @@
+"""In-memory fixed-window rate limiting.
+
+No external dependency (keeps the stack minimal and Python 3.9-compatible). The
+counters live in-process, so they:
+  - reset on restart (acceptable for launch — abuse windows are short), and
+  - are per-worker (run a single worker, or move to Redis, for hard multi-worker
+    guarantees).
+
+Each limiter is a fixed window: at most `limit` hits per `window` seconds per
+key. Exposed as FastAPI dependencies that raise HTTP 429 with a Retry-After
+header when exceeded.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from typing import Dict, Tuple
+
+from fastapi import Depends, HTTPException, Request, status
+
+from security import client_ip
+
+
+class RateLimiter:
+    def __init__(self, limit: int, window_seconds: int, name: str = ""):
+        self.limit = limit
+        self.window = window_seconds
+        self.name = name
+        self._hits: Dict[str, Tuple[float, int]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> Tuple[bool, int]:
+        """Register a hit for `key`. Returns (allowed, retry_after_seconds)."""
+        now = time.monotonic()
+        with self._lock:
+            window_start, count = self._hits.get(key, (now, 0))
+            if now - window_start >= self.window:
+                # window elapsed — start a fresh one
+                self._hits[key] = (now, 1)
+                return True, 0
+            if count >= self.limit:
+                retry_after = int(self.window - (now - window_start)) + 1
+                return False, retry_after
+            self._hits[key] = (window_start, count + 1)
+            return True, 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# Tunable via env; defaults chosen to stop abuse without hurting real users.
+login_limiter = RateLimiter(_int_env("RL_LOGIN_MAX", 10), _int_env("RL_LOGIN_WINDOW", 300), "login")
+register_limiter = RateLimiter(_int_env("RL_REGISTER_MAX", 5), _int_env("RL_REGISTER_WINDOW", 3600), "register")
+generate_user_limiter = RateLimiter(_int_env("RL_GEN_USER_MAX", 30), _int_env("RL_GEN_USER_WINDOW", 60), "generate-user")
+generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GEN_IP_WINDOW", 60), "generate-ip")
+
+
+def _deny(retry_after: int, scope: str):
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many requests ({scope}). Try again in {retry_after}s.",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def limit_login(request: Request) -> None:
+    ok, retry = login_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "login attempts")
+
+
+def limit_register(request: Request) -> None:
+    ok, retry = register_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "signups")
+
+
+def make_generation_limiter():
+    """Build a dependency that limits generation per-user AND per-IP.
+
+    Imported lazily by main so it can bind the app's get_current_user without a
+    circular import at module load.
+    """
+    from auth import get_current_user
+
+    def _dep(request: Request, current_user=Depends(get_current_user)):
+        ok, retry = generate_user_limiter.check(f"user:{current_user.id}")
+        if not ok:
+            _deny(retry, "generations")
+        ok, retry = generate_ip_limiter.check(f"ip:{client_ip(request)}")
+        if not ok:
+            _deny(retry, "generations from this network")
+        return current_user
+
+    return _dep

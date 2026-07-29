@@ -1,0 +1,35 @@
+# ─── Secrets & local config ───────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# ─── Databases (contain user emails + password hashes) ────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+backend/rpforge.db
+
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+env/
+
+# ─── Node / frontend ──────────────────────────────────────────────────────────
+node_modules/
+frontend-react/dist/
+frontend-react/node_modules/
+
+# ─── Model weights / AI artifacts ─────────────────────────────────────────────
+rpforge_model/
+*.gguf
+
+# ─── Logs & OS cruft ──────────────────────────────────────────────────────────
+*.log
+.DS_Store

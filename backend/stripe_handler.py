@@ -1,3 +1,11 @@
+"""Stripe integration — prepaid credit packs (one-time payments).
+
+1 credit = 1 generation, no expiry, no subscription. Base price €0.40/credit
+(real API cost ≈ €0.15/generation × 2.5 markup); larger packs discount the
+per-credit price by 10% / 20%. Prices are set inline via price_data, so no
+products need to exist in the Stripe dashboard.
+"""
+
 import stripe
 import os
 from dotenv import load_dotenv
@@ -6,40 +14,45 @@ load_dotenv()
 
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 
-# Map plan names to Stripe Price IDs (set these in .env after creating products in Stripe dashboard)
-PLAN_PRICES: dict[str, str] = {
-    "starter": os.getenv("STRIPE_STARTER_PRICE_ID", ""),
-    "pro":     os.getenv("STRIPE_PRO_PRICE_ID", ""),
-    "studio":  os.getenv("STRIPE_STUDIO_PRICE_ID", ""),
-}
+CURRENCY = "eur"
 
-PLAN_LIMITS: dict[str, int] = {
-    "free":    3,
-    "starter": 20,
-    "pro":     200,
-    "studio":  9_999_999,
+CREDIT_PACKS: dict = {
+    "starter": {"credits": 10,  "amount_cents": 400,  "label": "Starter — 10 credits"},
+    "builder": {"credits": 50,  "amount_cents": 1800, "label": "Builder — 50 credits"},
+    "studio":  {"credits": 150, "amount_cents": 4800, "label": "Studio — 150 credits"},
 }
 
 
-async def create_checkout_session(
-    plan: str,
+async def create_credit_checkout(
+    pack: str,
     user_email: str,
     user_id: int,
     success_url: str,
     cancel_url: str,
 ) -> str:
-    price_id = PLAN_PRICES.get(plan)
-    if not price_id:
-        raise ValueError(f"Unknown plan or missing Stripe Price ID for plan: '{plan}'")
+    p = CREDIT_PACKS.get(pack)
+    if not p:
+        raise ValueError(f"Unknown credit pack: '{pack}'")
 
     session = stripe.checkout.Session.create(
         payment_method_types=["card"],
-        line_items=[{"price": price_id, "quantity": 1}],
-        mode="subscription",
+        line_items=[{
+            "price_data": {
+                "currency": CURRENCY,
+                "unit_amount": p["amount_cents"],
+                "product_data": {"name": f"RP Forge {p['label']}"},
+            },
+            "quantity": 1,
+        }],
+        mode="payment",
         success_url=success_url,
         cancel_url=cancel_url,
         customer_email=user_email,
-        metadata={"user_id": str(user_id), "plan": plan},
+        metadata={
+            "user_id": str(user_id),
+            "pack":    pack,
+            "credits": str(p["credits"]),
+        },
     )
     return session.url  # type: ignore[return-value]
 
@@ -56,4 +69,5 @@ async def handle_webhook(payload: bytes, sig_header: str) -> dict:
     except ValueError as e:
         raise ValueError(f"Invalid payload: {e}")
 
-    return {"type": event["type"], "data": event["data"]}
+    # id lets the webhook endpoint deduplicate Stripe's delivery retries.
+    return {"id": event["id"], "type": event["type"], "data": event["data"]}

@@ -1,0 +1,403 @@
+"""ScriptForge post-generation README builder.
+
+Runs after parsing + validation and derives a README.md from the generated
+files themselves — dependencies from the fxmanifest, item names from
+inventory calls, money accounts from AddMoney/RemoveMoney, database usage
+from oxmysql references, and reviewable keys from config.lua. Pure string
+analysis: no model calls, no I/O.
+
+The README is appended to the result's file list so it renders as a normal
+file tab in the UI and lands in the ZIP export.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+# ─── File helpers ─────────────────────────────────────────────────────────────
+
+def _find_file(files: "list[dict]", name: str) -> Optional[dict]:
+    name = name.lower()
+    for f in files:
+        if f.get("name", "").lower() == name:
+            return f
+    return None
+
+
+def _lua_files(files: "list[dict]") -> "list[dict]":
+    return [f for f in files if f.get("name", "").lower().endswith(".lua")]
+
+
+def _all_lua_code(files: "list[dict]") -> str:
+    return "\n".join(f.get("content", "") for f in _lua_files(files))
+
+
+# ─── Dependencies (fxmanifest.lua) ───────────────────────────────────────────
+
+_DEPS_BLOCK_RE = re.compile(r"^\s*dependencies\s*\{(.*?)\}", re.MULTILINE | re.DOTALL)
+_DEP_LINE_RE = re.compile(r"^\s*dependency\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
+_QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+# '@ox_lib/init.lua' style imports also pin a dependency even when the
+# dependencies block forgot to list it.
+_AT_IMPORT_RE = re.compile(r"['\"]@([\w-]+)/")
+
+
+def extract_dependencies(manifest_content: str) -> "list[str]":
+    deps: "list[str]" = []
+    seen = set()
+
+    def add(name: str) -> None:
+        name = name.strip().lstrip("/")
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            deps.append(name)
+
+    block = _DEPS_BLOCK_RE.search(manifest_content)
+    if block:
+        for name in _QUOTED_RE.findall(block.group(1)):
+            add(name)
+    for name in _DEP_LINE_RE.findall(manifest_content):
+        add(name)
+    for name in _AT_IMPORT_RE.findall(manifest_content):
+        add(name)
+    return deps
+
+
+# ─── Items ────────────────────────────────────────────────────────────────────
+
+# Item-by-name lookups where the FIRST string argument is the item.
+_ITEM_FIRST_ARG_RE = re.compile(
+    r"(?:GetItemByName|CreateUseableItem|RegisterUsableItem)"
+    r"\s*\(\s*['\"]([\w:-]+)['\"]"
+)
+# Inventory mutations: QBCore puts the item first, ox_inventory puts the
+# source first — allow one optional non-string leading argument.
+_ITEM_MUTATION_RE = re.compile(
+    r"(?:AddItem|RemoveItem|HasItem|CanCarryItem|GetItemCount)"
+    r"\s*\(\s*(?:[\w.\[\]()]+\s*,\s*)?['\"]([\w:-]+)['\"]"
+)
+# Indirect item refs routed through config values: AddItem(Config.RewardItem, …)
+_ITEM_CONFIG_REF_RE = re.compile(
+    r"(?:GetItemByName|AddItem|RemoveItem|HasItem|CreateUseableItem|RegisterUsableItem)"
+    r"\s*\(\s*(?:[\w.\[\]()]+\s*,\s*)?(Config\.\w+)"
+)
+# Top-level 'Config.Key = "string"' assignments, used to resolve indirect refs.
+_CONFIG_STRING_RE = re.compile(
+    r"^\s*(Config\.\w+)\s*=\s*['\"]([^'\"]+)['\"]", re.MULTILINE
+)
+
+
+def _config_string_map(files: "list[dict]") -> "dict[str, str]":
+    cfg = _find_file(files, "config.lua")
+    if not cfg:
+        return {}
+    return dict(_CONFIG_STRING_RE.findall(cfg.get("content", "")))
+
+
+def extract_items(files: "list[dict]") -> "list[str]":
+    code = _all_lua_code(files)
+    cfg_map = _config_string_map(files)
+    items: "list[str]" = []
+    seen = set()
+
+    def add(name: str) -> None:
+        name = name.strip()
+        # A colon in the capture means a table method leaked in — not an item.
+        if not name or ":" in name or name.lower() in seen:
+            return
+        seen.add(name.lower())
+        items.append(name)
+
+    for name in _ITEM_FIRST_ARG_RE.findall(code):
+        add(name)
+    for name in _ITEM_MUTATION_RE.findall(code):
+        add(name)
+    for ref in _ITEM_CONFIG_REF_RE.findall(code):
+        if ref in cfg_map:
+            add(cfg_map[ref])
+    return items
+
+
+def _item_definition(name: str) -> str:
+    label = name.replace("_", " ").replace("-", " ").title()
+    return (
+        f"['{name}'] = {{name = '{name}', label = '{label}', weight = 100, "
+        f"type = 'item', image = '{name}.png', unique = false, useable = true, "
+        f"shouldClose = true, combinable = nil, description = '{label}'}},"
+    )
+
+
+# ─── Money accounts ───────────────────────────────────────────────────────────
+
+_MONEY_ACCOUNT_RE = re.compile(
+    r"(?:AddMoney|RemoveMoney|GetMoney|addAccountMoney|removeAccountMoney|getAccount)"
+    r"\s*\(\s*['\"](\w+)['\"]"
+)
+
+# Accounts that exist out of the box; anything else needs framework config.
+_STANDARD_ACCOUNTS = {
+    "QBCore": {"cash", "bank", "crypto"},
+    "ESX": {"money", "bank"},
+}
+
+
+def extract_money_accounts(files: "list[dict]") -> "list[str]":
+    code = _all_lua_code(files)
+    accounts: "list[str]" = []
+    seen = set()
+    for name in _MONEY_ACCOUNT_RE.findall(code):
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            accounts.append(name)
+    return accounts
+
+
+# ─── Database ─────────────────────────────────────────────────────────────────
+
+_DB_USAGE_RE = re.compile(r"\bMySQL\.|exports\.oxmysql|exports\[['\"]oxmysql['\"]\]")
+# CREATE TABLE statements embedded in Lua strings or .sql files.
+_CREATE_TABLE_RE = re.compile(
+    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?\w+`?\s*\(.*?\)\s*(?:ENGINE[^;]*)?;?",
+    re.IGNORECASE | re.DOTALL,
+)
+_SQL_TABLE_REF_RE = re.compile(
+    r"(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
+)
+_SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
+
+
+def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
+    """Returns {uses_db, sql_files, create_statements, tables}."""
+    code = _all_lua_code(files)
+    sql_files = [f["name"] for f in files if f.get("name", "").lower().endswith(".sql")]
+    uses_db = bool(
+        sql_files
+        or _DB_USAGE_RE.search(code)
+        or any(d.lower() == "oxmysql" for d in deps)
+    )
+
+    create_statements: "list[str]" = []
+    for f in files:
+        if f.get("name", "").lower().endswith(".sql"):
+            create_statements.extend(
+                s.strip() for s in _CREATE_TABLE_RE.findall(f.get("content", ""))
+            )
+    if not create_statements:
+        create_statements = [s.strip() for s in _CREATE_TABLE_RE.findall(code)]
+
+    tables: "list[str]" = []
+    seen = set()
+    for chunk in re.findall(r"['\"]([^'\"]*)['\"]|\[\[(.*?)\]\]", code, re.DOTALL):
+        sql = chunk[0] or chunk[1]
+        if not _SQL_VERB_RE.search(sql):
+            continue
+        for t in _SQL_TABLE_REF_RE.findall(sql):
+            if t.lower() not in seen:
+                seen.add(t.lower())
+                tables.append(t)
+
+    return {
+        "uses_db": uses_db,
+        "sql_files": sql_files,
+        "create_statements": create_statements,
+        "tables": tables,
+    }
+
+
+# ─── Config keys ──────────────────────────────────────────────────────────────
+
+_CONFIG_ENTRY_RE = re.compile(
+    r"^\s*(Config\.\w+)\s*=\s*(.+?)\s*$", re.MULTILINE
+)
+_MAX_CONFIG_ENTRIES = 15
+
+
+def extract_config_entries(files: "list[dict]") -> "list[tuple[str, str, str]]":
+    """Top-level Config.* assignments as (key, value, trailing comment)."""
+    cfg = _find_file(files, "config.lua")
+    if not cfg:
+        return []
+    entries: "list[tuple[str, str, str]]" = []
+    for key, rest in _CONFIG_ENTRY_RE.findall(cfg.get("content", "")):
+        comment = ""
+        value = rest
+        if "--" in rest:
+            value, comment = rest.split("--", 1)
+            value, comment = value.strip(), comment.strip()
+        if value.startswith("{") and "}" not in value:
+            value = "{ … }"  # multi-line table — show a placeholder
+        value = value.rstrip(",").strip()
+        entries.append((key, value, comment))
+        if len(entries) >= _MAX_CONFIG_ENTRIES:
+            break
+    return entries
+
+
+# ─── README assembly ──────────────────────────────────────────────────────────
+
+def _resource_slug(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", (title or "").lower()).strip("_")
+    return slug[:40] or "rpforge_script"
+
+
+def build_readme(
+    files: "list[dict]",
+    framework: str,
+    title: str,
+    installation_notes: str = "",
+) -> str:
+    manifest = _find_file(files, "fxmanifest.lua")
+    deps = extract_dependencies(manifest["content"]) if manifest else []
+    items = extract_items(files)
+    accounts = extract_money_accounts(files)
+    db = extract_database_info(files, deps)
+    config_entries = extract_config_entries(files)
+    slug = _resource_slug(title)
+    standard = _STANDARD_ACCOUNTS.get(framework, _STANDARD_ACCOUNTS["QBCore"])
+
+    lines: "list[str]" = [
+        f"# {title or 'Generated Resource'}",
+        "",
+        f"A {framework} FiveM resource generated by RP Forge ScriptForge.",
+        "",
+        "## Dependencies",
+        "",
+    ]
+
+    if deps:
+        lines.append("Make sure these resources are installed and started **before** this one:")
+        lines.append("")
+        lines.extend(f"- `{d}`" for d in deps)
+    else:
+        lines.append("No external resource dependencies declared in `fxmanifest.lua`.")
+    lines.append("")
+
+    if items:
+        if framework == "QBCore":
+            lines += [
+                "## Required Items",
+                "",
+                "This script references the following items. Add any that don't already",
+                "exist to `qb-core/shared/items.lua` (adjust label/weight/image to taste):",
+                "",
+                "```lua",
+            ]
+            lines.extend(_item_definition(i) for i in items)
+            lines += ["```", ""]
+        elif framework == "ESX":
+            lines += [
+                "## Required Items",
+                "",
+                "This script references the following items. Register any that don't",
+                "already exist in your `items` database table:",
+                "",
+                "```sql",
+            ]
+            lines.extend(
+                f"INSERT INTO `items` (`name`, `label`, `weight`) VALUES "
+                f"('{i}', '{i.replace('_', ' ').title()}', 100);"
+                for i in items
+            )
+            lines += ["```", ""]
+        else:
+            lines += [
+                "## Required Items",
+                "",
+                "This script references the following item names — make sure your",
+                "inventory system knows them:",
+                "",
+            ]
+            lines.extend(f"- `{i}`" for i in items)
+            lines.append("")
+
+    if accounts:
+        lines += ["## Money Accounts", ""]
+        lines.append("Accounts used by this script: " + ", ".join(f"`{a}`" for a in accounts))
+        non_standard = [a for a in accounts if a.lower() not in standard]
+        if non_standard:
+            lines.append("")
+            for a in non_standard:
+                lines.append(
+                    f"> ⚠️ `{a}` is not a standard {framework} account/money type — add it to "
+                    f"your {'QBCore money config (`qb-core/config.lua`)' if framework == 'QBCore' else 'framework account configuration'} "
+                    "before starting the resource."
+                )
+        lines.append("")
+
+    if db["uses_db"]:
+        lines += ["## Database Setup", ""]
+        lines.append("This resource uses **oxmysql** — it must be installed and started first.")
+        lines.append("")
+        if db["sql_files"]:
+            for name in db["sql_files"]:
+                lines.append(f"Run the included `{name}` against your server database before first start.")
+            lines.append("")
+        if db["create_statements"] and not db["sql_files"]:
+            lines.append("Run this SQL against your server database before first start:")
+            lines += ["", "```sql"]
+            for stmt in db["create_statements"]:
+                lines.append(stmt if stmt.endswith(";") else stmt + ";")
+            lines += ["```", ""]
+        if not db["sql_files"] and not db["create_statements"] and db["tables"]:
+            lines.append(
+                "Queries reference the following table(s) — make sure they exist: "
+                + ", ".join(f"`{t}`" for t in db["tables"])
+            )
+            lines.append("")
+
+    if config_entries:
+        lines += [
+            "## Configuration",
+            "",
+            "Review these values in `config.lua` before going live:",
+            "",
+            "| Key | Default | Notes |",
+            "|-----|---------|-------|",
+        ]
+        for key, value, comment in config_entries:
+            value = value.replace("|", "\\|")
+            comment = comment.replace("|", "\\|")
+            lines.append(f"| `{key}` | `{value}` | {comment} |")
+        lines.append("")
+
+    lines += [
+        "## Installation",
+        "",
+        f"1. Drop this folder into your server's `resources/` directory (e.g. `resources/{slug}/`).",
+    ]
+    if deps:
+        lines.append(
+            "2. Make sure the dependencies above are started before this resource in `server.cfg`."
+        )
+        step = 3
+    else:
+        step = 2
+    lines.append(f"{step}. Add `ensure {slug}` to your `server.cfg`.")
+    if db["uses_db"]:
+        step += 1
+        lines.append(f"{step}. Apply the database setup above.")
+    step += 1
+    lines.append(f"{step}. Review `config.lua`, then restart the server (or `refresh` + `ensure {slug}`).")
+
+    if installation_notes:
+        lines += ["", "## Notes from the Generator", "", installation_notes.strip()]
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def build_readme_file(
+    files: "list[dict]",
+    framework: str,
+    title: str,
+    installation_notes: str = "",
+) -> Optional[dict]:
+    """README.md as a result-file dict, or None when the output already has one."""
+    if not files or _find_file(files, "readme.md") is not None:
+        return None
+    return {
+        "name": "README.md",
+        "language": "markdown",
+        "content": build_readme(files, framework, title, installation_notes),
+    }

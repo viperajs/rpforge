@@ -1,0 +1,302 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { useToast } from '../lib/toast';
+import AuthModal from '../components/AuthModal';
+import Spinner from '../components/Spinner';
+import {
+  downloadFile,
+  formatContent,
+  formatShortDate,
+  safeFilename,
+} from '../lib/format';
+import { notifyCreditsChanged, useCredits } from '../lib/credits';
+import type { Generation } from '../types';
+
+const TYPE_ICONS: Record<string, string> = {
+  lore: '🏴', mission: '🎯', npc: '👤', business: '🏢', script: '⚙️', convert: '🔄', from_prompt: '✨', script_prompt: '💡',
+};
+const TYPE_LABELS: Record<string, string> = {
+  lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Convert', from_prompt: 'AI Generated', script_prompt: 'Script Prompt',
+};
+
+export default function Dashboard() {
+  const { token, user } = useAuth();
+  const { show } = useToast();
+  const [params, setParams] = useSearchParams();
+  const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
+  const { credits } = useCredits();
+  const [history, setHistory] = useState<Generation[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState<Generation | null>(null);
+
+  useEffect(() => {
+    if (!token) { setLoading(false); return; }
+    setLoading(true);
+    apiFetch<Generation[]>('/user/generations')
+      .then(setHistory)
+      .catch(() => setHistory([]))
+      .finally(() => setLoading(false));
+  }, [token]);
+
+  useEffect(() => {
+    if (params.get('success') === '1') {
+      show('Payment successful! Credits added to your balance.', 'success');
+      notifyCreditsChanged();
+      params.delete('success');
+      setParams(params, { replace: true });
+    }
+  }, [params, setParams, show]);
+
+  const successCount = useMemo(
+    () => (history || []).filter((g) => g.output).length,
+    [history],
+  );
+
+  if (!token) {
+    return (
+      <>
+        <div className="min-h-[80vh] flex items-center justify-center px-4">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="text-center max-w-sm"
+          >
+            <div className="text-5xl mb-4">🔒</div>
+            <h2 className="text-2xl font-bold mb-2 font-display">Sign In Required</h2>
+            <p className="text-gray-500 text-sm mb-6">
+              Create a free account to access your dashboard and generation history.
+            </p>
+            <div className="flex gap-3 justify-center">
+              <button onClick={() => setModalMode('login')} className="btn-outline">Log In</button>
+              <button onClick={() => setModalMode('register')} className="btn-primary">Create Account</button>
+            </div>
+          </motion.div>
+        </div>
+        <AuthModal mode={modalMode} onClose={() => setModalMode(null)} onSwitchMode={setModalMode} />
+      </>
+    );
+  }
+
+  function exportAll(format: 'txt' | 'json') {
+    const gens = (history || []).filter((g) => g.output);
+    if (!gens.length) { show('No successful generations to export.', 'info'); return; }
+    if (format === 'json') {
+      downloadFile(JSON.stringify(gens.map((g) => g.output), null, 2), 'rpforge_all.json', 'application/json');
+    } else {
+      let text = 'RP FORGE — All Generations\n' + '='.repeat(30) + '\n\n';
+      gens.forEach((g) => {
+        const r: any = g.output!;
+        text += `${r.title || '(untitled)'}\n${'-'.repeat((r.title || '').length)}\n`;
+        (r.sections || []).forEach((s: any) => { text += `\n${s.heading.toUpperCase()}\n${s.content}\n`; });
+        text += '\n\n';
+      });
+      downloadFile(text, 'rpforge_all.txt', 'text/plain');
+    }
+    show('Downloaded!', 'success');
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 pb-16 pt-8">
+      <div className="flex items-center justify-between flex-wrap gap-4 mb-8">
+        <div>
+          <h1 className="text-2xl font-black mb-0.5 font-display">Dashboard</h1>
+          <p className="text-gray-500 text-sm">{user?.email}</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={() => exportAll('txt')} className="btn-ghost text-sm">Export All TXT</button>
+          <button onClick={() => exportAll('json')} className="btn-ghost text-sm">Export All JSON</button>
+          <Link to="/generator" className="btn-primary text-sm">New Generation →</Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+        <StatCard label="Credits"     value={credits !== null ? `⚡ ${credits}` : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
+        <StatCard label="Generated"   value={history ? String(successCount) : '—'} color="text-white" />
+        <StatCard label="This Account" value={user ? String(user.generations_used ?? '—') : '—'} color="text-gray-300" />
+        <StatCard label="Cost"        value="1 credit / gen" color="text-green-400" />
+      </div>
+
+      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 mb-8">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="font-semibold text-sm text-white mb-1">Credit Balance</div>
+            <p className="text-gray-500 text-xs">
+              1 credit = 1 generation · credits never expire · failed generations are free
+            </p>
+          </div>
+          <div className="flex items-center gap-4">
+            <span className={`text-2xl font-black ${credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
+              ⚡ {credits ?? '—'}
+            </span>
+            <Link to="/pricing" className="btn-primary text-sm">Buy Credits →</Link>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
+          <h2 className="font-bold text-white">Recent Generations</h2>
+          <span className="text-gray-600 text-xs">Last 10</span>
+        </div>
+
+        {loading && (
+          <div className="px-5 py-10 text-center">
+            <div className="mx-auto mb-3 flex justify-center"><Spinner size={28} /></div>
+            <p className="text-gray-600 text-sm">Loading history…</p>
+          </div>
+        )}
+
+        {!loading && history && history.length === 0 && (
+          <div className="px-5 py-12 text-center">
+            <div className="text-4xl mb-3">📭</div>
+            <p className="text-gray-500">No generations yet.</p>
+            <Link to="/generator" className="btn-primary mt-4 inline-flex text-sm">Start Generating →</Link>
+          </div>
+        )}
+
+        {!loading && history && history.length > 0 && (
+          <div className="divide-y divide-[#1a1a1a]">
+            {history.map((gen) => (
+              <HistoryRow
+                key={gen.id}
+                gen={gen}
+                onOpen={() => gen.output && setDetail(gen)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <DetailModal gen={detail} onClose={() => setDetail(null)} />
+    </div>
+  );
+}
+
+function StatCard({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5"
+    >
+      <div className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">{label}</div>
+      <div className={`text-2xl font-black ${color} capitalize`}>{value}</div>
+    </motion.div>
+  );
+}
+
+function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
+  const failed = !gen.output;
+  const title = (gen.output as any)?.title || 'Failed generation';
+  const icon = TYPE_ICONS[gen.type] || '⚡';
+  const label = TYPE_LABELS[gen.type] || gen.type;
+  const wc = (gen.output as any)?.word_count;
+  const tags: string[] = (gen.output as any)?.tags?.slice?.(0, 3) || [];
+
+  return (
+    <div
+      onClick={failed ? undefined : onOpen}
+      className={`flex items-center gap-4 px-5 py-4 transition-colors ${
+        failed ? 'opacity-50' : 'hover:bg-[#161616] cursor-pointer'
+      }`}
+    >
+      <div className="w-10 h-10 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg">
+        {icon}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-semibold text-sm text-white truncate">{title}</span>
+          {failed && <span className="badge badge-red">Failed</span>}
+        </div>
+        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+          <span className="badge badge-amber text-xs">{label}</span>
+          {tags.map((t, i) => (
+            <span key={i} className="text-gray-600 text-xs">{t}</span>
+          ))}
+        </div>
+      </div>
+      <div className="text-right flex-shrink-0">
+        <div className="text-gray-500 text-xs">{formatShortDate(gen.created_at)}</div>
+        {wc ? <div className="text-gray-600 text-xs mt-0.5">{wc} words</div> : null}
+      </div>
+      {!failed && <span className="text-gray-700 text-sm">›</span>}
+    </div>
+  );
+}
+
+function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => void }) {
+  if (!gen || !gen.output) return null;
+  const result: any = gen.output;
+
+  function exportTXT() {
+    let text = `${result.title}\n${'='.repeat((result.title || '').length)}\n\n`;
+    (result.sections || []).forEach((s: any) => { text += `${s.heading.toUpperCase()}\n${s.content}\n\n`; });
+    downloadFile(text, `${safeFilename(result.title)}.txt`, 'text/plain');
+  }
+
+  function exportJSON() {
+    downloadFile(JSON.stringify(result, null, 2), `${safeFilename(result.title)}.json`, 'application/json');
+  }
+
+  const date = new Date(
+    gen.created_at.endsWith('Z') || /[+-]\d\d:?\d\d$/.test(gen.created_at)
+      ? gen.created_at
+      : `${gen.created_at}Z`,
+  ).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="modal-overlay"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 20, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: 'spring', damping: 24, stiffness: 260 }}
+        className="modal-box max-w-2xl w-full max-h-[85vh] overflow-y-auto"
+        style={{ maxWidth: 680 }}
+      >
+        <div className="flex items-start justify-between mb-5">
+          <div>
+            <h2 className="text-xl font-bold font-display">{result.title || 'Generation'}</h2>
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <span className="badge badge-amber">{TYPE_LABELS[gen.type] || gen.type}</span>
+              <span className="text-gray-600 text-xs">{date}</span>
+              {result.word_count ? (
+                <span className="text-gray-600 text-xs">{result.word_count} words</span>
+              ) : null}
+            </div>
+          </div>
+          <button onClick={onClose} className="text-gray-500 hover:text-white text-xl ml-4 flex-shrink-0">✕</button>
+        </div>
+
+        <div className="space-y-3">
+          {(result.sections || []).map((s: any, i: number) => (
+            <div key={i} className="output-section visible">
+              <h3>{s.heading}</h3>
+              <div
+                className="text-gray-300 text-sm leading-relaxed"
+                dangerouslySetInnerHTML={{ __html: formatContent(s.content) }}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex gap-2 mt-5 pt-4 border-t border-[#222]">
+          <button onClick={exportTXT} className="btn-ghost text-sm">Export TXT</button>
+          <button onClick={exportJSON} className="btn-ghost text-sm">Export JSON</button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}

@@ -1,28 +1,82 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 import json
+import logging
 import os
 from dotenv import load_dotenv
 
-from models import User, Generation, get_db, create_tables
-from auth import hash_password, verify_password, create_access_token, get_current_user
-from ai_generator import generate_gang_lore, generate_mission, generate_npc, generate_business, generate_script, convert_script
-from stripe_handler import create_checkout_session, handle_webhook, PLAN_LIMITS
+logger = logging.getLogger("rpforge")
+logging.basicConfig(level=logging.INFO)
+
+from models import User, Generation, StripeEvent, AdminAction, get_db, create_tables
+from auth import (
+    hash_password, verify_password, create_access_token, get_current_user,
+    create_email_token, verify_email_token,
+)
+from ai_generator import (
+    generate_gang_lore, generate_mission, generate_npc, generate_business,
+    generate_script, convert_script, chat_script,
+    classify_description, build_optimized_prompt, generate_from_prompt,
+    expand_script_prompt, UnusableOutputError,
+)
+from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
+from security import is_valid_email, is_disposable_email, normalize_email, client_ip
+from rate_limit import limit_login, limit_register, make_generation_limiter
+
+# Welcome credits granted on signup so new users can try before buying.
+TRIAL_CREDITS = 3
 
 load_dotenv()
 
 app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs")
 
+# Localhost dev origins are only allowed outside production. In production
+# (RPFORGE_ENV != "development") CORS is restricted to the explicit CORS_ORIGINS
+# domains — no hardcoded localhost, no wildcard.
+_dev_origins = [
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+    "http://localhost:5501",
+    "http://127.0.0.1:5501",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+_is_dev = os.environ.get("RPFORGE_ENV", "development").lower() == "development"
+_extra = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+_allowed_origins = (_dev_origins if _is_dev else []) + _extra
+if not _allowed_origins:
+    logger.warning(
+        "No CORS origins configured (RPFORGE_ENV=%s, CORS_ORIGINS empty). "
+        "Browser clients will be blocked until CORS_ORIGINS is set.",
+        os.environ.get("RPFORGE_ENV"),
+    )
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # Restrict to your domain in production
+    allow_origins=_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Stripe-Signature"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Baseline hardening headers on every response. HSTS is only emitted when
+    the request arrived over HTTPS (harmless, and avoids breaking local http)."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-XSS-Protection"] = "0"
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    return response
 
 
 @app.on_event("startup")
@@ -30,85 +84,165 @@ async def startup():
     create_tables()
 
 
+# Generation guard: per-user + per-IP rate limit, then require a verified email.
+_generation_rate_limit = make_generation_limiter()
+
+
+def require_verified(current_user: User = Depends(_generation_rate_limit)) -> User:
+    """Rate-limited + verified-email gate for credit-consuming generation.
+
+    Credits are granted at signup but stay unusable until the email is verified —
+    this is the anti-farming control. Existing (pre-verification) users were
+    grandfathered to verified by _migrate_security so they are unaffected.
+    """
+    if not current_user.email_verified:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "email_unverified",
+                "message": "Verify your email before using credits. Check your inbox for the verification link.",
+            },
+        )
+    return current_user
+
+
 # ─── Pydantic Schemas ─────────────────────────────────────────────────────────
 
+# Input length caps: every free-text field is bounded so a single request can't
+# be inflated into a huge (and expensive) model call. Short dropdown-style fields
+# get tight caps; long free-text fields get generous but finite ones.
+
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
 
 class LoreRequest(BaseModel):
-    name: str
-    zone: str
-    style: str
-    tone: str
+    name: str = Field(max_length=100)
+    zone: str = Field(max_length=100)
+    style: str = Field(max_length=100)
+    tone: str = Field(max_length=100)
 
 class MissionRequest(BaseModel):
-    mission_type: str
-    difficulty: str
-    players: str
-    setting: str
+    mission_type: str = Field(max_length=100)
+    difficulty: str = Field(max_length=60)
+    players: str = Field(max_length=60)
+    setting: str = Field(max_length=200)
 
 class NPCRequest(BaseModel):
-    role: str
-    personality: str
-    backstory_depth: str
+    role: str = Field(max_length=100)
+    personality: str = Field(max_length=200)
+    backstory_depth: str = Field(max_length=60)
 
 class BusinessRequest(BaseModel):
-    business_type: str
+    business_type: str = Field(max_length=100)
     is_front: bool
-    gang_name: Optional[str] = ""
+    gang_name: Optional[str] = Field(default="", max_length=100)
 
 class ScriptRequest(BaseModel):
-    description: str
-    framework: str                  # ESX | QBCore | Standalone
-    features: Optional[str] = ""   # comma-separated hints
+    description: str = Field(max_length=6000)
+    framework: str = Field(max_length=40)      # QBCore | ESX | Qbox | Standalone
+    features: Optional[str] = Field(default="", max_length=2000)  # comma-separated hints
 
 class ConvertRequest(BaseModel):
-    code: str
-    from_framework: str
-    to_framework: str
+    code: str = Field(max_length=60000)
+    from_framework: str = Field(max_length=40)
+    to_framework: str = Field(max_length=40)
 
-class CheckoutRequest(BaseModel):
-    plan: str
-    success_url: str = "http://localhost:5500/dashboard.html?success=1"
-    cancel_url: str = "http://localhost:5500/pricing.html"
+class ChatMessageReq(BaseModel):
+    role: str = Field(max_length=20)           # "user" | "assistant"
+    content: str = Field(max_length=8000)
+
+class ScriptChatRequest(BaseModel):
+    framework: str = Field(max_length=40)
+    features: Optional[str] = Field(default="", max_length=2000)
+    messages: list[ChatMessageReq] = Field(max_length=40)
+
+class ClassifyRequest(BaseModel):
+    description: str = Field(max_length=6000)
+
+class BuildPromptRequest(BaseModel):
+    description: str = Field(max_length=6000)
+    content_type: str = Field(max_length=60)
+    context: dict = {}
+
+class FromPromptRequest(BaseModel):
+    prompt: str = Field(max_length=8000)
+    content_type: str = Field(default="mixed", max_length=60)
+    length: str = Field(default="standard", max_length=40)
+    context: dict = {}
+
+class ExpandPromptRequest(BaseModel):
+    idea: str = Field(max_length=4000)
+    framework: str = Field(default="QBCore", max_length=40)
+
+class PurchaseRequest(BaseModel):
+    pack: str = Field(max_length=40)
+    success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
+    cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
 
 @app.post("/auth/register", tags=["auth"])
-async def register(req: RegisterRequest, db: Session = Depends(get_db)):
-    if db.query(User).filter(User.email == req.email).first():
+async def register(
+    req: RegisterRequest,
+    request: Request,
+    _: None = Depends(limit_register),
+    db: Session = Depends(get_db),
+):
+    email = normalize_email(req.email)
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if is_disposable_email(email):
+        raise HTTPException(
+            status_code=400,
+            detail="Disposable email addresses are not allowed. Use a permanent email.",
+        )
+    if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
     if len(req.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
     user = User(
-        email=req.email,
+        email=email,
         password_hash=hash_password(req.password),
-        plan="free",
         generations_used=0,
-        generations_limit=PLAN_LIMITS["free"],
+        # Credits are granted now but only become usable after email verification
+        # (require_verified) — this is the anti-farming gate.
+        credits=TRIAL_CREDITS,
+        email_verified=False,
+        signup_ip=client_ip(request),
     )
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    # No email-delivery service is wired up yet, so surface the verification
+    # token here and log it. Replace this with a real email send before launch.
+    verify_token = create_email_token(user.id)
+    logger.info("email verification token issued for user %s", user.id)
 
     token = create_access_token({"sub": user.id})
     return {
         "access_token": token,
         "token_type": "bearer",
         "user": _user_dict(user),
+        "verification_required": True,
+        "verification_token": verify_token,  # TODO: deliver via email instead of returning
     }
 
 
 @app.post("/auth/login", tags=["auth"])
-async def login(req: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == req.email).first()
+async def login(
+    req: LoginRequest,
+    _: None = Depends(limit_login),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.email == normalize_email(req.email)).first()
     if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
@@ -118,6 +252,20 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
         "token_type": "bearer",
         "user": _user_dict(user),
     }
+
+
+@app.post("/auth/verify", tags=["auth"])
+async def verify_email(token: str, db: Session = Depends(get_db)):
+    """Consume an email-verification token and mark the account verified."""
+    user_id = verify_email_token(token)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
+    user.email_verified = True
+    db.commit()
+    return {"ok": True, "email_verified": True}
 
 
 @app.get("/auth/me", tags=["auth"])
@@ -131,29 +279,51 @@ def _user_dict(user: User) -> dict:
     return {
         "id": user.id,
         "email": user.email,
-        "plan": user.plan,
+        "credits": user.credits or 0,
         "generations_used": user.generations_used,
-        "generations_limit": user.generations_limit,
         "is_admin": user.is_admin,
+        "email_verified": bool(user.email_verified),
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
 
 
-def _check_limit(user: User):
-    if user.generations_used >= user.generations_limit:
+def _check_credits(user: User):
+    if (user.credits or 0) < 1:
         raise HTTPException(
             status_code=402,
             detail={
-                "error": "generation_limit_reached",
-                "message": "You have reached your generation limit for this plan.",
-                "used": user.generations_used,
-                "limit": user.generations_limit,
-                "plan": user.plan,
+                "error": "insufficient_credits",
+                "message": "You're out of credits. Buy a credit pack to keep generating.",
+                "credits": 0,
             },
         )
 
 
+def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str):
+    """Record a failed generation (never charged — output is None) and surface
+    an explicit no-credit-charged error to the user. Covers every failure path:
+    exceptions, timeouts, model errors, and unusable/empty output."""
+    _save_generation(db, user, gen_type, input_params, None)
+    raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
+
+
+def _lore_output_usable(output: Optional[dict]) -> bool:
+    """Prose generations (lore/mission/npc/business/from-prompt) are usable when
+    any section — or the raw text — has content."""
+    o = output or {}
+    if (o.get("raw") or "").strip():
+        return True
+    return any((s.get("content") or "").strip() for s in o.get("sections") or [])
+
+
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict]) -> Generation:
+    """Record a generation and charge for it. Successful generations (including
+    truncated ones — the user got output) cost 1 credit; failed generations
+    (output is None) are recorded for stats but never charged.
+
+    Callers must only pass non-None output that passed a usability check
+    (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
+    never fails outright, so 'not None' alone does NOT mean usable."""
     gen = Generation(
         user_id=user.id,
         type=gen_type,
@@ -161,27 +331,41 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         output=json.dumps(output) if output is not None else None,
     )
     db.add(gen)
-    user.generations_used += 1
+    user.generations_used += 1  # lifetime counter, stats only
+    if output is not None:
+        user.credits = max(0, (user.credits or 0) - 1)
     db.commit()
     db.refresh(gen)
     return gen
 
 
 # ─── Generators ───────────────────────────────────────────────────────────────
+#
+# DEPRECATED (2026-07-08): /generate/lore, /generate/mission, /generate/npc and
+# /generate/business are the old per-type form endpoints, and the lore
+# prompt-builder flow (/generate/classify → /generate/build-prompt →
+# /generate/from-prompt) was the AI Generator UI until 2026-07-09, when the UI
+# became the ScriptForge Prompt Builder (/generate/expand-prompt). All legacy
+# endpoints stay functional because existing history items reference them and
+# external callers may still use them — do not remove without an API
+# deprecation cycle.
 
 @app.post("/generate/lore", tags=["generate"])
 async def gen_lore(
     req: LoreRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await generate_gang_lore(req.name, req.zone, req.style, req.tone)
-    except Exception as e:
-        _save_generation(db, current_user, "lore", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except Exception:
+        logger.exception("lore generation failed")
+        _fail_no_charge(db, current_user, "lore", req.model_dump(), "AI generation failed.")
+
+    if not _lore_output_usable(output):
+        _fail_no_charge(db, current_user, "lore", req.model_dump(), "The AI returned empty content.")
 
     gen = _save_generation(db, current_user, "lore", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
@@ -190,16 +374,19 @@ async def gen_lore(
 @app.post("/generate/mission", tags=["generate"])
 async def gen_mission(
     req: MissionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await generate_mission(req.mission_type, req.difficulty, req.players, req.setting)
-    except Exception as e:
-        _save_generation(db, current_user, "mission", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except Exception:
+        logger.exception("mission generation failed")
+        _fail_no_charge(db, current_user, "mission", req.model_dump(), "AI generation failed.")
+
+    if not _lore_output_usable(output):
+        _fail_no_charge(db, current_user, "mission", req.model_dump(), "The AI returned empty content.")
 
     gen = _save_generation(db, current_user, "mission", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
@@ -208,16 +395,19 @@ async def gen_mission(
 @app.post("/generate/npc", tags=["generate"])
 async def gen_npc(
     req: NPCRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await generate_npc(req.role, req.personality, req.backstory_depth)
-    except Exception as e:
-        _save_generation(db, current_user, "npc", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except Exception:
+        logger.exception("npc generation failed")
+        _fail_no_charge(db, current_user, "npc", req.model_dump(), "AI generation failed.")
+
+    if not _lore_output_usable(output):
+        _fail_no_charge(db, current_user, "npc", req.model_dump(), "The AI returned empty content.")
 
     gen = _save_generation(db, current_user, "npc", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
@@ -226,16 +416,19 @@ async def gen_npc(
 @app.post("/generate/business", tags=["generate"])
 async def gen_business(
     req: BusinessRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await generate_business(req.business_type, req.is_front, req.gang_name or "")
-    except Exception as e:
-        _save_generation(db, current_user, "business", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except Exception:
+        logger.exception("business generation failed")
+        _fail_no_charge(db, current_user, "business", req.model_dump(), "AI generation failed.")
+
+    if not _lore_output_usable(output):
+        _fail_no_charge(db, current_user, "business", req.model_dump(), "The AI returned empty content.")
 
     gen = _save_generation(db, current_user, "business", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
@@ -244,34 +437,164 @@ async def gen_business(
 @app.post("/generate/script", tags=["generate"])
 async def gen_script(
     req: ScriptRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await generate_script(req.description, req.framework, req.features or "")
-    except Exception as e:
-        _save_generation(db, current_user, "script", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except UnusableOutputError as e:
+        # Our own curated, non-sensitive message — safe to surface to the user.
+        _fail_no_charge(db, current_user, "script", req.model_dump(), f"AI generation failed: {e}.")
+    except Exception:
+        logger.exception("script generation failed")
+        _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.")
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output)
+    return {"generation_id": gen.id, "result": output}
+
+
+@app.post("/generate/script/chat", tags=["generate"])
+async def gen_script_chat(
+    req: ScriptChatRequest,
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """Multi-turn script generator. Counts toward usage ONLY when a full script is returned."""
+    if not req.messages:
+        raise HTTPException(status_code=400, detail="messages array is empty")
+    if req.messages[-1].role != "user":
+        raise HTTPException(status_code=400, detail="last message must be from the user")
+    _check_credits(current_user)
+
+    try:
+        output = await chat_script(
+            [m.model_dump() for m in req.messages],
+            req.framework,
+            req.features or "",
+        )
+    except UnusableOutputError as e:
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
+    except Exception:
+        logger.exception("script chat generation failed")
+        raise HTTPException(status_code=500, detail="AI generation failed. No credit was charged.")
+
+    if output.get("type") == "script":
+        result = output.get("result") or {}
+        input_params = {
+            "framework": req.framework,
+            "features":  req.features or "",
+            "messages":  [m.model_dump() for m in req.messages],
+        }
+        gen = _save_generation(db, current_user, "script", input_params, result)
+        return {
+            "generation_id": gen.id,
+            "type":          "script",
+            "result":        result,
+        }
+
+    # Question — don't charge the user yet
+    return {
+        "type": "question",
+        "text": output.get("text", ""),
+    }
+
+
+# ─── Prompt-builder flow (new flexible AI Generator) ─────────────────────────
+
+@app.post("/generate/classify", tags=["generate"])
+async def gen_classify(
+    req: ClassifyRequest,
+    current_user: User = Depends(_generation_rate_limit),
+):
+    """Classify a free-text description. Does NOT count toward the user's generation
+    limit — this is called on every debounced keystroke."""
+    try:
+        return await classify_description(req.description)
+    except Exception:
+        logger.exception("classification failed")
+        raise HTTPException(status_code=500, detail="Classification failed")
+
+
+@app.post("/generate/build-prompt", tags=["generate"])
+async def gen_build_prompt(
+    req: BuildPromptRequest,
+    current_user: User = Depends(_generation_rate_limit),
+):
+    """Fill the matching template with the supplied context. Pure string templating —
+    no model call, no usage cost."""
+    try:
+        return await build_optimized_prompt(req.description, req.content_type, req.context or {})
+    except Exception:
+        logger.exception("prompt build failed")
+        raise HTTPException(status_code=500, detail="Prompt build failed")
+
+
+@app.post("/generate/from-prompt", tags=["generate"])
+async def gen_from_prompt(
+    req: FromPromptRequest,
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """Final generation step of the prompt-builder flow. Counts toward the limit."""
+    _check_credits(current_user)
+    output: Optional[dict] = None
+    try:
+        output = await generate_from_prompt(req.prompt, req.content_type, req.length, req.context or {})
+    except Exception:
+        logger.exception("from_prompt generation failed")
+        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "AI generation failed.")
+
+    if not _lore_output_usable(output):
+        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "The AI returned empty content.")
+
+    gen = _save_generation(db, current_user, "from_prompt", req.model_dump(), output)
+    return {"generation_id": gen.id, "result": output}
+
+
+@app.post("/generate/expand-prompt", tags=["generate"])
+async def gen_expand_prompt(
+    req: ExpandPromptRequest,
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """ScriptForge Prompt Builder (the AI Generator UI since 2026-07-09): expand
+    a rough idea into a detailed ScriptForge prompt. A real model generation,
+    so it follows the standard rule — 1 credit on success, none on failure."""
+    idea = req.idea.strip()
+    if len(idea) < 3:
+        raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    _check_credits(current_user)
+    output: Optional[dict] = None
+    try:
+        output = await expand_script_prompt(idea, req.framework)
+    except Exception:
+        logger.exception("script_prompt generation failed")
+        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.")
+
+    if not ((output or {}).get("prompt") or "").strip():
+        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.")
+
+    gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
 
 
 @app.post("/generate/convert", tags=["generate"])
 async def gen_convert(
     req: ConvertRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_limit(current_user)
+    _check_credits(current_user)
     output: Optional[dict] = None
     try:
         output = await convert_script(req.code, req.from_framework, req.to_framework)
-    except Exception as e:
-        _save_generation(db, current_user, "convert", req.model_dump(), None)
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}")
+    except UnusableOutputError as e:
+        _fail_no_charge(db, current_user, "convert", req.model_dump(), f"AI generation failed: {e}.")
+    except Exception:
+        logger.exception("convert generation failed")
+        _fail_no_charge(db, current_user, "convert", req.model_dump(), "AI generation failed.")
 
     gen = _save_generation(db, current_user, "convert", req.model_dump(), output)
     return {"generation_id": gen.id, "result": output}
@@ -281,16 +604,18 @@ async def gen_convert(
 
 @app.get("/user/generations", tags=["user"])
 async def get_generations(
+    type: Optional[str] = None,
+    limit: int = 10,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    gens = (
-        db.query(Generation)
-        .filter(Generation.user_id == current_user.id)
-        .order_by(Generation.created_at.desc())
-        .limit(10)
-        .all()
-    )
+    limit = max(1, min(limit, 200))
+    q = db.query(Generation).filter(Generation.user_id == current_user.id)
+    if type:
+        types = [t.strip() for t in type.split(",") if t.strip()]
+        if types:
+            q = q.filter(Generation.type.in_(types))
+    gens = q.order_by(Generation.created_at.desc()).limit(limit).all()
     return [
         {
             "id": g.id,
@@ -303,27 +628,34 @@ async def get_generations(
     ]
 
 
-@app.get("/user/plan", tags=["user"])
-async def get_plan(current_user: User = Depends(get_current_user)):
-    remaining = max(0, current_user.generations_limit - current_user.generations_used)
+@app.get("/user/credits", tags=["user"])
+async def get_credits(current_user: User = Depends(get_current_user)):
+    return {"credits": current_user.credits or 0}
+
+
+# ─── Credits / Stripe ─────────────────────────────────────────────────────────
+
+@app.get("/credits/packs", tags=["credits"])
+async def credit_packs():
+    """Public pack catalog so the frontend renders prices from one source of truth."""
     return {
-        "plan": current_user.plan,
-        "generations_used": current_user.generations_used,
-        "generations_limit": current_user.generations_limit,
-        "remaining": remaining,
+        key: {
+            "credits":      p["credits"],
+            "amount_cents": p["amount_cents"],
+            "label":        p["label"],
+        }
+        for key, p in CREDIT_PACKS.items()
     }
 
 
-# ─── Stripe ───────────────────────────────────────────────────────────────────
-
-@app.post("/stripe/create-checkout", tags=["stripe"])
-async def stripe_checkout(
-    req: CheckoutRequest,
+@app.post("/credits/purchase", tags=["credits"])
+async def credits_purchase(
+    req: PurchaseRequest,
     current_user: User = Depends(get_current_user),
 ):
     try:
-        url = await create_checkout_session(
-            plan=req.plan,
+        url = await create_credit_checkout(
+            pack=req.pack,
             user_email=current_user.email,
             user_id=current_user.id,
             success_url=req.success_url,
@@ -332,36 +664,63 @@ async def stripe_checkout(
         return {"checkout_url": url}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Stripe error: {e}")
+    except Exception:
+        logger.exception("stripe checkout creation failed")
+        raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
 
 
-@app.post("/stripe/webhook", tags=["stripe"])
+def _apply_credit_purchase(db: Session, event: dict) -> bool:
+    """Grant credits for a completed checkout. Idempotent per Stripe event id —
+    Stripe retries webhook delivery on any non-2xx, and a retry must not grant
+    credits twice. Returns True when credits were granted."""
+    if event.get("type") != "checkout.session.completed":
+        return False
+
+    event_id = event.get("id")
+    if event_id and db.query(StripeEvent).filter(StripeEvent.id == event_id).first():
+        return False
+
+    session_obj = event["data"]["object"]
+    meta = session_obj.get("metadata", {}) or {}
+    user_id_str = meta.get("user_id")
+    try:
+        credits = int(meta.get("credits", 0))
+    except (TypeError, ValueError):
+        credits = 0
+    if not user_id_str or credits <= 0:
+        return False
+
+    user = db.query(User).filter(User.id == int(user_id_str)).first()
+    if not user:
+        return False
+
+    user.credits = (user.credits or 0) + credits
+    user.stripe_customer_id = session_obj.get("customer") or user.stripe_customer_id
+    if event_id:
+        db.add(StripeEvent(id=event_id))
+    db.commit()
+    return True
+
+
+@app.post("/stripe/webhook", tags=["credits"])
 async def stripe_webhook(
     request: Request,
     stripe_signature: Optional[str] = Header(None),
     db: Session = Depends(get_db),
 ):
     payload = await request.body()
+    logger.info("stripe webhook received (%d bytes)", len(payload))
     try:
         event = await handle_webhook(payload, stripe_signature or "")
     except ValueError as e:
+        logger.warning("stripe webhook rejected: %s", e)
         raise HTTPException(status_code=400, detail=str(e))
 
-    if event["type"] == "checkout.session.completed":
-        session_obj = event["data"]["object"]
-        meta = session_obj.get("metadata", {})
-        user_id_str = meta.get("user_id")
-        plan = meta.get("plan", "starter")
-
-        if user_id_str:
-            user = db.query(User).filter(User.id == int(user_id_str)).first()
-            if user:
-                user.plan = plan
-                user.generations_limit = PLAN_LIMITS.get(plan, 20)
-                user.stripe_customer_id = session_obj.get("customer")
-                db.commit()
-
+    granted = _apply_credit_purchase(db, event)
+    logger.info(
+        "stripe webhook processed: id=%s type=%s credits_granted=%s",
+        event.get("id"), event.get("type"), granted,
+    )
     return {"status": "ok"}
 
 
@@ -373,15 +732,32 @@ def _require_admin(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-class SetPlanRequest(BaseModel):
+class AddCreditsRequest(BaseModel):
     user_id: int
-    plan: str
-
-class ResetUsageRequest(BaseModel):
-    user_id: int
+    credits: int   # negative values allowed for corrections/refund reversals
+    reason: Optional[str] = Field(default="", max_length=500)
 
 class ToggleAdminRequest(BaseModel):
     user_id: int
+    reason: Optional[str] = Field(default="", max_length=500)
+
+
+def _log_admin_action(
+    db: Session,
+    actor_id: int,
+    action: str,
+    target_user_id: Optional[int] = None,
+    amount: Optional[int] = None,
+    reason: Optional[str] = None,
+):
+    """Append an immutable audit record for a privileged admin mutation."""
+    db.add(AdminAction(
+        actor_id=actor_id,
+        target_user_id=target_user_id,
+        action=action,
+        amount=amount,
+        reason=(reason or None),
+    ))
 
 
 @app.get("/admin/stats", tags=["admin"])
@@ -398,15 +774,15 @@ async def admin_stats(
     today_gens = db.query(func.count(Generation.id)).filter(Generation.created_at >= today).scalar() or 0
     failed_gens = db.query(func.count(Generation.id)).filter(Generation.output == None).scalar() or 0
 
-    plan_counts = db.query(User.plan, func.count(User.id)).group_by(User.plan).all()
     type_counts = db.query(Generation.type, func.count(Generation.id)).group_by(Generation.type).all()
+    credits_outstanding = db.query(func.coalesce(func.sum(User.credits), 0)).scalar() or 0
 
     return {
         "total_users": total_users,
         "total_generations": total_gens,
         "today_generations": today_gens,
         "failed_generations": failed_gens,
-        "plan_breakdown": {plan: count for plan, count in plan_counts},
+        "credits_outstanding": credits_outstanding,
         "type_breakdown": {t: count for t, count in type_counts},
     }
 
@@ -421,9 +797,8 @@ async def admin_list_users(
         {
             "id": u.id,
             "email": u.email,
-            "plan": u.plan,
+            "credits": u.credits or 0,
             "generations_used": u.generations_used,
-            "generations_limit": u.generations_limit,
             "is_admin": u.is_admin,
             "created_at": u.created_at.isoformat() if u.created_at else None,
         }
@@ -460,35 +835,22 @@ async def admin_generations(
     ]
 
 
-@app.post("/admin/set-plan", tags=["admin"])
-async def admin_set_plan(
-    req: SetPlanRequest,
+@app.post("/admin/add-credits", tags=["admin"])
+async def admin_add_credits(
+    req: AddCreditsRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(_require_admin),
-):
-    if req.plan not in PLAN_LIMITS:
-        raise HTTPException(status_code=400, detail=f"Unknown plan: {req.plan}")
-    user = db.query(User).filter(User.id == req.user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    user.plan = req.plan
-    user.generations_limit = PLAN_LIMITS[req.plan]
-    db.commit()
-    return {"ok": True, "user_id": user.id, "plan": user.plan, "limit": user.generations_limit}
-
-
-@app.post("/admin/reset-usage", tags=["admin"])
-async def admin_reset_usage(
-    req: ResetUsageRequest,
-    db: Session = Depends(get_db),
-    _: User = Depends(_require_admin),
+    current_admin: User = Depends(_require_admin),
 ):
     user = db.query(User).filter(User.id == req.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    user.generations_used = 0
+    user.credits = max(0, (user.credits or 0) + req.credits)
+    _log_admin_action(
+        db, actor_id=current_admin.id, action="add_credits",
+        target_user_id=user.id, amount=req.credits, reason=req.reason,
+    )
     db.commit()
-    return {"ok": True, "user_id": user.id}
+    return {"ok": True, "user_id": user.id, "credits": user.credits}
 
 
 @app.post("/admin/toggle-admin", tags=["admin"])
@@ -503,6 +865,10 @@ async def admin_toggle_admin(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.is_admin = not user.is_admin
+    _log_admin_action(
+        db, actor_id=current_admin.id, action="toggle_admin",
+        target_user_id=user.id, amount=int(user.is_admin), reason=req.reason,
+    )
     db.commit()
     return {"ok": True, "user_id": user.id, "is_admin": user.is_admin}
 
@@ -510,6 +876,7 @@ async def admin_toggle_admin(
 @app.delete("/admin/users/{user_id}", tags=["admin"])
 async def admin_delete_user(
     user_id: int,
+    reason: str = "",
     db: Session = Depends(get_db),
     current_admin: User = Depends(_require_admin),
 ):
@@ -520,8 +887,42 @@ async def admin_delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     db.query(Generation).filter(Generation.user_id == user_id).delete()
     db.delete(user)
+    _log_admin_action(
+        db, actor_id=current_admin.id, action="delete_user",
+        target_user_id=user_id, reason=reason,
+    )
     db.commit()
     return {"ok": True}
+
+
+@app.get("/admin/actions", tags=["admin"])
+async def admin_actions(
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Read the admin audit trail, most recent first."""
+    limit = max(1, min(limit, 500))
+    rows = (
+        db.query(AdminAction)
+        .order_by(AdminAction.created_at.desc())
+        .offset(max(0, offset))
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": a.id,
+            "actor_id": a.actor_id,
+            "target_user_id": a.target_user_id,
+            "action": a.action,
+            "amount": a.amount,
+            "reason": a.reason,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in rows
+    ]
 
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────

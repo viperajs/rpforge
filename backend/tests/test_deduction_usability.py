@@ -1,0 +1,224 @@
+"""Unit tests for the usable-output credit gate (FIX 2, 2026-07-09).
+
+The bug: parse_script_output never fails — unrecognised delimiters collapse the
+whole response into one blob file, and an empty response becomes one empty
+file — while _save_generation charged on 'output is not None' alone. Result:
+garbage/empty model output was charged as success (real case: generation #64,
+28k chars in a single 'fxmanifest.lua').
+
+The fix: generators raise UnusableOutputError unless the parsed output has a
+non-empty fxmanifest.lua plus at least one more non-empty file (scripts) or any
+non-empty file (conversions); every failure path records the attempt without
+charging and tells the user "No credit was charged."
+
+Run directly:  python3 tests/test_deduction_usability.py
+"""
+import asyncio
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+import httpx
+from fastapi.testclient import TestClient
+
+from models import Base, User, Generation, get_db
+from auth import get_current_user
+from script_validator import has_usable_files
+import ai_generator
+import main
+
+
+def make_session():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+GOOD_RAW = """=== fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+client_script 'client.lua'
+
+=== client.lua ===
+print('hi')
+"""
+
+# What generation #64 looked like: one giant blob under a single filename.
+BLOB_RAW = "=== fxmanifest.lua ===\n" + ("fx_version 'cerulean'\ngame 'gta5'\n" + "x = 1\n" * 50)
+
+
+# ─── has_usable_files ─────────────────────────────────────────────────────────
+
+class HasUsableFilesTest(unittest.TestCase):
+    def _f(self, name, content):
+        return {"name": name, "language": "lua", "content": content}
+
+    def test_empty_list(self):
+        self.assertFalse(has_usable_files([]))
+
+    def test_single_empty_fallback_file(self):
+        # parse_script_output('') → one output.lua with empty content
+        self.assertFalse(has_usable_files([self._f("output.lua", "")]))
+
+    def test_prose_blob_without_fxmanifest(self):
+        self.assertFalse(has_usable_files([self._f("output.lua", "Sorry, here is prose")]))
+
+    def test_single_blob_named_fxmanifest(self):
+        # generation #64: everything in one fxmanifest.lua → not usable
+        self.assertFalse(has_usable_files([self._f("fxmanifest.lua", "x" * 28000)]))
+
+    def test_fxmanifest_plus_empty_second_file(self):
+        files = [self._f("fxmanifest.lua", "game 'gta5'"), self._f("client.lua", "   ")]
+        self.assertFalse(has_usable_files(files))
+
+    def test_fxmanifest_plus_real_file(self):
+        files = [self._f("fxmanifest.lua", "game 'gta5'"), self._f("client.lua", "print('x')")]
+        self.assertTrue(has_usable_files(files))
+
+    def test_convert_single_file_ok(self):
+        self.assertTrue(has_usable_files([self._f("output.lua", "print('x')")], require_fxmanifest=False))
+
+    def test_convert_empty_not_ok(self):
+        self.assertFalse(has_usable_files([self._f("output.lua", "")], require_fxmanifest=False))
+
+
+# ─── Generator-level: unusable output raises ──────────────────────────────────
+
+class GeneratorRaisesTest(unittest.TestCase):
+    def _gen(self, raw, truncated=False):
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(return_value=(raw, truncated))):
+            return asyncio.get_event_loop().run_until_complete(
+                ai_generator.generate_script("test", "QBCore", "")
+            )
+
+    def test_empty_model_output_raises(self):
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            self._gen("")
+
+    def test_single_blob_raises(self):
+        # truncated=True skips the validation retry, so only one model call
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            self._gen(BLOB_RAW, truncated=True)
+
+    def test_good_output_returns(self):
+        out = self._gen(GOOD_RAW)
+        names = [f["name"] for f in out["files"]]
+        self.assertIn("fxmanifest.lua", names)
+        self.assertIn("client.lua", names)
+
+    def test_truncated_with_content_still_returns(self):
+        # user got something usable → still a chargeable success
+        out = self._gen(GOOD_RAW, truncated=True)
+        self.assertTrue(out["truncated"])
+        self.assertGreaterEqual(len(out["files"]), 2)
+
+    def test_convert_empty_raises(self):
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(return_value=("", False))):
+            with self.assertRaises(ai_generator.UnusableOutputError):
+                asyncio.get_event_loop().run_until_complete(
+                    ai_generator.convert_script("x", "ESX", "QBCore")
+                )
+
+
+# ─── Endpoint-level: charge only on usable output ─────────────────────────────
+
+class EndpointChargingTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = User(email="gate@test.io", password_hash="x",
+                         credits=5, generations_used=0, email_verified=True)
+        self.db.add(self.user)
+        self.db.commit()
+        self.db.refresh(self.user)
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def _post_script(self):
+        return self.client.post("/generate/script", json={
+            "description": "a hud", "framework": "QBCore", "features": "",
+        })
+
+    def _assert_failed_no_charge(self, res):
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+        gen = self.db.query(Generation).one()
+        self.assertIsNone(gen.output)
+
+    def test_model_error_no_charge_and_message(self):
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(side_effect=RuntimeError("model exploded"))):
+            self._assert_failed_no_charge(self._post_script())
+
+    def test_timeout_no_charge(self):
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(side_effect=httpx.ReadTimeout("timed out"))):
+            self._assert_failed_no_charge(self._post_script())
+
+    def test_unusable_output_no_charge(self):
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(side_effect=ai_generator.UnusableOutputError(
+                                   "the model did not return a usable resource"))):
+            res = self._post_script()
+            self._assert_failed_no_charge(res)
+            self.assertIn("usable resource", res.json()["detail"])
+
+    def test_success_charges_exactly_one(self):
+        output = {"title": "hud", "framework": "QBCore", "files": [
+            {"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
+            {"name": "client.lua", "language": "lua", "content": "print('x')"},
+        ], "truncated": False}
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(return_value=output)):
+            res = self._post_script()
+        self.assertEqual(res.status_code, 200)
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 4)
+
+    def test_empty_expand_prompt_no_charge(self):
+        with mock.patch.object(main, "expand_script_prompt",
+                               mock.AsyncMock(return_value={"prompt": "  ", "framework": "QBCore"})):
+            res = self.client.post("/generate/expand-prompt",
+                                   json={"idea": "a hud", "framework": "QBCore"})
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+
+    def test_empty_lore_sections_no_charge(self):
+        empty = {"title": "x", "sections": [{"heading": "Output", "content": "  "}],
+                 "tags": [], "word_count": 0, "raw": "  "}
+        with mock.patch.object(main, "generate_gang_lore",
+                               mock.AsyncMock(return_value=empty)):
+            res = self.client.post("/generate/lore", json={
+                "name": "a", "zone": "b", "style": "c", "tone": "d",
+            })
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

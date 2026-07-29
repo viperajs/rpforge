@@ -1,0 +1,403 @@
+"""Regression tests for the 2026-07-08 ScriptForge quality fixes:
+
+1. Duplicate file delimiters — the model re-opening '-- === client.lua ==='
+   for a late snippet must not produce two client.lua entries; prose notes
+   ('> Note: …') between delimiters must not leak into file bodies.
+2. Non-atomic SQL decrements — read-check-write balance updates are flagged
+   by the validator so the generation retry kicks in.
+3. The system prompt keeps carrying the rules that prevent both at the source.
+
+Run directly:  python3 tests/test_scriptforge_quality.py
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from ai_generator import _parse_script_files, parse_script_output, _PROMPT_PATH
+from script_validator import (
+    find_non_atomic_decrements,
+    find_unchecked_remove_then_add,
+    validate_script_files,
+)
+
+
+# ─── Fix 1: duplicate delimiters + prose between files ────────────────────────
+
+GANG_MENU_RAW = (
+    "-- === fxmanifest.lua ===\n"
+    "fx_version 'cerulean'\n"
+    "game 'gta5'\n"
+    "client_script 'client.lua'\n"
+    "server_script 'server.lua'\n"
+    "\n"
+    "-- === client.lua ===\n"
+    "local QBCore = exports['qb-core']:GetCoreObject()\n"
+    "RegisterCommand('gangmenu', function() end)\n"
+    "\n"
+    "-- === server.lua ===\n"
+    "local QBCore = exports['qb-core']:GetCoreObject()\n"
+    "\n"
+    "> Note: add this to client.lua\n"
+    "\n"
+    "-- === client.lua ===\n"
+    "RegisterNetEvent('gangmenu:refresh', function()\n"
+    "    print('refresh')\n"
+    "end)\n"
+)
+
+
+class DuplicateDelimiterTest(unittest.TestCase):
+    def test_duplicate_file_blocks_are_merged(self):
+        files = _parse_script_files(GANG_MENU_RAW)
+        names = [f["name"] for f in files]
+        self.assertEqual(names.count("client.lua"), 1,
+                         f"duplicate client.lua entries in {names}")
+        client = next(f for f in files if f["name"] == "client.lua")
+        # Both the original body and the late snippet must survive the merge.
+        self.assertIn("RegisterCommand('gangmenu'", client["content"])
+        self.assertIn("gangmenu:refresh", client["content"])
+
+    def test_merge_preserves_first_block_order(self):
+        files = _parse_script_files(GANG_MENU_RAW)
+        self.assertEqual([f["name"] for f in files],
+                         ["fxmanifest.lua", "client.lua", "server.lua"])
+
+    def test_prose_note_lines_are_stripped(self):
+        files = _parse_script_files(GANG_MENU_RAW)
+        for f in files:
+            self.assertNotIn("> Note:", f["content"],
+                             f"blockquote prose leaked into {f['name']}")
+
+    def test_merged_output_passes_validation(self):
+        files = _parse_script_files(GANG_MENU_RAW)
+        self.assertEqual(validate_script_files(files), [])
+
+
+# ─── Fix 2: atomic SQL decrements ─────────────────────────────────────────────
+
+WRONG_WITHDRAW = """
+local balance = MySQL.scalar.await('SELECT balance FROM gang_funds WHERE gang = ?', { gang })
+if balance >= amount then
+    MySQL.update.await('UPDATE gang_funds SET balance = balance - ? WHERE gang = ?', { amount, gang })
+end
+"""
+
+CORRECT_WITHDRAW = """
+local affected = MySQL.update.await(
+    'UPDATE gang_funds SET balance = balance - ? WHERE gang = ? AND balance >= ?',
+    { amount, gang, amount }
+)
+if affected > 0 then TriggerClientEvent('ok', src) end
+"""
+
+DEPOSIT = """
+MySQL.update.await('UPDATE gang_funds SET balance = balance + ? WHERE gang = ?', { amount, gang })
+"""
+
+
+class AtomicSqlTest(unittest.TestCase):
+    def test_read_check_write_flagged(self):
+        self.assertEqual(find_non_atomic_decrements(WRONG_WITHDRAW), ["balance"])
+
+    def test_atomic_conditional_update_passes(self):
+        self.assertEqual(find_non_atomic_decrements(CORRECT_WITHDRAW), [])
+
+    def test_increment_not_flagged(self):
+        self.assertEqual(find_non_atomic_decrements(DEPOSIT), [])
+
+    def test_double_quoted_sql_also_scanned(self):
+        lua = 'MySQL.update.await("UPDATE shops SET stock = stock - ? WHERE id = ?", { n, id })'
+        self.assertEqual(find_non_atomic_decrements(lua), ["stock"])
+
+    def test_cross_column_subtraction_not_flagged(self):
+        lua = "MySQL.update.await('UPDATE t SET total = gross - ? WHERE id = ?', { fee, id })"
+        self.assertEqual(find_non_atomic_decrements(lua), [])
+
+    def test_validator_reports_race_with_retryable_message(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nserver_script 'server.lua'\n"},
+            {"name": "server.lua", "language": "lua",
+             "content": "local QBCore = exports['qb-core']:GetCoreObject()\n" + WRONG_WITHDRAW},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(any("non-atomically" in e and "balance" in e for e in errors), errors)
+
+    def test_validator_accepts_atomic_version(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nserver_script 'server.lua'\n"},
+            {"name": "server.lua", "language": "lua",
+             "content": "local QBCore = exports['qb-core']:GetCoreObject()\n" + CORRECT_WITHDRAW},
+        ]
+        self.assertEqual(validate_script_files(files), [])
+
+
+# ─── Unchecked Remove→Add (inventory/money race, non-SQL sibling) ────────────
+
+SPAMMABLE_SELL = """
+RegisterNetEvent('drugs:sell', function(item, qty)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    local have = Player.Functions.GetItemByName(item).amount
+    if have < qty then return end
+    Player.Functions.RemoveItem(item, qty)
+    Player.Functions.AddMoney('black_money', qty * 100)
+end)
+"""
+
+CHECKED_SELL_CAPTURED = """
+RegisterNetEvent('drugs:sell', function(item, qty)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    local removed = Player.Functions.RemoveItem(item, qty)
+    if not removed then return end
+    Player.Functions.AddMoney('black_money', qty * 100)
+end)
+"""
+
+CHECKED_SELL_INLINE = """
+RegisterNetEvent('drugs:sell', function(item, qty)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if Player.Functions.RemoveItem(item, qty) then
+        Player.Functions.AddMoney('black_money', qty * 100)
+    end
+end)
+"""
+
+SEPARATE_HANDLERS = """
+RegisterNetEvent('drugs:trash', function(item)
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.RemoveItem(item, 1)
+end)
+
+RegisterNetEvent('daily:reward', function()
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.AddMoney('cash', 500)
+end)
+"""
+
+
+class UncheckedRemoveThenAddTest(unittest.TestCase):
+    def test_spammable_sell_flagged(self):
+        offenders = find_unchecked_remove_then_add(SPAMMABLE_SELL)
+        self.assertEqual(len(offenders), 1, offenders)
+
+    def test_captured_and_checked_passes(self):
+        self.assertEqual(find_unchecked_remove_then_add(CHECKED_SELL_CAPTURED), [])
+
+    def test_inline_if_check_passes(self):
+        self.assertEqual(find_unchecked_remove_then_add(CHECKED_SELL_INLINE), [])
+
+    def test_remove_and_add_in_separate_handlers_pass(self):
+        self.assertEqual(find_unchecked_remove_then_add(SEPARATE_HANDLERS), [])
+
+    def test_esx_variants_flagged(self):
+        lua = (
+            "RegisterServerEvent('sell')\n"
+            "AddEventHandler('sell', function()\n"
+            "    xPlayer.removeInventoryItem(item, qty)\n"
+            "    xPlayer.addAccountMoney('black_money', total)\n"
+            "end)\n"
+        )
+        self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
+
+    def test_remove_in_comment_ignored(self):
+        lua = (
+            "RegisterNetEvent('x', function()\n"
+            "    -- Player.Functions.RemoveItem(item, qty) disabled for now\n"
+            "    Player.Functions.AddMoney('cash', 10)\n"
+            "end)\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_validator_reports_with_line_numbers(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nserver_script 'server.lua'\n"},
+            {"name": "server.lua", "language": "lua",
+             "content": "local QBCore = exports['qb-core']:GetCoreObject()\n" + SPAMMABLE_SELL},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(
+            any("without checking the removal's return value" in e for e in errors),
+            errors,
+        )
+
+    def test_validator_accepts_checked_version(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nserver_script 'server.lua'\n"},
+            {"name": "server.lua", "language": "lua",
+             "content": "local QBCore = exports['qb-core']:GetCoreObject()\n" + CHECKED_SELL_CAPTURED},
+        ]
+        self.assertEqual(validate_script_files(files), [])
+
+
+# ─── INSTALLATION leak: parser split + validator flag ─────────────────────────
+
+NUI_WITH_INSTALL_LEAK = (
+    "-- === fxmanifest.lua ===\n"
+    "fx_version 'cerulean'\n"
+    "game 'gta5'\n"
+    "ui_page 'html/index.html'\n"
+    "client_script 'client.lua'\n"
+    "files { 'html/index.html', 'html/style.css', 'html/script.js' }\n"
+    "\n"
+    "-- === client.lua ===\n"
+    "RegisterCommand('sell', function() SendNUIMessage({ action = 'open' }) end)\n"
+    "\n"
+    "<!-- === html/index.html === -->\n"
+    "<!DOCTYPE html>\n"
+    "<html><head><meta charset=\"UTF-8\"></head><body></body></html>\n"
+    "\n"
+    "/* === html/style.css === */\n"
+    ":root { --accent: #f59e0b; }\n"
+    ".panel { transition: transform 300ms ease; }\n"
+    "@keyframes rowIn { to { opacity: 1; } }\n"
+    "\n"
+    "// === html/script.js ===\n"
+    "'use strict';\n"
+    "window.addEventListener('message', () => {});\n"
+    "\n"
+    "INSTALLATION: **Dependencies**\n"
+    "1. Drop the folder into resources/\n"
+    "2. Add 'ensure drugsell' to server.cfg\n"
+)
+
+
+class InstallationLeakTest(unittest.TestCase):
+    def test_last_file_ends_at_last_code_line(self):
+        files, installation = parse_script_output(NUI_WITH_INSTALL_LEAK)
+        js = next(f for f in files if f["name"] == "html/script.js")
+        self.assertTrue(js["content"].rstrip().endswith("window.addEventListener('message', () => {});"))
+        self.assertNotIn("INSTALLATION", js["content"])
+
+    def test_notes_land_in_installation_field(self):
+        _, installation = parse_script_output(NUI_WITH_INSTALL_LEAK)
+        self.assertIn("INSTALLATION", installation)
+        self.assertIn("ensure drugsell", installation)
+
+    def test_marker_variants_all_split(self):
+        for marker in ("INSTALLATION:", "## INSTALLATION", "**INSTALLATION**",
+                       "INSTALLATION NOTES", "### Installation"):
+            raw = f"-- === output.lua ===\nprint(1)\n{marker}\nstep one\n"
+            files, notes = parse_script_output(raw)
+            self.assertEqual(files[0]["content"].strip(), "print(1)", marker)
+            self.assertIn("step one", notes, marker)
+
+    def test_lua_variable_named_installation_not_split(self):
+        # 'installation' mid-line is code, not a section marker.
+        raw = "-- === server.lua ===\nlocal cost = installationFee + 5\nprint(cost)\n"
+        files, notes = parse_script_output(raw)
+        self.assertIn("installationFee", files[0]["content"])
+
+    def test_lowercase_installation_assignment_not_split(self):
+        # A config key literally named 'installation' at line start is code.
+        raw = "-- === config.lua ===\nConfig = {}\ninstallation = true\nprint(1)\n"
+        files, notes = parse_script_output(raw)
+        self.assertIn("installation = true", files[0]["content"])
+        self.assertEqual(notes, "")
+
+    def test_validator_flags_leak_in_code_file(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n"},
+            {"name": "client.lua", "language": "lua",
+             "content": "print(1)\n\nINSTALLATION:\n1. drop in resources\n"},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(any("INSTALLATION section inside the file body" in e for e in errors), errors)
+
+    def test_clean_parse_passes_validator(self):
+        files, _ = parse_script_output(NUI_WITH_INSTALL_LEAK)
+        self.assertEqual(validate_script_files(files), [])
+
+
+# ─── NUI quality checks: cursor:none + zero animations ───────────────────────
+
+def _nui_files(css_content):
+    return [
+        {"name": "fxmanifest.lua", "language": "lua",
+         "content": ("fx_version 'cerulean'\ngame 'gta5'\n"
+                     "ui_page 'html/index.html'\n"
+                     "files { 'html/index.html', 'html/style.css', 'html/script.js' }\n")},
+        {"name": "html/index.html", "language": "html", "content": "<!DOCTYPE html><html></html>"},
+        {"name": "html/style.css", "language": "css", "content": css_content},
+        {"name": "html/script.js", "language": "javascript", "content": "'use strict';"},
+    ]
+
+
+class NuiQualityTest(unittest.TestCase):
+    def test_cursor_none_flagged(self):
+        errors = validate_script_files(_nui_files(
+            "body { cursor: none; }\n.panel { transition: opacity 200ms; }"))
+        self.assertTrue(any("cursor: none" in e for e in errors), errors)
+
+    def test_zero_animations_flagged(self):
+        errors = validate_script_files(_nui_files(
+            ".panel { background: #111; border-radius: 12px; }"))
+        self.assertTrue(any("no @keyframes and no transition" in e for e in errors), errors)
+
+    def test_transitions_satisfy_animation_check(self):
+        errors = validate_script_files(_nui_files(
+            ".panel { transition: transform 300ms ease; }"))
+        self.assertFalse(any("no @keyframes" in e for e in errors), errors)
+
+    def test_keyframes_satisfy_animation_check(self):
+        errors = validate_script_files(_nui_files(
+            "@keyframes rowIn { to { opacity: 1; } }\n.row { animation: rowIn 260ms; }"))
+        self.assertFalse(any("no @keyframes" in e for e in errors), errors)
+
+    def test_non_nui_resource_skips_css_checks(self):
+        files = [
+            {"name": "fxmanifest.lua", "language": "lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n"},
+            {"name": "client.lua", "language": "lua", "content": "print(1)\n"},
+        ]
+        self.assertEqual(validate_script_files(files), [])
+
+
+# ─── Fix 1-3: system prompt carries the rules ─────────────────────────────────
+
+class SystemPromptRulesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.prompt = _PROMPT_PATH.read_text(encoding="utf-8")
+
+    def test_delimiter_uniqueness_rule_present(self):
+        self.assertIn("EXACTLY ONCE with EXACTLY ONE delimiter", self.prompt)
+        self.assertIn("Never write prose, notes, or `> Note:` lines", self.prompt)
+
+    def test_atomic_balance_rule_present(self):
+        self.assertIn("ATOMIC BALANCE OPERATIONS", self.prompt)
+        self.assertIn("AND balance >= ?", self.prompt)
+        self.assertIn("affected rows > 0", self.prompt)
+
+    def test_user_spec_adherence_rule_present(self):
+        self.assertIn("USER SPEC ADHERENCE", self.prompt)
+        self.assertIn('"press G" use G, not E', self.prompt)
+        self.assertIn("750", self.prompt)
+
+    def test_nui_quality_standards_present(self):
+        self.assertIn("NUI QUALITY STANDARDS", self.prompt)
+        self.assertIn("cursor: none", self.prompt)
+        self.assertIn("cubic-bezier(0.34, 1.56, 0.64, 1)", self.prompt)
+        self.assertIn("staggered entrance", self.prompt)
+        self.assertIn("REFERENCE EXAMPLE NUI-B", self.prompt)
+        self.assertIn("backdrop-filter: blur(22px)", self.prompt)
+
+    def test_inventory_money_rule_present(self):
+        self.assertIn("INVENTORY / MONEY OPERATIONS", self.prompt)
+        self.assertIn("check the removal succeeded", self.prompt)
+        self.assertIn("per-player action cooldown (150-300ms)", self.prompt)
+        # The example must use Citizen.SetTimeout — bare SetTimeout is nil in
+        # FiveM Lua and would trip our own validator.
+        self.assertIn("Citizen.SetTimeout(300", self.prompt)
+        self.assertNotIn("\nSetTimeout(300", self.prompt)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

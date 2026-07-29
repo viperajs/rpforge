@@ -1,0 +1,436 @@
+"""Unit tests for ScriptForge prompt preprocessing and post-generation
+static validation (TASK 2 quality work).
+
+Run directly:  python3 tests/test_preprocess_and_validation.py
+"""
+import asyncio
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from script_preprocess import (
+    detect_framework,
+    detect_needs,
+    detect_resource_type,
+    is_vague,
+    preprocess_description,
+)
+from script_validator import manifest_references, validate_script_files
+import ai_generator
+
+
+# ─── Framework detection ──────────────────────────────────────────────────────
+
+class DetectFrameworkTest(unittest.TestCase):
+    def test_qbcore_from_api_call(self):
+        self.assertEqual(detect_framework("uses QBCore.Functions.Notify"), "QBCore")
+
+    def test_qbcore_from_resource_prefix(self):
+        self.assertEqual(detect_framework("hook into qb-inventory and qb-target"), "QBCore")
+
+    def test_esx_from_api_call(self):
+        self.assertEqual(detect_framework("read ESX.GetPlayerData().job"), "ESX")
+
+    def test_esx_from_resource_prefix(self):
+        self.assertEqual(detect_framework("like esx_garage but better"), "ESX")
+
+    def test_esx_from_xplayer(self):
+        self.assertEqual(detect_framework("give money via xPlayer.addMoney"), "ESX")
+
+    def test_standalone(self):
+        self.assertEqual(detect_framework("standalone script, no framework"), "Standalone")
+
+    def test_no_signal(self):
+        self.assertIsNone(detect_framework("make me a garage script"))
+
+    def test_empty(self):
+        self.assertIsNone(detect_framework(""))
+
+    def test_more_matches_win(self):
+        # Two QBCore signals vs one generic esx mention.
+        text = "port this from esx: it calls QBCore.Functions and exports['qb-core']"
+        self.assertEqual(detect_framework(text), "QBCore")
+
+    def test_qbox_from_export(self):
+        self.assertEqual(detect_framework("call exports.qbx_core:GetPlayer(src)"), "Qbox")
+
+    def test_qbox_from_playerdata(self):
+        self.assertEqual(detect_framework("read QBX.PlayerData.job.name"), "Qbox")
+
+    def test_qbox_from_resource_name(self):
+        self.assertEqual(detect_framework("depends on qbx_core and ox_lib"), "Qbox")
+
+    def test_qbox_from_lib_helper(self):
+        self.assertEqual(detect_framework("get the plate with qbx.getVehiclePlate(veh)"), "Qbox")
+
+    def test_qbox_word(self):
+        self.assertEqual(detect_framework("build this for qbox"), "Qbox")
+
+    def test_qbox_beats_qbcore_on_tie(self):
+        # Genuine qbx_core signal must not be misread as QBCore even alongside
+        # a generic 'qbcore-like' mention.
+        text = "qbx_core successor of qbcore, uses exports.qbx_core:Notify"
+        self.assertEqual(detect_framework(text), "Qbox")
+
+    def test_plain_qbcore_not_qbox(self):
+        # A real QBCore paste must still resolve to QBCore, not Qbox.
+        text = "local QBCore = exports['qb-core']:GetCoreObject(); QBCore.Functions.GetPlayer(src)"
+        self.assertEqual(detect_framework(text), "QBCore")
+
+
+# ─── NUI / database detection ─────────────────────────────────────────────────
+
+class DetectNeedsTest(unittest.TestCase):
+    def test_nui_keyword(self):
+        self.assertTrue(detect_needs("a menu to pick vehicles")["nui"])
+
+    def test_no_nui_wins_over_keyword(self):
+        needs = detect_needs("a vehicle menu but no NUI, chat command only")
+        self.assertFalse(needs["nui"])
+
+    def test_database_keyword(self):
+        self.assertTrue(detect_needs("store owned vehicles in mysql")["database"])
+
+    def test_persistence_phrase(self):
+        self.assertTrue(detect_needs("keep the data between server restarts")["database"])
+
+    def test_no_database(self):
+        self.assertFalse(detect_needs("config only, no database")["database"])
+
+    def test_unknown_is_none(self):
+        needs = detect_needs("do the thing")
+        self.assertIsNone(needs["nui"])
+        self.assertIsNone(needs["database"])
+
+
+# ─── Resource-type defaults + vagueness ───────────────────────────────────────
+
+class ResourceTypeTest(unittest.TestCase):
+    def test_garage(self):
+        rtype, nui, db, spec = detect_resource_type("make me a garage script")
+        self.assertEqual(rtype, "garage")
+        self.assertTrue(nui)
+        self.assertTrue(db)
+        self.assertIn("oxmysql", spec)
+
+    def test_hud_no_db(self):
+        rtype, nui, db, _ = detect_resource_type("simple speedometer hud")
+        self.assertEqual(rtype, "hud")
+        self.assertTrue(nui)
+        self.assertFalse(db)
+
+    def test_dispatch_no_nui(self):
+        rtype, nui, db, _ = detect_resource_type("police alert system")
+        self.assertEqual(rtype, "dispatch")
+        self.assertFalse(nui)
+        self.assertFalse(db)
+
+    def test_unknown(self):
+        self.assertIsNone(detect_resource_type("frobnicate the widgets"))
+
+    def test_vague_threshold(self):
+        self.assertTrue(is_vague("make me a garage script"))
+        self.assertFalse(is_vague(" ".join(["word"] * 20)))
+
+
+class PreprocessDescriptionTest(unittest.TestCase):
+    def test_spec_example_garage(self):
+        pre = preprocess_description("make me a garage script", "QBCore")
+        self.assertEqual(pre["framework"], "QBCore")
+        self.assertEqual(pre["resource_type"], "garage")
+        self.assertTrue(pre["needs_nui"])
+        self.assertTrue(pre["needs_database"])
+        self.assertTrue(pre["vague"])
+        joined = " ".join(pre["hints"])
+        self.assertIn("NUI", joined)
+        self.assertIn("oxmysql", joined)
+
+    def test_detected_framework_overrides_dropdown(self):
+        pre = preprocess_description(
+            "garage like esx_garage using xPlayer accounts", "QBCore"
+        )
+        self.assertEqual(pre["framework"], "ESX")
+        self.assertTrue(any("overriding" in h for h in pre["hints"]))
+
+    def test_explicit_negation_beats_type_default(self):
+        pre = preprocess_description("garage script but no database", "QBCore")
+        self.assertFalse(pre["needs_database"])
+
+    def test_detailed_prompt_gets_no_vague_hint(self):
+        detailed = (
+            "Build a garage system with three fixed locations, vehicle storage in "
+            "an owned_vehicles table, impound support, and a search box in the "
+            "vehicle list so players find cars fast"
+        )
+        pre = preprocess_description(detailed, "QBCore")
+        self.assertFalse(pre["vague"])
+        self.assertFalse(any("brief" in h for h in pre["hints"]))
+
+    def test_empty_framework_defaults_qbcore(self):
+        pre = preprocess_description("make me a garage script", "")
+        self.assertEqual(pre["framework"], "QBCore")
+
+
+# ─── Static validation ────────────────────────────────────────────────────────
+
+GOOD_MANIFEST = (
+    "fx_version 'cerulean'\n"
+    "game 'gta5'\n\n"
+    "client_scripts { 'config.lua', 'client.lua' }\n"
+    "server_script 'server.lua'\n"
+)
+
+def _files(*pairs):
+    return [{"name": n, "language": "lua", "content": c} for n, c in pairs]
+
+
+class ValidateScriptFilesTest(unittest.TestCase):
+    def _good(self):
+        return _files(
+            ("fxmanifest.lua", GOOD_MANIFEST),
+            ("config.lua", "Config = {}\n"),
+            ("client.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n"),
+            ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n"),
+        )
+
+    def test_clean_output_passes(self):
+        self.assertEqual(validate_script_files(self._good()), [])
+
+    def test_missing_fxmanifest(self):
+        errors = validate_script_files(_files(("client.lua", "print(1)")))
+        self.assertTrue(any("fxmanifest.lua is missing" in e for e in errors))
+
+    def test_fxmanifest_optional_for_conversions(self):
+        errors = validate_script_files(
+            _files(("client.lua", "print(1)")), require_fxmanifest=False
+        )
+        self.assertEqual(errors, [])
+
+    def test_gtav_rejected(self):
+        files = self._good()
+        files[0]["content"] = GOOD_MANIFEST.replace("game 'gta5'", "game 'gtav'")
+        errors = validate_script_files(files)
+        self.assertTrue(any("gtav" in e and "gta5" in e for e in errors))
+
+    def test_missing_game_line(self):
+        files = self._good()
+        files[0]["content"] = "fx_version 'cerulean'\nclient_script 'client.lua'\n"
+        errors = validate_script_files(files)
+        self.assertTrue(any("game 'gta5'" in e for e in errors))
+
+    def test_bare_settimeout_flagged(self):
+        files = self._good()
+        files[2]["content"] += "SetTimeout(1000, function() end)\n"
+        errors = validate_script_files(files)
+        self.assertTrue(any("SetTimeout" in e and "client.lua" in e for e in errors))
+
+    def test_citizen_settimeout_ok(self):
+        files = self._good()
+        files[2]["content"] += "Citizen.SetTimeout(1000, function() end)\n"
+        self.assertEqual(validate_script_files(files), [])
+
+    def test_js_settimeout_not_flagged(self):
+        files = self._good()
+        files[0]["content"] += "files { 'html/script.js' }\n"
+        files.append({
+            "name": "html/script.js", "language": "javascript",
+            "content": "setTimeout(() => hide(), 3000);\nSetTimeout(1,2);\n",
+        })
+        self.assertEqual(validate_script_files(files), [])
+
+    def test_duplicate_local_qbcore(self):
+        files = self._good()
+        files[3]["content"] += "\nlocal QBCore = exports['qb-core']:GetCoreObject()\n"
+        errors = validate_script_files(files)
+        self.assertTrue(any("local QBCore" in e and "server.lua" in e for e in errors))
+
+    def test_manifest_reference_missing_file(self):
+        files = self._good()
+        files[0]["content"] += "ui_page 'html/index.html'\nfiles { 'html/index.html' }\n"
+        errors = validate_script_files(files)
+        self.assertTrue(any("html/index.html" in e for e in errors))
+
+    def test_manifest_wildcards_and_imports_skipped(self):
+        manifest = (
+            "fx_version 'cerulean'\ngame 'gta5'\n"
+            "shared_scripts { '@ox_lib/init.lua', 'locales/*.lua' }\n"
+        )
+        errors = validate_script_files(_files(("fxmanifest.lua", manifest)))
+        self.assertEqual(errors, [])
+
+    def test_empty_output(self):
+        self.assertEqual(validate_script_files([]), ["Output contains no files."])
+
+
+# ─── Qbox (qbx_core) framework validation ─────────────────────────────────────
+
+QBOX_MANIFEST = (
+    "fx_version 'cerulean'\n"
+    "game 'gta5'\n\n"
+    "shared_scripts { '@ox_lib/init.lua', '@qbx_core/modules/lib.lua', 'config.lua' }\n"
+    "client_scripts { '@qbx_core/modules/playerdata.lua', 'client.lua' }\n"
+    "server_scripts { 'server.lua' }\n"
+    "dependencies { 'qbx_core', 'ox_lib' }\n"
+)
+
+
+class QboxValidationTest(unittest.TestCase):
+    def _good(self):
+        return _files(
+            ("fxmanifest.lua", QBOX_MANIFEST),
+            ("config.lua", "Config = {}\n"),
+            ("client.lua", "RegisterCommand('x', function() end, false)\n"),
+            (
+                "server.lua",
+                "local player = exports.qbx_core:GetPlayer(source)\n"
+                "if not player then return end\n"
+                "exports.qbx_core:AddMoney(source, 'cash', 100, 'reward')\n",
+            ),
+        )
+
+    def test_clean_qbox_passes(self):
+        self.assertEqual(validate_script_files(self._good(), framework="Qbox"), [])
+
+    def test_qb_core_export_flagged(self):
+        files = self._good()
+        files[3]["content"] = "local QBCore = exports['qb-core']:GetCoreObject()\n"
+        errors = validate_script_files(files, framework="Qbox")
+        self.assertTrue(any("qb-core object" in e for e in errors))
+
+    def test_qbcore_object_flagged(self):
+        files = self._good()
+        files[3]["content"] = "QBCore.Functions.GetPlayer(source)\n"
+        errors = validate_script_files(files, framework="Qbox")
+        self.assertTrue(any("QBCore.*" in e for e in errors))
+
+    def test_qb_inventory_flagged(self):
+        files = self._good()
+        files[3]["content"] += "exports['qb-inventory']:AddItem(source, 'water', 1)\n"
+        errors = validate_script_files(files, framework="Qbox")
+        self.assertTrue(any("qb-inventory" in e for e in errors))
+
+    def test_quoted_job_grade_flagged(self):
+        files = self._good()
+        files[3]["content"] += "if player.PlayerData.job.grade.name == 'boss' then end\n"
+        errors = validate_script_files(files, framework="Qbox")
+        self.assertTrue(any("grade" in e and "NUMBER" in e for e in errors))
+
+    def test_numeric_job_grade_ok(self):
+        files = self._good()
+        files[3]["content"] += "if player.PlayerData.job.grade.level >= 3 then end\n"
+        self.assertEqual(validate_script_files(files, framework="Qbox"), [])
+
+    def test_playerdata_without_import_flagged(self):
+        files = self._good()
+        # client reads QBX.PlayerData but manifest lacks the playerdata module.
+        files[0]["content"] = QBOX_MANIFEST.replace(
+            "'@qbx_core/modules/playerdata.lua', ", ""
+        )
+        files[2]["content"] = "local job = QBX.PlayerData.job.name\n"
+        errors = validate_script_files(files, framework="Qbox")
+        self.assertTrue(any("playerdata.lua" in e for e in errors))
+
+    def test_playerdata_with_import_ok(self):
+        files = self._good()
+        files[2]["content"] = "local job = QBX.PlayerData.job.name\n"
+        self.assertEqual(validate_script_files(files, framework="Qbox"), [])
+
+    def test_qbox_guards_off_for_qbcore(self):
+        # The same qb-core usage is legitimate under Framework: QBCore.
+        files = self._good()
+        files[3]["content"] = "local QBCore = exports['qb-core']:GetCoreObject()\n"
+        self.assertEqual(validate_script_files(files, framework="QBCore"), [])
+
+
+class ManifestReferencesTest(unittest.TestCase):
+    def test_extracts_all_directives(self):
+        manifest = (
+            "fx_version 'cerulean'\ngame 'gta5'\n"
+            "ui_page 'html/index.html'\n"
+            "client_scripts {\n  'config.lua',\n  'client.lua'\n}\n"
+            "server_script 'server.lua'\n"
+            "files { '@other/thing.lua', 'html/index.html', 'html/*.css' }\n"
+        )
+        refs = manifest_references(manifest)
+        self.assertIn("html/index.html", refs)
+        self.assertIn("config.lua", refs)
+        self.assertIn("client.lua", refs)
+        self.assertIn("server.lua", refs)
+        self.assertNotIn("@other/thing.lua", refs)
+        self.assertTrue(all("*" not in r for r in refs))
+
+
+# ─── Retry flow (mocked model) ────────────────────────────────────────────────
+
+BAD_RAW = (
+    "=== fxmanifest.lua ===\n"
+    "fx_version 'cerulean'\ngame 'gtav'\n"
+    "client_script 'client.lua'\n"
+    "=== client.lua ===\n"
+    "SetTimeout(500, function() end)\n"
+)
+GOOD_RAW = (
+    "=== fxmanifest.lua ===\n"
+    "fx_version 'cerulean'\ngame 'gta5'\n"
+    "client_script 'client.lua'\n"
+    "=== client.lua ===\n"
+    "Citizen.SetTimeout(500, function() end)\n"
+)
+
+
+class CompleteValidatedTest(unittest.TestCase):
+    def _run(self, coro):
+        return asyncio.get_event_loop().run_until_complete(coro)
+
+    def test_valid_first_try_no_retry(self):
+        with mock.patch.object(ai_generator, "_claude_complete") as m:
+            out = self._run(ai_generator._complete_validated(
+                [{"role": "user", "content": "x"}], GOOD_RAW, False,
+            ))
+        m.assert_not_called()
+        self.assertTrue(out["validated"])
+        self.assertEqual(out["validation_errors"], [])
+
+    def test_failed_output_retries_once_with_correction(self):
+        async def fake_complete(messages):
+            # Correction message must carry the failure patterns.
+            self.assertIn("gtav", messages[-1]["content"])
+            self.assertIn("SetTimeout", messages[-1]["content"])
+            self.assertEqual(messages[-2]["role"], "assistant")
+            return GOOD_RAW, False
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake_complete) as m:
+            out = self._run(ai_generator._complete_validated(
+                [{"role": "user", "content": "x"}], BAD_RAW, False,
+            ))
+        self.assertEqual(m.call_count, 1)
+        self.assertTrue(out["validated"])
+        self.assertIn("gta5", out["raw"])
+
+    def test_retry_still_failing_reports_unvalidated(self):
+        async def fake_complete(messages):
+            return BAD_RAW, False
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake_complete) as m:
+            out = self._run(ai_generator._complete_validated(
+                [{"role": "user", "content": "x"}], BAD_RAW, False,
+            ))
+        self.assertEqual(m.call_count, 1)  # exactly one retry, never more
+        self.assertFalse(out["validated"])
+        self.assertTrue(out["validation_errors"])
+
+    def test_truncated_output_never_retries(self):
+        with mock.patch.object(ai_generator, "_claude_complete") as m:
+            out = self._run(ai_generator._complete_validated(
+                [{"role": "user", "content": "x"}], BAD_RAW, True,
+            ))
+        m.assert_not_called()
+        self.assertFalse(out["validated"])
+        self.assertTrue(out["truncated"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

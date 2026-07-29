@@ -1,0 +1,282 @@
+"""ScriptForge prompt preprocessing.
+
+Runs before the Claude call to squeeze more signal out of the user's free-text
+description:
+
+1. Framework detection — recognize Qbox / QBCore / ESX / Standalone from API
+   calls and resource-name prefixes even when the user never names the
+   framework. A detected framework overrides the dropdown value (users paste
+   QBCore code with the dropdown still on ESX).
+2. Resource-shape detection — does this script need an NUI? a database? Either
+   inferred from explicit keywords or from the resource type (a garage needs
+   vehicle persistence; a HUD doesn't).
+3. Vague-prompt enrichment — descriptions under 20 words ("make me a garage
+   script") get expanded with sensible defaults for the detected resource type
+   so the model receives a concrete spec instead of guessing.
+
+Pure string analysis: no model calls, no I/O, fully unit-testable.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+VAGUE_WORD_THRESHOLD = 20
+
+# ─── Framework detection ──────────────────────────────────────────────────────
+
+# Ordered strongest-signal-first; first framework with a hit wins ties by score.
+# Qbox is listed before QBCore so that on a score tie the newer qbx_core stack
+# wins — its signals (qbx_core, QBX.PlayerData, exports.qbx_core) are distinct
+# from QBCore's qb-core object, so genuine QBCore code never trips these.
+_FRAMEWORK_PATTERNS: "dict[str, list[str]]" = {
+    "Qbox": [
+        r"\bqbx_core\b",
+        r"@qbx_core",
+        r"exports\.qbx_core",
+        r"exports\[['\"]qbx_core['\"]\]",
+        r"\bQBX\.PlayerData\b",
+        r"\bQBX\b",
+        r"\bqbx\.",               # qbx.getVehiclePlate, qbx.* lib helpers
+        r"\bqbox\b",
+    ],
+    "QBCore": [
+        r"\bQBCore\.Functions\b",
+        r"\bQBCore\.Commands\b",
+        r"exports\[['\"]qb-core['\"]\]",
+        r"\bGetCoreObject\b",
+        r"\bqb-[a-z]",            # qb-target, qb-inventory, qb-garages …
+        r"\bqbcore\b",
+        r"\bPlayerData\.job\b",
+    ],
+    "ESX": [
+        r"\bESX\.GetPlayerData\b",
+        r"\bESX\.TriggerServerCallback\b",
+        r"\bESX\.RegisterServerCallback\b",
+        r"exports\[['\"]es_extended['\"]\]",
+        r"\bes_extended\b",
+        r"\besx_[a-z]",           # esx_garage, esx_policejob …
+        r"\bxPlayer\b",
+        r"\besx\b",
+    ],
+    "Standalone": [
+        r"\bstandalone\b",
+        r"\bno framework\b",
+        r"\bframework[- ]?free\b",
+        r"\bvanilla fivem\b",
+    ],
+}
+
+_COMPILED_FRAMEWORK = {
+    fw: [re.compile(p, re.IGNORECASE) for p in pats]
+    for fw, pats in _FRAMEWORK_PATTERNS.items()
+}
+
+
+def detect_framework(text: str) -> Optional[str]:
+    """Return 'Qbox' | 'QBCore' | 'ESX' | 'Standalone' when the text clearly
+    signals a framework, else None. Most-matches wins; ties go to the stronger
+    (earlier-listed) framework."""
+    if not text:
+        return None
+    scores = {}
+    for fw, patterns in _COMPILED_FRAMEWORK.items():
+        score = sum(1 for p in patterns if p.search(text))
+        if score:
+            scores[fw] = score
+    if not scores:
+        return None
+    return max(scores, key=lambda fw: scores[fw])
+
+
+# ─── NUI / database need detection ────────────────────────────────────────────
+
+_NUI_NO = re.compile(
+    r"\bno (nui|ui|interface|menu|html)\b|\bwithout (a |an )?(nui|ui|interface|menu)\b"
+    r"|\bcommand[- ]only\b|\bchat command only\b",
+    re.IGNORECASE,
+)
+_NUI_YES = re.compile(
+    r"\bnui\b|\bhud\b|\bmenu\b|\binterface\b|\bui\b|\boverlay\b|\bhtml\b"
+    r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b",
+    re.IGNORECASE,
+)
+_DB_NO = re.compile(
+    r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b"
+    r"|\bin[- ]memory\b|\bconfig[- ]only\b",
+    re.IGNORECASE,
+)
+_DB_YES = re.compile(
+    r"\bdatabase\b|\bmysql\b|\boxmysql\b|\bsql\b|\bpersist\w*\b|\bsav\w+ (to|in)\b"
+    r"|\bstor\w+ (vehicles|items|data|money)\b|\bowned\b|\bacross restarts?\b"
+    r"|\bbetween (server )?restarts?\b",
+    re.IGNORECASE,
+)
+
+
+def detect_needs(text: str) -> "dict[str, Optional[bool]]":
+    """Infer whether the script needs an NUI and/or a database.
+    True/False when the text signals it either way, None when unknown.
+    Explicit negations win over positive keywords."""
+    needs: "dict[str, Optional[bool]]" = {"nui": None, "database": None}
+    if not text:
+        return needs
+    if _NUI_NO.search(text):
+        needs["nui"] = False
+    elif _NUI_YES.search(text):
+        needs["nui"] = True
+    if _DB_NO.search(text):
+        needs["database"] = False
+    elif _DB_YES.search(text):
+        needs["database"] = True
+    return needs
+
+
+# ─── Resource-type defaults (used to enrich vague prompts) ────────────────────
+
+# keyword regex → (type, needs_nui, needs_database, default feature spec)
+_RESOURCE_TYPES: "list[tuple[str, str, bool, bool, str]]" = [
+    (r"\bgarage", "garage", True, True,
+     "Store owned vehicles per player in the database (oxmysql), NUI list of stored "
+     "vehicles with retrieve/store actions, configurable garage locations in config.lua, "
+     "spawn retrieved vehicles at a safe nearby spot with the saved plate."),
+    (r"\bdealership|\bvehicle ?shop|\bcar ?shop", "dealership", True, True,
+     "NUI vehicle catalog with categories and prices from config.lua, test-drive flow, "
+     "purchase deducts bank money and inserts the vehicle into the player's owned "
+     "vehicles table, configurable showroom location."),
+    (r"\bbank(ing)?\b|\batm\b", "banking", True, True,
+     "NUI banking interface (balance, deposit, withdraw, transfer), transactions "
+     "persisted in the database, configurable bank/ATM locations."),
+    (r"\bhud\b|\bspeedometer|\bspeedo\b", "hud", True, False,
+     "Lightweight NUI HUD updated from a client loop with a sensible wait "
+     "(200-500ms), no database, config.lua toggles for each element, hidden in "
+     "pause menu and when the player is not relevant (e.g. speedometer only in vehicle)."),
+    (r"\bdispatch\b|\balert", "dispatch", False, False,
+     "Server-side alert broadcast to players with the configured jobs, blip + "
+     "notification on the receiving client, configurable alert types and job list in "
+     "config.lua, no database."),
+    (r"\binventory\b", "inventory", True, True,
+     "NUI grid inventory with drag/drop, items persisted per player in the database, "
+     "weight system, item use/give/drop events, config.lua item definitions."),
+    (r"\bphone\b", "phone", True, True,
+     "NUI phone with a home screen and core apps (messages, contacts, bank), data "
+     "persisted per player in the database, phone item/keybind to open."),
+    (r"\bdeath ?screen|\brespawn", "deathscreen", True, False,
+     "NUI death overlay with respawn timer, distress signal to configured emergency "
+     "jobs, configurable respawn hospitals and timer in config.lua, no database."),
+    (r"\bhous(e|ing)\b|\bapartment", "housing", True, True,
+     "Property purchase/rent persisted in the database, NUI property browser, "
+     "door locks limited to owner, configurable properties in config.lua."),
+    (r"\bshop\b|\bstore\b|\bmarket\b", "shop", True, False,
+     "NUI shop menu with items and prices from config.lua, purchases charge the "
+     "player and add inventory items, configurable shop locations with blips."),
+    (r"\bfishing\b|\bhunting\b|\bmining\b|\bfarming\b", "activity-job", False, False,
+     "Interaction-driven gathering loop with progress feedback, configurable zones, "
+     "yields and sell prices in config.lua, sell point that pays cash, no database."),
+    (r"\bclothing\b|\bwardrobe|\bappearance", "clothing", True, False,
+     "NUI appearance menu with component/prop sliders, outfit save slots, "
+     "configurable shop locations."),
+]
+
+_COMPILED_RESOURCE_TYPES = [
+    (re.compile(pat, re.IGNORECASE), rtype, nui, db, spec)
+    for pat, rtype, nui, db, spec in _RESOURCE_TYPES
+]
+
+
+def detect_resource_type(text: str) -> Optional["tuple[str, bool, bool, str]"]:
+    """Return (type, needs_nui, needs_database, default_spec) for the first
+    matching resource type, else None."""
+    if not text:
+        return None
+    for pattern, rtype, nui, db, spec in _COMPILED_RESOURCE_TYPES:
+        if pattern.search(text):
+            return (rtype, nui, db, spec)
+    return None
+
+
+def is_vague(text: str) -> bool:
+    """A description under 20 words doesn't carry enough spec to generate from."""
+    return len((text or "").split()) < VAGUE_WORD_THRESHOLD
+
+
+# ─── Main entry point ─────────────────────────────────────────────────────────
+
+def preprocess_description(description: str, framework: str) -> dict:
+    """Analyze a script description and return the resolved framework plus
+    structured-prompt hint lines.
+
+    Returns::
+
+        {
+            "framework":          resolved framework string,
+            "detected_framework": detection result or None,
+            "resource_type":      detected type or None,
+            "needs_nui":          True | False | None,
+            "needs_database":     True | False | None,
+            "vague":              bool,
+            "hints":              [lines to append to the structured prompt],
+        }
+    """
+    detected = detect_framework(description)
+    resolved = detected or (framework or "QBCore")
+
+    needs = detect_needs(description)
+    type_info = detect_resource_type(description)
+    resource_type = type_info[0] if type_info else None
+
+    # Keyword signals from the user's own words beat type-table defaults.
+    if type_info:
+        if needs["nui"] is None:
+            needs["nui"] = type_info[1]
+        if needs["database"] is None:
+            needs["database"] = type_info[2]
+
+    hints: "list[str]" = []
+    vague = is_vague(description)
+
+    if detected and framework and detected != framework:
+        hints.append(
+            f"The description references {detected}-specific APIs, so generate for "
+            f"{detected} (overriding the selected {framework})."
+        )
+
+    if needs["nui"] is True:
+        hints.append(
+            "This resource needs an NUI: generate html/index.html, html/style.css and "
+            "html/script.js, declare ui_page and files in fxmanifest.lua."
+        )
+    elif needs["nui"] is False:
+        hints.append("No NUI needed — do not generate html/ files or declare ui_page.")
+
+    if needs["database"] is True:
+        hints.append(
+            "This resource needs persistence: use oxmysql on the server, include a "
+            "ready-to-import schema file (sql/install.sql) and reference it in a "
+            "comment in fxmanifest.lua."
+        )
+    elif needs["database"] is False:
+        hints.append("No database needed — keep all state in config.lua tables and memory.")
+
+    if vague and type_info:
+        hints.append(
+            f"The description is brief; build a complete {type_info[0]} resource with "
+            f"these defaults: {type_info[3]}"
+        )
+    elif vague:
+        hints.append(
+            "The description is brief; choose sensible defaults for a small, complete, "
+            "drop-in resource (config.lua for all tunables, notifications on every "
+            "player-facing action) rather than asking questions."
+        )
+
+    return {
+        "framework":          resolved,
+        "detected_framework": detected,
+        "resource_type":      resource_type,
+        "needs_nui":          needs["nui"],
+        "needs_database":     needs["database"],
+        "vague":              vague,
+        "hints":              hints,
+    }

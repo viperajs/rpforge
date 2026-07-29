@@ -1,0 +1,95 @@
+import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
+import { apiFetch } from './api';
+
+export interface User {
+  id: number;
+  email: string;
+  credits: number;
+  generations_used: number;
+  is_admin: boolean;
+  created_at: string | null;
+}
+
+interface AuthContextValue {
+  token: string | null;
+  user: User | null;
+  login: (email: string, password: string) => Promise<User>;
+  register: (email: string, password: string) => Promise<User>;
+  logout: () => void;
+  refreshUser: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('rpforge_token'));
+  const [user, setUser] = useState<User | null>(() => {
+    const raw = localStorage.getItem('rpforge_user');
+    return raw ? JSON.parse(raw) : null;
+  });
+
+  const persist = (t: string, u: User) => {
+    localStorage.setItem('rpforge_token', t);
+    localStorage.setItem('rpforge_user', JSON.stringify(u));
+    setToken(t);
+    setUser(u);
+  };
+
+  const login = useCallback(async (email: string, password: string): Promise<User> => {
+    const data = await apiFetch<{ access_token: string; user: User }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    persist(data.access_token, data.user);
+    return data.user;
+  }, []);
+
+  const register = useCallback(async (email: string, password: string): Promise<User> => {
+    const data = await apiFetch<{ access_token: string; user: User }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    persist(data.access_token, data.user);
+    return data.user;
+  }, []);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem('rpforge_token');
+    localStorage.removeItem('rpforge_user');
+    setToken(null);
+    setUser(null);
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    if (!token) return;
+    try {
+      const me = await apiFetch<User>('/auth/me');
+      localStorage.setItem('rpforge_user', JSON.stringify(me));
+      setUser(me);
+    } catch {
+      /* ignore — stale token will get caught on next protected call */
+    }
+  }, [token]);
+
+  // Cross-tab auth sync
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'rpforge_token') setToken(e.newValue);
+      if (e.key === 'rpforge_user')  setUser(e.newValue ? JSON.parse(e.newValue) : null);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ token, user, login, register, logout, refreshUser }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within <AuthProvider>');
+  return ctx;
+}

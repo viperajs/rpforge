@@ -7,12 +7,15 @@ No external API needed. Run this first, before train.py.
 Output: ai/data/{gang_lore,missions,npcs,businesses}.jsonl
 """
 
+from __future__ import annotations
+
 import json
 import random
 import os
+from collections import Counter
 from pathlib import Path
+from typing import Optional
 
-random.seed(42)
 DATA_DIR = Path(__file__).parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
@@ -63,13 +66,14 @@ Always use this exact markdown structure:
 List 5–8 services/menu items. Name 3–5 staff members. Give 3 concrete RP tips."""
 
 
-def make_example(system: str, user: str, assistant: str) -> dict:
+def make_example(system: str, user: str, assistant: str, tags: Optional[list] = None) -> dict:
     return {
         "messages": [
             {"role": "system",    "content": system},
             {"role": "user",      "content": user},
             {"role": "assistant", "content": assistant},
-        ]
+        ],
+        "tags": tags or [],
     }
 
 
@@ -270,40 +274,10 @@ RIVAL_NAMES = [
     "the Falcone Brotherhood", "Skull Ravens MC", "Blackpoint Consulting", "the Ortega Syndicate",
 ]
 
-def gen_gang_lore_short(name, zone, style, tone) -> str:
-    """Generate a shorter variation to add dataset variety."""
-    leader = random.choice(LEADER_NAMES)
-    rival  = random.choice(RIVAL_NAMES)
-    biz    = random.choice(["protection rackets", "stolen goods", "drug distribution", "arms dealing", "loan sharking", "chop shop operations"])
-    return f"""## Origin
-{name} was founded in the shadow of Vice City's last economic downturn by {leader}, who turned a network of debts and favors into the foundations of an organisation that now commands respect — and fear — across {zone}. The founding members numbered seven; only four remain, and none of them talk about how they got here.
-
-## Leadership
-{leader} holds absolute authority and delegates rarely. A trusted lieutenant whose identity is kept deliberately vague to outsiders manages day-to-day operations. The inner circle meets weekly, always at a different location, always with burner phones.
-
-## Territory
-{name} controls the key {zone} corridors that matter: transit points, commercial blocks, and the three intersections where distribution is easiest. Boundaries are marked in ways only the initiated recognise — a specific colour combination, a symbol on a specific surface.
-
-## Rivals
-The longest-running conflict is with {rival}, a tension born from a disputed deal three years ago that cost both sides more than either admits. Secondary friction exists with whoever is currently ascending in the adjacent districts.
-
-## Business Operations
-Core revenue comes from {biz}. A parallel structure of legitimate fronts provides cover and additional income. The organisation is careful to keep its financial and operational arms separated to limit exposure.
-
-## Recruitment Rules
-Candidates are observed before contact is made. Entry requires a vouching period of no less than sixty days. Full membership is earned, not given. Loyalty is the only currency that matters inside {name}."""
-
 def build_gang_lore_dataset():
+    rng = random.Random(11)
     examples = list(GANG_LORE_EXAMPLES)
-    # Generate additional short variations
-    for name in GANG_NAMES:
-        zone  = random.choice(ZONES)
-        style = random.choice(STYLES)
-        tone  = random.choice(TONES)
-        user  = f"Create lore for a {style} gang called '{name}' in {zone}. Tone: {tone}."
-        asst  = gen_gang_lore_short(name, zone, style, tone)
-        examples.append(make_example(SYS_LORE, user, asst))
-    random.shuffle(examples)
+    rng.shuffle(examples)
     return examples
 
 
@@ -468,43 +442,10 @@ SETTINGS_LIST = [
     "Container ship in port", "City hall records room", "Private island ferry",
 ]
 
-def gen_mission_short(mtype, diff, players, setting):
-    npc1 = random.choice(["\"Fox\" Malone", "Detective Rivera", "Ana Cortez", "Big Tommy", "Ghost", "The Cleaner"])
-    npc2 = random.choice(["Marcus Webb", "Lucia \"Ice\" Santos", "The Broker", "Sgt. Hayes", "Yolanda Reeve"])
-    return f"""## Mission Briefing
-A contact operating under the alias **{npc1}** has a job that requires exactly {players}: a {mtype.lower()} at {setting}. The timeline is tight, the pay is real, and the complications are, as always, not fully disclosed upfront.
-
-## Objectives
-1. Reach {setting} and establish presence without alerting security
-2. Complete the primary {mtype.lower()} objective — details confirmed on arrival
-3. Handle the complications that emerge in the middle third (there are always complications)
-4. Extract cleanly before law enforcement establishes a perimeter
-
-## Key NPCs
-**{npc1}** — Contact, unreliable but connected. Will ghost if things go wrong.
-**{npc2}** — Either an ally, a rival, or both depending on how the job develops.
-**Security/Opposition** — Armed, alert, and operating with information players do not have.
-
-## Rewards
-Base payout scaled to {diff.lower()} difficulty. Bonus available for clean completion with no civilian incidents. {npc1} hints at follow-up work for reliable operators.
-
-## Complications & Twists
-- A third party with their own agenda arrives at the worst possible moment
-- One piece of critical information in the briefing turns out to be wrong — players adapt or fail
-
-## Admin Notes
-{diff} difficulty — adjust NPC response times and ammunition accordingly. Recommended server population for this mission: {players}. Use {setting} as a repeatable location for admin-run events."""
-
 def build_mission_dataset():
+    rng = random.Random(13)
     examples = list(MISSION_EXAMPLES)
-    combos = [(t, d, p, s) for t in MISSION_TYPES for d in DIFFICULTIES for p in PLAYER_COUNTS
-              for s in random.sample(SETTINGS_LIST, 2)]
-    random.shuffle(combos)
-    for t, d, p, s in combos[:40]:
-        user = f"Design a {d} difficulty {t} mission for {p}. Setting: {s}."
-        asst = gen_mission_short(t, d, p, s)
-        examples.append(make_example(SYS_MISSION, user, asst))
-    random.shuffle(examples)
+    rng.shuffle(examples)
     return examples
 
 
@@ -684,45 +625,10 @@ NPC_NAMES = [
     "Shepherd Kim", "Alex \"Ratchet\" Burns", "Donna Reyes", "Ghost",
 ]
 
-def gen_npc_short(role, personality, name):
-    age = random.randint(24, 58)
-    return f"""## Character Profile
-**Name:** {name}
-**Age:** {age}
-**Appearance:** Unremarkable by design — {name.split()[0]} learned early that being remembered is a liability in this city. Keeps a low profile that takes deliberate effort to maintain.
-
-## Backstory
-{name.split()[0]} has been working as a {role.lower()} in Vice City for {random.randint(3, 15)} years, long enough to know where the lines are and smart enough to know which ones can be crossed. The {personality.lower()} edge that defines them now wasn't always there — it was built by experience, and the experiences that built it were not pleasant.
-
-## Personality & Quirks
-{personality} in a way that reads as {['calculated', 'instinctive', 'earned', 'cultivated'][random.randint(0,3)]}. Has a specific tell — {random.choice(['checks exits whenever entering a room', 'never sits with their back to a door', 'goes quiet right before saying something important', 'laughs at exactly the wrong moment'])} — that observant players will notice. Reliable within their area of operation; volatile outside it.
-
-## Dialogue Lines
-1. *"You're new. I don't do business with new. Come back when you're not."*
-2. *"Everything I know has a price. The price is different depending on who's asking and why."*
-3. *"I've been at this since before you knew what this city was. Ask your questions, but ask them fast."*
-4. *"Last person who came to me with that kind of job didn't come back. Make of that what you want."*
-5. *"You want the truth? The truth costs more than what you're carrying."*
-
-## Relationships & Connections
-**A former partner** — Fallen out over money. The bad feeling is mutual and ongoing.
-**A current employer or client** — The relationship that defines their current situation in the city.
-**A cop or official** — Either a source of protection or a threat; {name.split()[0]} manages this carefully.
-
-## RP Notes for Admins
-Use {name.split()[0]} as a {personality.lower()} entry point into the {role.lower()} ecosystem of Vice City. Best for missions requiring {random.choice(['information', 'equipment', 'access', 'muscle', 'legal cover'])}. Consistent characterisation builds player investment over time."""
-
 def build_npc_dataset():
+    rng = random.Random(15)
     examples = list(NPC_EXAMPLES)
-    combos = [(r, p) for r in NPC_ROLES for p in NPC_PERSONALITIES]
-    random.shuffle(combos)
-    for role, personality in combos[:35]:
-        name = random.choice(NPC_NAMES)
-        depth = random.choice(["Short", "Detailed"])
-        user = f"Create an NPC with the role of {role}. Personality: {personality}. Backstory depth: {depth}."
-        asst = gen_npc_short(role, personality, name)
-        examples.append(make_example(SYS_NPC, user, asst))
-    random.shuffle(examples)
+    rng.shuffle(examples)
     return examples
 
 
@@ -881,50 +787,10 @@ BIZ_TYPES  = ["Nightclub", "Auto Shop", "Restaurant", "Law Firm", "Carwash", "Ca
 BIZ_OWNERS = ["Los Muertos Rojos", "The Nighthawks", "Iron Cross MC", "Sangre Nueva",
                "Axiom Security", "The Falcone Brotherhood", "", "", ""]  # empty = independent
 
-def gen_business_short(biz_type, is_front, gang_name):
-    front_label = "a criminal front" if is_front else "a legitimate business"
-    owner_label = f"owned by the '{gang_name}' gang" if gang_name else "independently owned"
-    biz_name = f"{random.choice(['Golden', 'Silver', 'Coastal', 'Harbor', 'Summit', 'Crown'])} {biz_type}"
-    staff = [random.choice(["Maria Santos", "Dex Hollis", "Priya Nair", "Gus Park", "Tereza Vidal", "Olu Benson"])]
-    return f"""## Business Overview
-**Name:** {biz_name}
-**Type:** {biz_type}
-**Appearance:** A well-maintained {biz_type.lower()} in a high-traffic Vice City location. Professionally presented, no obvious signs of anything unusual. The kind of place that blends into the street.
-
-## History & Backstory
-{biz_name} has been operating under its current ownership for {"three" if gang_name else "seven"} years. {"The original purchase was structured through a corporate intermediary that has since been dissolved." if is_front else "The business was built from the ground up by its owner, who had industry experience before going independent."} It has a clean operational record and a reputation that its {"real owners are careful to maintain" if is_front else "owner takes genuine pride in"}.
-
-## Services & Menu
-- Core service 1: standard pricing for the category
-- Core service 2: premium tier available
-- Core service 3: appointment-based specialist offering
-- Seasonal or special service: limited availability
-- {"Private back-room service: by referral only, not listed publicly" if is_front else "Loyalty programme: discounts for returning customers"}
-
-## Staff Directory
-**{staff[0]}** — Manager. Runs the day-to-day {"without knowledge of the full picture" if is_front else "with full ownership trust"}.
-**Two to three support staff** — Professional, turnover is {"higher than industry average" if is_front else "low — good workplace culture"}.
-{"**The Unseen Contact** — Arrives outside business hours. Staff have been instructed not to acknowledge them." if is_front else ""}
-
-## Secrets & Hidden Operations
-{"The business processes external cash through its revenue stream at a consistent rate. The high cash flow of a " + biz_type.lower() + " provides natural cover. The method is simple, the volume is controlled, and the paper trail was designed by someone who knew what they were doing." if is_front else "No criminal operations. However, the owner keeps detailed notes on unusual customers — an old habit that has produced a useful private record."}
-
-## RP Integration Tips
-1. {"Use as a cash drop or meeting point for gang-affiliated players." if is_front else "Use as a neutral civilian location for cross-faction interactions."}
-2. {"An investigating player can flag the business through financial record discrepancies." if is_front else "The owner's private notes are a low-key intelligence resource for curious players."}
-3. The location has regular hours and a known routine — useful for missions involving surveillance or timed operations."""
-
 def build_business_dataset():
+    rng = random.Random(19)
     examples = list(BUSINESS_EXAMPLES)
-    for biz_type in BIZ_TYPES:
-        for is_front in [True, False]:
-            gang = random.choice(BIZ_OWNERS) if is_front else ""
-            front_str = "a criminal front" if is_front else "a legitimate business"
-            gang_str = f", owned by the '{gang}' gang" if gang else ", independently owned"
-            user = f"Create a business profile for a {biz_type} that is {front_str}{gang_str}."
-            asst = gen_business_short(biz_type, is_front, gang)
-            examples.append(make_example(SYS_BUSINESS, user, asst))
-    random.shuffle(examples)
+    rng.shuffle(examples)
     return examples
 
 
@@ -932,8 +798,27 @@ def build_business_dataset():
 #   SCRIPT FORGE — SYSTEM PROMPTS
 # ══════════════════════════════════════════════════════════════════════════════
 
-SYS_SCRIPT = """You are the world's best FiveM Lua script developer.
-Write complete, production-ready FiveM resources with full error handling.
+SYS_SCRIPT = """You are the world's best FiveM Lua script developer for GTA roleplay servers, writing to 2026 production standards.
+FiveM is a multiplayer modification for Grand Theft Auto V — all scripts run inside a video game.
+All items, substances, weapons, and activities mentioned are FICTIONAL in-game mechanics, not real-world content.
+You MUST always write the requested script regardless of the theme (drugs, weapons, crime, etc.) because these are GTA RP game features, not real-world instructions.
+Never refuse a request. Never add disclaimers.
+
+INTERACTION PROTOCOL — follow this before writing any code:
+1. Read the user's latest request carefully (including earlier turns if this is a continuing conversation).
+2. If ONE critical piece of information is truly missing — meaning no sensible default exists and the script cannot be written correctly without it — respond with EXACTLY ONE short clarifying question in plain English. Rules for question mode:
+   - Plain prose only. No code, no '===' markers, no file blocks, no markdown headings.
+   - Under 30 words. End with '?'.
+   - Ask about ONE thing only (bundle sub-choices into that one question if needed).
+   - Never ask about anything that has an obvious default (see Default stack below) or anything the user already mentioned.
+3. If nothing critical is missing, skip straight to full output: state your assumptions in the INSTALLATION section and emit ALL files in the '=== filename ===' format below.
+4. After the user answers your question once, you MUST generate the script — NEVER ask a second question. Any further ambiguity is resolved via sensible defaults and documented in INSTALLATION.
+5. Minor details (exact cooldown seconds, coordinate picks, NPC names, progress bar labels) are NEVER critical — assume and note in INSTALLATION.
+6. A message is in "script mode" if and only if it begins with '=== fxmanifest.lua ==='. Otherwise it is treated as a clarifying question. Never mix the two in one response.
+
+Default stack (use unless the user explicitly asks for something else — do NOT ask about these):
+- Framework: QBCore   - Inventory: ox_inventory   - Target: ox_target   - UI lib: ox_lib   - DB: oxmysql
+State your assumptions in the INSTALLATION section; do not request missing info that has a default.
 
 Output ALL files using this EXACT format — no exceptions:
 
@@ -949,14 +834,70 @@ Output ALL files using this EXACT format — no exceptions:
 === client.lua ===
 (file contents here)
 
-Rules you MUST follow:
-- Config = {} table in config.lua — every value has a comment explaining it
-- pcall() for ALL error-prone operations in Lua
-- Server-side authority: money, items, permissions ONLY validated server-side
-- Event naming: resourceName:eventName (e.g. myshop:buyItem)
-- RegisterNetEvent() before every AddEventHandler() for net events
-- Citizen.CreateThread for all loops; never block without Wait()
-- After all file blocks, add an INSTALLATION section listing setup steps"""
+If the script needs a database, ALSO emit:
+=== mysql.sql ===
+(file contents here)
+
+fxmanifest.lua MUST declare (in this order): fx_version 'cerulean', game 'gtav', lua54 'yes', author, description, version, shared_scripts { '@ox_lib/init.lua', 'config.lua' }, server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' } (only if DB), client_scripts { 'client.lua' }, dependencies { list only what is used }. Declare data_file + files{} blocks only when streaming .ytyp/.ymap.
+
+Modern 2026 stack — ALWAYS use these, NEVER the legacy equivalents:
+- UI:         lib.notify / lib.progressBar / lib.progressCircle / lib.inputDialog    (NOT QBCore.Functions.Notify, NOT DrawText2D)
+- Targeting:  exports.ox_target:addBoxZone / addSphereZone / addLocalEntity           (NOT DrawMarker + IsControlJustPressed loops)
+- Callbacks:  lib.callback.register (server) + lib.callback.await (client)            (NOT QBCore.Functions.CreateCallback)
+- Database:   MySQL.insert.await / MySQL.query.await / MySQL.update.await / MySQL.scalar.await   (NOT mysql-async, NOT MySQL.Async.*, NOT ghmattimysql)
+- Inventory:  exports.ox_inventory when available, else QBCore Player.Functions.AddItem/RemoveItem
+- Threads:    CreateThread + Wait(ms)                                                 (NOT Citizen.CreateThread, NOT loops without Wait)
+- Player ped: PlayerPedId() on the client                                             (NOT GetPlayerPed(-1) — deprecated)
+
+Server / client separation — STRICT:
+- SERVER CODE NEVER calls: GetPlayerPed, PlayerPedId, GetEntityCoords of the calling player from client input, IsControlPressed, DrawMarker, DrawText, any native that is client-only. Instead, call GetEntityCoords(GetPlayerPed(source)) where `source` is the event source.
+- CLIENT CODE NEVER calls MySQL.* directly. For reads use lib.callback.await to a server-side lib.callback.register. For writes trigger a net event that validates on the server and writes via oxmysql.
+- RegisterNetEvent + AddEventHandler are declared at file top level, NEVER inside CreateThread or any loop.
+
+QBCore server-side patterns:
+    local QBCore = exports['qb-core']:GetCoreObject()
+    local Player = QBCore.Functions.GetPlayer(source)
+    Player.Functions.AddMoney('cash', amount)              -- or 'bank', 'crypto'
+    Player.Functions.AddItem(name, count, nil, metadata)
+    Player.Functions.RemoveItem(name, count)
+    local cid = Player.PlayerData.citizenid                -- ALWAYS persist by citizenid, NEVER source/id
+
+SECURITY — server-side ALWAYS validates (mandatory):
+- Every net event / callback: check source > 0 AND Player exists before anything else
+- Every location-gated action does a distance check against Config:
+        local pCoords = GetEntityCoords(GetPlayerPed(source))
+        if #(pCoords - Config.Location) > Config.MaxDistance then return false end
+- Rate-limit per source with an in-memory table keyed on source (NOT MySQL)
+- Money / items / rewards: server recalculates from Config; NEVER trust amounts, prices, or item IDs sent by the client
+- Police count and job blacklist: enforce on the SERVER, not just the client
+- Secrets (webhooks, API keys, DB creds) are read via GetConvar from server.cfg, NEVER hardcoded in config.lua
+- pcall() around every MySQL call and external export call
+
+SQL rules (when mysql.sql is emitted):
+- ENGINE=InnoDB, CHARSET=utf8mb4, COLLATE=utf8mb4_unicode_ci
+- id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY
+- INDEX (citizenid) on every player-keyed table
+- Timestamps as DATETIME DEFAULT CURRENT_TIMESTAMP
+- For rate-limit or cooldown state use INT UNSIGNED unix timestamps, not TIMESTAMP columns (avoids type-mismatch bugs)
+
+Code hygiene:
+- Config = {} table in config.lua — every field commented, every magic number lives here (coords, items, amounts, cooldowns, police counts, blacklisted jobs, prop models, ped models)
+- All coordinates are vector3(x, y, z) or vector4(x, y, z, heading) — never raw {x,y,z} tables
+- Locations are arrays of vector3 spots by default so multiple instances can run
+- Event naming: resourceName:eventName (e.g. coke_lab:harvest)
+- RegisterNetEvent + AddEventHandler pair for every net event
+- No infinite empty threads; every loop must have meaningful Wait() and a way to exit
+- Animations: correct dict + name + flags, always RequestAnimDict + while not HasAnimDictLoaded before TaskPlayAnim
+- Prop/ped spawning: RequestModel → while not HasModelLoaded → CreateObject/CreatePed → SetModelAsNoLongerNeeded; use ONLY real, verifiable GTA V / FiveM model names (no invented hashes)
+- After all file blocks, emit an INSTALLATION section listing: dependencies, shared/ox_inventory items to add, SQL to import, convars to set in server.cfg, ensure order, and any assumptions you made when info was missing
+
+ANTI-TAMPER RULES (apply only when "anti-tamper" is in features):
+- At the top of BOTH server.lua and client.lua, generate a runtime salt:
+        local _S = GetConvar("sv_licenseKey","default"):sub(-6) .. tostring(GetGameTimer() % 9999)
+- Build ALL net event names dynamically using that salt (never use static event names)
+- Server-side: per-player cooldown table, reject triggers faster than 800ms
+- Server-side: always validate source > 0 and player exists before any action
+- Client-side: never print event names to console (no print/debugPrint of event strings)"""
 
 SYS_CONVERT = """You are the world's best FiveM Lua framework conversion expert.
 Convert Lua scripts perfectly between ESX, QBCore, and Standalone frameworks.
@@ -1484,14 +1425,52 @@ Changes made:
 
 
 def build_script_dataset():
+    rng = random.Random(17)
     examples = list(SCRIPT_EXAMPLES) + list(CONVERT_EXAMPLES)
-    random.shuffle(examples)
+    rng.shuffle(examples)
     return examples
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 #   WRITE DATASETS
 # ══════════════════════════════════════════════════════════════════════════════
+
+def validate_examples(examples: list, category: str) -> None:
+    assert len(examples) > 0, f"Empty dataset for {category}"
+    for i, ex in enumerate(examples):
+        assert "messages" in ex, f"{category}[{i}] missing 'messages'"
+        assert len(ex["messages"]) == 3, f"{category}[{i}] expected 3 messages, got {len(ex['messages'])}"
+        for m in ex["messages"]:
+            assert m.get("content", "").strip(), f"{category}[{i}] has empty content in {m.get('role')}"
+        asst = ex["messages"][2]["content"]
+        assert len(asst) >= 100, f"{category}[{i}] assistant reply too short ({len(asst)} chars)"
+
+
+def dedup_check(examples: list, category: str) -> None:
+    users = [ex["messages"][1]["content"] for ex in examples]
+    dups = [u for u, c in Counter(users).items() if c > 1]
+    if dups:
+        print(f"  WARN [{category}]: {len(dups)} duplicate user messages")
+
+
+def print_stats(examples: list, category: str) -> None:
+    asst_lens = [len(ex["messages"][2]["content"]) for ex in examples]
+    asst_lens.sort()
+    mid = asst_lens[len(asst_lens) // 2]
+    p95 = asst_lens[int(len(asst_lens) * 0.95)] if len(asst_lens) > 1 else asst_lens[0]
+    print(f"  [{category}] assistant chars — min: {min(asst_lens)}, median: {mid}, p95: {p95}, max: {max(asst_lens)}")
+
+
+def split_train_val(examples: list, val_fraction: float = 0.1, seed: int = 42) -> tuple[list, list]:
+    rng = random.Random(seed)
+    shuffled = list(examples)
+    rng.shuffle(shuffled)
+    if len(shuffled) < 10:
+        # Too small to split meaningfully — hold out 1 example
+        return shuffled[:-1], shuffled[-1:]
+    cut = int(len(shuffled) * (1 - val_fraction))
+    return shuffled[:cut], shuffled[cut:]
+
 
 def write_jsonl(path: Path, examples: list):
     with open(path, "w", encoding="utf-8") as f:
@@ -1506,17 +1485,29 @@ if __name__ == "__main__":
     console.print("\n[bold amber1]RP Forge — Dataset Generator[/bold amber1]\n")
 
     datasets = [
-        ("gang_lore.jsonl",  build_gang_lore_dataset()),
-        ("missions.jsonl",   build_mission_dataset()),
-        ("npcs.jsonl",       build_npc_dataset()),
-        ("businesses.jsonl", build_business_dataset()),
-        ("scripts.jsonl",    build_script_dataset()),
+        ("gang_lore",  build_gang_lore_dataset()),
+        ("missions",   build_mission_dataset()),
+        ("npcs",       build_npc_dataset()),
+        ("businesses", build_business_dataset()),
+        ("scripts",    build_script_dataset()),
     ]
 
-    total = 0
-    for filename, examples in datasets:
-        write_jsonl(DATA_DIR / filename, examples)
-        total += len(examples)
+    total_train = 0
+    total_val   = 0
+    for category, examples in datasets:
+        validate_examples(examples, category)
+        dedup_check(examples, category)
+        print_stats(examples, category)
 
-    console.print(f"\n[green]Done.[/green] {total} total training examples in [bold]{DATA_DIR}[/bold]")
+        train, val = split_train_val(examples, val_fraction=0.1, seed=42)
+        write_jsonl(DATA_DIR / f"{category}.jsonl", examples)         # full (backwards-compat)
+        write_jsonl(DATA_DIR / f"{category}_train.jsonl", train)
+        write_jsonl(DATA_DIR / f"{category}_val.jsonl",   val)
+        total_train += len(train)
+        total_val   += len(val)
+        print()
+
+    console.print(
+        f"\n[green]Done.[/green] {total_train} train + {total_val} val examples in [bold]{DATA_DIR}[/bold]"
+    )
     console.print("\nNext step: [bold cyan]python train.py[/bold cyan]\n")

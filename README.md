@@ -31,15 +31,38 @@ python3 main.py
 # API available at http://localhost:8000
 ```
 
-**Frontend** (static files — port 5500)
+**Frontend — React + Vite + Tailwind** (port 5500, recommended)
+
+```bash
+cd /Users/ediz/rpforge/frontend-react
+npm install        # first time only
+npm run dev
+# Opens http://localhost:5500 automatically
+```
+
+The React app is a full rewrite of the old static HTML (more dynamic, animated with Framer Motion, typed with TypeScript). It points at the backend on `http://localhost:8000` by default — override with a `.env.local` in `frontend-react/`:
+
+```
+VITE_API_URL=http://localhost:8000
+```
+
+Available scripts (run inside `frontend-react/`):
+
+| Command           | Purpose                                              |
+|-------------------|------------------------------------------------------|
+| `npm run dev`     | Start Vite dev server with HMR on port 5500         |
+| `npm run build`   | Type-check + production build into `dist/`         |
+| `npm run preview` | Serve the production `dist/` locally for smoke-test |
+
+**Legacy frontend** (static HTML — still works, port 5500)
 
 ```bash
 cd /Users/ediz/rpforge/frontend
 python3 -m http.server 5500
-# Open http://localhost:5500 in your browser
+# Open http://localhost:5500
 ```
 
-Both servers must be running at the same time. Open two terminal tabs.
+Both backend and frontend must be running at the same time. Open two terminal tabs.
 
 ---
 
@@ -128,9 +151,17 @@ Backend API runs on **http://localhost:8000**
 ## Step 5 — Open the Frontend
 
 ```bash
+# React frontend (recommended)
+cd /Users/ediz/rpforge/frontend-react
+npm install        # first time only
+npm run dev        # auto-opens http://localhost:5500
+```
+
+Or the legacy static HTML frontend:
+
+```bash
 cd /Users/ediz/rpforge/frontend
 python3 -m http.server 5500
-# Open http://localhost:5500
 ```
 
 ---
@@ -164,12 +195,26 @@ rpforge/
 │   ├── stripe_handler.py     # Stripe payments
 │   ├── auth.py               # JWT auth
 │   └── requirements.txt
-├── frontend/
+├── frontend/                # Legacy static HTML (still runs)
 │   ├── index.html
 │   ├── generator.html
 │   ├── pricing.html
+│   ├── scriptforge.html
 │   ├── dashboard.html
+│   ├── admin.html
 │   └── assets/style.css
+├── frontend-react/          # Current Vite + React + Tailwind app
+│   ├── index.html
+│   ├── vite.config.ts
+│   ├── tailwind.config.ts
+│   └── src/
+│       ├── main.tsx
+│       ├── App.tsx
+│       ├── index.css        # Design system (buttons, cards, tabs, code blocks)
+│       ├── components/      # Navbar, Footer, AuthModal, UpgradeModal, Spinner, UsageBadge, Layout
+│       ├── lib/             # api.ts (fetch wrapper), auth.tsx, toast.tsx, format.ts
+│       ├── pages/           # Home, Pricing, Generator, ScriptForge, Dashboard, Admin
+│       └── types.ts
 ├── .env.example
 └── README.md
 ```

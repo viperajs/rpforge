@@ -1,21 +1,39 @@
 """
-RP Forge — AI Generator (Local Model Bridge)
+RP Forge — AI Generator + ScriptForge bridge
 =============================================
-Calls the local inference server (ai/serve.py) running on localhost:8001.
-No external API key required.
+AI Generator (lore/mission/npc/business) → local Ollama server at ai/serve.py:8001.
+ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt caching.
 """
 
+from __future__ import annotations
+
 import os
+import logging
+import re
 import httpx
+from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
 
+from script_preprocess import preprocess_description
+from script_validator import validate_script_files, has_usable_files
+from readme_generator import build_readme_file
+
+
+class UnusableOutputError(RuntimeError):
+    """Raised when the model responded but produced nothing usable (no parseable
+    files / empty content / a single unstructured blob). Endpoints treat it like
+    any other generation failure: recorded, surfaced to the user, never charged."""
+
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 # Local inference server started by ai/serve.py
 AI_SERVER = os.getenv("AI_SERVER_URL", "http://localhost:8001")
 
 # Shared async HTTP client (reused across requests)
-_client = httpx.AsyncClient(timeout=120.0)   # 120s — local inference can be slow on first call
+_client = httpx.AsyncClient(timeout=300.0)   # 300s — local inference can be slow, especially for scripts
 
 
 async def _post(endpoint: str, payload: dict) -> dict:
@@ -69,17 +87,490 @@ async def generate_business(business_type: str, is_front: bool, gang_name: str) 
     })
 
 
-async def generate_script(description: str, framework: str, features: str = "") -> dict:
-    return await _post("/generate/script", {
-        "description": description,
-        "framework":   framework,
-        "features":    features,
+# ─── Prompt-builder bridge (new flexible flow) ───────────────────────────────
+
+async def classify_description(description: str) -> dict:
+    return await _post("/generate/classify", {"description": description})
+
+
+async def build_optimized_prompt(description: str, content_type: str, context: dict) -> dict:
+    return await _post("/generate/build-prompt", {
+        "description":  description,
+        "content_type": content_type,
+        "context":      context or {},
     })
+
+
+async def generate_from_prompt(prompt: str, content_type: str, length: str, context: dict) -> dict:
+    return await _post("/generate/from-prompt", {
+        "prompt":       prompt,
+        "content_type": content_type,
+        "length":       length,
+        "context":      context or {},
+    })
+
+
+async def expand_script_prompt(idea: str, framework: str) -> dict:
+    """Prompt Builder: expand a rough script idea into a detailed ScriptForge
+    prompt via the local Ollama server."""
+    return await _post("/generate/expand-prompt", {
+        "idea":      idea,
+        "framework": framework,
+    })
+
+
+# ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
+
+_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_system.md"
+_SCRIPTFORGE_MODEL = "claude-sonnet-4-6"
+_MAX_TOKENS = 16384
+_TEMPERATURE = 0.2
+_EXT_LANG = {"lua": "lua", "js": "javascript", "html": "html", "css": "css", "sql": "sql", "md": "markdown"}
+
+_anthropic_client = None
+_system_blocks = None
+
+
+def _load_system_prompt() -> list[dict]:
+    global _system_blocks
+    if _system_blocks is None:
+        try:
+            text = _PROMPT_PATH.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"ScriptForge system prompt missing at {_PROMPT_PATH}. "
+                "Restore ai/prompts/scriptforge_system.md."
+            )
+        _system_blocks = [{
+            "type": "text",
+            "text": text,
+            "cache_control": {"type": "ephemeral"},
+        }]
+    return _system_blocks
+
+
+def _get_anthropic_client():
+    global _anthropic_client
+    if _anthropic_client is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise RuntimeError(
+                "ANTHROPIC_API_KEY not set. Add it to backend/.env to use ScriptForge."
+            )
+        from anthropic import AsyncAnthropic
+        _anthropic_client = AsyncAnthropic()
+    return _anthropic_client
+
+
+def _strip_markdown_markers(content: str) -> str:
+    """Strip stray markdown fences and delimiter leakage from a single file body.
+
+    The model sometimes leaks structural junk into the captured body:
+      - filename headers like '=== fxmanifest.lua ===' or '-- === client.lua ==='
+      - '---' markdown separators between files
+      - code fences (```lua / ```) at the boundaries OR mid-body when the
+        model wraps part of the file in a nested fenced block
+
+    All four kinds are stripped anywhere they appear so the UI viewer renders
+    pure code. Lua section comments without a file extension (e.g.
+    '-- === Database Setup ===') are preserved.
+    """
+    content = re.sub(
+        r'^.*===\s*[^\n=]+\.[a-z]{2,5}\s*===.*$\n?',
+        '',
+        content,
+        flags=re.MULTILINE,
+    )
+    content = re.sub(r'^---\s*$\n?', '', content, flags=re.MULTILINE)
+    content = re.sub(r'^```[a-zA-Z]*\s*$\n?', '', content, flags=re.MULTILINE)
+    # Markdown blockquote prose ('> Note: add this to client.lua') is never
+    # valid code in any generated file type — it's the model annotating
+    # between delimiters. Drop those lines entirely.
+    content = re.sub(r'^>\s.*$\n?', '', content, flags=re.MULTILINE)
+    content = re.sub(r'\n{3,}', '\n\n', content)
+    return content.strip()
+
+
+# Delimiter line. The model may wrap '=== name.ext ===' in the comment syntax
+# of the target language:
+#   === fxmanifest.lua ===            (bare, historical)
+#   -- === fxmanifest.lua ===         (Lua / SQL)
+#   <!-- === html/index.html === -->  (HTML)
+#   /* === html/style.css === */      (CSS)
+#   // === html/script.js ===         (JS)
+# The optional prefix is consumed; the trailing comment close (--> or */) is
+# eaten by [^\n]*$.
+_DELIM_PREFIX = r"(?:--|<!--|/\*|//)?\s*"
+
+_FILE_BLOCK_RE = re.compile(
+    rf"^{_DELIM_PREFIX}===\s*([^\n=]+?)\s*===[^\n]*\n(.*?)"
+    rf"(?=^{_DELIM_PREFIX}===\s*[^\n=]+\s*===|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+# INSTALLATION section marker. The model is told to put installation notes
+# after the last file, but the file-block regex runs to end-of-text, so the
+# notes land INSIDE the last file's body (invalid JS/Lua) unless split off.
+# Variants seen in real outputs: 'INSTALLATION:', '## INSTALLATION',
+# '**INSTALLATION**', 'INSTALLATION NOTES'.
+# Matched: 'INSTALLATION:', 'INSTALLATION NOTES', '**INSTALLATION**',
+# '## INSTALLATION', '## Installation'. NOT matched: a bare lowercase
+# 'installation = ...' line, which is legitimate Lua/JS code.
+_INSTALLATION_MARKER_RE = re.compile(
+    r"^\s*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
+    r"(?:\s+[Nn](?:OTES|otes))?\b"
+    r"|INSTALLATION(?:\s+NOTES)?\b)",
+    re.MULTILINE,
+)
+
+
+def _split_installation(content: str) -> tuple[str, str]:
+    """Split file content at the first INSTALLATION marker line.
+    Returns (code, installation_notes) — notes are '' when absent."""
+    m = _INSTALLATION_MARKER_RE.search(content)
+    if not m:
+        return content, ""
+    return content[:m.start()].rstrip(), content[m.start():].strip()
+
+
+def parse_script_output(text: str) -> tuple[list[dict], str]:
+    """Parse delimited model output into (files, installation_notes)."""
+    matches = _FILE_BLOCK_RE.findall(text)
+    notes: list[str] = []
+    if matches:
+        files: list[dict] = []
+        by_name: dict[str, dict] = {}
+        for name, content in matches:
+            name    = name.strip()
+            cleaned = _strip_markdown_markers(content)
+            cleaned, block_notes = _split_installation(cleaned)
+            if block_notes:
+                notes.append(block_notes)
+            # Skip empty blocks — they arise when the model emits the
+            # delimiter twice in a row (e.g. a bare '=== foo.lua ===' on the
+            # first line followed by a leaked '-- === foo.lua ===' header on
+            # the second). The empty first block is an artifact; the real
+            # content lives in the next block.
+            if not cleaned:
+                continue
+            key = name.lower()
+            # The model sometimes re-opens an already-written file to append
+            # a forgotten snippet ('-- === client.lua ===' a second time).
+            # Two tabs with the same name would break the UI and the ZIP
+            # export, so merge the late block into the original file.
+            if key in by_name:
+                by_name[key]["content"] += "\n\n" + cleaned
+                continue
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else "lua"
+            entry = {
+                "name":     name,
+                "language": _EXT_LANG.get(ext, "lua"),
+                "content":  cleaned,
+            }
+            by_name[key] = entry
+            files.append(entry)
+        if files:
+            return files, "\n\n".join(notes)
+    fallback, fb_notes = _split_installation(_strip_markdown_markers(text))
+    if fb_notes:
+        notes.append(fb_notes)
+    return (
+        [{"name": "output.lua", "language": "lua", "content": fallback}],
+        "\n\n".join(notes),
+    )
+
+
+def _parse_script_files(text: str) -> list[dict]:
+    return parse_script_output(text)[0]
+
+
+def _is_script_output(text: str) -> bool:
+    return "=== fxmanifest.lua ===" in text.lower()
+
+
+# Map (section_key, value) → "Use X for Y" phrasing with concrete exports.
+_INTEGRATION_PHRASES: dict[str, dict[str, str]] = {
+    "inventory": {
+        "ox_inventory":     "Use ox_inventory for item management (call exports.ox_inventory:AddItem, RemoveItem, Search, SetMetadata)",
+        "qb-inventory":     "Use qb-inventory for items (Player.Functions.AddItem / RemoveItem, or exports['qb-inventory']:AddItem on the server)",
+        "esx_inventory":    "Use ESX inventory for items (xPlayer.addInventoryItem, xPlayer.removeInventoryItem, xPlayer.getInventoryItem)",
+        "esx_inventoryhud": "Use ESX default inventory: xPlayer.addInventoryItem / removeInventoryItem",
+        "qs-inventory":     "Use qs-inventory for items (exports['qs-inventory']:AddItem, RemoveItem, Search)",
+    },
+    "money": {
+        "qb-core money":   "Use QBCore money API (Player.Functions.AddMoney('cash'|'bank', amount, reason), RemoveMoney, GetMoney)",
+        "esx money":       "Use ESX money API (xPlayer.addMoney / removeMoney, xPlayer.addAccountMoney('bank', amount))",
+        "okokBanking":     "Use okokBanking (exports['okokBanking']:AddMoney(identifier, amount), RemoveMoney)",
+        "Renewed-Banking": "Use Renewed-Banking (exports['Renewed-Banking']:addAccountMoney, removeAccountMoney)",
+    },
+    "target": {
+        "ox_target": "Use ox_target for world interactions (exports.ox_target:addSphereZone, addBoxZone, addLocalEntity)",
+        "qb-target": "Use qb-target for interactions (exports['qb-target']:AddBoxZone, AddCircleZone, AddTargetEntity)",
+        "qtarget":   "Use qtarget for interactions (exports.qtarget:AddBoxZone, AddCircleZone) — deprecated but still in use",
+        "no target": "Do NOT use a target resource. Bind a RegisterCommand or control key instead of interaction zones",
+    },
+    "dispatch": {
+        "ps-dispatch":        "Use ps-dispatch for alerts (exports['ps-dispatch']:CustomAlert or built-in exports like RobberyAlert)",
+        "cd_dispatch":        "Use cd_dispatch for alerts (TriggerServerEvent('cd_dispatch:AddNotification', data))",
+        "linden_outlawalert": "Use linden_outlawalert (TriggerServerEvent('lo:sendAlert', data))",
+        "default lib.notify": "Do not use a dispatch resource. Broadcast alerts via TriggerClientEvent('ox_lib:notify', src, {...}) to players with the relevant job",
+    },
+    "voice": {
+        "pma-voice":    "Use pma-voice (exports['pma-voice']:setVoiceProperty, addPlayerToRadio)",
+        "saltychat":    "Use saltychat (exports['saltychat']:SetRadioChannel, SetVoiceRange)",
+        "default chat": "No voice integration required — use the default chat resource",
+    },
+    "keys": {
+        "qb-vehiclekeys":      "Use qb-vehiclekeys (TriggerServerEvent('qb-vehiclekeys:server:AcquireVehicleKeys', plate))",
+        "wasabi_carlock":      "Use wasabi_carlock (exports.wasabi_carlock:GiveKey, RemoveKey)",
+        "qs-advancedlockpick": "Use qs-advancedlockpick for lockpicking interactions",
+    },
+    "notifications": {
+        "ox_lib notify":        "Use ox_lib notify for notifications (lib.notify client, TriggerClientEvent('ox_lib:notify', src, {...}) server)",
+        "qb-core notify":       "Use QBCore notifications (QBCore.Functions.Notify(text, type, duration) client, TriggerClientEvent('QBCore:Notify', src, text, type) server)",
+        "esx showNotification": "Use ESX notifications (ESX.ShowNotification(text) client, TriggerClientEvent('esx:showNotification', src, text) server)",
+        "esx shownotification": "Use ESX notify: ESX.ShowNotification client, TriggerClientEvent('esx:showNotification', src, text) server",
+        "okokNotify":           "Use okokNotify (exports['okokNotify']:Alert(title, desc, duration, type))",
+    },
+}
+
+_INTEGRATION_LABELS = {
+    "inventory":     "inventory",
+    "money":         "money/bank",
+    "target":        "target",
+    "dispatch":      "dispatch",
+    "voice":         "voice",
+    "keys":          "keys/vehicle access",
+    "notifications": "notifications",
+}
+
+
+def _phrase_integration(key: str, value: str) -> str | None:
+    value = value.strip()
+    if value.startswith("custom"):
+        m = re.match(r"custom\s*\((.+)\)\s*$", value, re.DOTALL)
+        note = m.group(1).strip() if m else ""
+        label = _INTEGRATION_LABELS.get(key, key)
+        if not note:
+            return None
+        return f"Use a custom {label} integration: {note}"
+    return _INTEGRATION_PHRASES.get(key, {}).get(value)
+
+
+_IMPORTANT_DEPS = (
+    "IMPORTANT: Only list resources in fxmanifest.lua dependencies that your code actually imports and uses. "
+    "Do not list a resource just because it appears in Integrations above — if a feature isn't used by this "
+    "particular script, omit it from dependencies entirely."
+)
+
+
+def _build_user_prompt(description: str, framework: str, features: str) -> tuple[str, str]:
+    """Build the structured prompt. Returns (prompt, resolved_framework) — the
+    framework may differ from the dropdown value when the description clearly
+    references another framework's APIs (see script_preprocess)."""
+    pre = preprocess_description(description, framework)
+    resolved = pre["framework"]
+
+    integrations: list[str] = []
+    flags: list[str] = []
+
+    for token in (t.strip() for t in (features or "").split(";") if t.strip()):
+        if ":" in token:
+            key, val = (x.strip() for x in token.split(":", 1))
+            phrase = _phrase_integration(key, val)
+            if phrase:
+                integrations.append(phrase)
+        else:
+            flags.append(token)
+
+    parts: list[str] = [f"Framework: {resolved}."]
+
+    if integrations:
+        parts.append("")
+        parts.append("Integrations:")
+        parts.extend(f"- {p}" for p in integrations)
+
+    if flags:
+        parts.append("")
+        parts.append("Script feature flags (implement each):")
+        parts.extend(f"- {f}" for f in flags)
+
+    if pre["hints"]:
+        parts.append("")
+        parts.append("Resource requirements (inferred from the description):")
+        parts.extend(f"- {h}" for h in pre["hints"])
+
+    parts.append("")
+    parts.append(_IMPORTANT_DEPS)
+    parts.append("")
+    parts.append(f"Script description: {description}")
+
+    return "\n".join(parts), resolved
+
+
+async def _claude_complete(messages: list[dict]) -> tuple[str, bool]:
+    client = _get_anthropic_client()
+    resp = await client.messages.create(
+        model=_SCRIPTFORGE_MODEL,
+        max_tokens=_MAX_TOKENS,
+        temperature=_TEMPERATURE,
+        system=_load_system_prompt(),
+        messages=messages,
+    )
+    truncated = resp.stop_reason == "max_tokens"
+    if truncated:
+        logger.warning(
+            "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
+            _MAX_TOKENS, _SCRIPTFORGE_MODEL,
+        )
+    return resp.content[0].text, truncated
+
+
+async def _complete_validated(
+    messages: list[dict],
+    raw: str,
+    truncated: bool,
+    require_fxmanifest: bool = True,
+    framework: Optional[str] = None,
+) -> dict:
+    """Parse + statically validate model output; on failure retry ONCE with the
+    validation errors appended as a correction instruction.
+
+    Skips the retry when the first output was truncated — a second call would
+    most likely truncate again and just burn tokens; truncation is surfaced via
+    the `truncated` flag instead.
+
+    Returns {files, raw, truncated, validated, validation_errors}.
+    """
+    files, installation = parse_script_output(raw)
+    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework)
+
+    if errors and not truncated:
+        logger.warning("ScriptForge validation failed (retrying once): %s", errors)
+        correction = (
+            "Your previous output failed automated validation:\n"
+            + "\n".join(f"- {e}" for e in errors)
+            + "\n\nRegenerate the COMPLETE resource — every file, full contents, "
+            "same '=== filename ===' delimiters — with all of the above fixed. "
+            "Output only the file blocks."
+        )
+        retry_messages = messages + [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": correction},
+        ]
+        retry_raw, retry_truncated = await _claude_complete(retry_messages)
+        retry_files, retry_installation = parse_script_output(retry_raw)
+        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework)
+        if len(retry_errors) <= len(errors):
+            raw, truncated, files, errors = retry_raw, retry_truncated, retry_files, retry_errors
+            installation = retry_installation
+        if errors:
+            logger.warning("ScriptForge validation still failing after retry: %s", errors)
+    elif errors:
+        logger.warning("ScriptForge validation failed (truncated output, no retry): %s", errors)
+
+    return {
+        "files":             files,
+        "raw":               raw,
+        "truncated":         truncated,
+        "installation":      installation,
+        "validated":         not errors,
+        "validation_errors": errors,
+    }
+
+
+def _with_readme(files: "list[dict]", framework: str, title: str, installation: str = "") -> "list[dict]":
+    """Append the auto-derived README.md as an extra result file. Runs AFTER
+    validation so the README never triggers validator errors or retries."""
+    readme = build_readme_file(files, framework, title, installation)
+    return files + [readme] if readme else files
+
+
+async def generate_script(description: str, framework: str, features: str = "") -> dict:
+    user, resolved_framework = _build_user_prompt(description, framework, features)
+    messages = [{"role": "user", "content": user}]
+    raw, truncated = await _claude_complete(messages)
+    checked = await _complete_validated(messages, raw, truncated, framework=resolved_framework)
+    if not has_usable_files(checked["files"]):
+        raise UnusableOutputError(
+            "the model did not return a usable resource (missing fxmanifest.lua "
+            "or fewer than two non-empty files)"
+        )
+    title = description[:80]
+    return {
+        "title":             title,
+        "framework":         resolved_framework,
+        "files":             _with_readme(checked["files"], resolved_framework, title, checked["installation"]),
+        "raw":               checked["raw"],
+        "truncated":         checked["truncated"],
+        "installation":      checked["installation"],
+        "validated":         checked["validated"],
+        "validation_errors": checked["validation_errors"],
+    }
 
 
 async def convert_script(code: str, from_framework: str, to_framework: str) -> dict:
-    return await _post("/generate/convert", {
-        "code":           code,
-        "from_framework": from_framework,
-        "to_framework":   to_framework,
-    })
+    user = (
+        f"Convert this {from_framework} script to {to_framework}.\n\n"
+        f"```lua\n{code}\n```"
+    )
+    messages = [{"role": "user", "content": user}]
+    raw, truncated = await _claude_complete(messages)
+    # Conversions may legitimately be a single file, so fxmanifest is optional.
+    # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
+    checked = await _complete_validated(
+        messages, raw, truncated, require_fxmanifest=False, framework=to_framework
+    )
+    if not has_usable_files(checked["files"], require_fxmanifest=False):
+        raise UnusableOutputError("the model returned no converted code")
+    return {
+        "from_framework":    from_framework,
+        "to_framework":      to_framework,
+        "files":             checked["files"],
+        "raw":               checked["raw"],
+        "truncated":         checked["truncated"],
+        "installation":      checked["installation"],
+        "validated":         checked["validated"],
+        "validation_errors": checked["validation_errors"],
+    }
+
+
+async def chat_script(messages: list, framework: str, features: str = "") -> dict:
+    """Multi-turn script generation. messages = [{role, content}, ...]. Returns either
+    {'type': 'question', 'text': ...} or {'type': 'script', 'result': {...}}."""
+    msgs = [dict(m) for m in messages]
+    resolved_framework = framework
+    first_user_idx = next((i for i, m in enumerate(msgs) if m["role"] == "user"), None)
+    if first_user_idx is not None:
+        original = msgs[first_user_idx]["content"]
+        if not original.startswith("Framework:"):
+            prompt, resolved_framework = _build_user_prompt(original, framework, features)
+            msgs[first_user_idx] = {"role": "user", "content": prompt}
+
+    raw, truncated = await _claude_complete(msgs)
+
+    if _is_script_output(raw):
+        idx = raw.lower().find("=== fxmanifest.lua ===")
+        clean = raw[idx:] if idx > 0 else raw
+        checked = await _complete_validated(msgs, clean, truncated, framework=resolved_framework)
+        if not has_usable_files(checked["files"]):
+            raise UnusableOutputError(
+                "the model did not return a usable resource (missing fxmanifest.lua "
+                "or fewer than two non-empty files)"
+            )
+        first_user_text = messages[0]["content"].strip().splitlines()[0]
+        title = first_user_text[:80]
+        return {
+            "type": "script",
+            "result": {
+                "title":             title,
+                "framework":         resolved_framework,
+                "files":             _with_readme(checked["files"], resolved_framework, title, checked.get("installation", "")),
+                "raw":               checked["raw"],
+                "truncated":         checked["truncated"],
+                "validated":         checked["validated"],
+                "validation_errors": checked["validation_errors"],
+            },
+        }
+
+    return {"type": "question", "text": raw.strip()}

@@ -1,0 +1,297 @@
+"""Unit tests for the prepaid credit system (TASK 1).
+
+Covers pack pricing, the credit gate, deduction rules (success/failed/
+truncated), webhook credit grants with idempotency, and the one-time
+subscription→credits grandfathering migration.
+
+Run directly:  python3 tests/test_credits.py
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi import HTTPException
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+from models import Base, User, Generation, StripeEvent, _migrate_credits
+from stripe_handler import CREDIT_PACKS, CURRENCY
+import main
+
+
+def make_session():
+    # StaticPool + check_same_thread=False: TestClient drives the app from a
+    # worker thread, and the in-memory DB must be shared with the test thread.
+    from sqlalchemy.pool import StaticPool
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)(), engine
+
+
+def make_user(db, credits=0, **kw):
+    user = User(email=kw.pop("email", "u@test.io"), password_hash="x",
+                credits=credits, generations_used=0, **kw)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+# ─── Pack catalog ─────────────────────────────────────────────────────────────
+
+class CreditPacksTest(unittest.TestCase):
+    def test_approved_pricing(self):
+        """€0.40/credit base; Builder −10%/cr; Studio −20%/cr (approved 2026-07-07)."""
+        self.assertEqual(CURRENCY, "eur")
+        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 400, "label": "Starter — 10 credits"})
+        self.assertEqual(CREDIT_PACKS["builder"]["credits"], 50)
+        self.assertEqual(CREDIT_PACKS["builder"]["amount_cents"], 1800)
+        self.assertEqual(CREDIT_PACKS["studio"]["credits"], 150)
+        self.assertEqual(CREDIT_PACKS["studio"]["amount_cents"], 4800)
+
+    def test_per_credit_discount_ladder(self):
+        per_cr = {k: p["amount_cents"] / p["credits"] for k, p in CREDIT_PACKS.items()}
+        self.assertEqual(per_cr["starter"], 40.0)
+        self.assertEqual(per_cr["builder"], 36.0)   # −10%
+        self.assertEqual(per_cr["studio"], 32.0)    # −20%
+
+
+# ─── Credit gate ──────────────────────────────────────────────────────────────
+
+class CheckCreditsTest(unittest.TestCase):
+    def test_zero_credits_raises_402(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        with self.assertRaises(HTTPException) as ctx:
+            main._check_credits(user)
+        self.assertEqual(ctx.exception.status_code, 402)
+        self.assertEqual(ctx.exception.detail["error"], "insufficient_credits")
+
+    def test_none_credits_treated_as_zero(self):
+        db, _ = make_session()
+        user = make_user(db)
+        user.credits = None
+        with self.assertRaises(HTTPException):
+            main._check_credits(user)
+
+    def test_one_credit_passes(self):
+        db, _ = make_session()
+        user = make_user(db, credits=1)
+        main._check_credits(user)  # must not raise
+
+
+# ─── Deduction rules ──────────────────────────────────────────────────────────
+
+class DeductionTest(unittest.TestCase):
+    def test_success_deducts_one(self):
+        db, _ = make_session()
+        user = make_user(db, credits=5)
+        main._save_generation(db, user, "script", {"d": 1}, {"files": []})
+        self.assertEqual(user.credits, 4)
+
+    def test_failure_never_deducts(self):
+        db, _ = make_session()
+        user = make_user(db, credits=5)
+        main._save_generation(db, user, "script", {"d": 1}, None)
+        self.assertEqual(user.credits, 5)
+        # failure is still recorded for admin stats
+        self.assertEqual(db.query(Generation).count(), 1)
+
+    def test_truncated_output_still_deducts(self):
+        db, _ = make_session()
+        user = make_user(db, credits=5)
+        main._save_generation(db, user, "script", {"d": 1}, {"files": [], "truncated": True})
+        self.assertEqual(user.credits, 4)
+
+    def test_never_goes_negative(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        main._save_generation(db, user, "script", {"d": 1}, {"files": []})
+        self.assertEqual(user.credits, 0)
+
+
+# ─── Webhook credit grants ────────────────────────────────────────────────────
+
+def checkout_event(user_id, credits, event_id="evt_1", customer="cus_1"):
+    return {
+        "id": event_id,
+        "type": "checkout.session.completed",
+        "data": {"object": {
+            "customer": customer,
+            "metadata": {"user_id": str(user_id), "pack": "starter", "credits": str(credits)},
+        }},
+    }
+
+
+class ApplyCreditPurchaseTest(unittest.TestCase):
+    def test_grants_credits(self):
+        db, _ = make_session()
+        user = make_user(db, credits=2)
+        granted = main._apply_credit_purchase(db, checkout_event(user.id, 10))
+        self.assertTrue(granted)
+        self.assertEqual(user.credits, 12)
+        self.assertEqual(user.stripe_customer_id, "cus_1")
+
+    def test_duplicate_event_id_is_idempotent(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        evt = checkout_event(user.id, 10, event_id="evt_dup")
+        self.assertTrue(main._apply_credit_purchase(db, evt))
+        self.assertFalse(main._apply_credit_purchase(db, evt))  # Stripe retry
+        self.assertEqual(user.credits, 10)
+        self.assertEqual(db.query(StripeEvent).count(), 1)
+
+    def test_other_event_types_ignored(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        evt = checkout_event(user.id, 10)
+        evt["type"] = "invoice.paid"
+        self.assertFalse(main._apply_credit_purchase(db, evt))
+        self.assertEqual(user.credits, 0)
+
+    def test_missing_or_bad_metadata_ignored(self):
+        db, _ = make_session()
+        make_user(db, credits=0)
+        evt = checkout_event(1, 10)
+        evt["data"]["object"]["metadata"] = {}
+        self.assertFalse(main._apply_credit_purchase(db, evt))
+        evt2 = checkout_event(1, 10, event_id="evt_2")
+        evt2["data"]["object"]["metadata"]["credits"] = "banana"
+        self.assertFalse(main._apply_credit_purchase(db, evt2))
+
+    def test_unknown_user_ignored(self):
+        db, _ = make_session()
+        self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
+
+
+class WebhookEndpointTest(unittest.TestCase):
+    """Full-stack webhook test: a Stripe-signed payload POSTed to
+    /stripe/webhook must verify, grant credits, and be idempotent.
+    Covers the signature layer where the 2026-07-08 outage lived (a
+    corrupted STRIPE_WEBHOOK_SECRET rejects every event with 400)."""
+
+    SECRET = "whsec_testsecret_abc123"
+
+    def setUp(self):
+        import hashlib, hmac, time
+        from fastapi.testclient import TestClient
+        from models import get_db
+
+        self._old_secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+        os.environ["STRIPE_WEBHOOK_SECRET"] = self.SECRET
+
+        self.db, _ = make_session()
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        self._get_db = get_db
+        self.client = TestClient(main.app)
+
+        self._hmac, self._hashlib, self._time = hmac, hashlib, time
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(self._get_db, None)
+        if self._old_secret is None:
+            os.environ.pop("STRIPE_WEBHOOK_SECRET", None)
+        else:
+            os.environ["STRIPE_WEBHOOK_SECRET"] = self._old_secret
+
+    def _signed_headers(self, payload: bytes, secret=None) -> dict:
+        ts = int(self._time.time())
+        signed = f"{ts}.".encode() + payload
+        v1 = self._hmac.new((secret or self.SECRET).encode(), signed,
+                            self._hashlib.sha256).hexdigest()
+        return {"stripe-signature": f"t={ts},v1={v1}"}
+
+    def _event_payload(self, user_id, credits, event_id="evt_http_1") -> bytes:
+        import json
+        return json.dumps({
+            "id": event_id,
+            "object": "event",
+            "type": "checkout.session.completed",
+            "data": {"object": {
+                "object": "checkout.session",
+                "customer": "cus_http",
+                "metadata": {"user_id": str(user_id), "pack": "starter",
+                             "credits": str(credits)},
+            }},
+        }).encode()
+
+    def test_signed_webhook_grants_credits(self):
+        user = make_user(self.db, credits=0)
+        payload = self._event_payload(user.id, 10)
+        res = self.client.post("/stripe/webhook", content=payload,
+                               headers=self._signed_headers(payload))
+        self.assertEqual(res.status_code, 200, res.text)
+        self.db.refresh(user)
+        self.assertEqual(user.credits, 10)
+        self.assertEqual(self.db.query(StripeEvent).count(), 1)
+
+    def test_replayed_event_grants_once(self):
+        user = make_user(self.db, credits=0)
+        payload = self._event_payload(user.id, 10, event_id="evt_http_dup")
+        for _ in range(2):
+            res = self.client.post("/stripe/webhook", content=payload,
+                                   headers=self._signed_headers(payload))
+            self.assertEqual(res.status_code, 200)
+        self.db.refresh(user)
+        self.assertEqual(user.credits, 10)
+
+    def test_bad_signature_rejected_and_no_grant(self):
+        user = make_user(self.db, credits=0)
+        payload = self._event_payload(user.id, 10, event_id="evt_http_bad")
+        res = self.client.post("/stripe/webhook", content=payload,
+                               headers=self._signed_headers(payload, secret=self.SECRET + "."))
+        self.assertEqual(res.status_code, 400)
+        self.db.refresh(user)
+        self.assertEqual(user.credits, 0)
+
+
+# ─── Grandfathering migration ─────────────────────────────────────────────────
+
+class MigrationTest(unittest.TestCase):
+    def _legacy_engine(self):
+        """A pre-credits users table, as it looked under the subscription model."""
+        engine = create_engine("sqlite://")
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, "
+                "password_hash TEXT, plan TEXT, generations_used INTEGER, "
+                "generations_limit INTEGER, stripe_customer_id TEXT, "
+                "is_admin BOOLEAN, created_at DATETIME)"
+            ))
+            conn.execute(text(
+                "INSERT INTO users (id, email, password_hash, plan, generations_used, generations_limit) VALUES "
+                "(1, 'free@t.io',    'x', 'free',    2,  3),"        # 1 left
+                "(2, 'pro@t.io',     'x', 'pro',     50, 200),"      # 150 left
+                "(3, 'studio@t.io',  'x', 'studio',  58, 9999999),"  # ∞ → cap 150
+                "(4, 'burned@t.io',  'x', 'starter', 25, 20)"        # over limit → 0
+            ))
+        return engine
+
+    def test_grandfathers_remaining_quota(self):
+        engine = self._legacy_engine()
+        _migrate_credits(engine)
+        with engine.connect() as conn:
+            rows = dict(conn.execute(text("SELECT id, credits FROM users")).fetchall())
+        self.assertEqual(rows, {1: 1, 2: 150, 3: 150, 4: 0})
+
+    def test_rerun_is_noop(self):
+        engine = self._legacy_engine()
+        _migrate_credits(engine)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE users SET credits = 7 WHERE id = 1"))
+        _migrate_credits(engine)  # must not re-grant
+        with engine.connect() as conn:
+            val = conn.execute(text("SELECT credits FROM users WHERE id = 1")).scalar()
+        self.assertEqual(val, 7)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

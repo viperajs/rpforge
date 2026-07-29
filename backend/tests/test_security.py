@@ -1,0 +1,341 @@
+"""Tests for the security-hardening pass (2026-07-29).
+
+Covers, one section per fix:
+  C2  JWT secret fail-closed (no fallback, weak values rejected)
+  H1  email validation, disposable blocklist, verification token + gate
+  H2  rate limiting (login / register / generation)
+  H3  input length caps on prompt fields
+  M1  error responses do not leak internal exception text
+  M2  admin audit trail written + role enforced server-side
+      security-migration grandfathers existing users to verified
+
+Run directly:  python3 tests/test_security.py
+"""
+import importlib
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import security
+from security import is_valid_email, is_disposable_email, normalize_email
+from rate_limit import RateLimiter
+from models import Base, User, AdminAction, _migrate_security
+
+
+# ─── C2: JWT secret fail-closed ───────────────────────────────────────────────
+
+class JwtSecretTest(unittest.TestCase):
+    def _reload_auth_with(self, secret):
+        env = dict(os.environ)
+        if secret is None:
+            env.pop("JWT_SECRET", None)
+        else:
+            env["JWT_SECRET"] = secret
+        # Neutralize load_dotenv so reloading auth cannot repopulate JWT_SECRET
+        # from the on-disk .env — we want to test purely what's in the env.
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch("dotenv.load_dotenv", lambda *a, **k: None):
+            import auth
+            return importlib.reload(auth)
+
+    def test_missing_secret_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._reload_auth_with(None)
+
+    def test_weak_placeholder_raises(self):
+        for weak in ("supersecretkey", "change-me", "secret", "changeme"):
+            with self.assertRaises(RuntimeError):
+                self._reload_auth_with(weak)
+
+    def test_short_secret_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._reload_auth_with("tooshort")
+
+    def test_strong_secret_ok(self):
+        auth = self._reload_auth_with("x" * 48)
+        self.assertEqual(len(auth.JWT_SECRET), 48)
+
+    def tearDown(self):
+        # Restore auth with the real env secret so other suites keep working.
+        import auth
+        importlib.reload(auth)
+
+
+# ─── H1: email validation + disposable blocklist ──────────────────────────────
+
+class EmailValidationTest(unittest.TestCase):
+    def test_valid(self):
+        self.assertTrue(is_valid_email("a@b.com"))
+        self.assertTrue(is_valid_email("First.Last+tag@sub.domain.io"))
+
+    def test_invalid(self):
+        for bad in ("", "no-at", "a@b", "a b@c.com", "a@@b.com", "@b.com", "a@.com"):
+            self.assertFalse(is_valid_email(bad), bad)
+
+    def test_normalize(self):
+        self.assertEqual(normalize_email("  A@B.COM "), "a@b.com")
+
+    def test_disposable_blocked(self):
+        self.assertTrue(is_disposable_email("x@mailinator.com"))
+        self.assertTrue(is_disposable_email("X@GUERRILLAMAIL.COM"))
+
+    def test_real_domain_allowed(self):
+        self.assertFalse(is_disposable_email("x@gmail.com"))
+
+
+# ─── H2: rate limiter core ────────────────────────────────────────────────────
+
+class RateLimiterTest(unittest.TestCase):
+    def test_allows_up_to_limit_then_blocks(self):
+        rl = RateLimiter(limit=3, window_seconds=100)
+        self.assertEqual([rl.check("k")[0] for _ in range(3)], [True, True, True])
+        allowed, retry = rl.check("k")
+        self.assertFalse(allowed)
+        self.assertGreater(retry, 0)
+
+    def test_separate_keys_independent(self):
+        rl = RateLimiter(limit=1, window_seconds=100)
+        self.assertTrue(rl.check("a")[0])
+        self.assertTrue(rl.check("b")[0])
+        self.assertFalse(rl.check("a")[0])
+
+    def test_window_resets(self):
+        rl = RateLimiter(limit=1, window_seconds=100)
+        self.assertTrue(rl.check("k")[0])
+        with mock.patch("rate_limit.time.monotonic", return_value=1e9):
+            self.assertTrue(rl.check("k")[0])
+
+
+# ─── M2: security migration grandfathers existing users ───────────────────────
+
+class SecurityMigrationTest(unittest.TestCase):
+    def test_existing_users_grandfathered_verified(self):
+        engine = create_engine("sqlite:///:memory:")
+        # Simulate a pre-hardening users table without the new columns.
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, "
+                "password_hash TEXT, credits INTEGER DEFAULT 0)"
+            ))
+            conn.execute(text(
+                "INSERT INTO users (email, password_hash, credits) "
+                "VALUES ('old@user.io', 'x', 5)"
+            ))
+        _migrate_security(engine)
+        cols = [c["name"] for c in inspect(engine).get_columns("users")]
+        self.assertIn("email_verified", cols)
+        self.assertIn("signup_ip", cols)
+        with engine.begin() as conn:
+            verified = conn.execute(text("SELECT email_verified FROM users")).scalar()
+        self.assertEqual(verified, 1)  # grandfathered
+
+
+# ─── Endpoint-level tests (share one in-memory DB + TestClient) ───────────────
+
+def _client_and_session():
+    """Fresh in-memory DB bound to the real app (no module reloads — reloading
+    Base would fork the metadata and desync it from the imported models)."""
+    import main as main_mod
+    from models import get_db
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,  # one shared in-memory DB across all connections
+    )
+    TestingSession = sessionmaker(bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    main_mod.app.dependency_overrides[get_db] = override_db
+    return TestClient(main_mod.app), TestingSession, main_mod
+
+
+class RegisterFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        # Fresh limiter state so other suites don't taint these counts.
+        from rate_limit import register_limiter, login_limiter, generate_user_limiter, generate_ip_limiter
+        for rl in (register_limiter, login_limiter, generate_user_limiter, generate_ip_limiter):
+            rl.reset()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def test_disposable_email_rejected(self):
+        r = self.client.post("/auth/register", json={"email": "a@mailinator.com", "password": "secret1"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Disposable", r.json()["detail"])
+
+    def test_invalid_email_rejected(self):
+        r = self.client.post("/auth/register", json={"email": "not-an-email", "password": "secret1"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_register_unverified_then_verify(self):
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertTrue(body["verification_required"])
+        self.assertFalse(body["user"]["email_verified"])
+        token = body["verification_token"]
+
+        # Verify consumes the token and flips the flag.
+        v = self.client.post(f"/auth/verify?token={token}")
+        self.assertEqual(v.status_code, 200)
+        self.assertTrue(v.json()["email_verified"])
+
+    def test_verify_rejects_garbage_token(self):
+        self.assertEqual(self.client.post("/auth/verify?token=nope").status_code, 400)
+
+    def test_signup_ip_recorded(self):
+        self.client.post("/auth/register", json={"email": "ip@gmail.com", "password": "secret1"})
+        db = self.Session()
+        try:
+            u = db.query(User).filter(User.email == "ip@gmail.com").first()
+            self.assertIsNotNone(u.signup_ip)
+        finally:
+            db.close()
+
+    def test_register_rate_limited(self):
+        # register_limiter default is 5/hour per IP.
+        codes = []
+        for i in range(7):
+            r = self.client.post("/auth/register", json={"email": f"u{i}@gmail.com", "password": "secret1"})
+            codes.append(r.status_code)
+        self.assertIn(429, codes)
+
+
+class InputCapTest(unittest.TestCase):
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+
+        # Verified user, generous credits, and stub the model call.
+        self.user = User(email="cap@gmail.com", password_hash="x", credits=50,
+                         generations_used=0, email_verified=True)
+        self.main.app.dependency_overrides[self.main.get_current_user] = lambda: self.user
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def test_description_over_cap_rejected_422(self):
+        huge = "a" * 6001  # ScriptRequest.description cap is 6000
+        r = self.client.post("/generate/script", json={"description": huge, "framework": "QBCore"})
+        self.assertEqual(r.status_code, 422)  # pydantic validation, never reaches the model
+
+
+class ErrorHygieneTest(unittest.TestCase):
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        # id is set so the failed-generation audit row (user_id NOT NULL) inserts.
+        self.user = User(id=1, email="err@gmail.com", password_hash="x", credits=5,
+                         generations_used=0, email_verified=True)
+        self.main.app.dependency_overrides[self.main.get_current_user] = lambda: self.user
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def test_internal_exception_text_not_leaked(self):
+        secret_detail = "postgres://user:pw@10.0.0.1/internal boom"
+        with mock.patch.object(self.main, "generate_gang_lore",
+                               side_effect=RuntimeError(secret_detail)):
+            r = self.client.post("/generate/lore", json={
+                "name": "x", "zone": "y", "style": "z", "tone": "w"})
+        self.assertEqual(r.status_code, 500)
+        detail = r.json()["detail"]
+        self.assertNotIn(secret_detail, detail)
+        self.assertNotIn("10.0.0.1", detail)
+        self.assertIn("No credit was charged", detail)
+
+
+class VerifiedGateTest(unittest.TestCase):
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        self.user = User(email="unv@gmail.com", password_hash="x", credits=5,
+                         generations_used=0, email_verified=False)
+        self.main.app.dependency_overrides[self.main.get_current_user] = lambda: self.user
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def test_unverified_user_blocked_from_generation(self):
+        r = self.client.post("/generate/lore", json={
+            "name": "x", "zone": "y", "style": "z", "tone": "w"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["detail"]["error"], "email_unverified")
+
+
+class AdminAuditTest(unittest.TestCase):
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        db = self.Session()
+        self.admin = User(email="admin@gmail.com", password_hash="x", credits=0,
+                          is_admin=True, email_verified=True)
+        self.target = User(email="target@gmail.com", password_hash="x", credits=0,
+                           is_admin=False, email_verified=True)
+        db.add(self.admin)
+        db.add(self.target)
+        db.commit()
+        self.admin_id, self.target_id = self.admin.id, self.target.id
+        db.close()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def _as(self, user_id, is_admin):
+        u = User(id=user_id, email="x@gmail.com", password_hash="x",
+                 is_admin=is_admin, email_verified=True)
+        self.main.app.dependency_overrides[self.main.get_current_user] = lambda: u
+
+    def test_non_admin_forbidden(self):
+        self._as(self.target_id, is_admin=False)
+        r = self.client.post("/admin/add-credits",
+                             json={"user_id": self.target_id, "credits": 10})
+        self.assertEqual(r.status_code, 403)
+
+    def test_add_credits_writes_audit(self):
+        self._as(self.admin_id, is_admin=True)
+        r = self.client.post("/admin/add-credits",
+                             json={"user_id": self.target_id, "credits": 10, "reason": "goodwill"})
+        self.assertEqual(r.status_code, 200)
+        db = self.Session()
+        try:
+            row = db.query(AdminAction).filter(AdminAction.action == "add_credits").first()
+            self.assertIsNotNone(row)
+            self.assertEqual(row.actor_id, self.admin_id)
+            self.assertEqual(row.target_user_id, self.target_id)
+            self.assertEqual(row.amount, 10)
+            self.assertEqual(row.reason, "goodwill")
+        finally:
+            db.close()
+
+    def test_actions_endpoint_lists_audit(self):
+        self._as(self.admin_id, is_admin=True)
+        self.client.post("/admin/add-credits",
+                         json={"user_id": self.target_id, "credits": 5, "reason": "r"})
+        r = self.client.get("/admin/actions")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(any(a["action"] == "add_credits" for a in r.json()))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

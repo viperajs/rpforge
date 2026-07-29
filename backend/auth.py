@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
+import bcrypt
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -13,20 +13,55 @@ from models import get_db, User
 
 load_dotenv()
 
-JWT_SECRET = os.getenv("JWT_SECRET", "change-this-secret-in-production")
+# Known-weak placeholder values that must never be accepted in any environment.
+_WEAK_SECRETS = {
+    "",
+    "change-me",
+    "change-this-secret-in-production",
+    "supersecretkey",
+    "secret",
+    "changeme",
+}
+_MIN_SECRET_LEN = 32
+
+
+def _load_jwt_secret() -> str:
+    """Load JWT_SECRET from the environment with NO fallback default.
+
+    Fails loudly at import time if the secret is missing, a known placeholder,
+    or too short — a weak signing key lets anyone forge tokens for any account,
+    including admins, so refusing to start is the safe behaviour.
+    """
+    secret = os.getenv("JWT_SECRET") or ""
+    if secret in _WEAK_SECRETS or len(secret) < _MIN_SECRET_LEN:
+        raise RuntimeError(
+            "JWT_SECRET is missing, a known placeholder, or shorter than "
+            f"{_MIN_SECRET_LEN} chars. Set a strong random value in backend/.env "
+            '(generate with: python3 -c "import secrets; print(secrets.token_urlsafe(48))"). '
+            "The app will not start with a weak signing key."
+        )
+    return secret
+
+
+JWT_SECRET = _load_jwt_secret()
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 security = HTTPBearer()
 
 
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    # bcrypt silently truncates input over 72 bytes; cap explicitly to match verify behaviour.
+    pw = password.encode("utf-8")[:72]
+    return bcrypt.hashpw(pw, bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    try:
+        pw = plain.encode("utf-8")[:72]
+        return bcrypt.checkpw(pw, hashed.encode("utf-8"))
+    except (ValueError, TypeError):
+        return False
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -36,6 +71,31 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     # Store user id as string in sub claim
     to_encode["sub"] = str(to_encode["sub"])
     return jwt.encode(to_encode, JWT_SECRET, algorithm=ALGORITHM)
+
+
+EMAIL_TOKEN_EXPIRE_MINUTES = 60 * 24  # verification links valid for 24h
+
+
+def create_email_token(user_id: int) -> str:
+    """Signed, single-purpose token for email verification links."""
+    expire = datetime.utcnow() + timedelta(minutes=EMAIL_TOKEN_EXPIRE_MINUTES)
+    payload = {"sub": str(user_id), "purpose": "email_verify", "exp": expire}
+    return jwt.encode(payload, JWT_SECRET, algorithm=ALGORITHM)
+
+
+def verify_email_token(token: str) -> Optional[int]:
+    """Return the user id encoded in a valid email-verification token, else None."""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
+    except JWTError:
+        return None
+    if payload.get("purpose") != "email_verify":
+        return None
+    sub = payload.get("sub")
+    try:
+        return int(sub) if sub is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 async def get_current_user(
