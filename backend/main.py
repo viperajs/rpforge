@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -25,6 +26,7 @@ from ai_generator import (
 from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import limit_login, limit_register, make_generation_limiter
+from email_sender import send_verification_email
 
 # Welcome credits granted on signup so new users can try before buying.
 TRIAL_CREDITS = 3
@@ -221,10 +223,13 @@ async def register(
     db.commit()
     db.refresh(user)
 
-    # No email-delivery service is wired up yet, so surface the verification
-    # token here and log it. Replace this with a real email send before launch.
+    # Deliver the verification link by email. The token is intentionally NOT
+    # returned in the response — otherwise a farmer could read it from the HTTP
+    # body and self-verify, bypassing the whole email gate. When no email
+    # provider is configured the link is logged server-side (dev only).
     verify_token = create_email_token(user.id)
-    logger.info("email verification token issued for user %s", user.id)
+    emailed = await send_verification_email(user.email, verify_token)
+    logger.info("verification email sent=%s for user %s", emailed, user.id)
 
     token = create_access_token({"sub": user.id})
     return {
@@ -232,7 +237,6 @@ async def register(
         "token_type": "bearer",
         "user": _user_dict(user),
         "verification_required": True,
-        "verification_token": verify_token,  # TODO: deliver via email instead of returning
     }
 
 
@@ -254,17 +258,40 @@ async def login(
     }
 
 
-@app.post("/auth/verify", tags=["auth"])
-async def verify_email(token: str, db: Session = Depends(get_db)):
-    """Consume an email-verification token and mark the account verified."""
+def _apply_verification(token: str, db: Session) -> bool:
+    """Mark the token's account verified. Returns False for an invalid/expired
+    token or unknown user."""
     user_id = verify_email_token(token)
     if user_id is None:
-        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
+        return False
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
-        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
+        return False
     user.email_verified = True
     db.commit()
+    return True
+
+
+@app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
+async def verify_email_page(token: str, db: Session = Depends(get_db)):
+    """Clickable target for the link in the verification email."""
+    if _apply_verification(token, db):
+        return HTMLResponse(
+            "<h1>Email verified ✓</h1>"
+            "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
+        )
+    return HTMLResponse(
+        "<h1>Verification failed</h1>"
+        "<p>This link is invalid or has expired. Request a new one from the app.</p>",
+        status_code=400,
+    )
+
+
+@app.post("/auth/verify", tags=["auth"])
+async def verify_email(token: str, db: Session = Depends(get_db)):
+    """Programmatic verification (used by the frontend / API clients)."""
+    if not _apply_verification(token, db):
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
     return {"ok": True, "email_verified": True}
 
 

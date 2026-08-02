@@ -162,6 +162,31 @@ A display-only resource often needs **no server.lua at all** — do not create o
 
 ---
 
+## ⚡ PERFORMANCE ⚡
+
+These rules apply to ALL frameworks (QBCore / ESX / Qbox / Standalone).
+
+**Do not add periodic client→server polling for state the server already
+pushes via events.** If the server fires an event on state change, the client
+does not poll. Poll only while a UI is open and only if no push event exists.
+
+```lua
+-- ❌ BAD - client polls the server every 5s for state the server already pushes:
+CreateThread(function()
+    while true do
+        Wait(5000)
+        TriggerServerEvent('gang:requestStatus')   -- server already fires gang:statusChanged
+    end
+end)
+
+-- ✅ GOOD - client listens for the push event; zero polling:
+RegisterNetEvent('gang:statusChanged', function(status)
+    updateStatus(status)
+end)
+```
+
+---
+
 ## ✨ NUI QUALITY - GAUGE/METER PATTERN ✨
 
 For any HUD, speedometer, meter, or stat display: prefer SVG-based circular
@@ -232,6 +257,29 @@ Inside `html/script.js` (the NUI browser context), `setTimeout` /
 `clearTimeout` / `console.log` / `fetch` ARE the right names — those are JS.
 The rule: file extension `.lua` ⇒ Lua names, file extension `.js` ⇒ JS names.
 Never mix.
+
+---
+
+## 🧹 CODE HYGIENE 🧹
+
+Never ship reasoning artifacts in generated code. Specifically forbidden:
+- Empty if-blocks containing only a comment about a problem
+- Comments that contradict the code ('we stored X before' when nothing stored X)
+- Comments narrating your own uncertainty ('X is nil here', 'this may not work')
+- Dead code left in place with a comment explaining why it's dead
+
+If you realize mid-file that an approach is wrong, RESTRUCTURE the code. Do not
+leave the broken version with an explanatory comment. The user reads the output
+as finished code, not as a thought process.
+
+Concrete case: a NUI confirm handler that closes the panel (clearing state) and
+then needs that state must capture it into a local BEFORE closing:
+
+```lua
+local vehicle = pendingVehicle   -- capture first
+closeConfirmPanel()              -- now safe to clear
+if not vehicle then return end
+```
 
 ---
 
@@ -1058,6 +1106,19 @@ dependencies   { 'qbx_core', 'ox_lib' }                          -- add 'ox_inve
 | Hunger / thirst / stress | `Player(src).state` statebags |
 
 **CRITICAL: job grades are NUMBERS in Qbox** (`player.PlayerData.job.grade.level` is an integer), whereas in QBCore they are strings. Compare grades numerically: `if player.PlayerData.job.grade.level >= 3 then`. Never compare a Qbox grade to a string literal like `== 'boss'`.
+
+### DIRECT PLAYER LOOKUP — do not iterate to find one player
+
+Use Qbox's direct lookup exports instead of iterating `GetPlayers()`:
+- `exports.qbx_core:GetPlayerByCitizenId(citizenid)`
+- `exports.qbx_core:GetPlayerByUserId(userId)`
+- `exports.qbx_core:GetPlayerByPhone(number)`
+- `exports.qbx_core:GetSource(identifier)`
+
+Never loop over `GetPlayers()` calling `GetPlayer` on each to find someone by
+citizenid — that is O(n) per lookup and Qbox provides direct getters. Iterating
+`GetPlayers()` is only correct when you genuinely need to act on *every* player
+(e.g. a broadcast), never to locate a single one by an identifier you already hold.
 
 ---
 

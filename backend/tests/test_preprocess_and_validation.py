@@ -18,7 +18,12 @@ from script_preprocess import (
     is_vague,
     preprocess_description,
 )
-from script_validator import manifest_references, validate_script_files
+from script_validator import (
+    find_comment_only_if_blocks,
+    find_reasoning_leak_comments,
+    manifest_references,
+    validate_script_files,
+)
 import ai_generator
 
 
@@ -263,6 +268,85 @@ class ValidateScriptFilesTest(unittest.TestCase):
 
     def test_empty_output(self):
         self.assertEqual(validate_script_files([]), ["Output contains no files."])
+
+
+# ─── Reasoning-artifact leakage (CODE HYGIENE) ────────────────────────────────
+
+# The exact broken confirm-callback shape CODE HYGIENE forbids: the handler
+# closes the panel (clearing pendingVehicle), then narrates the resulting bug
+# in an empty if-block and a "we stored" comment instead of restructuring.
+BROKEN_CONFIRM_CB = (
+    "RegisterNUICallback('confirm', function(data, cb)\n"
+    "    closeConfirmPanel()   -- clears pendingVehicle\n"
+    "    if not pendingVehicle then\n"
+    "        -- pendingVehicle is nil here because we cleared it above\n"
+    "    end\n"
+    "    spawnVehicle(pendingVehicle)   -- we stored the vehicle before closing\n"
+    "    cb('ok')\n"
+    "end)\n"
+)
+
+# The CODE HYGIENE fix: capture the state into a local BEFORE closing.
+GOOD_CONFIRM_CB = (
+    "RegisterNUICallback('confirm', function(data, cb)\n"
+    "    local vehicle = pendingVehicle   -- capture first\n"
+    "    closeConfirmPanel()              -- now safe to clear\n"
+    "    if not vehicle then return end\n"
+    "    spawnVehicle(vehicle)\n"
+    "    cb('ok')\n"
+    "end)\n"
+)
+
+
+class ReasoningLeakTest(unittest.TestCase):
+    def _good(self):
+        return _files(
+            ("fxmanifest.lua", GOOD_MANIFEST),
+            ("config.lua", "Config = {}\n"),
+            ("client.lua", "RegisterCommand('x', function() end, false)\n"),
+            ("server.lua", "print('ok')\n"),
+        )
+
+    # ── find_comment_only_if_blocks ──
+    def test_comment_only_if_block_detected(self):
+        self.assertEqual(find_comment_only_if_blocks(BROKEN_CONFIRM_CB), [3])
+
+    def test_if_with_code_body_not_flagged(self):
+        src = "if not vehicle then\n    return\nend\n"
+        self.assertEqual(find_comment_only_if_blocks(src), [])
+
+    def test_single_line_if_not_flagged(self):
+        self.assertEqual(find_comment_only_if_blocks(GOOD_CONFIRM_CB), [])
+
+    def test_empty_if_without_comment_not_flagged(self):
+        # A genuinely empty branch (no comment) is not the reasoning artifact
+        # this check targets — it needs a comment standing in for the body.
+        self.assertEqual(find_comment_only_if_blocks("if x then\nend\n"), [])
+
+    # ── find_reasoning_leak_comments ──
+    def test_reasoning_leak_phrases_detected(self):
+        self.assertEqual(find_reasoning_leak_comments(BROKEN_CONFIRM_CB), [4, 6])
+
+    def test_capture_first_comment_not_leak(self):
+        self.assertEqual(find_reasoning_leak_comments(GOOD_CONFIRM_CB), [])
+
+    # ── end-to-end through validate_script_files ──
+    def test_broken_confirm_cb_flagged(self):
+        files = self._good()
+        files[2]["content"] += BROKEN_CONFIRM_CB
+        errors = validate_script_files(files)
+        self.assertTrue(
+            any("only a comment" in e and "client.lua" in e for e in errors),
+            errors,
+        )
+        self.assertTrue(
+            any("reasoning-leak" in e for e in errors), errors
+        )
+
+    def test_good_confirm_cb_passes(self):
+        files = self._good()
+        files[2]["content"] += GOOD_CONFIRM_CB
+        self.assertEqual(validate_script_files(files), [])
 
 
 # ─── Qbox (qbx_core) framework validation ─────────────────────────────────────

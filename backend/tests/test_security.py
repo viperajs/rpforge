@@ -172,8 +172,19 @@ class RegisterFlowTest(unittest.TestCase):
         from rate_limit import register_limiter, login_limiter, generate_user_limiter, generate_ip_limiter
         for rl in (register_limiter, login_limiter, generate_user_limiter, generate_ip_limiter):
             rl.reset()
+        # Capture the verification token from the (mocked) email send instead of
+        # hitting a real provider — the token is no longer in the HTTP response.
+        self.sent = []
+
+        async def _fake_send(to_email, token):
+            self.sent.append((to_email, token))
+            return True
+
+        self._patch = mock.patch.object(self.main, "send_verification_email", _fake_send)
+        self._patch.start()
 
     def tearDown(self):
+        self._patch.stop()
         self.main.app.dependency_overrides.clear()
 
     def test_disposable_email_rejected(self):
@@ -185,18 +196,38 @@ class RegisterFlowTest(unittest.TestCase):
         r = self.client.post("/auth/register", json={"email": "not-an-email", "password": "secret1"})
         self.assertEqual(r.status_code, 400)
 
+    def test_token_not_in_response(self):
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        # The bypass fix: the token must NOT be readable from the HTTP body.
+        self.assertNotIn("verification_token", r.json())
+
+    def test_email_sent_with_token(self):
+        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.assertEqual(len(self.sent), 1)
+        to_email, token = self.sent[0]
+        self.assertEqual(to_email, "new@gmail.com")
+        self.assertTrue(token)
+
     def test_register_unverified_then_verify(self):
         r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         self.assertTrue(body["verification_required"])
         self.assertFalse(body["user"]["email_verified"])
-        token = body["verification_token"]
 
-        # Verify consumes the token and flips the flag.
+        # Token comes from the email we "sent", not the response body.
+        _, token = self.sent[0]
         v = self.client.post(f"/auth/verify?token={token}")
         self.assertEqual(v.status_code, 200)
         self.assertTrue(v.json()["email_verified"])
+
+    def test_verify_get_link_returns_html(self):
+        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        _, token = self.sent[0]
+        v = self.client.get(f"/auth/verify?token={token}")
+        self.assertEqual(v.status_code, 200)
+        self.assertIn("verified", v.text.lower())
 
     def test_verify_rejects_garbage_token(self):
         self.assertEqual(self.client.post("/auth/verify?token=nope").status_code, 400)
@@ -335,6 +366,103 @@ class AdminAuditTest(unittest.TestCase):
         r = self.client.get("/admin/actions")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(any(a["action"] == "add_credits" for a in r.json()))
+
+
+# ─── Email sender (provider dispatch + HTTP layer, mocked) ────────────────────
+
+class _FakeResp:
+    def __init__(self, status=200):
+        self._status = status
+
+    def raise_for_status(self):
+        if self._status >= 400:
+            raise RuntimeError(f"HTTP {self._status}")
+
+
+class _FakeClient:
+    """Stand-in for httpx.AsyncClient as an async context manager."""
+    last = {}
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        _FakeClient.last = {"url": url, "headers": headers, "json": json}
+        return _FakeResp(200)
+
+
+class EmailSenderTest(unittest.TestCase):
+    def setUp(self):
+        import email_sender
+        self.es = email_sender
+        _FakeClient.last = {}
+
+    def _run(self, coro):
+        import asyncio
+        return asyncio.run(coro)
+
+    def test_link_format(self):
+        with mock.patch.dict(os.environ, {"APP_BASE_URL": "https://api.rpforge.gg"}, clear=False):
+            self.assertEqual(
+                self.es.verification_link("abc"),
+                "https://api.rpforge.gg/auth/verify?token=abc",
+            )
+
+    def test_none_provider_sends_nothing(self):
+        with mock.patch.dict(os.environ, {"EMAIL_PROVIDER": "none"}, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertFalse(sent)
+        self.assertEqual(_FakeClient.last, {})  # no HTTP call
+
+    def test_resend_success_calls_api(self):
+        env = {"EMAIL_PROVIDER": "resend", "RESEND_API_KEY": "re_123", "EMAIL_FROM": "RP <x@y.io>"}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertTrue(sent)
+        self.assertEqual(_FakeClient.last["url"], "https://api.resend.com/emails")
+        self.assertEqual(_FakeClient.last["headers"]["Authorization"], "Bearer re_123")
+        self.assertIn("a@b.com", _FakeClient.last["json"]["to"])
+
+    def test_resend_missing_key_returns_false(self):
+        env = {"EMAIL_PROVIDER": "resend", "RESEND_API_KEY": ""}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertFalse(sent)
+        self.assertEqual(_FakeClient.last, {})
+
+    def test_sendgrid_strips_from_name(self):
+        env = {"EMAIL_PROVIDER": "sendgrid", "SENDGRID_API_KEY": "SG.1", "EMAIL_FROM": "RP Forge <no-reply@rpforge.gg>"}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertTrue(sent)
+        self.assertEqual(_FakeClient.last["url"], "https://api.sendgrid.com/v3/mail/send")
+        self.assertEqual(_FakeClient.last["json"]["from"]["email"], "no-reply@rpforge.gg")
+
+    def test_unknown_provider_returns_false(self):
+        with mock.patch.dict(os.environ, {"EMAIL_PROVIDER": "mailgun"}, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            self.assertFalse(self._run(self.es.send_verification_email("a@b.com", "tok")))
+
+    def test_provider_error_swallowed(self):
+        class _Boom(_FakeClient):
+            async def post(self, *a, **k):
+                raise RuntimeError("network down")
+
+        env = {"EMAIL_PROVIDER": "resend", "RESEND_API_KEY": "re_1"}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _Boom):
+            # Must never raise — signup should survive a mail outage.
+            self.assertFalse(self._run(self.es.send_verification_email("a@b.com", "tok")))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,19 @@ _ADD_CALL_RE = re.compile(
     r"\b(?:Add(?:Item|Money)|add(?:InventoryItem|Money|AccountMoney))\s*\("
 )
 
+# ── Reasoning-artifact leakage (see CODE HYGIENE in the system prompt) ────────
+# A block-opening `if … then` (nothing after `then`) whose body turns out to be
+# only comments is a reasoning artifact: the model narrated a problem in place
+# of handling it. `elseif … then` opens a branch the same way.
+_IF_OPEN_RE = re.compile(r"^\s*(?:if|elseif)\b.*\bthen\s*$")
+# A line that ends the current block/branch.
+_BLOCK_TERMINATOR_RE = re.compile(r"^\s*(?:end\b|else\b|elseif\b|until\b)")
+# Comment phrases that narrate the model's own thought process — usually
+# hovering over a bug it then left in the code.
+_REASONING_LEAK_RE = re.compile(
+    r"\b(?:is nil here|we stored|capture it before)\b", re.IGNORECASE
+)
+
 # INSTALLATION section marker leaked into a code file (parser miss or a novel
 # variant the parser's splitter didn't catch). Always a defect in .lua/.js/.html.
 _INSTALLATION_LINE_RE = re.compile(
@@ -223,6 +236,60 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     return offenders
 
 
+def find_comment_only_if_blocks(content: str) -> "list[int]":
+    """Return 1-indexed line numbers of block-opening ``if … then`` statements
+    whose body is only comments (no executable statement) before the branch
+    ends.
+
+    An ``if`` that guards nothing but a comment is a reasoning artifact — the
+    model wrote the condition, realised it had nothing useful to do, and left a
+    note instead of restructuring. Single-line ``if x then foo() end`` is not a
+    block opener (it has code after ``then``) and is never matched.
+    """
+    offenders: "list[int]" = []
+    lines = content.split("\n")
+    n = len(lines)
+    for i in range(n):
+        code = lines[i].split("--", 1)[0]
+        if not _IF_OPEN_RE.match(code):
+            continue
+        saw_comment = False
+        body_has_code = False
+        closed = False
+        j = i + 1
+        while j < n:
+            raw = lines[j]
+            body_code = raw.split("--", 1)[0]
+            if _BLOCK_TERMINATOR_RE.match(body_code):
+                closed = True
+                break
+            if body_code.strip():
+                body_has_code = True
+                break
+            if "--" in raw:
+                saw_comment = True
+            j += 1
+        if closed and saw_comment and not body_has_code:
+            offenders.append(i + 1)
+    return offenders
+
+
+def find_reasoning_leak_comments(content: str) -> "list[int]":
+    """Return 1-indexed line numbers of comments that leak the model's own
+    reasoning (``is nil here`` / ``we stored`` / ``capture it before``). These
+    narrate a thought process — usually about a bug the model then shipped —
+    and must never appear in finished code.
+    """
+    offenders: "list[int]" = []
+    for lineno, raw in enumerate(content.split("\n"), 1):
+        idx = raw.find("--")
+        if idx == -1:
+            continue
+        if _REASONING_LEAK_RE.search(raw[idx:]):
+            offenders.append(lineno)
+    return offenders
+
+
 def _is_qbox(framework: Optional[str]) -> bool:
     return (framework or "").strip().lower() in ("qbox", "qbx", "qbx_core")
 
@@ -331,6 +398,23 @@ def validate_script_files(
             errors.append(
                 f"{name} declares 'local {dup} = ...' more than once — declare "
                 "it exactly once at the top of the file."
+            )
+
+        # 3a — reasoning artifacts leaked into the code (CODE HYGIENE)
+        for line in find_comment_only_if_blocks(content):
+            errors.append(
+                f"{name} line {line} has an if-block whose body is only a "
+                "comment — an empty guard that narrates a problem instead of "
+                "handling it. Restructure so the branch does real work (or "
+                "remove it); never ship a comment-only statement block."
+            )
+        for line in find_reasoning_leak_comments(content):
+            errors.append(
+                f"{name} line {line} contains a reasoning-leak comment "
+                "('is nil here' / 'we stored' / 'capture it before') that "
+                "narrates your own thought process. Remove it and restructure "
+                "the code so the note is unnecessary — e.g. capture state into "
+                "a local BEFORE the call that clears it."
             )
 
         # 3b — non-atomic balance/quantity decrements (race condition)

@@ -398,6 +398,28 @@ class SystemPromptRulesTest(unittest.TestCase):
         self.assertIn("Citizen.SetTimeout(300", self.prompt)
         self.assertNotIn("\nSetTimeout(300", self.prompt)
 
+    def test_qbox_direct_lookup_rule_present(self):
+        # Qbox section must steer the model to direct getters instead of an
+        # O(n) GetPlayers() scan when locating a single player.
+        self.assertIn("exports.qbx_core:GetPlayerByCitizenId(citizenid)", self.prompt)
+        self.assertIn("exports.qbx_core:GetPlayerByUserId(userId)", self.prompt)
+        self.assertIn("exports.qbx_core:GetPlayerByPhone(number)", self.prompt)
+        self.assertIn("exports.qbx_core:GetSource(identifier)", self.prompt)
+        self.assertIn("Qbox provides direct getters", self.prompt)
+
+    def test_performance_no_polling_rule_present(self):
+        # Cross-framework rule: no client->server polling for pushed state.
+        self.assertIn("PERFORMANCE", self.prompt)
+        self.assertIn(
+            "Do not add periodic client→server polling for state the server already",
+            self.prompt,
+        )
+        self.assertIn(
+            "If the server fires an event on state change, the client",
+            self.prompt,
+        )
+        self.assertIn("Poll only while a UI is open and only if no push event exists", self.prompt)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
