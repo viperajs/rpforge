@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 RP Forge is an AI-powered GTA/FiveM roleplay content generator with a prepaid credit business model. It has **two distinct AI backends** — do not confuse them:
 
 - **Creative generators** (lore, mission, NPC, business) → a **self-hosted fine-tuned model** served on `http://localhost:8001`. This is the "you own the model" story in the README. The live server usually runs Ollama (`llama3.1`), not raw HuggingFace weights.
-- **ScriptForge** (script generation, chat, framework conversion) → the **Anthropic Claude API** (`claude-sonnet-4-6`, with prompt caching). Requires `ANTHROPIC_API_KEY`. This is separate from the fine-tuned model and is *not* self-hosted.
+- **ScriptForge** (script generation, chat, framework conversion) → the **Anthropic Claude API** (with prompt caching). Requires `ANTHROPIC_API_KEY`. This is separate from the fine-tuned model and is *not* self-hosted. Script generation has **two model tiers** (`backend/model_tiers.py`, the single source of truth): **Standard** = `claude-sonnet-4-6`, 1 credit (must stay 1); **Advanced** = `claude-opus-4-8`, 3 credits. The request's `model` field selects the tier ("standard" default / "advanced"); `/models/tiers` exposes the catalog to the frontend.
 
 ## Running the stack
 
@@ -37,13 +37,13 @@ cd backend && python3 tests/test_credits.py            # run one suite
 cd backend && for t in tests/test_*.py; do python3 "$t"; done   # run all
 ```
 
-Test suites map to subsystems: `test_credits.py` (credit gate/deduction/webhooks/migration), `test_preprocess_and_validation.py` + `test_scriptforge_quality.py` (ScriptForge pipeline), `test_prompt_builder.py`, `test_readme_generator.py`, `test_parser_markdown_strip.py`.
+Test suites map to subsystems: `test_credits.py` (credit gate/deduction/webhooks/migration), `test_model_tiers.py` (tier config/pricing, tier-aware charging, Opus-no-temperature, `/admin/costs`), `test_security.py` (JWT/email-verification/rate-limits/email sender), `test_preprocess_and_validation.py` + `test_scriptforge_quality.py` (ScriptForge pipeline), `test_deduction_usability.py`, `test_prompt_builder.py`, `test_readme_generator.py`, `test_parser_markdown_strip.py`.
 
 ## Architecture
 
 ### Backend (`backend/`, FastAPI)
 - `main.py` — all HTTP endpoints (`/auth/*`, `/generate/*`, `/credits/*`, `/stripe/webhook`, `/admin/*`) and the credit-charging invariant (see below).
-- `ai_generator.py` — the dispatch layer. Async `httpx` calls to the local model for creative generators; `AsyncAnthropic` for ScriptForge. Owns the ScriptForge pipeline: `preprocess_description` → Claude call → parse → `validate_script_files` → retry-once-on-validation-failure.
+- `ai_generator.py` — the dispatch layer. Async `httpx` calls to the local model for creative generators; `AsyncAnthropic` for ScriptForge. Owns the ScriptForge pipeline: `preprocess_description` → Claude call → parse → `validate_script_files` → retry-once-on-validation-failure. **`_claude_complete` takes the tier's `model` and MUST omit `temperature` for models in `model_tiers.NO_SAMPLING_PARAM_MODELS` (Opus 4.8 rejects `temperature`/`top_p`/`top_k` with a 400 — do not reintroduce it).** Every Claude call returns token `usage`, accumulated across the validation retry and surfaced (with the `model`) so the endpoint records real Anthropic spend.
 - `script_preprocess.py` / `script_validator.py` — pure, unit-testable string analysis (no I/O, no model calls). Preprocess detects framework/resource-shape and enriches vague prompts; validator catches known FiveM failure patterns (`game 'gta5'`, bare `SetTimeout`, duplicate framework locals, missing manifest files) post-generation.
 - `readme_generator.py` — auto-builds a README file bundled into generated script downloads.
 - `models.py` — SQLAlchemy models on SQLite (`rpforge.db`). Includes `_migrate_credits`, a one-time subscription→credits migration keyed on the `credits` column's absence.
@@ -51,7 +51,7 @@ Test suites map to subsystems: `test_credits.py` (credit gate/deduction/webhooks
 - `stripe_handler.py` — `CREDIT_PACKS` (inline `price_data`, no dashboard price IDs needed) and webhook handling.
 
 ### Credit system (the core business invariant)
-`credits` is the **single source of truth** — the `plan`/`generations_limit` columns are legacy and no longer consulted. Every generator endpoint calls `_check_credits` (gate, ≥1 required) up front. Charging happens in `_save_generation`: **1 credit is deducted only when `output is not None`**; failed generations are recorded for stats but never charged. Callers must pass output that already passed a usability check (`has_usable_files` / `_lore_output_usable`) — the parser never hard-fails, so "not None" alone does not mean usable. Pricing is €0.40/credit; webhook credit grants are made idempotent via the `stripe_events` table.
+`credits` is the **single source of truth** — the `plan`/`generations_limit` columns are legacy and no longer consulted. Every generator endpoint calls `_check_credits(user, cost)` (gate — the tier's full price required up front) before generating. Charging happens in `_save_generation(..., credits_cost=…)`: **`credits_cost` credits are deducted only when `output is not None`** (1 for Standard, the tier price for Advanced); failed generations are recorded for stats but **never charged, on either tier**. Callers must pass output that already passed a usability check (`has_usable_files` / `_lore_output_usable`) — the parser never hard-fails, so "not None" alone does not mean usable. Each generation also records `model`/`token_usage`/`credits_charged` (columns added by `_migrate_generation_tiers`) so `/admin/costs` can price real Anthropic spend per tier. Pricing is €0.40/credit; webhook credit grants are made idempotent via the `stripe_events` table.
 
 ### Frontend (`frontend-react/`, Vite + React + TS + Tailwind + Framer Motion)
 - Routes in `App.tsx`: Home, Pricing, Generator, ScriptForge, Dashboard, Admin.

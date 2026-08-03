@@ -18,12 +18,22 @@ from dotenv import load_dotenv
 from script_preprocess import preprocess_description
 from script_validator import validate_script_files, has_usable_files
 from readme_generator import build_readme_file
+from model_tiers import model_supports_temperature
 
 
 class UnusableOutputError(RuntimeError):
     """Raised when the model responded but produced nothing usable (no parseable
     files / empty content / a single unstructured blob). Endpoints treat it like
-    any other generation failure: recorded, surfaced to the user, never charged."""
+    any other generation failure: recorded, surfaced to the user, never charged.
+
+    Carries the `usage`/`model` of the (billable) call that produced the
+    unusable output, so the admin cost view still sees the real Anthropic spend
+    even though the user was not charged a credit."""
+
+    def __init__(self, *args, usage: Optional[dict] = None, model: Optional[str] = None):
+        super().__init__(*args)
+        self.usage = usage
+        self.model = model
 
 load_dotenv()
 
@@ -408,30 +418,55 @@ def _build_user_prompt(description: str, framework: str, features: str) -> tuple
     return "\n".join(parts), resolved
 
 
-async def _claude_complete(messages: list[dict]) -> tuple[str, bool]:
+def _usage_dict(usage) -> dict:
+    """Normalise an Anthropic `response.usage` into a plain dict of the token
+    fields we price on. Missing fields default to 0."""
+    return {
+        "input_tokens":                getattr(usage, "input_tokens", 0) or 0,
+        "output_tokens":               getattr(usage, "output_tokens", 0) or 0,
+        "cache_read_input_tokens":     getattr(usage, "cache_read_input_tokens", 0) or 0,
+        "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
+    }
+
+
+def _add_usage(total: dict, more: dict) -> dict:
+    """Accumulate token usage across multiple model calls (e.g. a validation
+    retry) into `total`, in place."""
+    for k, v in (more or {}).items():
+        total[k] = total.get(k, 0) + (v or 0)
+    return total
+
+
+async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL) -> tuple[str, bool, dict]:
     client = _get_anthropic_client()
-    resp = await client.messages.create(
-        model=_SCRIPTFORGE_MODEL,
+    kwargs = dict(
+        model=model,
         max_tokens=_MAX_TOKENS,
-        temperature=_TEMPERATURE,
         system=_load_system_prompt(),
         messages=messages,
     )
+    # Opus 4.8 (and the rest of the newer surface) reject `temperature` with a
+    # 400 — only send it to models that still accept sampling params.
+    if model_supports_temperature(model):
+        kwargs["temperature"] = _TEMPERATURE
+    resp = await client.messages.create(**kwargs)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
-            _MAX_TOKENS, _SCRIPTFORGE_MODEL,
+            _MAX_TOKENS, model,
         )
-    return resp.content[0].text, truncated
+    return resp.content[0].text, truncated, _usage_dict(resp.usage)
 
 
 async def _complete_validated(
     messages: list[dict],
     raw: str,
     truncated: bool,
+    usage: dict,
     require_fxmanifest: bool = True,
     framework: Optional[str] = None,
+    model: str = _SCRIPTFORGE_MODEL,
 ) -> dict:
     """Parse + statically validate model output; on failure retry ONCE with the
     validation errors appended as a correction instruction.
@@ -440,8 +475,12 @@ async def _complete_validated(
     most likely truncate again and just burn tokens; truncation is surfaced via
     the `truncated` flag instead.
 
-    Returns {files, raw, truncated, validated, validation_errors}.
+    Accumulates token `usage` across both calls so the caller records the true
+    Anthropic spend (a retry roughly doubles output cost).
+
+    Returns {files, raw, truncated, validated, validation_errors, usage, model}.
     """
+    total_usage = dict(usage or {})
     files, installation = parse_script_output(raw)
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework)
 
@@ -458,7 +497,8 @@ async def _complete_validated(
             {"role": "assistant", "content": raw},
             {"role": "user", "content": correction},
         ]
-        retry_raw, retry_truncated = await _claude_complete(retry_messages)
+        retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model)
+        _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
         retry_files, retry_installation = parse_script_output(retry_raw)
         retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework)
         if len(retry_errors) <= len(errors):
@@ -476,6 +516,8 @@ async def _complete_validated(
         "installation":      installation,
         "validated":         not errors,
         "validation_errors": errors,
+        "usage":             total_usage,
+        "model":             model,
     }
 
 
@@ -486,15 +528,17 @@ def _with_readme(files: "list[dict]", framework: str, title: str, installation: 
     return files + [readme] if readme else files
 
 
-async def generate_script(description: str, framework: str, features: str = "") -> dict:
+async def generate_script(description: str, framework: str, features: str = "",
+                          model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
     messages = [{"role": "user", "content": user}]
-    raw, truncated = await _claude_complete(messages)
-    checked = await _complete_validated(messages, raw, truncated, framework=resolved_framework)
+    raw, truncated, usage = await _claude_complete(messages, model=model)
+    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model)
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
             "the model did not return a usable resource (missing fxmanifest.lua "
-            "or fewer than two non-empty files)"
+            "or fewer than two non-empty files)",
+            usage=checked["usage"], model=model,
         )
     title = description[:80]
     return {
@@ -506,23 +550,29 @@ async def generate_script(description: str, framework: str, features: str = "") 
         "installation":      checked["installation"],
         "validated":         checked["validated"],
         "validation_errors": checked["validation_errors"],
+        "model":             model,
+        "usage":             checked["usage"],
     }
 
 
-async def convert_script(code: str, from_framework: str, to_framework: str) -> dict:
+async def convert_script(code: str, from_framework: str, to_framework: str,
+                         model: str = _SCRIPTFORGE_MODEL) -> dict:
     user = (
         f"Convert this {from_framework} script to {to_framework}.\n\n"
         f"```lua\n{code}\n```"
     )
     messages = [{"role": "user", "content": user}]
-    raw, truncated = await _claude_complete(messages)
+    raw, truncated, usage = await _claude_complete(messages, model=model)
     # Conversions may legitimately be a single file, so fxmanifest is optional.
     # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
     checked = await _complete_validated(
-        messages, raw, truncated, require_fxmanifest=False, framework=to_framework
+        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
-        raise UnusableOutputError("the model returned no converted code")
+        raise UnusableOutputError(
+            "the model returned no converted code",
+            usage=checked["usage"], model=model,
+        )
     return {
         "from_framework":    from_framework,
         "to_framework":      to_framework,
@@ -532,10 +582,13 @@ async def convert_script(code: str, from_framework: str, to_framework: str) -> d
         "installation":      checked["installation"],
         "validated":         checked["validated"],
         "validation_errors": checked["validation_errors"],
+        "model":             model,
+        "usage":             checked["usage"],
     }
 
 
-async def chat_script(messages: list, framework: str, features: str = "") -> dict:
+async def chat_script(messages: list, framework: str, features: str = "",
+                      model: str = _SCRIPTFORGE_MODEL) -> dict:
     """Multi-turn script generation. messages = [{role, content}, ...]. Returns either
     {'type': 'question', 'text': ...} or {'type': 'script', 'result': {...}}."""
     msgs = [dict(m) for m in messages]
@@ -547,16 +600,17 @@ async def chat_script(messages: list, framework: str, features: str = "") -> dic
             prompt, resolved_framework = _build_user_prompt(original, framework, features)
             msgs[first_user_idx] = {"role": "user", "content": prompt}
 
-    raw, truncated = await _claude_complete(msgs)
+    raw, truncated, usage = await _claude_complete(msgs, model=model)
 
     if _is_script_output(raw):
         idx = raw.lower().find("=== fxmanifest.lua ===")
         clean = raw[idx:] if idx > 0 else raw
-        checked = await _complete_validated(msgs, clean, truncated, framework=resolved_framework)
+        checked = await _complete_validated(msgs, clean, truncated, usage, framework=resolved_framework, model=model)
         if not has_usable_files(checked["files"]):
             raise UnusableOutputError(
                 "the model did not return a usable resource (missing fxmanifest.lua "
-                "or fewer than two non-empty files)"
+                "or fewer than two non-empty files)",
+                usage=checked["usage"], model=model,
             )
         first_user_text = messages[0]["content"].strip().splitlines()[0]
         title = first_user_text[:80]
@@ -570,7 +624,9 @@ async def chat_script(messages: list, framework: str, features: str = "") -> dic
                 "truncated":         checked["truncated"],
                 "validated":         checked["validated"],
                 "validation_errors": checked["validation_errors"],
+                "model":             model,
+                "usage":             checked["usage"],
             },
         }
 
-    return {"type": "question", "text": raw.strip()}
+    return {"type": "question", "text": raw.strip(), "usage": usage, "model": model}

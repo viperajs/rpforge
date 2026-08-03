@@ -27,9 +27,14 @@ from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import limit_login, limit_register, make_generation_limiter
 from email_sender import send_verification_email
+from model_tiers import (
+    TIERS, resolve_tier, tier_model, tier_credits, tier_for_model, usage_cost_usd,
+)
 
-# Welcome credits granted on signup so new users can try before buying.
-TRIAL_CREDITS = 3
+# Welcome credits granted on signup so new users can try before buying. Kept low
+# (1 = one full generation) to limit the value of automated account farming; the
+# email-verification gate is the primary anti-farming control (see require_verified).
+TRIAL_CREDITS = 1
 
 load_dotenv()
 
@@ -148,6 +153,7 @@ class ScriptRequest(BaseModel):
     description: str = Field(max_length=6000)
     framework: str = Field(max_length=40)      # QBCore | ESX | Qbox | Standalone
     features: Optional[str] = Field(default="", max_length=2000)  # comma-separated hints
+    model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
 
 class ConvertRequest(BaseModel):
     code: str = Field(max_length=60000)
@@ -162,6 +168,7 @@ class ScriptChatRequest(BaseModel):
     framework: str = Field(max_length=40)
     features: Optional[str] = Field(default="", max_length=2000)
     messages: list[ChatMessageReq] = Field(max_length=40)
+    model: str = Field(default="standard", max_length=20)  # tier: "standard" | "advanced"
 
 class ClassifyRequest(BaseModel):
     description: str = Field(max_length=6000)
@@ -314,23 +321,36 @@ def _user_dict(user: User) -> dict:
     }
 
 
-def _check_credits(user: User):
-    if (user.credits or 0) < 1:
+def _check_credits(user: User, cost: int = 1):
+    """Gate a generation on the user holding at least `cost` credits (the tier's
+    price). A Standard generation needs 1; an Advanced one needs its full tier
+    cost up front, so a user with 2 credits can't start a 3-credit Advanced run."""
+    if (user.credits or 0) < cost:
         raise HTTPException(
             status_code=402,
             detail={
                 "error": "insufficient_credits",
-                "message": "You're out of credits. Buy a credit pack to keep generating.",
-                "credits": 0,
+                "message": (
+                    f"This generation costs {cost} credit{'s' if cost != 1 else ''} and you have "
+                    f"{user.credits or 0}. Buy a credit pack or pick the Standard tier."
+                    if cost > 1 else
+                    "You're out of credits. Buy a credit pack to keep generating."
+                ),
+                "credits": user.credits or 0,
+                "required": cost,
             },
         )
 
 
-def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str):
+def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
+                    model: Optional[str] = None, usage: Optional[dict] = None):
     """Record a failed generation (never charged — output is None) and surface
     an explicit no-credit-charged error to the user. Covers every failure path:
-    exceptions, timeouts, model errors, and unusable/empty output."""
-    _save_generation(db, user, gen_type, input_params, None)
+    exceptions, timeouts, model errors, and unusable/empty output. When the
+    failing call still hit Anthropic (e.g. unusable output), `model`/`usage` are
+    recorded so the admin cost view sees the real spend even though 0 credits
+    were charged."""
+    _save_generation(db, user, gen_type, input_params, None, model=model, usage=usage)
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
 
 
@@ -343,24 +363,35 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
     return any((s.get("content") or "").strip() for s in o.get("sections") or [])
 
 
-def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict]) -> Generation:
+def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
+                     credits_cost: int = 1, model: Optional[str] = None,
+                     usage: Optional[dict] = None) -> Generation:
     """Record a generation and charge for it. Successful generations (including
-    truncated ones — the user got output) cost 1 credit; failed generations
-    (output is None) are recorded for stats but never charged.
+    truncated ones — the user got output) cost `credits_cost` credits — 1 for
+    Standard, the tier price for Advanced; failed generations (output is None)
+    are recorded for stats but never charged, on either tier.
+
+    `model`/`usage` capture which Anthropic model ran and its token counts (for
+    the admin cost view) — recorded on both success and billable-but-unusable
+    failures. `credits_charged` stores what was actually deducted (0 on failure).
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
     never fails outright, so 'not None' alone does NOT mean usable."""
+    charged = credits_cost if output is not None else 0
     gen = Generation(
         user_id=user.id,
         type=gen_type,
         input_params=json.dumps(input_params),
         output=json.dumps(output) if output is not None else None,
+        model=model,
+        token_usage=json.dumps(usage) if usage else None,
+        credits_charged=charged,
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
-    if output is not None:
-        user.credits = max(0, (user.credits or 0) - 1)
+    if charged:
+        user.credits = max(0, (user.credits or 0) - charged)
     db.commit()
     db.refresh(gen)
     return gen
@@ -467,18 +498,23 @@ async def gen_script(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
+    tier = resolve_tier(req.model)
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _check_credits(current_user, cost)
     output: Optional[dict] = None
     try:
-        output = await generate_script(req.description, req.framework, req.features or "")
+        output = await generate_script(req.description, req.framework, req.features or "", model=model)
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
-        _fail_no_charge(db, current_user, "script", req.model_dump(), f"AI generation failed: {e}.")
+        _fail_no_charge(db, current_user, "script", req.model_dump(),
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
     except Exception:
         logger.exception("script generation failed")
-        _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.", model=model)
 
-    gen = _save_generation(db, current_user, "script", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "script", req.model_dump(), output,
+                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
     return {"generation_id": gen.id, "result": output}
 
 
@@ -493,15 +529,26 @@ async def gen_script_chat(
         raise HTTPException(status_code=400, detail="messages array is empty")
     if req.messages[-1].role != "user":
         raise HTTPException(status_code=400, detail="last message must be from the user")
-    _check_credits(current_user)
+    tier = resolve_tier(req.model)
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _check_credits(current_user, cost)
 
     try:
         output = await chat_script(
             [m.model_dump() for m in req.messages],
             req.framework,
             req.features or "",
+            model=model,
         )
     except UnusableOutputError as e:
+        # Unusable output still hit Anthropic — record its cost (0 credits charged).
+        _save_generation(
+            db, current_user, "script",
+            {"framework": req.framework, "features": req.features or "",
+             "messages": [m.model_dump() for m in req.messages], "model": tier},
+            None, credits_cost=cost, model=e.model, usage=e.usage,
+        )
         raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
     except Exception:
         logger.exception("script chat generation failed")
@@ -513,8 +560,10 @@ async def gen_script_chat(
             "framework": req.framework,
             "features":  req.features or "",
             "messages":  [m.model_dump() for m in req.messages],
+            "model":     tier,
         }
-        gen = _save_generation(db, current_user, "script", input_params, result)
+        gen = _save_generation(db, current_user, "script", input_params, result,
+                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
         return {
             "generation_id": gen.id,
             "type":          "script",
@@ -618,12 +667,14 @@ async def gen_convert(
     try:
         output = await convert_script(req.code, req.from_framework, req.to_framework)
     except UnusableOutputError as e:
-        _fail_no_charge(db, current_user, "convert", req.model_dump(), f"AI generation failed: {e}.")
+        _fail_no_charge(db, current_user, "convert", req.model_dump(),
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
     except Exception:
         logger.exception("convert generation failed")
         _fail_no_charge(db, current_user, "convert", req.model_dump(), "AI generation failed.")
 
-    gen = _save_generation(db, current_user, "convert", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "convert", req.model_dump(), output,
+                           model=output.get("model"), usage=output.get("usage"))
     return {"generation_id": gen.id, "result": output}
 
 
@@ -649,6 +700,8 @@ async def get_generations(
             "type": g.type,
             "input_params": json.loads(g.input_params),
             "output": json.loads(g.output) if g.output else None,
+            "model": g.model,
+            "tier": tier_for_model(g.model),
             "created_at": g.created_at.isoformat(),
         }
         for g in gens
@@ -658,6 +711,17 @@ async def get_generations(
 @app.get("/user/credits", tags=["user"])
 async def get_credits(current_user: User = Depends(get_current_user)):
     return {"credits": current_user.credits or 0}
+
+
+@app.get("/models/tiers", tags=["generate"])
+async def model_tiers():
+    """Public ScriptForge tier catalog so the frontend renders the model selector
+    (labels + credit costs) and maps a stored model id back to its tier from one
+    source of truth."""
+    return {
+        key: {"credits": t["credits"], "label": t["label"], "model": t["model"]}
+        for key, t in TIERS.items()
+    }
 
 
 # ─── Credits / Stripe ─────────────────────────────────────────────────────────
@@ -814,6 +878,76 @@ async def admin_stats(
     }
 
 
+# Approved consumer price per credit (see project_credits_pricing memory).
+_PRICE_PER_CREDIT_EUR = 0.40
+
+
+@app.get("/admin/costs", tags=["admin"])
+async def admin_costs(
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Per-tier cost/margin from real recorded token usage, so margins can be
+    verified against actual Anthropic spend.
+
+    For each tier: generation counts, credits charged (→ EUR revenue), summed
+    token usage, and the real USD cost priced from that usage. Only generations
+    that recorded a `model` (the Claude-backed ScriptForge flows) are included —
+    local-model generators cost no Anthropic tokens. Note USD cost vs EUR revenue
+    are different currencies; the frontend labels both and shows the FX caveat."""
+    rows = db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
+
+    buckets: dict = {}
+    for g in rows:
+        tier = tier_for_model(g.model) or g.model  # fall back to raw id for off-catalog models
+        b = buckets.setdefault(tier, {
+            "tier": tier,
+            "model": g.model,
+            "label": TIERS.get(tier, {}).get("label", g.model),
+            "generations": 0,
+            "successes": 0,
+            "failures": 0,
+            "credits_charged": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "usd_cost": 0.0,
+        })
+        usage = json.loads(g.token_usage) if g.token_usage else None
+        b["generations"] += 1
+        if g.output is not None:
+            b["successes"] += 1
+        else:
+            b["failures"] += 1
+        b["credits_charged"] += g.credits_charged or 0
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+            b[k] += (usage or {}).get(k, 0)
+        b["usd_cost"] += usage_cost_usd(g.model, usage)
+
+    tiers = []
+    for b in buckets.values():
+        revenue_eur = round(b["credits_charged"] * _PRICE_PER_CREDIT_EUR, 4)
+        usd_cost = round(b["usd_cost"], 4)
+        cost_per_gen = round(usd_cost / b["generations"], 4) if b["generations"] else 0.0
+        tiers.append({
+            **b,
+            "usd_cost": usd_cost,
+            "usd_cost_per_generation": cost_per_gen,
+            "revenue_eur": revenue_eur,
+            # Margin uses USD cost vs EUR revenue — see currency caveat above.
+            "gross_margin_eur": round(revenue_eur - usd_cost, 4),
+        })
+    tiers.sort(key=lambda t: t["label"])
+    return {
+        "price_per_credit_eur": _PRICE_PER_CREDIT_EUR,
+        "note": "USD cost is real Anthropic spend from recorded token usage; "
+                "EUR revenue is credits charged × €0.40. Different currencies — "
+                "adjust by your EUR/USD rate for exact margin.",
+        "tiers": tiers,
+    }
+
+
 @app.get("/admin/users", tags=["admin"])
 async def admin_list_users(
     db: Session = Depends(get_db),
@@ -856,6 +990,9 @@ async def admin_generations(
             "type": g.type,
             "input_params": json.loads(g.input_params),
             "output": json.loads(g.output) if g.output else None,
+            "model": g.model,
+            "tier": tier_for_model(g.model),
+            "credits_charged": g.credits_charged or 0,
             "created_at": g.created_at.isoformat(),
         }
         for g, u in rows

@@ -46,7 +46,7 @@ interface GenerationContextValue {
   convert: ConvertJob;
   /** True while any ScriptForge request is in flight (navbar indicator). */
   isGenerating: boolean;
-  startScript(body: { description: string; framework: string; features: string }, antiTamper: boolean): void;
+  startScript(body: { description: string; framework: string; features: string; model?: string }, antiTamper: boolean): void;
   startConvert(body: { code: string; from_framework: string; to_framework: string }): void;
   /** Re-open a history item as the current result. */
   showScriptResult(result: ScriptOutput, antiTamper: boolean): void;
@@ -95,7 +95,7 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
   const convertInFlight = useRef(false);
 
   const startScript = useCallback((
-    body: { description: string; framework: string; features: string },
+    body: { description: string; framework: string; features: string; model?: string },
     antiTamper: boolean,
   ) => {
     if (scriptInFlight.current) return; // one script generation at a time

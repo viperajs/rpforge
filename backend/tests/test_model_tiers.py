@@ -1,0 +1,310 @@
+"""Tests for the two-tier model system (2026-08-02).
+
+Covers:
+  - tier config + pricing math (model_tiers.py)
+  - tier-aware credit gate + deduction (main._check_credits / _save_generation)
+  - the /generate/script endpoint charging the tier price on success and nothing
+    on failure, on both tiers
+  - Opus omitting `temperature` (which Opus 4.8 rejects with a 400)
+  - the /admin/costs aggregation
+
+Run directly:  python3 tests/test_model_tiers.py
+"""
+import asyncio
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from models import Base, User, Generation, get_db
+from auth import get_current_user
+import model_tiers
+import ai_generator
+import main
+
+
+def make_session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def make_user(db, credits=0, **kw):
+    user = User(email=kw.pop("email", "u@test.io"), password_hash="x",
+                credits=credits, generations_used=0, email_verified=True, **kw)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+# ─── Tier config ──────────────────────────────────────────────────────────────
+
+class TierConfigTest(unittest.TestCase):
+    def test_standard_is_one_credit_sonnet(self):
+        # Business constraint: Standard tier must stay 1 credit.
+        self.assertEqual(model_tiers.tier_credits("standard"), 1)
+        self.assertEqual(model_tiers.tier_model("standard"), "claude-sonnet-4-6")
+
+    def test_advanced_is_three_credit_opus(self):
+        self.assertEqual(model_tiers.tier_credits("advanced"), 3)
+        self.assertEqual(model_tiers.tier_model("advanced"), "claude-opus-4-8")
+
+    def test_resolve_unknown_defaults_standard(self):
+        for bad in (None, "", "  ", "premium", "opus"):
+            self.assertEqual(model_tiers.resolve_tier(bad), "standard", bad)
+        self.assertEqual(model_tiers.resolve_tier("ADVANCED"), "advanced")
+
+    def test_reverse_map(self):
+        self.assertEqual(model_tiers.tier_for_model("claude-opus-4-8"), "advanced")
+        self.assertEqual(model_tiers.tier_for_model("claude-sonnet-4-6"), "standard")
+        self.assertIsNone(model_tiers.tier_for_model("claude-haiku-4-5"))
+
+    def test_opus_rejects_sampling_params(self):
+        self.assertFalse(model_tiers.model_supports_temperature("claude-opus-4-8"))
+        self.assertTrue(model_tiers.model_supports_temperature("claude-sonnet-4-6"))
+
+
+class PricingTest(unittest.TestCase):
+    def test_sonnet_cost(self):
+        usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000,
+                 "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+        # 1M in @ $3 + 1M out @ $15 = $18
+        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-sonnet-4-6", usage), 18.0, places=6)
+
+    def test_opus_cost_with_cache(self):
+        usage = {"input_tokens": 0, "output_tokens": 4600,
+                 "cache_read_input_tokens": 40000, "cache_creation_input_tokens": 0}
+        # 40k cache-read @ $0.50/M = $0.02 ; 4600 out @ $25/M = $0.115
+        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-opus-4-8", usage), 0.135, places=6)
+
+    def test_unknown_model_or_no_usage_is_zero(self):
+        self.assertEqual(model_tiers.usage_cost_usd("claude-haiku-4-5", {"output_tokens": 100}), 0.0)
+        self.assertEqual(model_tiers.usage_cost_usd("claude-opus-4-8", None), 0.0)
+
+
+# ─── Tier-aware gate + deduction ──────────────────────────────────────────────
+
+class TierCreditGateTest(unittest.TestCase):
+    def test_advanced_cost_requires_full_price_upfront(self):
+        db = make_session()
+        user = make_user(db, credits=2)
+        # 2 credits is enough for Standard...
+        main._check_credits(user, 1)
+        # ...but not for a 3-credit Advanced generation.
+        with self.assertRaises(HTTPException) as ctx:
+            main._check_credits(user, 3)
+        self.assertEqual(ctx.exception.status_code, 402)
+        self.assertEqual(ctx.exception.detail["required"], 3)
+
+    def test_exact_balance_passes(self):
+        db = make_session()
+        user = make_user(db, credits=3)
+        main._check_credits(user, 3)  # must not raise
+
+
+class TierDeductionTest(unittest.TestCase):
+    def test_advanced_success_deducts_three_and_records(self):
+        db = make_session()
+        user = make_user(db, credits=5)
+        usage = {"output_tokens": 4600}
+        main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
+                              credits_cost=3, model="claude-opus-4-8", usage=usage)
+        self.assertEqual(user.credits, 2)
+        g = db.query(Generation).one()
+        self.assertEqual(g.credits_charged, 3)
+        self.assertEqual(g.model, "claude-opus-4-8")
+        self.assertIn("4600", g.token_usage)
+
+    def test_advanced_failure_charges_nothing_but_records_cost(self):
+        db = make_session()
+        user = make_user(db, credits=5)
+        usage = {"output_tokens": 4600}
+        main._save_generation(db, user, "script", {"d": 1}, None,
+                              credits_cost=3, model="claude-opus-4-8", usage=usage)
+        self.assertEqual(user.credits, 5)  # failure never charges, on either tier
+        g = db.query(Generation).one()
+        self.assertEqual(g.credits_charged, 0)
+        # ...but the real Anthropic spend is still recorded for the admin view.
+        self.assertEqual(g.model, "claude-opus-4-8")
+        self.assertIsNotNone(g.token_usage)
+
+    def test_standard_still_one_credit(self):
+        db = make_session()
+        user = make_user(db, credits=5)
+        main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
+                              credits_cost=1, model="claude-sonnet-4-6")
+        self.assertEqual(user.credits, 4)
+
+
+# ─── _claude_complete omits temperature for Opus ──────────────────────────────
+
+class OpusNoTemperatureTest(unittest.TestCase):
+    def _capture_kwargs(self, model):
+        captured = {}
+
+        class _FakeMessages:
+            async def create(self, **kwargs):
+                captured.update(kwargs)
+                class _Resp:
+                    stop_reason = "end_turn"
+                    content = [type("B", (), {"text": "hi"})()]
+                    usage = type("U", (), {
+                        "input_tokens": 1, "output_tokens": 1,
+                        "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                    })()
+                return _Resp()
+
+        class _FakeClient:
+            messages = _FakeMessages()
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", lambda: _FakeClient()), \
+             mock.patch.object(ai_generator, "_load_system_prompt", lambda: [{"type": "text", "text": "sys"}]):
+            asyncio.get_event_loop().run_until_complete(
+                ai_generator._claude_complete([{"role": "user", "content": "x"}], model=model)
+            )
+        return captured
+
+    def test_opus_omits_temperature(self):
+        kw = self._capture_kwargs("claude-opus-4-8")
+        self.assertNotIn("temperature", kw)  # Opus 4.8 400s on temperature
+        self.assertEqual(kw["model"], "claude-opus-4-8")
+
+    def test_sonnet_keeps_temperature(self):
+        kw = self._capture_kwargs("claude-sonnet-4-6")
+        self.assertIn("temperature", kw)
+
+
+# ─── Endpoint: tier price charged on success, nothing on failure ──────────────
+
+class ScriptTierEndpointTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = User(email="tier@test.io", password_hash="x",
+                         credits=5, generations_used=0, email_verified=True)
+        self.db.add(self.user)
+        self.db.commit()
+        self.db.refresh(self.user)
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def _output(self, model):
+        return {"title": "hud", "framework": "QBCore", "files": [
+                    {"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
+                    {"name": "client.lua", "language": "lua", "content": "print('x')"},
+                ], "truncated": False, "model": model, "usage": {"output_tokens": 100}}
+
+    def test_advanced_success_charges_three(self):
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(return_value=self._output("claude-opus-4-8"))):
+            res = self.client.post("/generate/script", json={
+                "description": "a hud", "framework": "QBCore", "model": "advanced"})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 2)  # 5 − 3
+        g = self.db.query(Generation).one()
+        self.assertEqual(g.credits_charged, 3)
+        self.assertEqual(g.model, "claude-opus-4-8")
+
+    def test_standard_success_charges_one(self):
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(return_value=self._output("claude-sonnet-4-6"))):
+            res = self.client.post("/generate/script", json={
+                "description": "a hud", "framework": "QBCore"})  # default tier
+        self.assertEqual(res.status_code, 200, res.text)
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 4)
+
+    def test_advanced_failure_charges_nothing(self):
+        err = ai_generator.UnusableOutputError("no usable resource",
+                                               usage={"output_tokens": 100}, model="claude-opus-4-8")
+        with mock.patch.object(main, "generate_script", mock.AsyncMock(side_effect=err)):
+            res = self.client.post("/generate/script", json={
+                "description": "a hud", "framework": "QBCore", "model": "advanced"})
+        self.assertEqual(res.status_code, 500)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)  # untouched on failure
+        g = self.db.query(Generation).one()
+        self.assertEqual(g.credits_charged, 0)
+        self.assertEqual(g.model, "claude-opus-4-8")  # spend still recorded
+
+    def test_insufficient_for_advanced_but_ok_for_standard(self):
+        self.user.credits = 2
+        self.db.commit()
+        with mock.patch.object(main, "generate_script",
+                               mock.AsyncMock(return_value=self._output("claude-opus-4-8"))):
+            res = self.client.post("/generate/script", json={
+                "description": "x", "framework": "QBCore", "model": "advanced"})
+        self.assertEqual(res.status_code, 402)
+        self.assertEqual(res.json()["detail"]["required"], 3)
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 2)  # gate blocked before any call
+
+
+# ─── Admin cost aggregation ───────────────────────────────────────────────────
+
+class AdminCostsTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.admin = User(email="a@test.io", password_hash="x", credits=0,
+                          is_admin=True, email_verified=True)
+        self.db.add(self.admin)
+        self.db.commit()
+        self.db.refresh(self.admin)
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.admin
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_costs_grouped_by_tier(self):
+        # One successful Advanced generation with known usage.
+        main._save_generation(
+            self.db, self.admin, "script", {"d": 1}, {"files": [1]},
+            credits_cost=3, model="claude-opus-4-8",
+            usage={"input_tokens": 0, "output_tokens": 4600,
+                   "cache_read_input_tokens": 40000, "cache_creation_input_tokens": 0},
+        )
+        r = self.client.get("/admin/costs")
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        adv = next(t for t in body["tiers"] if t["tier"] == "advanced")
+        self.assertEqual(adv["generations"], 1)
+        self.assertEqual(adv["successes"], 1)
+        self.assertEqual(adv["credits_charged"], 3)
+        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.20 revenue.
+        self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
+        self.assertAlmostEqual(adv["revenue_eur"], 1.2, places=3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

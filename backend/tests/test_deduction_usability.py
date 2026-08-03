@@ -97,7 +97,7 @@ class HasUsableFilesTest(unittest.TestCase):
 class GeneratorRaisesTest(unittest.TestCase):
     def _gen(self, raw, truncated=False):
         with mock.patch.object(ai_generator, "_claude_complete",
-                               mock.AsyncMock(return_value=(raw, truncated))):
+                               mock.AsyncMock(return_value=(raw, truncated, {}))):
             return asyncio.get_event_loop().run_until_complete(
                 ai_generator.generate_script("test", "QBCore", "")
             )
@@ -125,7 +125,7 @@ class GeneratorRaisesTest(unittest.TestCase):
 
     def test_convert_empty_raises(self):
         with mock.patch.object(ai_generator, "_claude_complete",
-                               mock.AsyncMock(return_value=("", False))):
+                               mock.AsyncMock(return_value=("", False, {}))):
             with self.assertRaises(ai_generator.UnusableOutputError):
                 asyncio.get_event_loop().run_until_complete(
                     ai_generator.convert_script("x", "ESX", "QBCore")

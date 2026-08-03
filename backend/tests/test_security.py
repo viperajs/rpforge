@@ -453,6 +453,26 @@ class EmailSenderTest(unittest.TestCase):
              mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
             self.assertFalse(self._run(self.es.send_verification_email("a@b.com", "tok")))
 
+    def test_link_logged_only_in_dev_when_no_provider(self):
+        # Dev: the clickable link is logged (warning) so you can verify locally.
+        with mock.patch.dict(os.environ, {"EMAIL_PROVIDER": "none", "RPFORGE_ENV": "development"}, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            with self.assertLogs("rpforge", level="WARNING") as cm:
+                sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertFalse(sent)
+        self.assertTrue(any("tok" in line for line in cm.output), cm.output)
+
+    def test_link_not_logged_in_prod_when_no_provider(self):
+        # Prod: the link is a bearer credential — it must NOT appear in logs; a
+        # loud misconfiguration error is emitted instead (without the token).
+        with mock.patch.dict(os.environ, {"EMAIL_PROVIDER": "none", "RPFORGE_ENV": "production"}, clear=False), \
+             mock.patch.object(self.es.httpx, "AsyncClient", _FakeClient):
+            with self.assertLogs("rpforge", level="ERROR") as cm:
+                sent = self._run(self.es.send_verification_email("a@b.com", "tok"))
+        self.assertFalse(sent)
+        self.assertFalse(any("tok" in line for line in cm.output), cm.output)
+        self.assertTrue(any("not configured in production" in line.lower() for line in cm.output), cm.output)
+
     def test_provider_error_swallowed(self):
         class _Boom(_FakeClient):
             async def post(self, *a, **k):

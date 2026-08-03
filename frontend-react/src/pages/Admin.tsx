@@ -6,7 +6,7 @@ import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import Spinner from '../components/Spinner';
 import { formatShortDate } from '../lib/format';
-import type { AdminGeneration, AdminStats, AdminUser } from '../types';
+import type { AdminCosts, AdminGeneration, AdminStats, AdminUser } from '../types';
 
 type Tab = 'users' | 'generations';
 
@@ -21,6 +21,7 @@ export default function Admin() {
   const [accessMsg, setAccessMsg] = useState('You need admin privileges to view this page.');
 
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [costs, setCosts] = useState<AdminCosts | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [userQuery, setUserQuery] = useState('');
@@ -62,7 +63,16 @@ export default function Admin() {
   useEffect(() => {
     if (access !== 'granted') return;
     loadUsers();
+    loadCosts();
   }, [access]);
+
+  async function loadCosts() {
+    try {
+      setCosts(await apiFetch<AdminCosts>('/admin/costs'));
+    } catch {
+      /* non-fatal — the cost panel just won't render */
+    }
+  }
 
   useEffect(() => {
     if (tab === 'generations' && gens.length === 0 && access === 'granted') {
@@ -103,6 +113,7 @@ export default function Admin() {
       const s = await apiFetch<AdminStats>('/admin/stats');
       setStats(s);
       await loadUsers();
+      await loadCosts();
       if (tab === 'generations') await loadGenerations(true);
       show('Refreshed', 'success');
     } catch {
@@ -226,6 +237,8 @@ export default function Admin() {
           </div>
         </>
       )}
+
+      {costs && costs.tiers.length > 0 && <TierCosts costs={costs} />}
 
       <div className="flex bg-[#0d0d13] border border-white/[0.07] rounded-xl p-1 mb-6 w-fit">
         <TabBtn active={tab === 'users'} onClick={() => setTab('users')}>Users</TabBtn>
@@ -447,6 +460,57 @@ function TypeBreakdown({ breakdown }: { breakdown: Record<string, number> }) {
   );
 }
 
+function TierCosts({ costs }: { costs: AdminCosts }) {
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  const eur = (n: number) => `€${n.toFixed(2)}`;
+  return (
+    <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden mb-8">
+      <div className="px-5 py-4 border-b border-[#1e1e1e]">
+        <h3 className="font-bold text-sm text-white">Model Tier Costs vs. Revenue</h3>
+        <p className="text-gray-600 text-xs mt-1">
+          Real Anthropic spend from recorded token usage. {costs.note}
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
+              <th className="text-left px-5 py-3">Tier</th>
+              <th className="text-right px-4 py-3">Gens (ok/fail)</th>
+              <th className="text-right px-4 py-3">Credits</th>
+              <th className="text-right px-4 py-3">Revenue</th>
+              <th className="text-right px-4 py-3">API cost</th>
+              <th className="text-right px-4 py-3">Cost / gen</th>
+              <th className="text-right px-5 py-3">Gross margin</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#1a1a1a]">
+            {costs.tiers.map((t) => (
+              <tr key={t.tier} className="hover:bg-[#161616] transition-colors">
+                <td className="px-5 py-3">
+                  <div className="font-semibold text-white">{t.label}</div>
+                  <div className="text-gray-600 text-xs font-mono">{t.model}</div>
+                </td>
+                <td className="px-4 py-3 text-right text-gray-300">
+                  {t.generations}
+                  <span className="text-gray-600 text-xs"> ({t.successes}/{t.failures})</span>
+                </td>
+                <td className="px-4 py-3 text-right text-amber-400 font-semibold">⚡ {t.credits_charged}</td>
+                <td className="px-4 py-3 text-right text-emerald-400">{eur(t.revenue_eur)}</td>
+                <td className="px-4 py-3 text-right text-gray-300">{usd(t.usd_cost)}</td>
+                <td className="px-4 py-3 text-right text-gray-400">{usd(t.usd_cost_per_generation)}</td>
+                <td className={`px-5 py-3 text-right font-semibold ${t.gross_margin_eur >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {t.gross_margin_eur >= 0 ? '' : '−'}€{Math.abs(t.gross_margin_eur).toFixed(2)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function UserRow({
   u,
   meId,
@@ -531,6 +595,18 @@ function GenRow({
         </div>
         <div className="text-xs text-gray-500 mt-0.5">
           <span className="text-amber-500/70">{g.type}</span>
+          {g.tier && (
+            <>
+              <span className="mx-1">·</span>
+              <span className="text-gray-400 capitalize" title={g.model || undefined}>{g.tier}</span>
+            </>
+          )}
+          {typeof g.credits_charged === 'number' && g.credits_charged > 0 && (
+            <>
+              <span className="mx-1">·</span>
+              <span className="text-amber-500/70">⚡{g.credits_charged}</span>
+            </>
+          )}
           <span className="mx-1">·</span>
           <button onClick={() => onEmailClick(g.user_email)} className="hover:text-gray-300">
             {g.user_email}

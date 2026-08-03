@@ -472,35 +472,37 @@ class CompleteValidatedTest(unittest.TestCase):
     def test_valid_first_try_no_retry(self):
         with mock.patch.object(ai_generator, "_claude_complete") as m:
             out = self._run(ai_generator._complete_validated(
-                [{"role": "user", "content": "x"}], GOOD_RAW, False,
+                [{"role": "user", "content": "x"}], GOOD_RAW, False, {},
             ))
         m.assert_not_called()
         self.assertTrue(out["validated"])
         self.assertEqual(out["validation_errors"], [])
 
     def test_failed_output_retries_once_with_correction(self):
-        async def fake_complete(messages):
+        async def fake_complete(messages, model=None):
             # Correction message must carry the failure patterns.
             self.assertIn("gtav", messages[-1]["content"])
             self.assertIn("SetTimeout", messages[-1]["content"])
             self.assertEqual(messages[-2]["role"], "assistant")
-            return GOOD_RAW, False
+            return GOOD_RAW, False, {"output_tokens": 10}
 
         with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake_complete) as m:
             out = self._run(ai_generator._complete_validated(
-                [{"role": "user", "content": "x"}], BAD_RAW, False,
+                [{"role": "user", "content": "x"}], BAD_RAW, False, {"output_tokens": 5},
             ))
         self.assertEqual(m.call_count, 1)
         self.assertTrue(out["validated"])
         self.assertIn("gta5", out["raw"])
+        # Usage accumulates across the initial call + the retry.
+        self.assertEqual(out["usage"]["output_tokens"], 15)
 
     def test_retry_still_failing_reports_unvalidated(self):
-        async def fake_complete(messages):
-            return BAD_RAW, False
+        async def fake_complete(messages, model=None):
+            return BAD_RAW, False, {}
 
         with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake_complete) as m:
             out = self._run(ai_generator._complete_validated(
-                [{"role": "user", "content": "x"}], BAD_RAW, False,
+                [{"role": "user", "content": "x"}], BAD_RAW, False, {},
             ))
         self.assertEqual(m.call_count, 1)  # exactly one retry, never more
         self.assertFalse(out["validated"])
@@ -509,7 +511,7 @@ class CompleteValidatedTest(unittest.TestCase):
     def test_truncated_output_never_retries(self):
         with mock.patch.object(ai_generator, "_claude_complete") as m:
             out = self._run(ai_generator._complete_validated(
-                [{"role": "user", "content": "x"}], BAD_RAW, True,
+                [{"role": "user", "content": "x"}], BAD_RAW, True, {},
             ))
         m.assert_not_called()
         self.assertFalse(out["validated"])

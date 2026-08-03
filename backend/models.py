@@ -66,6 +66,14 @@ class Generation(Base):
     type = Column(String, nullable=False)          # lore | mission | npc | business
     input_params = Column(Text, nullable=False)    # JSON string
     output = Column(Text, nullable=True)           # JSON string — null if AI failed
+    # ScriptForge model-tier accounting (added 2026-08-02). `model` is the
+    # Anthropic model id that produced this generation (null for local-model
+    # generators). `token_usage` is a JSON dict of Anthropic token counts so the
+    # admin cost view can price real spend. `credits_charged` is what was
+    # actually deducted (0 for failures — mirrors the deduct-on-usable rule).
+    model = Column(String, nullable=True)
+    token_usage = Column(Text, nullable=True)
+    credits_charged = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -81,6 +89,7 @@ def create_tables():
     Base.metadata.create_all(bind=engine)
     _migrate_credits(engine)
     _migrate_security(engine)
+    _migrate_generation_tiers(engine)
 
 
 def _migrate_credits(target_engine):
@@ -139,3 +148,29 @@ def _migrate_security(target_engine):
         ))
         # Grandfather everyone who existed before verification was introduced.
         conn.execute(text("UPDATE users SET email_verified = 1"))
+
+
+def _migrate_generation_tiers(target_engine):
+    """One-time additive migration for the model-tier accounting columns.
+
+    Adds `model`, `token_usage`, and `credits_charged` to a pre-existing
+    generations table. Each column is added only if absent, so this is safe to
+    run repeatedly and on partially-migrated tables. Old rows keep NULL model /
+    usage and credits_charged = 0 (their cost is simply unknown to the new
+    admin view — they predate token logging)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("generations")]
+
+    with target_engine.begin() as conn:
+        if "model" not in columns:
+            conn.execute(text("ALTER TABLE generations ADD COLUMN model VARCHAR"))
+        if "token_usage" not in columns:
+            conn.execute(text("ALTER TABLE generations ADD COLUMN token_usage TEXT"))
+        if "credits_charged" not in columns:
+            conn.execute(text(
+                "ALTER TABLE generations ADD COLUMN credits_charged INTEGER NOT NULL DEFAULT 0"
+            ))

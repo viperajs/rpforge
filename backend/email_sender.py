@@ -40,6 +40,10 @@ def _html(link: str) -> str:
     )
 
 
+def _is_dev() -> bool:
+    return (os.getenv("RPFORGE_ENV", "development") or "").strip().lower() == "development"
+
+
 async def send_verification_email(to_email: str, token: str) -> bool:
     """Send the verification email. Returns True only when a provider actually
     accepted the message. Never raises — delivery failure must not break signup.
@@ -48,10 +52,22 @@ async def send_verification_email(to_email: str, token: str) -> bool:
     link = verification_link(token)
 
     if provider in ("", "none", "disabled"):
-        logger.warning(
-            "EMAIL_PROVIDER not configured — no email sent. "
-            "Verification link (dev only, do not expose in prod): %s", link
-        )
+        # The verification link is a bearer credential — logging it is a dev-only
+        # convenience so you can click through without a provider. In production
+        # (RPFORGE_ENV != "development") never write it to logs: emit a loud
+        # misconfiguration error instead so a missing provider is caught, not
+        # silently worked around by log-scraping the link.
+        if _is_dev():
+            logger.warning(
+                "EMAIL_PROVIDER not configured — no email sent. "
+                "Verification link (dev only, never exposed in prod): %s", link
+            )
+        else:
+            logger.error(
+                "EMAIL_PROVIDER not configured in production — verification email "
+                "for %s was NOT sent and the link is NOT logged. Configure "
+                "EMAIL_PROVIDER (resend/sendgrid) so users can verify.", to_email
+            )
         return False
 
     subject = "Verify your RP Forge email"
