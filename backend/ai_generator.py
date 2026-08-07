@@ -16,9 +16,12 @@ from typing import Optional
 from dotenv import load_dotenv
 
 from script_preprocess import preprocess_description
-from script_validator import validate_script_files, has_usable_files
+from script_validator import (
+    validate_script_files, has_usable_files,
+    find_incomplete_files, find_missing_manifest_files,
+)
 from readme_generator import build_readme_file
-from model_tiers import model_supports_temperature
+from model_tiers import model_supports_temperature, model_max_tokens
 
 
 class UnusableOutputError(RuntimeError):
@@ -133,7 +136,12 @@ async def expand_script_prompt(idea: str, framework: str) -> dict:
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_system.md"
 _SCRIPTFORGE_MODEL = "claude-sonnet-4-6"
-_MAX_TOKENS = 16384
+# Per-model output ceilings live in model_tiers (single source of truth); the
+# request's max_tokens comes from model_max_tokens(model). Above this threshold
+# the Anthropic SDK requires streaming (its non-streaming timeout guard raises a
+# ValueError for max_tokens whose expected runtime exceeds 10 min ≈ 21333 tokens
+# at 128k/hr). So anything larger is streamed; smaller stays non-streaming.
+_NONSTREAMING_MAX_TOKENS = 21333
 _TEMPERATURE = 0.2
 _EXT_LANG = {"lua": "lua", "js": "javascript", "html": "html", "css": "css", "sql": "sql", "md": "markdown"}
 
@@ -439,9 +447,10 @@ def _add_usage(total: dict, more: dict) -> dict:
 
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL) -> tuple[str, bool, dict]:
     client = _get_anthropic_client()
+    max_tokens = model_max_tokens(model)
     kwargs = dict(
         model=model,
-        max_tokens=_MAX_TOKENS,
+        max_tokens=max_tokens,
         system=_load_system_prompt(),
         messages=messages,
     )
@@ -449,12 +458,21 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # 400 — only send it to models that still accept sampling params.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    resp = await client.messages.create(**kwargs)
+    # Large ceilings (Advanced/Opus at 32k) must stream: a non-streaming call
+    # whose expected runtime tops 10 min makes the SDK raise ValueError, and a
+    # single blocking HTTP connection is fragile behind proxies. get_final_message()
+    # returns the same Message shape as create(), so the rest of the pipeline is
+    # untouched. Standard (16k) stays on the simpler non-streaming path.
+    if max_tokens > _NONSTREAMING_MAX_TOKENS:
+        async with client.messages.stream(**kwargs) as stream:
+            resp = await stream.get_final_message()
+    else:
+        resp = await client.messages.create(**kwargs)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
-            _MAX_TOKENS, model,
+            max_tokens, model,
         )
     return resp.content[0].text, truncated, _usage_dict(resp.usage)
 
@@ -528,6 +546,22 @@ def _with_readme(files: "list[dict]", framework: str, title: str, installation: 
     return files + [readme] if readme else files
 
 
+def _incomplete_reasons(files: "list[dict]", truncated: bool) -> "list[str]":
+    """Reasons the parsed output is not a runnable resource: the response was cut
+    at the token ceiling, a file ends mid-construct, or a manifest-declared file
+    was never produced. Empty list = complete. Used to withhold the credit charge
+    (see _save_generation): the file-count gate (has_usable_files) alone passes a
+    truncated multi-file resource, so completeness is judged separately here."""
+    reasons: "list[str]" = []
+    if truncated:
+        reasons.append("the response hit the model's output-token ceiling")
+    for name, defect in find_incomplete_files(files):
+        reasons.append(f"{name} ends mid-construct ({defect})")
+    for ref in find_missing_manifest_files(files):
+        reasons.append(f"declared file '{ref}' was never produced")
+    return reasons
+
+
 async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
@@ -538,6 +572,13 @@ async def generate_script(description: str, framework: str, features: str = "",
         raise UnusableOutputError(
             "the model did not return a usable resource (missing fxmanifest.lua "
             "or fewer than two non-empty files)",
+            usage=checked["usage"], model=model,
+        )
+    reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+    if reasons:
+        raise UnusableOutputError(
+            "the generated resource is incomplete — " + "; ".join(reasons)
+            + ". A script that cannot run is not charged",
             usage=checked["usage"], model=model,
         )
     title = description[:80]
@@ -571,6 +612,13 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
             "the model returned no converted code",
+            usage=checked["usage"], model=model,
+        )
+    reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+    if reasons:
+        raise UnusableOutputError(
+            "the converted code is incomplete — " + "; ".join(reasons)
+            + ". Truncated output is not charged",
             usage=checked["usage"], model=model,
         )
     return {
@@ -610,6 +658,13 @@ async def chat_script(messages: list, framework: str, features: str = "",
             raise UnusableOutputError(
                 "the model did not return a usable resource (missing fxmanifest.lua "
                 "or fewer than two non-empty files)",
+                usage=checked["usage"], model=model,
+            )
+        reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+        if reasons:
+            raise UnusableOutputError(
+                "the generated resource is incomplete — " + "; ".join(reasons)
+                + ". A script that cannot run is not charged",
                 usage=checked["usage"], model=model,
             )
         first_user_text = messages[0]["content"].strip().splitlines()[0]

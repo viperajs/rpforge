@@ -13,16 +13,32 @@ from __future__ import annotations
 
 from typing import Optional
 
-# Tier key → Anthropic model + credit cost.
+# Tier key → Anthropic model + credit cost + output-token ceiling.
 #   standard  → Sonnet (the original ScriptForge model). MUST stay 1 credit.
-#   advanced  → Opus 4.8. 3 credits keeps margin at or above the Standard tier
-#               across both warm- and cold-cache scenarios (cost analysis
-#               2026-08-02), absorbing Opus's larger tokenizer + higher rates.
+#   advanced  → Opus 4.8. 4 credits (raised from 3 on 2026-08-03). A measured
+#               worst-case run — cold cache + one validation retry, 32k ceiling —
+#               costs ~$0.92 real Opus spend; at 3 credits (€1.20) that left under
+#               30% margin, and with low traffic the cache is cold most of the
+#               time, so worst case IS the common case. 4 credits (€1.60) gives
+#               ~1.9× on that worst case and ~2.9× on a warm-cache run.
+#
+# max_tokens is the per-request output ceiling for that tier's model:
+#   standard  16384 — the historical value; stays non-streaming.
+#   advanced  32000 — ~2× the old shared ceiling. Multi-file NUI resources
+#             (heist scripts with html/css/js) truncated at 16k; those finish
+#             around 25-30k. Deliberately NOT Opus's 128k ceiling: no FiveM
+#             resource legitimately needs that, and a runaway 128k generation
+#             (~$1.00-1.30 real Opus spend) would lose money even at 4 credits.
+#             Above _NONSTREAMING_MAX_TOKENS (21333, ai_generator) the SDK
+#             requires streaming, so 32000 is streamed.
 TIERS = {
-    "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard"},
-    "advanced": {"model": "claude-opus-4-8",   "credits": 3, "label": "Advanced"},
+    "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard", "max_tokens": 16384},
+    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced", "max_tokens": 32000},
 }
 DEFAULT_TIER = "standard"
+
+# Fallback ceiling for any model not mapped to a tier (keeps callers safe).
+_DEFAULT_MAX_TOKENS = 16384
 
 # Models on the newer API surface (Opus 4.7/4.8, Sonnet 5, Fable 5) reject the
 # sampling parameters temperature/top_p/top_k with a 400. Callers must omit
@@ -50,6 +66,20 @@ def tier_model(name: Optional[str]) -> str:
 
 def tier_credits(name: Optional[str]) -> int:
     return TIERS[resolve_tier(name)]["credits"]
+
+
+def tier_max_tokens(name: Optional[str]) -> int:
+    return TIERS[resolve_tier(name)]["max_tokens"]
+
+
+def model_max_tokens(model: Optional[str]) -> int:
+    """Output-token ceiling for an Anthropic model id, via its tier. Unknown
+    models fall back to _DEFAULT_MAX_TOKENS so a caller never sends an unbounded
+    or missing max_tokens."""
+    for cfg in TIERS.values():
+        if cfg["model"] == model:
+            return cfg["max_tokens"]
+    return _DEFAULT_MAX_TOKENS
 
 
 def model_supports_temperature(model: str) -> bool:

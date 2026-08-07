@@ -117,11 +117,12 @@ class GeneratorRaisesTest(unittest.TestCase):
         self.assertIn("fxmanifest.lua", names)
         self.assertIn("client.lua", names)
 
-    def test_truncated_with_content_still_returns(self):
-        # user got something usable → still a chargeable success
-        out = self._gen(GOOD_RAW, truncated=True)
-        self.assertTrue(out["truncated"])
-        self.assertGreaterEqual(len(out["files"]), 2)
+    def test_truncated_output_raises_and_is_not_charged(self):
+        # Truncation means the resource was cut off — even with parseable files,
+        # it is not runnable output, so it raises UnusableOutputError (which the
+        # endpoint records at 0 credits) rather than returning a chargeable result.
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            self._gen(GOOD_RAW, truncated=True)
 
     def test_convert_empty_raises(self):
         with mock.patch.object(ai_generator, "_claude_complete",

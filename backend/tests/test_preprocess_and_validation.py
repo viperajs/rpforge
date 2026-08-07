@@ -20,6 +20,8 @@ from script_preprocess import (
 )
 from script_validator import (
     find_comment_only_if_blocks,
+    find_incomplete_files,
+    find_missing_manifest_files,
     find_reasoning_leak_comments,
     manifest_references,
     validate_script_files,
@@ -516,6 +518,131 @@ class CompleteValidatedTest(unittest.TestCase):
         m.assert_not_called()
         self.assertFalse(out["validated"])
         self.assertTrue(out["truncated"])
+
+
+# ─── Truncation / incompleteness detection ────────────────────────────────────
+
+class FindIncompleteFilesTest(unittest.TestCase):
+    """Detect files cut off mid-write. Built for the 2026-08-03 heist regression
+    where Advanced/Opus truncated at 16k: style.css was cut mid-property and
+    script.js was missing entirely."""
+
+    def _defects(self, files):
+        return {name: reason for name, reason in find_incomplete_files(files)}
+
+    def test_real_css_mid_property_cut_is_flagged(self):
+        # The exact output that truncated: a rule left open mid-declaration.
+        files = [{"name": "html/style.css",
+                  "content": ".loot-list { overflow-y: auto; display:flex; flex-"}]
+        d = self._defects(files)
+        self.assertIn("html/style.css", d)
+        self.assertIn("open", d["html/style.css"].lower())  # unclosed '{'
+
+    def test_unterminated_js_string_is_flagged(self):
+        files = [{"name": "html/script.js", "content": "const msg = 'you started a hei"}]
+        self.assertIn("html/script.js", self._defects(files))
+
+    def test_unbalanced_js_braces_flagged(self):
+        files = [{"name": "html/script.js", "content": "function f(){ const x = { a: 1,"}]
+        self.assertIn("html/script.js", self._defects(files))
+
+    def test_unterminated_lua_long_string_flagged(self):
+        files = [{"name": "server.lua", "content": "local sql = [[ SELECT * FROM heists WHERE"}]
+        self.assertIn("server.lua", self._defects(files))
+
+    def test_unterminated_block_comment_flagged(self):
+        files = [{"name": "html/script.js", "content": "const x = 1; /* explaining the heist"}]
+        self.assertIn("html/script.js", self._defects(files))
+
+    # ── False-positive guards: valid files must NOT be flagged ────────────────
+    def test_js_template_literal_not_flagged(self):
+        # ${...} braces live inside the backtick string and must not skew counts.
+        files = [{"name": "app.js",
+                  "content": "const s = `hi ${name}`;\nfunction f(){ return [1,2,{a:3}]; }\n"}]
+        self.assertEqual(self._defects(files), {})
+
+    def test_lua_long_string_with_braces_not_flagged(self):
+        # [[ ... ]] long string containing stray }{ must be treated as one string.
+        files = [{"name": "s.lua",
+                  "content": "local t = { a = 1, c = [[ long }{ string ]] }\nreturn t"}]
+        self.assertEqual(self._defects(files), {})
+
+    def test_css_brace_inside_string_not_flagged(self):
+        # content: '}' — the brace is inside a string, not a real block close.
+        files = [{"name": "s.css", "content": "body { color: red; }\n.x { content: '}'; }"}]
+        self.assertEqual(self._defects(files), {})
+
+    def test_js_regex_with_brackets_not_flagged(self):
+        files = [{"name": "r.js", "content": "const re = /[a-z]{2,}/g; const d = a / b;"}]
+        self.assertEqual(self._defects(files), {})
+
+    def test_non_code_extensions_ignored(self):
+        # Only .js/.lua/.css are scanned; a half-written .md/.html is not our job.
+        files = [{"name": "README.md", "content": "# Heist\nUnclosed { brace and 'quote"}]
+        self.assertEqual(self._defects(files), {})
+
+    def test_empty_file_not_flagged(self):
+        # Emptiness is has_usable_files's concern, not truncation.
+        self.assertEqual(self._defects([{"name": "x.js", "content": "   "}]), {})
+
+    def test_incomplete_file_surfaces_as_validation_error(self):
+        # End-to-end: an incomplete file becomes a validate_script_files ERROR
+        # that feeds the retry loop.
+        files = [
+            {"name": "fxmanifest.lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'\n"
+                        "files { 'html/index.html', 'html/style.css' }"},
+            {"name": "html/index.html", "content": "<html></html>"},
+            {"name": "html/style.css", "content": ".loot-list { display:flex; flex-"},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(any("html/style.css" in e and "truncated" in e for e in errors), errors)
+
+
+class FindMissingManifestFilesTest(unittest.TestCase):
+    """A file declared in fxmanifest but never produced. Built for the heist that
+    declared html/script.js in files{} yet never generated it."""
+
+    def test_declared_script_js_missing_is_flagged(self):
+        files = [
+            {"name": "fxmanifest.lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'\n"
+                        "files { 'html/index.html', 'html/style.css', 'html/script.js' }"},
+            {"name": "html/index.html", "content": "<html></html>"},
+            {"name": "html/style.css", "content": "body{}"},
+            # html/script.js declared above but NOT present in output
+        ]
+        self.assertEqual(find_missing_manifest_files(files), ["html/script.js"])
+
+    def test_all_declared_present_is_clean(self):
+        files = [
+            {"name": "fxmanifest.lua",
+             "content": "game 'gta5'\nclient_scripts { 'client.lua' }\nfiles { 'html/index.html' }"},
+            {"name": "client.lua", "content": "print('x')"},
+            {"name": "html/index.html", "content": "<html></html>"},
+        ]
+        self.assertEqual(find_missing_manifest_files(files), [])
+
+    def test_no_manifest_returns_empty(self):
+        # Nothing to check without an fxmanifest (e.g. a single-file conversion).
+        self.assertEqual(find_missing_manifest_files([{"name": "a.lua", "content": "x"}]), [])
+
+    def test_at_import_and_glob_refs_ignored(self):
+        # '@other/..' cross-resource imports and '*' globs are not resource-local.
+        files = [{"name": "fxmanifest.lua",
+                  "content": "game 'gta5'\nshared_scripts { '@ox_lib/init.lua' }\n"
+                             "files { 'locales/*.json' }"}]
+        self.assertEqual(find_missing_manifest_files(files), [])
+
+    def test_missing_declared_file_surfaces_as_validation_error(self):
+        files = [
+            {"name": "fxmanifest.lua",
+             "content": "game 'gta5'\nui_page 'html/index.html'\n"
+                        "files { 'html/index.html', 'html/script.js' }"},
+            {"name": "html/index.html", "content": "<html></html>"},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(any("html/script.js" in e and "missing" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

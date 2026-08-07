@@ -58,8 +58,8 @@ class TierConfigTest(unittest.TestCase):
         self.assertEqual(model_tiers.tier_credits("standard"), 1)
         self.assertEqual(model_tiers.tier_model("standard"), "claude-sonnet-4-6")
 
-    def test_advanced_is_three_credit_opus(self):
-        self.assertEqual(model_tiers.tier_credits("advanced"), 3)
+    def test_advanced_is_four_credit_opus(self):
+        self.assertEqual(model_tiers.tier_credits("advanced"), 4)
         self.assertEqual(model_tiers.tier_model("advanced"), "claude-opus-4-8")
 
     def test_resolve_unknown_defaults_standard(self):
@@ -100,31 +100,33 @@ class PricingTest(unittest.TestCase):
 class TierCreditGateTest(unittest.TestCase):
     def test_advanced_cost_requires_full_price_upfront(self):
         db = make_session()
+        cost = model_tiers.tier_credits("advanced")  # 4
         user = make_user(db, credits=2)
         # 2 credits is enough for Standard...
         main._check_credits(user, 1)
-        # ...but not for a 3-credit Advanced generation.
+        # ...but not for a full-price Advanced generation.
         with self.assertRaises(HTTPException) as ctx:
-            main._check_credits(user, 3)
+            main._check_credits(user, cost)
         self.assertEqual(ctx.exception.status_code, 402)
-        self.assertEqual(ctx.exception.detail["required"], 3)
+        self.assertEqual(ctx.exception.detail["required"], cost)
 
     def test_exact_balance_passes(self):
         db = make_session()
-        user = make_user(db, credits=3)
-        main._check_credits(user, 3)  # must not raise
+        cost = model_tiers.tier_credits("advanced")  # 4
+        user = make_user(db, credits=cost)
+        main._check_credits(user, cost)  # exact balance must not raise
 
 
 class TierDeductionTest(unittest.TestCase):
-    def test_advanced_success_deducts_three_and_records(self):
+    def test_advanced_success_deducts_four_and_records(self):
         db = make_session()
         user = make_user(db, credits=5)
         usage = {"output_tokens": 4600}
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
-                              credits_cost=3, model="claude-opus-4-8", usage=usage)
-        self.assertEqual(user.credits, 2)
+                              credits_cost=4, model="claude-opus-4-8", usage=usage)
+        self.assertEqual(user.credits, 1)  # 5 − 4
         g = db.query(Generation).one()
-        self.assertEqual(g.credits_charged, 3)
+        self.assertEqual(g.credits_charged, 4)
         self.assertEqual(g.model, "claude-opus-4-8")
         self.assertIn("4600", g.token_usage)
 
@@ -133,7 +135,7 @@ class TierDeductionTest(unittest.TestCase):
         user = make_user(db, credits=5)
         usage = {"output_tokens": 4600}
         main._save_generation(db, user, "script", {"d": 1}, None,
-                              credits_cost=3, model="claude-opus-4-8", usage=usage)
+                              credits_cost=4, model="claude-opus-4-8", usage=usage)
         self.assertEqual(user.credits, 5)  # failure never charges, on either tier
         g = db.query(Generation).one()
         self.assertEqual(g.credits_charged, 0)
@@ -155,17 +157,31 @@ class OpusNoTemperatureTest(unittest.TestCase):
     def _capture_kwargs(self, model):
         captured = {}
 
+        def _resp():
+            class _Resp:
+                stop_reason = "end_turn"
+                content = [type("B", (), {"text": "hi"})()]
+                usage = type("U", (), {
+                    "input_tokens": 1, "output_tokens": 1,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                })()
+            return _Resp()
+
         class _FakeMessages:
-            async def create(self, **kwargs):
+            async def create(self, **kwargs):          # Standard (16k) path
                 captured.update(kwargs)
-                class _Resp:
-                    stop_reason = "end_turn"
-                    content = [type("B", (), {"text": "hi"})()]
-                    usage = type("U", (), {
-                        "input_tokens": 1, "output_tokens": 1,
-                        "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
-                    })()
-                return _Resp()
+                return _resp()
+
+            def stream(self, **kwargs):                # Advanced (32k) streams
+                captured.update(kwargs)
+                class _CM:
+                    async def __aenter__(self_inner):
+                        return self_inner
+                    async def __aexit__(self_inner, *a):
+                        return False
+                    async def get_final_message(self_inner):
+                        return _resp()
+                return _CM()
 
         class _FakeClient:
             messages = _FakeMessages()
@@ -217,16 +233,16 @@ class ScriptTierEndpointTest(unittest.TestCase):
                     {"name": "client.lua", "language": "lua", "content": "print('x')"},
                 ], "truncated": False, "model": model, "usage": {"output_tokens": 100}}
 
-    def test_advanced_success_charges_three(self):
+    def test_advanced_success_charges_four(self):
         with mock.patch.object(main, "generate_script",
                                mock.AsyncMock(return_value=self._output("claude-opus-4-8"))):
             res = self.client.post("/generate/script", json={
                 "description": "a hud", "framework": "QBCore", "model": "advanced"})
         self.assertEqual(res.status_code, 200, res.text)
         self.db.refresh(self.user)
-        self.assertEqual(self.user.credits, 2)  # 5 − 3
+        self.assertEqual(self.user.credits, 1)  # 5 − 4
         g = self.db.query(Generation).one()
-        self.assertEqual(g.credits_charged, 3)
+        self.assertEqual(g.credits_charged, 4)
         self.assertEqual(g.model, "claude-opus-4-8")
 
     def test_standard_success_charges_one(self):
@@ -260,7 +276,7 @@ class ScriptTierEndpointTest(unittest.TestCase):
             res = self.client.post("/generate/script", json={
                 "description": "x", "framework": "QBCore", "model": "advanced"})
         self.assertEqual(res.status_code, 402)
-        self.assertEqual(res.json()["detail"]["required"], 3)
+        self.assertEqual(res.json()["detail"]["required"], 4)
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 2)  # gate blocked before any call
 
@@ -290,7 +306,7 @@ class AdminCostsTest(unittest.TestCase):
         # One successful Advanced generation with known usage.
         main._save_generation(
             self.db, self.admin, "script", {"d": 1}, {"files": [1]},
-            credits_cost=3, model="claude-opus-4-8",
+            credits_cost=4, model="claude-opus-4-8",
             usage={"input_tokens": 0, "output_tokens": 4600,
                    "cache_read_input_tokens": 40000, "cache_creation_input_tokens": 0},
         )
@@ -300,10 +316,10 @@ class AdminCostsTest(unittest.TestCase):
         adv = next(t for t in body["tiers"] if t["tier"] == "advanced")
         self.assertEqual(adv["generations"], 1)
         self.assertEqual(adv["successes"], 1)
-        self.assertEqual(adv["credits_charged"], 3)
-        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.20 revenue.
+        self.assertEqual(adv["credits_charged"], 4)
+        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.60 revenue.
         self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
-        self.assertAlmostEqual(adv["revenue_eur"], 1.2, places=3)
+        self.assertAlmostEqual(adv["revenue_eur"], 1.6, places=3)  # 4 credits × €0.40
 
 
 if __name__ == "__main__":

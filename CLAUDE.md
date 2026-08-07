@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 RP Forge is an AI-powered GTA/FiveM roleplay content generator with a prepaid credit business model. It has **two distinct AI backends** — do not confuse them:
 
 - **Creative generators** (lore, mission, NPC, business) → a **self-hosted fine-tuned model** served on `http://localhost:8001`. This is the "you own the model" story in the README. The live server usually runs Ollama (`llama3.1`), not raw HuggingFace weights.
-- **ScriptForge** (script generation, chat, framework conversion) → the **Anthropic Claude API** (with prompt caching). Requires `ANTHROPIC_API_KEY`. This is separate from the fine-tuned model and is *not* self-hosted. Script generation has **two model tiers** (`backend/model_tiers.py`, the single source of truth): **Standard** = `claude-sonnet-4-6`, 1 credit (must stay 1); **Advanced** = `claude-opus-4-8`, 3 credits. The request's `model` field selects the tier ("standard" default / "advanced"); `/models/tiers` exposes the catalog to the frontend.
+- **ScriptForge** (script generation, chat, framework conversion) → the **Anthropic Claude API** (with prompt caching). Requires `ANTHROPIC_API_KEY`. This is separate from the fine-tuned model and is *not* self-hosted. Script generation has **two model tiers** (`backend/model_tiers.py`, the single source of truth): **Standard** = `claude-sonnet-4-6`, 1 credit (must stay 1); **Advanced** = `claude-opus-4-8`, 4 credits. The request's `model` field selects the tier ("standard" default / "advanced"); `/models/tiers` exposes the catalog to the frontend.
 
 ## Running the stack
 

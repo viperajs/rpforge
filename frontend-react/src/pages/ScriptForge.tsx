@@ -32,7 +32,7 @@ type Framework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
 // (or if it fails). The backend is the source of truth once fetched.
 const DEFAULT_TIERS: ModelTiers = {
   standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6' },
-  advanced: { credits: 3, label: 'Advanced', model: 'claude-opus-4-8' },
+  advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8' },
 };
 
 /** Friendly tier label for a stored Anthropic model id (history/result badges). */
@@ -337,7 +337,7 @@ function GeneratorTab({
   const creds = credits ?? 0;
   const [tier, setTier] = useState('standard');
   const cost = tiers[tier]?.credits ?? 1;
-  // Advanced (3 credits) needs its full price up front, so gate on the tier cost.
+  // Advanced (4 credits) needs its full price up front, so gate on the tier cost.
   const insufficient = creds < cost;
   const [activeFileIdx, setActiveFileIdx] = useState(0);
 
@@ -347,6 +347,9 @@ function GeneratorTab({
     (a, b) => ((tierOrder.indexOf(a[0]) + 1) || 99) - ((tierOrder.indexOf(b[0]) + 1) || 99),
   );
   const resultTierLabel = tierLabelForModel(tiers, result?.model);
+  // Show the output panel (and collapse the form to a compact column) only once
+  // there's something to show; before that the form goes full-width.
+  const showPanel = busy || !!result || !!error;
 
   useEffect(() => { setActiveFileIdx(0); }, [result]);
 
@@ -390,8 +393,8 @@ function GeneratorTab({
   }
 
   return (
-    <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
-      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
+    <div className={showPanel ? 'grid lg:grid-cols-[380px_1fr] gap-6 items-start' : ''}>
+      <div className={`bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🛠</span>
           <div>
@@ -400,114 +403,109 @@ function GeneratorTab({
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="field-label">Framework</label>
-            <div className="flex gap-2">
-              {(['QBCore', 'ESX', 'Qbox', 'Standalone'] as Framework[]).map((fw, i) => (
-                <label
-                  key={fw}
-                  className="flex-1 flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all"
-                >
-                  <input
-                    type="radio"
-                    name="framework"
-                    value={fw}
-                    defaultChecked={prefill ? fw === prefill.framework : i === 0}
-                    className="accent-amber-500"
-                    required
-                  />
-                  <span className="text-sm text-gray-300">{fw}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+        <form onSubmit={onSubmit} className="space-y-5">
+          {/* Controls sit beside the description while there's no result, then
+              stack into the compact left column once the output panel appears. */}
+          <div className={showPanel ? 'space-y-5' : 'grid gap-6 sm:grid-cols-2'}>
+            <div className="space-y-5">
+              <div>
+                <label className="field-label">Framework</label>
+                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                  {(['QBCore', 'ESX', 'Qbox', 'Standalone'] as Framework[]).map((fw, i) => (
+                    <label key={fw} className="flex-1 min-w-0">
+                      <input
+                        type="radio"
+                        name="framework"
+                        value={fw}
+                        defaultChecked={prefill ? fw === prefill.framework : i === 0}
+                        className="peer sr-only"
+                        required
+                      />
+                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
+                        {fw}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
 
-          <div>
-            <label className="field-label">Model</label>
-            <div className="space-y-2">
-              {tierEntries.map(([key, t]) => {
-                const advanced = key === 'advanced';
-                return (
+              <div>
+                <label className="field-label">Model</label>
+                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                  {tierEntries.map(([key, t]) => (
+                    <label
+                      key={key}
+                      className="flex-1 min-w-0"
+                      title={key === 'advanced'
+                        ? 'Opus — worth it for complex multi-file resources & NUI-heavy scripts.'
+                        : 'Fast, high-quality default for most scripts.'}
+                    >
+                      <input
+                        type="radio"
+                        name="model"
+                        value={key}
+                        checked={tier === key}
+                        onChange={() => setTier(key)}
+                        className="peer sr-only"
+                      />
+                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
+                        {t.label} · {t.credits} cr
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-gray-500 text-xs mt-1.5">
+                  {tier === 'advanced'
+                    ? 'Advanced (Opus) — worth it for complex multi-file resources & NUI-heavy scripts.'
+                    : 'Standard (Sonnet) — fast, high-quality default for most scripts.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="field-label">
+                  Features <span className="text-gray-600 font-normal normal-case">(optional)</span>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {FEATURES.map((f) => (
+                    <label key={f.value} className="cursor-pointer">
+                      <input type="checkbox" name="features" value={f.value} className="peer sr-only" />
+                      <span className="inline-block rounded-full border border-white/[0.14] px-3 py-1.5 text-xs text-gray-400 transition-all hover:border-white/30 peer-checked:bg-orange-500/15 peer-checked:border-orange-500 peer-checked:text-orange-300">
+                        {f.label}
+                      </span>
+                    </label>
+                  ))}
                   <label
-                    key={key}
-                    className={`flex items-start gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer transition-all ${
-                      advanced
-                        ? 'has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5'
-                        : 'has-[:checked]:border-amber-500/60 has-[:checked]:bg-amber-500/[0.03]'
-                    }`}
+                    title="Randomised event names + server-side rate limiting to prevent mods from intercepting triggers"
+                    className="cursor-pointer"
                   >
-                    <input
-                      type="radio"
-                      name="model"
-                      value={key}
-                      checked={tier === key}
-                      onChange={() => setTier(key)}
-                      className="accent-amber-500 mt-0.5"
-                    />
-                    <span className="min-w-0">
-                      <span className="text-sm text-gray-200 font-semibold">
-                        {t.label}{' '}
-                        <span className="text-amber-400 font-normal">
-                          ({t.credits} credit{t.credits !== 1 ? 's' : ''})
-                        </span>
-                      </span>
-                      <span className="block text-xs text-gray-500 mt-0.5">
-                        {advanced
-                          ? 'Opus — worth it for complex multi-file resources & NUI-heavy scripts.'
-                          : 'Fast, high-quality default for most scripts.'}
-                      </span>
+                    <input type="checkbox" name="features" value={ANTI_TAMPER_VALUE} className="peer sr-only" />
+                    <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.14] px-3 py-1.5 text-xs text-gray-400 transition-all hover:border-white/30 peer-checked:bg-emerald-500/15 peer-checked:border-emerald-500 peer-checked:text-emerald-300">
+                      🔒 Anti-Tamper Events
                     </span>
                   </label>
-                );
-              })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col">
+              <label className="field-label">Script Description</label>
+              <textarea
+                name="description"
+                className="input-dark flex-1"
+                rows={showPanel ? 6 : 12}
+                required
+                maxLength={4000}
+                defaultValue={prefill?.description || undefined}
+                placeholder={`Describe what your script should do. Be specific — include job requirements, trigger key, items used, reward amounts, etc.\n\ne.g. A QBCore drug lab where players with the chemist job craft cocaine. 30 second progress bar. Sends police alert when crafting starts.`}
+              />
+              <p className="text-gray-600 text-xs mt-1">More detail = better output</p>
             </div>
           </div>
 
-          <div>
-            <label className="field-label">
-              Features <span className="text-gray-600 font-normal normal-case">(optional)</span>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {FEATURES.map((f) => (
-                <label
-                  key={f.value}
-                  className="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-amber-500/50 transition-all"
-                >
-                  <input type="checkbox" name="features" value={f.value} className="accent-amber-500" />
-                  <span className="text-xs text-gray-400">{f.label}</span>
-                </label>
-              ))}
-              <label
-                title="Randomised event names + server-side rate limiting to prevent mods from intercepting triggers"
-                className="flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500/50 has-[:checked]:bg-emerald-500/5 transition-all col-span-2"
-              >
-                <input type="checkbox" name="features" value={ANTI_TAMPER_VALUE} className="accent-emerald-500" />
-                <span className="text-xs text-gray-400">
-                  🔒 Anti-Tamper Events <span className="text-gray-600">(защита от мод)</span>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div>
-            <label className="field-label">Script Description</label>
-            <textarea
-              name="description"
-              className="input-dark"
-              rows={6}
-              required
-              maxLength={4000}
-              defaultValue={prefill?.description || undefined}
-              placeholder={`Describe what your script should do. Be specific — include job requirements, trigger key, items used, reward amounts, etc.\n\ne.g. A QBCore drug lab where players with the chemist job craft cocaine. 30 second progress bar. Sends police alert when crafting starts.`}
-            />
-            <p className="text-gray-600 text-xs mt-1">More detail = better output</p>
-          </div>
-
-          <button type="submit" disabled={busy || insufficient} className="btn-primary w-full justify-center mt-2">
+          <button type="submit" disabled={busy || insufficient} className="btn-primary w-full justify-center">
             {busy ? 'Generating…' : insufficient ? '⚡ Insufficient credits' : `⚙️ Generate Script (${cost} credit${cost !== 1 ? 's' : ''})`}
           </button>
-          <p className="text-gray-600 text-xs mt-2 text-center">
+          <p className="text-gray-600 text-xs text-center">
             {insufficient
               ? <>This tier needs {cost} credit{cost !== 1 ? 's' : ''}; you have {creds} — <Link to="/pricing" className="text-amber-400 hover:underline">buy a pack</Link> or pick Standard.</>
               : <>This generation will use {cost} credit{cost !== 1 ? 's' : ''}.</>}
@@ -515,7 +513,8 @@ function GeneratorTab({
         </form>
       </div>
 
-      <div ref={panelRef} className="min-h-[400px]">
+      {showPanel ? (
+        <div ref={panelRef} className="min-h-[400px]">
         <AnimatePresence mode="wait">
           {busy && (
             <motion.div
@@ -543,22 +542,6 @@ function GeneratorTab({
               <p className="text-gray-500 text-sm max-w-sm break-words">{error}</p>
               <p className="text-emerald-400 text-xs mt-3">
                 Your balance is untouched — adjust the description and try again.
-              </p>
-            </motion.div>
-          )}
-
-          {!busy && !result && !error && (
-            <motion.div
-              key="empty"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8"
-            >
-              <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">⚙️</div>
-              <h3 className="text-white font-bold text-lg mb-2 font-display">Your resource files will appear here</h3>
-              <p className="text-gray-500 text-sm max-w-xs">
-                Describe your script, pick a framework, and click Generate. You'll get a complete, ready-to-install FiveM resource.
               </p>
             </motion.div>
           )}
@@ -624,7 +607,16 @@ function GeneratorTab({
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
+        </div>
+      ) : (
+        <div className="max-w-4xl mx-auto mt-4 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0d0d13] px-5 py-3">
+          <span className="w-9 h-9 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg">⚙️</span>
+          <p className="text-gray-500 text-sm">
+            <span className="text-gray-300 font-semibold">Your resource files will appear here.</span>{' '}
+            Describe your script, pick a framework, and click Generate — you'll get a complete, ready-to-install FiveM resource.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

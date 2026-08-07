@@ -197,6 +197,146 @@ def manifest_references(manifest_content: str) -> "list[str]":
     return refs
 
 
+def find_missing_manifest_files(files: "list[dict]") -> "list[str]":
+    """Return manifest-referenced resource-local paths that are absent from the
+    output — a file declared in fxmanifest (client_scripts/server_scripts/
+    files/ui_page/…) but never generated. A missing html/script.js means the
+    resource silently fails to start. No manifest → nothing to check."""
+    manifest = _find_file(files, "fxmanifest.lua")
+    if manifest is None:
+        return []
+    return [ref for ref in manifest_references(manifest["content"])
+            if _find_file(files, ref) is None]
+
+
+# Extensions we scan for mid-construct truncation. HTML is excluded: its grammar
+# is too permissive for a bracket/quote scan to flag reliably without false
+# positives, and a truncated HTML file usually rides along with a truncated
+# sibling .css/.js that we DO catch.
+_INCOMPLETE_EXTS = (".js", ".lua", ".css")
+
+
+def _completeness_defect(name: str, content: str) -> "Optional[str]":
+    """Detect that a code file was cut off mid-write. Returns a short reason, or
+    None when the file looks complete.
+
+    Deliberately conservative to avoid false positives (a false positive blocks a
+    valid generation and denies the charge): it flags ONLY the unambiguous
+    truncation signatures — reaching EOF still inside a string/comment, or ending
+    with more openers than closers (something left open, e.g. the unclosed CSS
+    '{' in `.loot-list { display:flex; flex-`). Bracket *underflow* (more closers
+    than openers, which a naive scan can hit on valid code) is ignored.
+
+    A hand-rolled lexer, not regex: it honours per-language string and comment
+    rules so braces/quotes inside them don't skew the count (Lua long strings/
+    comments `[[..]]`, JS template literals + `//` `/* */`, CSS `/* */`)."""
+    lname = name.lower()
+    if lname.endswith(".js"):
+        lang = "js"
+    elif lname.endswith(".lua"):
+        lang = "lua"
+    elif lname.endswith(".css"):
+        lang = "css"
+    else:
+        return None
+    if not (content or "").strip():
+        return None  # emptiness is has_usable_files's job, not ours
+
+    n = len(content)
+    i = 0
+    depth = 0            # net (( [ { )) openers minus closers, in code only
+    state = "code"
+    delim = ""           # active ' " or ` in a short string
+    long_level = -1      # Lua long-bracket level (count of '='), -1 = not active
+
+    while i < n:
+        c = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+
+        if state == "code":
+            if lang in ("js", "css") and c == "/" and nxt == "*":
+                state = "block_comment"; i += 2; continue
+            if lang == "js" and c == "/" and nxt == "/":
+                state = "line_comment"; i += 2; continue
+            if lang == "lua" and c == "-" and nxt == "-":
+                j = i + 2
+                if j < n and content[j] == "[":
+                    lvl, k = 0, j + 1
+                    while k < n and content[k] == "=":
+                        lvl += 1; k += 1
+                    if k < n and content[k] == "[":
+                        state = "long_comment"; long_level = lvl; i = k + 1; continue
+                state = "line_comment"; i += 2; continue
+            if lang == "lua" and c == "[":
+                lvl, k = 0, i + 1
+                while k < n and content[k] == "=":
+                    lvl += 1; k += 1
+                if k < n and content[k] == "[":
+                    state = "long_string"; long_level = lvl; i = k + 1; continue
+                # otherwise a plain '[' — fall through to bracket handling
+            if c in ("'", '"') or (lang == "js" and c == "`"):
+                state = "string"; delim = c; i += 1; continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if depth > 0:
+                    depth -= 1  # ignore underflow — avoids scan-error false positives
+            i += 1
+            continue
+
+        if state == "line_comment":
+            if c == "\n":
+                state = "code"
+            i += 1; continue
+
+        if state == "block_comment":
+            if c == "*" and nxt == "/":
+                state = "code"; i += 2; continue
+            i += 1; continue
+
+        if state in ("long_comment", "long_string"):
+            if c == "]":
+                lvl, k = 0, i + 1
+                while k < n and content[k] == "=":
+                    lvl += 1; k += 1
+                if lvl == long_level and k < n and content[k] == "]":
+                    state = "code"; long_level = -1; i = k + 1; continue
+            i += 1; continue
+
+        if state == "string":
+            if c == "\\":
+                i += 2; continue  # escaped char
+            if c == delim:
+                state = "code"; delim = ""
+            i += 1; continue
+
+    if state == "string":
+        return "unterminated string literal"
+    if state == "long_string":
+        return "unterminated long string"
+    if state in ("block_comment", "long_comment"):
+        return "unterminated comment block"
+    if depth > 0:
+        if lang == "css":
+            return "a CSS rule block is left open (unclosed '{')"
+        return "unbalanced braces/brackets (something left open)"
+    return None
+
+
+def find_incomplete_files(files: "list[dict]") -> "list[tuple[str, str]]":
+    """Return (name, reason) for every .js/.lua/.css file that ends mid-construct
+    — the fingerprint of output truncated before the file was finished."""
+    out: "list[tuple[str, str]]" = []
+    for f in files or []:
+        name = f.get("name", "")
+        if not name.lower().endswith(_INCOMPLETE_EXTS):
+            continue
+        defect = _completeness_defect(name, f.get("content", "") or "")
+        if defect:
+            out.append((name, defect))
+    return out
+
+
 def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     """Find reward grants that don't verify the preceding removal succeeded.
 
@@ -437,13 +577,20 @@ def validate_script_files(
             )
 
     # 4 — every manifest-referenced file exists in the output
-    if manifest is not None:
-        for ref in manifest_references(manifest["content"]):
-            if _find_file(files, ref) is None:
-                errors.append(
-                    f"fxmanifest.lua references '{ref}' but that file is missing "
-                    "from the output — generate it (or remove the reference)."
-                )
+    for ref in find_missing_manifest_files(files):
+        errors.append(
+            f"fxmanifest.lua references '{ref}' but that file is missing "
+            "from the output — generate it (or remove the reference)."
+        )
+
+    # 4c — files cut off mid-write (truncation). An unterminated string/comment
+    # or an unclosed brace never parses; it's the signature of a response that
+    # stopped mid-file. Feeds the retry loop like any other error.
+    for name, defect in find_incomplete_files(files):
+        errors.append(
+            f"{name} appears truncated — {defect}. Regenerate the COMPLETE "
+            "file from start to finish; do not stop part-way through it."
+        )
 
     # 4b — Qbox: QBX.PlayerData is only populated when the playerdata client
     # module is imported in fxmanifest.lua. Using it without the import means
