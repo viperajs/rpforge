@@ -77,6 +77,59 @@ class Generation(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class DeployServer(Base):
+    """A FiveM server the companion resource (rpforge_deploy) has paired to a
+    user's account. Authenticated on deploy endpoints by a long-lived opaque
+    deploy token whose SHA-256 hash is stored here — the plaintext is shown to
+    the companion exactly once at pairing and never persisted. Revocation =
+    deleting this row, so a revoked token stops working on the very next call.
+    Deploying costs nothing; this table is unrelated to credits."""
+    __tablename__ = "deploy_servers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    # Client-generated stable id (a UUID the companion self-assigns), unique so a
+    # deploy token resolves to exactly one server row.
+    server_id = Column(String, unique=True, index=True, nullable=False)
+    token_hash = Column(String, index=True, nullable=False)  # sha256 hex of the deploy token
+    name = Column(String, nullable=True)                 # human label for the UI
+    last_seen = Column(DateTime, nullable=True)          # updated on each poll
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class DeployPairCode(Base):
+    """A short-lived, single-use pairing code minted by the web UI (POST
+    /deploy/pair) and consumed by the companion (POST /deploy/exchange) to obtain
+    a deploy token. Only the code's SHA-256 hash is stored. `used` + `expires_at`
+    make it one-shot and time-bound so a leaked/guessed code has a tiny window."""
+    __tablename__ = "deploy_pair_codes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    code_hash = Column(String, unique=True, index=True, nullable=False)
+    used = Column(Boolean, default=False, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Deployment(Base):
+    """One queued install of a generation's files onto a paired server. Queued by
+    the owner from the web UI, polled/fulfilled by that server's companion. Status
+    moves queued → installing → installed | failed; `error` holds the companion's
+    reported console error on failure. No credits are involved — the generation
+    was already paid for at creation time."""
+    __tablename__ = "deployments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    server_id = Column(String, nullable=False, index=True)
+    generation_id = Column(Integer, nullable=False, index=True)
+    status = Column(String, default="queued", nullable=False)  # queued|installing|installed|failed
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
 def get_db():
     db = SessionLocal()
     try:

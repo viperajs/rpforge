@@ -1,31 +1,44 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Header
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 import json
 import logging
 import os
+from datetime import datetime
 from dotenv import load_dotenv
 
 logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
-from models import User, Generation, StripeEvent, AdminAction, get_db, create_tables
+from models import (
+    User, Generation, StripeEvent, AdminAction,
+    DeployServer, Deployment, get_db, create_tables,
+)
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
 )
+from deploy import (
+    create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
+    get_deploy_server, slugify_resource, PAIR_CODE_TTL_MINUTES,
+)
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
-    generate_script, convert_script, chat_script,
+    generate_script, convert_script, chat_script, is_multi_file_convert,
+    stream_generate_script, stream_convert_script,
     classify_description, build_optimized_prompt, generate_from_prompt,
     expand_script_prompt, UnusableOutputError,
 )
+from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
-from rate_limit import limit_login, limit_register, make_generation_limiter
+from rate_limit import (
+    limit_login, limit_register, make_generation_limiter,
+    limit_deploy_exchange, make_deploy_limiter,
+)
 from email_sender import send_verification_email
 from model_tiers import (
     TIERS, resolve_tier, tier_model, tier_credits, tier_for_model, usage_cost_usd,
@@ -94,6 +107,9 @@ async def startup():
 # Generation guard: per-user + per-IP rate limit, then require a verified email.
 _generation_rate_limit = make_generation_limiter()
 
+# Deploy guard: per-token rate limit for companion (deploy-token) endpoints.
+_deploy_rate_limit = make_deploy_limiter()
+
 
 def require_verified(current_user: User = Depends(_generation_rate_limit)) -> User:
     """Rate-limited + verified-email gate for credit-consuming generation.
@@ -156,7 +172,9 @@ class ScriptRequest(BaseModel):
     model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
 
 class ConvertRequest(BaseModel):
-    code: str = Field(max_length=60000)
+    # 250k chars comfortably fits a whole-resource paste (largest real resource
+    # on file is ~140k chars) with headroom; a single-file paste is far smaller.
+    code: str = Field(max_length=250000)
     from_framework: str = Field(max_length=40)
     to_framework: str = Field(max_length=40)
 
@@ -192,6 +210,22 @@ class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
+
+# ─── Deploy-to-Server request bodies ────────────────────────────────────────
+# server_id is a client-generated stable id (a UUID the companion self-assigns);
+# bounded here so a hostile companion can't send an oversized/garbage value.
+class DeployExchangeRequest(BaseModel):
+    code: str = Field(max_length=40)                       # pairing code from the web UI
+    server_id: str = Field(min_length=8, max_length=64)
+    name: Optional[str] = Field(default="", max_length=80)  # human label for the UI
+
+class DeployQueueRequest(BaseModel):
+    generation_id: int
+    server_id: str = Field(min_length=8, max_length=64)
+
+class DeployStatusRequest(BaseModel):
+    status: str = Field(max_length=20)                     # installed | failed
+    error: Optional[str] = Field(default="", max_length=4000)
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -397,6 +431,59 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     return gen
 
 
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
+
+
+async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
+                        fallback_model: Optional[str] = None):
+    """Consume a stream_generate_script/stream_convert_script generator — which
+    yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
+    — forwarding chunk/file_start as SSE and applying the exact same charge
+    rule as the non-streaming endpoints on completion: credits_cost on usable
+    output, 0 on any failure (UnusableOutputError or otherwise). Never raises —
+    a mid-stream failure becomes an 'error' SSE event so the connection closes
+    cleanly instead of the client seeing a broken response.
+
+    Takes `user_id`, NOT the request's `current_user` object: StreamingResponse
+    iterates this generator AFTER the endpoint function returns, by which point
+    FastAPI has already run Depends(get_db)'s `finally: db.close()` — which
+    expunges every object it was tracking, including `current_user`. Mutating
+    a expunged object's `.credits` and committing is a silent no-op (nothing
+    re-adds it to the session), so it would look charged in the Generation row
+    while the user's actual balance never moves. Re-querying the user fresh by
+    id — the `db` session itself remains fine to reuse post-close, it just
+    opens a new connection on the next query — sidesteps that, and is also
+    correct for an Advanced run that takes minutes: it charges against
+    whatever the balance actually is when the stream finishes, not a stale
+    snapshot from when it started."""
+    try:
+        result = None
+        async for kind, payload in events:
+            if kind == "chunk":
+                yield _sse({"type": "chunk", "text": payload})
+            elif kind == "file_start":
+                yield _sse({"type": "file_start", **payload})
+            elif kind == "done":
+                result = payload
+        user = db.get(User, user_id)
+        gen = _save_generation(db, user, gen_type, input_params, result,
+                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
+        yield _sse({"type": "done", "generation_id": gen.id, "result": result})
+    except UnusableOutputError as e:
+        user = db.get(User, user_id)
+        _save_generation(db, user, gen_type, input_params, None, model=e.model, usage=e.usage)
+        yield _sse({"type": "error", "message": f"AI generation failed: {e}. No credit was charged."})
+    except Exception:
+        logger.exception("%s stream failed", gen_type)
+        user = db.get(User, user_id)
+        _save_generation(db, user, gen_type, input_params, None, model=fallback_model)
+        yield _sse({"type": "error", "message": "AI generation failed. No credit was charged."})
+
+
+_SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+
+
 # ─── Generators ───────────────────────────────────────────────────────────────
 #
 # DEPRECATED (2026-07-08): /generate/lore, /generate/mission, /generate/npc and
@@ -516,6 +603,26 @@ async def gen_script(
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
                            credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
     return {"generation_id": gen.id, "result": output}
+
+
+@app.post("/generate/script/stream", tags=["generate"])
+async def gen_script_stream(
+    req: ScriptRequest,
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """SSE twin of /generate/script — same auth, same tier/credit gate (checked
+    up front, before the stream opens), same charge-only-on-usable-output rule.
+    Streams the model's text live instead of blocking for the full response."""
+    tier = resolve_tier(req.model)
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _check_credits(current_user, cost)
+    events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
+    return StreamingResponse(
+        _sse_response(events, db, current_user.id, "script", req.model_dump(), cost, fallback_model=model),
+        media_type="text/event-stream", headers=_SSE_HEADERS,
+    )
 
 
 @app.post("/generate/script/chat", tags=["generate"])
@@ -656,25 +763,90 @@ async def gen_expand_prompt(
     return {"generation_id": gen.id, "result": output}
 
 
+async def _run_convert(
+    db: Session, current_user: User, code: str, from_framework: str, to_framework: str,
+    input_params: dict,
+) -> tuple:
+    """Shared by the paste and zip-upload convert endpoints: pick the tier from
+    whether `code` is single- or whole-resource, gate credits at that tier's
+    price (one charge regardless of file count — never a per-file cost), run
+    the conversion, and record the generation. Never charges on failure."""
+    multi = is_multi_file_convert(code)
+    tier = "advanced" if multi else "standard"
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _check_credits(current_user, cost)
+    output: Optional[dict] = None
+    try:
+        output = await convert_script(code, from_framework, to_framework, model=model)
+    except UnusableOutputError as e:
+        _fail_no_charge(db, current_user, "convert", input_params,
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
+    except Exception:
+        logger.exception("convert generation failed")
+        _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.", model=model)
+
+    gen = _save_generation(db, current_user, "convert", input_params, output,
+                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
+    return gen, output
+
+
 @app.post("/generate/convert", tags=["generate"])
 async def gen_convert(
     req: ConvertRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
-    output: Optional[dict] = None
-    try:
-        output = await convert_script(req.code, req.from_framework, req.to_framework)
-    except UnusableOutputError as e:
-        _fail_no_charge(db, current_user, "convert", req.model_dump(),
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
-    except Exception:
-        logger.exception("convert generation failed")
-        _fail_no_charge(db, current_user, "convert", req.model_dump(), "AI generation failed.")
+    gen, output = await _run_convert(db, current_user, req.code, req.from_framework, req.to_framework,
+                                     req.model_dump())
+    return {"generation_id": gen.id, "result": output}
 
-    gen = _save_generation(db, current_user, "convert", req.model_dump(), output,
-                           model=output.get("model"), usage=output.get("usage"))
+
+@app.post("/convert/stream", tags=["generate"])
+async def gen_convert_stream(
+    req: ConvertRequest,
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """SSE twin of /generate/convert (paste mode only — zip upload stays on the
+    non-streaming /generate/convert/zip). Same tier auto-detection and credit
+    gate as the non-streaming endpoint, checked before the stream opens."""
+    multi = is_multi_file_convert(req.code)
+    tier = "advanced" if multi else "standard"
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _check_credits(current_user, cost)
+    events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
+    return StreamingResponse(
+        _sse_response(events, db, current_user.id, "convert", req.model_dump(), cost, fallback_model=model),
+        media_type="text/event-stream", headers=_SSE_HEADERS,
+    )
+
+
+@app.post("/generate/convert/zip", tags=["generate"])
+async def gen_convert_zip(
+    file: UploadFile = File(...),
+    from_framework: str = Form(..., max_length=40),
+    to_framework: str = Form(..., max_length=40),
+    current_user: User = Depends(require_verified),
+    db: Session = Depends(get_db),
+):
+    """Whole-resource conversion from an uploaded .zip. Extraction happens
+    entirely in memory (zip_extract.extract_zip_files) — same extension
+    whitelist and size caps as the deploy companion's filesystem-safety
+    boundary, since this is the analogous untrusted-upload surface here."""
+    data = await file.read()
+    try:
+        extracted = extract_zip_files(data)
+    except ZipExtractionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    code = serialize_files_as_blocks(extracted)
+    input_params = {
+        "from_framework": from_framework, "to_framework": to_framework,
+        "zip_filename": file.filename, "file_count": len(extracted),
+    }
+    gen, output = await _run_convert(db, current_user, code, from_framework, to_framework, input_params)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -722,6 +894,285 @@ async def model_tiers():
         key: {"credits": t["credits"], "label": t["label"], "model": t["model"]}
         for key, t in TIERS.items()
     }
+
+
+# ─── Deploy to Server ──────────────────────────────────────────────────────
+#
+# Two separate credentials, never mixed: the web UI (pair/queue/list/revoke) is
+# authed by the user JWT via get_current_user; the companion resource
+# (pending/files/status) is authed by an opaque per-server deploy token via
+# get_deploy_server. A deploy token can only ever touch deployments queued to its
+# OWN server by its OWN user. Deploying is FREE — the generation was already paid
+# for; nothing here reads or writes credits.
+
+def _deployable_files(gen: Generation) -> "Optional[tuple[str, list[dict]]]":
+    """Extract (title, [{name, content}]) from a generation, or None if it has no
+    deployable files. Only ScriptForge generations carry files; the whitelist of
+    what may be written to disk is enforced by the companion, not here."""
+    if gen is None or not gen.output:
+        return None
+    try:
+        out = json.loads(gen.output)
+    except (TypeError, ValueError):
+        return None
+    raw_files = out.get("files") or []
+    files = [
+        {"name": f.get("name"), "content": f.get("content") or ""}
+        for f in raw_files
+        if f.get("name") and (f.get("content") or "").strip()
+    ]
+    if not files:
+        return None
+    title = out.get("title") or json.loads(gen.input_params or "{}").get("description") or "resource"
+    return title, files
+
+
+def _serialize_server(s: DeployServer) -> dict:
+    return {
+        "server_id": s.server_id,
+        "name": s.name or s.server_id,
+        "last_seen": s.last_seen.isoformat() if s.last_seen else None,
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+    }
+
+
+@app.post("/deploy/pair", tags=["deploy"])
+async def deploy_pair(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Mint a one-time pairing code (shown in the web UI) that a companion
+    exchanges for a deploy token via /deploy/exchange."""
+    code = create_pair_code(db, current_user.id)
+    return {"code": code, "expires_in_minutes": PAIR_CODE_TTL_MINUTES}
+
+
+@app.post("/deploy/exchange", tags=["deploy"])
+async def deploy_exchange(
+    req: DeployExchangeRequest,
+    _: None = Depends(limit_deploy_exchange),
+    db: Session = Depends(get_db),
+):
+    """Companion exchanges a pairing code + self-generated server_id for a
+    long-lived deploy token. The token is returned once and only its hash is
+    stored. Re-pairing the same server_id (same owner) rotates its token; a
+    server_id already owned by a DIFFERENT user is refused."""
+    user_id = consume_pair_code(db, req.code)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired pairing code")
+
+    token = generate_deploy_token()
+    token_hash = hash_deploy_token(token)
+
+    server = db.query(DeployServer).filter(DeployServer.server_id == req.server_id).first()
+    if server is not None:
+        if server.user_id != user_id:
+            # Someone else already registered this server_id — never let a code
+            # from user A hijack a server row owned by user B.
+            raise HTTPException(status_code=409, detail="server_id already registered to another account")
+        server.token_hash = token_hash
+        server.name = (req.name or "").strip() or server.name
+    else:
+        server = DeployServer(
+            user_id=user_id,
+            server_id=req.server_id,
+            token_hash=token_hash,
+            name=(req.name or "").strip() or None,
+        )
+        db.add(server)
+    db.commit()
+    return {"deploy_token": token, "server_id": req.server_id}
+
+
+@app.get("/deploy/servers", tags=["deploy"])
+async def deploy_servers(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """List the caller's paired servers (for the settings UI)."""
+    rows = (
+        db.query(DeployServer)
+        .filter(DeployServer.user_id == current_user.id)
+        .order_by(DeployServer.created_at.desc())
+        .all()
+    )
+    return [_serialize_server(s) for s in rows]
+
+
+@app.delete("/deploy/servers/{server_id}", tags=["deploy"])
+async def deploy_revoke(server_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Revoke a paired server: delete the row so its deploy token stops working
+    on the next request. Only the owner can revoke."""
+    server = (
+        db.query(DeployServer)
+        .filter(DeployServer.server_id == server_id, DeployServer.user_id == current_user.id)
+        .first()
+    )
+    if server is None:
+        raise HTTPException(status_code=404, detail="Server not found")
+    db.delete(server)
+    db.commit()
+    return {"revoked": True, "server_id": server_id}
+
+
+@app.post("/deploy/queue", tags=["deploy"])
+async def deploy_queue(
+    req: DeployQueueRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Queue a generation for install on one of the caller's paired servers. The
+    caller must own BOTH the generation and the target server. Free — no credits."""
+    server = (
+        db.query(DeployServer)
+        .filter(DeployServer.server_id == req.server_id, DeployServer.user_id == current_user.id)
+        .first()
+    )
+    if server is None:
+        raise HTTPException(status_code=404, detail="Paired server not found")
+
+    gen = (
+        db.query(Generation)
+        .filter(Generation.id == req.generation_id, Generation.user_id == current_user.id)
+        .first()
+    )
+    if gen is None:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    if _deployable_files(gen) is None:
+        raise HTTPException(status_code=400, detail="This generation has no deployable files")
+
+    # Collapse a double-click: reuse an in-flight deployment for the same target.
+    existing = (
+        db.query(Deployment)
+        .filter(
+            Deployment.server_id == req.server_id,
+            Deployment.generation_id == req.generation_id,
+            Deployment.status.in_(("queued", "installing")),
+        )
+        .first()
+    )
+    if existing is not None:
+        return {"deployment_id": existing.id, "status": existing.status}
+
+    dep = Deployment(
+        user_id=current_user.id,
+        server_id=req.server_id,
+        generation_id=req.generation_id,
+        status="queued",
+    )
+    db.add(dep)
+    db.commit()
+    db.refresh(dep)
+    return {"deployment_id": dep.id, "status": dep.status}
+
+
+@app.get("/deploy/status/{deployment_id}", tags=["deploy"])
+async def deploy_status_get(
+    deployment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Poll a deployment's status from the web UI (queued/installing/installed/
+    failed + error). Owner-only."""
+    dep = (
+        db.query(Deployment)
+        .filter(Deployment.id == deployment_id, Deployment.user_id == current_user.id)
+        .first()
+    )
+    if dep is None:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    return {
+        "deployment_id": dep.id,
+        "server_id": dep.server_id,
+        "generation_id": dep.generation_id,
+        "status": dep.status,
+        "error": dep.error or "",
+        "updated_at": dep.updated_at.isoformat() if dep.updated_at else None,
+    }
+
+
+# ── Companion-authenticated endpoints (deploy token, not user JWT) ──
+
+@app.get("/deploy/pending", tags=["deploy"])
+async def deploy_pending(
+    server_id: Optional[str] = None,
+    server: DeployServer = Depends(_deploy_rate_limit),
+    db: Session = Depends(get_db),
+):
+    """Companion polls this for queued deployments. The deploy token identifies
+    the server; the optional server_id query param is cross-checked against it as
+    defense in depth. Doubles as the liveness ping (updates last_seen)."""
+    if server_id is not None and server_id != server.server_id:
+        raise HTTPException(status_code=403, detail="server_id does not match this deploy token")
+    server.last_seen = datetime.utcnow()
+    db.commit()
+
+    deps = (
+        db.query(Deployment)
+        .filter(Deployment.server_id == server.server_id, Deployment.status == "queued")
+        .order_by(Deployment.created_at.asc())
+        .all()
+    )
+    out = []
+    for d in deps:
+        gen = db.query(Generation).filter(Generation.id == d.generation_id).first()
+        payload = _deployable_files(gen) if gen else None
+        if payload is None:
+            continue
+        title, _files = payload
+        out.append({
+            "deployment_id": d.id,
+            "generation_id": d.generation_id,
+            "resource": slugify_resource(title),
+            "title": title,
+        })
+    return {"server_id": server.server_id, "pending": out}
+
+
+@app.get("/deploy/files/{deployment_id}", tags=["deploy"])
+async def deploy_files(
+    deployment_id: int,
+    server: DeployServer = Depends(_deploy_rate_limit),
+    db: Session = Depends(get_db),
+):
+    """Return a queued deployment's files to the companion and mark it
+    installing. The deployment must belong to THIS token's server — a token can
+    never read files for a deployment queued to a different server."""
+    dep = db.query(Deployment).filter(Deployment.id == deployment_id).first()
+    if dep is None or dep.server_id != server.server_id:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+
+    gen = db.query(Generation).filter(Generation.id == dep.generation_id).first()
+    payload = _deployable_files(gen) if gen else None
+    if payload is None:
+        raise HTTPException(status_code=410, detail="Generation is no longer deployable")
+    title, files = payload
+
+    if dep.status == "queued":
+        dep.status = "installing"
+        dep.updated_at = datetime.utcnow()
+        db.commit()
+
+    return {
+        "deployment_id": dep.id,
+        "resource": slugify_resource(title),
+        "files": files,
+    }
+
+
+@app.post("/deploy/status/{deployment_id}", tags=["deploy"])
+async def deploy_status_report(
+    deployment_id: int,
+    req: DeployStatusRequest,
+    server: DeployServer = Depends(_deploy_rate_limit),
+    db: Session = Depends(get_db),
+):
+    """Companion reports the install outcome. Only installed|failed are accepted,
+    and only for a deployment owned by this token's server."""
+    if req.status not in ("installed", "failed"):
+        raise HTTPException(status_code=400, detail="status must be 'installed' or 'failed'")
+    dep = db.query(Deployment).filter(Deployment.id == deployment_id).first()
+    if dep is None or dep.server_id != server.server_id:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    dep.status = req.status
+    dep.error = (req.error or "").strip()[:4000] if req.status == "failed" else ""
+    dep.updated_at = datetime.utcnow()
+    db.commit()
+    return {"deployment_id": dep.id, "status": dep.status}
 
 
 # ─── Credits / Stripe ─────────────────────────────────────────────────────────

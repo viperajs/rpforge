@@ -16,19 +16,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function apiFetch<T = any>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(),
-      ...(init.headers || {}),
-    },
-  });
-
+async function handleResponse<T>(res: Response): Promise<T> {
   let body: any = null;
   try {
     body = await res.json();
@@ -48,4 +36,77 @@ export async function apiFetch<T = any>(
     );
   }
   return body as T;
+}
+
+export async function apiFetch<T = any>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+      ...(init.headers || {}),
+    },
+  });
+  return handleResponse<T>(res);
+}
+
+/** Like apiFetch, but for multipart/form-data bodies (e.g. a zip upload) — no
+ * Content-Type header is set so the browser fills in the multipart boundary. */
+export async function apiFetchForm<T = any>(path: string, formData: FormData): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { ...authHeaders() },
+    body: formData,
+  });
+  return handleResponse<T>(res);
+}
+
+/** One event from an SSE stream endpoint — `type` plus whatever fields that
+ * event carries (chunk: text; file_start: name/index/total; done:
+ * generation_id/result; error: message). */
+export interface SSEEvent {
+  type: 'chunk' | 'file_start' | 'done' | 'error';
+  [key: string]: any;
+}
+
+/** POST a JSON body and consume a `text/event-stream` response as it arrives.
+ * EventSource can't be used here — it's GET-only and can't send an Authorization
+ * header — so this reads the fetch body stream directly and splits it on the
+ * SSE '\n\n' event boundary. A non-2xx response (e.g. 402 insufficient credits,
+ * returned before the stream ever opens) is surfaced as an ApiError exactly
+ * like apiFetch, not as a stream event. */
+export async function* streamSSE(path: string, body: any): AsyncGenerator<SSEEvent> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    await handleResponse(res); // always throws for a non-ok response
+    return;
+  }
+  if (!res.body) return;
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let sep: number;
+    while ((sep = buf.indexOf('\n\n')) !== -1) {
+      const block = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      for (const line of block.split('\n')) {
+        if (line.startsWith('data: ')) {
+          yield JSON.parse(line.slice(6)) as SSEEvent;
+        }
+      }
+    }
+  }
 }

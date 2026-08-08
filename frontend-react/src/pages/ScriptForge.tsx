@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import hljs from 'highlight.js/lib/core';
@@ -9,7 +9,9 @@ import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import { useGeneration } from '../lib/generation';
+import type { LiveFile } from '../lib/generation';
 import AuthModal from '../components/AuthModal';
+import DeployButton from '../components/DeployButton';
 import UpgradeModal from '../components/UpgradeModal';
 import UsageBadge from '../components/UsageBadge';
 import { useCredits } from '../lib/credits';
@@ -54,23 +56,8 @@ const FEATURES: { value: string; label: string; full: boolean }[] = [
 const ANTI_TAMPER_VALUE =
   'anti-tamper protection with randomised event names and server-side rate limiting';
 
-const SCRIPT_STAGES: { file: string; label: string; until: number }[] = [
-  { file: 'fxmanifest.lua', label: 'Writing resource manifest',  until: 8 },
-  { file: 'config.lua',     label: 'Drafting configuration',     until: 18 },
-  { file: 'server.lua',     label: 'Writing server-side logic',  until: 38 },
-  { file: 'client.lua',     label: 'Writing client-side code',   until: 55 },
-  { file: 'INSTALLATION',   label: 'Finalising install notes',   until: Number.POSITIVE_INFINITY },
-];
-
-const CONVERT_STAGES: { label: string; until: number }[] = [
-  { label: 'Parsing source script',        until: 4 },
-  { label: 'Translating framework calls',  until: 12 },
-  { label: 'Rewriting notifications & DB', until: 20 },
-  { label: 'Summarising changes',          until: Number.POSITIVE_INFINITY },
-];
-
 /** Seconds since `startedAt`. Anchored to the store's timestamp so the clock
- *  and progress stage survive the page unmounting mid-generation. */
+ *  survives the page unmounting mid-generation. */
 function useElapsedSeconds(startedAt: number | null): number {
   const calc = () => (startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0);
   const [n, setN] = useState(calc);
@@ -89,30 +76,76 @@ function formatClock(sec: number): string {
   return `${m}:${s}`;
 }
 
-function ScriptProgress({ startedAt }: { startedAt: number | null }) {
-  const elapsed = useElapsedSeconds(startedAt);
-  const stage   = SCRIPT_STAGES.find((s) => elapsed < s.until) ?? SCRIPT_STAGES[SCRIPT_STAGES.length - 1];
-  return (
-    <>
-      <p className="text-amber-400 font-semibold text-sm">{stage.label}…</p>
-      <p className="text-xs mt-2 font-mono">
-        <span className="text-amber-500">{stage.file}</span>
-        <span className="text-gray-600 ml-3">{formatClock(elapsed)}</span>
-      </p>
-      
-    </>
-  );
+/** Tier-aware duration estimate — Advanced (Opus, whole-resource-capable) runs
+ * minutes, not the old flat "10-30 seconds" that only ever described Standard. */
+function tierEstimate(tier: string): string {
+  return tier === 'advanced'
+    ? 'Advanced tier — complex or multi-file resources can take 2–5 minutes.'
+    : 'Standard tier — usually 10–40 seconds.';
 }
 
-function ConvertProgress({ startedAt }: { startedAt: number | null }) {
+// Cosmetic-only filtering of the live stream view: code fences and the
+// '=== filename ===' delimiter lines are parser artifacts the header above
+// the panel already summarizes ("Writing x.lua (file N)"), so they're noise
+// once rendered inline. The underlying `liveText` in the store keeps them —
+// this only ever touches what's displayed, never what's parsed.
+const LIVE_FENCE_LINE_RE = /^```[a-zA-Z]*\s*$/;
+const LIVE_DELIM_LINE_RE = /^(?:--|<!--|\/\*|\/\/)?\s*===\s*[^\n=]+\s*===\s*(?:-->|\*\/)?\s*$/;
+
+function filterLiveDisplay(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !LIVE_FENCE_LINE_RE.test(line) && !LIVE_DELIM_LINE_RE.test(line))
+    .join('\n');
+}
+
+/** Live code panel shown while a script/conversion streams in. Plain
+ * monospace, no syntax highlighting (would lag the browser re-lexing on every
+ * chunk over a multi-minute Advanced run) — highlighting only ever applies to
+ * the finished result once the stream ends. */
+function LiveStreamPanel({
+  text,
+  file,
+  startedAt,
+  tier,
+}: {
+  text: string;
+  file: LiveFile | null;
+  startedAt: number | null;
+  tier: string;
+}) {
   const elapsed = useElapsedSeconds(startedAt);
-  const stage   = CONVERT_STAGES.find((s) => elapsed < s.until) ?? CONVERT_STAGES[CONVERT_STAGES.length - 1];
+  const preRef = useRef<HTMLPreElement>(null);
+  const displayText = useMemo(() => filterLiveDisplay(text), [text]);
+
+  useEffect(() => {
+    if (preRef.current) preRef.current.scrollTop = preRef.current.scrollHeight;
+  }, [text]);
+
   return (
-    <>
-      <p className="text-amber-400 font-semibold text-sm">{stage.label}…</p>
-      <p className="text-xs mt-2 font-mono text-gray-500">{formatClock(elapsed)}</p>
-      <p className="text-gray-600 text-xs mt-2">Usually takes 10–30 seconds</p>
-    </>
+    <div className="min-h-[400px] flex flex-col bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden">
+      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.07] flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex-shrink-0"><Spinner size={16} /></span>
+          <span className="text-amber-400 font-semibold text-sm truncate">
+            {file
+              ? `Writing ${file.name} (${file.total ? `${file.index} of ${file.total}` : `file ${file.index}`})`
+              : 'Starting…'}
+          </span>
+        </div>
+        <span className="text-gray-500 text-xs font-mono flex-shrink-0">{formatClock(elapsed)}</span>
+      </div>
+      <pre
+        ref={preRef}
+        className="flex-1 overflow-auto p-4 text-xs leading-relaxed font-mono text-amber-300/90 whitespace-pre-wrap break-words"
+        style={{ maxHeight: '480px', minHeight: '260px' }}
+      >
+        {displayText || ' '}
+      </pre>
+      <p className="text-gray-600 text-xs px-4 py-2.5 border-t border-white/[0.07]">
+        {tierEstimate(tier)}
+      </p>
+    </div>
   );
 }
 
@@ -121,7 +154,7 @@ export default function ScriptForge() {
   const { show } = useToast();
   const {
     script, convert,
-    startScript, startConvert,
+    startScript, startConvert, startConvertZip,
     showScriptResult, showConvertResult,
     upgradeNeeded, clearUpgradeNeeded,
     pendingScriptPrompt, clearPendingScriptPrompt,
@@ -209,7 +242,20 @@ export default function ScriptForge() {
       return;
     }
 
-    startConvert({ code, from_framework, to_framework });
+    // Same multi-file heuristic the submit button's cost preview uses — only
+    // for the "usually takes…" display text; the backend re-derives the real
+    // tier server-side for billing regardless of what's sent here.
+    const estimatedTier = countFileBlocks(code) >= 2 ? 'advanced' : 'standard';
+    startConvert({ code, from_framework, to_framework }, estimatedTier);
+  }
+
+  function onConvertZip(file: File, from_framework: string, to_framework: string) {
+    if (!token) { setModalMode('register'); return; }
+    if (from_framework === to_framework) {
+      show('Source and target must differ', 'error');
+      return;
+    }
+    startConvertZip(file, from_framework, to_framework);
   }
 
   function openHistoryItem(gen: Generation<any>) {
@@ -219,7 +265,7 @@ export default function ScriptForge() {
     }
     if (gen.type === 'script') {
       const feats = (gen.input_params?.features || '').toLowerCase();
-      showScriptResult(gen.output as ScriptOutput, feats.includes('anti-tamper'));
+      showScriptResult(gen.output as ScriptOutput, feats.includes('anti-tamper'), gen.id);
       setTab('generator');
       setTimeout(() => scriptPanelRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } else if (gen.type === 'convert') {
@@ -264,7 +310,11 @@ export default function ScriptForge() {
             startedAt={script.startedAt}
             error={script.error}
             result={script.result}
+            generationId={script.generationId}
             antiTamper={script.antiTamper}
+            liveText={script.liveText}
+            liveFile={script.liveFile}
+            liveTier={script.tier}
             onSubmit={onGenerateScript}
             panelRef={scriptPanelRef}
             prefill={prefillRef.current}
@@ -278,8 +328,14 @@ export default function ScriptForge() {
             startedAt={convert.startedAt}
             error={convert.error}
             result={convert.result}
+            liveText={convert.liveText}
+            liveFile={convert.liveFile}
+            liveTier={convert.tier}
+            streaming={convert.streaming}
             onSubmit={onConvert}
+            onSubmitZip={onConvertZip}
             panelRef={convertPanelRef}
+            tiers={tiers}
           />
         )}
 
@@ -316,7 +372,11 @@ function GeneratorTab({
   startedAt,
   error,
   result,
+  generationId,
   antiTamper,
+  liveText,
+  liveFile,
+  liveTier,
   onSubmit,
   panelRef,
   prefill,
@@ -326,7 +386,11 @@ function GeneratorTab({
   startedAt: number | null;
   error: string | null;
   result: ScriptOutput | null;
+  generationId: number | null;
   antiTamper: boolean;
+  liveText: string;
+  liveFile: LiveFile | null;
+  liveTier: string;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   panelRef: React.RefObject<HTMLDivElement>;
   prefill?: { description: string; framework: string } | null;
@@ -522,10 +586,8 @@ function GeneratorTab({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="min-h-[400px] flex flex-col items-center justify-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8 text-center"
             >
-              <div className="mb-6"><Spinner /></div>
-              <ScriptProgress startedAt={startedAt} />
+              <LiveStreamPanel text={liveText} file={liveFile} startedAt={startedAt} tier={liveTier} />
             </motion.div>
           )}
 
@@ -581,6 +643,7 @@ function GeneratorTab({
                   <div className="flex items-center gap-2">
                     <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}>⬇ ZIP</button>
                     <button onClick={copyAll} className="btn-ghost text-xs py-1.5 px-3">Copy All</button>
+                    {generationId != null && <DeployButton generationId={generationId} compact />}
                   </div>
                 </div>
               </div>
@@ -659,59 +722,161 @@ function CodeBlock({
 
 /* ─────────────────────────────────────── Converter Tab ─────────── */
 
+// Mirrors ai_generator._FILE_BLOCK_RE closely enough for a UI preview count —
+// the backend is the source of truth for what actually counts as multi-file.
+const FILE_HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?\s*===\s*[^\n=]+\s*===/gm;
+function countFileBlocks(text: string): number {
+  return (text.match(FILE_HEADER_RE) || []).length;
+}
+
+// Same whitelist as zip_extract.ALLOWED_EXTENSIONS — used only for the
+// client-side "N files detected" preview before upload; the backend re-checks
+// everything server-side regardless.
+const ZIP_ALLOWED_EXT = new Set(['lua', 'html', 'css', 'js', 'json', 'md', 'sql', 'cfg']);
+
+async function peekZipFileCount(file: File): Promise<number> {
+  const zip = await JSZip.loadAsync(file);
+  let n = 0;
+  zip.forEach((relPath, entry) => {
+    if (entry.dir) return;
+    if (relPath.startsWith('__MACOSX/') || relPath.endsWith('.DS_Store')) return;
+    const ext = relPath.includes('.') ? relPath.split('.').pop()!.toLowerCase() : '';
+    if (ZIP_ALLOWED_EXT.has(ext)) n += 1;
+  });
+  return n;
+}
+
 function ConverterTab({
   busy,
   startedAt,
   error,
   result,
+  liveText,
+  liveFile,
+  liveTier,
+  streaming,
   onSubmit,
+  onSubmitZip,
   panelRef,
+  tiers,
 }: {
   busy: boolean;
   startedAt: number | null;
   error: string | null;
   result: ConvertOutput | null;
+  liveText: string;
+  liveFile: LiveFile | null;
+  liveTier: string;
+  streaming: boolean;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+  onSubmitZip: (file: File, from_framework: string, to_framework: string) => void;
   panelRef: React.RefObject<HTMLDivElement>;
+  tiers: ModelTiers;
 }) {
   const { show } = useToast();
   const { credits } = useCredits();
-  const noCredits = credits === 0;
+  const creds = credits ?? 0;
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const codeRef = useRef<HTMLElement>(null);
+  const [mode, setMode] = useState<'paste' | 'zip'>('paste');
+  const [code, setCode] = useState('');
+  const [zipFile, setZipFile] = useState<File | null>(null);
+  const [zipFileCount, setZipFileCount] = useState<number | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
+  const [activeFileIdx, setActiveFileIdx] = useState(0);
+  const zipElapsed = useElapsedSeconds(startedAt);
 
-  useEffect(() => {
-    if (result && codeRef.current) {
-      codeRef.current.textContent = result.converted_code || '';
-      codeRef.current.removeAttribute('data-highlighted');
-      try { hljs.highlightElement(codeRef.current); } catch { /* ignore */ }
+  useEffect(() => { setActiveFileIdx(0); }, [result]);
+
+  const pasteFileCount = countFileBlocks(code);
+  const detectedFileCount = mode === 'zip' ? (zipFileCount ?? 0) : pasteFileCount;
+  const isMulti = mode === 'zip' ? (zipFileCount ?? 0) >= 2 : pasteFileCount >= 2;
+  const tierKey = isMulti ? 'advanced' : 'standard';
+  const cost = tiers[tierKey]?.credits ?? (isMulti ? 4 : 1);
+  const insufficient = creds < cost;
+  const resultTierLabel = tierLabelForModel(tiers, result?.model);
+
+  async function onZipSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0] || null;
+    setZipFile(f);
+    setZipFileCount(null);
+    setZipError(null);
+    if (!f) return;
+    try {
+      const n = await peekZipFileCount(f);
+      if (n === 0) {
+        setZipError('No .lua/.html/.css/.js/.json/.md/.sql/.cfg files found in this zip.');
+        setZipFile(null);
+        return;
+      }
+      setZipFileCount(n);
+    } catch {
+      setZipError('Could not read this zip file.');
+      setZipFile(null);
     }
-  }, [result]);
+  }
 
-  async function copyConverted() {
-    if (!result) return;
-    try { await copyToClipboard(result.converted_code); show('Copied!', 'success'); }
+  function handleFormSubmit(e: FormEvent<HTMLFormElement>) {
+    if (mode === 'zip') {
+      e.preventDefault();
+      if (!zipFile || from === to) return;
+      onSubmitZip(zipFile, from, to);
+      return;
+    }
+    onSubmit(e);
+  }
+
+  async function copyFile(idx: number) {
+    const f = result?.files?.[idx];
+    if (!f) return;
+    try { await copyToClipboard(f.content); show('Copied!', 'success'); }
     catch { show('Copy failed', 'error'); }
   }
 
-  const changesLines = (result?.changes_text || '')
-    .split('\n')
-    .map((l) => l.replace(/^\d+\.\s*/, '').trim())
-    .filter((l) => l.length > 0);
+  async function copyAll() {
+    if (!result?.files?.length) return;
+    const all = result.files.map((f) => `-- === ${f.name} ===\n${f.content}`).join('\n\n');
+    try { await copyToClipboard(all); show('All files copied!', 'success'); }
+    catch { show('Copy failed', 'error'); }
+  }
+
+  function downloadOne(idx: number) {
+    const f = result?.files?.[idx];
+    if (!f) return;
+    const blob = new Blob([f.content], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = f.name; a.click();
+    URL.revokeObjectURL(url);
+    show(`Downloaded ${f.name}`, 'success');
+  }
+
+  async function downloadZip() {
+    if (!result?.files?.length) return;
+    const folder = safeFilename(result.title || `${result.from_framework}_to_${result.to_framework}`);
+    const zip = new JSZip();
+    const dir = zip.folder(folder)!;
+    result.files.forEach((f) => dir.file(f.name, f.content));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${folder}.zip`; a.click();
+    URL.revokeObjectURL(url);
+    show('ZIP downloaded!', 'success');
+  }
 
   return (
-    <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+    <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🔄</span>
           <div>
             <h2 className="font-bold text-white">Framework Converter</h2>
-            <p className="text-gray-500 text-xs">QBCore ↔ ESX ↔ Qbox ↔ Standalone</p>
+            <p className="text-gray-500 text-xs">QBCore ↔ ESX ↔ Qbox ↔ Standalone — single file or a whole resource</p>
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4">
+        <form onSubmit={handleFormSubmit} className="space-y-4">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             <div>
               <label className="field-label">From</label>
@@ -752,40 +917,106 @@ function ConverterTab({
           )}
 
           <div>
-            <label className="field-label">Paste Your Lua Script</label>
-            <textarea
-              name="code"
-              className="input-dark"
-              rows={14}
-              required
-              maxLength={8000}
-              placeholder={`-- Paste your Lua server.lua or client.lua here…\n\nESX = nil\nTriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)`}
-            />
+            <label className="field-label">Input</label>
+            <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+              {(['paste', 'zip'] as const).map((m) => (
+                <label key={m} className="flex-1 min-w-0">
+                  <input
+                    type="radio"
+                    name="convert_mode"
+                    value={m}
+                    checked={mode === m}
+                    onChange={() => setMode(m)}
+                    className="peer sr-only"
+                  />
+                  <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
+                    {m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
 
-          <button type="submit" disabled={busy || noCredits} className="btn-primary w-full justify-center mt-2">
-            {busy ? 'Converting…' : noCredits ? '⚡ Insufficient credits' : '🔄 Convert Script'}
+          {mode === 'paste' ? (
+            <div>
+              <label className="field-label">Paste Code</label>
+              <textarea
+                name="code"
+                className="input-dark"
+                rows={14}
+                required
+                maxLength={250000}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder={`Paste a single file…\n\nESX = nil\nTriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)\n\n…or a whole resource — paste a full ScriptForge generation straight back in, delimited files and all:\n\n-- === fxmanifest.lua ===\n...\n\n-- === server.lua ===\n...`}
+              />
+              {pasteFileCount >= 2 && (
+                <p className="text-amber-400 text-xs mt-1.5">🗂 {pasteFileCount} files detected — whole-resource conversion</p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="field-label">Upload Resource .zip</label>
+              <input
+                type="file"
+                accept=".zip"
+                onChange={onZipSelected}
+                className="input-dark file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-orange-500/15 file:text-orange-300 file:text-xs file:font-semibold"
+              />
+              {zipError && <p className="text-red-400 text-xs mt-1.5">{zipError}</p>}
+              {zipFile && zipFileCount != null && !zipError && (
+                <p className="text-amber-400 text-xs mt-1.5">
+                  🗂 {zipFileCount} file{zipFileCount !== 1 ? 's' : ''} detected in {zipFile.name}
+                </p>
+              )}
+              <p className="text-gray-600 text-xs mt-1">
+                .lua .html .css .js .json .md .sql .cfg only — up to 15MB, extracted server-side.
+              </p>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy || insufficient || (mode === 'zip' && !zipFile) || (!!from && !!to && from === to)}
+            className="btn-primary w-full justify-center mt-2"
+          >
+            {busy ? 'Converting…' : insufficient ? '⚡ Insufficient credits' : `🔄 Convert (${cost} credit${cost !== 1 ? 's' : ''})`}
           </button>
           <p className="text-gray-600 text-xs mt-2 text-center">
-            {noCredits
-              ? <>You're out of credits — <Link to="/pricing" className="text-amber-400 hover:underline">buy a pack</Link> to keep converting.</>
-              : 'This conversion will use 1 credit.'}
+            {insufficient
+              ? <>This conversion needs {cost} credit{cost !== 1 ? 's' : ''}; you have {creds} — <Link to="/pricing" className="text-amber-400 hover:underline">buy a pack</Link>.</>
+              : isMulti
+                ? <>Whole-resource conversion ({detectedFileCount} files) uses the Advanced tier — {cost} credits, one charge.</>
+                : <>This conversion will use {cost} credit{cost !== 1 ? 's' : ''}.</>}
           </p>
         </form>
       </div>
 
       <div ref={panelRef} className="min-h-[400px]">
         <AnimatePresence mode="wait">
-          {busy && (
+          {busy && streaming && (
             <motion.div
-              key="loading"
+              key="loading-stream"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+            >
+              <LiveStreamPanel text={liveText} file={liveFile} startedAt={startedAt} tier={liveTier} />
+            </motion.div>
+          )}
+
+          {busy && !streaming && (
+            <motion.div
+              key="loading-zip"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="min-h-[400px] flex flex-col items-center justify-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8 text-center"
             >
               <div className="mb-6"><Spinner /></div>
-              <ConvertProgress startedAt={startedAt} />
+              <p className="text-amber-400 font-semibold text-sm">Extracting and converting resource…</p>
+              <p className="text-xs mt-2 font-mono text-gray-500">{formatClock(zipElapsed)}</p>
+              <p className="text-gray-600 text-xs mt-2">Zip uploads convert in one pass — larger resources can take a couple of minutes.</p>
             </motion.div>
           )}
 
@@ -801,7 +1032,7 @@ function ConverterTab({
               <h3 className="text-white font-bold text-lg mb-2 font-display">Conversion failed — no credit charged</h3>
               <p className="text-gray-500 text-sm max-w-sm break-words">{error}</p>
               <p className="text-emerald-400 text-xs mt-3">
-                Your balance is untouched — adjust the code and try again.
+                Your balance is untouched — adjust the input and try again.
               </p>
             </motion.div>
           )}
@@ -815,8 +1046,8 @@ function ConverterTab({
               className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8"
             >
               <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">🔄</div>
-              <h3 className="text-white font-bold text-lg mb-2 font-display">Converted script will appear here</h3>
-              <p className="text-gray-500 text-sm max-w-xs">Paste your script, select source and target frameworks, and click Convert.</p>
+              <h3 className="text-white font-bold text-lg mb-2 font-display">Converted files will appear here</h3>
+              <p className="text-gray-500 text-sm max-w-xs">Paste a script (or a whole resource), or upload a .zip — pick the source and target frameworks, and click Convert.</p>
             </motion.div>
           )}
 
@@ -828,14 +1059,22 @@ function ConverterTab({
               exit={{ opacity: 0 }}
               className="space-y-4"
             >
-              <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5">
+              <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5 result-glow" style={{ borderColor: '#f59e0b44', boxShadow: '0 0 0 1px #f59e0b22, 0 4px 24px #f59e0b11' }}>
                 <div className="flex items-start justify-between flex-wrap gap-3">
                   <div>
-                    <h3 className="text-white font-bold text-lg">Converted Script</h3>
-                    <div className="flex items-center gap-2 mt-1">
+                    <h3 className="text-white font-bold text-lg">Converted Resource</h3>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className={`fw-badge ${fwClass(result.from_framework)}`}>{result.from_framework}</span>
                       <span className="text-gray-500 text-xs">→</span>
                       <span className={`fw-badge ${fwClass(result.to_framework)}`}>{result.to_framework}</span>
+                      {resultTierLabel && (
+                        <span className="badge badge-amber text-xs" title={result.model || undefined}>
+                          {resultTierLabel}
+                        </span>
+                      )}
+                      <span className="text-gray-600 text-xs">
+                        {result.files.length} file{result.files.length !== 1 ? 's' : ''}
+                      </span>
                       {result.validated && (
                         <span className="badge-validated" title="Passed automated static checks: manifest, natives, framework declarations, file completeness">
                           ✓ Validated
@@ -843,32 +1082,32 @@ function ConverterTab({
                       )}
                     </div>
                   </div>
-                  <button onClick={copyConverted} className="btn-ghost text-xs py-1.5 px-3">Copy Code</button>
+                  <div className="flex items-center gap-2">
+                    <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}>⬇ ZIP</button>
+                    <button onClick={copyAll} className="btn-ghost text-xs py-1.5 px-3">Copy All</button>
+                  </div>
                 </div>
               </div>
 
-              <div className="bg-[#0d0d0d] border border-[#1e1e1e] rounded-2xl overflow-hidden">
-                <div className="code-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#0f172a', borderBottom: '1px solid #1e293b' }}>
-                  <span style={{ fontSize: '0.7rem', color: '#64748b', fontFamily: 'monospace' }}>
-                    converted_{(result.to_framework || 'output').toLowerCase()}.lua
-                  </span>
-                  <button onClick={copyConverted} className="code-copy-btn">Copy</button>
+              <div className="bg-[#0d0d0d] border border-[#1e1e1e] rounded-2xl p-4">
+                <div className="file-tabs flex gap-1 flex-wrap">
+                  {result.files.map((f, i) => (
+                    <button
+                      key={i}
+                      onClick={() => setActiveFileIdx(i)}
+                      className={`file-tab ${i === activeFileIdx ? 'active' : ''}`}
+                    >
+                      {f.name}
+                    </button>
+                  ))}
                 </div>
-                <pre className="hljs-pre">
-                  <code ref={codeRef} className="language-lua" />
-                </pre>
+                <CodeBlock
+                  key={activeFileIdx}
+                  file={result.files[activeFileIdx]}
+                  onCopy={() => copyFile(activeFileIdx)}
+                  onDownload={() => downloadOne(activeFileIdx)}
+                />
               </div>
-
-              {changesLines.length > 0 && (
-                <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5">
-                  <h4 className="text-white font-semibold text-sm mb-3">Changes Made</h4>
-                  <ul className="changes-list">
-                    {changesLines.map((l, i) => (
-                      <li key={i}>{l}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </motion.div>
           )}
         </AnimatePresence>

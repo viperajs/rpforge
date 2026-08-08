@@ -272,6 +272,80 @@ class ValidateScriptFilesTest(unittest.TestCase):
         self.assertEqual(validate_script_files([]), ["Output contains no files."])
 
 
+# ─── NUI FOCUS RULES — SetNuiFocus(true, false) vs a typeable HTML element ────
+
+NUI_MANIFEST = (
+    "fx_version 'cerulean'\n"
+    "game 'gta5'\n\n"
+    "client_scripts { 'client.lua' }\n"
+    "ui_page 'html/index.html'\n"
+    "files { 'html/index.html' }\n"
+)
+
+
+class NuiFocusMismatchTest(unittest.TestCase):
+    def _files_with(self, html_body, focus_call):
+        return _files(
+            ("fxmanifest.lua", NUI_MANIFEST),
+            ("client.lua", f"local function openPanel()\n    {focus_call}\n    SendNUIMessage({{action = 'open'}})\nend\n"),
+        ) + [{"name": "html/index.html", "language": "html", "content": html_body}]
+
+    def test_search_box_in_read_only_looking_panel_flagged(self):
+        # Exact reported shape: an online-players panel that looks read-only
+        # but has a search box, opened with SetNuiFocus(true, false).
+        html = (
+            "<div class='players-panel'>\n"
+            "  <input type=\"text\" id=\"search\" placeholder=\"Search players...\">\n"
+            "  <ul id=\"player-list\"></ul>\n"
+            "</div>\n"
+        )
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertTrue(any(
+            "html/index.html" in e and "SetNuiFocus(true, false)" in e and "NUI FOCUS RULES" in e
+            for e in errors
+        ))
+
+    def test_same_panel_with_correct_focus_not_flagged(self):
+        html = (
+            "<div class='players-panel'>\n"
+            "  <input type=\"text\" id=\"search\" placeholder=\"Search players...\">\n"
+            "  <ul id=\"player-list\"></ul>\n"
+            "</div>\n"
+        )
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, true)"))
+        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_truly_read_only_panel_not_flagged(self):
+        html = "<div class='players-panel'>\n  <ul id=\"player-list\"></ul>\n</div>\n"
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_bare_input_defaults_to_text_and_is_flagged(self):
+        html = "<input id='search'>"  # no type= — HTML default is text
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_textarea_flagged(self):
+        html = "<textarea id='note'></textarea>"
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_contenteditable_flagged(self):
+        html = "<div contenteditable='true' id='note'></div>"
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_contenteditable_false_not_flagged(self):
+        html = "<div contenteditable='false' id='note'></div>"
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
+
+    def test_checkbox_input_not_flagged(self):
+        html = "<input type='checkbox' id='toggle'>"
+        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
+        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
+
+
 # ─── Reasoning-artifact leakage (CODE HYGIENE) ────────────────────────────────
 
 # The exact broken confirm-callback shape CODE HYGIENE forbids: the handler

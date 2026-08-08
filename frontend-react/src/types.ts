@@ -24,12 +24,14 @@ export interface ModelTier {
 export type ModelTiers = Record<string, ModelTier>;
 
 export interface ConvertOutput {
-  converted_code: string;
+  title?: string;
   from_framework: string;
   to_framework: string;
-  changes_text?: string;
+  files: { name: string; language: string; content: string }[];
+  truncated?: boolean;
   validated?: boolean;
   validation_errors?: string[];
+  model?: string;   // Anthropic model id that produced this conversion
 }
 
 export interface Generation<T = any> {

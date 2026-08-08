@@ -1,0 +1,5 @@
+# Runtime state — generated on the server, never committed.
+.rpforge_token
+.rpforge_server_id
+installed_manifest.json
+deploy_log.txt

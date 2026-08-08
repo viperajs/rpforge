@@ -1,0 +1,147 @@
+"""Deploy-to-Server: pairing codes, deploy tokens, resource-name slugging, and
+the deploy-token auth dependency.
+
+Kept separate from user auth (auth.py) on purpose. Deploy tokens are opaque,
+revocable secrets scoped to a *single paired server* — never JWTs, never a user
+identity. A leaked deploy token can only read the files the owning user chose to
+queue to that one server; it cannot enumerate generations, see other servers,
+touch credits, or act as the user. Revocation is deleting the DeployServer row,
+so it takes effect on the very next request.
+
+Token/code hashing is SHA-256 (not bcrypt): the values are already high-entropy
+(`secrets`), and the companion polls every ~30s — bcrypt per poll would be a
+self-inflicted DoS. No credit logic lives here; deploying is free.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+from datetime import datetime, timedelta
+from typing import Optional
+
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.orm import Session
+
+from models import get_db, DeployServer, DeployPairCode
+
+# Pairing codes are short and human-typable (entered in a FiveM server console),
+# so they lean on being single-use + short-lived + rate-limited rather than on
+# raw entropy. ~40 bits over a 10-minute window with per-IP throttling.
+PAIR_CODE_TTL_MINUTES = 10
+_PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no ambiguous 0/O/1/I/L
+_PAIR_CODE_LEN = 8
+
+# Deploy tokens are the real secret: 32 bytes of urlsafe entropy.
+_DEPLOY_TOKEN_BYTES = 32
+
+# A deployed resource folder name must be a single safe path segment.
+_RESOURCE_MAX_LEN = 48
+_RESOURCE_RE = re.compile(r"^[a-z0-9_-]+$")
+
+_deploy_bearer = HTTPBearer(auto_error=True)
+
+
+# ─── hashing ────────────────────────────────────────────────────────────────
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def hash_deploy_token(token: str) -> str:
+    return _sha256(token)
+
+
+# ─── pairing codes ──────────────────────────────────────────────────────────
+
+def generate_pair_code() -> str:
+    raw = "".join(secrets.choice(_PAIR_ALPHABET) for _ in range(_PAIR_CODE_LEN))
+    return f"{raw[:4]}-{raw[4:]}"  # display grouping; dashes are cosmetic
+
+
+def normalize_pair_code(code: str) -> str:
+    """Canonicalize a user-entered code: uppercase, drop anything not in the
+    alphabet (spaces, the display dash, etc.)."""
+    return "".join(c for c in (code or "").upper() if c in _PAIR_ALPHABET)
+
+
+def create_pair_code(db: Session, user_id: int) -> str:
+    code = generate_pair_code()
+    db.add(DeployPairCode(
+        user_id=user_id,
+        code_hash=_sha256(normalize_pair_code(code)),
+        expires_at=datetime.utcnow() + timedelta(minutes=PAIR_CODE_TTL_MINUTES),
+    ))
+    db.commit()
+    return code
+
+
+def consume_pair_code(db: Session, code: str) -> Optional[int]:
+    """Validate and single-use-consume a pairing code. Returns the owning
+    user_id, or None if the code is unknown, expired, or already used. Marking
+    `used` before returning makes it one-shot even under a retry."""
+    normalized = normalize_pair_code(code)
+    if not normalized:
+        return None
+    row = db.query(DeployPairCode).filter(
+        DeployPairCode.code_hash == _sha256(normalized)
+    ).first()
+    if row is None or row.used or row.expires_at < datetime.utcnow():
+        return None
+    row.used = True
+    db.commit()
+    return row.user_id
+
+
+# ─── deploy tokens ──────────────────────────────────────────────────────────
+
+def generate_deploy_token() -> str:
+    return secrets.token_urlsafe(_DEPLOY_TOKEN_BYTES)
+
+
+# ─── resource-name slugging ─────────────────────────────────────────────────
+
+def slugify_resource(title: str) -> str:
+    """Turn a generation title into a safe FiveM resource folder name: a single
+    path segment of [a-z0-9_-], length-capped, non-empty. The companion
+    re-validates the charset independently — this is the naming half, that is the
+    security half."""
+    s = re.sub(r"[^a-z0-9]+", "-", (title or "").lower())
+    s = re.sub(r"-{2,}", "-", s).strip("-_")
+    s = s[:_RESOURCE_MAX_LEN].strip("-_")
+    return f"rpforge_{s}" if s else "rpforge_resource"
+
+
+def is_safe_resource_name(name: str) -> bool:
+    """Backend mirror of the companion's folder-name guard: one safe path
+    segment, no traversal, correct charset, bounded length."""
+    if not name or len(name) > _RESOURCE_MAX_LEN + len("rpforge_"):
+        return False
+    if name in (".", "..") or "/" in name or "\\" in name:
+        return False
+    return bool(_RESOURCE_RE.match(name))
+
+
+# ─── deploy-token auth dependency ───────────────────────────────────────────
+
+def get_deploy_server(
+    credentials: HTTPAuthorizationCredentials = Depends(_deploy_bearer),
+    db: Session = Depends(get_db),
+) -> DeployServer:
+    """Authenticate a companion by its deploy token (Authorization: Bearer …).
+    Looks the server up by token hash and confirms with a constant-time compare.
+    A revoked (deleted) row can't match, so revocation is immediate. This grants
+    server scope only — never user identity."""
+    exc = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or revoked deploy token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    token = credentials.credentials or ""
+    token_hash = hash_deploy_token(token)
+    server = db.query(DeployServer).filter(DeployServer.token_hash == token_hash).first()
+    if server is None or not hmac.compare_digest(server.token_hash, token_hash):
+        raise exc
+    return server

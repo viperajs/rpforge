@@ -86,6 +86,22 @@ _CODE_EXTENSIONS = (".lua", ".js", ".html")
 _CURSOR_NONE_RE = re.compile(r"cursor\s*:\s*none", re.IGNORECASE)
 _UI_PAGE_RE = re.compile(r"^\s*ui_page\b", re.MULTILINE)
 
+# NUI FOCUS RULES — a typeable element needs SetNuiFocus(true, true);
+# (true, false) gives mouse only, so keystrokes never reach the field even
+# though the browser visibly focuses it.
+_HTML_INPUT_TAG_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+_HTML_INPUT_TYPE_RE = re.compile(r"\btype\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+_HTML_TEXTAREA_RE = re.compile(r"<textarea\b", re.IGNORECASE)
+_HTML_CONTENTEDITABLE_RE = re.compile(r"\bcontenteditable\b(?:\s*=\s*[\"']([^\"']*)[\"'])?", re.IGNORECASE)
+_NUI_FOCUS_MOUSE_ONLY_RE = re.compile(r"SetNuiFocus\s*\(\s*true\s*,\s*false\s*\)")
+
+# <input> types that never accept typed text — everything else (including a
+# bare <input> with no type attribute, which defaults to "text") does.
+_NON_TEXT_INPUT_TYPES = {
+    "checkbox", "radio", "button", "submit", "reset", "hidden", "range",
+    "color", "file", "image",
+}
+
 # ─── Qbox (qbx_core) framework guards ─────────────────────────────────────────
 # Qbox is the QBCore successor with NO core object — it exposes everything via
 # exports.qbx_core / QBX.PlayerData / ox_inventory. The most common failure is
@@ -215,6 +231,13 @@ def find_missing_manifest_files(files: "list[dict]") -> "list[str]":
 # sibling .css/.js that we DO catch.
 _INCOMPLETE_EXTS = (".js", ".lua", ".css")
 
+# Keywords after which a following '/' is a regex literal even though the
+# keyword itself ends alnum (e.g. 'return /foo/' — 'n' looks like an operand).
+_REGEX_CONTEXT_KEYWORDS = {
+    "return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
+    "throw", "case", "do", "else", "yield", "await",
+}
+
 
 def _completeness_defect(name: str, content: str) -> "Optional[str]":
     """Detect that a code file was cut off mid-write. Returns a short reason, or
@@ -258,6 +281,47 @@ def _completeness_defect(name: str, content: str) -> "Optional[str]":
                 state = "block_comment"; i += 2; continue
             if lang == "js" and c == "/" and nxt == "/":
                 state = "line_comment"; i += 2; continue
+            if lang == "js" and c == "/":
+                # Regex literal vs division: division follows an operand
+                # (identifier/number/')'/']'), everything else — operator,
+                # opener, comma, or a keyword like 'return' — starts a regex.
+                # Must be resolved here: a regex body routinely embeds quote
+                # chars (e.g. /'/g to escape apostrophes) that would otherwise
+                # be mistaken for an opening string quote.
+                k = i - 1
+                while k >= 0 and content[k] in " \t":
+                    k -= 1
+                prev = content[k] if k >= 0 else ""
+                is_operand_end = prev.isalnum() or prev in "_$)]"
+                if is_operand_end and prev.isalnum():
+                    w_end = k + 1
+                    w_start = w_end
+                    while w_start > 0 and (content[w_start - 1].isalnum() or content[w_start - 1] == "_"):
+                        w_start -= 1
+                    if content[w_start:w_end] in _REGEX_CONTEXT_KEYWORDS:
+                        is_operand_end = False
+                if not is_operand_end:
+                    j = i + 1
+                    in_class = False
+                    closed = False
+                    while j < n and content[j] != "\n":
+                        cj = content[j]
+                        if cj == "\\":
+                            j += 2; continue
+                        if cj == "[":
+                            in_class = True
+                        elif cj == "]":
+                            in_class = False
+                        elif cj == "/" and not in_class:
+                            closed = True; j += 1; break
+                        j += 1
+                    if closed:
+                        while j < n and content[j].isalpha():
+                            j += 1
+                        i = j; continue
+                    # No closing '/' on this line — not a regex we can
+                    # confirm; fall through and treat '/' as an ordinary
+                    # character so it doesn't skew the string/bracket scan.
             if lang == "lua" and c == "-" and nxt == "-":
                 j = i + 2
                 if j < n and content[j] == "[":
@@ -335,6 +399,42 @@ def find_incomplete_files(files: "list[dict]") -> "list[tuple[str, str]]":
         if defect:
             out.append((name, defect))
     return out
+
+
+def _html_has_text_entry(content: str) -> bool:
+    """True if the HTML has an element a user can type into: an <input> whose
+    type accepts text (or omits type — 'text' is the HTML default), a
+    <textarea>, or a contenteditable element (contenteditable="false" does
+    not count)."""
+    for tag in _HTML_INPUT_TAG_RE.findall(content):
+        m = _HTML_INPUT_TYPE_RE.search(tag)
+        type_ = m.group(1).lower() if m else "text"
+        if type_ not in _NON_TEXT_INPUT_TYPES:
+            return True
+    if _HTML_TEXTAREA_RE.search(content):
+        return True
+    for m in _HTML_CONTENTEDITABLE_RE.finditer(content):
+        if (m.group(1) or "true").strip().lower() != "false":
+            return True
+    return False
+
+
+def find_focus_input_mismatch(files: "list[dict]") -> "list[str]":
+    """Return HTML file names that contain a typeable element (input/textarea/
+    contenteditable) while some Lua file calls SetNuiFocus(true, false) — that
+    call gives mouse focus only, so keystrokes never reach the field even
+    though the browser visibly focuses it (NUI FOCUS RULES). A panel that
+    looks read-only but has a search box is the common trap."""
+    if not any(
+        _is_lua(f) and _NUI_FOCUS_MOUSE_ONLY_RE.search(f.get("content", "") or "")
+        for f in files or []
+    ):
+        return []
+    return [
+        f["name"] for f in files
+        if f.get("name", "").lower().endswith(".html")
+        and _html_has_text_entry(f.get("content", "") or "")
+    ]
 
 
 def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
@@ -609,6 +709,17 @@ def validate_script_files(
 
     # 6 — NUI quality baseline (only for resources that declare a UI page)
     if manifest is not None and _UI_PAGE_RE.search(manifest["content"]):
+        # 6a — NUI FOCUS RULES: a typeable field paired with mouse-only focus
+        # is a silent bug (the input visibly focuses but never accepts a
+        # keystroke), so it's flagged even though nothing fails to parse/run.
+        for name in find_focus_input_mismatch(files):
+            errors.append(
+                f"{name} has a text input, textarea, or contenteditable "
+                "element, but a Lua file calls SetNuiFocus(true, false) — "
+                "the second argument must be true or keystrokes never reach "
+                "the field (see NUI FOCUS RULES)."
+            )
+
         css_files = [f for f in files if f.get("name", "").lower().endswith(".css")]
         for f in css_files:
             if _CURSOR_NONE_RE.search(f.get("content", "")):

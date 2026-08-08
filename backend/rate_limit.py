@@ -62,6 +62,11 @@ login_limiter = RateLimiter(_int_env("RL_LOGIN_MAX", 10), _int_env("RL_LOGIN_WIN
 register_limiter = RateLimiter(_int_env("RL_REGISTER_MAX", 5), _int_env("RL_REGISTER_WINDOW", 3600), "register")
 generate_user_limiter = RateLimiter(_int_env("RL_GEN_USER_MAX", 30), _int_env("RL_GEN_USER_WINDOW", 60), "generate-user")
 generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GEN_IP_WINDOW", 60), "generate-ip")
+# Deploy: companion polls ~every 30s, so the per-token budget is generous enough
+# for manual /rpforge_deploy bursts. Pairing exchange is throttled per-IP so the
+# short pairing code can't be brute-forced within its 10-minute life.
+deploy_token_limiter = RateLimiter(_int_env("RL_DEPLOY_MAX", 120), _int_env("RL_DEPLOY_WINDOW", 60), "deploy")
+deploy_exchange_limiter = RateLimiter(_int_env("RL_DEPLOY_EXCHANGE_MAX", 10), _int_env("RL_DEPLOY_EXCHANGE_WINDOW", 300), "deploy-pairing")
 
 
 def _deny(retry_after: int, scope: str):
@@ -82,6 +87,26 @@ def limit_register(request: Request) -> None:
     ok, retry = register_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "signups")
+
+
+def limit_deploy_exchange(request: Request) -> None:
+    ok, retry = deploy_exchange_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "pairing attempts")
+
+
+def make_deploy_limiter():
+    """Build a per-token rate-limit dependency for deploy endpoints. Imported
+    lazily by main so deploy.get_deploy_server binds without a circular import."""
+    from deploy import get_deploy_server
+
+    def _dep(server=Depends(get_deploy_server)):
+        ok, retry = deploy_token_limiter.check(f"server:{server.id}")
+        if not ok:
+            _deny(retry, "deploy requests")
+        return server
+
+    return _dep
 
 
 def make_generation_limiter():

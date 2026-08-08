@@ -477,6 +477,73 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     return resp.content[0].text, truncated, _usage_dict(resp.usage)
 
 
+# Single-line variant of _FILE_BLOCK_RE's opening delimiter, for incrementally
+# scanning newly-completed lines of a growing stream buffer (matched with
+# .match against one line at a time, not re.MULTILINE over the whole buffer —
+# keeps each scan O(new text) instead of O(total text so far)).
+_FILE_HEADER_LINE_RE = re.compile(rf"^{_DELIM_PREFIX}===\s*([^\n=]+?)\s*===[^\n]*$")
+
+
+def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]":
+    """Scan buffer[scanned_upto:] for lines completed since the last scan.
+    Returns (new file header names in order, new scanned_upto position).
+    Only complete lines are considered — a header split across two stream
+    chunks isn't reported until the newline that finishes it arrives."""
+    text = buffer[scanned_upto:]
+    last_nl = text.rfind("\n")
+    if last_nl == -1:
+        return [], scanned_upto
+    names = [
+        m.group(1).strip()
+        for line in text[:last_nl].splitlines()
+        if (m := _FILE_HEADER_LINE_RE.match(line))
+    ]
+    return names, scanned_upto + last_nl + 1
+
+
+async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None):
+    """Async-generator core of SSE streaming: yields ('chunk', str) for each text
+    delta and ('file_start', {name, index, total}) when a new '=== filename ==='
+    delimiter completes in the stream, then exactly one final
+    ('final', {raw, truncated, usage}) once Anthropic's stream ends.
+
+    Always uses the SDK's streaming call (regardless of max_tokens) since the
+    whole point is live output — unlike _claude_complete, which only streams
+    above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
+    """
+    client = _get_anthropic_client()
+    max_tokens = model_max_tokens(model)
+    kwargs = dict(
+        model=model,
+        max_tokens=max_tokens,
+        system=_load_system_prompt(),
+        messages=messages,
+    )
+    if model_supports_temperature(model):
+        kwargs["temperature"] = _TEMPERATURE
+
+    buffer = ""
+    scanned_upto = 0
+    file_index = 0
+    async with client.messages.stream(**kwargs) as stream:
+        async for delta in stream.text_stream:
+            buffer += delta
+            yield "chunk", delta
+            names, scanned_upto = _scan_new_headers(buffer, scanned_upto)
+            for name in names:
+                file_index += 1
+                yield "file_start", {"name": name, "index": file_index, "total": total_files}
+        resp = await stream.get_final_message()
+
+    truncated = resp.stop_reason == "max_tokens"
+    if truncated:
+        logger.warning(
+            "ScriptForge stream truncated at max_tokens=%d (model=%s, files may be incomplete)",
+            max_tokens, model,
+        )
+    yield "final", {"raw": buffer, "truncated": truncated, "usage": _usage_dict(resp.usage)}
+
+
 async def _complete_validated(
     messages: list[dict],
     raw: str,
@@ -562,11 +629,13 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool) -> "list[str]":
     return reasons
 
 
-async def generate_script(description: str, framework: str, features: str = "",
-                          model: str = _SCRIPTFORGE_MODEL) -> dict:
-    user, resolved_framework = _build_user_prompt(description, framework, features)
-    messages = [{"role": "user", "content": user}]
-    raw, truncated, usage = await _claude_complete(messages, model=model)
+async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
+                         resolved_framework: str, description: str, model: str) -> dict:
+    """Shared tail of generate_script / stream_generate_script: parse + validate
+    (with the one-shot correction retry) the complete raw text, gate on
+    usability/completeness, and shape the result dict. Identical for both the
+    non-streaming and streaming callers — the model call is the only thing that
+    differs between them."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model)
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
@@ -596,14 +665,84 @@ async def generate_script(description: str, framework: str, features: str = "",
     }
 
 
-async def convert_script(code: str, from_framework: str, to_framework: str,
-                         model: str = _SCRIPTFORGE_MODEL) -> dict:
-    user = (
-        f"Convert this {from_framework} script to {to_framework}.\n\n"
-        f"```lua\n{code}\n```"
-    )
+async def generate_script(description: str, framework: str, features: str = "",
+                          model: str = _SCRIPTFORGE_MODEL) -> dict:
+    user, resolved_framework = _build_user_prompt(description, framework, features)
     messages = [{"role": "user", "content": user}]
     raw, truncated, usage = await _claude_complete(messages, model=model)
+    return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+
+
+async def stream_generate_script(description: str, framework: str, features: str = "",
+                                 model: str = _SCRIPTFORGE_MODEL):
+    """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
+    ('file_start', {name, index, total}) as the model writes, then exactly one
+    ('done', result) — result has the same shape generate_script returns. Raises
+    UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
+    charged for). The validation-retry pass, if the first output fails static
+    checks, runs silently via _finish_script — not streamed live."""
+    user, resolved_framework = _build_user_prompt(description, framework, features)
+    messages = [{"role": "user", "content": user}]
+    raw, truncated, usage = "", False, {}
+    async for kind, payload in _claude_stream(messages, model=model):
+        if kind == "final":
+            raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+        else:
+            yield kind, payload
+    result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+    yield "done", result
+
+
+# A paste needs at least this many delimited blocks to count as a whole-resource
+# conversion — a single file wrapped in one stray '=== name ===' header is still
+# single-file conversion, just coincidentally delimited.
+_MULTI_FILE_MIN_BLOCKS = 2
+
+
+def _detect_convert_files(code: str) -> "list[dict]":
+    """Parse a paste in ScriptForge's '=== filename ===' delimited format.
+    Returns [] when the input has fewer than _MULTI_FILE_MIN_BLOCKS blocks —
+    that's single-file conversion, handled by the legacy code path unchanged."""
+    if len(_FILE_BLOCK_RE.findall(code)) < _MULTI_FILE_MIN_BLOCKS:
+        return []
+    return parse_script_output(code)[0]
+
+
+def is_multi_file_convert(code: str) -> bool:
+    """Whether a convert request's `code` is a whole-resource (multi-file)
+    paste/zip-derived input rather than a single-file paste. Callers use this
+    BEFORE calling convert_script to gate credits at the right tier price."""
+    return bool(_detect_convert_files(code))
+
+
+_CONVERT_MULTI_INSTRUCTIONS = """Convert this ENTIRE {from_framework} FiveM resource ({n} files) to {to_framework} in a single pass. Keep cross-file consistency:
+- Event names (TriggerEvent / TriggerServerEvent / RegisterNetEvent / RegisterServerEvent) must still match between client and server files after conversion — do not rename one side only.
+- Update fxmanifest.lua dependencies and client_scripts/server_scripts/shared_scripts to the target framework (qb-core <-> es_extended <-> qbx_core), including qbx_core module imports (@qbx_core/...) where Qbox is the target, and removing them where it is not.
+- Preserve every config key referenced by other files — if a file reads Config.X, the converted config file must still define Config.X.
+- Job grades are NUMBERS in Qbox and STRINGS in QBCore/ESX — convert grade comparisons and definitions accordingly, in every file that checks a grade.
+- Convert money/item APIs consistently across every file that uses them (QBCore Player.Functions.* <-> ESX xPlayer.* <-> Qbox exports.qbx_core/exports['qbx_core']). Do not leave a dual-framework compatibility wrapper — the output targets {to_framework} only.
+- SQL schema files (.sql) pass through UNCHANGED, verbatim — they are framework-agnostic.
+- Output EVERY file using the exact same '=== filename ===' delimiters, one block per file, nothing omitted or summarized. Do not add commentary outside the file blocks.
+
+Files:
+{file_blocks}"""
+
+
+def _single_convert_prompt(code: str, from_framework: str, to_framework: str) -> str:
+    return f"Convert this {from_framework} script to {to_framework}.\n\n```lua\n{code}\n```"
+
+
+def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framework: str) -> str:
+    file_blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
+    return _CONVERT_MULTI_INSTRUCTIONS.format(
+        from_framework=from_framework, to_framework=to_framework,
+        n=len(files_in), file_blocks=file_blocks,
+    )
+
+
+async def _finish_convert_single(messages: list, raw: str, truncated: bool, usage: dict,
+                                 from_framework: str, to_framework: str, model: str) -> dict:
+    """Shared tail of _convert_single / the streaming single-file path."""
     # Conversions may legitimately be a single file, so fxmanifest is optional.
     # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
     checked = await _complete_validated(
@@ -622,6 +761,7 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
             usage=checked["usage"], model=model,
         )
     return {
+        "title":             f"{from_framework} → {to_framework} conversion",
         "from_framework":    from_framework,
         "to_framework":      to_framework,
         "files":             checked["files"],
@@ -633,6 +773,102 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
         "model":             model,
         "usage":             checked["usage"],
     }
+
+
+async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage: dict,
+                                from_framework: str, to_framework: str, n_files: int, model: str) -> dict:
+    """Shared tail of _convert_multi / the streaming whole-resource path.
+    Output format matches generate_script: delimited files + an appended README."""
+    # Whole-resource conversions carry their own fxmanifest, but require_fxmanifest
+    # stays False: a resource missing one already fails has_usable_files below with
+    # a clearer message, and validate_script_files still runs its other checks.
+    checked = await _complete_validated(
+        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model
+    )
+    if not has_usable_files(checked["files"], require_fxmanifest=False):
+        raise UnusableOutputError(
+            "the model returned no converted code",
+            usage=checked["usage"], model=model,
+        )
+    reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+    if reasons:
+        raise UnusableOutputError(
+            "the converted resource is incomplete — " + "; ".join(reasons)
+            + ". Truncated output is not charged",
+            usage=checked["usage"], model=model,
+        )
+    title = f"{from_framework} → {to_framework} conversion ({n_files} files)"
+    return {
+        "title":             title,
+        "from_framework":    from_framework,
+        "to_framework":      to_framework,
+        "files":             _with_readme(checked["files"], to_framework, title, checked["installation"]),
+        "raw":               checked["raw"],
+        "truncated":         checked["truncated"],
+        "installation":      checked["installation"],
+        "validated":         checked["validated"],
+        "validation_errors": checked["validation_errors"],
+        "model":             model,
+        "usage":             checked["usage"],
+    }
+
+
+async def _convert_single(code: str, from_framework: str, to_framework: str, model: str) -> dict:
+    """Legacy single-file conversion path — unchanged behavior."""
+    messages = [{"role": "user", "content": _single_convert_prompt(code, from_framework, to_framework)}]
+    raw, truncated, usage = await _claude_complete(messages, model=model)
+    return await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model)
+
+
+async def _convert_multi(files_in: "list[dict]", from_framework: str, to_framework: str, model: str) -> dict:
+    """Whole-resource conversion: every file goes into ONE model call so event
+    names, fxmanifest deps, config keys, job-grade types and money/item APIs
+    stay consistent across the converted resource."""
+    messages = [{"role": "user", "content": _multi_convert_prompt(files_in, from_framework, to_framework)}]
+    raw, truncated, usage = await _claude_complete(messages, model=model)
+    return await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
+                                       len(files_in), model)
+
+
+async def convert_script(code: str, from_framework: str, to_framework: str,
+                         model: str = _SCRIPTFORGE_MODEL) -> dict:
+    """Convert a script or a whole resource. Multi-file mode is auto-detected
+    from `code`'s '=== filename ===' delimiters (the same format both a
+    ScriptForge-generation paste and a zip-derived input use) — callers should
+    gate credits with is_multi_file_convert(code) BEFORE calling this."""
+    files_in = _detect_convert_files(code)
+    if files_in:
+        return await _convert_multi(files_in, from_framework, to_framework, model=model)
+    return await _convert_single(code, from_framework, to_framework, model=model)
+
+
+async def stream_convert_script(code: str, from_framework: str, to_framework: str,
+                                model: str = _SCRIPTFORGE_MODEL):
+    """Async-generator twin of convert_script for SSE. Same single/multi-file
+    auto-detection; yields ('chunk', str) and ('file_start', {name, index,
+    total}) as the model writes (multi-file mode knows `total` up front — the
+    input file count — single-file mode doesn't set it), then exactly one
+    ('done', result)."""
+    files_in = _detect_convert_files(code)
+    multi = bool(files_in)
+    prompt = (
+        _multi_convert_prompt(files_in, from_framework, to_framework) if multi
+        else _single_convert_prompt(code, from_framework, to_framework)
+    )
+    messages = [{"role": "user", "content": prompt}]
+    total = len(files_in) if multi else 1
+    raw, truncated, usage = "", False, {}
+    async for kind, payload in _claude_stream(messages, model=model, total_files=total):
+        if kind == "final":
+            raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+        else:
+            yield kind, payload
+    if multi:
+        result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
+                                             len(files_in), model)
+    else:
+        result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model)
+    yield "done", result
 
 
 async def chat_script(messages: list, framework: str, features: str = "",

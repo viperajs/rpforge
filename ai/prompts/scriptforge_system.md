@@ -2263,6 +2263,23 @@ For any NUI resource with a text input:
 
 ---
 
+## 🎯 NUI FOCUS RULES 🎯
+
+`SetNuiFocus(true, true)` is required whenever the NUI contains ANY text input,
+search field, or textarea — even if the panel is otherwise read-only.
+`SetNuiFocus(true, false)` gives mouse only; keystrokes stay with the game and
+the input silently refuses text.
+
+Before choosing the second parameter, scan the generated HTML for `<input>`,
+`<textarea>`, or `contenteditable`. If any exist, the second parameter MUST be
+`true`.
+
+Real case: an online-players panel with a search box used `(true, false)`
+because the panel looked read-only — the search field appeared but could not
+be typed in.
+
+---
+
 ## 📡 JOB BROADCAST PATTERN 📡
 
 Broadcasting a server event to all players who hold a specific job (police alert, EMS call, mechanic dispatch) trips on TWO inconsistencies across QBCore forks and server configs. Hardcoding a single job string fails silently on any server that uses the other convention.

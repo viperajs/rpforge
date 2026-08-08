@@ -1,0 +1,345 @@
+"""Tests for the Deploy-to-Server subsystem.
+
+Covers:
+  - pure helpers: resource slugging + name safety, pair-code create/consume,
+    token hashing (deploy.py)
+  - pairing flow: /deploy/pair (JWT) → /deploy/exchange (code → token), including
+    single-use codes, expiry, and server_id ownership conflicts
+  - deploy-token auth: companion endpoints reject a bad/revoked token (401) and a
+    token can only touch deployments queued to ITS OWN server (isolation)
+  - queue ownership invariants (must own both the generation and the server)
+  - the full happy path: queue → pending → files (→ installing) → status
+
+Path-traversal / extension / size enforcement on the WRITE side lives in the Lua
+companion (companion/rpforge_deploy/server.lua); the backend-side name guard
+(is_safe_resource_name / slugify_resource) is unit-tested here.
+
+Run directly:  python3 tests/test_deploy.py
+"""
+import json
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from models import Base, User, Generation, DeployServer, DeployPairCode, Deployment, get_db
+from auth import get_current_user
+import deploy
+import main
+
+
+def make_session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def make_user(db, email="u@test.io", credits=0):
+    u = User(email=email, password_hash="x", credits=credits,
+             generations_used=0, email_verified=True)
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+def make_script_generation(db, user, title="Police Job", with_files=True):
+    output = {
+        "title": title,
+        "framework": "QBCore",
+        "files": [
+            {"name": "fxmanifest.lua", "language": "lua", "content": "games { 'gta5' }"},
+            {"name": "server.lua", "language": "lua", "content": "print('hi')"},
+        ] if with_files else [],
+    }
+    gen = Generation(
+        user_id=user.id, type="script",
+        input_params=json.dumps({"description": title}),
+        output=json.dumps(output), credits_charged=1,
+    )
+    db.add(gen)
+    db.commit()
+    db.refresh(gen)
+    return gen
+
+
+def make_paired_server(db, user, server_id="srv_" + "a" * 32, name="Test Server"):
+    """Create a paired server directly and return (server, plaintext_token)."""
+    token = deploy.generate_deploy_token()
+    srv = DeployServer(user_id=user.id, server_id=server_id,
+                       token_hash=deploy.hash_deploy_token(token), name=name)
+    db.add(srv)
+    db.commit()
+    db.refresh(srv)
+    return srv, token
+
+
+def reset_limiters():
+    from rate_limit import deploy_token_limiter, deploy_exchange_limiter
+    deploy_token_limiter.reset()
+    deploy_exchange_limiter.reset()
+
+
+# ─── Pure helpers ─────────────────────────────────────────────────────────────
+
+class SlugAndNameTest(unittest.TestCase):
+    def test_slugify_basic(self):
+        self.assertEqual(deploy.slugify_resource("Police Job"), "rpforge_police-job")
+
+    def test_slugify_strips_symbols_and_traversal(self):
+        # A hostile title can never produce path separators or traversal.
+        s = deploy.slugify_resource("../../etc/passwd & rm -rf")
+        self.assertTrue(deploy.is_safe_resource_name(s))
+        self.assertNotIn("/", s)
+        self.assertNotIn("..", s)
+
+    def test_slugify_empty_falls_back(self):
+        self.assertEqual(deploy.slugify_resource("!!!"), "rpforge_resource")
+
+    def test_is_safe_resource_name_accepts_slug(self):
+        self.assertTrue(deploy.is_safe_resource_name("rpforge_police_job-2"))
+
+    def test_is_safe_resource_name_rejects_traversal_and_seps(self):
+        for bad in ("..", ".", "a/b", "a\\b", "", "UPPER", "has space", "x" * 200):
+            self.assertFalse(deploy.is_safe_resource_name(bad), bad)
+
+
+class PairCodeTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db)
+
+    def test_create_then_consume_returns_user(self):
+        code = deploy.create_pair_code(self.db, self.user.id)
+        self.assertEqual(deploy.consume_pair_code(self.db, code), self.user.id)
+
+    def test_code_is_single_use(self):
+        code = deploy.create_pair_code(self.db, self.user.id)
+        self.assertEqual(deploy.consume_pair_code(self.db, code), self.user.id)
+        self.assertIsNone(deploy.consume_pair_code(self.db, code))  # second use fails
+
+    def test_code_normalization_ignores_dash_and_case(self):
+        code = deploy.create_pair_code(self.db, self.user.id)
+        messy = " " + code.lower().replace("-", "") + " "
+        self.assertEqual(deploy.consume_pair_code(self.db, messy), self.user.id)
+
+    def test_expired_code_rejected(self):
+        code = deploy.create_pair_code(self.db, self.user.id)
+        row = self.db.query(DeployPairCode).one()
+        row.expires_at = datetime.utcnow() - timedelta(minutes=1)
+        self.db.commit()
+        self.assertIsNone(deploy.consume_pair_code(self.db, code))
+
+    def test_unknown_code_rejected(self):
+        self.assertIsNone(deploy.consume_pair_code(self.db, "ZZZZ-2222"))
+
+    def test_token_hash_is_not_plaintext(self):
+        token = deploy.generate_deploy_token()
+        h = deploy.hash_deploy_token(token)
+        self.assertNotEqual(token, h)
+        self.assertEqual(h, deploy.hash_deploy_token(token))  # deterministic
+
+
+# ─── Web-UI (JWT) flow: pair, exchange, queue, list, revoke ───────────────────
+
+class DeployWebFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db, email="owner@test.io", credits=5)
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+        reset_limiters()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_pair_then_exchange_issues_token(self):
+        code = self.client.post("/deploy/pair").json()["code"]
+        r = self.client.post("/deploy/exchange", json={
+            "code": code, "server_id": "srv_" + "b" * 32, "name": "My Box"})
+        self.assertEqual(r.status_code, 200, r.text)
+        token = r.json()["deploy_token"]
+        # Token is stored only as a hash.
+        srv = self.db.query(DeployServer).one()
+        self.assertEqual(srv.token_hash, deploy.hash_deploy_token(token))
+        self.assertNotEqual(srv.token_hash, token)
+
+    def test_exchange_bad_code_rejected(self):
+        r = self.client.post("/deploy/exchange", json={
+            "code": "NOPE-0000", "server_id": "srv_" + "c" * 32})
+        self.assertEqual(r.status_code, 400)
+
+    def test_repair_same_owner_rotates_token(self):
+        sid = "srv_" + "d" * 32
+        code1 = self.client.post("/deploy/pair").json()["code"]
+        t1 = self.client.post("/deploy/exchange", json={"code": code1, "server_id": sid}).json()["deploy_token"]
+        code2 = self.client.post("/deploy/pair").json()["code"]
+        t2 = self.client.post("/deploy/exchange", json={"code": code2, "server_id": sid}).json()["deploy_token"]
+        self.assertNotEqual(t1, t2)
+        self.assertEqual(self.db.query(DeployServer).count(), 1)  # same row, rotated
+        srv = self.db.query(DeployServer).one()
+        self.assertEqual(srv.token_hash, deploy.hash_deploy_token(t2))
+
+    def test_exchange_server_id_owned_by_other_user_conflicts(self):
+        other = make_user(self.db, email="other@test.io")
+        make_paired_server(self.db, other, server_id="srv_" + "e" * 32)
+        code = self.client.post("/deploy/pair").json()["code"]
+        r = self.client.post("/deploy/exchange", json={"code": code, "server_id": "srv_" + "e" * 32})
+        self.assertEqual(r.status_code, 409)
+
+    def test_list_and_revoke(self):
+        srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "f" * 32)
+        listed = self.client.get("/deploy/servers").json()
+        self.assertEqual(len(listed), 1)
+        r = self.client.delete(f"/deploy/servers/{srv.server_id}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.db.query(DeployServer).count(), 0)
+
+    def test_queue_requires_owned_generation(self):
+        srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "g" * 32)
+        other = make_user(self.db, email="thief@test.io")
+        foreign_gen = make_script_generation(self.db, other)
+        r = self.client.post("/deploy/queue", json={
+            "generation_id": foreign_gen.id, "server_id": srv.server_id})
+        self.assertEqual(r.status_code, 404)  # not the caller's generation
+
+    def test_queue_requires_owned_server(self):
+        other = make_user(self.db, email="stranger@test.io")
+        foreign_srv, _ = make_paired_server(self.db, other, server_id="srv_" + "h" * 32)
+        gen = make_script_generation(self.db, self.user)
+        r = self.client.post("/deploy/queue", json={
+            "generation_id": gen.id, "server_id": foreign_srv.server_id})
+        self.assertEqual(r.status_code, 404)  # not the caller's server
+
+    def test_queue_rejects_generation_without_files(self):
+        srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "i" * 32)
+        gen = make_script_generation(self.db, self.user, with_files=False)
+        r = self.client.post("/deploy/queue", json={
+            "generation_id": gen.id, "server_id": srv.server_id})
+        self.assertEqual(r.status_code, 400)
+
+    def test_queue_dedupes_double_click(self):
+        srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "j" * 32)
+        gen = make_script_generation(self.db, self.user)
+        body = {"generation_id": gen.id, "server_id": srv.server_id}
+        d1 = self.client.post("/deploy/queue", json=body).json()["deployment_id"]
+        d2 = self.client.post("/deploy/queue", json=body).json()["deployment_id"]
+        self.assertEqual(d1, d2)
+        self.assertEqual(self.db.query(Deployment).count(), 1)
+
+
+# ─── Companion (deploy-token) flow: auth, isolation, happy path ───────────────
+
+class DeployTokenFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db, email="srvowner@test.io")
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        # Companion endpoints don't use get_current_user; queue does. Override it
+        # to the owner so we can seed queued deployments through the API.
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+        reset_limiters()
+
+        self.srv, self.token = make_paired_server(self.db, self.user, server_id="srv_" + "a" * 32)
+        self.gen = make_script_generation(self.db, self.user)
+        self.dep = Deployment(user_id=self.user.id, server_id=self.srv.server_id,
+                              generation_id=self.gen.id, status="queued")
+        self.db.add(self.dep)
+        self.db.commit()
+        self.db.refresh(self.dep)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def _auth(self, token):
+        return {"Authorization": f"Bearer {token}"}
+
+    def test_pending_lists_queued(self):
+        r = self.client.get("/deploy/pending", headers=self._auth(self.token))
+        self.assertEqual(r.status_code, 200, r.text)
+        pending = r.json()["pending"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["deployment_id"], self.dep.id)
+        self.assertEqual(pending[0]["resource"], "rpforge_police-job")
+
+    def test_pending_updates_last_seen(self):
+        self.assertIsNone(self.db.query(DeployServer).one().last_seen)
+        self.client.get("/deploy/pending", headers=self._auth(self.token))
+        self.assertIsNotNone(self.db.query(DeployServer).one().last_seen)
+
+    def test_bad_token_rejected(self):
+        r = self.client.get("/deploy/pending", headers=self._auth("garbage"))
+        self.assertEqual(r.status_code, 401)
+
+    def test_revoked_token_stops_working_immediately(self):
+        self.db.delete(self.srv)
+        self.db.commit()
+        r = self.client.get("/deploy/pending", headers=self._auth(self.token))
+        self.assertEqual(r.status_code, 401)
+
+    def test_server_id_query_mismatch_forbidden(self):
+        r = self.client.get("/deploy/pending?server_id=srv_" + "z" * 32,
+                            headers=self._auth(self.token))
+        self.assertEqual(r.status_code, 403)
+
+    def test_files_returns_payload_and_marks_installing(self):
+        r = self.client.get(f"/deploy/files/{self.dep.id}", headers=self._auth(self.token))
+        self.assertEqual(r.status_code, 200, r.text)
+        data = r.json()
+        self.assertEqual(data["resource"], "rpforge_police-job")
+        self.assertEqual({f["name"] for f in data["files"]}, {"fxmanifest.lua", "server.lua"})
+        self.db.refresh(self.dep)
+        self.assertEqual(self.dep.status, "installing")
+
+    def test_token_cannot_read_other_servers_deployment(self):
+        # A second server (same or different owner) must not fetch this deployment.
+        other_srv, other_token = make_paired_server(self.db, self.user, server_id="srv_" + "b" * 32)
+        r = self.client.get(f"/deploy/files/{self.dep.id}", headers=self._auth(other_token))
+        self.assertEqual(r.status_code, 404)
+
+    def test_status_report_updates_deployment(self):
+        r = self.client.post(f"/deploy/status/{self.dep.id}",
+                             headers=self._auth(self.token),
+                             json={"status": "failed", "error": "ensure failed: missing dependency"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.db.refresh(self.dep)
+        self.assertEqual(self.dep.status, "failed")
+        self.assertIn("ensure failed", self.dep.error)
+
+    def test_status_rejects_unknown_status(self):
+        r = self.client.post(f"/deploy/status/{self.dep.id}",
+                             headers=self._auth(self.token),
+                             json={"status": "hacked"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_status_isolation_other_server_cannot_report(self):
+        _, other_token = make_paired_server(self.db, self.user, server_id="srv_" + "c" * 32)
+        r = self.client.post(f"/deploy/status/{self.dep.id}",
+                             headers=self._auth(other_token),
+                             json={"status": "installed"})
+        self.assertEqual(r.status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

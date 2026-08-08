@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
+import PairedServers from '../components/PairedServers';
+import DeployButton from '../components/DeployButton';
 import {
   downloadFile,
   formatContent,
@@ -135,6 +137,8 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      <PairedServers />
 
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
@@ -288,9 +292,12 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
           ))}
         </div>
 
-        <div className="flex gap-2 mt-5 pt-4 border-t border-[#222]">
+        <div className="flex gap-2 mt-5 pt-4 border-t border-[#222] items-center flex-wrap">
           <button onClick={exportTXT} className="btn-ghost text-sm">Export TXT</button>
           <button onClick={exportJSON} className="btn-ghost text-sm">Export JSON</button>
+          {Array.isArray(result.files) && result.files.length > 0 && (
+            <div className="ml-auto"><DeployButton generationId={gen.id} compact /></div>
+          )}
         </div>
       </motion.div>
     </motion.div>
