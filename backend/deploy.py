@@ -19,10 +19,11 @@ import hmac
 import io
 import re
 import secrets
+import threading
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -174,3 +175,21 @@ def build_companion_zip(public_url: str) -> bytes:
                 content = content.replace(_DEFAULT_API_URL_LITERAL, public_url)
             zf.writestr(f"rpforge_deploy/{filename}", content)
     return buf.getvalue()
+
+
+# The 4 source files never change between requests (only the process restart
+# picks up an edited companion source), so cache the built zip per public_url
+# rather than re-reading + re-zipping on every download.
+_zip_cache: Dict[str, bytes] = {}
+_zip_cache_lock = threading.Lock()
+
+
+def cached_companion_zip(public_url: str) -> bytes:
+    with _zip_cache_lock:
+        cached = _zip_cache.get(public_url)
+    if cached is not None:
+        return cached
+    data = build_companion_zip(public_url)
+    with _zip_cache_lock:
+        _zip_cache[public_url] = data
+    return data

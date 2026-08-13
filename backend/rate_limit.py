@@ -67,6 +67,11 @@ generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GE
 # short pairing code can't be brute-forced within its 10-minute life.
 deploy_token_limiter = RateLimiter(_int_env("RL_DEPLOY_MAX", 120), _int_env("RL_DEPLOY_WINDOW", 60), "deploy")
 deploy_exchange_limiter = RateLimiter(_int_env("RL_DEPLOY_EXCHANGE_MAX", 10), _int_env("RL_DEPLOY_EXCHANGE_WINDOW", 300), "deploy-pairing")
+# Companion zip download: unauthenticated (no user/token to key on), so this is
+# per-IP like the pairing exchange. 10/hour is plenty for a genuine user re-
+# downloading a few times; the response is cache-backed so this is about
+# capping request volume, not disk/CPU cost.
+deploy_companion_limiter = RateLimiter(_int_env("RL_DEPLOY_COMPANION_MAX", 10), _int_env("RL_DEPLOY_COMPANION_WINDOW", 3600), "deploy-companion")
 
 
 def _deny(retry_after: int, scope: str):
@@ -93,6 +98,12 @@ def limit_deploy_exchange(request: Request) -> None:
     ok, retry = deploy_exchange_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "pairing attempts")
+
+
+def limit_deploy_companion(request: Request) -> None:
+    ok, retry = deploy_companion_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "companion downloads")
 
 
 def make_deploy_limiter():

@@ -24,7 +24,7 @@ from auth import (
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
-    get_deploy_server, slugify_resource, build_companion_zip, PAIR_CODE_TTL_MINUTES,
+    get_deploy_server, slugify_resource, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
 )
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
@@ -38,7 +38,7 @@ from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
     limit_login, limit_register, make_generation_limiter,
-    limit_deploy_exchange, make_deploy_limiter,
+    limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter,
 )
 from email_sender import send_verification_email
 from model_tiers import (
@@ -938,13 +938,15 @@ def _serialize_server(s: DeployServer) -> dict:
 
 
 @app.get("/deploy/companion.zip", tags=["deploy"])
-async def deploy_companion_zip():
+async def deploy_companion_zip(_: None = Depends(limit_deploy_companion)):
     """Download the rpforge_deploy companion resource, ready to drop into
     resources/. No auth — the zip carries no secrets, pairing is a separate
-    one-time-code step. The API URL baked into config.lua is the same public
-    origin used for email verification links (APP_BASE_URL)."""
+    one-time-code step. Per-IP rate-limited since there's no token/user to key
+    on. The API URL baked into config.lua is the same public origin used for
+    email verification links (APP_BASE_URL). Zip bytes are cached per URL —
+    the 4 source files never change between requests."""
     public_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
-    data = build_companion_zip(public_url)
+    data = cached_companion_zip(public_url)
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/zip",
