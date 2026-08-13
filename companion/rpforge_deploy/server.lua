@@ -162,14 +162,20 @@ end
 -- Write one file under this resource's OWN "deployed/<slug>/" tree via the
 -- sanctioned native. Because the target is always RES itself, the sandbox's
 -- cross-resource write restriction never applies here — no permission grant,
--- no server.cfg edit, no restart. A false return means something else is
--- wrong on the host (disk full, read-only mount, etc.), not a permission gap.
+-- no server.cfg edit, no restart needed. A false return means something else
+-- is wrong; list the likely causes in the order they actually occur in
+-- practice (a real deployment failed on a too-long path on Windows, not
+-- disk space — the old message pointed at disk space first and sent the
+-- operator looking in the wrong place).
 local function writeDeployedFile(slug, fileName, content)
     local path = 'deployed/' .. slug .. '/' .. fileName
     local ok = SaveResourceFile(RES, path, content, -1)
     if not ok then
-        return false, ('SaveResourceFile refused unexpectedly for %s (not a permission issue — ' ..
-            'writes stay inside this resource\'s own folder). Check disk space/permissions on the host.'):format(path)
+        return false, ('SaveResourceFile failed for %s. Writes stay inside this resource\'s own ' ..
+            'folder, so this is not a permission-grant issue — likely causes, most common first: ' ..
+            '(1) the full path is too long (Windows caps paths around 260 characters — a long slug ' ..
+            'or deeply-nested filename can push it over); (2) an invalid or reserved character ' ..
+            'somewhere in the path; (3) the host is out of disk space.'):format(path)
     end
     return true
 end

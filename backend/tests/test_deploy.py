@@ -19,6 +19,7 @@ Run directly:  python3 tests/test_deploy.py
 import io
 import json
 import os
+import re
 import sys
 import unittest
 import zipfile
@@ -97,7 +98,9 @@ def reset_limiters():
 
 class SlugAndNameTest(unittest.TestCase):
     def test_slugify_basic(self):
-        self.assertEqual(deploy.slugify_resource("Police Job"), "rpforge_police-job")
+        # No "rpforge_" prefix — the resource already lives under
+        # rpforge_deploy/deployed/<slug>/, so a prefix here is wasted path budget.
+        self.assertEqual(deploy.slugify_resource("Police Job"), "police-job")
 
     def test_slugify_strips_symbols_and_traversal(self):
         # A hostile title can never produce path separators or traversal.
@@ -107,10 +110,48 @@ class SlugAndNameTest(unittest.TestCase):
         self.assertNotIn("..", s)
 
     def test_slugify_empty_falls_back(self):
-        self.assertEqual(deploy.slugify_resource("!!!"), "rpforge_resource")
+        self.assertEqual(deploy.slugify_resource("!!!"), "resource")
+
+    def test_slugify_caps_length_at_word_boundary(self):
+        # The real-world failure: a long generation title (here mirroring
+        # "ESX Custom Chat System (replaces the default...)") must not produce
+        # a slug anywhere near the old 55+ char rpforge_<title> length — and the
+        # cut should land on a '-' rather than mid-word.
+        title = "ESX Custom Chat System Replaces The Default Five Alarm Edition"
+        slug = deploy.slugify_resource(title)
+        self.assertLessEqual(len(slug), deploy._SLUG_MAX_LEN)
+        self.assertFalse(slug.startswith("rpforge_"))
+        full = re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9]+", "-", title.lower())).strip("-")
+        self.assertTrue(full.startswith(slug), f"{slug!r} not a prefix of {full!r}")
+        if len(slug) < len(full):
+            self.assertEqual(full[len(slug)], "-", "truncation cut mid-word")
+
+    def test_slugify_hard_truncates_when_no_boundary_available(self):
+        # A single word longer than the cap has no '-' to land on — must still
+        # produce a valid, capped, non-empty slug rather than erroring out.
+        slug = deploy.slugify_resource("a" * 100)
+        self.assertEqual(len(slug), deploy._SLUG_MAX_LEN)
+        self.assertTrue(deploy.is_safe_resource_name(slug))
+
+    def test_unique_slug_returns_base_when_free(self):
+        self.assertEqual(deploy.unique_slug("Police Job", taken=set()), "police-job")
+
+    def test_unique_slug_appends_suffix_on_collision(self):
+        taken = {"police-job"}
+        self.assertEqual(deploy.unique_slug("Police Job", taken), "police-job-2")
+        taken.add("police-job-2")
+        self.assertEqual(deploy.unique_slug("Police Job", taken), "police-job-3")
+
+    def test_unique_slug_stays_within_max_len_when_suffixing(self):
+        title = "ESX Custom Chat System Replaces The Default Five Alarm Edition"
+        base = deploy.slugify_resource(title)
+        result = deploy.unique_slug(title, taken={base})
+        self.assertLessEqual(len(result), deploy._SLUG_MAX_LEN)
+        self.assertTrue(result.endswith("-2"))
+        self.assertTrue(deploy.is_safe_resource_name(result))
 
     def test_is_safe_resource_name_accepts_slug(self):
-        self.assertTrue(deploy.is_safe_resource_name("rpforge_police_job-2"))
+        self.assertTrue(deploy.is_safe_resource_name("police_job-2"))
 
     def test_is_safe_resource_name_rejects_traversal_and_seps(self):
         for bad in ("..", ".", "a/b", "a\\b", "", "UPPER", "has space", "x" * 200):
@@ -310,7 +351,7 @@ class DeployTokenFlowTest(unittest.TestCase):
         pending = r.json()["pending"]
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["deployment_id"], self.dep.id)
-        self.assertEqual(pending[0]["resource"], "rpforge_police-job")
+        self.assertEqual(pending[0]["resource"], "police-job")
 
     def test_pending_updates_last_seen(self):
         self.assertIsNone(self.db.query(DeployServer).one().last_seen)
@@ -336,10 +377,40 @@ class DeployTokenFlowTest(unittest.TestCase):
         r = self.client.get(f"/deploy/files/{self.dep.id}", headers=self._auth(self.token))
         self.assertEqual(r.status_code, 200, r.text)
         data = r.json()
-        self.assertEqual(data["resource"], "rpforge_police-job")
+        self.assertEqual(data["resource"], "police-job")
         self.assertEqual({f["name"] for f in data["files"]}, {"fxmanifest.lua", "server.lua"})
         self.db.refresh(self.dep)
         self.assertEqual(self.dep.status, "installing")
+
+    def test_files_gives_colliding_titles_distinct_slugs(self):
+        # Two different generations whose titles slugify to the same base name,
+        # both queued to the same server: the second must not silently overwrite
+        # the first's staged files under deployed/<slug>/.
+        gen2 = make_script_generation(self.db, self.user, title="Police Job")
+        dep2 = Deployment(user_id=self.user.id, server_id=self.srv.server_id,
+                          generation_id=gen2.id, status="queued")
+        self.db.add(dep2)
+        self.db.commit()
+        self.db.refresh(dep2)
+
+        r1 = self.client.get(f"/deploy/files/{self.dep.id}", headers=self._auth(self.token))
+        r2 = self.client.get(f"/deploy/files/{dep2.id}", headers=self._auth(self.token))
+        self.assertEqual(r1.json()["resource"], "police-job")
+        self.assertEqual(r2.json()["resource"], "police-job-2")
+
+    def test_files_redeploy_of_same_generation_reuses_its_own_slug(self):
+        # "Deploy again" on the SAME generation/server should not grow a fresh
+        # suffix every time — only a genuinely different generation collides.
+        dep2 = Deployment(user_id=self.user.id, server_id=self.srv.server_id,
+                          generation_id=self.gen.id, status="queued")
+        self.db.add(dep2)
+        self.db.commit()
+        self.db.refresh(dep2)
+
+        r1 = self.client.get(f"/deploy/files/{self.dep.id}", headers=self._auth(self.token))
+        r2 = self.client.get(f"/deploy/files/{dep2.id}", headers=self._auth(self.token))
+        self.assertEqual(r1.json()["resource"], "police-job")
+        self.assertEqual(r2.json()["resource"], "police-job")
 
     def test_token_cannot_read_other_servers_deployment(self):
         # A second server (same or different owner) must not fetch this deployment.

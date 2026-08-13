@@ -24,7 +24,7 @@ from auth import (
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
-    get_deploy_server, slugify_resource, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
+    get_deploy_server, slugify_resource, unique_slug, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
 )
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
@@ -928,6 +928,39 @@ def _deployable_files(gen: Generation) -> "Optional[tuple[str, list[dict]]]":
     return title, files
 
 
+def _taken_slugs(db: Session, server_id: str, exclude_deployment_id: int, exclude_generation_id: int) -> set:
+    """Slugs already resolved for OTHER deployments on this server, so
+    unique_slug() can dodge them. Only looks at deployments queued BEFORE this
+    one (lower id — deployment ids are assigned in creation order): both sides
+    of a colliding pair recompute the same base slug from their title, so
+    without a deterministic tie-break, whichever one happened to be queried
+    first would arbitrarily grab the unsuffixed name. Ordering by id means the
+    deployment queued first always keeps the base slug and later ones get
+    suffixed — stable regardless of poll/fetch order. Excludes this
+    deployment's own row (implied by the id ordering) and any other
+    deployment of the SAME generation — a re-deploy ("Deploy again" on the
+    same generation/server) should keep reusing its own slug, not grow a
+    fresh suffix every time. Excludes `failed` deployments, since those never
+    got far enough to write anything under that slug."""
+    others = (
+        db.query(Deployment)
+        .filter(
+            Deployment.server_id == server_id,
+            Deployment.id < exclude_deployment_id,
+            Deployment.generation_id != exclude_generation_id,
+            Deployment.status != "failed",
+        )
+        .all()
+    )
+    taken = set()
+    for other in others:
+        gen = db.query(Generation).filter(Generation.id == other.generation_id).first()
+        payload = _deployable_files(gen) if gen else None
+        if payload:
+            taken.add(slugify_resource(payload[0]))
+    return taken
+
+
 def _serialize_server(s: DeployServer) -> dict:
     return {
         "server_id": s.server_id,
@@ -1150,10 +1183,11 @@ async def deploy_pending(
         if payload is None:
             continue
         title, _files = payload
+        taken = _taken_slugs(db, server.server_id, d.id, d.generation_id)
         out.append({
             "deployment_id": d.id,
             "generation_id": d.generation_id,
-            "resource": slugify_resource(title),
+            "resource": unique_slug(title, taken),
             "title": title,
         })
     return {"server_id": server.server_id, "pending": out}
@@ -1183,9 +1217,10 @@ async def deploy_files(
         dep.updated_at = datetime.utcnow()
         db.commit()
 
+    taken = _taken_slugs(db, dep.server_id, dep.id, dep.generation_id)
     return {
         "deployment_id": dep.id,
-        "resource": slugify_resource(title),
+        "resource": unique_slug(title, taken),
         "files": files,
     }
 

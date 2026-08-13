@@ -41,9 +41,21 @@ _PAIR_CODE_LEN = 8
 # Deploy tokens are the real secret: 32 bytes of urlsafe entropy.
 _DEPLOY_TOKEN_BYTES = 32
 
-# A deployed resource folder name must be a single safe path segment.
-_RESOURCE_MAX_LEN = 48
+# A deployed resource folder name must be a single safe path segment. FiveM
+# itself allows names up to 64 chars (companion config.lua's
+# Config.maxResourceNameLen) — is_safe_resource_name mirrors THAT ceiling.
+# slugify_resource targets something much shorter on purpose, see
+# _SLUG_MAX_LEN below.
+_RESOURCE_HARD_MAX_LEN = 64
 _RESOURCE_RE = re.compile(r"^[a-z0-9_-]+$")
+
+# A real deployment failed with "SaveResourceFile refused" because the old
+# rpforge_<48-char-title> scheme produced a 55+ char slug; the full write path
+# (resources/rpforge_deploy/deployed/<slug>/fxmanifest.lua) pushed past
+# Windows' ~260-char MAX_PATH. Keep slugs short and readable instead — the
+# generated name should look like one a human would pick ("esx-custom-chat"),
+# not a truncated title fragment.
+_SLUG_MAX_LEN = 24
 
 _deploy_bearer = HTTPBearer(auto_error=True)
 
@@ -107,21 +119,62 @@ def generate_deploy_token() -> str:
 
 # ─── resource-name slugging ─────────────────────────────────────────────────
 
+def _truncate_at_word_boundary(s: str, max_len: int) -> str:
+    """Cut `s` to max_len, preferring the last '-' so a slug reads like
+    "esx-custom-chat" rather than stopping mid-word. Falls back to a hard cut
+    when the nearest boundary would throw away more than half the budget
+    (e.g. one very long first word, where a boundary cut would leave almost
+    nothing)."""
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    boundary = cut.rfind("-")
+    if boundary >= max_len // 2:
+        return cut[:boundary]
+    return cut
+
+
 def slugify_resource(title: str) -> str:
-    """Turn a generation title into a safe FiveM resource folder name: a single
-    path segment of [a-z0-9_-], length-capped, non-empty. The companion
-    re-validates the charset independently — this is the naming half, that is the
-    security half."""
+    """Turn a generation title into a safe FiveM resource folder name: a
+    single path segment of [a-z0-9_-], short, non-empty. No "rpforge_"
+    prefix — the resource already lives under
+    resources/rpforge_deploy/deployed/<slug>/, so a prefix here would only
+    burn more of the same path-length budget for no benefit. See
+    _SLUG_MAX_LEN for why the length matters. `unique_slug` layers collision
+    suffixes (-2, -3, ...) on top of this when two different generations
+    truncate to the same slug."""
     s = re.sub(r"[^a-z0-9]+", "-", (title or "").lower())
     s = re.sub(r"-{2,}", "-", s).strip("-_")
-    s = s[:_RESOURCE_MAX_LEN].strip("-_")
-    return f"rpforge_{s}" if s else "rpforge_resource"
+    s = _truncate_at_word_boundary(s, _SLUG_MAX_LEN).strip("-_")
+    return s or "resource"
+
+
+def unique_slug(title: str, taken: "set[str]") -> str:
+    """slugify_resource(title), disambiguated against `taken` — slugs already
+    assigned to OTHER deployments on the same server — by appending -2, -3,
+    ... Two different generations can legitimately truncate to the same base
+    slug (e.g. two titles that both start "ESX Custom Chat System (..."));
+    without this the second deployment would silently overwrite the first's
+    staged files under deployed/<slug>/. Trims the base (never the counter)
+    so the result always still fits within _SLUG_MAX_LEN."""
+    base = slugify_resource(title)
+    if base not in taken:
+        return base
+    n = 2
+    while True:
+        suffix = f"-{n}"
+        candidate = (base[: _SLUG_MAX_LEN - len(suffix)] or "resource").rstrip("-_") + suffix
+        if candidate not in taken:
+            return candidate
+        n += 1
 
 
 def is_safe_resource_name(name: str) -> bool:
     """Backend mirror of the companion's folder-name guard: one safe path
-    segment, no traversal, correct charset, bounded length."""
-    if not name or len(name) > _RESOURCE_MAX_LEN + len("rpforge_"):
+    segment, no traversal, correct charset, bounded length (mirrors the
+    companion's own Config.maxResourceNameLen ceiling — much more permissive
+    than slugify_resource's own short target length)."""
+    if not name or len(name) > _RESOURCE_HARD_MAX_LEN:
         return False
     if name in (".", "..") or "/" in name or "\\" in name:
         return False
