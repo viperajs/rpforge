@@ -4,6 +4,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
+import io
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from auth import (
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
-    get_deploy_server, slugify_resource, PAIR_CODE_TTL_MINUTES,
+    get_deploy_server, slugify_resource, build_companion_zip, PAIR_CODE_TTL_MINUTES,
 )
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
@@ -934,6 +935,21 @@ def _serialize_server(s: DeployServer) -> dict:
         "last_seen": s.last_seen.isoformat() if s.last_seen else None,
         "created_at": s.created_at.isoformat() if s.created_at else None,
     }
+
+
+@app.get("/deploy/companion.zip", tags=["deploy"])
+async def deploy_companion_zip():
+    """Download the rpforge_deploy companion resource, ready to drop into
+    resources/. No auth — the zip carries no secrets, pairing is a separate
+    one-time-code step. The API URL baked into config.lua is the same public
+    origin used for email verification links (APP_BASE_URL)."""
+    public_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    data = build_companion_zip(public_url)
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="rpforge_deploy.zip"'},
+    )
 
 
 @app.post("/deploy/pair", tags=["deploy"])

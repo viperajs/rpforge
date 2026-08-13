@@ -2,9 +2,13 @@
     rpforge_deploy configuration.
 
     Everything sensitive is read from convars (server.cfg), NEVER hardcoded here.
-    Set these in server.cfg:
 
-        set rpforge_api_url "https://api.your-rpforge-host.com"   # RP Forge backend
+    If you downloaded this via "Download Companion" in the RP Forge web UI, the
+    default below is already your RP Forge backend's URL — you don't need to set
+    rpforge_api_url. Only set it if you cloned this from source, or you need to
+    point at a different backend:
+
+        set rpforge_api_url "https://api.your-rpforge-host.com"   # override only if needed
         set rpforge_deploy_token "..."                            # from /rpforge_pair (or paste after pairing)
         set rpforge_poll_interval 30                              # seconds between polls (min 10)
 

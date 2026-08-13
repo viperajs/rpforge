@@ -1,4 +1,4 @@
-import { apiFetch } from './api';
+import { apiFetch, API_BASE } from './api';
 
 export interface PairedServer {
   server_id: string;
@@ -20,6 +20,12 @@ export interface DeploymentState {
 
 export function listServers(): Promise<PairedServer[]> {
   return apiFetch<PairedServer[]>('/deploy/servers');
+}
+
+/** Direct download link for the rpforge_deploy companion resource — no auth,
+ * the zip carries no secrets. The API URL is baked into config.lua server-side. */
+export function companionDownloadUrl(): string {
+  return `${API_BASE}/deploy/companion.zip`;
 }
 
 export function createPairCode(): Promise<{ code: string; expires_in_minutes: number }> {

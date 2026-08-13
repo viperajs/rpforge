@@ -10,16 +10,21 @@ files, and runs `refresh`/`ensure`.
 
 ## Install
 
-1. Copy the `rpforge_deploy` folder into your server's `resources/` directory.
-2. Add to `server.cfg`:
+1. In the RP Forge web UI → **Dashboard → Paired Servers → Download Companion**.
+   This downloads a zip with your RP Forge backend's URL already baked into
+   `config.lua` — no editing required.
+2. Unzip it into your server's `resources/` directory (you should end up with
+   `resources/rpforge_deploy/`).
+3. Add to `server.cfg`:
 
    ```cfg
-   set rpforge_api_url "https://api.your-rpforge-host.com"   # your RP Forge backend
-   set rpforge_poll_interval 30                              # seconds (min 10)
    ensure rpforge_deploy
    ```
 
-3. Start the server and pair it (below). Once paired, add the printed
+   (Only add `set rpforge_api_url "..."` if you built this from source instead
+   of downloading it, or need to point at a different backend.)
+
+4. Start the server and pair it (below). Once paired, add the printed
    `set rpforge_deploy_token "..."` line to `server.cfg` for production.
 
 ## Pairing

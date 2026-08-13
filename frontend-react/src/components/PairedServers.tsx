@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useToast } from '../lib/toast';
 import {
-  listServers, createPairCode, revokeServer, isOnline, lastSeenLabel,
+  listServers, createPairCode, revokeServer, isOnline, lastSeenLabel, companionDownloadUrl,
   type PairedServer,
 } from '../lib/deploy';
 
 /**
  * Settings section: manage the servers the rpforge_deploy companion has paired
- * to this account. Pair a new one (shows a one-time code), see last-seen, revoke.
+ * to this account. Download the companion, walk through pairing it (modal),
+ * see last-seen, revoke.
  */
 export default function PairedServers() {
   const { show } = useToast();
   const [servers, setServers] = useState<PairedServer[] | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const [expiresIn, setExpiresIn] = useState<number>(10);
@@ -21,6 +24,15 @@ export default function PairedServers() {
     catch { setServers([]); }
   }
   useEffect(() => { refresh(); }, []);
+
+  function openPairingModal() {
+    setCode(null);
+    setModalOpen(true);
+  }
+
+  function closePairingModal() {
+    setModalOpen(false);
+  }
 
   async function pair() {
     setPairing(true);
@@ -55,26 +67,24 @@ export default function PairedServers() {
             Deploy generated scripts straight to your FiveM server with the <code className="text-gray-400">rpforge_deploy</code> resource.
           </p>
         </div>
-        <button onClick={pair} disabled={pairing} className="btn-primary text-sm">
-          {pairing ? 'Generating…' : 'Pair New Server'}
-        </button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <a href={companionDownloadUrl()} download className="btn-ghost text-sm">
+            ⬇ Download Companion
+          </a>
+          <button onClick={openPairingModal} className="btn-primary text-sm">
+            Pair New Server
+          </button>
+        </div>
       </div>
 
-      {code && (
-        <div className="mx-5 mt-4 rounded-lg border border-blue-500/30 bg-blue-500/5 p-4">
-          <div className="text-xs text-gray-400 mb-1">In your FiveM server console, run:</div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <code className="text-lg font-black tracking-widest text-blue-300 select-all">rpforge_pair {code}</code>
-            <button
-              onClick={() => { navigator.clipboard?.writeText(`rpforge_pair ${code}`); show('Copied!', 'success'); }}
-              className="btn-ghost text-xs py-1 px-2"
-            >Copy</button>
-          </div>
-          <div className="text-[11px] text-gray-500 mt-2">
-            Valid for {expiresIn} minutes · one-time use · the server appears below once it pairs.
-          </div>
-        </div>
-      )}
+      <PairingModal
+        open={modalOpen}
+        code={code}
+        expiresIn={expiresIn}
+        pairing={pairing}
+        onGenerateCode={pair}
+        onClose={closePairingModal}
+      />
 
       <div className="p-2">
         {servers === null && <div className="px-3 py-6 text-center text-gray-600 text-sm">Loading…</div>}
@@ -105,6 +115,136 @@ export default function PairedServers() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+interface PairingModalProps {
+  open: boolean;
+  code: string | null;
+  expiresIn: number;
+  pairing: boolean;
+  onGenerateCode: () => void;
+  onClose: () => void;
+}
+
+/** Walks through the full first-time setup: download the companion, drop it
+ * into resources/, ensure it, restart, then run rpforge_pair <code>. The code
+ * itself is a separate, on-demand step (5) since it's single-use with a
+ * 10-minute TTL and steps 1-4 can easily take longer than that. */
+function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose }: PairingModalProps) {
+  const { show } = useToast();
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="modal-overlay"
+          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.96 }}
+            transition={{ type: 'spring', damping: 24, stiffness: 260 }}
+            className="modal-box text-left max-w-lg"
+          >
+            <h2 className="text-xl font-bold mb-1 font-display text-white">Pair a FiveM Server</h2>
+            <p className="text-gray-500 text-sm mb-5">
+              One-time setup. After pairing, use <strong className="text-white">Deploy to Server</strong> on any generation.
+            </p>
+
+            <ol className="space-y-4">
+              <li className="flex gap-3">
+                <StepNumber n={1} />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-white font-medium mb-1.5">Download the companion resource</div>
+                  <a href={companionDownloadUrl()} download className="btn-ghost text-xs py-1.5 px-3 inline-block">
+                    ⬇ rpforge_deploy.zip
+                  </a>
+                </div>
+              </li>
+
+              <li className="flex gap-3">
+                <StepNumber n={2} />
+                <div className="flex-1 min-w-0 text-sm text-gray-300 pt-1">
+                  Unzip it into your server's <code className="text-gray-400 bg-white/5 px-1 rounded">resources/</code> folder,
+                  so you end up with <code className="text-gray-400 bg-white/5 px-1 rounded">resources/rpforge_deploy/</code>.
+                </div>
+              </li>
+
+              <li className="flex gap-3">
+                <StepNumber n={3} />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-gray-300 mb-1.5 pt-1">Add to <code className="text-gray-400 bg-white/5 px-1 rounded">server.cfg</code>:</div>
+                  <CopyLine text="ensure rpforge_deploy" onCopy={() => show('Copied!', 'success')} />
+                </div>
+              </li>
+
+              <li className="flex gap-3">
+                <StepNumber n={4} />
+                <div className="flex-1 min-w-0 text-sm text-gray-300 pt-1">
+                  Restart your server (or run <code className="text-gray-400 bg-white/5 px-1 rounded">refresh</code> then{' '}
+                  <code className="text-gray-400 bg-white/5 px-1 rounded">ensure rpforge_deploy</code> in the console).
+                </div>
+              </li>
+
+              <li className="flex gap-3">
+                <StepNumber n={5} />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-gray-300 mb-1.5 pt-1">Run the pairing command in your server console:</div>
+                  {!code ? (
+                    <button onClick={onGenerateCode} disabled={pairing} className="btn-primary text-xs py-1.5 px-3">
+                      {pairing ? 'Generating…' : 'Generate Pairing Code'}
+                    </button>
+                  ) : (
+                    <>
+                      <CopyLine text={`rpforge_pair ${code}`} onCopy={() => show('Copied!', 'success')} highlight />
+                      <div className="text-[11px] text-gray-500 mt-2">
+                        Valid for {expiresIn} minutes · one-time use · the server appears below once it pairs.{' '}
+                        <button onClick={onGenerateCode} disabled={pairing} className="text-blue-400 hover:underline">
+                          Generate a new code
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </li>
+            </ol>
+
+            <div className="flex justify-end mt-6">
+              <button onClick={onClose} className="btn-ghost">Done</button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function StepNumber({ n }: { n: number }) {
+  return (
+    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.07] text-gray-300 text-xs font-bold flex items-center justify-center">
+      {n}
+    </span>
+  );
+}
+
+function CopyLine({ text, onCopy, highlight }: { text: string; onCopy: () => void; highlight?: boolean }) {
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <code className={highlight
+        ? 'text-lg font-black tracking-widest text-blue-300 select-all'
+        : 'text-xs text-gray-300 bg-white/5 px-2 py-1 rounded select-all'}>
+        {text}
+      </code>
+      <button
+        onClick={() => { navigator.clipboard?.writeText(text); onCopy(); }}
+        className="btn-ghost text-xs py-1 px-2"
+      >Copy</button>
     </div>
   );
 }

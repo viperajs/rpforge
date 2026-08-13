@@ -16,10 +16,12 @@ companion (companion/rpforge_deploy/server.lua); the backend-side name guard
 
 Run directly:  python3 tests/test_deploy.py
 """
+import io
 import json
 import os
 import sys
 import unittest
+import zipfile
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
@@ -179,6 +181,22 @@ class DeployWebFlowTest(unittest.TestCase):
         srv = self.db.query(DeployServer).one()
         self.assertEqual(srv.token_hash, deploy.hash_deploy_token(token))
         self.assertNotEqual(srv.token_hash, token)
+
+    def test_companion_zip_bakes_in_public_url(self):
+        os.environ["APP_BASE_URL"] = "https://api.example.com"
+        try:
+            r = self.client.get("/deploy/companion.zip")
+        finally:
+            os.environ.pop("APP_BASE_URL", None)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"], "application/zip")
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        names = zf.namelist()
+        for expected in ("fxmanifest.lua", "config.lua", "server.lua", "README.md"):
+            self.assertIn(f"rpforge_deploy/{expected}", names)
+        config = zf.read("rpforge_deploy/config.lua").decode()
+        self.assertIn("https://api.example.com", config)
+        self.assertNotIn("http://localhost:8000", config)
 
     def test_exchange_bad_code_rejected(self):
         r = self.client.post("/deploy/exchange", json={
