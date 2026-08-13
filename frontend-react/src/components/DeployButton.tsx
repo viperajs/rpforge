@@ -10,6 +10,7 @@ const STATUS_LABEL: Record<DeploymentStatus, string> = {
   queued: 'Queued — waiting for the server to pick it up…',
   installing: 'Installing on the server…',
   installed: 'Installed and started ✓',
+  action_required: 'Files staged — one manual step left',
   failed: 'Install failed',
 };
 
@@ -62,10 +63,12 @@ export default function DeployButton({ generationId, compact }: { generationId: 
         const s = await getDeploymentStatus(id);
         setStatus(s.status);
         setError(s.error || '');
-        if (s.status === 'installed' || s.status === 'failed') {
+        if (s.status === 'installed' || s.status === 'action_required' || s.status === 'failed') {
           if (pollRef.current) clearInterval(pollRef.current);
-          show(s.status === 'installed' ? 'Installed on the server!' : 'Deployment failed.',
-               s.status === 'installed' ? 'success' : 'error');
+          const message = s.status === 'installed' ? 'Installed on the server!'
+            : s.status === 'action_required' ? 'Files staged — one manual step left.'
+            : 'Deployment failed.';
+          show(message, s.status === 'failed' ? 'error' : 'success');
         }
       } catch { /* transient — keep polling */ }
     }, 3000);
@@ -74,19 +77,23 @@ export default function DeployButton({ generationId, compact }: { generationId: 
   // ── Active deployment: show live status instead of the button ──
   if (deploymentId && status) {
     const done = status === 'installed';
+    const actionRequired = status === 'action_required';
     const failed = status === 'failed';
+    const terminal = done || actionRequired || failed;
     return (
       <div className={`text-xs rounded-lg px-3 py-2 border ${
         done ? 'border-green-500/30 text-green-300 bg-green-500/5'
         : failed ? 'border-red-500/30 text-red-300 bg-red-500/5'
+        : actionRequired ? 'border-blue-500/30 text-blue-300 bg-blue-500/5'
         : 'border-amber-500/30 text-amber-300 bg-amber-500/5'
       }`}>
         <div className="flex items-center gap-2">
-          {!done && !failed && <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
+          {!terminal && <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
           <span>{STATUS_LABEL[status]}</span>
         </div>
         {failed && error && <div className="mt-1 text-red-400/90 break-words">{error}</div>}
-        {(done || failed) && (
+        {actionRequired && error && <div className="mt-1 text-blue-300/90 break-words">{error}</div>}
+        {terminal && (
           <button
             onClick={() => { setDeploymentId(null); setStatus(null); setError(''); }}
             className="mt-1 text-gray-400 hover:text-white underline"

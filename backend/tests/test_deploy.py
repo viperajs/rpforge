@@ -198,6 +198,17 @@ class DeployWebFlowTest(unittest.TestCase):
         self.assertIn("https://api.example.com", config)
         self.assertNotIn("http://localhost:8000", config)
 
+    def test_companion_zip_falls_back_to_request_origin_when_unconfigured(self):
+        # Without APP_BASE_URL, the endpoint must not silently keep the
+        # localhost literal — it should bake in the URL the request actually
+        # came in on (here, TestClient's default "http://testserver").
+        os.environ.pop("APP_BASE_URL", None)
+        r = self.client.get("/deploy/companion.zip")
+        self.assertEqual(r.status_code, 200)
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        config = zf.read("rpforge_deploy/config.lua").decode()
+        self.assertIn("http://testserver", config)
+
     def test_exchange_bad_code_rejected(self):
         r = self.client.post("/deploy/exchange", json={
             "code": "NOPE-0000", "server_id": "srv_" + "c" * 32})
@@ -350,6 +361,16 @@ class DeployTokenFlowTest(unittest.TestCase):
                              headers=self._auth(self.token),
                              json={"status": "hacked"})
         self.assertEqual(r.status_code, 400)
+
+    def test_status_report_accepts_action_required_with_instructions(self):
+        r = self.client.post(f"/deploy/status/{self.dep.id}",
+                             headers=self._auth(self.token),
+                             json={"status": "action_required",
+                                   "error": "move deployed/myscript/ to resources/myscript/ and run `ensure myscript`"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.db.refresh(self.dep)
+        self.assertEqual(self.dep.status, "action_required")
+        self.assertIn("ensure myscript", self.dep.error)
 
     def test_status_isolation_other_server_cannot_report(self):
         _, other_token = make_paired_server(self.db, self.user, server_id="srv_" + "c" * 32)

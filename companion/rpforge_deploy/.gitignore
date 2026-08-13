@@ -3,3 +3,4 @@
 .rpforge_server_id
 installed_manifest.json
 deploy_log.txt
+deployed/

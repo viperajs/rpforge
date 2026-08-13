@@ -179,17 +179,24 @@ def build_companion_zip(public_url: str) -> bytes:
 
 # The 4 source files never change between requests (only the process restart
 # picks up an edited companion source), so cache the built zip per public_url
-# rather than re-reading + re-zipping on every download.
+# rather than re-reading + re-zipping on every download. Legitimate deployments
+# only ever produce one or two distinct URLs (APP_BASE_URL, or occasionally a
+# dev localhost fallback) — but since this endpoint is unauthenticated and its
+# URL can fall back to the request's own Host header (see main.py), the cache
+# key isn't fully trusted input. Cap entries so a spoofed-Host flood can't grow
+# this dict unbounded; past the cap we just stop caching, not stop serving.
 _zip_cache: Dict[str, bytes] = {}
 _zip_cache_lock = threading.Lock()
+_ZIP_CACHE_MAX_ENTRIES = 32
 
 
 def cached_companion_zip(public_url: str) -> bytes:
     with _zip_cache_lock:
         cached = _zip_cache.get(public_url)
-    if cached is not None:
-        return cached
+        if cached is not None:
+            return cached
     data = build_companion_zip(public_url)
     with _zip_cache_lock:
-        _zip_cache[public_url] = data
+        if len(_zip_cache) < _ZIP_CACHE_MAX_ENTRIES:
+            _zip_cache[public_url] = data
     return data

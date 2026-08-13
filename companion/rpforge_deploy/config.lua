@@ -20,7 +20,10 @@
 
 Config = {}
 
-Config.apiUrl = GetConvar('rpforge_api_url', 'http://localhost:8000')
+-- Strip trailing slash(es) so httpRequest's `Config.apiUrl .. path` never
+-- produces a doubled slash (e.g. a convar set to ".../" would otherwise turn
+-- '/deploy/exchange' into '..//deploy/exchange', which 404s).
+Config.apiUrl = (GetConvar('rpforge_api_url', 'http://localhost:8000'):gsub('/+$', ''))
 
 -- Poll interval, floored at 10s so a misconfigured convar can't hammer the API.
 local interval = GetConvarInt('rpforge_poll_interval', 30)

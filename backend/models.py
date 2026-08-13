@@ -115,16 +115,22 @@ class DeployPairCode(Base):
 class Deployment(Base):
     """One queued install of a generation's files onto a paired server. Queued by
     the owner from the web UI, polled/fulfilled by that server's companion. Status
-    moves queued → installing → installed | failed; `error` holds the companion's
-    reported console error on failure. No credits are involved — the generation
-    was already paid for at creation time."""
+    moves queued → installing → installed | action_required | failed. The
+    companion can never auto-start a freshly-deployed resource (FXServer's
+    filesystem sandbox blocks a runtime permission grant, and nested resource
+    folders aren't auto-discovered — see companion/rpforge_deploy/server.lua), so
+    a normal successful deploy ends at `action_required`: files are staged inside
+    the companion's own folder and `error` carries the exact manual step (move +
+    `ensure <slug>`) instead of a real error. `failed` is reserved for deploys
+    that didn't even get that far. No credits are involved — the generation was
+    already paid for at creation time."""
     __tablename__ = "deployments"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
     server_id = Column(String, nullable=False, index=True)
     generation_id = Column(Integer, nullable=False, index=True)
-    status = Column(String, default="queued", nullable=False)  # queued|installing|installed|failed
+    status = Column(String, default="queued", nullable=False)  # queued|installing|installed|action_required|failed
     error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)

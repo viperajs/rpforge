@@ -2,18 +2,48 @@
     rpforge_deploy — server-side companion for RP Forge.
 
     Flow: poll GET /deploy/pending → for each queued deployment, GET its files,
-    validate them HARD, write them under resources/<slug>/, refresh + ensure the
-    resource, then POST the result back.
+    validate them HARD, write them into resources/rpforge_deploy/deployed/<slug>/
+    (this resource's OWN folder — see "Sandbox posture" below for why), then POST
+    the result back with the manual step the operator still has to do.
 
-    Security posture: every payload from the API is treated as hostile. The only
-    directory ever written to is resources/<validated-slug>/; filenames are
-    charset/traversal/extension/size checked; a resource folder this companion did
-    not create is never overwritten. See validate* below.
+    Security posture: every payload from the API is treated as hostile. The
+    target slug is validated as a single safe path segment; filenames are
+    charset/traversal/extension/size checked. See validate* below.
+
+    Sandbox posture: FiveM's server-side Lua removes `package` entirely, strips
+    `os` down to time functions only (no os.execute/os.rename), and restricts
+    `io`/SaveResourceFile writes to the CALLING resource's own folder tree.
+    Writing into a resource with a different name requires
+    `add_filesystem_permission rpforge_deploy write <resource>` in server.cfg —
+    and that command is REJECTED if run at runtime (confirmed: "add_filesystem_
+    permission is only executable before the server finished execution"), so
+    there is no way for this companion to self-grant write access to a
+    dynamically-named resource per deployment. The obvious workaround — write
+    the new resource nested inside rpforge_deploy's own folder and let it be
+    auto-discovered — also does not work: FXServer's resource scanner treats
+    the first fxmanifest.lua it finds in a directory as that directory's
+    resource boundary and does not recurse further into it looking for more
+    manifests, so resources/rpforge_deploy/deployed/<slug>/fxmanifest.lua is
+    never discovered as its own resource, with or without a [category]-style
+    bracket folder in between.
+
+    So: every write below targets THIS resource's own folder
+    (deployed/<slug>/...), which SaveResourceFile always permits with no
+    server.cfg changes, no restart, and no per-slug config. That also means a
+    deployment can never collide with or overwrite an unrelated resource —
+    everything lives inside rpforge_deploy's own tree. The tradeoff is that the
+    files aren't live yet: an operator has to move the folder out to
+    resources/<slug>/ and run `ensure <slug>` (or restart) themselves. This
+    file therefore never touches `io`, `os.execute`, `os.rename`, or `package`;
+    all filesystem access goes through LoadResourceFile/SaveResourceFile.
+
+    IMPORTANT: fxmanifest.lua must keep listing server_scripts explicitly
+    (config.lua, server.lua) rather than a glob — a wildcard that swept up
+    deployed/**/*.lua would execute arbitrary generated scripts inside THIS
+    resource's own security context, which defeats the sandbox entirely.
 ]]
 
 local RES = GetCurrentResourceName()
-local IS_WINDOWS = package.config:sub(1, 1) == '\\'
-local SEP = IS_WINDOWS and '\\' or '/'
 
 -- ── local state ─────────────────────────────────────────────────────────────
 local Token = nil       -- deploy token (from convar, cache file, or pairing)
@@ -65,31 +95,37 @@ local function saveManifest()
     SaveResourceFile(RES, 'installed_manifest.json', json.encode(InstalledManifest), -1)
 end
 
+-- Joins Config.apiUrl (already trailing-slash-stripped, see config.lua) with an
+-- endpoint path. Every call site below passes a hardcoded literal, so this is
+-- a bug trap, not user-input validation: a future edit that forgets the
+-- leading slash (or accidentally doubles it) fails loudly here instead of
+-- silently 404ing.
+local function apiUrlFor(path)
+    assert(path:sub(1, 1) == '/' and path:sub(1, 2) ~= '//',
+        'apiUrlFor: path must start with exactly one slash, got: ' .. tostring(path))
+    return Config.apiUrl .. path
+end
+
 -- Synchronous HTTP via the FiveM promise/Await bridge. Returns { status, body }.
 local function httpRequest(method, path, body)
     local p = promise.new()
     local headers = { ['Content-Type'] = 'application/json' }
     if Token and #Token > 0 then headers['Authorization'] = 'Bearer ' .. Token end
-    PerformHttpRequest(Config.apiUrl .. path, function(status, resBody)
+    local url = apiUrlFor(path)
+    PerformHttpRequest(url, function(status, resBody)
         p:resolve({ status = status, body = resBody or '' })
     end, method, body and json.encode(body) or '', headers)
-    return Citizen.Await(p)
-end
-
--- ── path / filesystem safety ────────────────────────────────────────────────
-
--- Resolve the server's top-level resources directory from this resource's path.
-local function resourcesRoot()
-    local p = GetResourcePath(RES):gsub('\\', '/')
-    local root, from = nil, 1
-    while true do
-        local s = p:find('/resources/', from, true)
-        if not s then break end
-        root = p:sub(1, s + #'/resources' - 1)  -- keep '.../resources'
-        from = s + 1
+    local res = Citizen.Await(p)
+    if res.status == 0 then
+        log(('Could not reach %s. If RP Forge runs on a different machine, add: ' ..
+            'set rpforge_api_url "http://<host>:8000" to server.cfg before ensure rpforge_deploy.'):format(url))
+    elseif res.status == 404 then
+        log(('404 Not Found: %s — check rpforge_api_url and that the companion matches the backend version.'):format(url))
     end
-    return root
+    return res
 end
+
+-- ── resource-name / filename safety ─────────────────────────────────────────
 
 -- A resource folder name must be a single safe path segment: lowercase
 -- alphanumerics, dash, underscore only. No separators, no dots, no traversal.
@@ -123,29 +159,18 @@ local function validateFileName(fname)
     return true
 end
 
-local function pathExists(path)
-    -- os.rename(x, x) succeeds iff x exists (works for dirs cross-platform).
-    local ok = os.rename(path, path)
-    return ok == true
-end
-
-local function mkdirp(dir)
-    local native = IS_WINDOWS and dir:gsub('/', '\\') or dir
-    if IS_WINDOWS then
-        os.execute('mkdir "' .. native .. '" 2> nul')
-    else
-        os.execute('mkdir -p "' .. native .. '"')
+-- Write one file under this resource's OWN "deployed/<slug>/" tree via the
+-- sanctioned native. Because the target is always RES itself, the sandbox's
+-- cross-resource write restriction never applies here — no permission grant,
+-- no server.cfg edit, no restart. A false return means something else is
+-- wrong on the host (disk full, read-only mount, etc.), not a permission gap.
+local function writeDeployedFile(slug, fileName, content)
+    local path = 'deployed/' .. slug .. '/' .. fileName
+    local ok = SaveResourceFile(RES, path, content, -1)
+    if not ok then
+        return false, ('SaveResourceFile refused unexpectedly for %s (not a permission issue — ' ..
+            'writes stay inside this resource\'s own folder). Check disk space/permissions on the host.'):format(path)
     end
-end
-
-local function writeFile(absPath, content)
-    -- ensure parent dir (for nested files like html/index.html)
-    local parent = absPath:gsub('/[^/]*$', '')
-    mkdirp(parent)
-    local fh, err = io.open(absPath, 'wb')
-    if not fh then return false, tostring(err) end
-    fh:write(content)
-    fh:close()
     return true
 end
 
@@ -217,40 +242,25 @@ local function installDeployment(dep)
         return
     end
 
-    local root = resourcesRoot()
-    if not root then
-        reportStatus(deploymentId, 'failed', 'companion could not locate the resources directory')
-        return
-    end
-    local targetDir = root .. '/' .. slug
+    -- No conflict check needed: every write below lands inside RES's own
+    -- deployed/<slug>/ tree, which nothing else on the server can write into
+    -- or collide with. Re-deploying the same slug just overwrites our own
+    -- prior copy in place — see InstalledManifest below.
 
-    -- Never clobber a resource this companion did not create.
-    if pathExists(targetDir) and not InstalledManifest[slug] then
-        local reason = ("target resource '%s' already exists and was not created by rpforge_deploy — refusing to overwrite"):format(slug)
-        log('CONFLICT: ' .. reason)
-        reportStatus(deploymentId, 'failed', reason)
-        return
-    end
-
-    -- Write every file. SQL files are written but NEVER executed.
+    -- Write every file into deployed/<slug>/. SQL files are written but NEVER
+    -- executed.
     local written, sqlFiles = {}, {}
     for _, f in ipairs(files) do
-        local absPath = targetDir .. '/' .. f.name
-        -- Belt-and-suspenders: the resolved path must stay under targetDir.
-        if absPath:sub(1, #targetDir + 1) ~= (targetDir .. '/') then
-            reportStatus(deploymentId, 'failed', 'path escaped the resource directory: ' .. f.name)
-            return
-        end
-        local wok, werr = writeFile(absPath, f.content or '')
+        local wok, werr = writeDeployedFile(slug, f.name, f.content or '')
         if not wok then
-            reportStatus(deploymentId, 'failed', ('failed to write %s: %s'):format(f.name, werr))
+            log(('WRITE FAILED: deployment %s — %s'):format(deploymentId, werr))
+            reportStatus(deploymentId, 'failed', werr)
             return
         end
         written[#written + 1] = f.name
         if f.name:lower():match('%.sql$') then sqlFiles[#sqlFiles + 1] = f.name end
     end
 
-    -- Record BEFORE ensure so a later re-deploy of the same slug is allowed.
     InstalledManifest[slug] = {
         deployment_id = deploymentId,
         generation_id = dep.generation_id,
@@ -258,28 +268,21 @@ local function installDeployment(dep)
         files = written,
     }
     saveManifest()
-    log(('deployment %s: wrote %d file(s) to resources/%s [%s]'):format(
-        deploymentId, #written, slug, table.concat(written, ', ')))
+    local dest = ('resources/%s/deployed/%s'):format(RES, slug)
+    log(('deployment %s: wrote %d file(s) to %s [%s]'):format(
+        deploymentId, #written, dest, table.concat(written, ', ')))
 
-    -- Refresh so the server discovers the new folder, then start it.
-    ExecuteCommand('refresh')
-    Citizen.Wait(500)
-    ExecuteCommand('ensure ' .. slug)
-    Citizen.Wait(1500)
-
-    local state = GetResourceState(slug)
-    if state == 'started' then
-        if #sqlFiles > 0 then
-            log(('NOTE: deployment %s includes SQL (%s) — import it manually; it was NOT executed'):format(
-                deploymentId, table.concat(sqlFiles, ', ')))
-        end
-        reportStatus(deploymentId, 'installed', '')
-        log(('deployment %s installed and started: %s'):format(deploymentId, slug))
-    else
-        local reason = ("resource '%s' did not start (state: %s) — check the server console"):format(slug, tostring(state))
-        log('ENSURE FAILED: ' .. reason)
-        reportStatus(deploymentId, 'failed', reason)
+    -- Nested resources are never auto-discovered by FXServer (see the file
+    -- header) — the operator has to move the folder out and start it
+    -- themselves. Tell them exactly what to do.
+    local instructions = ("Files staged at %s — move that folder to resources/%s/ and run " ..
+        "`ensure %s` (or restart the server) to go live."):format(dest, slug, slug)
+    if #sqlFiles > 0 then
+        instructions = instructions .. (" Contains SQL (%s) — import it manually, it was NOT executed."):format(
+            table.concat(sqlFiles, ', '))
     end
+    reportStatus(deploymentId, 'action_required', instructions)
+    log(('deployment %s: %s'):format(deploymentId, instructions))
 end
 
 -- ── polling ─────────────────────────────────────────────────────────────────
@@ -364,7 +367,8 @@ Citizen.CreateThread(function()
     Token = loadToken()
     InstalledManifest = loadManifest()
 
-    log('started. server_id=' .. ServerId .. ' api=' .. Config.apiUrl ..
+    log('API: ' .. Config.apiUrl)
+    log('started. server_id=' .. ServerId ..
         ' poll=' .. Config.pollInterval .. 's paired=' .. tostring(Token ~= nil))
     if not Token then
         print('[rpforge_deploy] not paired yet. Run `rpforge_pair <code>` in the console (code from the RP Forge web UI).')

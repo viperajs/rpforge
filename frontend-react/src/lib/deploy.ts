@@ -7,7 +7,7 @@ export interface PairedServer {
   created_at: string | null;
 }
 
-export type DeploymentStatus = 'queued' | 'installing' | 'installed' | 'failed';
+export type DeploymentStatus = 'queued' | 'installing' | 'installed' | 'action_required' | 'failed';
 
 export interface DeploymentState {
   deployment_id: number;

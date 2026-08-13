@@ -225,8 +225,8 @@ class DeployQueueRequest(BaseModel):
     server_id: str = Field(min_length=8, max_length=64)
 
 class DeployStatusRequest(BaseModel):
-    status: str = Field(max_length=20)                     # installed | failed
-    error: Optional[str] = Field(default="", max_length=4000)
+    status: str = Field(max_length=20)                     # installed | action_required | failed
+    error: Optional[str] = Field(default="", max_length=4000)  # also carries action_required's manual-step text
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -938,14 +938,31 @@ def _serialize_server(s: DeployServer) -> dict:
 
 
 @app.get("/deploy/companion.zip", tags=["deploy"])
-async def deploy_companion_zip(_: None = Depends(limit_deploy_companion)):
+async def deploy_companion_zip(request: Request, _: None = Depends(limit_deploy_companion)):
     """Download the rpforge_deploy companion resource, ready to drop into
     resources/. No auth — the zip carries no secrets, pairing is a separate
     one-time-code step. Per-IP rate-limited since there's no token/user to key
     on. The API URL baked into config.lua is the same public origin used for
-    email verification links (APP_BASE_URL). Zip bytes are cached per URL —
-    the 4 source files never change between requests."""
-    public_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    email verification links (APP_BASE_URL) when that's set. If it isn't, we
+    fall back to the URL this very request came in on (request.base_url)
+    rather than a hardcoded localhost literal — better than nothing in
+    production behind a real domain, but still logged as a warning because
+    it's a guess: behind a reverse proxy without forwarded-host headers, or
+    when the FiveM server installing this zip is on a different
+    machine/network than whatever fetched it, that guess can be wrong. Zip
+    bytes are cached per URL — the 4 source files never change between
+    requests."""
+    configured_url = os.getenv("APP_BASE_URL")
+    if configured_url:
+        public_url = configured_url.rstrip("/")
+    else:
+        public_url = str(request.base_url).rstrip("/")
+        logger.warning(
+            "APP_BASE_URL is not set — baking this request's own origin (%s) into the "
+            "companion zip's config.lua. Set APP_BASE_URL explicitly if the FiveM server "
+            "installing this zip won't be able to reach the backend at that address.",
+            public_url,
+        )
     data = cached_companion_zip(public_url)
     return StreamingResponse(
         io.BytesIO(data),
@@ -1085,7 +1102,8 @@ async def deploy_status_get(
     db: Session = Depends(get_db),
 ):
     """Poll a deployment's status from the web UI (queued/installing/installed/
-    failed + error). Owner-only."""
+    action_required/failed + error — for action_required, `error` holds the
+    manual step the operator still needs to take). Owner-only."""
     dep = (
         db.query(Deployment)
         .filter(Deployment.id == deployment_id, Deployment.user_id == current_user.id)
@@ -1179,15 +1197,15 @@ async def deploy_status_report(
     server: DeployServer = Depends(_deploy_rate_limit),
     db: Session = Depends(get_db),
 ):
-    """Companion reports the install outcome. Only installed|failed are accepted,
-    and only for a deployment owned by this token's server."""
-    if req.status not in ("installed", "failed"):
-        raise HTTPException(status_code=400, detail="status must be 'installed' or 'failed'")
+    """Companion reports the install outcome. Only installed|action_required|failed
+    are accepted, and only for a deployment owned by this token's server."""
+    if req.status not in ("installed", "action_required", "failed"):
+        raise HTTPException(status_code=400, detail="status must be 'installed', 'action_required', or 'failed'")
     dep = db.query(Deployment).filter(Deployment.id == deployment_id).first()
     if dep is None or dep.server_id != server.server_id:
         raise HTTPException(status_code=404, detail="Deployment not found")
     dep.status = req.status
-    dep.error = (req.error or "").strip()[:4000] if req.status == "failed" else ""
+    dep.error = (req.error or "").strip()[:4000] if req.status in ("failed", "action_required") else ""
     dep.updated_at = datetime.utcnow()
     db.commit()
     return {"deployment_id": dep.id, "status": dep.status}
