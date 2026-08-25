@@ -33,6 +33,46 @@ opens are photorealistic, so that setting is the one to consider. Nothing in
 the videos' own text claims gameplay — the footage on screen after the open is
 real screen capture of the generator.
 
+## Shorts (9:16)
+
+`shorts/` holds a vertical recut of each video, 1080x1920, for YouTube Shorts,
+Reels and TikTok:
+
+| Short | Length |
+|---|---|
+| `shorts/rpforge-heist-short.mp4` | 35s |
+| `shorts/rpforge-hud-short.mp4` | 30s |
+| `shorts/rpforge-mdt-short.mp4` | 29s |
+
+These are not letterboxed crops of the landscape cut. Each is rebuilt for a
+phone: the cold open is centre-cropped to 9:16, the title and outro cards are
+re-rendered at 1080x1920, and the body frames the generator's code panel as a
+1080x1080 window over a blurred backdrop, with the hook above it and the
+feature line below. The panel crop (`620x620` at `695,290` in the capture) is
+the same in the streaming and finished-result layouts, so the window never
+jumps.
+
+All under 60s, so they qualify as Shorts. Silent — add music on upload.
+
+## Covers
+
+`covers/` holds:
+
+| File | Size | Use |
+|---|---|---|
+| `covers/short-heist.png` | 1080x1920 | Shorts cover |
+| `covers/short-hud.png` | 1080x1920 | Shorts cover |
+| `covers/short-mdt.png` | 1080x1920 | Shorts cover |
+| `covers/channel-banner.png` | 2560x1440 | Channel banner |
+
+The landscape thumbnails for the normal videos are still in `thumbnails/`
+(1280x720).
+
+The banner is built to YouTube's crop rules: every element sits inside the
+centre **1546x423** safe area, which is the only region guaranteed to survive
+on a TV or phone. The headline is set on a single line for that reason — at a
+larger size it wrapped, overflowed the safe box and got cropped.
+
 ---
 
 ## 1 — Bank Heist
