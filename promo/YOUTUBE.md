@@ -5,8 +5,16 @@ Files in this folder:
 | Video | Length | Thumbnail |
 |---|---|---|
 | `rpforge-heist.mp4` | 44s | `thumbnails/heist.png` |
+| `rpforge-heist-broll.mp4` | 54s | `thumbnails/heist.png` |
 | `rpforge-hud.mp4` | 38s | `thumbnails/hud.png` |
 | `rpforge-mdt.mp4` | 38s | `thumbnails/mdt.png` |
+
+`rpforge-heist-broll.mp4` is the same heist cut with a 10-second AI-generated
+cold open in front of it (Kling 3.0 Turbo, 1080p, 20 Higgsfield credits): a
+cinematic bank-vault push-in with red emergency lighting. It carries a burned-in
+`AI-generated intro — not gameplay footage` caption for its whole duration, so
+the hook cannot be read as footage of the script running. Pick this one **or**
+the plain `rpforge-heist.mp4`, not both.
 
 1920×1080, H.264, 30 fps, no audio track — add music in your editor, or upload
 as-is. Thumbnails are 1280×720.
