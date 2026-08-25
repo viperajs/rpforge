@@ -7,14 +7,23 @@ Files in this folder:
 | `rpforge-heist.mp4` | 44s | `thumbnails/heist.png` |
 | `rpforge-heist-broll.mp4` | 54s | `thumbnails/heist.png` |
 | `rpforge-hud.mp4` | 38s | `thumbnails/hud.png` |
+| `rpforge-hud-broll.mp4` | 48s | `thumbnails/hud.png` |
 | `rpforge-mdt.mp4` | 38s | `thumbnails/mdt.png` |
+| `rpforge-mdt-broll.mp4` | 48s | `thumbnails/mdt.png` |
 
-`rpforge-heist-broll.mp4` is the same heist cut with a 10-second AI-generated
-cold open in front of it (Kling 3.0 Turbo, 1080p, 20 Higgsfield credits): a
-cinematic bank-vault push-in with red emergency lighting. It carries a burned-in
-`AI-generated intro — not gameplay footage` caption for its whole duration, so
-the hook cannot be read as footage of the script running. Pick this one **or**
-the plain `rpforge-heist.mp4`, not both.
+Each `-broll` file is the same cut with a 10-second AI-generated cold open in
+front of it (Kling 3.0 Turbo, 1080p, 20 Higgsfield credits each — 60 total):
+
+| Video | Cold open |
+|---|---|
+| heist | bank vault push-in, red emergency lighting |
+| hud | sports car through a neon rain-slicked city at night |
+| mdt | patrol-car interior, glowing terminal, blue/red lights through rain |
+
+Every cold open carries a burned-in `AI-generated intro — not gameplay footage`
+caption for its whole duration, so the hook cannot be read as footage of the
+script running. For each script upload the `-broll` version **or** the plain
+one, not both — same thumbnail and description either way.
 
 1920×1080, H.264, 30 fps, no audio track — add music in your editor, or upload
 as-is. Thumbnails are 1280×720.
