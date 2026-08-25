@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Stat rings (bottom right) -->
+    <div id="hud" class="hud">
+        <div id="rings" class="rings"></div>
+
+        <!-- Vehicle panel (bottom centre) -->
+        <div id="vehicle" class="vehicle hidden">
+            <div class="veh-inner">
+                <div class="speedo">
+                    <svg viewBox="0 0 120 120">
+                        <circle class="track" cx="60" cy="60" r="52"></circle>
+                        <circle id="speed-arc" class="arc speed" cx="60" cy="60" r="52"></circle>
+                    </svg>
+                    <div class="speed-readout">
+                        <span id="speed-val">0</span>
+                        <span id="speed-unit" class="unit">km/h</span>
+                    </div>
+                </div>
+                <div class="veh-bars">
+                    <div class="bar-row">
+                        <span class="bar-label">FUEL</span>
+                        <div class="bar"><div id="fuel-fill" class="bar-fill fuel"></div></div>
+                    </div>
+                    <div class="bar-row">
+                        <span class="bar-label">ENGINE</span>
+                        <div class="bar"><div id="engine-fill" class="bar-fill engine"></div></div>
+                    </div>
+                    <div id="seatbelt" class="seatbelt off">SEATBELT</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings menu -->
+    <div id="overlay" class="overlay">
+        <div class="menu">
+            <h2>HUD Settings</h2>
+            <div class="toggles" id="toggles"></div>
+
+            <div class="row unit-row">
+                <span>Speed unit</span>
+                <div class="switch">
+                    <button data-unit="kmh" class="unit-btn active">km/h</button>
+                    <button data-unit="mph" class="unit-btn">mph</button>
+                </div>
+            </div>
+
+            <div class="row scale-row">
+                <span>HUD scale</span>
+                <input id="scale" type="range" min="0.7" max="1.3" step="0.05" value="1">
+                <span id="scale-val" class="scale-val">1.00</span>
+            </div>
+
+            <div class="menu-actions">
+                <button id="save" class="btn primary">Save</button>
+                <button id="close" class="btn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
