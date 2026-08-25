@@ -5,33 +5,33 @@ Files in this folder:
 | Video | Length | Thumbnail |
 |---|---|---|
 | `rpforge-heist.mp4` | 44s | `thumbnails/heist.png` |
-| `rpforge-heist-broll.mp4` | 54s | `thumbnails/heist.png` |
+| `rpforge-heist-broll.mp4` | 48s | `thumbnails/heist.png` |
 | `rpforge-hud.mp4` | 38s | `thumbnails/hud.png` |
-| `rpforge-hud-broll.mp4` | 48s | `thumbnails/hud.png` |
+| `rpforge-hud-broll.mp4` | 42s | `thumbnails/hud.png` |
 | `rpforge-mdt.mp4` | 38s | `thumbnails/mdt.png` |
-| `rpforge-mdt-broll.mp4` | 48s | `thumbnails/mdt.png` |
+| `rpforge-mdt-broll.mp4` | 42s | `thumbnails/mdt.png` |
 
-Each `-broll` file is the same cut with a 10-second AI-generated cold open in
-front of it (Kling 3.0 Turbo, 1080p, 20 Higgsfield credits each — 60 total):
+Each `-broll` file is the same cut behind a ~4-second cinematic cold open
+(Minimax Hailuo 2.3, 1080p, 10 Higgsfield credits each — 30 total):
 
 | Video | Cold open |
 |---|---|
-| heist | bank vault push-in, red emergency lighting |
-| hud | sports car through a neon rain-slicked city at night |
-| mdt | patrol-car interior, glowing terminal, blue/red lights through rain |
+| heist | vault door cracking open, light spilling out, sparks and smoke |
+| hud | supercar accelerating through a neon rain-slicked city at night |
+| mdt | patrol-car interior, camera swinging onto a glowing terminal in the rain |
 
-Every cold open carries a burned-in `AI-generated intro — not gameplay footage`
-caption for its whole duration, so the hook cannot be read as footage of the
-script running. For each script upload the `-broll` version **or** the plain
-one, not both — same thumbnail and description either way.
+**Why 4 seconds:** 50-60% of viewer drop-off happens in the first three
+seconds, and the guidance is to keep an intro under 5 seconds or cut it
+entirely. The earlier 10-second opens were long enough to cause that cliff.
 
-1920×1080, H.264, 30 fps, no audio track — add music in your editor, or upload
-as-is. Thumbnails are 1280×720.
+For each script upload the `-broll` version **or** the plain one, not both —
+same thumbnail and description either way.
 
-**What the footage is:** a real screen recording of RP Forge generating each
-resource, sped up (2.5× during the prompt, 14× during generation, 2× on the
-result). Nothing is mocked. **There is no gameplay footage** — none of these
-scripts has been run in game, so don't add a voiceover claiming otherwise.
+**Before you upload:** YouTube Studio has an "altered or synthetic content"
+disclosure setting that applies to realistic synthetic footage. These cold
+opens are photorealistic, so that setting is the one to consider. Nothing in
+the videos' own text claims gameplay — the footage on screen after the open is
+real screen capture of the generator.
 
 ---
 
