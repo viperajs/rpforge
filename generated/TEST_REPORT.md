@@ -56,14 +56,45 @@ key authenticates and all 23 resources are found, but the server dies at
 endpoints even on IPv4 addresses. That is an environment limit, not a fault in
 the scripts — on any normal host the boot would proceed.
 
+## NUI testing (the client-side UI)
+
+FiveM's NUI is a Chromium browser, which is the one piece of the client side
+that *can* be exercised without the game. `backend/tools/nui_harness.js` stubs
+what FiveM injects into an NUI page — `GetParentResourceName()` and the
+`fetch`-based callback bridge — so each resource's `html/` can be loaded,
+driven with the same messages `client.lua` posts, and its callbacks captured.
+
+```
+node backend/tools/test_nui_heist.js     # plays the vault minigame, 13 assertions
+node backend/tools/record_nui.js <slug>  # records the UI being used
+```
+
+All three NUIs load with **zero JavaScript errors**, and:
+
+- **The vault minigame is winnable.** It opens on `{action:'open'}`, builds the
+  5x5 grid, marks the node columns, rejects a disconnected path and decrements
+  the attempt counter, clears the selection, accepts a genuinely connected
+  path, posts `minigameResult {success:true}` back to the resource, and closes.
+  13/13 assertions pass.
+- **The HUD renders and animates** — six status rings plus the vehicle panel
+  with speedometer, fuel, engine and seatbelt. Note `updateVehicle()` requires
+  `v.driving` and `v.unit`; the panel stays hidden without them.
+- **The MDT works end to end** — citizen search renders cards with licences,
+  criminal record and registered vehicles (including the STOLEN flag), plate
+  lookup, the incident-report list and filing form, and active warrants with
+  Mark as Served.
+
+Recordings of all three are in `promo/nui-demos/`.
+
 ## What is still NOT tested — read this before shipping
 
-**No client-side code has ever run.** Client scripts only load when a real
+**No client-side *Lua* has ever run**, and the NUI was driven by mocked data
+rather than a live server. Client scripts only load when a real
 player connects, and there was no GTA V client, so nothing here proves:
 
-- that the NUI renders, that the heist minigame is winnable, or that the HUD draws
 - that the vault coordinates in `config.lua` point at the real Pacific Standard door
-- that the MDT opens in game and its tabs populate
+- that `client.lua` opens the NUI at the right moment, or handles the result
+- that the ped/prop/blip natives the client uses behave as intended
 - that any of the client/server round trips behave under real latency
 
 The harness mocks qb-core and ox_lib, so it proves the code *calls* those APIs
