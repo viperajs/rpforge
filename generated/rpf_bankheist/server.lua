@@ -2,6 +2,10 @@ local QBCore = exports['qb-core']:GetCoreObject()
 
 local doorLockout = 0          -- global timestamp until which the door is locked (ms)
 local activeCrew = {}          -- src -> true, players allowed to grab loot this run
+-- Stacks each player may still claim this run. The grab debounce only limits
+-- how FAST grabLoot can be called; without this counter a modded client can
+-- keep firing the event and mint dirty money indefinitely.
+local grabsLeft = {}
 local sharePerPlayer = 0       -- computed dirty-money share per crew member
 
 local function countPolice()
@@ -147,6 +151,8 @@ RegisterNetEvent('ps_heist:drillComplete', function()
     if crewCount < 1 then crewCount = 1 end
     sharePerPlayer = math.floor(total / crewCount)
 
+    grabsLeft[src] = Config.LootStacks
+
     TriggerClientEvent('ps_heist:spawnLoot', src)
 end)
 
@@ -157,9 +163,13 @@ RegisterNetEvent('ps_heist:grabLoot', function()
     local src = source
     if not activeCrew[src] then return end
 
+    if (grabsLeft[src] or 0) <= 0 then return end
     if grabCooldown[src] then return end
     grabCooldown[src] = true
     Citizen.SetTimeout(300, function() grabCooldown[src] = nil end)
+
+    grabsLeft[src] = grabsLeft[src] - 1
+    if grabsLeft[src] <= 0 then activeCrew[src] = nil end
 
     local player = QBCore.Functions.GetPlayer(src)
     if not player then return end
@@ -179,4 +189,5 @@ AddEventHandler('playerDropped', function()
     local src = source
     activeCrew[src] = nil
     grabCooldown[src] = nil
+    grabsLeft[src] = nil
 end)
