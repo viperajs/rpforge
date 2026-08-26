@@ -73,33 +73,38 @@ centre **1546x423** safe area, which is the only region guaranteed to survive
 on a TV or phone. The headline is set on a single line for that reason — at a
 larger size it wrapped, overflowed the safe box and got cropped.
 
-## Walkthrough — "How it works"
+## Walkthrough videos — "How it works"
 
-The onboarding video: how to start, what you get, ending on Coming Soon.
+The onboarding format: how to start, what you get, ending on Coming Soon.
+**One per script**, each using that script's own generation footage and its own
+NUI, plus a combined version covering all three.
 
-| File | Ratio | Length | Cover |
+| Script | 16:9 | 9:16 Short | Covers |
 |---|---|---|---|
-| `rpforge-how-it-works.mp4` | 16:9 | 95s | `covers/howto.png` (1280x720) |
-| `shorts/rpforge-how-it-works-short.mp4` | 9:16 | 55s | `covers/howto-short.png` (1080x1920) |
+| Bank heist | `rpforge-heist-howto.mp4` (77s) | `shorts/rpforge-heist-howto-short.mp4` (51s) | `covers/heist-howto.png` · `covers/heist-howto-short.png` |
+| HUD | `rpforge-hud-howto.mp4` (69s) | `shorts/rpforge-hud-howto-short.mp4` (46s) | `covers/hud-howto.png` · `covers/hud-howto-short.png` |
+| Police MDT | `rpforge-mdt-howto.mp4` (72s) | `shorts/rpforge-mdt-howto-short.mp4` (48s) | `covers/mdt-howto.png` · `covers/mdt-howto-short.png` |
+| All three | `rpforge-how-it-works.mp4` (95s) | `shorts/rpforge-how-it-works-short.mp4` (55s) | `covers/howto.png` · `covers/howto-short.png` |
 
-Structure — every step card is followed by the real footage of that step:
+Landscape covers are 1280x720, Shorts covers 1080x1920. Every Short is under
+the 60s limit. All silent — add music on upload.
 
-1. **How RP Forge works** — logo, one-line promise
+Structure, identical across all of them, with each step card followed by the
+real footage of that step:
+
+1. **&lt;Script&gt;, built by AI** — logo, what it is
 2. **1 · Pick your framework** — the framework and model-tier pickers
-3. **2 · Describe it in plain English** — the prompt being typed
+3. **2 · Describe it in plain English** — that script's brief being typed
 4. **3 · Hit Generate** — the generation streaming live
 5. **What you get** — the finished 9-file resource and its file tabs
-6. **And the UI actually works** — the generated NUIs running: the vault
-   minigame being played and won, the HUD, the MDT
+6. **And the UI actually works** — that script's NUI running
 7. **Coming Soon**
 
-Nothing is mocked up: the app footage is a real generation, and the NUI footage
-is the generated interfaces actually running (see `nui-demos/`). Both cuts are
-silent — add music on upload.
+Nothing is mocked up: the app footage is each script's real generation run, and
+the NUI footage is the generated interfaces actually running (`nui-demos/`).
 
-The Short is 55s, inside the Shorts limit. Its step-1 segment frames the *left*
-control column of the app rather than the output panel, so the card and the
-footage are showing the same thing.
+Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
+<end> <wide|tall>`, so re-cutting any of them is one command.
 
 ---
 
