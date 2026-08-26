@@ -73,6 +73,34 @@ centre **1546x423** safe area, which is the only region guaranteed to survive
 on a TV or phone. The headline is set on a single line for that reason — at a
 larger size it wrapped, overflowed the safe box and got cropped.
 
+## Walkthrough — "How it works"
+
+The onboarding video: how to start, what you get, ending on Coming Soon.
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-how-it-works.mp4` | 16:9 | 95s | `covers/howto.png` (1280x720) |
+| `shorts/rpforge-how-it-works-short.mp4` | 9:16 | 55s | `covers/howto-short.png` (1080x1920) |
+
+Structure — every step card is followed by the real footage of that step:
+
+1. **How RP Forge works** — logo, one-line promise
+2. **1 · Pick your framework** — the framework and model-tier pickers
+3. **2 · Describe it in plain English** — the prompt being typed
+4. **3 · Hit Generate** — the generation streaming live
+5. **What you get** — the finished 9-file resource and its file tabs
+6. **And the UI actually works** — the generated NUIs running: the vault
+   minigame being played and won, the HUD, the MDT
+7. **Coming Soon**
+
+Nothing is mocked up: the app footage is a real generation, and the NUI footage
+is the generated interfaces actually running (see `nui-demos/`). Both cuts are
+silent — add music on upload.
+
+The Short is 55s, inside the Shorts limit. Its step-1 segment frames the *left*
+control column of the app rather than the output panel, so the card and the
+footage are showing the same thing.
+
 ---
 
 ## 1 — Bank Heist
