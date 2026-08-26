@@ -108,6 +108,144 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Descriptions — walkthrough videos
+
+Chapters below are checked against the real cut and against YouTube's rules:
+first chapter at 0:00, at least three, none shorter than 10 seconds. Replace
+`[YOUR LINK]` before uploading.
+
+## 1 — Bank Heist walkthrough (`rpforge-heist-howto.mp4`, 1:17)
+
+**Title**
+> I described a bank heist to my AI — it wrote all 9 files
+
+**Description**
+```
+I built an AI that writes complete FiveM resources from a plain-English description. Not snippets. The whole resource.
+
+In this video I ask it for a Pacific Standard bank heist on QBCore: thermite required, at least 4 police online, an NUI circuit-tracing minigame on the vault door, a drilling progress bar, a dirty-money payout, and a 2-hour cooldown stored in MySQL so it can't be farmed.
+
+It wrote 9 files — fxmanifest.lua, config.lua, client.lua, server.lua, sql/install.sql, a full html/css/js NUI, and a README.
+
+At the end you can see the generated minigame actually running: tracing a path across the grid, a failed attempt burning one of the three tries, then a winning path.
+
+Everything here is real screen capture — the generator running, and the generated UI running. There's no gameplay footage in this one.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 What it is, and picking the framework
+0:20 Describing the heist in plain English
+0:30 The AI writes every file
+0:44 What you actually get
+0:59 The minigame, running
+
+#FiveM #QBCore #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem scripts, qbcore, qbcore scripts, fivem bank heist, fivem heist script, fivem nui, gta rp, fivem development, fivem ai, ai code generation, fivem server, roleplay server, fivem resource`
+
+## 2 — HUD walkthrough (`rpforge-hud-howto.mp4`, 1:09)
+
+**Title**
+> My AI built a complete FiveM HUD from one paragraph
+
+**Description**
+```
+One prompt, one complete QBCore HUD resource — written by an AI I built.
+
+I asked for circular status rings (health, armour, hunger, thirst, stamina, voice), a vehicle panel with speedometer, fuel, engine health and seatbelt, a settings menu to toggle each element, kmh/mph switching, HUD scale, and per-player preferences saved to MySQL and reloaded on join.
+
+It wrote 9 files including the full NUI and the SQL schema. The server side clamps the scale, coerces the booleans and uses prepared statements, so a modded client can't push junk into your database.
+
+At the end you can see the generated HUD actually running — rings draining, speedometer climbing, fuel and engine bars, seatbelt indicator.
+
+Real screen capture throughout: the generator, then the generated interface.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 What it is, and picking the framework
+0:19 Describing the HUD
+0:30 The AI writes every file
+0:42 What you actually get
+0:55 The HUD, running
+
+#FiveM #QBCore #FiveMHUD #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem hud, qbcore hud, fivem scripts, qbcore scripts, fivem ui, fivem nui, gta rp, fivem development, fivem ai, ai code generation, fivem server, roleplay server`
+
+## 3 — Police MDT walkthrough (`rpforge-mdt-howto.mp4`, 1:12)
+
+**Title**
+> My AI wrote a full police MDT for FiveM — citizens, vehicles, reports, warrants
+
+**Description**
+```
+A mobile data terminal is one of the bigger things you can ask for on a QBCore server. Four tabs, a lot of database work, and every write has to be validated server-side or your officers can be spoofed.
+
+I described it in one paragraph and the AI I built wrote the whole resource: citizen search with licences and criminal record, plate lookup with registered owner and stolen flag, incident reports with charges, and active warrants you can mark as served — plus the SQL schema for every table.
+
+Every callback re-checks the officer's job and rank on the server and uses parameterised queries. Nothing is trusted from the NUI.
+
+At the end you can see the generated MDT actually running — searching a citizen, pulling up their record and registered vehicles with the stolen flag, then reports and warrants.
+
+Real screen capture throughout: the generator, then the generated interface.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 What it is, and picking the framework
+0:21 Describing the MDT
+0:31 The AI writes every file
+0:41 What you actually get
+0:54 The MDT, running
+
+#FiveM #QBCore #FiveMPolice #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem mdt, police mdt, qbcore mdt, fivem police scripts, qbcore scripts, fivem scripts, gta rp, fivem development, fivem ai, ai code generation, fivem server, roleplay server`
+
+## Shorts descriptions
+
+Shorts don't use chapters and the description is barely shown — keep it to a
+line plus tags.
+
+**Heist Short**
+```
+I described a bank heist to my AI and it wrote all 9 files — Lua, NUI minigame, SQL schema. The minigame at the end is the generated one, running. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #GTARP #FiveMScripts #AI
+```
+
+**HUD Short**
+```
+One paragraph in, a complete QBCore HUD out — rings, vehicle panel, saved settings, 9 files. That's the generated HUD running at the end. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #FiveMHUD #GTARP #AI
+```
+
+**MDT Short**
+```
+Citizens, vehicles, reports, warrants — a full police MDT written by AI from one paragraph. The terminal at the end is the generated one. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #FiveMPolice #GTARP #AI
+```
+
+## Pinned comment (all six)
+
+```
+These resources are generated and statically validated — Lua and JS
+syntax-checked, manifest verified, server logic and the NUI both exercised.
+They have not been run on a live FiveM server in this video. Test on your own
+dev server before going live.
+```
+
+---
+
+# Descriptions — original promo cuts
+
 ## 1 — Bank Heist
 
 **Title**
