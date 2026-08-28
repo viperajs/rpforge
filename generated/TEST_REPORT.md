@@ -213,3 +213,24 @@ re-proves the cap holds (200 grab calls pay $36,396 against a $40,000 ceiling).
 `ESX.GetPlayerFromId`, `ESX.GetExtendedPlayers`, and the `xPlayer` money/item
 methods) on top of the same harness, so the converted code runs through the
 identical scenarios the QBCore original passes.
+
+## Deploy to Server — what was exercised
+
+Filming the deploy flow required draining the queue, which on a real setup is
+the companion resource's job. `scratchpad/mock_companion.py` stands in for it,
+speaking the same three endpoints (`/deploy/pending`, `/deploy/files/{id}`,
+`/deploy/status/{id}`) with the same path and size rules server.lua enforces.
+
+Exercised for real: pairing, the code exchange, queueing, the status moving
+`queued → installing → action_required`, and the file payload — 9 files,
+22,174 bytes, staged under `deployed/a-pacific-standard-bank/`. The slug is
+24 chars with no `rpforge_` prefix, matching `deploy.slugify_resource`.
+
+**Deploying cost 0 credits** — the balance was 84 before and after, confirming
+nothing in `/deploy/*` touches the credit ledger.
+
+**Still unverified:** the companion resource itself. Nothing here ran
+`server.lua` in a FiveM Lua runtime, so `SaveResourceFile` behaviour, the
+sandbox's filesystem permissions and the resource scanner are all as
+un-exercised as before. The stand-in proves the *server-side API contract*, not
+the FiveM side.

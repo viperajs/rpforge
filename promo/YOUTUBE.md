@@ -108,6 +108,56 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Description — Deploy to Server
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-deploy.mp4` | 16:9 | 49s | `covers/deploy.png` |
+| `shorts/rpforge-deploy-short.mp4` | 9:16 | 43s | `covers/deploy-short.png` |
+
+**Both have a narration track** — the only videos in the set that aren't silent.
+See `HOW-TO-ADD-SOUND.md`.
+
+**Title**
+> Deploy a FiveM resource to your server straight from the browser
+
+Alternates:
+- I built one-click deploy into my FiveM script generator
+- From browser to server: deploying an AI-generated FiveM resource
+
+**Description**
+```
+Generating a script is only half the job. You still have to get it onto the server.
+
+So I built deploy into RP Forge. Pair your server once, then push any generation to it from the browser — no FTP, no zip, no dragging folders around.
+
+How it works: you drop a small companion resource into your server, run a pairing code in the console, and the server shows up in your dashboard. From then on, every generation has a Deploy button.
+
+Deploying is free. The generation was already paid for when you made it — pushing it to a server doesn't cost another credit.
+
+One honest note, and it's in the video: the last step is manual. FiveM's server sandbox won't let one resource write into another resource's folder at runtime, so the files are staged inside the companion's own folder and you move them into resources/ and run ensure. Everything up to that point is automatic. I'd rather show you that than pretend it's one click.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 Pairing your server
+0:17 Deploying a generation
+0:34 The one manual step
+
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem deploy, fivem server, deploy fivem script, fivem scripts, qbcore, esx, fxserver, fivem resource install, gta rp, fivem development, fivem ai, ai code generation, roleplay server`
+
+**Short description**
+```
+Pair your FiveM server once, then push any generated resource to it from the browser. Deploying is free. Last step's manual — the sandbox won't allow otherwise. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #GTARP #AI
+```
+
+---
+
 # Description — Framework Converter
 
 | File | Ratio | Length | Cover |
