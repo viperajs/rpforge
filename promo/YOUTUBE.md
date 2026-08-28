@@ -108,6 +108,61 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Description — Framework Converter
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-convert.mp4` | 16:9 | 51s | `covers/convert.png` |
+| `shorts/rpforge-convert-short.mp4` | 9:16 | 39s | `covers/convert-short.png` |
+
+**Title**
+> I pasted a whole QBCore resource into my AI and got ESX back
+
+Alternates:
+- Convert a FiveM resource from QBCore to ESX in one paste
+- My AI converts whole FiveM resources between frameworks — 8 files, one click
+
+**Description**
+```
+Converting a FiveM script between frameworks is the boring half of running a server. Every money call, every job check, every event name, across every file — and if you miss one, it breaks quietly.
+
+So I built it into my AI. Paste the whole resource, pick the target framework, done.
+
+In this video I paste the complete 8-file QBCore bank heist — fxmanifest, config, client, server, the NUI and the SQL — and get ESX back in one pass:
+
+exports['qb-core']:GetCoreObject()      →  exports['es_extended']:getSharedObject()
+player.Functions.GetItemByName(item)    →  xPlayer.getInventoryItem(item)
+player.Functions.AddMoney('black_money')→  xPlayer.addAccountMoney('black_money')
+dependencies { 'qb-core' }              →  dependencies { 'es_extended' }
+
+The SQL schema passes through untouched, because it's framework-agnostic — and I checked it byte for byte.
+
+It's one charge for the whole resource, not per file.
+
+I also checked the output rather than trusting it: no QBCore idioms left anywhere in the code, the converted server file loads and runs on an ESX runtime, and the security fix that was in the original is still there afterwards.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 Pasting a whole QBCore resource
+0:17 Converting
+0:28 The converted resource
+0:41 What actually changed
+
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem scripts, qbcore to esx, esx to qbcore, framework converter, fivem converter, qbcore, esx, qbox, convert fivem script, gta rp, fivem development, fivem ai, ai code generation, fivem server, roleplay server`
+
+**Short description**
+```
+Paste a whole QBCore resource, get ESX back — 8 files, one pass, one charge. Every money call and job check rewritten; the SQL left alone. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #ESX #GTARP #AI
+```
+
+---
+
 # Descriptions — walkthrough videos
 
 Chapters below are checked against the real cut and against YouTube's rules:

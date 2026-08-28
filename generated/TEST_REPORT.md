@@ -178,3 +178,38 @@ throughout — no injection surface and no NUI-trusted writes. The HUD clamps
 
 All three assume `qb-core`, `ox_lib` and `oxmysql`. Import each resource's
 `sql/install.sql` before first start.
+
+## Framework conversion — QBCore → ESX
+
+`generated/rpf_bankheist_esx/` is the bank heist run back through RP Forge's
+Framework Converter as a whole-resource paste (8 delimited files in, 9 out —
+it adds its own README). Advanced tier, **4 credits, one charge**, **$0.531**
+of real Anthropic spend.
+
+Checked rather than assumed:
+
+| Check | Result |
+|---|---|
+| `fivem_lint.py` | PASS |
+| QBCore idioms remaining in code | **none** (the only `QBCore` string is the README's own title) |
+| ESX idioms present | `es_extended` ×4, `ESX` ×13, `xPlayer` ×11 |
+| `sql/install.sql` vs source | **byte-identical** |
+| Loads + behaves on an ESX runtime | 11/11 (`backend/tools/test_convert_esx.lua`) |
+
+The conversion is genuinely complete, not cosmetic:
+
+```lua
+exports['qb-core']:GetCoreObject()        -->  exports['es_extended']:getSharedObject()
+player.Functions.GetItemByName(item)      -->  xPlayer.getInventoryItem(item)
+player.Functions.AddMoney('black_money')  -->  xPlayer.addAccountMoney('black_money')
+dependencies { 'qb-core' }                -->  dependencies { 'es_extended' }
+```
+
+Notably the `grabsLeft` loot-claim counter — the fix for the money dupe in
+finding 1 — survived the conversion intact, comment and all, and the ESX suite
+re-proves the cap holds (200 grab calls pay $36,396 against a $40,000 ceiling).
+
+`test_convert_esx.lua` stubs ESX (`GetResourceState`, `getSharedObject`,
+`ESX.GetPlayerFromId`, `ESX.GetExtendedPlayers`, and the `xPlayer` money/item
+methods) on top of the same harness, so the converted code runs through the
+identical scenarios the QBCore original passes.
