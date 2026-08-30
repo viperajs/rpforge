@@ -19,6 +19,9 @@ interface ExpandResult {
   prompt: string;
   framework: string;
   idea: string;
+  /** DISPLAY-ONLY | ECONOMIC | JOB-GATED | UTILITY — decided server-side before
+   *  the model runs, so the user can see which template shaped their prompt. */
+  resource_type?: string;
 }
 
 const EXAMPLE_IDEAS = [
@@ -50,6 +53,7 @@ export default function Generator() {
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [resultFramework, setResultFramework] = useState<Framework>('QBCore');
+  const [resourceType, setResourceType] = useState<string | null>(null);
 
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -71,6 +75,7 @@ export default function Generator() {
       });
       setPrompt(json.result.prompt);
       setResultFramework((json.result.framework as Framework) || framework);
+      setResourceType(json.result.resource_type || null);
       refreshUser();
       notifyCreditsChanged();
       show('Prompt built!', 'success');
@@ -239,7 +244,17 @@ export default function Generator() {
                   <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5" style={{ borderColor: '#f59e0b44', boxShadow: '0 0 0 1px #f59e0b22, 0 4px 24px #f59e0b11' }}>
                     <div className="flex items-start justify-between flex-wrap gap-3">
                       <div>
-                        <h3 className="text-white font-bold text-lg">ScriptForge-ready prompt</h3>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-white font-bold text-lg">ScriptForge-ready prompt</h3>
+                          {resourceType && (
+                            <span
+                              className="badge badge-blue"
+                              title="Resource type — decides which specification template was used"
+                            >
+                              {resourceType}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-gray-500 text-xs mt-1">
                           Editable — tweak anything below, then send it to ScriptForge ({resultFramework}).
                         </p>

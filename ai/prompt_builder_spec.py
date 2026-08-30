@@ -1,0 +1,370 @@
+"""Resource-type classification + templates for the ScriptForge Prompt Builder.
+
+The Prompt Builder runs on the local Ollama model, and a small model asked to
+"expand this idea" drifts in four recurring ways (all observed in real output):
+
+  * HUD components listed under "Items involved" — they are not inventory items
+  * server-side validation demanded for a display-only HUD, which is pure waste
+  * a drug script gated behind the police job for no reason
+  * a QBCore "mission system" invoked, which does not exist
+
+Every one of those is a *type* error: the right specification for a HUD and the
+right specification for a shop have almost nothing in common. So classification
+happens here, in Python, before the model is called — deterministic, testable,
+and impossible for the model to get wrong — and only the winning type's template
+is injected into its system prompt. The model fills a template; it never picks
+one.
+
+Pure string analysis: no I/O beyond reading the ScriptForge system prompt for
+the framework API reference, no model calls. Unit-tested in
+`backend/tests/test_prompt_builder_spec.py`.
+"""
+import re
+from pathlib import Path
+from typing import Optional
+
+DISPLAY_ONLY = "DISPLAY_ONLY"
+ECONOMIC = "ECONOMIC"
+JOB_GATED = "JOB_GATED"
+UTILITY = "UTILITY"
+
+RESOURCE_TYPES = (DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY)
+
+# Human-facing names (these appear in the generated prompt's first line).
+TYPE_LABELS = {
+    DISPLAY_ONLY: "DISPLAY-ONLY",
+    ECONOMIC:     "ECONOMIC",
+    JOB_GATED:    "JOB-GATED",
+    UTILITY:      "UTILITY",
+}
+
+
+# ─── Classification ───────────────────────────────────────────────────────────
+# Signals are matched on word boundaries so "shop" doesn't fire on "workshop"
+# and "cop" doesn't fire on "copy".
+
+_DISPLAY_SIGNALS = (
+    r"hud", r"heads[- ]?up display", r"speedo(?:meter)?", r"fuel gauge",
+    r"gauge", r"minimap", r"mini[- ]map", r"nameplate", r"name tag",
+    r"overlay", r"watermark", r"compass", r"clock", r"indicator",
+    r"notification", r"notify ui", r"toast", r"crosshair", r"seatbelt icon",
+    r"cosmetic", r"status bars?", r"health bar", r"stress bar", r"hunger bar",
+    r"thirst bar", r"voice indicator", r"radio indicator", r"scoreboard",
+)
+
+_ECONOMIC_SIGNALS = (
+    r"shop", r"store", r"market", r"sell(?:ing|s)?", r"buy(?:ing|s)?",
+    r"purchase", r"price", r"cost", r"pay(?:out|check|ment)?", r"salary",
+    r"wage", r"money", r"cash", r"bank", r"black money", r"dirty money",
+    r"launder", r"heist", r"rob(?:bery|bing)?", r"steal(?:ing)?", r"theft",
+    r"drug", r"weed", r"cocaine", r"meth", r"lsd", r"dealer", r"dealing",
+    r"casino", r"gambl(?:e|ing)", r"lottery", r"bet(?:ting)?",
+    r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
+    r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
+    r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice",
+)
+
+_JOB_SIGNALS = (
+    r"police", r"cop", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
+    r"medic", r"paramedic", r"doctor", r"hospital", r"mechanic",
+    r"tow truck", r"towing", r"judge", r"lawyer", r"doj", r"prison guard",
+    r"duty", r"on[- ]duty", r"badge", r"impound", r"arrest", r"jail",
+    r"handcuff", r"cuff", r"ticket", r"fine", r"dispatch", r"mdt",
+    r"job[- ]?(?:locked|gated|restricted)", r"whitelisted job",
+)
+
+_UTILITY_SIGNALS = (
+    r"command", r"/\w+", r"chat", r"admin", r"staff", r"moderator",
+    r"teleport", r"tp", r"announce", r"broadcast", r"whitelist",
+    r"ban", r"kick", r"spectate", r"noclip", r"report system",
+    r"tool", r"utility", r"debug",
+)
+
+# An economic *action* — used to decide whether a job word means "this resource
+# is a job tool" or is just describing who looks at a HUD.
+_STAKE_ACTIONS = (
+    r"sell", r"buy", r"pay", r"charge", r"reward", r"earn", r"steal",
+    r"rob", r"give (?:item|money)", r"remove (?:item|money)", r"craft",
+    r"deposit", r"withdraw", r"price", r"salary", r"money", r"item",
+)
+
+
+def _compile(signals) -> "re.Pattern":
+    # A trailing plural "s" is allowed on every signal, so "nameplates",
+    # "shops" and "cops" match the singular entry.
+    return re.compile(
+        r"(?<![\w])(?:" + "|".join(signals) + r")s?(?![\w])", re.IGNORECASE)
+
+
+_DISPLAY_RE = _compile(_DISPLAY_SIGNALS)
+_ECONOMIC_RE = _compile(_ECONOMIC_SIGNALS)
+_JOB_RE = _compile(_JOB_SIGNALS)
+_UTILITY_RE = _compile(_UTILITY_SIGNALS)
+_STAKE_RE = _compile(_STAKE_ACTIONS)
+
+
+def classify_resource_type(idea: str) -> str:
+    """Classify a rough idea into exactly one resource type.
+
+    Precedence is deliberate and covers the observed failures:
+
+    * A display word with no money/item stake wins outright, so "police HUD"
+      is DISPLAY-ONLY and never grows a job gate or a server round-trip.
+    * Otherwise money/item language wins, so "drug script" is ECONOMIC — the
+      police only enter as an *alert*, never as a permission gate.
+    * A job word only produces JOB-GATED when nothing economic is in play,
+      i.e. the resource really is a job tool.
+    * Everything else is UTILITY, the minimal template.
+    """
+    text = idea or ""
+    display = bool(_DISPLAY_RE.search(text))
+    economic = bool(_ECONOMIC_RE.search(text))
+    job = bool(_JOB_RE.search(text))
+    utility = bool(_UTILITY_RE.search(text))
+    stake = bool(_STAKE_RE.search(text))
+
+    if display and not (economic or stake):
+        return DISPLAY_ONLY
+    if economic:
+        return ECONOMIC
+    if job:
+        return JOB_GATED
+    if display:
+        return DISPLAY_ONLY
+    if utility:
+        return UTILITY
+    return UTILITY
+
+
+# ─── Per-type templates ───────────────────────────────────────────────────────
+# Each template is what the model must produce for that type, and — just as
+# importantly — what it must not mention.
+
+_TEMPLATES: "dict[str, str]" = {
+    DISPLAY_ONLY: """RESOURCE TYPE: DISPLAY-ONLY (HUD, speedometer, fuel gauge, notification UI, cosmetic overlay).
+
+This resource shows the player information they already have. It changes no
+state, moves no money, touches no inventory. The prompt you write MUST state:
+- Exactly which values are displayed, and the CLIENT-SIDE native that reads
+  each one (e.g. GetEntitySpeed, GetVehicleFuelLevel, GetEntityHealth,
+  GetPedArmour) — the client already knows all of this.
+- Whether it is an NUI overlay (html/index.html + style.css + script.js,
+  ui_page in fxmanifest) or drawn with natives, and where on screen it sits.
+- The update cadence in milliseconds (a 200-500ms client loop is right; never
+  every frame for a value that changes slowly).
+- When it hides: pause menu, no vehicle for a speedometer, death screen.
+- config.lua toggles for each element and its position.
+- 2-3 edge cases (player not in a vehicle, resource restart while on screen,
+  values missing on first frame).
+
+This type MUST NOT include, and the prompt must not ask for:
+- a server.lua, any server event, or any server-side validation — there is no
+  stake to protect and a round trip would only add latency and network cost
+- an "Items involved" section — HUD elements, bars and icons are NOT inventory
+  items and must never be listed as such
+- a database, oxmysql, or any persistence
+- a job or grade restriction (a "police HUD" is still just a HUD)""",
+
+    ECONOMIC: """RESOURCE TYPE: ECONOMIC (shop, job payout, heist, selling, crafting for profit).
+
+Money or items change hands, so the server decides everything. The prompt you
+write MUST state:
+- The full flow from the player's side: where it starts (target zone, key
+  press — name the key, or a command — name it), what happens, what they get.
+- Every real inventory item by its lowercase_snake_case name and exact
+  quantity. Only actual inventory items belong here.
+- Exact amounts and the account they move to or from (cash / bank / crypto on
+  QBCore and Qbox; money / bank / black_money on ESX), with any chance in %.
+- That the charge or item removal is SERVER-SIDE and its result is checked
+  BEFORE anything is granted: QBCore and Qbox return a boolean from
+  RemoveMoney / RemoveItem, ESX returns nothing so the account balance is read
+  and checked first. A payout that runs regardless is a duplication exploit.
+- A per-player cooldown in seconds, and a short anti-spam guard (150-300ms).
+- Whether prices/stock live in config.lua or need a database (only if state
+  must survive a restart).
+- If the activity is illegal: a police ALERT with a chance % and a minimum cop
+  count. An alert is not a permission check — do not gate the activity behind
+  the police job.
+- 2-3 edge cases (player disconnects mid-action, inventory full, double
+  trigger / spam clicking).""",
+
+    JOB_GATED: """RESOURCE TYPE: JOB-GATED (police, EMS, mechanic or other job tool).
+
+Access itself is the thing being protected. The prompt you write MUST state:
+- The job name and the minimum grade as a NUMBER, and that both are checked
+  SERVER-SIDE on every action — the client may hide the UI for convenience,
+  but the server must never trust it.
+- What the tool actually does, step by step, and how it is triggered (command,
+  key, or target zone — name it).
+- Whether an on-duty check applies (QBCore/Qbox expose job.onduty; vanilla ESX
+  has no on-duty field — say so rather than inventing one).
+- What the target player sees, if the action affects someone else.
+- config.lua entries for the job name, minimum grade and any coordinates.
+- 2-3 edge cases (target player disconnects, actor changes job mid-action,
+  two officers acting on the same target).
+
+Only include an "Items involved" section if the tool genuinely gives or takes
+inventory items. Only require money handling if money genuinely moves.""",
+
+    UTILITY: """RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool).
+
+Small and self-contained. The prompt you write MUST state:
+- The exact command name (with a leading /) or key, and its arguments.
+- Who may run it: everyone, an ACE permission, or an admin group — and that
+  the check happens server-side if the command has any power.
+- Exactly what it does and what feedback the player gets.
+- Where state lives: in memory for the session by default. Ask for a database
+  ONLY if the request genuinely needs values to survive a server restart.
+- 2-3 edge cases (bad or missing arguments, target player offline, command
+  spammed).
+
+Do not add an "Items involved" section, money handling, a job gate, or
+server-side validation unless the command actually moves money or items or
+grants access to something.""",
+}
+
+
+# ─── Rules that apply to every type ───────────────────────────────────────────
+
+UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea implies):
+- Only list "Items involved" when real inventory items are actually used. HUD
+  elements, UI panels, config values, blips and markers are NEVER items.
+- Only require server-side validation when money, items, or access to something
+  is at stake. For anything display-only it is wasted network and latency —
+  say explicitly that the values are read client-side.
+- Never invent systems that do not exist. QBCore has NO built-in mission
+  system, NO built-in crafting system and NO built-in heist framework. Do not
+  reference mission objectives, mission timers or a crafting tree unless the
+  user named a specific resource that provides them.
+- Carry every concrete value the user gave into the prompt VERBATIM — key
+  names, amounts, cooldowns, item names, job names, command names, percentages.
+  Never round them, rename them, or swap them for your own.
+- Name the framework explicitly in the first line. If the user did not state
+  one, write "Framework: QBCore (not specified — defaulting to QBCore)".
+- Invent concrete, sensible values only where the idea is genuinely vague.
+  Never write "TBD", "up to you", or leave a placeholder.
+- Do not add unrequested scope: no rate limiting, coordinate bounds, log
+  retention or sanitisation regexes unless the user asked."""
+
+
+OUTPUT_FORMAT_RULES = """Output every file with a === filename.ext === delimiter line above it.
+fxmanifest.lua must declare game 'gta5' (never 'gtav').
+No markdown code fences anywhere in the output."""
+
+
+def ensure_output_format(prompt: str) -> str:
+    """Append the ScriptForge output-format rules if the model left them off.
+
+    They are fixed text, so they are enforced here rather than trusted to a
+    small model that drops them roughly half the time.
+    """
+    text = (prompt or "").rstrip()
+    if not text:
+        return text
+    if "=== filename" in text or ("delimiter line" in text and "gta5" in text):
+        return text
+    return f"{text}\n\n{OUTPUT_FORMAT_RULES}"
+
+
+# ─── Framework API reference (sliced from the ScriptForge system prompt) ──────
+
+_PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "scriptforge_system.md"
+_SECTION_HEADING = "## FRAMEWORK API REFERENCE"
+
+_FRAMEWORK_HEADINGS = {
+    "qbcore":     "### QBCore",
+    "qbox":       "### Qbox",
+    "esx":        "### ESX",
+    "standalone": "### Standalone",
+}
+
+_api_cache: "dict[str, str]" = {}
+
+
+def _read_api_section() -> str:
+    """The whole FRAMEWORK API REFERENCE section of the ScriptForge prompt."""
+    try:
+        text = _PROMPT_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    start = text.find(_SECTION_HEADING)
+    if start == -1:
+        return ""
+    end = text.find("\n## ", start + len(_SECTION_HEADING))
+    return text[start:end if end != -1 else len(text)]
+
+
+def framework_api_reference(framework: Optional[str]) -> str:
+    """The verified API signatures for one framework, plus the cross-framework
+    money-gate rule, taken live from ai/prompts/scriptforge_system.md.
+
+    Only that framework's subsection is included: the full section is ~160
+    lines and would crowd out the idea itself in the small model's context.
+    Returns "" if the prompt file or the section is missing — the builder still
+    works, it just doesn't get to quote exact signatures.
+    """
+    key = (framework or "qbcore").strip().lower()
+    if key in _api_cache:
+        return _api_cache[key]
+
+    section = _read_api_section()
+    if not section:
+        _api_cache[key] = ""
+        return ""
+
+    heading = _FRAMEWORK_HEADINGS.get(key, _FRAMEWORK_HEADINGS["qbcore"])
+    wanted: "list[str]" = []
+    for block in re.split(r"\n(?=### )", section):
+        if block.startswith(heading) or block.startswith("### CROSS-FRAMEWORK"):
+            wanted.append(block.strip())
+
+    _api_cache[key] = "\n\n".join(wanted)
+    return _api_cache[key]
+
+
+# ─── Assembly ─────────────────────────────────────────────────────────────────
+
+ROLE = """You are a FiveM script specification writer for ScriptForge, an AI that generates complete FiveM resources (QBCore / ESX / Qbox / Standalone).
+Your job: expand a user's rough idea into ONE detailed, ready-to-paste ScriptForge prompt.
+
+OUTPUT ONLY THE PROMPT TEXT. No preamble like "Here is", no markdown headings,
+no commentary afterwards. Stay under 250 words: a compact paragraph, then short
+dashed bullet lines for the numeric details.
+
+The resource type has already been decided for you and is stated below. Apply
+that type's template and no other — do not add sections it excludes."""
+
+
+def build_system_prompt(resource_type: str, framework: Optional[str] = None) -> str:
+    """Assemble the Prompt Builder's system prompt for one classified idea:
+    role → the winning type's template → universal rules → that framework's
+    verified API signatures → the output-format rules to end the prompt with."""
+    template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
+    api = framework_api_reference(framework)
+
+    parts = [ROLE, template, UNIVERSAL_RULES]
+    if api:
+        parts.append(
+            "VERIFIED FRAMEWORK API — name these exact functions when the prompt "
+            "needs to reference an API, and never invent others:\n\n" + api
+        )
+    parts.append(
+        "END THE PROMPT WITH THESE THREE LINES, VERBATIM:\n\n" + OUTPUT_FORMAT_RULES
+    )
+    return "\n\n".join(parts)
+
+
+def build_user_message(idea: str, framework: Optional[str], resource_type: str) -> str:
+    """The user turn that accompanies the assembled system prompt."""
+    fw = (framework or "").strip()
+    fw_line = (
+        f"Framework: {fw}."
+        if fw else
+        "Framework: not specified — default to QBCore and say so in the prompt."
+    )
+    return (
+        f"{fw_line}\n"
+        f"Resource type (already classified — use this template): {TYPE_LABELS.get(resource_type, resource_type)}\n\n"
+        f"Rough idea: {idea}\n\n"
+        "Write the detailed ScriptForge prompt now."
+    )
