@@ -5,14 +5,16 @@ import { useGeneration } from '../lib/generation';
 import { useEffect, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
+import LangToggle from './LangToggle';
+import { useT } from '../lib/i18n';
 
-const LINKS: { to: string; label: string; end?: boolean; adminOnly?: boolean }[] = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/pricing', label: 'Pricing' },
-  { to: '/generator', label: 'Prompt Builder' },
-  { to: '/scriptforge', label: 'ScriptForge' },
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/admin', label: 'Admin', adminOnly: true },
+const LINKS: { to: string; key: string; end?: boolean; adminOnly?: boolean }[] = [
+  { to: '/', key: 'nav.home', end: true },
+  { to: '/pricing', key: 'nav.pricing' },
+  { to: '/generator', key: 'nav.promptBuilder' },
+  { to: '/scriptforge', key: 'nav.scriptforge' },
+  { to: '/dashboard', key: 'nav.dashboard' },
+  { to: '/admin', key: 'nav.admin', adminOnly: true },
 ];
 
 export default function Navbar() {
@@ -21,6 +23,7 @@ export default function Navbar() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  const t = useT();
 
   // Route change closes the drawer — otherwise it stays over the new page.
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
@@ -52,7 +55,7 @@ export default function Navbar() {
           <div className="hidden md:flex items-center gap-0.5">
             {links.map((l) => (
               <NavLink key={l.to} to={l.to} end={l.end} className={navCls}>
-                {l.label}
+                {t(l.key)}
               </NavLink>
             ))}
           </div>
@@ -65,7 +68,7 @@ export default function Navbar() {
                 className="flex items-center gap-1.5 text-xs font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-full px-2.5 sm:px-3 py-1.5"
               >
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse flex-shrink-0" />
-                <span className="hidden sm:inline">Generating…</span>
+                <span className="hidden sm:inline">{t('nav.generating')}</span>
               </Link>
             )}
             {user ? (
@@ -76,7 +79,7 @@ export default function Navbar() {
                   {user.email.split('@')[0]}
                 </Link>
                 <button onClick={logout} className="btn-ghost text-sm hidden md:inline-flex">
-                  Log Out
+                  {t('nav.logout')}
                 </button>
               </>
             ) : (
@@ -85,21 +88,23 @@ export default function Navbar() {
                   onClick={() => setModalMode('login')}
                   className="btn-ghost text-sm hidden sm:inline-flex"
                 >
-                  Log In
+                  {t('nav.login')}
                 </button>
                 <button
                   onClick={() => setModalMode('register')}
                   className="btn-primary text-sm py-2 px-4"
                 >
-                  Sign Up
+                  {t('nav.signup')}
                 </button>
               </>
             )}
 
+            <LangToggle className="hidden sm:inline-flex" />
+
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
-              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
               aria-expanded={menuOpen}
               aria-controls="mobile-nav"
               className="icon-btn md:hidden border border-white/[0.12]"
@@ -123,7 +128,7 @@ export default function Navbar() {
               <div className="px-4 py-3 flex flex-col gap-1">
                 {links.map((l) => (
                   <NavLink key={l.to} to={l.to} end={l.end} className={mobileCls}>
-                    {l.label}
+                    {t(l.key)}
                   </NavLink>
                 ))}
                 <div className="mt-2 pt-2 border-t border-white/[0.07] flex flex-col gap-1">
@@ -134,7 +139,7 @@ export default function Navbar() {
                         onClick={() => { setMenuOpen(false); logout(); }}
                         className="mobile-nav-link text-left"
                       >
-                        Log Out
+                        {t('nav.logout')}
                       </button>
                     </>
                   ) : (
@@ -142,9 +147,12 @@ export default function Navbar() {
                       onClick={() => { setMenuOpen(false); setModalMode('login'); }}
                       className="mobile-nav-link text-left"
                     >
-                      Log In
+                      {t('nav.login')}
                     </button>
                   )}
+                  <div className="sm:hidden pt-1">
+                    <LangToggle />
+                  </div>
                 </div>
               </div>
             </motion.div>

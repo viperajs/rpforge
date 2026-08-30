@@ -1,0 +1,327 @@
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode,
+} from 'react';
+
+/**
+ * UI language. English is the default and always the fallback.
+ *
+ * This translates *chrome* only — labels, buttons, errors, empty states. It
+ * deliberately does not touch anything the models produce: a Bulgarian request
+ * still yields an English ScriptForge prompt and English Lua with English
+ * comments (see backend/bg_translate.py for why).
+ */
+export type Lang = 'en' | 'bg';
+
+const STORAGE_KEY = 'rpforge_lang';
+
+type Dict = Record<string, string>;
+
+const EN: Dict = {
+  // ── nav / chrome
+  'nav.home': 'Home',
+  'nav.pricing': 'Pricing',
+  'nav.promptBuilder': 'Prompt Builder',
+  'nav.scriptforge': 'ScriptForge',
+  'nav.dashboard': 'Dashboard',
+  'nav.admin': 'Admin',
+  'nav.login': 'Log In',
+  'nav.logout': 'Log Out',
+  'nav.signup': 'Sign Up',
+  'nav.generating': 'Generating…',
+  'nav.openMenu': 'Open menu',
+  'nav.closeMenu': 'Close menu',
+  'nav.language': 'Language',
+
+  // ── common
+  'common.credits': 'credits',
+  'common.credit': 'credit',
+  'common.topUp': 'Top up →',
+  'common.loading': 'Loading…',
+  'common.copy': 'Copy',
+  'common.copied': 'Copied!',
+  'common.download': 'Download',
+  'common.close': 'Close',
+  'common.cancel': 'Cancel',
+  'common.retry': 'Try again',
+  'common.optional': '(optional)',
+  'common.buyCredits': 'Buy Credits →',
+
+  // ── ScriptForge
+  'sf.title': 'ScriptForge',
+  'sf.subtitle':
+    'Generate complete FiveM resources or convert between QBCore, ESX, Qbox & Standalone.',
+  'sf.tab.generator': 'Script Generator',
+  'sf.tab.converter': 'Framework Converter',
+  'sf.tab.history': 'History',
+  'sf.generator.heading': 'Script Generator',
+  'sf.generator.sub': 'Describe your script — get a full resource',
+  'sf.field.framework': 'Framework',
+  'sf.field.model': 'Model',
+  'sf.field.features': 'Features',
+  'sf.field.description': 'Script Description',
+  'sf.hint.moreDetail': 'More detail = better output',
+  'sf.btn.generate': 'Generate Script',
+  'sf.btn.generating': 'Generating…',
+  'sf.btn.insufficient': 'Insufficient credits',
+  'sf.empty.title': 'Nothing generated yet',
+  'sf.empty.body':
+    'Describe the script you want and click Generate — the files appear here.',
+  'sf.error.title': 'Generation failed',
+  'sf.converter.heading': 'Framework Converter',
+  'sf.converter.sub': 'QBCore ↔ ESX ↔ Qbox ↔ Standalone — single file or a whole resource',
+  'sf.converter.from': 'From',
+  'sf.converter.to': 'To',
+  'sf.converter.input': 'Input',
+  'sf.converter.paste': 'Paste Code',
+  'sf.converter.upload': 'Upload Resource .zip',
+  'sf.converter.sameFramework': 'Source and target must be different.',
+  'sf.btn.convert': 'Convert',
+  'sf.btn.converting': 'Converting…',
+  'sf.history.empty': 'No ScriptForge generations yet.',
+  'sf.history.locked': 'Log in to see your generation history.',
+  'sf.bg.notice': 'Bulgarian detected — your request is translated to English before generating.',
+
+  'sf.feature.progressBar': 'Progress Bar',
+  'sf.feature.policeAlert': 'Police Alert',
+  'sf.feature.nuiMenu': 'NUI Menu',
+  'sf.feature.database': 'MySQL / DB',
+  'sf.feature.jobCheck': 'Job Check',
+  'sf.feature.itemSystem': 'Item System',
+  'sf.feature.antiTamper': 'Anti-Tamper Events',
+  'sf.placeholder.description':
+    "Describe what your script should do. Be specific — include job requirements, trigger key, items used, reward amounts, etc.\n\ne.g. A QBCore drug lab where players with the chemist job craft cocaine. 30 second progress bar. Sends police alert when crafting starts.",
+  'sf.cost.willUse': 'This generation will use {n} {credits}.',
+  'sf.cost.short': 'This tier needs {n} {credits}; you have {have} —',
+  'sf.cost.buyPack': 'buy a pack',
+  'sf.cost.orStandard': 'or pick Standard.',
+  'sf.banner.filesHere': 'Your resource files will appear here.',
+  'sf.banner.filesHereBody':
+    "Describe your script, pick a framework, and click Generate — you'll get a complete, ready-to-install FiveM resource.",
+  'pb.cost.willUse': 'This will use 1 credit.',
+
+  // ── Prompt Builder
+  'pb.title': 'Prompt Builder',
+  'pb.sub': 'Vague is fine — the AI fills in the specifics',
+  'pb.field.idea': 'Rough Idea',
+  'pb.btn.expand': 'Expand Into Prompt',
+  'pb.btn.expanding': 'Expanding…',
+  'pb.empty.title': 'Your detailed prompt appears here',
+  'pb.empty.body': 'Type a rough idea — the AI writes the full ScriptForge prompt.',
+  'pb.btn.sendToForge': 'Send to ScriptForge →',
+  'pb.bg.notice': 'Written in Bulgarian — the prompt below is the English version you can edit.',
+
+  // ── Dashboard
+  'dash.title': 'Dashboard',
+  'dash.stat.credits': 'Credits',
+  'dash.stat.generated': 'Generated',
+  'dash.stat.account': 'This Account',
+  'dash.stat.cost': 'Cost',
+  'dash.balance.title': 'Credit Balance',
+  'dash.balance.note':
+    '1 credit = 1 generation · credits never expire · failed generations are free',
+  'dash.recent': 'Recent Generations',
+  'dash.recent.last10': 'Last 10',
+  'dash.empty': 'No generations yet.',
+  'dash.empty.cta': 'Start Generating →',
+  'dash.loading': 'Loading history…',
+  'dash.newGeneration': 'New Generation →',
+  'dash.export.txt': 'Export All TXT',
+  'dash.export.json': 'Export All JSON',
+
+  // ── auth
+  'auth.login': 'Log In',
+  'auth.register': 'Create Account',
+  'auth.email': 'Email',
+  'auth.password': 'Password',
+  'auth.noAccount': "Don't have an account?",
+  'auth.haveAccount': 'Already have an account?',
+
+  // ── errors
+  'err.generic': 'Something went wrong. Please try again.',
+  'err.network': 'Could not reach the server. Check your connection.',
+  'err.credits': 'Not enough credits for this generation.',
+  'err.emptyIdea': 'Describe your idea in a few words first.',
+};
+
+const BG: Dict = {
+  'nav.home': 'Начало',
+  'nav.pricing': 'Цени',
+  'nav.promptBuilder': 'Промпт билдър',
+  'nav.scriptforge': 'ScriptForge',
+  'nav.dashboard': 'Табло',
+  'nav.admin': 'Админ',
+  'nav.login': 'Вход',
+  'nav.logout': 'Изход',
+  'nav.signup': 'Регистрация',
+  'nav.generating': 'Генерира се…',
+  'nav.openMenu': 'Отвори менюто',
+  'nav.closeMenu': 'Затвори менюто',
+  'nav.language': 'Език',
+
+  'common.credits': 'кредита',
+  'common.credit': 'кредит',
+  'common.topUp': 'Зареди →',
+  'common.loading': 'Зарежда…',
+  'common.copy': 'Копирай',
+  'common.copied': 'Копирано!',
+  'common.download': 'Изтегли',
+  'common.close': 'Затвори',
+  'common.cancel': 'Отказ',
+  'common.retry': 'Опитай пак',
+  'common.optional': '(по избор)',
+  'common.buyCredits': 'Купи кредити →',
+
+  'sf.title': 'ScriptForge',
+  'sf.subtitle':
+    'Генерирай цели FiveM ресурси или конвертирай между QBCore, ESX, Qbox и Standalone.',
+  'sf.tab.generator': 'Генератор на скриптове',
+  'sf.tab.converter': 'Конвертор на фреймуърк',
+  'sf.tab.history': 'История',
+  'sf.generator.heading': 'Генератор на скриптове',
+  'sf.generator.sub': 'Опиши скрипта си — получаваш цял ресурс',
+  'sf.field.framework': 'Фреймуърк',
+  'sf.field.model': 'Модел',
+  'sf.field.features': 'Функции',
+  'sf.field.description': 'Описание на скрипта',
+  'sf.hint.moreDetail': 'Повече детайли = по-добър резултат',
+  'sf.btn.generate': 'Генерирай скрипт',
+  'sf.btn.generating': 'Генерира се…',
+  'sf.btn.insufficient': 'Недостатъчно кредити',
+  'sf.empty.title': 'Още нищо не е генерирано',
+  'sf.empty.body': 'Опиши какъв скрипт искаш и натисни Генерирай — файловете се появяват тук.',
+  'sf.error.title': 'Генерирането се провали',
+  'sf.converter.heading': 'Конвертор на фреймуърк',
+  'sf.converter.sub': 'QBCore ↔ ESX ↔ Qbox ↔ Standalone — един файл или цял ресурс',
+  'sf.converter.from': 'От',
+  'sf.converter.to': 'Към',
+  'sf.converter.input': 'Вход',
+  'sf.converter.paste': 'Постави код',
+  'sf.converter.upload': 'Качи ресурс .zip',
+  'sf.converter.sameFramework': 'Източникът и целта трябва да са различни.',
+  'sf.btn.convert': 'Конвертирай',
+  'sf.btn.converting': 'Конвертира се…',
+  'sf.history.empty': 'Още няма генерации в ScriptForge.',
+  'sf.history.locked': 'Влез в профила си, за да видиш историята.',
+  'sf.bg.notice': 'Разпознат български — заявката се превежда на английски преди генериране.',
+
+  'sf.feature.progressBar': 'Прогрес бар',
+  'sf.feature.policeAlert': 'Сигнал до полицията',
+  'sf.feature.nuiMenu': 'NUI меню',
+  'sf.feature.database': 'MySQL / БД',
+  'sf.feature.jobCheck': 'Проверка на работа',
+  'sf.feature.itemSystem': 'Система с предмети',
+  'sf.feature.antiTamper': 'Защита от подправяне',
+  'sf.placeholder.description':
+    'Опиши какво трябва да прави скриптът. Бъди конкретен — работа, клавиш, предмети, суми за награда и т.н.\n\nнапр. QBCore лаборатория за дрога, където играчи с работа chemist правят кокаин. 30 секунди прогрес бар. Праща сигнал до полицията при започване.',
+  'sf.cost.willUse': 'Тази генерация ще използва {n} {credits}.',
+  'sf.cost.short': 'Този модел иска {n} {credits}; имаш {have} —',
+  'sf.cost.buyPack': 'купи пакет',
+  'sf.cost.orStandard': 'или избери Standard.',
+  'sf.banner.filesHere': 'Файловете на ресурса ти ще се появят тук.',
+  'sf.banner.filesHereBody':
+    'Опиши скрипта, избери фреймуърк и натисни Генерирай — получаваш цял, готов за инсталиране FiveM ресурс.',
+  'pb.cost.willUse': 'Това ще използва 1 кредит.',
+
+  'pb.title': 'Промпт билдър',
+  'pb.sub': 'Може и общо — AI-ът допълва детайлите',
+  'pb.field.idea': 'Обща идея',
+  'pb.btn.expand': 'Разгърни в промпт',
+  'pb.btn.expanding': 'Разгръща се…',
+  'pb.empty.title': 'Подробният ти промпт се появява тук',
+  'pb.empty.body': 'Напиши обща идея — AI-ът написва пълния ScriptForge промпт.',
+  'pb.btn.sendToForge': 'Изпрати към ScriptForge →',
+  'pb.bg.notice': 'Написано на български — промптът по-долу е английската версия, която можеш да редактираш.',
+
+  'dash.title': 'Табло',
+  'dash.stat.credits': 'Кредити',
+  'dash.stat.generated': 'Генерирани',
+  'dash.stat.account': 'Този профил',
+  'dash.stat.cost': 'Цена',
+  'dash.balance.title': 'Баланс кредити',
+  'dash.balance.note':
+    '1 кредит = 1 генерация · кредитите не изтичат · провалените генерации са безплатни',
+  'dash.recent': 'Последни генерации',
+  'dash.recent.last10': 'Последни 10',
+  'dash.empty': 'Още няма генерации.',
+  'dash.empty.cta': 'Започни да генерираш →',
+  'dash.loading': 'Зарежда историята…',
+  'dash.newGeneration': 'Нова генерация →',
+  'dash.export.txt': 'Изтегли всичко TXT',
+  'dash.export.json': 'Изтегли всичко JSON',
+
+  'auth.login': 'Вход',
+  'auth.register': 'Създай профил',
+  'auth.email': 'Имейл',
+  'auth.password': 'Парола',
+  'auth.noAccount': 'Нямаш профил?',
+  'auth.haveAccount': 'Вече имаш профил?',
+
+  'err.generic': 'Нещо се обърка. Опитай пак.',
+  'err.network': 'Сървърът е недостъпен. Провери връзката си.',
+  'err.credits': 'Нямаш достатъчно кредити за тази генерация.',
+  'err.emptyIdea': 'Опиши идеята си с няколко думи първо.',
+};
+
+const DICTS: Record<Lang, Dict> = { en: EN, bg: BG };
+
+/** Cyrillic anywhere in the text — the UI hint that the request will be
+ *  translated to English before it reaches a model. */
+export function hasCyrillic(text: string): boolean {
+  return /[\u0400-\u04FF]/.test(text || '');
+}
+
+export function readStoredLang(): Lang {
+  try {
+    const v = localStorage.getItem(STORAGE_KEY);
+    if (v === 'bg' || v === 'en') return v;
+  } catch {
+    /* private mode / blocked storage — English default */
+  }
+  return 'en';
+}
+
+interface I18nValue {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: (key: string, fallback?: string) => string;
+}
+
+const I18nContext = createContext<I18nValue>({
+  lang: 'en',
+  setLang: () => {},
+  t: (k, fallback) => EN[k] ?? fallback ?? k,
+});
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(readStoredLang);
+
+  const setLang = useCallback((l: Lang) => {
+    setLangState(l);
+    try {
+      localStorage.setItem(STORAGE_KEY, l);
+    } catch {
+      /* not persisting is survivable — the toggle still works this session */
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const t = useCallback(
+    (key: string, fallback?: string) => DICTS[lang][key] ?? EN[key] ?? fallback ?? key,
+    [lang],
+  );
+
+  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nValue {
+  return useContext(I18nContext);
+}
+
+/** Shorthand for components that only need the lookup. */
+export function useT(): (key: string, fallback?: string) => string {
+  return useI18n().t;
+}

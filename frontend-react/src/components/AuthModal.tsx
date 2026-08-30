@@ -1,6 +1,7 @@
 import { useState, useEffect, FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
+import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Props) {
+  const t = useT();
   const { login, register } = useAuth();
   const { show } = useToast();
   const [email, setEmail] = useState('');
@@ -67,7 +69,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h2 className="text-xl font-bold font-display">
-                  {mode === 'login' ? 'Log In' : 'Create Account'}
+                  {mode === 'login' ? t('auth.login') : t('auth.register')}
                 </h2>
                 <p className="text-[#71717a] text-xs mt-0.5">
                   {mode === 'login'
@@ -93,7 +95,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     : 'text-[#71717a]'
                 }`}
               >
-                Log In
+                {t('auth.login')}
               </button>
               <button
                 type="button"
@@ -104,13 +106,13 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     : 'text-[#71717a]'
                 }`}
               >
-                Register
+                {t('nav.signup')}
               </button>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="field-label">Email</label>
+                <label className="field-label">{t('auth.email')}</label>
                 <input
                   type="email"
                   required
@@ -121,7 +123,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 />
               </div>
               <div>
-                <label className="field-label">Password</label>
+                <label className="field-label">{t('auth.password')}</label>
                 <input
                   type="password"
                   required
@@ -136,7 +138,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 disabled={busy}
                 className="btn-primary w-full justify-center"
               >
-                {busy ? '…' : mode === 'login' ? 'Log In' : 'Create Account'}
+                {busy ? '…' : mode === 'login' ? t('auth.login') : t('auth.register')}
               </button>
               {error && (
                 <p className="text-center text-xs text-red-400">{error}</p>

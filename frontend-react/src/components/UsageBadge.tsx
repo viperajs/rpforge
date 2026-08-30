@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom';
 import { useCredits } from '../lib/credits';
+import { useT } from '../lib/i18n';
 
 /** Credit balance badge — links to the pricing page to top up. */
 export default function UsageBadge({ compact = false }: { compact?: boolean }) {
   const { credits } = useCredits();
+  const t = useT();
 
   if (credits === null) return null;
 
@@ -23,8 +25,8 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
     >
       <span className={empty ? 'text-red-400' : 'text-amber-400'}>⚡</span>
       <span className={`font-bold ${empty ? 'text-red-400' : 'text-amber-400'}`}>{credits}</span>
-      <span className="text-gray-400">{credits === 1 ? 'credit' : 'credits'}</span>
-      {empty && <span className="text-red-400 font-semibold ml-1">Top up →</span>}
+      <span className="text-gray-400">{credits === 1 ? t('common.credit') : t('common.credits')}</span>
+      {empty && <span className="text-red-400 font-semibold ml-1">{t('common.topUp')}</span>}
     </Link>
   );
 }

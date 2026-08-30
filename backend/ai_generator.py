@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
 
+from bg_translate import to_english
 from script_preprocess import preprocess_description
 from script_validator import (
     validate_script_files, has_usable_files,
@@ -125,11 +126,23 @@ async def generate_from_prompt(prompt: str, content_type: str, length: str, cont
 
 async def expand_script_prompt(idea: str, framework: str) -> dict:
     """Prompt Builder: expand a rough script idea into a detailed ScriptForge
-    prompt via the local Ollama server."""
-    return await _post("/generate/expand-prompt", {
-        "idea":      idea,
+    prompt via the local Ollama server.
+
+    A Bulgarian idea is translated to English before it is sent: the builder
+    writes an English ScriptForge prompt, which is what the user then edits and
+    feeds to ScriptForge. Concrete values (amounts, keys, item names) survive
+    the translation verbatim — see `bg_translate`."""
+    bg = to_english(idea)
+    result = await _post("/generate/expand-prompt", {
+        "idea":      bg["text"],
         "framework": framework,
     })
+    if bg["translated"]:
+        # The UI shows the English prompt for editing; keep what they typed so
+        # it can show "translated from Bulgarian" alongside it.
+        result["original_idea"] = bg["original"]
+        result["translated_from"] = "bg"
+    return result
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
@@ -388,6 +401,10 @@ def _build_user_prompt(description: str, framework: str, features: str) -> tuple
     references another framework's APIs (see script_preprocess)."""
     pre = preprocess_description(description, framework)
     resolved = pre["framework"]
+    # Bulgarian in, English out: preprocess hands back the English rendering of
+    # a Cyrillic description (values preserved verbatim), and that is what the
+    # system prompt sees. Generated code and comments stay English either way.
+    description = pre["description"]
 
     integrations: list[str] = []
     flags: list[str] = []
