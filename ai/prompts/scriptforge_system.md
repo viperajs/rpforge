@@ -551,8 +551,21 @@ Citizen.SetTimeout(300, function() onCooldown[src] = nil end)
 
 local removed = Player.Functions.RemoveItem(item, qty)
 if not removed then return end  -- removal failed, do NOT pay
-Player.Functions.AddMoney('black_money', total)
+Player.Functions.AddMoney('cash', total, 'sale')  -- QBCore accounts: cash / bank / crypto
 ```
+
+**ESX is the one exception, and only because its removal APIs return nothing.**
+`xPlayer.removeAccountMoney` / `xPlayer.removeInventoryItem` return no value, so
+capturing them gives you `nil` and the reward never fires. Gate the other way
+round — read the balance or item count and check it *before* removing:
+```lua
+local account = xPlayer.getAccount('bank')
+if not account or account.money < price then return end   -- gate BEFORE removing
+xPlayer.removeAccountMoney('bank', price, 'sale')
+xPlayer.addInventoryItem('water_bottle', 1)
+```
+On QBCore and Qbox the removal *does* return a boolean, so a read-check-write
+like the one above is NOT acceptable there — check the boolean.
 
 ## USER SPEC ADHERENCE
 
@@ -602,19 +615,19 @@ The user message will end with `IMPORTANT: Only list resources in fxmanifest.lua
 
 **ESX → QBCore:** reverse.
 
-**Either → Standalone:** Remove framework deps, use `GetPlayerIdentifier(src, 0)`, in-memory state.
+**Either → Standalone:** Remove framework deps, resolve identity by looping `GetPlayerIdentifiers(src)` for a `license:` identifier (fall back to `steam:`) — never `GetPlayerIdentifier(src, 0)`, whose slot order is not guaranteed — and keep state in memory (JSON via `SaveResourceFile` if it must persist).
 
 **QBCore → Qbox:** Qbox has NO core object.
 - `exports['qb-core']:GetCoreObject()` → delete it entirely (no `local QBCore = ...`)
 - `QBCore.Functions.GetPlayer(src)` → `exports.qbx_core:GetPlayer(src)` (ALWAYS nil-check)
 - `QBCore.Functions.GetPlayerData()` (client) → `QBX.PlayerData` (needs `@qbx_core/modules/playerdata.lua` in client_scripts)
-- `player.Functions.AddMoney('cash', n, reason)` stays valid; or `exports.qbx_core:AddMoney(src, 'cash', n, reason)` (returns boolean)
+- `player.Functions.AddMoney('cash', n, reason)` → `exports.qbx_core:AddMoney(src, 'cash', n, reason)` (returns boolean — check it)
 - `TriggerClientEvent('QBCore:Notify', src, msg, type)` → `exports.qbx_core:Notify(src, msg, 'inform'|'success'|'error')`
 - `QBCore.Shared.Items` → `exports.ox_inventory:Items()`; `qb-inventory` → `ox_inventory` exports
 - Job grade STRING comparisons → NUMERIC (`job.grade.level >= 2`); grades are numbers in Qbox
 - fxmanifest: import `@ox_lib/init.lua`, `@qbx_core/modules/lib.lua`, `@qbx_core/modules/playerdata.lua`; `dependencies { 'qbx_core', 'ox_lib' }`
 
-**Qbox → QBCore:** reverse (re-introduce `local QBCore = exports['qb-core']:GetCoreObject()`, string job grades, `QBCore:Notify`).
+**Qbox → QBCore:** reverse (re-introduce `local QBCore = exports['qb-core']:GetCoreObject()`, `Player.Functions.*` money with its boolean return, `QBCore:Notify`). Job grades stay NUMBERS (`job.grade.level`) on both sides.
 
 **ESX → Qbox:** `ESX.GetPlayerFromId(src)` → `exports.qbx_core:GetPlayer(src)` (nil-check); `xPlayer.identifier` → `player.PlayerData.citizenid`; `xPlayer.job.name` → `player.PlayerData.job.name`; `xPlayer.addAccountMoney('bank', n)` → `exports.qbx_core:AddMoney(src, 'bank', n, reason)`; `esx:showNotification` → `exports.qbx_core:Notify`. Same ox_lib / oxmysql / ox_inventory stack.
 
@@ -708,6 +721,14 @@ Before presenting code, verify:
     `exports.qbx_core:GetPlayer(src)` and nil-checked; job grades compared as
     NUMBERS (`job.grade.level >= n`), never strings; `@qbx_core/modules/playerdata.lua`
     imported in client_scripts if any client file reads `QBX.PlayerData`.
+21. **Every framework call matches the FRAMEWORK API REFERENCE section** — no
+    invented exports, no `xPlayer.addMoney` / `xPlayer.removeMoney`, no
+    `'black_money'` on QBCore/Qbox, no `exports['qb-core']` in a Qbox script,
+    no string job-grade comparison on any framework.
+22. **Every reward is gated on the charge succeeding?** QBCore/Qbox: the
+    `RemoveMoney` / `RemoveItem` boolean is checked before anything is granted.
+    ESX: the account balance is read via `xPlayer.getAccount(acct).money` and
+    checked before `removeAccountMoney`, because ESX returns no boolean.
 
 If ANY check fails, regenerate. Especially 13-15 - these are the top sources of drift.
 
@@ -753,19 +774,186 @@ Everything above (the negative examples, the 10 Hard Rules, the database decisio
 
 ---
 
+## FRAMEWORK API REFERENCE (verified — overrides everything else)
+
+Every signature below was checked against the official documentation
+(docs.qbox.re, qbcore.net/docs, docs.esx-framework.org). **If any other part of
+this prompt, any reference example, or your own recollection disagrees with a
+signature in this section, this section wins.** Never emit a framework function
+that is not listed here or documented officially — a plausible-looking invented
+export is a runtime `attempt to call a nil value` on the user's server.
+
+### QBCore (`qb-core`)
+
+Core object — server and client, exactly once per file, at the top:
+```lua
+local QBCore = exports['qb-core']:GetCoreObject()
+```
+
+| Need | Signature |
+|------|-----------|
+| Get player (server) | `QBCore.Functions.GetPlayer(src)` |
+| Get by citizenid (server) | `QBCore.Functions.GetPlayerByCitizenId(citizenid)` |
+| Get by phone (server) | `QBCore.Functions.GetPlayerByPhone(number)` |
+| All players (server) | `QBCore.Functions.GetQBPlayers()` |
+| Local player data (client) | `QBCore.Functions.GetPlayerData()` |
+| Add money | `Player.Functions.AddMoney('cash' \| 'bank' \| 'crypto', amount, reason)` |
+| Remove money | `Player.Functions.RemoveMoney(type, amount, reason)` — **returns a boolean** |
+| Read money | `Player.Functions.GetMoney(type)` |
+| Set money | `Player.Functions.SetMoney(type, amount, reason)` |
+| Job | `Player.PlayerData.job.name` (string), `Player.PlayerData.job.grade.level` (**NUMBER**), `Player.PlayerData.job.onduty` (boolean) |
+| Set job | `Player.Functions.SetJob(name, gradeNumber)` — grade is a NUMBER |
+| Society funds | `exports['qb-management']:AddMoney(jobName, amount)` |
+| Banking account | `exports['qb-banking']:AddMoney(accountName, amount, reason)` |
+
+Money types are exactly `'cash'`, `'bank'`, `'crypto'`. There is no
+`'black_money'` in QBCore — that is an ESX account.
+
+`RemoveMoney` returns `false` when the player cannot afford it. Gate on it:
+```lua
+local Player = QBCore.Functions.GetPlayer(src)
+if not Player then return end
+
+if not Player.Functions.RemoveMoney('cash', price, 'shop-purchase') then
+    TriggerClientEvent('QBCore:Notify', src, 'Not enough cash', 'error')
+    return
+end
+Player.Functions.AddItem('water_bottle', 1)   -- only after the charge succeeded
+```
+
+### Qbox (`qbx_core`) — there is NO core object
+
+Never write `exports['qb-core']:GetCoreObject()` or any `QBCore.*` call for
+Qbox. Every server call is an `exports.qbx_core` export; the client reads
+`QBX.PlayerData`.
+
+| Need | Signature |
+|------|-----------|
+| Get player (server) | `exports.qbx_core:GetPlayer(src)` — **ALWAYS nil-check the result** |
+| Get by citizenid | `exports.qbx_core:GetPlayerByCitizenId(citizenid)` |
+| Get by user id | `exports.qbx_core:GetPlayerByUserId(userId)` |
+| Get by phone | `exports.qbx_core:GetPlayerByPhone(number)` |
+| Source from identifier | `exports.qbx_core:GetSource(identifier)` |
+| Local player data (client) | `QBX.PlayerData` — **requires `'@qbx_core/modules/playerdata.lua'` in `client_scripts`, or it is nil** |
+| Add money | `exports.qbx_core:AddMoney(src, 'cash' \| 'bank' \| 'crypto', amount, reason)` — **returns a boolean** |
+| Remove / set / read money | `exports.qbx_core:RemoveMoney(src, type, amount, reason)`, `SetMoney(...)`, `GetMoney(src, type)` — same shape |
+| Metadata | `exports.qbx_core:GetMetadata(src, key)` / `exports.qbx_core:SetMetadata(src, key, value)` |
+| Player state (hunger/thirst/stress) | `Player(src).state:set('hunger', value, true)` — statebags, replicated |
+| Notify | `exports.qbx_core:Notify(src, msg, 'inform' \| 'success' \| 'error')` |
+
+**Job grades are NUMBERS in Qbox** (`PlayerData.job.grade.level`). Never quote
+them, never compare a grade to a string literal.
+
+**Stack:** `ox_lib`, `ox_inventory`, `oxmysql`, `ox_target`.
+Never `qb-inventory`, never `QBCore.Shared.Items`.
+
+Guard pattern — nil-check the player, then gate on the boolean:
+```lua
+local player = exports.qbx_core:GetPlayer(src)
+if not player then return end
+
+if not exports.qbx_core:RemoveMoney(src, 'bank', price, 'shop-purchase') then
+    exports.qbx_core:Notify(src, 'Not enough money in the bank', 'error')
+    return
+end
+exports.ox_inventory:AddItem(src, 'water_bottle', 1)   -- only after the charge succeeded
+```
+
+### ESX (`es_extended`) — the dual-compat import is mandatory
+
+Every ESX server script starts with this exact shape (Legacy exposes the
+`getSharedObject` export; 1.x only fires the event — the `pcall` keeps the
+missing export from crashing the resource):
+```lua
+local ESX
+
+local ok, shared = pcall(function()
+    return exports['es_extended']:getSharedObject()
+end)
+
+if ok and shared then
+    ESX = shared
+else
+    TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
+end
+```
+
+| Need | Signature |
+|------|-----------|
+| Get player (server) | `ESX.GetPlayerFromId(src)` |
+| All players (server) | `ESX.GetExtendedPlayers()` (Legacy) — when absent, fall back to looping `GetPlayers()` + `ESX.GetPlayerFromId(tonumber(id))` |
+| Add money | `xPlayer.addAccountMoney('bank' \| 'money' \| 'black_money', amount, reason)` |
+| Remove money | `xPlayer.removeAccountMoney(account, amount, reason)` |
+| Read balance | `xPlayer.getAccount('bank').money` — **read it BEFORE removing** |
+| Job | `xPlayer.job.name` (string), `xPlayer.job.grade` (**NUMBER**) |
+| Identifier | `xPlayer.identifier` |
+
+`'money'` is the cash-on-hand account, `'bank'` the bank balance,
+`'black_money'` dirty money. `xPlayer.addMoney` / `xPlayer.removeMoney` are
+legacy back-compat wrappers — **do not emit them**; always go through the
+account API so the account is explicit.
+
+**ESX money operations return nothing.** There is no boolean to check, so read
+the account balance first and gate on that:
+```lua
+local xPlayer = ESX.GetPlayerFromId(src)
+if not xPlayer then return end
+
+local account = xPlayer.getAccount('bank')
+if not account or account.money < price then
+    TriggerClientEvent('esx:showNotification', src, 'Not enough money in the bank')
+    return
+end
+
+xPlayer.removeAccountMoney('bank', price, 'shop-purchase')
+xPlayer.addInventoryItem('water_bottle', 1)   -- only after the balance check passed
+```
+
+### Standalone — no framework
+
+- **Identity:** loop `GetPlayerIdentifiers(src)` for a `license:` identifier,
+  fall back to `steam:`. Never assume `GetPlayerIdentifier(src, 0)` is a license.
+  ```lua
+  local function getIdentifier(src)
+      local license, steam
+      for _, id in ipairs(GetPlayerIdentifiers(src)) do
+          if id:sub(1, 8) == 'license:' then license = id
+          elseif id:sub(1, 6) == 'steam:' then steam = id end
+      end
+      return license or steam
+  end
+  ```
+- **Persistence:** `LoadResourceFile` / `SaveResourceFile` with `json.encode` /
+  `json.decode`. **Never a database** — no oxmysql, no schema.sql.
+- **Dependencies:** `ox_lib` is the only dependency allowed, and only when the
+  script genuinely uses it.
+- Money and framework inventory do not exist. Track balances in an in-memory
+  table (persisted to JSON if the request needs persistence), and gate the same
+  way: subtract first, verify the subtraction, then grant.
+
+### CROSS-FRAMEWORK RULE — gate every reward on the charge
+
+**Money and item removals must be gated on their result before anything is
+granted.** QBCore and Qbox return booleans — check them. ESX returns nothing —
+read the account balance first and gate on that. A payout that runs regardless
+of whether the charge succeeded is a duplication exploit, and it is the single
+most common bug in generated FiveM money scripts.
+
+---
+
 ## QB vs ESX vs Qbox vs Standalone — QUICK REFERENCE
 
 | Concept                | QBCore                                                 | ESX                                                                                  | Qbox (qbx_core)                                                          | Standalone                                                   |
 |------------------------|--------------------------------------------------------|--------------------------------------------------------------------------------------|-------------------------------------------------------------------------|--------------------------------------------------------------|
 | Core import (server)   | `local QBCore = exports['qb-core']:GetCoreObject()`    | `ESX = exports['es_extended']:getSharedObject()` *(see dual-compat in ESX-A)*        | — **NO core object**; call `exports.qbx_core` directly                   | — (no framework)                                             |
 | Get player (server)    | `QBCore.Functions.GetPlayer(src)`                      | `ESX.GetPlayerFromId(src)`                                                           | `exports.qbx_core:GetPlayer(src)` **(nil-check!)**                       | `src` is the ID; no player object                            |
-| Unique ID              | `player.PlayerData.citizenid`                          | `xPlayer.identifier`                                                                 | `player.PlayerData.citizenid`                                            | `GetPlayerIdentifier(src, 0)` (license or steam)             |
+| Unique ID              | `player.PlayerData.citizenid`                          | `xPlayer.identifier`                                                                 | `player.PlayerData.citizenid`                                            | loop `GetPlayerIdentifiers(src)` for `license:`, else `steam:` |
 | Job name               | `player.PlayerData.job.name`                           | `xPlayer.job.name`                                                                   | `player.PlayerData.job.name` (server) / `QBX.PlayerData.job.name` (client) | `IsPlayerAceAllowed(src, 'group.police')` or convar mapping  |
-| Job grade              | `player.PlayerData.job.grade.level`                    | `xPlayer.job.grade`                                                                  | `player.PlayerData.job.grade.level` **(NUMBER, not string)**            | — (use ACE groups)                                           |
+| Job grade              | `player.PlayerData.job.grade.level` **(NUMBER)**       | `xPlayer.job.grade` **(NUMBER)**                                                                  | `player.PlayerData.job.grade.level` **(NUMBER, not string)**            | — (use ACE groups)                                           |
 | On duty                | `player.PlayerData.job.onduty`                         | no vanilla field — requires `esx_policejob` or custom state                          | `player.PlayerData.job.onduty`                                           | in-memory `onDuty[src] = true`                               |
 | Player name            | `player.PlayerData.charinfo.firstname/lastname`        | `xPlayer.getName()`                                                                  | `player.PlayerData.charinfo.firstname/lastname`                         | `GetPlayerName(src)`                                         |
-| Add cash               | `player.Functions.AddMoney('cash', amount, reason)`    | `xPlayer.addMoney(amount)`                                                           | `exports.qbx_core:AddMoney(src, 'cash', amount, reason)` (bool)         | — (in-memory only)                                           |
-| Add bank               | `player.Functions.AddMoney('bank', amount, reason)`    | `xPlayer.addAccountMoney('bank', amount)`                                            | `exports.qbx_core:AddMoney(src, 'bank', amount, reason)` (bool)         | —                                                            |
+| Add cash               | `player.Functions.AddMoney('cash', amount, reason)`    | `xPlayer.addAccountMoney('money', amount, reason)`                                   | `exports.qbx_core:AddMoney(src, 'cash', amount, reason)` (bool)         | — (in-memory only)                                           |
+| Add bank               | `player.Functions.AddMoney('bank', amount, reason)`    | `xPlayer.addAccountMoney('bank', amount, reason)`                                    | `exports.qbx_core:AddMoney(src, 'bank', amount, reason)` (bool)         | —                                                            |
 | Framework inventory    | `player.Functions.AddItem / RemoveItem`                | `xPlayer.addInventoryItem / removeInventoryItem`                                     | `exports.ox_inventory` only (**never** qb-inventory)                    | — (use ox_inventory if any)                                  |
 | Get all players        | `QBCore.Functions.GetQBPlayers()`                      | `ESX.GetExtendedPlayers()` (Legacy) / loop `GetPlayers()` + `GetPlayerFromId` (1.x)  | loop `GetPlayers()` + `exports.qbx_core:GetPlayer(id)`                  | `GetPlayers()` (array of source IDs as strings)              |
 | Notify (server→client) | `TriggerClientEvent('QBCore:Notify', src, msg, type)`  | `TriggerClientEvent('esx:showNotification', src, msg)`                               | `exports.qbx_core:Notify(src, msg, 'inform'\|'success'\|'error')`       | `TriggerClientEvent('ox_lib:notify', src, {...})`            |
@@ -1094,7 +1282,7 @@ dependencies   { 'qbx_core', 'ox_lib' }                          -- add 'ox_inve
 |------|------|
 | Get player (server) | `local player = exports.qbx_core:GetPlayer(src)` — **ALWAYS `if not player then return end`** |
 | Local player data (client) | `QBX.PlayerData` (requires the playerdata module import) |
-| Add / remove / set money | `exports.qbx_core:AddMoney(src, 'cash', amount, reason)` / `RemoveMoney` / `SetMoney` — returns **boolean**; also `player.Functions.AddMoney('cash', amount, reason)`. Money types: `'cash'`, `'bank'`, `'crypto'` |
+| Add / remove / set / get money | `exports.qbx_core:AddMoney(src, 'cash', amount, reason)` / `RemoveMoney` / `SetMoney` / `GetMoney` — returns **boolean**, always check it. Money types: `'cash'`, `'bank'`, `'crypto'` |
 | Notify | `exports.qbx_core:Notify(src, msg, 'inform' \| 'success' \| 'error')` |
 | Metadata | `exports.qbx_core:GetMetadata(src, key)` / `SetMetadata(src, key, val)` |
 | Callbacks | `lib.callback.register('name', fn)` on server + `lib.callback.await('name', false, ...)` on client |
@@ -1105,7 +1293,7 @@ dependencies   { 'qbx_core', 'ox_lib' }                          -- add 'ox_inve
 | TextUI | `lib.showTextUI(...)` / `lib.hideTextUI()` |
 | Hunger / thirst / stress | `Player(src).state` statebags |
 
-**CRITICAL: job grades are NUMBERS in Qbox** (`player.PlayerData.job.grade.level` is an integer), whereas in QBCore they are strings. Compare grades numerically: `if player.PlayerData.job.grade.level >= 3 then`. Never compare a Qbox grade to a string literal like `== 'boss'`.
+**CRITICAL: job grades are NUMBERS in Qbox** (`player.PlayerData.job.grade.level` is an integer) — as they are in QBCore, where `job.grade.level` is the number and `job.grade.name` is the label string. Compare grades numerically: `if player.PlayerData.job.grade.level >= 3 then`. Never compare a Qbox grade to a string literal like `== 'boss'`.
 
 ### DIRECT PLAYER LOOKUP — do not iterate to find one player
 
@@ -1727,9 +1915,11 @@ Apply whenever `Framework: ESX`:
    - Always guard: `if ESX.GetExtendedPlayers then ... else ... end`.
 
 3. **Money accounts.** ESX has three account types:
-   - `money` — cash on hand (`xPlayer.addMoney` / `xPlayer.removeMoney` / `xPlayer.getMoney`)
-   - `bank` — bank balance (`xPlayer.addAccountMoney('bank', n)` / `xPlayer.removeAccountMoney('bank', n)` / `xPlayer.getAccount('bank').money`)
-   - `black_money` — dirty money (same `...AccountMoney('black_money', n)` pattern)
+   - `money` — cash on hand (`xPlayer.addAccountMoney('money', n, reason)` / `xPlayer.removeAccountMoney('money', n, reason)` / `xPlayer.getAccount('money').money`)
+   - `bank` — bank balance (`xPlayer.addAccountMoney('bank', n, reason)` / `xPlayer.removeAccountMoney('bank', n, reason)` / `xPlayer.getAccount('bank').money`)
+   - `black_money` — dirty money (same `...AccountMoney('black_money', n, reason)` pattern)
+   - `xPlayer.addMoney` / `xPlayer.removeMoney` are legacy back-compat wrappers — **do not emit them**; always use the account API.
+   - None of these return a success boolean. Read `xPlayer.getAccount(acct).money` and gate on it *before* removing, then grant the reward.
 
 4. **Framework inventory vs ox_inventory.** If Integrations list `ox_inventory`, use `exports.ox_inventory:AddItem(...)`. Otherwise use `xPlayer.addInventoryItem(name, count)` / `xPlayer.removeInventoryItem(name, count)`. Do NOT mix both in the same script.
 

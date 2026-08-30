@@ -204,6 +204,44 @@ class UncheckedRemoveThenAddTest(unittest.TestCase):
         )
         self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
 
+    def test_esx_balance_gated_removal_passes(self):
+        # ESX removal APIs return nothing, so the documented guard is a
+        # balance read gated *before* the removal. Flagging this would push
+        # the model to test an always-nil return value.
+        lua = (
+            "RegisterNetEvent('shop:buy', function()\n"
+            "    local xPlayer = ESX.GetPlayerFromId(source)\n"
+            "    if not xPlayer then return end\n"
+            "    local account = xPlayer.getAccount('bank')\n"
+            "    if not account or account.money < price then return end\n"
+            "    xPlayer.removeAccountMoney('bank', price, 'shop')\n"
+            "    xPlayer.addInventoryItem('water_bottle', 1)\n"
+            "end)\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_esx_balance_gate_does_not_excuse_qbcore_removal(self):
+        # A read-check-write on a QBCore RemoveItem is still racy: that API
+        # does return a boolean, so the boolean is what must be checked.
+        lua = (
+            "RegisterNetEvent('shop:sell', function()\n"
+            "    local have = Player.Functions.GetItemByName(item)\n"
+            "    if have.amount < qty then return end\n"
+            "    Player.Functions.RemoveItem(item, qty)\n"
+            "    Player.Functions.AddMoney('cash', total, 'sale')\n"
+            "end)\n"
+        )
+        self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
+
+    def test_esx_removal_without_any_gate_still_flagged(self):
+        lua = (
+            "RegisterNetEvent('shop:buy', function()\n"
+            "    xPlayer.removeAccountMoney('bank', price, 'shop')\n"
+            "    xPlayer.addInventoryItem('water_bottle', 1)\n"
+            "end)\n"
+        )
+        self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
+
     def test_remove_in_comment_ignored(self):
         lua = (
             "RegisterNetEvent('x', function()\n"
@@ -419,6 +457,86 @@ class SystemPromptRulesTest(unittest.TestCase):
             self.prompt,
         )
         self.assertIn("Poll only while a UI is open and only if no push event exists", self.prompt)
+
+    # ── FRAMEWORK API REFERENCE (verified signatures) ─────────────────────
+    # These assert the exact signatures taken from the official docs
+    # (docs.qbox.re, qbcore.net/docs, docs.esx-framework.org). A drift here
+    # means ScriptForge starts emitting APIs that do not exist on a real
+    # server, which is the top source of "attempt to call a nil value".
+
+    def test_framework_api_reference_section_present(self):
+        self.assertIn("## FRAMEWORK API REFERENCE", self.prompt)
+        self.assertIn("this section wins", self.prompt)
+
+    def test_qbcore_signatures_present(self):
+        self.assertIn("local QBCore = exports['qb-core']:GetCoreObject()", self.prompt)
+        for sig in (
+            "QBCore.Functions.GetPlayer(src)",
+            "QBCore.Functions.GetPlayerByCitizenId(citizenid)",
+            "QBCore.Functions.GetPlayerByPhone(number)",
+            "QBCore.Functions.GetQBPlayers()",
+            "QBCore.Functions.GetPlayerData()",
+            "Player.Functions.RemoveMoney(type, amount, reason)",
+            "Player.Functions.GetMoney(type)",
+            "Player.Functions.SetMoney(type, amount, reason)",
+            "Player.Functions.SetJob(name, gradeNumber)",
+            "exports['qb-management']:AddMoney(jobName, amount)",
+            "exports['qb-banking']:AddMoney(accountName, amount, reason)",
+        ):
+            self.assertIn(sig, self.prompt, sig)
+        # RemoveMoney's boolean return has to be called out as checkable.
+        self.assertIn("**returns a boolean**", self.prompt)
+        # black_money is an ESX account — never QBCore's.
+        self.assertIn("There is no\n`'black_money'` in QBCore", self.prompt)
+        self.assertNotIn("Player.Functions.AddMoney('black_money'", self.prompt)
+
+    def test_qbox_signatures_present(self):
+        for sig in (
+            "exports.qbx_core:AddMoney(src, 'cash' \\| 'bank' \\| 'crypto', amount, reason)",
+            "exports.qbx_core:GetMetadata(src, key)",
+            "Player(src).state:set('hunger', value, true)",
+            "'@qbx_core/modules/playerdata.lua'",
+        ):
+            self.assertIn(sig, self.prompt, sig)
+        self.assertIn("there is NO core object", self.prompt)
+        self.assertIn("**Job grades are NUMBERS in Qbox**", self.prompt)
+        self.assertIn("Never `qb-inventory`", self.prompt)
+        # No stale claim that a Qbox player object's money Functions are an
+        # equally valid path — the exports are the documented API.
+        self.assertNotIn("also `player.Functions.AddMoney(", self.prompt)
+
+    def test_esx_dual_compat_import_and_account_api(self):
+        self.assertIn("exports['es_extended']:getSharedObject()", self.prompt)
+        self.assertIn("TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)", self.prompt)
+        for sig in (
+            "ESX.GetPlayerFromId(src)",
+            "ESX.GetExtendedPlayers()",
+            "xPlayer.addAccountMoney('bank' \\| 'money' \\| 'black_money', amount, reason)",
+            "xPlayer.removeAccountMoney(account, amount, reason)",
+            "xPlayer.getAccount('bank').money",
+        ):
+            self.assertIn(sig, self.prompt, sig)
+        # ESX job grade is a number, and the legacy wrappers are banned.
+        self.assertIn("`xPlayer.job.grade` (**NUMBER**)", self.prompt)
+        self.assertIn("legacy back-compat wrappers — **do not emit them**", self.prompt)
+        self.assertNotIn("`xPlayer.addMoney` / `xPlayer.removeMoney` / `xPlayer.getMoney`", self.prompt)
+
+    def test_standalone_identity_and_persistence(self):
+        self.assertIn("loop `GetPlayerIdentifiers(src)` for a `license:` identifier", self.prompt)
+        self.assertIn("`LoadResourceFile` / `SaveResourceFile`", self.prompt)
+        self.assertIn("**Never a database**", self.prompt)
+        # The old advice (slot 0 is the license) is gone everywhere it was
+        # stated as the standalone identity recipe.
+        self.assertNotIn("use `GetPlayerIdentifier(src, 0)`, in-memory state", self.prompt)
+
+    def test_cross_framework_money_gate_rule(self):
+        self.assertIn("CROSS-FRAMEWORK RULE — gate every reward on the charge", self.prompt)
+        self.assertIn(
+            "QBCore and Qbox return booleans — check them. ESX returns nothing —",
+            self.prompt,
+        )
+        # And the pre-submit checklist enforces it.
+        self.assertIn("**Every reward is gated on the charge succeeding?**", self.prompt)
 
 
 if __name__ == "__main__":

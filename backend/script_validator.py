@@ -59,6 +59,17 @@ _REMOVE_CALL_RE = re.compile(
 _ADD_CALL_RE = re.compile(
     r"\b(?:Add(?:Item|Money)|add(?:InventoryItem|Money|AccountMoney))\s*\("
 )
+# ESX's removal APIs return nothing at all (see FRAMEWORK API REFERENCE), so
+# their return value can never be captured. The documented ESX guard is the
+# other way round: read the account balance / item count first and gate on it.
+_UNCHECKABLE_REMOVE_RE = re.compile(
+    r"\b(?:removeAccountMoney|removeInventoryItem|removeMoney)\s*\("
+)
+# An `if` that reads a balance or item count — the ESX-shaped pre-gate.
+_BALANCE_GATE_RE = re.compile(
+    r"\bif\b[^\n]*(?:getAccount\s*\(|getMoney\s*\(|getInventoryItem\s*\("
+    r"|\.money\b|\.count\b|\.amount\b)"
+)
 
 # ── Reasoning-artifact leakage (see CODE HYGIENE in the system prompt) ────────
 # A block-opening `if … then` (nothing after `then`) whose body turns out to be
@@ -448,14 +459,26 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     A removal counts as checked when the call sits inside an ``if`` on the
     same line, or its result is captured (``local ok = …Remove…``) and that
     variable appears in an ``if`` before the Add.
+
+    ESX's ``removeAccountMoney`` / ``removeInventoryItem`` / ``removeMoney``
+    return nothing, so there is no boolean to capture — for those the guard is
+    an earlier ``if`` on the balance or item count in the same handler
+    (``if xPlayer.getAccount('bank').money < price then return end``). Demanding
+    a captured return value there would push the model to test a value that is
+    always nil, i.e. a payout that never fires.
     """
     offenders: "list[tuple[int, int]]" = []
     pending = None  # {"line": int, "var": Optional[str]} — unchecked removal
+    balance_gated = False  # an `if` on a balance/count seen in this handler
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
 
         if _HANDLER_START_RE.search(line):
             pending = None
+            balance_gated = False
+
+        if _BALANCE_GATE_RE.search(line):
+            balance_gated = True
 
         if pending and pending["var"] and re.search(
             rf"\bif\b[^\n]*\b{re.escape(pending['var'])}\b", line
@@ -465,6 +488,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
         if _REMOVE_CALL_RE.search(line):
             if re.search(r"\bif\b[^\n]*(?:Remove|remove)", line):
                 pending = None  # inline 'if …Remove…(…) then' — checked
+            elif balance_gated and _UNCHECKABLE_REMOVE_RE.search(line):
+                pending = None  # ESX: returns nothing, gated on the balance read
             else:
                 m = re.match(r"\s*local\s+(\w+)\s*=", line)
                 pending = {"line": lineno, "var": m.group(1) if m else None}
