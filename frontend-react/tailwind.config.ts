@@ -4,6 +4,12 @@ export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      // 375px is the narrowest phone we support; `xs` is the "not the very
+      // smallest phone" step where optional chrome (BETA badge, secondary
+      // labels) can come back.
+      screens: {
+        xs: '400px',
+      },
       fontFamily: {
         sans:    ['Inter', 'system-ui', 'sans-serif'],
         display: ['Outfit', 'system-ui', 'sans-serif'],

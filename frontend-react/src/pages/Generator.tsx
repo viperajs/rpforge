@@ -116,7 +116,7 @@ export default function Generator() {
       </section>
 
       <div className="max-w-5xl mx-auto px-4 pb-16 pt-4">
-        <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+        <div className="grid lg:grid-cols-[360px_minmax(0,1fr)] gap-6 items-start">
           <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
             <div className="flex items-center gap-2 mb-5">
               <span className="text-2xl">💡</span>
@@ -129,11 +129,11 @@ export default function Generator() {
             <form onSubmit={onExpand} className="space-y-4">
               <div>
                 <label className="field-label">Framework</label>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {(['QBCore', 'ESX', 'Qbox', 'Standalone'] as Framework[]).map((fw) => (
                     <label
                       key={fw}
-                      className="flex-1 flex items-center gap-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all"
+                      className="radio-card min-w-0 flex items-center gap-2 min-h-[44px] bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-2.5 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-500/5 transition-all"
                     >
                       <input
                         type="radio"
@@ -143,7 +143,7 @@ export default function Generator() {
                         onChange={() => setFramework(fw)}
                         className="accent-amber-500"
                       />
-                      <span className="text-sm text-gray-300">{fw}</span>
+                      <span className="text-sm text-gray-300 truncate">{fw}</span>
                     </label>
                   ))}
                 </div>
@@ -166,7 +166,7 @@ export default function Generator() {
                       key={ex}
                       type="button"
                       onClick={() => setIdea(ex)}
-                      className="text-xs text-gray-500 bg-[#1a1a1a] border border-[#2a2a2a] rounded-full px-2.5 py-1 hover:border-amber-500/50 hover:text-amber-400 transition-all"
+                      className="chip bg-[#1a1a1a] border-[#2a2a2a] hover:border-amber-500/50 hover:text-amber-400"
                     >
                       {ex}
                     </button>

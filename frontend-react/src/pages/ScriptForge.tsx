@@ -123,7 +123,7 @@ function LiveStreamPanel({
   }, [text]);
 
   return (
-    <div className="min-h-[400px] flex flex-col bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden">
+    <div className="min-h-[260px] sm:min-h-[400px] flex flex-col bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.07] flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <span className="flex-shrink-0"><Spinner size={16} /></span>
@@ -137,8 +137,9 @@ function LiveStreamPanel({
       </div>
       <pre
         ref={preRef}
-        className="flex-1 overflow-auto p-4 text-xs leading-relaxed font-mono text-amber-300/90 whitespace-pre-wrap break-words"
-        style={{ maxHeight: '480px', minHeight: '260px' }}
+        className="flex-1 overflow-auto p-3 sm:p-4 text-[10px] sm:text-xs leading-relaxed font-mono
+                   text-amber-300/90 whitespace-pre-wrap break-words
+                   max-h-[300px] sm:max-h-[480px] min-h-[180px] sm:min-h-[260px]"
       >
         {displayText || ' '}
       </pre>
@@ -277,12 +278,12 @@ export default function ScriptForge() {
 
   return (
     <>
-      <section className="pt-12 pb-8 px-4">
+      <section className="pt-8 sm:pt-12 pb-6 sm:pb-8 px-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between flex-wrap gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-2xl">⚙️</span>
-              <h1 className="text-3xl font-black font-display">ScriptForge</h1>
+              <h1 className="text-2xl sm:text-3xl font-black font-display">ScriptForge</h1>
               <span className="badge badge-amber">AI</span>
             </div>
             <p className="text-gray-500 text-sm">Generate complete FiveM resources or convert between QBCore, ESX, Qbox &amp; Standalone.</p>
@@ -457,8 +458,8 @@ function GeneratorTab({
   }
 
   return (
-    <div className={showPanel ? 'grid lg:grid-cols-[380px_1fr] gap-6 items-start' : ''}>
-      <div className={`bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
+    <div className={showPanel ? 'grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start' : ''}>
+      <div className={`min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🛠</span>
           <div>
@@ -474,9 +475,9 @@ function GeneratorTab({
             <div className="space-y-5">
               <div>
                 <label className="field-label">Framework</label>
-                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                <div className="segmented">
                   {(['QBCore', 'ESX', 'Qbox', 'Standalone'] as Framework[]).map((fw, i) => (
-                    <label key={fw} className="flex-1 min-w-0">
+                    <label key={fw} className="min-w-0">
                       <input
                         type="radio"
                         name="framework"
@@ -485,9 +486,7 @@ function GeneratorTab({
                         className="peer sr-only"
                         required
                       />
-                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                        {fw}
-                      </span>
+                      <span className="segmented-opt">{fw}</span>
                     </label>
                   ))}
                 </div>
@@ -495,11 +494,11 @@ function GeneratorTab({
 
               <div>
                 <label className="field-label">Model</label>
-                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                <div className="segmented">
                   {tierEntries.map(([key, t]) => (
                     <label
                       key={key}
-                      className="flex-1 min-w-0"
+                      className="min-w-0"
                       title={key === 'advanced'
                         ? 'Opus — worth it for complex multi-file resources & NUI-heavy scripts.'
                         : 'Fast, high-quality default for most scripts.'}
@@ -512,9 +511,7 @@ function GeneratorTab({
                         onChange={() => setTier(key)}
                         className="peer sr-only"
                       />
-                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                        {t.label} · {t.credits} cr
-                      </span>
+                      <span className="segmented-opt">{t.label} · {t.credits} cr</span>
                     </label>
                   ))}
                 </div>
@@ -866,8 +863,8 @@ function ConverterTab({
   }
 
   return (
-    <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
-      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
+    <div className="grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
+      <div className="min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🔄</span>
           <div>
@@ -877,7 +874,7 @@ function ConverterTab({
         </div>
 
         <form onSubmit={handleFormSubmit} className="space-y-4">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="grid grid-cols-1 xs:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
             <div>
               <label className="field-label">From</label>
               <select
@@ -894,7 +891,10 @@ function ConverterTab({
                 <option>Standalone</option>
               </select>
             </div>
-            <div className="text-gray-500 mt-5 text-lg">→</div>
+            <div className="text-gray-500 xs:mt-5 text-lg text-center leading-none">
+              <span className="xs:hidden">↓</span>
+              <span className="hidden xs:inline">→</span>
+            </div>
             <div>
               <label className="field-label">To</label>
               <select
@@ -918,9 +918,9 @@ function ConverterTab({
 
           <div>
             <label className="field-label">Input</label>
-            <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+            <div className="segmented">
               {(['paste', 'zip'] as const).map((m) => (
-                <label key={m} className="flex-1 min-w-0">
+                <label key={m} className="min-w-0">
                   <input
                     type="radio"
                     name="convert_mode"
@@ -929,9 +929,7 @@ function ConverterTab({
                     onChange={() => setMode(m)}
                     className="peer sr-only"
                   />
-                  <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                    {m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}
-                  </span>
+                  <span className="segmented-opt">{m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}</span>
                 </label>
               ))}
             </div>

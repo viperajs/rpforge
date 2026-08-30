@@ -1,19 +1,36 @@
 import { NavLink, Link, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../lib/auth';
 import { useGeneration } from '../lib/generation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
+
+const LINKS: { to: string; label: string; end?: boolean; adminOnly?: boolean }[] = [
+  { to: '/', label: 'Home', end: true },
+  { to: '/pricing', label: 'Pricing' },
+  { to: '/generator', label: 'Prompt Builder' },
+  { to: '/scriptforge', label: 'ScriptForge' },
+  { to: '/dashboard', label: 'Dashboard' },
+  { to: '/admin', label: 'Admin', adminOnly: true },
+];
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { isGenerating } = useGeneration();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+
+  // Route change closes the drawer — otherwise it stays over the new page.
+  useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
   const navCls = ({ isActive }: { isActive: boolean }) =>
     `nav-link ${isActive ? 'active' : ''}`;
+  const mobileCls = ({ isActive }: { isActive: boolean }) =>
+    `mobile-nav-link ${isActive ? 'active' : ''}`;
+
+  const links = LINKS.filter((l) => !l.adminOnly || user?.is_admin);
 
   return (
     <>
@@ -23,47 +40,51 @@ export default function Navbar() {
         transition={{ duration: 0.4 }}
         className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#07070b]/80 backdrop-blur-xl"
       >
-        <div className="max-w-6xl mx-auto px-5 py-3.5 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5">
-            <span className="font-black text-xl tracking-tight text-gradient font-display">
+        <div className="max-w-6xl mx-auto px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between gap-2">
+          <Link to="/" className="brand-link flex items-center gap-2 min-w-0">
+            <span className="font-black text-lg sm:text-xl tracking-tight text-gradient font-display whitespace-nowrap">
               RP Forge
             </span>
-            <span className="badge badge-amber">BETA</span>
+            <span className="badge badge-amber hidden xs:inline-block">BETA</span>
           </Link>
 
-          <div className="hidden sm:flex items-center gap-0.5">
-            <NavLink to="/" end className={navCls}>Home</NavLink>
-            <NavLink to="/pricing" className={navCls}>Pricing</NavLink>
-            <NavLink to="/generator" className={navCls}>Prompt Builder</NavLink>
-            <NavLink to="/scriptforge" className={navCls}>ScriptForge</NavLink>
-            <NavLink to="/dashboard" className={navCls}>Dashboard</NavLink>
-            {user?.is_admin && (
-              <NavLink to="/admin" className={navCls}>Admin</NavLink>
-            )}
+          {/* Full nav from md up; below that it lives in the drawer. */}
+          <div className="hidden md:flex items-center gap-0.5">
+            {links.map((l) => (
+              <NavLink key={l.to} to={l.to} end={l.end} className={navCls}>
+                {l.label}
+              </NavLink>
+            ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {isGenerating && (
               <Link
                 to="/scriptforge"
                 title="A ScriptForge generation is still running — click to view"
-                className="flex items-center gap-1.5 text-xs font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-full px-3 py-1.5"
+                className="flex items-center gap-1.5 text-xs font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-full px-2.5 sm:px-3 py-1.5"
               >
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                Generating…
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse flex-shrink-0" />
+                <span className="hidden sm:inline">Generating…</span>
               </Link>
             )}
             {user ? (
               <>
+                {/* Credit balance stays visible at every width. */}
                 <UsageBadge compact />
-                <Link to="/dashboard" className="nav-link hidden sm:inline-flex">
+                <Link to="/dashboard" className="nav-link hidden lg:inline-flex">
                   {user.email.split('@')[0]}
                 </Link>
-                <button onClick={logout} className="btn-ghost text-sm">Log Out</button>
+                <button onClick={logout} className="btn-ghost text-sm hidden md:inline-flex">
+                  Log Out
+                </button>
               </>
             ) : (
               <>
-                <button onClick={() => setModalMode('login')} className="btn-ghost text-sm">
+                <button
+                  onClick={() => setModalMode('login')}
+                  className="btn-ghost text-sm hidden sm:inline-flex"
+                >
                   Log In
                 </button>
                 <button
@@ -74,8 +95,61 @@ export default function Navbar() {
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav"
+              className="icon-btn md:hidden border border-white/[0.12]"
+            >
+              <span className="text-lg leading-none">{menuOpen ? '✕' : '☰'}</span>
+            </button>
           </div>
         </div>
+
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.div
+              id="mobile-nav"
+              key="mobile-nav"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="md:hidden overflow-hidden border-t border-white/[0.07] bg-[#07070b]/95"
+            >
+              <div className="px-4 py-3 flex flex-col gap-1">
+                {links.map((l) => (
+                  <NavLink key={l.to} to={l.to} end={l.end} className={mobileCls}>
+                    {l.label}
+                  </NavLink>
+                ))}
+                <div className="mt-2 pt-2 border-t border-white/[0.07] flex flex-col gap-1">
+                  {user ? (
+                    <>
+                      <span className="mobile-nav-link text-gray-500">{user.email}</span>
+                      <button
+                        onClick={() => { setMenuOpen(false); logout(); }}
+                        className="mobile-nav-link text-left"
+                      >
+                        Log Out
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => { setMenuOpen(false); setModalMode('login'); }}
+                      className="mobile-nav-link text-left"
+                    >
+                      Log In
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.nav>
 
       <AuthModal
@@ -83,8 +157,6 @@ export default function Navbar() {
         onClose={() => setModalMode(null)}
         onSwitchMode={setModalMode}
       />
-      {/* use `location` so TS is happy about the unused import when building */}
-      <span data-path={location.pathname} className="hidden" />
     </>
   );
 }

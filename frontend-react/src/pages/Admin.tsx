@@ -270,7 +270,7 @@ export default function Admin() {
           )}
 
           {!usersLoading && filteredUsers.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="table-scroll">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
@@ -471,7 +471,7 @@ function TierCosts({ costs }: { costs: AdminCosts }) {
           Real Anthropic spend from recorded token usage. {costs.note}
         </p>
       </div>
-      <div className="overflow-x-auto">
+      <div className="table-scroll">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">

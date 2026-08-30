@@ -13,7 +13,7 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
     <Link
       to="/pricing"
       title={empty ? 'You’re out of credits — buy a pack' : '1 credit = 1 generation'}
-      className={`inline-flex items-center gap-1.5 rounded-xl border text-sm transition-colors ${
+      className={`usage-badge gap-1.5 rounded-xl border text-sm transition-colors ${
         compact ? 'px-3 py-1.5' : 'px-4 py-2'
       } ${
         empty

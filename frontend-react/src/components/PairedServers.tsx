@@ -99,14 +99,14 @@ export default function PairedServers() {
         {servers && servers.length > 0 && (
           <div className="divide-y divide-[#1a1a1a]">
             {servers.map((s) => (
-              <div key={s.server_id} className="flex items-center gap-3 px-3 py-3">
+              <div key={s.server_id} className="flex items-center gap-2 sm:gap-3 px-3 py-3 flex-wrap">
                 <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${isOnline(s.last_seen) ? 'bg-green-400' : 'bg-gray-600'}`}
                       title={isOnline(s.last_seen) ? 'online' : 'offline'} />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm text-white truncate">{s.name}</div>
                   <div className="text-[11px] text-gray-500 font-mono truncate">{s.server_id}</div>
                 </div>
-                <div className="text-xs text-gray-500 flex-shrink-0">{lastSeenLabel(s.last_seen)}</div>
+                <div className="text-xs text-gray-500 flex-shrink-0 hidden xs:block">{lastSeenLabel(s.last_seen)}</div>
                 <button onClick={() => revoke(s)} className="btn-ghost text-xs py-1 px-2 text-red-400 border-red-500/20">
                   Revoke
                 </button>

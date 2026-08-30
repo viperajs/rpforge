@@ -107,7 +107,7 @@ export default function Dashboard() {
           <h1 className="text-2xl font-black mb-0.5 font-display">Dashboard</h1>
           <p className="text-gray-500 text-sm">{user?.email}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button onClick={() => exportAll('txt')} className="btn-ghost text-sm">Export All TXT</button>
           <button onClick={() => exportAll('json')} className="btn-ghost text-sm">Export All JSON</button>
           <Link to="/generator" className="btn-primary text-sm">New Generation →</Link>
@@ -122,8 +122,8 @@ export default function Dashboard() {
       </div>
 
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 mb-8">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between flex-wrap gap-4">
+          <div className="min-w-0">
             <div className="font-semibold text-sm text-white mb-1">Credit Balance</div>
             <p className="text-gray-500 text-xs">
               1 credit = 1 generation · credits never expire · failed generations are free
@@ -203,7 +203,7 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   return (
     <div
       onClick={failed ? undefined : onOpen}
-      className={`flex items-center gap-4 px-5 py-4 transition-colors ${
+      className={`flex items-center gap-3 sm:gap-4 px-3 sm:px-5 py-4 transition-colors ${
         failed ? 'opacity-50' : 'hover:bg-[#161616] cursor-pointer'
       }`}
     >
@@ -226,7 +226,7 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
         <div className="text-gray-500 text-xs">{formatShortDate(gen.created_at)}</div>
         {wc ? <div className="text-gray-600 text-xs mt-0.5">{wc} words</div> : null}
       </div>
-      {!failed && <span className="text-gray-700 text-sm">›</span>}
+      {!failed && <span className="text-gray-700 text-sm hidden xs:inline">›</span>}
     </div>
   );
 }
@@ -277,7 +277,7 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
               ) : null}
             </div>
           </div>
-          <button onClick={onClose} className="text-gray-500 hover:text-white text-xl ml-4 flex-shrink-0">✕</button>
+          <button onClick={onClose} aria-label="Close" className="icon-btn text-xl ml-2 flex-shrink-0">✕</button>
         </div>
 
         <div className="space-y-3">
