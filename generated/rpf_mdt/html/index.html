@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="overlay" class="overlay">
+        <div class="mdt">
+            <aside class="sidebar">
+                <div class="brand">POLICE MDT</div>
+                <button class="tab active" data-tab="citizens">Citizens</button>
+                <button class="tab" data-tab="vehicles">Vehicles</button>
+                <button class="tab" data-tab="reports">Reports</button>
+                <button class="tab" data-tab="warrants">Warrants</button>
+                <button id="close" class="tab close">Close</button>
+            </aside>
+
+            <main class="content">
+                <!-- Citizens -->
+                <section class="panel active" data-panel="citizens">
+                    <h2>Citizen Search</h2>
+                    <div class="searchbar">
+                        <input id="citizenQuery" type="text" placeholder="Name or citizen ID…" autocomplete="off">
+                        <button id="citizenSearch" class="btn primary">Search</button>
+                    </div>
+                    <div id="citizenResults" class="results"></div>
+                </section>
+
+                <!-- Vehicles -->
+                <section class="panel" data-panel="vehicles">
+                    <h2>Vehicle Search</h2>
+                    <div class="searchbar">
+                        <input id="vehicleQuery" type="text" placeholder="Plate…" autocomplete="off">
+                        <button id="vehicleSearch" class="btn primary">Search</button>
+                    </div>
+                    <div id="vehicleResult" class="results"></div>
+                </section>
+
+                <!-- Reports -->
+                <section class="panel" data-panel="reports">
+                    <h2>Incident Reports</h2>
+                    <div class="report-form">
+                        <input id="reportTitle" type="text" placeholder="Title" maxlength="100" autocomplete="off">
+                        <textarea id="reportDesc" placeholder="Description" maxlength="2000"></textarea>
+                        <input id="reportInvolved" type="text" placeholder="Involved citizens" autocomplete="off">
+                        <input id="reportCharges" type="text" placeholder="Charges" autocomplete="off">
+                        <button id="reportSubmit" class="btn primary">File Report</button>
+                    </div>
+                    <div id="reportList" class="results"></div>
+                </section>
+
+                <!-- Warrants -->
+                <section class="panel" data-panel="warrants">
+                    <h2>Active Warrants</h2>
+                    <div id="warrantList" class="results"></div>
+                </section>
+            </main>
+        </div>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
