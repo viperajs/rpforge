@@ -1,5 +1,6 @@
 import { Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './lib/auth';
+import { I18nProvider } from './lib/i18n';
 import { ToastProvider } from './lib/toast';
 import { GenerationProvider } from './lib/generation';
 import Layout from './components/Layout';
@@ -12,6 +13,7 @@ import Admin from './pages/Admin';
 
 export default function App() {
   return (
+    <I18nProvider>
     <AuthProvider>
       <ToastProvider>
         <GenerationProvider>
@@ -29,5 +31,6 @@ export default function App() {
         </GenerationProvider>
       </ToastProvider>
     </AuthProvider>
+    </I18nProvider>
   );
 }

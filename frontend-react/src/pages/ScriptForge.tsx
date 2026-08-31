@@ -15,6 +15,7 @@ import DeployButton from '../components/DeployButton';
 import UpgradeModal from '../components/UpgradeModal';
 import UsageBadge from '../components/UsageBadge';
 import { useCredits } from '../lib/credits';
+import { hasCyrillic, useT } from '../lib/i18n';
 import Spinner from '../components/Spinner';
 import {
   copyToClipboard,
@@ -44,13 +45,15 @@ function tierLabelForModel(tiers: ModelTiers, model?: string | null): string | n
   return null;
 }
 
-const FEATURES: { value: string; label: string; full: boolean }[] = [
-  { value: 'progress bar',  label: 'Progress Bar',  full: false },
-  { value: 'police alert',  label: 'Police Alert',  full: false },
-  { value: 'NUI menu',      label: 'NUI Menu',      full: false },
-  { value: 'MySQL database',label: 'MySQL / DB',    full: false },
-  { value: 'job check',     label: 'Job Check',     full: false },
-  { value: 'item system',   label: 'Item System',   full: false },
+// `value` is what the model is told to implement, so it stays English no
+// matter which UI language is on; `key` is the label the user reads.
+const FEATURES: { value: string; key: string; full: boolean }[] = [
+  { value: 'progress bar',  key: 'sf.feature.progressBar', full: false },
+  { value: 'police alert',  key: 'sf.feature.policeAlert', full: false },
+  { value: 'NUI menu',      key: 'sf.feature.nuiMenu',     full: false },
+  { value: 'MySQL database',key: 'sf.feature.database',    full: false },
+  { value: 'job check',     key: 'sf.feature.jobCheck',    full: false },
+  { value: 'item system',   key: 'sf.feature.itemSystem',  full: false },
 ];
 
 const ANTI_TAMPER_VALUE =
@@ -123,7 +126,7 @@ function LiveStreamPanel({
   }, [text]);
 
   return (
-    <div className="min-h-[400px] flex flex-col bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden">
+    <div className="min-h-[260px] sm:min-h-[400px] flex flex-col bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.07] flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <span className="flex-shrink-0"><Spinner size={16} /></span>
@@ -137,8 +140,9 @@ function LiveStreamPanel({
       </div>
       <pre
         ref={preRef}
-        className="flex-1 overflow-auto p-4 text-xs leading-relaxed font-mono text-amber-300/90 whitespace-pre-wrap break-words"
-        style={{ maxHeight: '480px', minHeight: '260px' }}
+        className="flex-1 overflow-auto p-3 sm:p-4 text-[10px] sm:text-xs leading-relaxed font-mono
+                   text-amber-300/90 whitespace-pre-wrap break-words
+                   max-h-[300px] sm:max-h-[480px] min-h-[180px] sm:min-h-[260px]"
       >
         {displayText || ' '}
       </pre>
@@ -150,6 +154,7 @@ function LiveStreamPanel({
 }
 
 export default function ScriptForge() {
+  const t = useT();
   const { token } = useAuth();
   const { show } = useToast();
   const {
@@ -277,15 +282,15 @@ export default function ScriptForge() {
 
   return (
     <>
-      <section className="pt-12 pb-8 px-4">
+      <section className="pt-8 sm:pt-12 pb-6 sm:pb-8 px-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between flex-wrap gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-2xl">⚙️</span>
-              <h1 className="text-3xl font-black font-display">ScriptForge</h1>
+              <h1 className="text-2xl sm:text-3xl font-black font-display">{t('sf.title')}</h1>
               <span className="badge badge-amber">AI</span>
             </div>
-            <p className="text-gray-500 text-sm">Generate complete FiveM resources or convert between QBCore, ESX, Qbox &amp; Standalone.</p>
+            <p className="text-gray-500 text-sm">{t('sf.subtitle')}</p>
           </div>
           <UsageBadge />
         </div>
@@ -294,13 +299,13 @@ export default function ScriptForge() {
       <div className="max-w-5xl mx-auto px-4 pb-16 pt-4">
         <div className="tab-bar mb-6">
           <button className={`tab-btn ${tab === 'generator' ? 'active' : ''}`} onClick={() => setTab('generator')}>
-            🛠 Script Generator
+            🛠 {t('sf.tab.generator')}
           </button>
           <button className={`tab-btn ${tab === 'converter' ? 'active' : ''}`} onClick={() => setTab('converter')}>
-            🔄 Framework Converter
+            🔄 {t('sf.tab.converter')}
           </button>
           <button className={`tab-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-            📚 History
+            📚 {t('sf.tab.history')}
           </button>
         </div>
 
@@ -397,6 +402,7 @@ function GeneratorTab({
   tiers: ModelTiers;
 }) {
   const { show } = useToast();
+  const t = useT();
   const { credits } = useCredits();
   const creds = credits ?? 0;
   const [tier, setTier] = useState('standard');
@@ -404,6 +410,10 @@ function GeneratorTab({
   // Advanced (4 credits) needs its full price up front, so gate on the tier cost.
   const insufficient = creds < cost;
   const [activeFileIdx, setActiveFileIdx] = useState(0);
+  // Bulgarian in, English out: show the user that their Cyrillic request will
+  // be translated before it reaches the model (the code still comes back in
+  // English either way).
+  const [bgInput, setBgInput] = useState(hasCyrillic(prefill?.description || ''));
 
   // Standard first, Advanced second, any future tiers after.
   const tierOrder = ['standard', 'advanced'];
@@ -457,13 +467,13 @@ function GeneratorTab({
   }
 
   return (
-    <div className={showPanel ? 'grid lg:grid-cols-[380px_1fr] gap-6 items-start' : ''}>
-      <div className={`bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
+    <div className={showPanel ? 'grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start' : ''}>
+      <div className={`min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🛠</span>
           <div>
-            <h2 className="font-bold text-white">Script Generator</h2>
-            <p className="text-gray-500 text-xs">Describe your script — get a full resource</p>
+            <h2 className="font-bold text-white">{t('sf.generator.heading')}</h2>
+            <p className="text-gray-500 text-xs">{t('sf.generator.sub')}</p>
           </div>
         </div>
 
@@ -473,10 +483,10 @@ function GeneratorTab({
           <div className={showPanel ? 'space-y-5' : 'grid gap-6 sm:grid-cols-2'}>
             <div className="space-y-5">
               <div>
-                <label className="field-label">Framework</label>
-                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                <label className="field-label">{t('sf.field.framework')}</label>
+                <div className="segmented">
                   {(['QBCore', 'ESX', 'Qbox', 'Standalone'] as Framework[]).map((fw, i) => (
-                    <label key={fw} className="flex-1 min-w-0">
+                    <label key={fw} className="min-w-0">
                       <input
                         type="radio"
                         name="framework"
@@ -485,21 +495,19 @@ function GeneratorTab({
                         className="peer sr-only"
                         required
                       />
-                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                        {fw}
-                      </span>
+                      <span className="segmented-opt">{fw}</span>
                     </label>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="field-label">Model</label>
-                <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+                <label className="field-label">{t('sf.field.model')}</label>
+                <div className="segmented">
                   {tierEntries.map(([key, t]) => (
                     <label
                       key={key}
-                      className="flex-1 min-w-0"
+                      className="min-w-0"
                       title={key === 'advanced'
                         ? 'Opus — worth it for complex multi-file resources & NUI-heavy scripts.'
                         : 'Fast, high-quality default for most scripts.'}
@@ -512,9 +520,7 @@ function GeneratorTab({
                         onChange={() => setTier(key)}
                         className="peer sr-only"
                       />
-                      <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                        {t.label} · {t.credits} cr
-                      </span>
+                      <span className="segmented-opt">{t.label} · {t.credits} cr</span>
                     </label>
                   ))}
                 </div>
@@ -527,14 +533,14 @@ function GeneratorTab({
 
               <div>
                 <label className="field-label">
-                  Features <span className="text-gray-600 font-normal normal-case">(optional)</span>
+                  {t('sf.field.features')} <span className="text-gray-600 font-normal normal-case">{t('common.optional')}</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {FEATURES.map((f) => (
                     <label key={f.value} className="cursor-pointer">
                       <input type="checkbox" name="features" value={f.value} className="peer sr-only" />
                       <span className="inline-block rounded-full border border-white/[0.14] px-3 py-1.5 text-xs text-gray-400 transition-all hover:border-white/30 peer-checked:bg-orange-500/15 peer-checked:border-orange-500 peer-checked:text-orange-300">
-                        {f.label}
+                        {t(f.key)}
                       </span>
                     </label>
                   ))}
@@ -544,7 +550,7 @@ function GeneratorTab({
                   >
                     <input type="checkbox" name="features" value={ANTI_TAMPER_VALUE} className="peer sr-only" />
                     <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.14] px-3 py-1.5 text-xs text-gray-400 transition-all hover:border-white/30 peer-checked:bg-emerald-500/15 peer-checked:border-emerald-500 peer-checked:text-emerald-300">
-                      🔒 Anti-Tamper Events
+                      🔒 {t('sf.feature.antiTamper')}
                     </span>
                   </label>
                 </div>
@@ -552,7 +558,7 @@ function GeneratorTab({
             </div>
 
             <div className="flex flex-col">
-              <label className="field-label">Script Description</label>
+              <label className="field-label">{t('sf.field.description')}</label>
               <textarea
                 name="description"
                 className="input-dark flex-1"
@@ -560,19 +566,36 @@ function GeneratorTab({
                 required
                 maxLength={4000}
                 defaultValue={prefill?.description || undefined}
-                placeholder={`Describe what your script should do. Be specific — include job requirements, trigger key, items used, reward amounts, etc.\n\ne.g. A QBCore drug lab where players with the chemist job craft cocaine. 30 second progress bar. Sends police alert when crafting starts.`}
+                onChange={(e) => setBgInput(hasCyrillic(e.target.value))}
+                placeholder={t('sf.placeholder.description')}
               />
-              <p className="text-gray-600 text-xs mt-1">More detail = better output</p>
+              <p className="text-gray-600 text-xs mt-1">{t('sf.hint.moreDetail')}</p>
+              {bgInput && (
+                <p className="text-amber-400/90 text-xs mt-1">🇧🇬 {t('sf.bg.notice')}</p>
+              )}
             </div>
           </div>
 
           <button type="submit" disabled={busy || insufficient} className="btn-primary w-full justify-center">
-            {busy ? 'Generating…' : insufficient ? '⚡ Insufficient credits' : `⚙️ Generate Script (${cost} credit${cost !== 1 ? 's' : ''})`}
+            {busy
+              ? t('sf.btn.generating')
+              : insufficient
+                ? `⚡ ${t('sf.btn.insufficient')}`
+                : `⚙️ ${t('sf.btn.generate')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}
           </button>
           <p className="text-gray-600 text-xs text-center">
             {insufficient
-              ? <>This tier needs {cost} credit{cost !== 1 ? 's' : ''}; you have {creds} — <Link to="/pricing" className="text-amber-400 hover:underline">buy a pack</Link> or pick Standard.</>
-              : <>This generation will use {cost} credit{cost !== 1 ? 's' : ''}.</>}
+              ? <>
+                  {t('sf.cost.short')
+                    .replace('{n}', String(cost))
+                    .replace('{credits}', cost === 1 ? t('common.credit') : t('common.credits'))
+                    .replace('{have}', String(creds))}{' '}
+                  <Link to="/pricing" className="text-amber-400 hover:underline">{t('sf.cost.buyPack')}</Link>{' '}
+                  {t('sf.cost.orStandard')}
+                </>
+              : t('sf.cost.willUse')
+                  .replace('{n}', String(cost))
+                  .replace('{credits}', cost === 1 ? t('common.credit') : t('common.credits'))}
           </p>
         </form>
       </div>
@@ -675,8 +698,8 @@ function GeneratorTab({
         <div className="max-w-4xl mx-auto mt-4 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0d0d13] px-5 py-3">
           <span className="w-9 h-9 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg">⚙️</span>
           <p className="text-gray-500 text-sm">
-            <span className="text-gray-300 font-semibold">Your resource files will appear here.</span>{' '}
-            Describe your script, pick a framework, and click Generate — you'll get a complete, ready-to-install FiveM resource.
+            <span className="text-gray-300 font-semibold">{t('sf.banner.filesHere')}</span>{' '}
+            {t('sf.banner.filesHereBody')}
           </p>
         </div>
       )}
@@ -774,6 +797,7 @@ function ConverterTab({
   tiers: ModelTiers;
 }) {
   const { show } = useToast();
+  const t = useT();
   const { credits } = useCredits();
   const creds = credits ?? 0;
   const [from, setFrom] = useState('');
@@ -866,20 +890,20 @@ function ConverterTab({
   }
 
   return (
-    <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
-      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
+    <div className="grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
+      <div className="min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
           <span className="text-2xl">🔄</span>
           <div>
-            <h2 className="font-bold text-white">Framework Converter</h2>
-            <p className="text-gray-500 text-xs">QBCore ↔ ESX ↔ Qbox ↔ Standalone — single file or a whole resource</p>
+            <h2 className="font-bold text-white">{t('sf.converter.heading')}</h2>
+            <p className="text-gray-500 text-xs">{t('sf.converter.sub')}</p>
           </div>
         </div>
 
         <form onSubmit={handleFormSubmit} className="space-y-4">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="grid grid-cols-1 xs:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
             <div>
-              <label className="field-label">From</label>
+              <label className="field-label">{t('sf.converter.from')}</label>
               <select
                 name="from_framework"
                 value={from}
@@ -894,9 +918,12 @@ function ConverterTab({
                 <option>Standalone</option>
               </select>
             </div>
-            <div className="text-gray-500 mt-5 text-lg">→</div>
+            <div className="text-gray-500 xs:mt-5 text-lg text-center leading-none">
+              <span className="xs:hidden">↓</span>
+              <span className="hidden xs:inline">→</span>
+            </div>
             <div>
-              <label className="field-label">To</label>
+              <label className="field-label">{t('sf.converter.to')}</label>
               <select
                 name="to_framework"
                 value={to}
@@ -913,14 +940,14 @@ function ConverterTab({
             </div>
           </div>
           {from && to && from === to && (
-            <p className="text-red-400 text-xs">Source and target must be different.</p>
+            <p className="text-red-400 text-xs">{t('sf.converter.sameFramework')}</p>
           )}
 
           <div>
-            <label className="field-label">Input</label>
-            <div className="flex gap-1 p-1 rounded-lg bg-[#13131a] border border-white/[0.1]">
+            <label className="field-label">{t('sf.converter.input')}</label>
+            <div className="segmented">
               {(['paste', 'zip'] as const).map((m) => (
-                <label key={m} className="flex-1 min-w-0">
+                <label key={m} className="min-w-0">
                   <input
                     type="radio"
                     name="convert_mode"
@@ -929,9 +956,7 @@ function ConverterTab({
                     onChange={() => setMode(m)}
                     className="peer sr-only"
                   />
-                  <span className="block text-center whitespace-nowrap rounded-md px-2 py-2 text-xs font-semibold text-gray-400 cursor-pointer transition-all hover:text-gray-200 peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500 peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)]">
-                    {m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}
-                  </span>
+                  <span className="segmented-opt">{m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}</span>
                 </label>
               ))}
             </div>
@@ -939,7 +964,7 @@ function ConverterTab({
 
           {mode === 'paste' ? (
             <div>
-              <label className="field-label">Paste Code</label>
+              <label className="field-label">{t('sf.converter.paste')}</label>
               <textarea
                 name="code"
                 className="input-dark"
@@ -956,7 +981,7 @@ function ConverterTab({
             </div>
           ) : (
             <div>
-              <label className="field-label">Upload Resource .zip</label>
+              <label className="field-label">{t('sf.converter.upload')}</label>
               <input
                 type="file"
                 accept=".zip"
@@ -980,7 +1005,11 @@ function ConverterTab({
             disabled={busy || insufficient || (mode === 'zip' && !zipFile) || (!!from && !!to && from === to)}
             className="btn-primary w-full justify-center mt-2"
           >
-            {busy ? 'Converting…' : insufficient ? '⚡ Insufficient credits' : `🔄 Convert (${cost} credit${cost !== 1 ? 's' : ''})`}
+            {busy
+              ? t('sf.btn.converting')
+              : insufficient
+                ? `⚡ ${t('sf.btn.insufficient')}`
+                : `🔄 ${t('sf.btn.convert')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}
           </button>
           <p className="text-gray-600 text-xs mt-2 text-center">
             {insufficient
@@ -1135,6 +1164,7 @@ function HistoryTab({
   onLoginClick: () => void;
   tiers: ModelTiers;
 }) {
+  const t = useT();
   return (
     <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
       <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
@@ -1155,22 +1185,22 @@ function HistoryTab({
       {!token && (
         <div className="text-center py-10">
           <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3">🔒</div>
-          <p className="text-gray-400 text-sm font-semibold">Log in to see your history</p>
-          <button onClick={onLoginClick} className="btn-primary mt-4 py-2 px-5 text-sm">Log In</button>
+          <p className="text-gray-400 text-sm font-semibold">{t('sf.history.locked')}</p>
+          <button onClick={onLoginClick} className="btn-primary mt-4 py-2 px-5 text-sm">{t('nav.login')}</button>
         </div>
       )}
 
       {token && loading && (
         <div className="flex flex-col items-center py-10">
           <div className="mb-4"><Spinner size={32} /></div>
-          <p className="text-gray-500 text-sm">Loading history…</p>
+          <p className="text-gray-500 text-sm">{t('dash.loading')}</p>
         </div>
       )}
 
       {token && !loading && items && items.length === 0 && (
         <div className="text-center py-10">
           <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3">📭</div>
-          <p className="text-gray-400 text-sm font-semibold">No scripts yet</p>
+          <p className="text-gray-400 text-sm font-semibold">{t('sf.history.empty')}</p>
           <p className="text-gray-600 text-xs mt-1">Generate or convert a script — it'll show up here.</p>
         </div>
       )}

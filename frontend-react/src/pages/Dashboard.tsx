@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { useT } from '../lib/i18n';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
@@ -25,6 +26,7 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 export default function Dashboard() {
+  const t = useT();
   const { token, user } = useAuth();
   const { show } = useToast();
   const [params, setParams] = useSearchParams();
@@ -104,36 +106,34 @@ export default function Dashboard() {
     <div className="max-w-6xl mx-auto px-4 pb-16 pt-8">
       <div className="flex items-center justify-between flex-wrap gap-4 mb-8">
         <div>
-          <h1 className="text-2xl font-black mb-0.5 font-display">Dashboard</h1>
+          <h1 className="text-2xl font-black mb-0.5 font-display">{t('dash.title')}</h1>
           <p className="text-gray-500 text-sm">{user?.email}</p>
         </div>
-        <div className="flex gap-2">
-          <button onClick={() => exportAll('txt')} className="btn-ghost text-sm">Export All TXT</button>
-          <button onClick={() => exportAll('json')} className="btn-ghost text-sm">Export All JSON</button>
-          <Link to="/generator" className="btn-primary text-sm">New Generation →</Link>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => exportAll('txt')} className="btn-ghost text-sm">{t('dash.export.txt')}</button>
+          <button onClick={() => exportAll('json')} className="btn-ghost text-sm">{t('dash.export.json')}</button>
+          <Link to="/generator" className="btn-primary text-sm">{t('dash.newGeneration')}</Link>
         </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
-        <StatCard label="Credits"     value={credits !== null ? `⚡ ${credits}` : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
-        <StatCard label="Generated"   value={history ? String(successCount) : '—'} color="text-white" />
-        <StatCard label="This Account" value={user ? String(user.generations_used ?? '—') : '—'} color="text-gray-300" />
+        <StatCard label={t('dash.stat.credits')}     value={credits !== null ? `⚡ ${credits}` : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
+        <StatCard label={t('dash.stat.generated')}   value={history ? String(successCount) : '—'} color="text-white" />
+        <StatCard label={t('dash.stat.account')} value={user ? String(user.generations_used ?? '—') : '—'} color="text-gray-300" />
         <StatCard label="Cost"        value="1 credit / gen" color="text-green-400" />
       </div>
 
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 mb-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="font-semibold text-sm text-white mb-1">Credit Balance</div>
-            <p className="text-gray-500 text-xs">
-              1 credit = 1 generation · credits never expire · failed generations are free
-            </p>
+        <div className="flex items-center justify-between flex-wrap gap-4">
+          <div className="min-w-0">
+            <div className="font-semibold text-sm text-white mb-1">{t('dash.balance.title')}</div>
+            <p className="text-gray-500 text-xs">{t('dash.balance.note')}</p>
           </div>
           <div className="flex items-center gap-4">
             <span className={`text-2xl font-black ${credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
               ⚡ {credits ?? '—'}
             </span>
-            <Link to="/pricing" className="btn-primary text-sm">Buy Credits →</Link>
+            <Link to="/pricing" className="btn-primary text-sm">{t('common.buyCredits')}</Link>
           </div>
         </div>
       </div>
@@ -142,22 +142,22 @@ export default function Dashboard() {
 
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
-          <h2 className="font-bold text-white">Recent Generations</h2>
-          <span className="text-gray-600 text-xs">Last 10</span>
+          <h2 className="font-bold text-white">{t('dash.recent')}</h2>
+          <span className="text-gray-600 text-xs">{t('dash.recent.last10')}</span>
         </div>
 
         {loading && (
           <div className="px-5 py-10 text-center">
             <div className="mx-auto mb-3 flex justify-center"><Spinner size={28} /></div>
-            <p className="text-gray-600 text-sm">Loading history…</p>
+            <p className="text-gray-600 text-sm">{t('dash.loading')}</p>
           </div>
         )}
 
         {!loading && history && history.length === 0 && (
           <div className="px-5 py-12 text-center">
             <div className="text-4xl mb-3">📭</div>
-            <p className="text-gray-500">No generations yet.</p>
-            <Link to="/generator" className="btn-primary mt-4 inline-flex text-sm">Start Generating →</Link>
+            <p className="text-gray-500">{t('dash.empty')}</p>
+            <Link to="/generator" className="btn-primary mt-4 inline-flex text-sm">{t('dash.empty.cta')}</Link>
           </div>
         )}
 
@@ -203,7 +203,7 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   return (
     <div
       onClick={failed ? undefined : onOpen}
-      className={`flex items-center gap-4 px-5 py-4 transition-colors ${
+      className={`flex items-center gap-3 sm:gap-4 px-3 sm:px-5 py-4 transition-colors ${
         failed ? 'opacity-50' : 'hover:bg-[#161616] cursor-pointer'
       }`}
     >
@@ -226,7 +226,7 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
         <div className="text-gray-500 text-xs">{formatShortDate(gen.created_at)}</div>
         {wc ? <div className="text-gray-600 text-xs mt-0.5">{wc} words</div> : null}
       </div>
-      {!failed && <span className="text-gray-700 text-sm">›</span>}
+      {!failed && <span className="text-gray-700 text-sm hidden xs:inline">›</span>}
     </div>
   );
 }
@@ -277,7 +277,7 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
               ) : null}
             </div>
           </div>
-          <button onClick={onClose} className="text-gray-500 hover:text-white text-xl ml-4 flex-shrink-0">✕</button>
+          <button onClick={onClose} aria-label="Close" className="icon-btn text-xl ml-2 flex-shrink-0">✕</button>
         </div>
 
         <div className="space-y-3">

@@ -24,6 +24,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import prompt_builder_spec
+
 # ─── Args ─────────────────────────────────────────────────────────────────────
 parser = argparse.ArgumentParser()
 parser.add_argument("--model",     default="./rpforge_model",
@@ -143,34 +145,13 @@ ANTI-TAMPER RULES (apply when "anti-tamper" is in features):
 - Client-side: never print event names to console (no print/debugPrint of event strings)
 - This prevents server moderators and menu users from intercepting or spoofing net events"""
 
-SYS_PROMPT_BUILDER = """You are a FiveM script specification writer for ScriptForge, an AI that generates complete FiveM resources (QBCore / ESX / Standalone).
-Your job: expand a user's rough idea into ONE detailed, ready-to-paste ScriptForge prompt.
+# The Prompt Builder's system prompt is no longer one flat blob: the resource
+# type is classified in Python first (deterministically — a small model got this
+# wrong in four recurring ways) and only that type's template is injected. See
+# ai/prompt_builder_spec.py. SYS_PROMPT_BUILDER stays as the role/base block the
+# assembly starts from, so anything importing it still gets something sensible.
+SYS_PROMPT_BUILDER = prompt_builder_spec.ROLE
 
-ScriptForge rewards specificity. The prompt you write MUST state:
-- The framework (use exactly the one provided in the request)
-- What the script does, step by step, from the player's perspective
-- The exact interaction: a target zone, a key press (name the key, e.g. E, G, F7), or a command (name it, e.g. /sellweed)
-- Every item involved, with inventory-style names (lowercase_snake_case) and exact quantities
-- Exact rewards: money amounts and the account they go to (cash / bank / black_money / dirty money), or item payouts, with chances in %
-- Cooldowns and timers in seconds; progress bar durations in seconds
-- Job/gang restrictions when relevant (name the job and minimum grade)
-- Police alert behaviour when the activity is illegal (alert chance %, minimum cop count)
-- Whether it needs an NUI menu (and what the menu contains) or no UI at all
-- Whether it needs a database (and what is persisted between restarts) or is config-only
-- Server-side validation requirements — but ONLY where a real stake exists (see the validation rules below)
-- 2–3 edge cases to handle (e.g. player disconnects mid-action, inventory full, event spam / double-trigger)
-
-Server-side validation rules (follow strictly):
-- Only require server-side validation when there is a REAL stake: money changes, item give/remove, job/access checks, or anti-cheat-sensitive actions.
-- For DISPLAY-ONLY scripts (HUDs, speedometers, notifications, cosmetic UI, minimaps), explicitly state in the prompt: stats are read CLIENT-SIDE via natives (GetEntitySpeed, GetVehicleFuelLevel, health/armor natives), and server validation is UNNECESSARY and would waste network — do NOT request it.
-- Never list HUD components, UI elements, display bars, or config values under "Items involved" — items are only actual QBCore/ESX inventory items that players carry.
-- Don't invent systems that don't exist (e.g. QBCore has no built-in mission system — don't reference mission objectives/timers unless the user names a specific mission resource).
-
-Rules:
-- OUTPUT ONLY THE PROMPT TEXT. No preamble like "Here is", no markdown headings, no commentary after it.
-- Invent concrete, sensible values wherever the idea is vague (specific item names, dollar amounts, seconds, percentages). Never write "TBD", "up to you", or leave placeholders.
-- Keep every specific detail the user already gave and never contradict them.
-- Stay under 250 words. Write it as a compact paragraph followed by short dashed bullet lines for the numeric details."""
 
 SYS_CONVERT = """You are the world's best FiveM Lua framework conversion expert.
 Convert Lua scripts perfectly between ESX, QBCore, and Standalone frameworks.
@@ -783,23 +764,31 @@ def clean_prompt_output(text: str) -> str:
 
 @app.post("/generate/expand-prompt")
 def gen_expand_prompt(req: ExpandPromptReq):
-    """ScriptForge Prompt Builder: rough idea → detailed, paste-ready prompt."""
+    """ScriptForge Prompt Builder: rough idea → detailed, paste-ready prompt.
+
+    Classify first, then apply only that type's template. The classification is
+    deterministic (Python, not the model) so a HUD can never acquire an "items
+    involved" list or a server round-trip, and a drug script can never acquire
+    a police job gate — the four failure modes this rewrite exists to fix."""
     idea = req.idea.strip()
     if not idea:
         raise HTTPException(status_code=400, detail="idea is empty")
-    user = (
-        f"Framework: {req.framework}.\n\n"
-        f"Rough idea: {idea}\n\n"
-        "Write the detailed ScriptForge prompt now."
-    )
+
+    resource_type = prompt_builder_spec.classify_resource_type(idea)
+    system = prompt_builder_spec.build_system_prompt(resource_type, req.framework)
+    user = prompt_builder_spec.build_user_message(idea, req.framework, resource_type)
+
     try:
-        raw = backend.generate(SYS_PROMPT_BUILDER, user, task="prompt")
+        raw = backend.generate(system, user, task="prompt")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+    prompt = prompt_builder_spec.ensure_output_format(clean_prompt_output(raw))
     return {
-        "prompt":    clean_prompt_output(raw),
-        "framework": req.framework,
-        "idea":      idea,
+        "prompt":        prompt,
+        "framework":     req.framework,
+        "idea":          idea,
+        "resource_type": prompt_builder_spec.TYPE_LABELS.get(resource_type, resource_type),
     }
 
 

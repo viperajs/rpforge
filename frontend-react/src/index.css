@@ -35,6 +35,16 @@ body::before {
 
 #root { position: relative; z-index: 1; }
 
+/* No page ever scrolls sideways. `clip` (not `hidden`) because `hidden` would
+   turn #root into a scroll container and break the sticky navbar. Decorative
+   absolutely-positioned glows on Home are the usual culprit at 375px. */
+html, body { max-width: 100%; }
+#root { overflow-x: clip; }
+
+/* Long unbroken strings (event names, identifiers, URLs) must wrap rather than
+   widen their column. */
+p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
+
 /* ═══════════════════════════════════════════════ UTILITY LAYERS */
 @layer components {
 
@@ -133,12 +143,14 @@ body::before {
 
   /* Tabs */
   .tab-bar {
-    @apply flex gap-1 p-1 rounded-xl;
+    @apply flex flex-wrap gap-1 p-1 rounded-xl;
     background: #0d0d13;
     border: 1px solid rgba(255,255,255,0.07);
   }
   .tab-btn {
-    @apply flex-1 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all whitespace-nowrap cursor-pointer;
+    @apply rounded-lg px-4 py-2.5 text-sm font-semibold transition-all whitespace-nowrap cursor-pointer;
+    flex: 1 1 auto;
+    min-width: 30%;
     font-family: 'Outfit', sans-serif;
     color: #a1a1aa;
     background: transparent;
@@ -354,6 +366,105 @@ body::before {
     padding: 2px 8px; border-radius: 99px; font-size: 0.65rem; font-weight: 700;
     background: rgba(34,197,94,0.13); color: #4ade80; border: 1px solid rgba(34,197,94,0.32);
   }
+
+  /* Segmented radio control (framework / model / input mode).
+     Two columns always: the four framework labels used to truncate even at
+     desktop width because the form column is only 380px once the result panel
+     opens. A 2-up grid fits "Standalone" at 375px and in that sidebar alike. */
+  .segmented {
+    @apply grid gap-1 p-1 rounded-lg;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    background: #13131a;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .segmented-opt {
+    @apply flex items-center justify-center text-center rounded-md px-2 py-2 text-xs font-semibold
+           cursor-pointer transition-all
+           peer-checked:text-white peer-checked:bg-gradient-to-br peer-checked:from-orange-500
+           peer-checked:to-orange-600 peer-checked:shadow-[0_2px_10px_rgba(249,115,22,0.25)];
+    color: #a1a1aa;
+    min-height: 40px;
+    overflow-wrap: anywhere;
+  }
+  .segmented-opt:hover { color: #e4e4e7; }
+
+  /* Wide tables scroll inside their own container — never the whole page. */
+  .table-scroll {
+    @apply overflow-x-auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .table-scroll > table { min-width: 640px; }
+
+  /* Mobile nav drawer row */
+  .mobile-nav-link {
+    @apply flex items-center rounded-lg px-4 text-sm font-medium transition-colors;
+    min-height: 44px;
+    color: #a1a1aa;
+  }
+  .mobile-nav-link:hover { color: #f0f0f5; background: #1c1c26; }
+  .mobile-nav-link.active { color: #f97316; }
+
+  /* Small pill button (example ideas, feature toggles). */
+  .chip {
+    @apply inline-flex items-center rounded-full border border-white/[0.14] px-3 py-1.5 text-xs
+           transition-all;
+    color: #a1a1aa;
+  }
+  .chip:hover { border-color: rgba(255,255,255,0.3); color: #e4e4e7; }
+
+  /* Credit balance pill (navbar + page headers). */
+  .usage-badge { @apply inline-flex items-center; }
+
+  /* Footer / brand links — text-sized, so they need explicit height on touch. */
+  .footer-link {
+    @apply inline-flex items-center transition-colors;
+    color: #71717a;
+  }
+  .footer-link:hover { color: #f0f0f5; }
+
+  /* Square icon-only control (modal close, hamburger) — a real tap target. */
+  .icon-btn {
+    @apply inline-flex items-center justify-center rounded-lg transition-colors;
+    min-width: 44px; min-height: 44px;
+    color: #a1a1aa;
+  }
+  .icon-btn:hover { color: #f0f0f5; background: #1c1c26; }
+}
+
+/* ═══════════════════════════════════════════════ RESPONSIVE */
+
+/* Touch devices: every interactive control clears the 44px minimum. */
+@media (pointer: coarse) {
+  .btn-primary, .btn-outline, .btn-ghost, .tab-btn, .nav-link, .mobile-nav-link,
+  .segmented-opt, .file-tab, .code-copy-btn, .btn-download, .icon-btn,
+  .input-dark, select.input-dark, .history-item, .chip, .footer-link,
+  .brand-link, .usage-badge, .radio-card {
+    min-height: 44px;
+  }
+  /* `:not(.hidden)` matters: these rules are outside @layer and would otherwise
+     out-rank Tailwind's `hidden` utility and un-hide responsive-hidden chrome. */
+  .chip:not(.hidden), .footer-link:not(.hidden), .brand-link:not(.hidden),
+  .usage-badge:not(.hidden), .nav-link:not(.hidden) {
+    display: inline-flex; align-items: center;
+  }
+  .file-tab:not(.hidden), .code-copy-btn:not(.hidden), .btn-download:not(.hidden) {
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+}
+
+/* Phones: tighter chrome, smaller code type, no wasted horizontal padding. */
+@media (max-width: 480px) {
+  .btn-primary, .btn-outline { padding-left: 1.25rem; padding-right: 1.25rem; }
+  .card { padding: 1rem; }
+  .modal-box { padding: 1.25rem; }
+  .modal-overlay { padding: 0.5rem; }
+  .tab-btn { padding-left: 0.5rem; padding-right: 0.5rem; font-size: 0.8rem; }
+  .output-section { padding: 1rem; }
+  pre.hljs-pre { font-size: 0.7rem; padding: 12px; line-height: 1.55; }
+  .code-header { padding: 8px 10px; }
+  .file-tab { padding: 6px 10px; font-size: 0.7rem; }
+  .table-scroll > table { min-width: 560px; }
 }
 
 /* Glow pulse helper */

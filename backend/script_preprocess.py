@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from bg_translate import to_english
+
 VAGUE_WORD_THRESHOLD = 20
 
 # ─── Framework detection ──────────────────────────────────────────────────────
@@ -207,10 +209,19 @@ def preprocess_description(description: str, framework: str) -> dict:
     """Analyze a script description and return the resolved framework plus
     structured-prompt hint lines.
 
+    A Bulgarian description is translated to English **first**, and every
+    detector below then runs on the English text — otherwise a Cyrillic request
+    would match no framework, resource-type or NUI/database keyword at all. The
+    English text is returned as `description` and is what the caller must put in
+    front of the model (see the design note in `bg_translate`).
+
     Returns::
 
         {
             "framework":          resolved framework string,
+            "description":        English description to prompt with,
+            "original_description": what the user actually typed,
+            "translated":         bool — was it translated from Bulgarian,
             "detected_framework": detection result or None,
             "resource_type":      detected type or None,
             "needs_nui":          True | False | None,
@@ -219,6 +230,10 @@ def preprocess_description(description: str, framework: str) -> dict:
             "hints":              [lines to append to the structured prompt],
         }
     """
+    original = description
+    bg = to_english(description)
+    description = bg["text"]
+
     detected = detect_framework(description)
     resolved = detected or (framework or "QBCore")
 
@@ -271,8 +286,20 @@ def preprocess_description(description: str, framework: str) -> dict:
             "player-facing action) rather than asking questions."
         )
 
+    if bg["translated"]:
+        hints.append(
+            "The user wrote this request in Bulgarian; the description below is "
+            "its English translation. Every concrete value they gave "
+            + (f"({', '.join(bg['preserved'][:12])}) " if bg["preserved"] else "")
+            + "is carried over exactly — use those values verbatim. Write the code, "
+            "comments, config keys and INSTALLATION notes in English."
+        )
+
     return {
-        "framework":          resolved,
+        "framework":            resolved,
+        "description":          description,
+        "original_description": original,
+        "translated":           bg["translated"],
         "detected_framework": detected,
         "resource_type":      resource_type,
         "needs_nui":          needs["nui"],

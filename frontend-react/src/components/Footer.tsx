@@ -9,11 +9,11 @@ export default function Footer() {
           <div className="text-[#3f3f50] text-xs">AI-powered tools for GTA 6 roleplay servers.</div>
         </div>
         <nav className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[#71717a]">
-          <Link to="/" className="hover:text-[#f0f0f5] transition-colors">Home</Link>
-          <Link to="/pricing" className="hover:text-[#f0f0f5] transition-colors">Pricing</Link>
-          <Link to="/generator" className="hover:text-[#f0f0f5] transition-colors">Generator</Link>
-          <Link to="/scriptforge" className="hover:text-[#f0f0f5] transition-colors">ScriptForge</Link>
-          <Link to="/dashboard" className="hover:text-[#f0f0f5] transition-colors">Dashboard</Link>
+          <Link to="/" className="footer-link">Home</Link>
+          <Link to="/pricing" className="footer-link">Pricing</Link>
+          <Link to="/generator" className="footer-link">Generator</Link>
+          <Link to="/scriptforge" className="footer-link">ScriptForge</Link>
+          <Link to="/dashboard" className="footer-link">Dashboard</Link>
         </nav>
         <div className="text-[#3f3f50] text-xs text-center">
           © 2026 RP Forge · Built with Claude AI
