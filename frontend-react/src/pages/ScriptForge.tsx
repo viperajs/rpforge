@@ -526,8 +526,8 @@ function GeneratorTab({
                 </div>
                 <p className="text-gray-500 text-xs mt-1.5">
                   {tier === 'advanced'
-                    ? 'Advanced (Opus) — worth it for complex multi-file resources & NUI-heavy scripts.'
-                    : 'Standard (Sonnet) — fast, high-quality default for most scripts.'}
+                    ? 'RPforge 1.2 — worth it for complex multi-file resources & NUI-heavy scripts.'
+                    : 'RPforge 1.1 — fast, high-quality default for most scripts.'}
                 </p>
               </div>
 

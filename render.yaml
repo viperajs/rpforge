@@ -1,0 +1,68 @@
+# RP Forge — Render Blueprint (production, live payments)
+#
+# Deploys three things: a Postgres database, the FastAPI backend, and the
+# React frontend (static site). Import this file in Render:
+#   Dashboard → New → Blueprint → connect this repo → Apply.
+#
+# Values marked `sync: false` are SECRETS — Render will prompt for them on first
+# apply and never stores them in git. See DEPLOY.md for exactly what to paste.
+#
+# The predicted *.onrender.com URLs below assume the service names are free. If
+# Render appends a random suffix (name already taken), update the three URL vars
+# (backend APP_BASE_URL + CORS_ORIGINS, frontend VITE_API_URL) to match, then
+# redeploy.
+
+databases:
+  - name: rpforge-db
+    databaseName: rpforge
+    user: rpforge
+    plan: basic-256mb          # smallest PAID, persistent tier. Do NOT use the
+                               # free DB for real money — it is deleted after 90
+                               # days, taking every user + their paid credits.
+
+services:
+  # ---- Backend: FastAPI ----------------------------------------------------
+  - type: web
+    name: rpforge-backend
+    runtime: python
+    rootDir: backend
+    plan: starter              # paid: no cold-start spin-down. A spun-down free
+                               # service can drop/delay Stripe webhooks = lost
+                               # credits after a real payment.
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /docs
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rpforge-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true    # Render generates a strong secret once, keeps it
+      - key: RPFORGE_ENV
+        value: production
+      - key: APP_BASE_URL
+        value: https://rpforge-backend.onrender.com
+      - key: CORS_ORIGINS
+        value: https://rpforge-frontend.onrender.com
+      # --- secrets: pasted on first apply -------------------------------------
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY       # your LIVE key: sk_live_...
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET   # LIVE webhook signing secret: whsec_...
+        sync: false
+      # --- email (required: unverified users cannot spend credits) ------------
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM              # e.g. "RP Forge <noreply@yourdomain.com>"
+        sync: false
+
+  # ---- Frontend ------------------------------------------------------------
+  # The React frontend is deployed on VERCEL, not Render. See frontend-react/
+  # vercel.json (SPA rewrite) and set these in the Vercel project:
+  #   - Root Directory:        frontend-react
+  #   - Env VITE_API_URL:      the backend URL below (baked in at build time)
+  # This blueprint therefore only provisions the database + backend.
