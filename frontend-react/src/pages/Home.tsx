@@ -11,9 +11,9 @@ const FEATURES = [
 ];
 
 const PLANS = [
-  { name: 'Starter', price: '€4',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.40 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
-  { name: 'Builder', price: '€18', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 10% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
-  { name: 'Studio',  price: '€48', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 20% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
+  { name: 'Starter', price: '€5',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
+  { name: 'Builder', price: '€18', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 28% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
+  { name: 'Studio',  price: '€48', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 36% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
 ];
 
 const fadeUp = {
@@ -78,12 +78,12 @@ export default function Home() {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
-              Start Generating Free
+              Start Building
             </Link>
             <a href="#demo" className="btn-outline text-base px-8 py-3.5">See It In Action ↓</a>
           </div>
 
-          <p className="text-[#3f3f50] text-sm">No credit card required · 3 free generations on signup</p>
+          <p className="text-[#3f3f50] text-sm">No subscription · 1 credit = 1 generation · Credits never expire</p>
         </motion.div>
 
         <motion.div
@@ -311,7 +311,7 @@ export default function Home() {
           </div>
 
           <p className="text-center text-[#3f3f50] text-sm mt-8">
-            3 free credits on signup · No credit card · Credits never expire
+            No subscription · Pay only for what you generate · Credits never expire
           </p>
         </div>
       </section>

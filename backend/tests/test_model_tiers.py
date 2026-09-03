@@ -317,9 +317,9 @@ class AdminCostsTest(unittest.TestCase):
         self.assertEqual(adv["generations"], 1)
         self.assertEqual(adv["successes"], 1)
         self.assertEqual(adv["credits_charged"], 4)
-        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.60 revenue.
+        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.44 revenue.
         self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
-        self.assertAlmostEqual(adv["revenue_eur"], 1.6, places=3)  # 4 credits × €0.40
+        self.assertAlmostEqual(adv["revenue_eur"], 1.44, places=3)  # 4 credits × €0.36 blended
 
 
 if __name__ == "__main__":

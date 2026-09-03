@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from models import Base, User, Generation, StripeEvent, _migrate_credits
+from models import Base, User, Generation, StripeEvent, LaunchBonus, _migrate_credits
 from stripe_handler import CREDIT_PACKS, CURRENCY
 import main
 
@@ -47,9 +47,9 @@ def make_user(db, credits=0, **kw):
 
 class CreditPacksTest(unittest.TestCase):
     def test_approved_pricing(self):
-        """€0.40/credit base; Builder −10%/cr; Studio −20%/cr (approved 2026-07-07)."""
+        """EUR base; Starter €0.50/cr; Builder €0.36 (−28%); Studio €0.32 (−36%) (2026-09-03)."""
         self.assertEqual(CURRENCY, "eur")
-        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 400, "label": "Starter — 10 credits"})
+        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 500, "label": "Starter — 10 credits"})
         self.assertEqual(CREDIT_PACKS["builder"]["credits"], 50)
         self.assertEqual(CREDIT_PACKS["builder"]["amount_cents"], 1800)
         self.assertEqual(CREDIT_PACKS["studio"]["credits"], 150)
@@ -57,9 +57,9 @@ class CreditPacksTest(unittest.TestCase):
 
     def test_per_credit_discount_ladder(self):
         per_cr = {k: p["amount_cents"] / p["credits"] for k, p in CREDIT_PACKS.items()}
-        self.assertEqual(per_cr["starter"], 40.0)
-        self.assertEqual(per_cr["builder"], 36.0)   # −10%
-        self.assertEqual(per_cr["studio"], 32.0)    # −20%
+        self.assertEqual(per_cr["starter"], 50.0)
+        self.assertEqual(per_cr["builder"], 36.0)   # −28% vs Starter
+        self.assertEqual(per_cr["studio"], 32.0)    # −36% vs Starter
 
 
 # ─── Credit gate ──────────────────────────────────────────────────────────────
@@ -130,6 +130,15 @@ def checkout_event(user_id, credits, event_id="evt_1", customer="cus_1"):
 
 
 class ApplyCreditPurchaseTest(unittest.TestCase):
+    def setUp(self):
+        # These assert pack-credit totals in isolation; switch the launch promo
+        # off so its bonus doesn't perturb the numbers (LaunchBonusTest covers it).
+        self._old_limit = main.LAUNCH_BONUS_LIMIT
+        main.LAUNCH_BONUS_LIMIT = 0
+
+    def tearDown(self):
+        main.LAUNCH_BONUS_LIMIT = self._old_limit
+
     def test_grants_credits(self):
         db, _ = make_session()
         user = make_user(db, credits=2)
@@ -185,6 +194,10 @@ class WebhookEndpointTest(unittest.TestCase):
 
         self._old_secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
         os.environ["STRIPE_WEBHOOK_SECRET"] = self.SECRET
+        # Isolate from the launch promo — this class checks the signature/grant
+        # path and exact pack totals (LaunchBonusTest covers the bonus itself).
+        self._old_limit = main.LAUNCH_BONUS_LIMIT
+        main.LAUNCH_BONUS_LIMIT = 0
 
         self.db, _ = make_session()
         def override_db():
@@ -197,6 +210,7 @@ class WebhookEndpointTest(unittest.TestCase):
 
     def tearDown(self):
         main.app.dependency_overrides.pop(self._get_db, None)
+        main.LAUNCH_BONUS_LIMIT = self._old_limit
         if self._old_secret is None:
             os.environ.pop("STRIPE_WEBHOOK_SECRET", None)
         else:
@@ -250,6 +264,106 @@ class WebhookEndpointTest(unittest.TestCase):
                                headers=self._signed_headers(payload, secret=self.SECRET + "."))
         self.assertEqual(res.status_code, 400)
         self.db.refresh(user)
+        self.assertEqual(user.credits, 0)
+
+
+# ─── Launch bonus (first-N-customers promo) ─────────────────────────────────────
+
+class LaunchBonusTest(unittest.TestCase):
+    """First LAUNCH_BONUS_LIMIT distinct paying users get LAUNCH_BONUS_CREDITS
+    extra, once per user, counted globally, granted in the webhook transaction."""
+
+    def setUp(self):
+        self._old_limit = main.LAUNCH_BONUS_LIMIT
+        self._old_bonus = main.LAUNCH_BONUS_CREDITS
+        main.LAUNCH_BONUS_LIMIT = 10
+        main.LAUNCH_BONUS_CREDITS = 3
+
+    def tearDown(self):
+        main.LAUNCH_BONUS_LIMIT = self._old_limit
+        main.LAUNCH_BONUS_CREDITS = self._old_bonus
+
+    def test_first_purchase_grants_pack_plus_bonus(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        self.assertTrue(main._apply_credit_purchase(db, checkout_event(user.id, 10)))
+        self.assertEqual(user.credits, 13)              # 10 pack + 3 bonus
+        row = db.query(LaunchBonus).filter(LaunchBonus.user_id == user.id).one()
+        self.assertEqual(row.credits, 3)               # auditable
+
+    def test_same_user_second_purchase_no_second_bonus(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        main._apply_credit_purchase(db, checkout_event(user.id, 10, event_id="evt_a"))
+        main._apply_credit_purchase(db, checkout_event(user.id, 50, event_id="evt_b"))
+        self.assertEqual(user.credits, 63)              # 10 + 3 bonus, then 50 only
+        self.assertEqual(db.query(LaunchBonus).filter(LaunchBonus.user_id == user.id).count(), 1)
+
+    def test_bonus_capped_at_limit_nth_plus_one_gets_none(self):
+        db, _ = make_session()
+        # First 10 distinct customers each get the bonus; the 11th gets pack only.
+        users = [make_user(db, credits=0, email=f"c{i}@test.io") for i in range(11)]
+        for i, u in enumerate(users):
+            main._apply_credit_purchase(db, checkout_event(u.id, 10, event_id=f"evt_{i}"))
+        self.assertEqual(db.query(LaunchBonus).count(), 10)
+        for u in users[:10]:
+            self.assertEqual(u.credits, 13)
+        self.assertEqual(users[10].credits, 10)         # 11th: pack only, no bonus
+
+    def test_replayed_event_does_not_double_grant_bonus(self):
+        db, _ = make_session()
+        user = make_user(db, credits=0)
+        evt = checkout_event(user.id, 10, event_id="evt_replay")
+        self.assertTrue(main._apply_credit_purchase(db, evt))
+        self.assertFalse(main._apply_credit_purchase(db, evt))   # Stripe retry
+        self.assertEqual(user.credits, 13)              # pack + bonus exactly once
+        self.assertEqual(db.query(LaunchBonus).count(), 1)
+
+    def test_promo_off_grants_pack_only(self):
+        db, _ = make_session()
+        main.LAUNCH_BONUS_CREDITS = 0                   # switched off via config
+        user = make_user(db, credits=0)
+        main._apply_credit_purchase(db, checkout_event(user.id, 10))
+        self.assertEqual(user.credits, 10)
+        self.assertEqual(db.query(LaunchBonus).count(), 0)
+
+
+# ─── Signup grants no credits ───────────────────────────────────────────────────
+
+class SignupCreditsTest(unittest.TestCase):
+    """New accounts must start with 0 credits (TRIAL_CREDITS = 0)."""
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        from models import get_db
+
+        self.db, _ = make_session()
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[main.limit_register] = lambda: None
+        self._get_db = get_db
+
+        # Stub the async verification-email send so no provider is hit.
+        async def _no_email(*a, **k):
+            return False
+        self._old_email = main.send_verification_email
+        main.send_verification_email = _no_email
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(self._get_db, None)
+        main.app.dependency_overrides.pop(main.limit_register, None)
+        main.send_verification_email = self._old_email
+
+    def test_trial_credits_constant_is_zero(self):
+        self.assertEqual(main.TRIAL_CREDITS, 0)
+
+    def test_register_grants_zero_credits(self):
+        res = self.client.post("/auth/register",
+                               json={"email": "fresh@gmail.com", "password": "secret123"})
+        self.assertEqual(res.status_code, 200, res.text)
+        user = self.db.query(User).filter(User.email == "fresh@gmail.com").one()
         self.assertEqual(user.credits, 0)
 
 

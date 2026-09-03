@@ -9,6 +9,13 @@ import AuthModal from '../components/AuthModal';
 
 type PackKey = 'starter' | 'builder' | 'studio';
 
+interface LaunchBonusStatus {
+  active: boolean;
+  remaining: number;
+  bonus_credits: number;
+  limit: number;
+}
+
 interface PackDef {
   key: PackKey;
   name: string;
@@ -22,14 +29,15 @@ interface PackDef {
   features: { ok: boolean; text: React.ReactNode }[];
 }
 
-// Prices mirror backend CREDIT_PACKS (€0.40/credit base, −10% / −20% per credit).
+// Prices mirror backend CREDIT_PACKS (EUR; Starter €0.50/credit, Builder €0.36 −28%,
+// Studio €0.32 −36%).
 const PACKS: PackDef[] = [
   {
     key: 'starter',
     name: 'Starter',
     credits: 10,
-    price: '€4',
-    perCredit: '€0.40 / credit',
+    price: '€5',
+    perCredit: '€0.50 / credit',
     blurb: 'Try the full toolkit on a real project.',
     cta: 'Get 10 Credits',
     features: [
@@ -45,13 +53,13 @@ const PACKS: PackDef[] = [
     credits: 50,
     price: '€18',
     perCredit: '€0.36 / credit',
-    discount: 'Save 10%',
+    discount: 'Save 28%',
     blurb: 'For servers that ship new scripts every week.',
     cta: 'Get 50 Credits — Most Popular',
     popular: true,
     features: [
       { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 full generations</> },
-      { ok: true, text: <><strong className="text-white">10% cheaper</strong> per credit</> },
+      { ok: true, text: <><strong className="text-white">28% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -63,12 +71,12 @@ const PACKS: PackDef[] = [
     credits: 150,
     price: '€48',
     perCredit: '€0.32 / credit',
-    discount: 'Save 20%',
+    discount: 'Save 36%',
     blurb: 'For networks and professional RP studios.',
     cta: 'Get 150 Credits',
     features: [
       { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 full generations</> },
-      { ok: true, text: <><strong className="text-white">20% cheaper</strong> per credit</> },
+      { ok: true, text: <><strong className="text-white">36% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -91,7 +99,7 @@ const FAQS = [
   },
   {
     q: 'Is there a free trial?',
-    a: 'New accounts get 3 welcome credits on signup — no card required.',
+    a: 'There are no signup credits — you buy a pack to start. While the launch promo lasts, the first customers get bonus credits on their first purchase.',
   },
 ];
 
@@ -103,6 +111,7 @@ export default function Pricing() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [pendingPack, setPendingPack] = useState<PackKey | null>(null);
   const [busy, setBusy] = useState<PackKey | null>(null);
+  const [launchBonus, setLaunchBonus] = useState<LaunchBonusStatus | null>(null);
 
   useEffect(() => {
     if (params.get('success') === '1') {
@@ -112,6 +121,14 @@ export default function Pricing() {
       setParams(params, { replace: true });
     }
   }, [params, setParams, show]);
+
+  // Launch promo: "first N customers get +M bonus credits". Re-fetched when a
+  // payment just succeeded so a used-up slot disappears without a manual reload.
+  useEffect(() => {
+    apiFetch<LaunchBonusStatus>('/credits/launch-bonus')
+      .then(setLaunchBonus)
+      .catch(() => setLaunchBonus(null));
+  }, [params]);
 
   async function checkout(pack: PackKey) {
     if (!token) {
@@ -154,12 +171,21 @@ export default function Pricing() {
         <p className="text-[#71717a] text-lg max-w-xl mx-auto">
           No subscription. 1 credit = 1 generation, and credits never expire.
         </p>
+        {launchBonus?.active && (
+          <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
+            🎉 First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits
+            <span className="text-amber-500">— {launchBonus.remaining} left</span>
+          </div>
+        )}
         {typeof credits === 'number' && (
           <p className="mt-4 text-sm text-gray-400">
             Your balance: <span className="text-amber-400 font-bold">⚡ {credits}</span>{' '}
             {credits === 1 ? 'credit' : 'credits'}
           </p>
         )}
+        <p className="mt-4 text-xs text-gray-600">
+          Prices in EUR. You may be charged in your local currency.
+        </p>
       </motion.section>
 
       <section className="py-12 px-4 max-w-5xl mx-auto">
@@ -258,7 +284,7 @@ export default function Pricing() {
 
         <div className="mt-16 text-center">
           <Link to="/generator" className="btn-ghost text-sm">
-            Or spend your 3 welcome credits first →
+            Explore the generators first →
           </Link>
         </div>
       </section>

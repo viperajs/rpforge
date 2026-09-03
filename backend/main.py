@@ -15,7 +15,7 @@ logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
 from models import (
-    User, Generation, StripeEvent, AdminAction,
+    User, Generation, StripeEvent, AdminAction, LaunchBonus,
     DeployServer, Deployment, get_db, create_tables,
 )
 from auth import (
@@ -45,10 +45,18 @@ from model_tiers import (
     TIERS, resolve_tier, tier_model, tier_credits, tier_for_model, usage_cost_usd,
 )
 
-# Welcome credits granted on signup so new users can try before buying. Kept low
-# (1 = one full generation) to limit the value of automated account farming; the
-# email-verification gate is the primary anti-farming control (see require_verified).
-TRIAL_CREDITS = 1
+# Credits granted on signup. Set to 0: new accounts start with nothing and must
+# buy a pack. (The email-verification gate remains the anti-farming control.)
+TRIAL_CREDITS = 0
+
+# Launch promo: the first LAUNCH_BONUS_LIMIT *distinct* paying customers each get
+# LAUNCH_BONUS_CREDITS extra credits, once per user, counted globally across all
+# users (not per account, not per purchase). Both are env-overridable so the promo
+# can be retuned or switched off (set either to 0) without a code change. The bonus
+# is granted inside the Stripe-webhook transaction alongside the pack credits and
+# recorded in the launch_bonuses table for idempotency + auditability.
+LAUNCH_BONUS_LIMIT = int(os.getenv("LAUNCH_BONUS_LIMIT", "10"))
+LAUNCH_BONUS_CREDITS = int(os.getenv("LAUNCH_BONUS_CREDITS", "3"))
 
 load_dotenv()
 
@@ -1261,6 +1269,21 @@ async def credit_packs():
     }
 
 
+@app.get("/credits/launch-bonus", tags=["credits"])
+async def launch_bonus_status(db: Session = Depends(get_db)):
+    """Public status of the launch promo so the pricing page can show
+    'first N customers get +M bonus credits — X left' while slots remain, and
+    hide it once they're gone. `remaining` is the global count of unused slots."""
+    used = db.query(LaunchBonus).count()
+    remaining = max(0, LAUNCH_BONUS_LIMIT - used)
+    return {
+        "active": remaining > 0 and LAUNCH_BONUS_CREDITS > 0,
+        "remaining": remaining,
+        "bonus_credits": LAUNCH_BONUS_CREDITS,
+        "limit": LAUNCH_BONUS_LIMIT,
+    }
+
+
 @app.post("/credits/purchase", tags=["credits"])
 async def credits_purchase(
     req: PurchaseRequest,
@@ -1282,10 +1305,32 @@ async def credits_purchase(
         raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
 
 
+def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str]) -> int:
+    """Launch-promo bonus for this purchase (0 if it doesn't apply). Grants
+    LAUNCH_BONUS_CREDITS to each of the first LAUNCH_BONUS_LIMIT distinct paying
+    users — once per user (a unique launch_bonuses row), counted globally. The
+    row is added to the session but NOT committed here: the caller commits it in
+    the same transaction as the pack credits + StripeEvent, so the whole grant is
+    atomic and a replayed event (blocked upstream by the StripeEvent check) never
+    reaches this code twice."""
+    if LAUNCH_BONUS_CREDITS <= 0 or LAUNCH_BONUS_LIMIT <= 0:
+        return 0
+    # Once per user — an existing row means this customer already got the bonus
+    # (e.g. this is their second purchase).
+    if db.query(LaunchBonus).filter(LaunchBonus.user_id == user.id).first():
+        return 0
+    # Global slots: only the first LAUNCH_BONUS_LIMIT distinct customers qualify.
+    if db.query(LaunchBonus).count() >= LAUNCH_BONUS_LIMIT:
+        return 0
+    db.add(LaunchBonus(user_id=user.id, credits=LAUNCH_BONUS_CREDITS, stripe_event_id=event_id))
+    return LAUNCH_BONUS_CREDITS
+
+
 def _apply_credit_purchase(db: Session, event: dict) -> bool:
     """Grant credits for a completed checkout. Idempotent per Stripe event id —
     Stripe retries webhook delivery on any non-2xx, and a retry must not grant
-    credits twice. Returns True when credits were granted."""
+    credits twice. The launch-promo bonus (if any) is granted in this same
+    transaction. Returns True when credits were granted."""
     if event.get("type") != "checkout.session.completed":
         return False
 
@@ -1307,7 +1352,8 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     if not user:
         return False
 
-    user.credits = (user.credits or 0) + credits
+    bonus = _maybe_launch_bonus(db, user, event_id)
+    user.credits = (user.credits or 0) + credits + bonus
     user.stripe_customer_id = session_obj.get("customer") or user.stripe_customer_id
     if event_id:
         db.add(StripeEvent(id=event_id))
@@ -1400,8 +1446,12 @@ async def admin_stats(
     }
 
 
-# Approved consumer price per credit (see project_credits_pricing memory).
-_PRICE_PER_CREDIT_EUR = 0.40
+# Blended EUR value of one spent credit, used only to estimate revenue in the
+# admin cost view. A single figure is now an approximation: per-credit price
+# ranges €0.50 (Starter) → €0.36 (Builder) → €0.32 (Studio) depending on which
+# pack was bought, and generations record credits spent, not which pack funded
+# them. 0.36 = the "most popular" Builder rate, taken as the blended proxy.
+_PRICE_PER_CREDIT_EUR = 0.36
 
 
 @app.get("/admin/costs", tags=["admin"])
@@ -1412,11 +1462,12 @@ async def admin_costs(
     """Per-tier cost/margin from real recorded token usage, so margins can be
     verified against actual Anthropic spend.
 
-    For each tier: generation counts, credits charged (→ EUR revenue), summed
-    token usage, and the real USD cost priced from that usage. Only generations
-    that recorded a `model` (the Claude-backed ScriptForge flows) are included —
-    local-model generators cost no Anthropic tokens. Note USD cost vs EUR revenue
-    are different currencies; the frontend labels both and shows the FX caveat."""
+    For each tier: generation counts, credits charged (→ EUR revenue at the
+    blended per-credit estimate), summed token usage, and the real USD cost
+    priced from that usage. Only generations that recorded a `model` (the
+    Claude-backed ScriptForge flows) are included — local-model generators cost
+    no Anthropic tokens. Note EUR revenue vs USD cost are different currencies;
+    the frontend labels both and the note carries the FX caveat."""
     rows = db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
 
     buckets: dict = {}
@@ -1457,15 +1508,16 @@ async def admin_costs(
             "usd_cost": usd_cost,
             "usd_cost_per_generation": cost_per_gen,
             "revenue_eur": revenue_eur,
-            # Margin uses USD cost vs EUR revenue — see currency caveat above.
+            # Margin mixes EUR revenue with USD cost — see currency caveat in note.
             "gross_margin_eur": round(revenue_eur - usd_cost, 4),
         })
     tiers.sort(key=lambda t: t["label"])
     return {
         "price_per_credit_eur": _PRICE_PER_CREDIT_EUR,
-        "note": "USD cost is real Anthropic spend from recorded token usage; "
-                "EUR revenue is credits charged × €0.40. Different currencies — "
-                "adjust by your EUR/USD rate for exact margin.",
+        "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
+                "revenue is credits charged × €0.36 (blended per-credit estimate; "
+                "actual €0.32–€0.50 by pack). Different currencies — adjust by your "
+                "EUR/USD rate for exact margin.",
         "tiers": tiers,
     }
 

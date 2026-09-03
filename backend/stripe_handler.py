@@ -1,9 +1,11 @@
 """Stripe integration — prepaid credit packs (one-time payments).
 
-1 credit = 1 generation, no expiry, no subscription. Base price €0.40/credit
-(real API cost ≈ €0.15/generation × 2.5 markup); larger packs discount the
-per-credit price by 10% / 20%. Prices are set inline via price_data, so no
-products need to exist in the Stripe dashboard.
+1 credit = 1 generation, no expiry, no subscription. Starter lists at €0.50/credit;
+larger packs discount the per-credit price (Builder €0.36, Studio €0.32). Prices
+are set inline via price_data, so no products need to exist in the Stripe dashboard.
+Charged in EUR (base + settlement — matches a EUR payout account); Stripe Adaptive
+Pricing (a dashboard toggle, no code) presents the customer's local-currency
+equivalent at checkout.
 """
 
 import stripe
@@ -17,7 +19,7 @@ stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 CURRENCY = "eur"
 
 CREDIT_PACKS: dict = {
-    "starter": {"credits": 10,  "amount_cents": 400,  "label": "Starter — 10 credits"},
+    "starter": {"credits": 10,  "amount_cents": 500,  "label": "Starter — 10 credits"},
     "builder": {"credits": 50,  "amount_cents": 1800, "label": "Builder — 50 credits"},
     "studio":  {"credits": 150, "amount_cents": 4800, "label": "Studio — 150 credits"},
 }

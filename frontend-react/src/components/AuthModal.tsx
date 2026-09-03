@@ -74,7 +74,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 <p className="text-[#71717a] text-xs mt-0.5">
                   {mode === 'login'
                     ? 'Welcome back to RP Forge'
-                    : '3 free generations on signup'}
+                    : 'Create your account to buy credits'}
                 </p>
               </div>
               <button

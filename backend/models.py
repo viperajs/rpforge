@@ -50,6 +50,22 @@ class StripeEvent(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class LaunchBonus(Base):
+    """Audit record for the launch promo: one row per user who received the
+    'first N paying customers' bonus. The row's existence is what makes the
+    bonus once-per-user (user_id is unique), and the global row count is the
+    slots-used counter (first LAUNCH_BONUS_LIMIT customers only). Written inside
+    the same Stripe-webhook transaction as the pack credits, so a replayed event
+    never double-grants. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "launch_bonuses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, unique=True, nullable=False, index=True)  # once per user
+    credits = Column(Integer, nullable=False)            # bonus amount granted (audit)
+    stripe_event_id = Column(String, nullable=True)      # the checkout event that triggered it
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class AdminAction(Base):
     """Audit trail for privileged admin mutations (credit grants, admin-toggle,
     user deletion). Append-only — one row per action, never updated."""
