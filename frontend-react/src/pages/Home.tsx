@@ -2,10 +2,6 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 
 const FEATURES = [
-  { icon: '🏴', title: 'Gang Lore Generator', desc: 'Full faction backstory, leadership hierarchy, territory rules, rivals, and recruitment lore — all in one click.', tags: ['Origin Story', 'Leadership', 'Territory'] },
-  { icon: '🎯', title: 'Mission Builder',     desc: 'Heists, contracts, deliveries — complete mission briefs with objectives, NPC names, rewards, and plot twists.', tags: ['Heist', 'Escort', 'Recon'] },
-  { icon: '👤', title: 'NPC Creator',         desc: 'Unique characters with backstories, personalities, and ready-to-use dialogue lines that admins can paste directly.', tags: ['Dialogue', 'Backstory', 'Personality'] },
-  { icon: '🏢', title: 'Business Lore',       desc: 'Legit businesses or criminal fronts — complete with staff names, services, backstory, and hidden operations.', tags: ['Front Ops', 'Staff', 'Menus'] },
   { icon: '📜', title: 'FiveM Script Generator', desc: 'Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.', tags: ['ESX', 'QBCore', 'Standalone'] },
   { icon: '🔄', title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
 ];
@@ -92,7 +88,7 @@ export default function Home() {
         >
           <div className="grid grid-cols-3 gap-px bg-white/[0.05] rounded-2xl overflow-hidden border border-white/[0.07]">
             {[
-              { n: '6',   l: 'AI Generators' },
+              { n: '2',   l: 'AI Tools' },
               { n: '∞',   l: 'Content Types', gradient: true },
               { n: '~10s', l: 'Per Generation' },
             ].map((s, i) => (
@@ -124,11 +120,11 @@ export default function Home() {
               Everything Your Server Needs
             </h2>
             <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-              Six AI-powered tools built specifically for GTA RP admins and server developers.
+              AI-powered tools built specifically for GTA RP admins and server developers.
             </p>
           </motion.div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid sm:grid-cols-2 gap-4 max-w-3xl mx-auto">
             {FEATURES.map((f, i) => (
               <motion.div
                 key={f.title}
