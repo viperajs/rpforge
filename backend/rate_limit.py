@@ -60,6 +60,7 @@ def _int_env(name: str, default: int) -> int:
 # Tunable via env; defaults chosen to stop abuse without hurting real users.
 login_limiter = RateLimiter(_int_env("RL_LOGIN_MAX", 10), _int_env("RL_LOGIN_WINDOW", 300), "login")
 register_limiter = RateLimiter(_int_env("RL_REGISTER_MAX", 5), _int_env("RL_REGISTER_WINDOW", 3600), "register")
+forgot_limiter = RateLimiter(_int_env("RL_FORGOT_MAX", 5), _int_env("RL_FORGOT_WINDOW", 3600), "forgot-password")
 generate_user_limiter = RateLimiter(_int_env("RL_GEN_USER_MAX", 30), _int_env("RL_GEN_USER_WINDOW", 60), "generate-user")
 generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GEN_IP_WINDOW", 60), "generate-ip")
 # Deploy: companion polls ~every 30s, so the per-token budget is generous enough
@@ -92,6 +93,12 @@ def limit_register(request: Request) -> None:
     ok, retry = register_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "signups")
+
+
+def limit_forgot_password(request: Request) -> None:
+    ok, retry = forgot_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "password-reset requests")
 
 
 def limit_deploy_exchange(request: Request) -> None:
