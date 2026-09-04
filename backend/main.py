@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import secrets
 from datetime import datetime
 from dotenv import load_dotenv
 
@@ -22,6 +23,7 @@ from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
     create_password_reset_token, verify_password_reset_token,
+    verify_google_id_token,
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
@@ -152,6 +154,9 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=200)
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(max_length=8000)
 
 class ForgotPasswordRequest(BaseModel):
     email: str = Field(max_length=254)
@@ -314,6 +319,48 @@ async def login(
         "token_type": "bearer",
         "user": _user_dict(user),
     }
+
+
+@app.post("/auth/google", tags=["auth"])
+async def google_auth(
+    req: GoogleAuthRequest,
+    request: Request,
+    _: None = Depends(limit_login),
+    db: Session = Depends(get_db),
+):
+    claims = verify_google_id_token(req.credential)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Invalid Google credential")
+    if not claims.get("email_verified"):
+        raise HTTPException(status_code=400, detail="Google email is not verified")
+
+    sub = str(claims.get("sub"))
+    email = normalize_email(claims.get("email") or "")
+
+    user = db.query(User).filter(User.google_sub == sub).first()
+    if user is None:
+        user = db.query(User).filter(User.email == email).first()
+        if user is not None:
+            # Existing password account with the same email → link it.
+            user.google_sub = sub
+        else:
+            # Brand-new Google-only account. Store a bcrypt sentinel of a random
+            # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
+            # verify_password can never accept it (no real password exists).
+            user = User(
+                email=email,
+                password_hash=hash_password(secrets.token_urlsafe(32)),
+                google_sub=sub,
+                credits=TRIAL_CREDITS,
+                email_verified=True,
+                signup_ip=client_ip(request),
+            )
+            db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    token = create_access_token({"sub": user.id})
+    return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
 
 
 def _apply_verification(token: str, db: Session) -> bool:
