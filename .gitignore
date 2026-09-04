@@ -34,3 +34,6 @@ rpforge_model/
 *.log
 .DS_Store
 out/
+
+# ─── Promo render cache (fonts fetched at build time) ─────────────────────────
+promo/launch/.fonts-cache/

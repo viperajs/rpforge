@@ -1,0 +1,658 @@
+<!doctype html>
+<html data-format="wide">
+<head>
+<meta charset="utf-8">
+<title>RP Forge — launch trailer scene</title>
+<style>
+/* Fonts are injected by render.mjs as @font-face url() rules pointing at
+   .fonts-cache/ so the exact weights resolve headlessly. Falling back to the
+   family names lets the scene still open in a normal browser. */
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; background:#07070b; overflow:hidden; }
+body {
+  font-family:'Outfit','DejaVu Sans',sans-serif;
+  color:#f0f0f5;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:geometricPrecision;
+}
+
+#stage { position:absolute; inset:0; overflow:hidden; }
+
+/* ── layers ─────────────────────────────────────────────── */
+#grid {
+  position:absolute; inset:-10%;
+  background-image:radial-gradient(circle, rgba(255,255,255,0.055) 1px, transparent 1px);
+  background-size:28px 28px;
+}
+#glow {
+  position:absolute; inset:0;
+  background:radial-gradient(ellipse 58% 48% at 50% 38%, rgba(249,115,22,0.20) 0%, transparent 68%);
+}
+#embers { position:absolute; inset:0; }
+#vignette {
+  position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse 78% 78% at 50% 50%, transparent 40%, rgba(0,0,0,0.72) 100%);
+}
+#flash { position:absolute; inset:0; background:#fb923c; opacity:0; mix-blend-mode:screen; }
+#fadeout { position:absolute; inset:0; background:#000; opacity:0; }
+.scene { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; opacity:0; }
+.col { display:flex; flex-direction:column; align-items:center; text-align:center; }
+
+/* ── type ───────────────────────────────────────────────── */
+.kicker {
+  font-weight:600; letter-spacing:.34em; text-transform:uppercase;
+  color:#f97316; font-size:var(--kicker);
+}
+.h1 { font-weight:900; letter-spacing:-.035em; line-height:.92; font-size:var(--h1); }
+.h2 { font-weight:900; letter-spacing:-.03em; line-height:1.0; font-size:var(--h2); }
+.sub { font-family:'Inter','DejaVu Sans',sans-serif; font-weight:400; color:#9a9aab;
+       font-size:var(--sub); line-height:1.5; max-width:var(--subMax); }
+.grad { background:linear-gradient(115deg,#fb923c 0%,#f97316 45%,#ef4444 100%);
+        -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+
+
+/* ── scene 1: logo ──────────────────────────────────────── */
+#s1 .mark { width:var(--markW); filter:drop-shadow(0 0 60px rgba(249,115,22,.55)); }
+#s1 .word { font-weight:900; letter-spacing:.16em; font-size:var(--word); margin-top:var(--gap2); }
+#s1 .tag  { font-family:'Inter',sans-serif; font-weight:500; letter-spacing:.3em; text-transform:uppercase;
+            color:#6b6b7a; font-size:var(--tag); margin-top:var(--gap1); }
+
+/* ── app window (scenes 3-5) ────────────────────────────── */
+.win {
+  width:var(--winW); background:#0b0b10;
+  border:1px solid rgba(255,255,255,.08); border-radius:18px; overflow:hidden;
+  box-shadow:0 40px 120px rgba(0,0,0,.75), 0 0 0 1px rgba(249,115,22,.06);
+}
+.win-bar {
+  display:flex; align-items:center; gap:10px;
+  padding:var(--barPad); border-bottom:1px solid rgba(255,255,255,.06); background:#0d0d13;
+}
+.dot { width:10px; height:10px; border-radius:99px; }
+.win-title { font-family:'Inter',sans-serif; font-weight:600; font-size:var(--winTitle); color:#8b8b99; margin-left:8px; }
+.win-badge {
+  margin-left:auto; font-family:'Inter',sans-serif; font-weight:600; font-size:var(--badge);
+  color:#fb923c; background:rgba(249,115,22,.1); border:1px solid rgba(249,115,22,.25);
+  padding:4px 12px; border-radius:99px;
+}
+.win-body { display:flex; flex-direction:column; }
+
+.prompt-row { padding:var(--promptPad); border-bottom:1px solid rgba(255,255,255,.06); }
+.prompt-label { font-family:'Inter',sans-serif; font-weight:600; font-size:var(--lbl); color:#5b5b68;
+                letter-spacing:.16em; text-transform:uppercase; margin-bottom:10px; }
+.prompt-box {
+  background:#13131a; border:1.5px solid rgba(249,115,22,.35); border-radius:10px;
+  padding:var(--boxPad); font-family:'Inter',sans-serif; font-size:var(--promptFs);
+  color:#e6e6ee; line-height:1.45; text-align:left; min-height:var(--boxMin);
+}
+.caret { display:inline-block; width:2px; height:1em; background:#f97316; vertical-align:-.12em; margin-left:2px; }
+
+.tabs { display:flex; gap:6px; padding:var(--tabsPad); border-bottom:1px solid rgba(255,255,255,.06); flex-wrap:wrap; }
+.tab {
+  font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; font-size:var(--tabFs);
+  color:#7a7a88; background:#13131a; border:1px solid rgba(255,255,255,.07);
+  padding:5px 11px; border-radius:7px; white-space:nowrap;
+}
+.tab.on { color:#fb923c; border-color:rgba(249,115,22,.4); background:rgba(249,115,22,.08); }
+
+.code {
+  font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; font-size:var(--codeFs);
+  line-height:var(--codeLh); text-align:left; padding:var(--codePad);
+  height:var(--codeH); overflow:hidden; color:#c3c3cf; white-space:pre;
+}
+.code .ln { color:#33333f; display:inline-block; width:2.6em; }
+.k { color:#fb923c; } .s { color:#a3e635; } .c { color:#4a4a58; font-style:italic; }
+.n { color:#fbbf24; } .f { color:#93c5fd; } .p { color:#7c7c8c; }
+
+.statusbar {
+  display:flex; align-items:center; gap:12px; padding:var(--statusPad);
+  border-top:1px solid rgba(255,255,255,.06); background:#0d0d13;
+  font-family:'Inter',sans-serif; font-size:var(--statusFs); color:#8b8b99;
+}
+.ok { color:#4ade80; font-weight:600; }
+.pill-cost { margin-left:auto; color:#fb923c; font-weight:600; }
+
+/* ── scene 4: converter ─────────────────────────────────── */
+.fw-row { display:flex; align-items:center; gap:var(--fwGap); }
+.fw {
+  font-weight:800; font-size:var(--fwFs); letter-spacing:-.01em;
+  padding:var(--fwPad); border-radius:14px;
+  border:1.5px solid rgba(255,255,255,.1); background:#0d0d13; color:#6b6b7a;
+}
+.fw.on { color:#0a0a0f; background:linear-gradient(135deg,#fb923c,#f97316); border-color:transparent;
+         box-shadow:0 0 44px rgba(249,115,22,.45); }
+.arrow { color:#3a3a46; font-size:var(--arrowFs); font-weight:700; }
+
+/* ── scene 6: pricing ───────────────────────────────────── */
+.packs { display:flex; gap:var(--packGap); }
+.pack {
+  width:var(--packW); background:#0b0b10; border:1px solid rgba(255,255,255,.08);
+  border-radius:16px; padding:var(--packPad); text-align:left;
+}
+.pack.hot { border-color:rgba(249,115,22,.45); box-shadow:0 0 50px rgba(249,115,22,.14); }
+.pack .nm { font-family:'Inter',sans-serif; font-weight:600; letter-spacing:.18em; text-transform:uppercase;
+            font-size:var(--packNm); color:#6b6b7a; }
+.pack .pr { font-weight:900; font-size:var(--packPr); letter-spacing:-.03em; margin:6px 0 2px; }
+.pack .cr { font-family:'Inter',sans-serif; font-size:var(--packCr); color:#8b8b99; }
+
+/* ── scene 7: launch ────────────────────────────────────── */
+#s7 .big { font-weight:900; letter-spacing:-.045em; line-height:.88; font-size:var(--big); }
+#s7 .days { font-size:var(--days); letter-spacing:-.02em; word-spacing:.06em; }
+.rule { height:1.5px; background:linear-gradient(90deg,transparent,#f97316,transparent); }
+
+/* ── format overrides ───────────────────────────────────── */
+html[data-format="wide"] {
+  --kicker:20px; --h1:112px; --h2:78px; --sub:30px;
+  --markW:340px; --word:74px; --tag:19px; --gap1:26px; --gap2:34px;
+  --winW:1360px; --barPad:16px 22px; --winTitle:17px; --badge:14px;
+  --promptPad:22px 26px 24px; --lbl:13px; --boxPad:16px 18px; --promptFs:21px; --boxMin:104px;
+  --tabsPad:14px 26px; --tabFs:14px;
+  --codeFs:17px; --codeLh:27px; --codePad:20px 26px; --codeH:418px;
+  --statusPad:15px 26px; --statusFs:16px;
+  --fwGap:34px; --fwFs:44px; --fwPad:20px 42px; --arrowFs:38px;
+  --packGap:26px; --packW:300px; --packPad:28px; --packNm:14px; --packPr:52px; --packCr:17px;
+  --big:132px; --days:150px; --subMax:38em;
+}
+html[data-format="tall"] {
+  --kicker:24px; --h1:124px; --h2:86px; --sub:34px;
+  --markW:520px; --word:96px; --tag:22px; --gap1:32px; --gap2:44px;
+  --winW:960px; --barPad:20px 26px; --winTitle:22px; --badge:18px;
+  --promptPad:26px 30px 28px; --lbl:16px; --boxPad:18px 20px; --promptFs:26px; --boxMin:150px;
+  --tabsPad:18px 30px; --tabFs:18px;
+  --codeFs:21px; --codeLh:33px; --codePad:24px 30px; --codeH:510px;
+  --statusPad:18px 30px; --statusFs:20px;
+  --fwGap:0px; --fwFs:56px; --fwPad:24px 0; --arrowFs:46px;
+  --packGap:22px; --packW:820px; --packPad:30px 36px; --packNm:18px; --packPr:60px; --packCr:22px;
+  --big:138px; --days:158px; --subMax:21em;
+}
+html[data-format="tall"] .fw-row { flex-direction:column; gap:18px; }
+html[data-format="tall"] .fw { width:520px; text-align:center; }
+html[data-format="tall"] .arrow { transform:rotate(90deg); }
+html[data-format="tall"] .packs { flex-direction:column; }
+html[data-format="tall"] .pack { display:flex; align-items:center; gap:20px; }
+html[data-format="tall"] .pack .nm { width:150px; }
+html[data-format="tall"] .pack .pr { margin:0; }
+html[data-format="tall"] .pack .cr { margin-left:auto; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+  <div id="glow"></div>
+  <canvas id="embers"></canvas>
+
+  <!-- 1 · cold open -->
+  <div class="scene" id="s1"><div class="col">
+    <img class="mark" id="s1mark" src="../logo/mark.png" alt="">
+    <div class="word" id="s1word">RP FORGE</div>
+    <div class="tag" id="s1tag">AI content engine for GTA roleplay</div>
+  </div></div>
+
+  <!-- 2 · hook -->
+  <div class="scene" id="s2"><div class="col">
+    <div class="kicker" id="s2k">Built for GTA 6 RP</div>
+    <div class="h1" style="margin-top:26px">
+      <span id="s2a" style="display:block">Build Your</span>
+      <span id="s2b" style="display:block" class="grad">GTA 6 RP Server</span>
+      <span id="s2c" style="display:block">with AI</span>
+    </div>
+    <div class="sub" id="s2d" style="margin-top:34px">
+      Lore, missions, NPCs and full FiveM scripts — in seconds.
+    </div>
+  </div></div>
+
+  <!-- 3 · scriptforge -->
+  <div class="scene" id="s3"><div class="col">
+    <div class="kicker" id="s3k" style="margin-bottom:26px">One prompt → a whole resource</div>
+    <div class="win" id="s3win">
+      <div class="win-bar">
+        <div class="dot" style="background:#3a3a46"></div>
+        <div class="dot" style="background:#3a3a46"></div>
+        <div class="dot" style="background:#3a3a46"></div>
+        <div class="win-title">ScriptForge</div>
+        <div class="win-badge" id="s3badge">QBCore</div>
+      </div>
+      <div class="win-body">
+        <div class="prompt-row">
+          <div class="prompt-label">Describe your script</div>
+          <div class="prompt-box" id="s3prompt"><span id="s3ptext"></span><span class="caret" id="s3caret"></span></div>
+        </div>
+        <div class="tabs" id="s3tabs"></div>
+        <div class="code" id="s3code"></div>
+        <div class="statusbar" id="s3status">
+          <span class="ok" id="s3ok">✓ Validated</span>
+          <span id="s3files">6 files · fxmanifest, config, client, server, NUI, SQL</span>
+          <span class="pill-cost" id="s3cost">1 credit</span>
+        </div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 4 · converter -->
+  <div class="scene" id="s4"><div class="col">
+    <div class="h2" id="s4h">Wrong framework?<br><span class="grad">Convert it.</span></div>
+    <div class="fw-row" id="s4row" style="margin-top:56px">
+      <div class="fw" id="fw1">ESX</div>
+      <div class="arrow" id="fwa1">→</div>
+      <div class="fw" id="fw2">QBCore</div>
+      <div class="arrow" id="fwa2">→</div>
+      <div class="fw" id="fw3">Qbox</div>
+    </div>
+    <div class="sub" id="s4s" style="margin-top:46px">Paste a whole resource. Every file rewritten, cross-file consistent.</div>
+  </div></div>
+
+  <!-- 5 · deploy -->
+  <div class="scene" id="s5"><div class="col">
+    <div class="h2" id="s5h">Straight to your <span class="grad">server</span></div>
+    <div class="sub" id="s5s" style="margin-top:30px">Pair your FiveM server once. Push any generation to it from the dashboard.</div>
+    <div class="win" id="s5win" style="margin-top:52px; width:var(--packW); min-width:640px">
+      <div class="win-bar">
+        <div class="dot" style="background:#4ade80"></div>
+        <div class="win-title">los-santos-rp · paired</div>
+      </div>
+      <div class="code" id="s5code" style="height:auto; white-space:pre-wrap"></div>
+    </div>
+  </div></div>
+
+  <!-- 6 · pricing -->
+  <div class="scene" id="s6"><div class="col">
+    <div class="h2" id="s6h">No subscription.<br><span class="grad">Ever.</span></div>
+    <div class="packs" id="s6packs" style="margin-top:56px">
+      <div class="pack" id="p1"><div class="nm">Starter</div><div class="pr">€5</div><div class="cr">10 credits</div></div>
+      <div class="pack hot" id="p2"><div class="nm">Builder</div><div class="pr">€18</div><div class="cr">50 credits</div></div>
+      <div class="pack" id="p3"><div class="nm">Studio</div><div class="pr">€48</div><div class="cr">150 credits</div></div>
+    </div>
+    <div class="sub" id="s6s" style="margin-top:44px">1 credit = 1 generation · Credits never expire · Failed generations are free</div>
+  </div></div>
+
+  <!-- 7 · launch -->
+  <div class="scene" id="s7"><div class="col">
+    <img class="mark" id="s7mark" src="../logo/mark.png" alt="" style="width:calc(var(--markW) * .62)">
+    <div class="kicker" id="s7k" style="margin-top:30px">RP Forge</div>
+    <div class="big" id="s7big" style="margin-top:22px">
+      <span id="s7l1" style="display:block">LAUNCHING IN</span>
+      <span id="s7l2" class="grad days" style="display:block">2 DAYS</span>
+    </div>
+    <div class="rule" id="s7rule" style="width:0; margin:40px 0 0"></div>
+    <div class="sub" id="s7s" style="margin-top:28px">Forge your server before everyone else does.</div>
+  </div></div>
+
+  <div id="vignette"></div>
+  <div id="flash"></div>
+  <div id="fadeout"></div>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════════
+   Deterministic timeline. seek(t) fully derives every visual from t, so
+   the same t always renders the same frame — that is what lets render.mjs
+   step frame-by-frame instead of recording wall-clock playback.
+   ═══════════════════════════════════════════════════════════════════════ */
+const DURATION = 38.0;
+const FPS = 30;
+
+const $ = id => document.getElementById(id);
+const clamp = (v,a=0,b=1) => v<a?a:v>b?b:v;
+const lerp  = (a,b,p) => a+(b-a)*p;
+/* linear progress through [s,e] */
+const win   = (t,s,e) => clamp((t-s)/(e-s));
+const outCubic = p => 1-Math.pow(1-p,3);
+const outExpo  = p => p>=1?1:1-Math.pow(2,-10*p);
+const outBack  = p => { const c=1.70158+1; return 1+ (c+1)*Math.pow(p-1,3)+c*Math.pow(p-1,2); };
+const inOut    = p => p<.5 ? 4*p*p*p : 1-Math.pow(-2*p+2,3)/2;
+
+/* opacity envelope: fade in over fi from s, hold, fade out over fo before e */
+function env(t,s,e,fi=.45,fo=.45){
+  if (t<s || t>e) return 0;
+  return Math.min(win(t,s,s+fi), 1-win(t,e-fo,e));
+}
+/* rise-in helper → {o, y} */
+function rise(t,s,dur=.7,dist=42){
+  const p = outExpo(win(t,s,s+dur));
+  return { o:clamp(win(t,s,s+dur*.55)), y:lerp(dist,0,p) };
+}
+function setEl(el,o,y=0,scale=1,extra=''){
+  el.style.opacity = o;
+  el.style.transform = `translate3d(0,${y}px,0) scale(${scale})` + extra;
+}
+
+/* ── scene boundaries ─────────────────────────────────────────────── */
+const S = {
+  s1:[0.0,  6.4],
+  s2:[6.2,  11.4],
+  s3:[11.2, 21.6],
+  s4:[21.4, 25.9],
+  s5:[25.7, 29.4],
+  s6:[29.2, 32.6],
+  s7:[32.4, 38.0],
+};
+
+/* ── content ──────────────────────────────────────────────────────── */
+const PROMPT = "Pacific Standard bank heist — thermite the vault door, alert police once 3 cops are on duty, split dirty cash across the crew, NUI drilling minigame.";
+
+/* Real output from generated/rpf_bankheist/server.lua. */
+const CODE = [
+  "local QBCore = exports['qb-core']:GetCoreObject()",
+  "",
+  "RegisterNetEvent('ps_heist:attemptStart', function()",
+  "    local src = source",
+  "    local player = QBCore.Functions.GetPlayer(src)",
+  "    if not player then return end",
+  "",
+  "    -- Distance sanity check",
+  "    local pcoords = GetEntityCoords(GetPlayerPed(src))",
+  "    if #(pcoords - Config.VaultDoor) > Config.InteractDist then return end",
+  "",
+  "    -- Thermite item requirement",
+  "    local item = player.Functions.GetItemByName(Config.ThermiteItem)",
+  "    if not item or item.amount < 1 then",
+  "        TriggerClientEvent('ps_heist:notify', src, {",
+  "            type = 'error',",
+  "            description = 'You need thermite to breach the vault.',",
+  "        })",
+  "        return",
+  "    end",
+  "",
+  "    -- Police requirement",
+  "    if countPolice() < Config.CopsRequired then",
+  "        return notifyLocked(src)",
+  "    end",
+  "",
+  "    activeCrew[src] = true",
+  "    grabsLeft[src]  = Config.MaxGrabsPerPlayer",
+  "    broadcastToPolice({ event = 'ps_heist:dispatch', args = { coords } })",
+  "end)",
+];
+const TABS = ["fxmanifest.lua","config.lua","client.lua","server.lua","html/","install.sql"];
+
+const DEPLOY = [
+  "→ queued  rpf_bankheist  ·  6 files  ·  84 KB",
+  "→ staged  resources/rpforge_deploy/deployed/bankheist/",
+  "✓ ready   move it in, then:  ensure bankheist",
+];
+
+/* ── Lua highlighter (span-per-token, revealed by character budget) ── */
+const KW = new Set(("local function end if then else elseif for while do return not and or "+
+  "nil true false in repeat until break").split(" "));
+function tokenize(line){
+  const out=[]; let i=0;
+  const ci = line.indexOf('--');
+  while(i<line.length){
+    if(ci>=0 && i===ci){ out.push(['c',line.slice(i)]); break; }
+    const ch=line[i];
+    if(ch==="'"||ch==='"'){
+      let j=i+1; while(j<line.length && line[j]!==ch) j++;
+      out.push(['s',line.slice(i,Math.min(j+1,line.length))]); i=j+1; continue;
+    }
+    if(/[A-Za-z_]/.test(ch)){
+      let j=i; while(j<line.length && /[A-Za-z0-9_]/.test(line[j])) j++;
+      const w=line.slice(i,j);
+      const cls = KW.has(w) ? 'k' : (line[j]==='(' ? 'f' : '');
+      out.push([cls,w]); i=j; continue;
+    }
+    if(/[0-9]/.test(ch)){
+      let j=i; while(j<line.length && /[0-9.]/.test(line[j])) j++;
+      out.push(['n',line.slice(i,j)]); i=j; continue;
+    }
+    let j=i; while(j<line.length && !/[A-Za-z0-9_'"\s]/.test(line[j]) && !(ci>=0&&j===ci)) j++;
+    if(j===i) j=i+1;
+    out.push([/\s/.test(ch)?'':'p',line.slice(i,j)]); i=j;
+  }
+  return out;
+}
+const CODE_TOK = CODE.map(tokenize);
+const CODE_LEN = CODE.map(l=>l.length);
+const CODE_TOTAL = CODE_LEN.reduce((a,b)=>a+b+1,0);
+
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+/* Renders the first `budget` characters of the snippet, keeping the last
+   VISIBLE_LINES lines in frame so the panel scrolls like a real stream. */
+const VISIBLE_LINES = 14;
+function renderCode(budget){
+  let left = budget;
+  const rows = [];
+  for(let i=0;i<CODE_TOK.length;i++){
+    if(left<=0) break;
+    let row = `<span class="ln">${String(i+1).padStart(2,' ')}</span>`;
+    for(const [cls,txt] of CODE_TOK[i]){
+      if(left<=0) break;
+      const take = txt.slice(0, Math.max(0, Math.floor(left)));
+      left -= txt.length;
+      row += cls ? `<span class="${cls}">${esc(take)}</span>` : esc(take);
+    }
+    rows.push(row);
+    left -= 1;
+  }
+  return rows.slice(Math.max(0, rows.length - VISIBLE_LINES)).join("\n");
+}
+
+/* ── ember field ──────────────────────────────────────────────────── */
+const cv = $('embers'), cx = cv.getContext('2d');
+let W=0,H=0,DPR=1,noiseTile=null;
+function fit(){
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W; cv.height = H; cv.style.width = W+'px'; cv.style.height = H+'px';
+  const n = document.createElement('canvas'); n.width=n.height=110;
+  const nc = n.getContext('2d'), img = nc.createImageData(110,110);
+  let seed = 991;
+  for(let i=0;i<img.data.length;i+=4){
+    seed = (seed*1103515245+12345) & 0x7fffffff;
+    const v = seed % 255;
+    img.data[i]=img.data[i+1]=img.data[i+2]=v; img.data[i+3]=255;
+  }
+  nc.putImageData(img,0,0); noiseTile = n;
+}
+/* mulberry32 — seeded so the ember field is identical on every render */
+function rng(seed){
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let x = Math.imul(s ^ (s >>> 15), 1 | s);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const P = [];
+{
+  const r = rng(0x5F09E);
+  for(let i=0;i<170;i++){
+    P.push({ x:r(), sp:0.022+r()*0.075, ph:r(), sz:0.7+r()*2.6,
+             sw:r()*2.4, amp:8+r()*46, hot:r() });
+  }
+}
+function drawEmbers(t, intensity){
+  cx.clearRect(0,0,W,H);
+  if(intensity>0.002){
+    cx.globalCompositeOperation='lighter';
+    for(const p of P){
+      const life = (p.ph + t*p.sp) % 1;
+      const y = H*1.06 - life*H*1.16;
+      const x = p.x*W + Math.sin(t*p.sw + p.ph*6.28)*p.amp;
+      const fade = Math.sin(life*Math.PI);
+      const a = fade*fade*intensity*(0.34+p.hot*0.5);
+      if(a<=0.004) continue;
+      const R = p.sz*(1+p.hot)*0.8;
+      const g = cx.createRadialGradient(x,y,0,x,y,R*6);
+      g.addColorStop(0, `rgba(255,${Math.round(190-70*p.hot)},110,${a})`);
+      g.addColorStop(0.35, `rgba(249,115,22,${a*0.42})`);
+      g.addColorStop(1, 'rgba(249,115,22,0)');
+      cx.fillStyle=g; cx.beginPath(); cx.arc(x,y,R*6,0,6.2832); cx.fill();
+    }
+    cx.globalCompositeOperation='source-over';
+  }
+  /* film grain — offset stepped per frame so it shimmers deterministically */
+  if(noiseTile){
+    const f = Math.round(t*FPS);
+    cx.save(); cx.globalAlpha=0.024; cx.globalCompositeOperation='overlay';
+    const ox = -((f*37)%110), oy = -((f*61)%110);
+    const pat = cx.createPattern(noiseTile,'repeat');
+    cx.translate(ox,oy); cx.fillStyle=pat; cx.fillRect(0,0,W+110,H+110); cx.restore();
+  }
+}
+
+/* ── the timeline ─────────────────────────────────────────────────── */
+function seek(t){
+  t = clamp(t, 0, DURATION);
+
+  /* ambience */
+  const emberI =
+      env(t,0,6.6,1.0,1.2)*0.95
+    + env(t,S.s7[0],DURATION,1.0,0.001)*1.0
+    + 0.16;
+  drawEmbers(t, clamp(emberI,0,1.35));
+
+  const glowI = 0.30 + 0.55*env(t,0,6.6,1.1,1.4) + 0.7*env(t,S.s7[0],DURATION,1.2,0.001);
+  $('glow').style.opacity = clamp(glowI,0,1);
+  $('grid').style.opacity = clamp(0.22 + 0.78*win(t,4.6,7.2) - 0.55*win(t,S.s7[0],S.s7[0]+1.4), 0, 1);
+
+  /* per-scene opacity */
+  for(const k of Object.keys(S)){
+    const [a,b] = S[k];
+    $(k).style.opacity = env(t,a,b, k==='s1'?1.1:0.42, k==='s7'?0.001:0.42);
+  }
+
+  /* ── 1 · cold open ─────────────────────────────────────────── */
+  {
+    const m = $('s1mark');
+    const p = outExpo(win(t,0.25,2.1));
+    setEl(m, clamp(win(t,0.25,1.35)), lerp(26,0,p), lerp(1.16,1,p));
+    m.style.filter = `drop-shadow(0 0 ${lerp(140,52,p)}px rgba(249,115,22,${lerp(.95,.5,p)}))`;
+    const w = rise(t,1.5,1.0,26);
+    const ls = lerp(0.42,0.16, outExpo(win(t,1.5,3.0)));
+    setEl($('s1word'), w.o, w.y);
+    $('s1word').style.letterSpacing = ls+'em';
+    const g = rise(t,2.5,0.9,18);
+    setEl($('s1tag'), g.o*0.95, g.y);
+  }
+
+  /* ── 2 · hook ──────────────────────────────────────────────── */
+  {
+    const k = rise(t,6.45,0.6,16); setEl($('s2k'), k.o, k.y);
+    const l1 = rise(t,6.7,0.75,54), l2 = rise(t,6.88,0.75,54), l3 = rise(t,7.06,0.75,54);
+    setEl($('s2a'), l1.o, l1.y); setEl($('s2b'), l2.o, l2.y); setEl($('s2c'), l3.o, l3.y);
+    const d = rise(t,7.7,0.8,26); setEl($('s2d'), d.o*0.98, d.y);
+  }
+
+  /* ── 3 · scriptforge ───────────────────────────────────────── */
+  {
+    const k = rise(t,11.35,0.6,18); setEl($('s3k'), k.o, k.y);
+    const wp = outExpo(win(t,11.35,12.35));
+    setEl($('s3win'), clamp(win(t,11.35,11.95)), lerp(46,0,wp), lerp(0.965,1,wp));
+
+    /* typing */
+    const typeS = 12.15, typeE = 14.55;
+    const chars = Math.floor(PROMPT.length * inOut(win(t,typeS,typeE)));
+    $('s3ptext').textContent = PROMPT.slice(0,chars);
+    const typing = t>=typeS && t<typeE+0.35;
+    $('s3caret').style.opacity = typing ? (Math.floor(t*2.4)%2 ? 0.25 : 1) : 0;
+    $('s3prompt').style.borderColor = typing ? 'rgba(249,115,22,.75)' : 'rgba(249,115,22,.30)';
+
+    /* framework detected */
+    const bp = outBack(win(t,14.7,15.15));
+    setEl($('s3badge'), clamp(win(t,14.7,14.95)), 0, lerp(0.7,1,clamp(bp)));
+
+    /* file tabs pop in one by one */
+    const tabsEl = $('s3tabs');
+    if(tabsEl.childElementCount !== TABS.length){
+      tabsEl.innerHTML = TABS.map(n=>`<span class="tab">${n}</span>`).join('');
+    }
+    [...tabsEl.children].forEach((el,i)=>{
+      const s = 15.0 + i*0.17;
+      const p = outBack(win(t,s,s+0.42));
+      el.style.opacity = clamp(win(t,s,s+0.2));
+      el.style.transform = `scale(${lerp(0.72,1,clamp(p,0,1.3))})`;
+      el.className = 'tab' + (t > s+0.3 && i===3 ? ' on' : '');
+    });
+
+    /* code streams in */
+    const codeS = 15.35, codeE = 19.5;
+    const budget = CODE_TOTAL * inOut(win(t,codeS,codeE));
+    const codeEl = $('s3code');
+    codeEl.style.opacity = clamp(win(t,codeS,codeS+0.3));
+    codeEl.innerHTML = t>=codeS ? renderCode(budget) : '';
+
+    /* validated bar */
+    const sp = outExpo(win(t,19.6,20.2));
+    const sb = $('s3status');
+    sb.style.opacity = clamp(win(t,19.6,19.95));
+    sb.style.background = `rgba(74,222,128,${lerp(0,0.07,sp)})`;
+    $('s3ok').style.transform = `scale(${lerp(0.8,1,outBack(clamp(win(t,19.7,20.2))))})`;
+  }
+
+  /* ── 4 · converter ─────────────────────────────────────────── */
+  {
+    const h = rise(t,21.55,0.7,34); setEl($('s4h'), h.o, h.y);
+    /* the highlight travels ESX → QBCore → Qbox */
+    const stage = t<22.9 ? 0 : t<23.75 ? 1 : 2;
+    [$('fw1'),$('fw2'),$('fw3')].forEach((el,i)=>{
+      const s = 22.05 + i*0.16;
+      const p = outBack(win(t,s,s+0.5));
+      el.style.opacity = clamp(win(t,s,s+0.25));
+      el.style.transform = `scale(${lerp(0.85,1,clamp(p,0,1.3)) * (stage===i?1.05:1)})`;
+      el.className = 'fw' + (stage===i ? ' on' : '');
+    });
+    [$('fwa1'),$('fwa2')].forEach((el,i)=>{
+      el.style.opacity = clamp(win(t,22.6+i*0.5,22.9+i*0.5))*0.9;
+    });
+    const s = rise(t,23.9,0.7,22); setEl($('s4s'), s.o*0.98, s.y);
+  }
+
+  /* ── 5 · deploy ────────────────────────────────────────────── */
+  {
+    const h = rise(t,25.85,0.65,34); setEl($('s5h'), h.o, h.y);
+    const s = rise(t,26.15,0.65,24); setEl($('s5s'), s.o*0.98, s.y);
+    const wp = outExpo(win(t,26.5,27.3));
+    setEl($('s5win'), clamp(win(t,26.5,26.9)), lerp(30,0,wp), lerp(0.97,1,wp));
+    const lines = DEPLOY.map((l,i)=>{
+      const s2 = 26.85 + i*0.45;
+      if(t < s2) return '';
+      const cls = l.startsWith('✓') ? 'ok' : 'p';
+      return `<span class="${cls}">${esc(l)}</span>`;
+    }).filter(Boolean).join("\n");
+    $('s5code').innerHTML = lines;
+  }
+
+  /* ── 6 · pricing ───────────────────────────────────────────── */
+  {
+    const h = rise(t,29.35,0.65,32); setEl($('s6h'), h.o, h.y);
+    [$('p1'),$('p2'),$('p3')].forEach((el,i)=>{
+      const s = 29.7 + i*0.14;
+      const p = outExpo(win(t,s,s+0.7));
+      setEl(el, clamp(win(t,s,s+0.3)), lerp(34,0,p), lerp(0.95,1,p));
+    });
+    const s = rise(t,30.7,0.7,22); setEl($('s6s'), s.o*0.95, s.y);
+  }
+
+  /* ── 7 · launch ────────────────────────────────────────────── */
+  {
+    const mp = outExpo(win(t,32.55,33.5));
+    setEl($('s7mark'), clamp(win(t,32.55,33.05)), lerp(22,0,mp), lerp(1.1,1,mp));
+    const k = rise(t,33.15,0.6,16); setEl($('s7k'), k.o*0.9, k.y);
+    /* hard punch-in on the payoff line */
+    const p1 = outExpo(win(t,33.5,34.15));
+    setEl($('s7l1'), clamp(win(t,33.5,33.8)), 0, lerp(1.14,1,p1));
+    const p2 = outExpo(win(t,33.95,34.7));
+    setEl($('s7l2'), clamp(win(t,33.95,34.2)), 0, lerp(1.22,1,p2));
+    $('s7rule').style.width = lerp(0,560,outExpo(win(t,34.6,35.5)))+'px';
+    const s = rise(t,34.9,0.8,20); setEl($('s7s'), s.o*0.95, s.y);
+    /* impact flash behind "2 DAYS" — a spike, zero everywhere else */
+    $('flash').style.opacity = t < 33.95 ? 0 : 0.26*(1-win(t,33.95,34.5));
+  }
+
+  $('fadeout').style.opacity = win(t, DURATION-1.1, DURATION-0.05);
+}
+
+fit();
+window.addEventListener('resize', fit);
+window.seek = seek;
+window.__meta = { DURATION, FPS };
+seek(0);
+
+/* Live preview when opened in a normal browser (render.mjs never uses it). */
+if (!navigator.webdriver) {
+  const t0 = performance.now();
+  (function loop(){ seek(((performance.now()-t0)/1000) % DURATION); requestAnimationFrame(loop); })();
+}
+</script>
+</body>
+</html>

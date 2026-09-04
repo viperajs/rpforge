@@ -33,6 +33,22 @@ opens are photorealistic, so that setting is the one to consider. Nothing in
 the videos' own text claims gameplay — the footage on screen after the open is
 real screen capture of the generator.
 
+## Launch trailer
+
+`rpforge-launch.mp4` (1920x1080, 38s) and `shorts/rpforge-launch-short.mp4`
+(1080x1920, 38s) — the announcement cut, ending on **LAUNCHING IN 2 DAYS**.
+Covers: `covers/launch.png`, `covers/launch-short.png`.
+
+Unlike everything else here it is not screen capture; it is rendered
+deterministically from `launch/scene.html` (see `launch/README.md`), so it can
+be rebuilt from the repo at any time. The Lua on screen is still real — verbatim
+`generated/rpf_bankheist/server.lua`.
+
+**It carries a relative countdown, so it expires.** "In 2 days" is on screen with
+no date. Post it the day it is rendered, or re-render with a different number.
+
+---
+
 ## Shorts (9:16)
 
 `shorts/` holds a vertical recut of each video, 1080x1920, for YouTube Shorts,
