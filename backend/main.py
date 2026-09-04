@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import secrets
 from datetime import datetime
 from dotenv import load_dotenv
 
@@ -21,6 +22,8 @@ from models import (
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
+    create_password_reset_token, verify_password_reset_token,
+    verify_google_id_token,
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
@@ -37,10 +40,10 @@ from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtract
 from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
-    limit_login, limit_register, make_generation_limiter,
+    limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter,
 )
-from email_sender import send_verification_email
+from email_sender import send_verification_email, send_password_reset_email
 from model_tiers import (
     TIERS, resolve_tier, tier_model, tier_credits, tier_for_model, usage_cost_usd,
 )
@@ -151,6 +154,16 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=200)
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(max_length=8000)
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(max_length=254)
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(max_length=2000)
+    new_password: str = Field(max_length=200)
 
 class LoreRequest(BaseModel):
     name: str = Field(max_length=100)
@@ -308,6 +321,48 @@ async def login(
     }
 
 
+@app.post("/auth/google", tags=["auth"])
+async def google_auth(
+    req: GoogleAuthRequest,
+    request: Request,
+    _: None = Depends(limit_login),
+    db: Session = Depends(get_db),
+):
+    claims = verify_google_id_token(req.credential)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Invalid Google credential")
+    if not claims.get("email_verified"):
+        raise HTTPException(status_code=400, detail="Google email is not verified")
+
+    sub = str(claims.get("sub"))
+    email = normalize_email(claims.get("email") or "")
+
+    user = db.query(User).filter(User.google_sub == sub).first()
+    if user is None:
+        user = db.query(User).filter(User.email == email).first()
+        if user is not None:
+            # Existing password account with the same email → link it.
+            user.google_sub = sub
+        else:
+            # Brand-new Google-only account. Store a bcrypt sentinel of a random
+            # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
+            # verify_password can never accept it (no real password exists).
+            user = User(
+                email=email,
+                password_hash=hash_password(secrets.token_urlsafe(32)),
+                google_sub=sub,
+                credits=TRIAL_CREDITS,
+                email_verified=True,
+                signup_ip=client_ip(request),
+            )
+            db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    token = create_access_token({"sub": user.id})
+    return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
+
+
 def _apply_verification(token: str, db: Session) -> bool:
     """Mark the token's account verified. Returns False for an invalid/expired
     token or unknown user."""
@@ -343,6 +398,41 @@ async def verify_email(token: str, db: Session = Depends(get_db)):
     if not _apply_verification(token, db):
         raise HTTPException(status_code=400, detail="Invalid or expired verification link")
     return {"ok": True, "email_verified": True}
+
+
+@app.post("/auth/forgot-password", tags=["auth"])
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    _: None = Depends(limit_forgot_password),
+    db: Session = Depends(get_db),
+):
+    """Always returns {"ok": true} so an attacker can't tell which emails are
+    registered. Sends a reset link to any existing account. (For a Google-only
+    account this doubles as a "set your first password" path — harmless, since it
+    requires control of the inbox — and closes the no-password gap.)"""
+    email = normalize_email(req.email)
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        token = create_password_reset_token(user.id)
+        emailed = await send_password_reset_email(user.email, token)
+        logger.info("password-reset email sent=%s for user %s", emailed, user.id)
+    return {"ok": True}
+
+
+@app.post("/auth/reset-password", tags=["auth"])
+async def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
+    user_id = verify_password_reset_token(req.token)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link")
+    if len(req.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link")
+    user.password_hash = hash_password(req.new_password)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/auth/me", tags=["auth"])

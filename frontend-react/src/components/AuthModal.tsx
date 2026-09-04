@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
+import GoogleButton from './GoogleButton';
 
 interface Props {
   mode: 'login' | 'register' | null;
@@ -11,13 +12,20 @@ interface Props {
   onSuccess?: () => void;
 }
 
+// Internal view: the parent only knows login/register/null; the forgot-password
+// sub-view is managed locally so we don't have to widen the mode prop across all
+// five call sites.
+type View = 'login' | 'register' | 'forgot';
+
 export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Props) {
   const t = useT();
-  const { login, register } = useAuth();
+  const { login, register, forgotPassword, loginWithGoogle } = useAuth();
   const { show } = useToast();
+  const [view, setView] = useState<View>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [resetMsg, setResetMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -25,6 +33,12 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
       setEmail('');
       setPassword('');
       setError('');
+      setResetMsg('');
+    } else {
+      // Parent (re)opened the modal in login/register — sync the local view.
+      setView(mode);
+      setError('');
+      setResetMsg('');
     }
   }, [mode]);
 
@@ -33,7 +47,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
     setBusy(true);
     setError('');
     try {
-      if (mode === 'login') {
+      if (view === 'login') {
         await login(email, password);
         show('Welcome back!', 'success');
       } else {
@@ -45,6 +59,36 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
     } catch (err: any) {
       setError(err?.message || 'Auth failed');
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGoogle(credential: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await loginWithGoogle(credential);
+      show('Welcome to RP Forge!', 'success');
+      onSuccess?.();
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleForgot(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await forgotPassword(email);
+    } catch {
+      /* swallow — never reveal whether the email exists */
+    } finally {
+      // Always show the neutral message.
+      setResetMsg(t('auth.resetSent'));
       setBusy(false);
     }
   }
@@ -69,12 +113,16 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h2 className="text-xl font-bold font-display">
-                  {mode === 'login' ? t('auth.login') : t('auth.register')}
+                  {view === 'forgot'
+                    ? t('auth.forgotTitle')
+                    : view === 'login' ? t('auth.login') : t('auth.register')}
                 </h2>
                 <p className="text-[#71717a] text-xs mt-0.5">
-                  {mode === 'login'
-                    ? 'Welcome back to RP Forge'
-                    : 'Create your account to buy credits'}
+                  {view === 'forgot'
+                    ? t('auth.forgotSubtitle')
+                    : view === 'login'
+                      ? 'Welcome back to RP Forge'
+                      : 'Create your account to buy credits'}
                 </p>
               </div>
               <button
@@ -85,65 +133,116 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
               </button>
             </div>
 
-            <div className="flex bg-[#13131a] rounded-lg p-1 mb-6 border border-white/[0.07]">
-              <button
-                type="button"
-                onClick={() => onSwitchMode('login')}
-                className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
-                  mode === 'login'
-                    ? 'bg-[#0d0d13] text-[#f0f0f5]'
-                    : 'text-[#71717a]'
-                }`}
-              >
-                {t('auth.login')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchMode('register')}
-                className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
-                  mode === 'register'
-                    ? 'bg-[#0d0d13] text-[#f0f0f5]'
-                    : 'text-[#71717a]'
-                }`}
-              >
-                {t('nav.signup')}
-              </button>
-            </div>
+            {view === 'forgot' ? (
+              <form onSubmit={handleForgot} className="space-y-4">
+                <div>
+                  <label className="field-label">{t('auth.email')}</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="input-dark"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="btn-primary w-full justify-center"
+                >
+                  {busy ? '…' : t('auth.sendResetLink')}
+                </button>
+                {resetMsg && (
+                  <p className="text-center text-xs text-emerald-400">{resetMsg}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { setView('login'); setResetMsg(''); }}
+                  className="text-xs text-[#71717a] hover:text-[#f0f0f5] w-full text-center"
+                >
+                  {t('auth.backToLogin')}
+                </button>
+              </form>
+            ) : (
+              <>
+                <div className="flex bg-[#13131a] rounded-lg p-1 mb-6 border border-white/[0.07]">
+                  <button
+                    type="button"
+                    onClick={() => onSwitchMode('login')}
+                    className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
+                      view === 'login'
+                        ? 'bg-[#0d0d13] text-[#f0f0f5]'
+                        : 'text-[#71717a]'
+                    }`}
+                  >
+                    {t('auth.login')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSwitchMode('register')}
+                    className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
+                      view === 'register'
+                        ? 'bg-[#0d0d13] text-[#f0f0f5]'
+                        : 'text-[#71717a]'
+                    }`}
+                  >
+                    {t('nav.signup')}
+                  </button>
+                </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="field-label">{t('auth.email')}</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="input-dark"
-                />
-              </div>
-              <div>
-                <label className="field-label">{t('auth.password')}</label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input-dark"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="btn-primary w-full justify-center"
-              >
-                {busy ? '…' : mode === 'login' ? t('auth.login') : t('auth.register')}
-              </button>
-              {error && (
-                <p className="text-center text-xs text-red-400">{error}</p>
-              )}
-            </form>
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div>
+                    <label className="field-label">{t('auth.email')}</label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="input-dark"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">{t('auth.password')}</label>
+                    <input
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="input-dark"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="btn-primary w-full justify-center"
+                  >
+                    {busy ? '…' : view === 'login' ? t('auth.login') : t('auth.register')}
+                  </button>
+                  {error && (
+                    <p className="text-center text-xs text-red-400">{error}</p>
+                  )}
+                  {view === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => { setView('forgot'); setError(''); }}
+                      className="text-xs text-[#71717a] hover:text-[#f0f0f5] w-full text-center"
+                    >
+                      {t('auth.forgot')}
+                    </button>
+                  )}
+                </form>
+
+                <div className="flex items-center gap-3 my-4">
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                  <span className="text-xs text-[#71717a]">{t('auth.or')}</span>
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                </div>
+                <GoogleButton onCredential={handleGoogle} />
+              </>
+            )}
           </motion.div>
         </motion.div>
       )}

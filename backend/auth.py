@@ -98,6 +98,31 @@ def verify_email_token(token: str) -> Optional[int]:
         return None
 
 
+PASSWORD_RESET_TOKEN_EXPIRE_MINUTES = 30  # reset links are short-lived
+
+
+def create_password_reset_token(user_id: int) -> str:
+    """Signed, single-purpose token for password-reset links (short-lived)."""
+    expire = datetime.utcnow() + timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRE_MINUTES)
+    payload = {"sub": str(user_id), "purpose": "password_reset", "exp": expire}
+    return jwt.encode(payload, JWT_SECRET, algorithm=ALGORITHM)
+
+
+def verify_password_reset_token(token: str) -> Optional[int]:
+    """Return the user id in a valid password-reset token, else None."""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
+    except JWTError:
+        return None
+    if payload.get("purpose") != "password_reset":
+        return None
+    sub = payload.get("sub")
+    try:
+        return int(sub) if sub is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
@@ -120,3 +145,24 @@ async def get_current_user(
     if user is None:
         raise exc
     return user
+
+
+def verify_google_id_token(credential: str) -> Optional[dict]:
+    """Verify a Google Identity Services ID token offline against Google's
+    public keys. Returns the token's claims dict on success, else None.
+
+    Checks signature, expiry, issuer, and that `aud` == our GOOGLE_CLIENT_ID.
+    Imported lazily so the app runs without google-auth if Google login is unused.
+    """
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        return None
+    try:
+        from google.oauth2 import id_token as google_id_token
+        from google.auth.transport import requests as google_requests
+        claims = google_id_token.verify_oauth2_token(
+            credential, google_requests.Request(), client_id
+        )
+    except Exception:
+        return None
+    return claims

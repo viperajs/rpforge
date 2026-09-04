@@ -10,6 +10,7 @@ import Generator from './pages/Generator';
 import ScriptForge from './pages/ScriptForge';
 import Dashboard from './pages/Dashboard';
 import Admin from './pages/Admin';
+import ResetPassword from './pages/ResetPassword';
 
 export default function App() {
   return (
@@ -25,6 +26,7 @@ export default function App() {
             <Route path="/scriptforge"  element={<ScriptForge />} />
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="*"             element={<Home />} />
           </Routes>
         </Layout>
