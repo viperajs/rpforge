@@ -24,7 +24,11 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
-    password_hash = Column(String, nullable=False)
+    # Nullable so Google-only accounts (no password) are valid at the ORM level.
+    # NOTE: pre-existing SQLite DBs keep the old NOT NULL at the DB level (SQLite
+    # can't DROP it via ALTER), so Google accounts store a bcrypt sentinel rather
+    # than a real NULL — see main.py's /auth/google.
+    password_hash = Column(String, nullable=True)
     # Legacy subscription columns — kept so old rows/history stay intact, no
     # longer consulted anywhere. `credits` is the single source of truth.
     plan = Column(String, default="free")
@@ -37,6 +41,9 @@ class User(Base):
     # — blocks disposable-email credit farming. Existing users are grandfathered
     # to verified in _migrate_security.
     email_verified = Column(Boolean, default=False, nullable=False)
+    # Set for accounts that signed in with Google (the stable Google `sub`
+    # claim). Used to link/find the account instead of email, which can change.
+    google_sub = Column(String, unique=True, index=True, nullable=True)
     signup_ip = Column(String, nullable=True)  # for per-IP signup abuse review
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -158,6 +165,23 @@ class Deployment(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
 
 
+def _migrate_google(target_engine):
+    """One-time additive migration: add `google_sub` to a pre-existing users
+    table. Idempotent — added only if absent. Note: SQLite cannot DROP the
+    existing NOT NULL on password_hash, so Google-only accounts store a bcrypt
+    sentinel (see main.py) rather than a real NULL."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    if "google_sub" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR"))
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -171,6 +195,7 @@ def create_tables():
     _migrate_credits(engine)
     _migrate_security(engine)
     _migrate_generation_tiers(engine)
+    _migrate_google(engine)
 
 
 def _migrate_credits(target_engine):
