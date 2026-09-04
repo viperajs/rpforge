@@ -81,7 +81,13 @@ _dev_origins = [
 _is_dev = os.environ.get("RPFORGE_ENV", "development").lower() == "development"
 _extra = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 _allowed_origins = (_dev_origins if _is_dev else []) + _extra
-if not _allowed_origins:
+# Optional regex allowlist for origins whose exact URL isn't known ahead of time
+# — e.g. Vercel preview deploys, which get a fresh random subdomain every push.
+# Scope it TIGHTLY to your own project (not a bare .*\.vercel\.app, which would
+# let any Vercel-hosted site call this credentialed API). Example value:
+#   CORS_ORIGIN_REGEX=https://rpforge-[a-z0-9]+-project-s-projects-e0aa420a\.vercel\.app
+_origin_regex = os.environ.get("CORS_ORIGIN_REGEX") or None
+if not _allowed_origins and not _origin_regex:
     logger.warning(
         "No CORS origins configured (RPFORGE_ENV=%s, CORS_ORIGINS empty). "
         "Browser clients will be blocked until CORS_ORIGINS is set.",
@@ -91,6 +97,7 @@ if not _allowed_origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
+    allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Stripe-Signature"],
