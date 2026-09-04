@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
+import GoogleButton from './GoogleButton';
 
 interface Props {
   mode: 'login' | 'register' | null;
@@ -18,7 +19,7 @@ type View = 'login' | 'register' | 'forgot';
 
 export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Props) {
   const t = useT();
-  const { login, register, forgotPassword } = useAuth();
+  const { login, register, forgotPassword, loginWithGoogle } = useAuth();
   const { show } = useToast();
   const [view, setView] = useState<View>('login');
   const [email, setEmail] = useState('');
@@ -57,6 +58,21 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Auth failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGoogle(credential: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await loginWithGoogle(credential);
+      show('Welcome to RP Forge!', 'success');
+      onSuccess?.();
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed');
     } finally {
       setBusy(false);
     }
@@ -218,6 +234,13 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     </button>
                   )}
                 </form>
+
+                <div className="flex items-center gap-3 my-4">
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                  <span className="text-xs text-[#71717a]">{t('auth.or')}</span>
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                </div>
+                <GoogleButton onCredential={handleGoogle} />
               </>
             )}
           </motion.div>
