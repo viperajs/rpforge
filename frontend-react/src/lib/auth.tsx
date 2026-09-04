@@ -15,6 +15,9 @@ interface AuthContextValue {
   user: User | null;
   login: (email: string, password: string) => Promise<User>;
   register: (email: string, password: string) => Promise<User>;
+  loginWithGoogle: (credential: string) => Promise<User>;
+  forgotPassword: (email: string) => Promise<void>;
+  resetPassword: (token: string, newPassword: string) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -53,6 +56,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data.user;
   }, []);
 
+  const loginWithGoogle = useCallback(async (credential: string): Promise<User> => {
+    const data = await apiFetch<{ access_token: string; user: User }>('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    persist(data.access_token, data.user);
+    return data.user;
+  }, []);
+
+  const forgotPassword = useCallback(async (email: string): Promise<void> => {
+    await apiFetch('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }, []);
+
+  const resetPassword = useCallback(async (token: string, newPassword: string): Promise<void> => {
+    await apiFetch('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem('rpforge_token');
     localStorage.removeItem('rpforge_user');
@@ -82,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ token, user, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ token, user, login, register, loginWithGoogle, forgotPassword, resetPassword, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
