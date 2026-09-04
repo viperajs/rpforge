@@ -31,6 +31,16 @@ def verification_link(token: str) -> str:
     return f"{_base_url()}/auth/verify?token={token}"
 
 
+def _frontend_url() -> str:
+    return os.getenv("APP_FRONTEND_URL", "http://localhost:5500").rstrip("/")
+
+
+def reset_link(token: str) -> str:
+    # Points at the FRONTEND form (user types a new password there), unlike the
+    # verification link which lands on a backend HTML page.
+    return f"{_frontend_url()}/reset-password?token={token}"
+
+
 def _html(link: str) -> str:
     return (
         "<p>Welcome to RP Forge!</p>"
@@ -83,6 +93,50 @@ async def send_verification_email(to_email: str, token: str) -> bool:
         return False
 
     logger.error("unknown EMAIL_PROVIDER=%r (expected 'resend' or 'sendgrid')", provider)
+    return False
+
+
+def _reset_html(link: str) -> str:
+    return (
+        "<p>You asked to reset your RP Forge password.</p>"
+        f'<p><a href="{link}">Choose a new password</a></p>'
+        "<p>This link expires in 30 minutes. If you didn't request it, ignore this email.</p>"
+        f"<p>If the link doesn't work, paste this into your browser:<br>{link}</p>"
+    )
+
+
+async def send_password_reset_email(to_email: str, token: str) -> bool:
+    """Send the reset email. Same provider dispatch + never-raises contract as
+    send_verification_email. Returns True only when a provider accepted it."""
+    provider = (os.getenv("EMAIL_PROVIDER") or "none").strip().lower()
+    link = reset_link(token)
+
+    if provider in ("", "none", "disabled"):
+        if _is_dev():
+            logger.warning(
+                "EMAIL_PROVIDER not configured — no email sent. "
+                "Password-reset link (dev only): %s", link
+            )
+        else:
+            logger.error(
+                "EMAIL_PROVIDER not configured in production — password-reset "
+                "email for %s was NOT sent.", to_email
+            )
+        return False
+
+    subject = "Reset your RP Forge password"
+    sender = os.getenv("EMAIL_FROM", "RP Forge <onboarding@resend.dev>")
+    html = _reset_html(link)
+    try:
+        if provider == "resend":
+            return await _send_resend(sender, to_email, subject, html)
+        if provider == "sendgrid":
+            return await _send_sendgrid(sender, to_email, subject, html)
+    except Exception:
+        logger.exception("password-reset email send failed via %s", provider)
+        return False
+
+    logger.error("unknown EMAIL_PROVIDER=%r", provider)
     return False
 
 
