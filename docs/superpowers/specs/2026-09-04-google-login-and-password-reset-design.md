@@ -219,10 +219,9 @@ New keys:
 ## Out of scope (YAGNI)
 
 - Other OAuth providers (Discord, GitHub) — Google only for now.
-- Account "unlink Google" / password-set-from-Google-account UI. Note this is
-  a real gap: `/auth/forgot-password` deliberately ignores Google-only accounts
-  (they have no usable password), so a Google-only user currently has **no** way
-  to set a password — they must keep using Google login. Giving them a
-  "set a password" path is a future follow-up, not built now.
+- Account "unlink Google" UI. Note: a Google-only user CAN obtain a password by
+  using the forgot-password flow (it sends a reset link to any existing account,
+  which for a Google-only account acts as "set your first password"). A dedicated
+  in-app "set a password" button is a future nicety, not built now.
 - Backend-driven OAuth redirect flow.
 ```
