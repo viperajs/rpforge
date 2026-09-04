@@ -145,3 +145,24 @@ async def get_current_user(
     if user is None:
         raise exc
     return user
+
+
+def verify_google_id_token(credential: str) -> Optional[dict]:
+    """Verify a Google Identity Services ID token offline against Google's
+    public keys. Returns the token's claims dict on success, else None.
+
+    Checks signature, expiry, issuer, and that `aud` == our GOOGLE_CLIENT_ID.
+    Imported lazily so the app runs without google-auth if Google login is unused.
+    """
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        return None
+    try:
+        from google.oauth2 import id_token as google_id_token
+        from google.auth.transport import requests as google_requests
+        claims = google_id_token.verify_oauth2_token(
+            credential, google_requests.Request(), client_id
+        )
+    except Exception:
+        return None
+    return claims
