@@ -141,6 +141,123 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Description — rpf_mdt, actually running
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-mdt-real.mp4` | 16:9 | 52.5s | `covers/mdt-real.png` |
+
+Silent — add music on upload.
+
+**Title**
+> My AI wrote a FiveM police MDT. Here it is actually running.
+
+Alternates:
+- I ran an AI-generated FiveM resource for real — not just the generator UI
+- AI-generated Police MDT, running against a real database
+- Does AI-generated FiveM code actually work? I ran it to find out
+
+**Description**
+```
+Every AI script demo shows you the generator. Almost none show you the script running.
+
+So this one does. This is rpf_mdt — a Police MDT that RP Forge generated for QBCore — doing real work.
+
+Its server.lua is loaded unmodified and executed on Lua 5.4, the version its own fxmanifest declares. The database is MariaDB, with the schema created by the resource's own generated install.sql. The interface is the resource's own NUI — its HTML, CSS and JS straight off disk — driven by real clicks against that database.
+
+Everything you see decided on screen is the generated code deciding it:
+
+— An off-duty officer and a mechanic both get refused. Job, duty and grade are re-checked server-side; the client never decides.
+— A plate typed as "  47ktz881  " comes back as 47KTZ881, flagged stolen, with the owner joined on. The resource trims it and upper-cases it itself.
+— A report with an empty title is rejected. So is one over 100 characters. So is one filed by the mechanic.
+— A grade 1 officer can't serve a warrant. A grade 3 can. Serving the same warrant a second time fails — the UPDATE carries AND status = 'active', so it matches zero rows. Two officers racing the same warrant cannot both win.
+
+That last one is the part I'd want to see if I were buying. It's a real race condition guard, proven against a real database.
+
+Now the honest half, and it's the last card in the video rather than buried here:
+
+qb-core, ox_lib and oxmysql are stubbed — they're third-party resources, not mine to ship, so only their API surface is provided. The NUI-to-client-to-server hop is HTTP here; CEF does that in FiveM. No FiveM server is running: FXServer won't start any resource without a Cfx licence key. And there's no game world in this — none of it is gameplay footage and it doesn't pretend to be.
+
+Test on your own dev server before going live. That goes for any generated script, mine included.
+
+RP Forge is launching soon.
+[YOUR LINK]
+
+0:00 The resource
+0:10 Citizen search
+0:13 Plate lookup
+0:17 Serving a warrant
+0:21 Filing a report
+0:33 server.lua on real Lua 5.4
+0:46 What's real, what's stubbed
+
+#FiveM #QBCore #FiveMPolice #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem mdt, police mdt, qbcore mdt, fivem police scripts, qbcore scripts, fivem scripts, gta rp, fivem development, fivem ai, ai code generation, ai generated code, fivem server, roleplay server, lua`
+
+**Short description**
+```
+Not the generator — the generated script. An AI-written QBCore police MDT running on real Lua against a real MariaDB, gates and all. What's stubbed is on screen at the end. RP Forge, launching soon. [YOUR LINK]
+#FiveM #QBCore #GTARP #AI
+```
+
+---
+
+# Description — Launch trailer
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-launch.mp4` | 16:9 | 38s | `covers/launch.png` |
+| `shorts/rpforge-launch-short.mp4` | 9:16 | 38s | `covers/launch-short.png` |
+
+Silent — add music on upload. **The countdown is relative: it says "in 2 days"
+with no date on screen, so it is only correct if posted the day it was rendered.**
+
+**Title**
+> RP Forge — launching in 2 days
+
+Alternates:
+- I built an AI that writes FiveM scripts. It launches in 2 days.
+- Lore, missions, NPCs and full FiveM scripts — RP Forge launches in 2 days
+
+**Description**
+```
+RP Forge launches in 2 days.
+
+Describe what you want in plain English and get a complete FiveM resource back — fxmanifest, config, client, server, NUI and SQL — for ESX, QBCore or Qbox. Lore, missions and NPCs too.
+
+Paste a whole resource in and convert it between frameworks. Pair your FiveM server once and push any generation straight to it.
+
+No subscription. Credits are bought once and never expire, one credit is one generation, and a generation that fails doesn't charge you.
+
+The code panel in this video is real output — it's the server.lua from a generated bank heist, not a mockup.
+
+[YOUR LINK]
+
+0:00 RP Forge
+0:06 What it makes
+0:11 ScriptForge writes a resource
+0:21 Framework converter
+0:25 Deploy to your server
+0:29 Pricing
+0:32 Launching in 2 days
+
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #GTA6 #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem scripts, qbcore, esx, qbox, fivem script generator, gta rp, gta 6 rp, fivem development, fivem ai, ai code generation, roleplay server, fivem server, lua`
+
+**Short description**
+```
+RP Forge launches in 2 days. Describe a FiveM script, get the whole resource — manifest, client, server, NUI, SQL. ESX, QBCore, Qbox. No subscription, credits never expire. [YOUR LINK]
+#FiveM #QBCore #GTARP #AI
+```
+
+---
+
 # Description — Deploy to Server
 
 | File | Ratio | Length | Cover |
