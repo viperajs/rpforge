@@ -1,0 +1,27 @@
+{
+  "fps": 30,
+  "frames": 722,
+  "duration": 24.067,
+  "marks": [
+    {
+      "name": "citizens",
+      "frame": 36,
+      "t": 1.2
+    },
+    {
+      "name": "vehicles",
+      "frame": 120,
+      "t": 4
+    },
+    {
+      "name": "warrants",
+      "frame": 238,
+      "t": 7.933
+    },
+    {
+      "name": "reports",
+      "frame": 368,
+      "t": 12.267
+    }
+  ]
+}

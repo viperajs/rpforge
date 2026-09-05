@@ -1,0 +1,309 @@
+<title>rpf_mdt showcase scene</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; background:#07070b; overflow:hidden; }
+body { font-family:'Outfit','DejaVu Sans',sans-serif; color:#f0f0f5; -webkit-font-smoothing:antialiased; }
+#stage { position:absolute; inset:0; overflow:hidden; }
+#grid { position:absolute; inset:-10%;
+  background-image:radial-gradient(circle, rgba(255,255,255,0.05) 1px, transparent 1px);
+  background-size:28px 28px; }
+#glow { position:absolute; inset:0;
+  background:radial-gradient(ellipse 58% 48% at 50% 40%, rgba(249,115,22,0.14) 0%, transparent 68%); }
+#embers { position:absolute; inset:0; }
+#vignette { position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse 80% 80% at 50% 50%, transparent 42%, rgba(0,0,0,0.7) 100%); }
+#fadeout { position:absolute; inset:0; background:#000; opacity:0; }
+.scene { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; opacity:0; }
+.col { display:flex; flex-direction:column; align-items:center; text-align:center; }
+
+.kicker { font-weight:600; letter-spacing:.32em; text-transform:uppercase; color:#f97316; font-size:var(--kicker); }
+.h1 { font-weight:900; letter-spacing:-.035em; line-height:.95; font-size:var(--h1); }
+.h2 { font-weight:900; letter-spacing:-.03em; line-height:1.05; font-size:var(--h2); }
+.sub { font-family:'Inter','DejaVu Sans',sans-serif; color:#9a9aab; font-size:var(--sub);
+       line-height:1.5; max-width:var(--subMax); }
+.mono { font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; }
+.grad { background:linear-gradient(115deg,#fb923c 0%,#f97316 45%,#ef4444 100%);
+        -webkit-background-clip:text; background-clip:text; -webkit-background-clip:text;
+        -webkit-text-fill-color:transparent; }
+
+/* ── S2 file list ── */
+.files { display:flex; flex-direction:column; gap:9px; }
+.file { display:flex; align-items:center; gap:16px; font-family:'JetBrains Mono',monospace;
+        font-size:var(--fileFs); color:#c9c9d6; background:#0d0d13;
+        border:1px solid rgba(255,255,255,.07); border-radius:9px; padding:11px 20px; }
+.file .sz { margin-left:auto; color:#4d4d5c; }
+.file .dot { width:7px; height:7px; border-radius:99px; background:#f97316; flex:none; }
+
+/* ── S3 the real NUI capture, shown 1:1 ── */
+#shot { position:relative; width:1100px; height:844px; overflow:hidden;
+        border-radius:12px; border:1px solid rgba(255,255,255,.09);
+        box-shadow:0 40px 120px rgba(0,0,0,.8), 0 0 90px rgba(249,115,22,.07); }
+#nui { position:absolute; left:-410px; top:-118px; width:1920px; height:1080px; }
+.cap { font-family:'Inter',sans-serif; font-size:var(--capFs); font-weight:500; color:#e8e8f0; }
+.cap b { color:#fb923c; font-weight:600; }
+.capnote { font-family:'Inter',sans-serif; font-size:var(--capNoteFs); color:#7a7a8a; margin-top:9px; }
+.livedot { display:inline-block; width:9px; height:9px; border-radius:99px; background:#4ade80;
+           margin-right:10px; vertical-align:1px; }
+
+/* ── S4 terminal ── */
+#term { width:var(--termW); background:#0a0a0e; border:1px solid rgba(255,255,255,.08);
+        border-radius:12px; box-shadow:0 30px 90px rgba(0,0,0,.7); overflow:hidden; }
+#termbar { display:flex; align-items:center; gap:9px; padding:12px 18px; background:#0d0d13;
+           border-bottom:1px solid rgba(255,255,255,.06); }
+#termbar .d { width:9px; height:9px; border-radius:99px; background:#33333f; }
+#termbar .t { font-family:'JetBrains Mono',monospace; font-size:var(--termTitle); color:#7a7a8a; margin-left:8px; }
+#termbody { font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; font-size:var(--termFs);
+            line-height:var(--termLh); padding:16px 22px; height:var(--termH);
+            color:#c9c9d6; white-space:pre; overflow:hidden;
+            text-align:left; }   /* .col centres everything; a terminal must not be */
+
+/* ── S5 honest card ── */
+.ledger { display:flex; gap:var(--ledGap); text-align:left; }
+.led { width:var(--ledW); background:#0b0b10; border:1px solid rgba(255,255,255,.08);
+       border-radius:14px; padding:var(--ledPad); }
+.led h4 { font-family:'Inter',sans-serif; font-weight:600; letter-spacing:.16em; text-transform:uppercase;
+          font-size:var(--ledH); margin-bottom:14px; }
+.led.real h4 { color:#4ade80; } .led.stub h4 { color:#fb923c; }
+.led li { list-style:none; font-family:'Inter',sans-serif; font-size:var(--ledFs); color:#b4b4c2;
+          line-height:1.55; padding-left:18px; position:relative; }
+.led li + li { margin-top:8px; }
+.led li::before { content:'·'; position:absolute; left:4px; color:#4d4d5c; }
+
+html[data-format="wide"] {
+  --kicker:19px; --h1:104px; --h2:60px; --sub:27px; --subMax:36em;
+  --fileFs:20px; --capFs:31px; --capNoteFs:20px;
+  --termW:1180px; --termTitle:14px; --termFs:16px; --termLh:25px; --termH:700px;
+  --ledGap:26px; --ledW:520px; --ledPad:30px 34px; --ledH:13px; --ledFs:19px;
+}
+</style>
+
+<div id="stage">
+  <div id="grid"></div><div id="glow"></div><canvas id="embers"></canvas>
+
+  <div class="scene" id="s1"><div class="col">
+    <div class="kicker" id="s1k">RP Forge · ScriptForge</div>
+    <div class="h1 mono" id="s1t" style="margin-top:24px">rpf_mdt</div>
+    <div class="h2" id="s1s" style="margin-top:26px">A generated resource,<br><span class="grad">actually running.</span></div>
+  </div></div>
+
+  <div class="scene" id="s2"><div class="col">
+    <div class="kicker" id="s2k">One prompt · one credit</div>
+    <div class="files" id="s2f" style="margin-top:34px"></div>
+    <div class="sub" id="s2s" style="margin-top:30px">Police MDT for QBCore — citizens, vehicles, reports, warrants.</div>
+  </div></div>
+
+  <div class="scene" id="s3"><div class="col">
+    <div class="cap" id="s3cap"><span class="livedot"></span><span id="s3capt"></span></div>
+    <div class="capnote" id="s3note"></div>
+    <div id="shot" style="margin-top:22px"><video id="nui" src="nui-capture.webm" muted preload="auto"></video></div>
+  </div></div>
+
+  <div class="scene" id="s4"><div class="col">
+    <div class="cap" id="s4cap" style="margin-bottom:20px"><span class="livedot"></span>server.lua on real Lua 5.4 — every gate decided by the resource</div>
+    <div id="term">
+      <div id="termbar"><span class="d"></span><span class="d"></span><span class="d"></span>
+        <span class="t">lua5.4 promo/showcase/run_mdt.lua</span></div>
+      <div id="termbody"></div>
+    </div>
+  </div></div>
+
+  <div class="scene" id="s5"><div class="col">
+    <div class="h2" id="s5h">What you just watched</div>
+    <div class="ledger" id="s5l" style="margin-top:38px">
+      <div class="led real"><h4>Real</h4><ul>
+        <li>server.lua and config.lua, loaded unmodified</li>
+        <li>The resource's own NUI — its HTML, CSS and JS off disk</li>
+        <li>MariaDB 10.11, schema from the generated install.sql</li>
+        <li>Every gate, validation and result you saw</li>
+      </ul></div>
+      <div class="led stub"><h4>Stubbed</h4><ul>
+        <li>qb-core, ox_lib and oxmysql — API surface only</li>
+        <li>The NUI→client→server hop, replaced by HTTP</li>
+        <li>No FiveM server: it needs a Cfx licence key</li>
+        <li>No game world — this is not gameplay footage</li>
+      </ul></div>
+    </div>
+    <div class="sub" id="s5s" style="margin-top:34px">Test on your own dev server before going live.</div>
+  </div></div>
+
+  <div id="vignette"></div><div id="fadeout"></div>
+</div>
+
+<script>
+/* Deterministic: seek(t) derives every frame from t, including the video's
+   own position, so the render can step it instead of recording playback. */
+const DURATION = 52.5, FPS = 30;
+const $ = id => document.getElementById(id);
+const clamp = (v,a=0,b=1) => v<a?a:v>b?b:v;
+const lerp = (a,b,p) => a+(b-a)*p;
+const win = (t,s,e) => clamp((t-s)/(e-s));
+const outExpo = p => p>=1?1:1-Math.pow(2,-10*p);
+const outBack = p => { const c=2.70158; return 1+c*Math.pow(p-1,3)+1.70158*Math.pow(p-1,2); };
+const inOut = p => p<.5 ? 4*p*p*p : 1-Math.pow(-2*p+2,3)/2;
+function env(t,s,e,fi=.4,fo=.4){ if(t<s||t>e) return 0; return Math.min(win(t,s,s+fi),1-win(t,e-fo,e)); }
+function rise(t,s,d=.7,dist=36){ const p=outExpo(win(t,s,s+d)); return {o:clamp(win(t,s,s+d*.55)), y:lerp(dist,0,p)}; }
+function setEl(el,o,y=0,sc=1){ el.style.opacity=o; el.style.transform=`translate3d(0,${y}px,0) scale(${sc})`; }
+
+const S = { s1:[0.0,5.0], s2:[4.8,9.2], s3:[9.0,33.8], s4:[33.6,47.0], s5:[46.8,52.5] };
+const NUI_IN = 9.4;
+let NUI_LEN = 24.06;   /* both replaced from nui-capture-marks.json at load */
+let CAPS = [];
+
+const FILES = [
+  ['fxmanifest.lua','22 lines'], ['config.lua','9 lines'], ['client.lua','55 lines'],
+  ['server.lua','126 lines'], ['html/ (3 files)','364 lines'], ['sql/install.sql','42 lines'],
+];
+/* Caption copy per beat. The *timing* is not written here — it is read from the
+   marks the capture recorded as it was made, so the two can never drift apart. */
+const CAPTEXT = {
+  citizens: ['Citizen search',
+             'Rows come back from a real MariaDB through the generated server.lua.'],
+  vehicles: ['Plate lookup — <b>"&nbsp;&nbsp;47ktz881&nbsp;&nbsp;"</b>',
+             'Typed untidy on purpose. The resource trims and upper-cases it before the query.'],
+  warrants: ['Warrant served',
+             'A real UPDATE. It carries AND status = \'active\', so it can only ever fire once.'],
+  reports:  ['Report filed',
+             'Written to the database, then read straight back into the list.'],
+};
+
+/* ── embers ── */
+const cv=$('embers'), cx=cv.getContext('2d');
+let W=0,H=0,noiseTile=null;
+function fit(){
+  W=window.innerWidth; H=window.innerHeight; cv.width=W; cv.height=H;
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  const n=document.createElement('canvas'); n.width=n.height=110;
+  const nc=n.getContext('2d'), img=nc.createImageData(110,110); let s=991;
+  for(let i=0;i<img.data.length;i+=4){ s=(s*1103515245+12345)&0x7fffffff;
+    const v=s%255; img.data[i]=img.data[i+1]=img.data[i+2]=v; img.data[i+3]=255; }
+  nc.putImageData(img,0,0); noiseTile=n;
+}
+function rng(seed){ let s=seed>>>0; return ()=>{ s=(s+0x6D2B79F5)>>>0;
+  let x=Math.imul(s^(s>>>15),1|s); x=(x+Math.imul(x^(x>>>7),61|x))^x;
+  return ((x^(x>>>14))>>>0)/4294967296; }; }
+const P=[]; { const r=rng(0x5F09E);
+  for(let i=0;i<110;i++) P.push({x:r(),sp:0.02+r()*0.06,ph:r(),sz:0.6+r()*2.0,sw:r()*2.2,amp:8+r()*40,hot:r()}); }
+function drawEmbers(t,I){
+  cx.clearRect(0,0,W,H);
+  if(I>0.002){ cx.globalCompositeOperation='lighter';
+    for(const p of P){
+      const life=(p.ph+t*p.sp)%1, y=H*1.06-life*H*1.16;
+      const x=p.x*W+Math.sin(t*p.sw+p.ph*6.28)*p.amp, fd=Math.sin(life*Math.PI);
+      const a=fd*fd*I*(0.3+p.hot*0.45); if(a<=0.004) continue;
+      const R=p.sz*(1+p.hot)*0.8, g=cx.createRadialGradient(x,y,0,x,y,R*6);
+      g.addColorStop(0,`rgba(255,${Math.round(190-70*p.hot)},110,${a})`);
+      g.addColorStop(0.35,`rgba(249,115,22,${a*0.4})`); g.addColorStop(1,'rgba(249,115,22,0)');
+      cx.fillStyle=g; cx.beginPath(); cx.arc(x,y,R*6,0,6.2832); cx.fill();
+    }
+    cx.globalCompositeOperation='source-over';
+  }
+  if(noiseTile){ const f=Math.round(t*FPS);
+    cx.save(); cx.globalAlpha=0.022; cx.globalCompositeOperation='overlay';
+    cx.translate(-((f*37)%110),-((f*61)%110));
+    cx.fillStyle=cx.createPattern(noiseTile,'repeat'); cx.fillRect(0,0,W+110,H+110); cx.restore(); }
+}
+
+/* ── transcript ── */
+let LINES=[], TOTAL=0;
+const termBody=$('termbody');
+const VIS=27;
+function renderTerm(budget){
+  let left=budget; const rows=[];
+  for(const spans of LINES){
+    if(left<=0) break;
+    let html='';
+    for(const s of spans){
+      if(left<=0) break;
+      const take=s.t.slice(0,Math.max(0,Math.floor(left)));
+      left-=s.t.length;
+      const st=(s.c?`color:${s.c};`:'')+(s.b?'font-weight:700;':'');
+      html += st ? `<span style="${st}">${take.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>`
+                 : take.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    }
+    rows.push(html); left-=1;
+  }
+  return rows.slice(Math.max(0,rows.length-VIS)).join('\n');
+}
+
+/* ── the real capture, seeked deterministically ── */
+const vid=$('nui');
+function seekVideo(local){
+  return new Promise(res=>{
+    const want=clamp(local,0,NUI_LEN);
+    if(Math.abs(vid.currentTime-want)<0.004){ res(); return; }
+    let done=false;
+    const fin=()=>{ if(done) return; done=true; vid.removeEventListener('seeked',fin); res(); };
+    vid.addEventListener('seeked',fin,{once:true});
+    vid.currentTime=want;
+    setTimeout(fin,300);
+  });
+}
+
+async function seek(t){
+  t=clamp(t,0,DURATION);
+  drawEmbers(t, 0.30+0.35*env(t,0,5.2,1.0,1.0)+0.4*env(t,S.s5[0],DURATION,1.0,0.001));
+  $('glow').style.opacity=clamp(0.5+0.5*env(t,0,5.2,1.1,1.1),0,1);
+  $('grid').style.opacity=clamp(0.35+0.45*win(t,3.4,6.0),0,1);
+  for(const k of Object.keys(S)) $(k).style.opacity=env(t,S[k][0],S[k][1],0.42,k==='s5'?0.001:0.42);
+
+  { const k=rise(t,0.4,0.7,18); setEl($('s1k'),k.o,k.y);
+    const a=rise(t,0.9,0.9,34); setEl($('s1t'),a.o,a.y,lerp(1.05,1,outExpo(win(t,0.9,1.9))));
+    const b=rise(t,1.7,0.9,30); setEl($('s1s'),b.o,b.y); }
+
+  { const k=rise(t,5.0,0.6,16); setEl($('s2k'),k.o,k.y);
+    if(!$('s2f').childElementCount){
+      $('s2f').innerHTML=FILES.map(([n,s])=>
+        `<div class="file"><span class="dot"></span>${n}<span class="sz">${s}</span></div>`).join('');
+    }
+    [...$('s2f').children].forEach((el,i)=>{
+      const s=5.25+i*0.11, p=outBack(win(t,s,s+0.5));
+      setEl(el,clamp(win(t,s,s+0.26)),lerp(20,0,outExpo(win(t,s,s+0.6))),lerp(0.94,1,clamp(p,0,1.2)));
+    });
+    const s=rise(t,6.5,0.7,20); setEl($('s2s'),s.o,s.y); }
+
+  { /* footage + captions */
+    const wp=outExpo(win(t,9.15,10.0));
+    setEl($('shot'),clamp(win(t,9.15,9.7)),lerp(26,0,wp),lerp(0.985,1,wp));
+    await seekVideo(t-NUI_IN);
+    let active=CAPS[0];
+    for(const c of CAPS) if(t>=c[0]) active=c;
+    if(!active) active=[0,'',''];
+    const since=t-active[0];
+    const o=clamp(since/0.35)*(1-clamp((t-(S.s3[1]-0.4))/0.4));
+    $('s3capt').innerHTML=active[1]; $('s3note').innerHTML=active[2];
+    setEl($('s3cap'),o,lerp(10,0,outExpo(clamp(since/0.5))));
+    setEl($('s3note'),o*0.95,lerp(10,0,outExpo(clamp((since-0.06)/0.5))));
+  }
+
+  { const c=rise(t,33.8,0.6,16); setEl($('s4cap'),c.o,c.y);
+    const wp=outExpo(win(t,33.9,34.7));
+    setEl($('term'),clamp(win(t,33.9,34.4)),lerp(24,0,wp),lerp(0.985,1,wp));
+    const s=34.5,e=45.6;
+    termBody.innerHTML = t>=s ? renderTerm(TOTAL*inOut(win(t,s,e))) : ''; }
+
+  { const h=rise(t,46.95,0.7,28); setEl($('s5h'),h.o,h.y);
+    [...$('s5l').children].forEach((el,i)=>{
+      const s=47.35+i*0.16, p=outExpo(win(t,s,s+0.75));
+      setEl(el,clamp(win(t,s,s+0.32)),lerp(30,0,p),lerp(0.97,1,p));
+    });
+    const s=rise(t,48.5,0.8,20); setEl($('s5s'),s.o*0.95,s.y); }
+
+  $('fadeout').style.opacity=win(t,DURATION-1.0,DURATION-0.05);
+}
+
+fit(); window.addEventListener('resize',fit);
+window.__ready = (async () => {
+  const M = await (await fetch('nui-capture-marks.json')).json();
+  NUI_LEN = M.duration - 0.02;
+  CAPS = M.marks.filter(m => CAPTEXT[m.name])
+                .map(m => [NUI_IN + m.t, ...CAPTEXT[m.name]]);
+  LINES = await (await fetch('transcript.json')).json();
+  TOTAL = LINES.reduce((n,l)=>n+l.reduce((m,s)=>m+s.t.length,0)+1,0);
+  await new Promise(r=>{ if(vid.readyState>=2) return r();
+    vid.addEventListener('loadeddata',r,{once:true}); vid.addEventListener('error',r,{once:true}); });
+  await seek(0);
+  return true;
+})();
+window.seek = seek;
+window.__meta = { DURATION, FPS };
+</script>

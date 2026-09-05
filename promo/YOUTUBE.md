@@ -49,6 +49,23 @@ no date. Post it the day it is rendered, or re-render with a different number.
 
 ---
 
+## Showcase — "actually running"
+
+`rpforge-mdt-real.mp4` (1920x1080, 52.5s). Cover: `covers/mdt-real.png`.
+
+Not a tour of the web app: one generated resource (`generated/rpf_mdt`) doing
+real work. Its `server.lua` is loaded unmodified on Lua 5.4 against a real
+MariaDB carrying its own generated schema, and its own NUI is driven in a real
+browser against that. Every gate, validation and row on screen is the resource
+deciding. Built by `promo/showcase/` — see `promo/showcase/README.md`.
+
+The last card is a **what's real / what's stubbed** ledger, and it says plainly
+that qb-core/ox_lib/oxmysql are stubbed, that no FiveM server is running (that
+needs a Cfx licence key), and that none of it is gameplay footage. That card is
+the point of the video — don't cut it.
+
+---
+
 ## Shorts (9:16)
 
 `shorts/` holds a vertical recut of each video, 1080x1920, for YouTube Shorts,

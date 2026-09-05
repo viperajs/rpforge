@@ -37,3 +37,6 @@ out/
 
 # ─── Promo render cache (fonts fetched at build time) ─────────────────────────
 promo/launch/.fonts-cache/
+
+# Derived VP9 copy of the showcase capture (rebuilt by promo/showcase/render.mjs)
+promo/showcase/nui-capture.webm
