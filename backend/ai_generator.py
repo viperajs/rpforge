@@ -22,7 +22,7 @@ from script_validator import (
     find_incomplete_files, find_missing_manifest_files,
 )
 from readme_generator import build_readme_file
-from model_tiers import model_supports_temperature, model_max_tokens
+from model_tiers import model_supports_temperature, model_max_tokens, model_effort
 
 
 class UnusableOutputError(RuntimeError):
@@ -454,6 +454,40 @@ def _usage_dict(usage) -> dict:
     }
 
 
+def _first_text(resp) -> str:
+    """The first text block's content from a Messages response. NOT
+    resp.content[0].text: models with thinking enabled — Pro's claude-opus-5 has
+    it on by default, and any future thinking-enabled tier — emit a thinking
+    block first, so content[0] is a ThinkingBlock with no `.text`. Skip to the
+    first block whose type is 'text'; '' if there is none (an all-thinking or
+    empty response), which the usability gate then rejects as unusable."""
+    for block in resp.content or []:
+        if getattr(block, "type", None) == "text":
+            return block.text
+    return ""
+
+
+def _log_scriptforge_call(model: str, resp, max_tokens: int) -> None:
+    """One structured line per Anthropic call, at the API boundary — the only
+    place `stop_reason` is ground truth. Fires for EVERY call, including ones
+    whose output is later rejected as unusable/incomplete (those never reach a
+    charged Generation row), so a Pro run that truncates at xhigh is always
+    visible here as stop_reason=max_tokens. Note: the Messages API `usage` has no
+    separate reasoning/thinking count — thinking output is billed inside
+    `output_tokens`, so that is the figure to watch on Pro."""
+    u = getattr(resp, "usage", None)
+    logger.info(
+        "scriptforge.call model=%s stop_reason=%s input=%s output=%s "
+        "cache_read=%s cache_write=%s max_tokens=%s",
+        model, getattr(resp, "stop_reason", None),
+        getattr(u, "input_tokens", 0) or 0,
+        getattr(u, "output_tokens", 0) or 0,
+        getattr(u, "cache_read_input_tokens", 0) or 0,
+        getattr(u, "cache_creation_input_tokens", 0) or 0,
+        max_tokens,
+    )
+
+
 def _add_usage(total: dict, more: dict) -> dict:
     """Accumulate token usage across multiple model calls (e.g. a validation
     retry) into `total`, in place."""
@@ -465,6 +499,7 @@ def _add_usage(total: dict, more: dict) -> dict:
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL) -> tuple[str, bool, dict]:
     client = _get_anthropic_client()
     max_tokens = model_max_tokens(model)
+    effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
@@ -475,23 +510,31 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # 400 — only send it to models that still accept sampling params.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Large ceilings (Advanced/Opus at 32k) must stream: a non-streaming call
-    # whose expected runtime tops 10 min makes the SDK raise ValueError, and a
-    # single blocking HTTP connection is fragile behind proxies. get_final_message()
-    # returns the same Message shape as create(), so the rest of the pipeline is
-    # untouched. Standard (16k) stays on the simpler non-streaming path.
-    if max_tokens > _NONSTREAMING_MAX_TOKENS:
+    # Pro (Opus 5) sets output_config.effort=xhigh; Standard/Advanced leave effort
+    # None so their payload is unchanged. On Opus 5 thinking is on by default, so
+    # xhigh reasoning is billed as output and eats the same max_tokens budget.
+    if effort:
+        kwargs["output_config"] = {"effort": effort}
+    # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
+    # effort level (Pro): a non-streaming call whose expected runtime tops 10 min
+    # makes the SDK raise ValueError, and a single blocking HTTP connection is
+    # fragile behind proxies. Pro's 16k ceiling sits below the size threshold, but
+    # xhigh reasoning makes runs long, so it must stream anyway.
+    # get_final_message() returns the same Message shape as create(), so the rest
+    # of the pipeline is untouched. Standard (16k, no effort) stays non-streaming.
+    if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
             resp = await stream.get_final_message()
     else:
         resp = await client.messages.create(**kwargs)
     truncated = resp.stop_reason == "max_tokens"
+    _log_scriptforge_call(model, resp, max_tokens)
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
             max_tokens, model,
         )
-    return resp.content[0].text, truncated, _usage_dict(resp.usage)
+    return _first_text(resp), truncated, _usage_dict(resp.usage)
 
 
 # Single-line variant of _FILE_BLOCK_RE's opening delimiter, for incrementally
@@ -530,6 +573,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     """
     client = _get_anthropic_client()
     max_tokens = model_max_tokens(model)
+    effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
@@ -538,6 +582,9 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
+    # Pro (Opus 5) → output_config.effort=xhigh; Standard/Advanced stay unchanged.
+    if effort:
+        kwargs["output_config"] = {"effort": effort}
 
     buffer = ""
     scanned_upto = 0
@@ -552,6 +599,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
                 yield "file_start", {"name": name, "index": file_index, "total": total_files}
         resp = await stream.get_final_message()
 
+    _log_scriptforge_call(model, resp, max_tokens)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(

@@ -2,7 +2,7 @@
 
 Covers:
   - tier config + pricing math (model_tiers.py)
-  - tier-aware credit gate + deduction (main._check_credits / _save_generation)
+  - tier-aware credit gate + deduction (main._reserve_credits / _save_generation)
   - the /generate/script endpoint charging the tier price on success and nothing
     on failure, on both tiers
   - Opus omitting `temperature` (which Opus 4.8 rejects with a 400)
@@ -102,50 +102,74 @@ class TierCreditGateTest(unittest.TestCase):
         db = make_session()
         cost = model_tiers.tier_credits("advanced")  # 4
         user = make_user(db, credits=2)
-        # 2 credits is enough for Standard...
-        main._check_credits(user, 1)
-        # ...but not for a full-price Advanced generation.
+        # 2 credits can't cover a full-price Advanced hold; the gate rejects it
+        # and debits nothing.
         with self.assertRaises(HTTPException) as ctx:
-            main._check_credits(user, cost)
+            main._reserve_credits(db, user, cost)
         self.assertEqual(ctx.exception.status_code, 402)
         self.assertEqual(ctx.exception.detail["required"], cost)
+        self.assertEqual(user.credits, 2)
 
-    def test_exact_balance_passes(self):
+    def test_pro_cost_requires_six(self):
+        db = make_session()
+        cost = model_tiers.tier_credits("pro")  # 6
+        self.assertEqual(cost, 6)
+        user = make_user(db, credits=5)
+        with self.assertRaises(HTTPException):
+            main._reserve_credits(db, user, cost)   # 5 < 6
+        self.assertEqual(user.credits, 5)
+
+    def test_exact_balance_passes_and_debits(self):
         db = make_session()
         cost = model_tiers.tier_credits("advanced")  # 4
         user = make_user(db, credits=cost)
-        main._check_credits(user, cost)  # exact balance must not raise
+        main._reserve_credits(db, user, cost)   # exact balance must not raise
+        self.assertEqual(user.credits, 0)       # hold debited at the gate
 
 
 class TierDeductionTest(unittest.TestCase):
-    def test_advanced_success_deducts_four_and_records(self):
+    # gate (_reserve_credits) debits the tier price; _save_generation keeps the
+    # hold on success and refunds it on failure — never a second decrement.
+    def test_advanced_success_holds_four_and_records(self):
         db = make_session()
         user = make_user(db, credits=5)
         usage = {"output_tokens": 4600}
+        main._reserve_credits(db, user, 4)                    # gate → 1
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
                               credits_cost=4, model="claude-opus-4-8", usage=usage)
-        self.assertEqual(user.credits, 1)  # 5 − 4
+        self.assertEqual(user.credits, 1)  # 5 − 4, debited once (at the gate)
         g = db.query(Generation).one()
         self.assertEqual(g.credits_charged, 4)
         self.assertEqual(g.model, "claude-opus-4-8")
         self.assertIn("4600", g.token_usage)
 
-    def test_advanced_failure_charges_nothing_but_records_cost(self):
+    def test_advanced_failure_refunds_but_records_cost(self):
         db = make_session()
         user = make_user(db, credits=5)
         usage = {"output_tokens": 4600}
+        main._reserve_credits(db, user, 4)                    # gate → 1
         main._save_generation(db, user, "script", {"d": 1}, None,
                               credits_cost=4, model="claude-opus-4-8", usage=usage)
-        self.assertEqual(user.credits, 5)  # failure never charges, on either tier
+        self.assertEqual(user.credits, 5)  # hold released → back to 5
         g = db.query(Generation).one()
         self.assertEqual(g.credits_charged, 0)
         # ...but the real Anthropic spend is still recorded for the admin view.
         self.assertEqual(g.model, "claude-opus-4-8")
         self.assertIsNotNone(g.token_usage)
 
+    def test_pro_success_holds_six(self):
+        db = make_session()
+        user = make_user(db, credits=6)
+        main._reserve_credits(db, user, 6)                    # gate → 0
+        main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
+                              credits_cost=6, model="claude-opus-5")
+        self.assertEqual(user.credits, 0)
+        self.assertEqual(db.query(Generation).one().credits_charged, 6)
+
     def test_standard_still_one_credit(self):
         db = make_session()
         user = make_user(db, credits=5)
+        main._reserve_credits(db, user, 1)                    # gate → 4
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
                               credits_cost=1, model="claude-sonnet-4-6")
         self.assertEqual(user.credits, 4)
@@ -201,6 +225,62 @@ class OpusNoTemperatureTest(unittest.TestCase):
     def test_sonnet_keeps_temperature(self):
         kw = self._capture_kwargs("claude-sonnet-4-6")
         self.assertIn("temperature", kw)
+
+
+# ─── Pro (Opus 5): effort + streaming + thinking-first response parsing ────────
+
+class ProTierCallTest(unittest.TestCase):
+    def _run(self, model, content):
+        captured = {"used": None}
+
+        class _Resp:
+            stop_reason = "end_turn"
+            usage = type("U", (), {"input_tokens": 1, "output_tokens": 1,
+                                   "cache_read_input_tokens": 0,
+                                   "cache_creation_input_tokens": 0})()
+            def __init__(self, c): self.content = c
+
+        class _FakeMessages:
+            async def create(self, **kwargs):
+                captured["used"] = "create"; captured.update(kwargs)
+                return _Resp(content)
+
+            def stream(self, **kwargs):
+                captured["used"] = "stream"; captured.update(kwargs)
+                class _CM:
+                    async def __aenter__(s): return s
+                    async def __aexit__(s, *a): return False
+                    async def get_final_message(s): return _Resp(content)
+                return _CM()
+
+        class _FakeClient:
+            messages = _FakeMessages()
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", lambda: _FakeClient()), \
+             mock.patch.object(ai_generator, "_load_system_prompt", lambda: [{"type": "text", "text": "sys"}]):
+            text, truncated, usage = asyncio.get_event_loop().run_until_complete(
+                ai_generator._claude_complete([{"role": "user", "content": "x"}], model=model)
+            )
+        return text, captured
+
+    def test_pro_sets_effort_and_streams(self):
+        block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
+        _, cap = self._run("claude-opus-5", [block])
+        self.assertEqual(cap["used"], "stream")               # forced to stream at 16k
+        self.assertEqual(cap["output_config"], {"effort": "xhigh"})
+        self.assertNotIn("temperature", cap)                  # Opus 5 400s on temperature
+
+    def test_thinking_block_first_is_skipped(self):
+        # Opus 5 has thinking on by default → a thinking block precedes the text.
+        thinking = type("B", (), {"type": "thinking", "thinking": ""})()
+        text_block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
+        text, _ = self._run("claude-opus-5", [thinking, text_block])
+        self.assertEqual(text, "=== fxmanifest.lua ===")      # NOT the thinking block
+
+    def test_all_thinking_response_yields_empty(self):
+        thinking = type("B", (), {"type": "thinking", "thinking": "..."})()
+        text, _ = self._run("claude-opus-5", [thinking])
+        self.assertEqual(text, "")                            # usability gate then rejects it
 
 
 # ─── Endpoint: tier price charged on success, nothing on failure ──────────────

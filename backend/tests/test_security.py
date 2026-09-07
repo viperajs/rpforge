@@ -271,7 +271,15 @@ class InputCapTest(unittest.TestCase):
 class ErrorHygieneTest(unittest.TestCase):
     def setUp(self):
         self.client, self.Session, self.main = _client_and_session()
-        # id is set so the failed-generation audit row (user_id NOT NULL) inserts.
+        # A real users row must exist: the credit gate is now an atomic UPDATE on
+        # the users table, not an in-memory read. Seed the row, then hand the
+        # endpoint a detached twin as current_user (its constructor-set attributes
+        # never expire, so the gate can read user.id safely).
+        seed = self.Session()
+        seed.add(User(id=1, email="err@gmail.com", password_hash="x", credits=5,
+                      generations_used=0, email_verified=True))
+        seed.commit()
+        seed.close()
         self.user = User(id=1, email="err@gmail.com", password_hash="x", credits=5,
                          generations_used=0, email_verified=True)
         self.main.app.dependency_overrides[self.main.get_current_user] = lambda: self.user

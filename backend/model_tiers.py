@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-# Tier key → Anthropic model + credit cost + output-token ceiling.
+# Tier key → Anthropic model + credit cost + output-token ceiling + effort.
 #   standard  → Sonnet (the original ScriptForge model). MUST stay 1 credit.
 #   advanced  → Opus 4.8. 4 credits (raised from 3 on 2026-08-03). A measured
 #               worst-case run — cold cache + one validation retry, 32k ceiling —
@@ -21,6 +21,9 @@ from typing import Optional
 #               30% margin, and with low traffic the cache is cold most of the
 #               time, so worst case IS the common case. 4 credits (€1.60) gives
 #               ~1.9× on that worst case and ~2.9× on a warm-cache run.
+#   pro       → Opus 5, 6 credits ("RPForge 2.0"). Same $/token rate as Advanced
+#               (see PRICING); the premium over Advanced buys `effort: "xhigh"`
+#               reasoning, not a cheaper model. See the `effort` note below.
 #
 # max_tokens is the per-request output ceiling for that tier's model:
 #   standard  16384 — the historical value; stays non-streaming.
@@ -31,9 +34,21 @@ from typing import Optional
 #             (~$1.00-1.30 real Opus spend) would lose money even at 4 credits.
 #             Above _NONSTREAMING_MAX_TOKENS (21333, ai_generator) the SDK
 #             requires streaming, so 32000 is streamed.
+#   pro       16000 — kept below the streaming threshold on purpose, but Pro is
+#             forced to stream anyway (ai_generator keys streaming off `effort`,
+#             not just max_tokens) because xhigh reasoning makes runs long enough
+#             that a blocking non-streaming call is fragile.
+#
+# effort is the output_config.effort level sent to the model, or None to omit
+# output_config entirely. Standard/Advanced stay None so their request payload is
+# byte-identical to before this field existed. On Opus 5 thinking is on by
+# default and reasoning tokens are billed as output AND consume the same
+# max_tokens budget, so Pro's "xhigh" must actually be set — that is the whole
+# reason it costs more than Advanced.
 TIERS = {
-    "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard", "max_tokens": 16384},
-    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced", "max_tokens": 32000},
+    "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
+    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
+    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 16000, "effort": "xhigh"},
 }
 DEFAULT_TIER = "standard"
 
@@ -45,12 +60,16 @@ _DEFAULT_MAX_TOKENS = 16384
 # temperature for these; Sonnet 4.6 and older still accept it.
 NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5",
+    "claude-opus-5",
 })
 
 # USD per 1M tokens. cache_read ≈ 0.1× input, cache_write ≈ 1.25× input.
+# claude-opus-5 (Pro) shares Opus 4.8's rate — same $5/$25 in/out, cache derived
+# from the same 0.1×/1.25× pattern.
 PRICING = {
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-opus-4-8":   {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-opus-5":     {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
 }
 
 
@@ -58,6 +77,19 @@ def resolve_tier(name: Optional[str]) -> str:
     """Normalise a requested tier key; unknown/empty → DEFAULT_TIER."""
     key = (name or "").strip().lower()
     return key if key in TIERS else DEFAULT_TIER
+
+
+def resolve_tier_strict(name: Optional[str]) -> str:
+    """Like resolve_tier, but a non-empty tier key that isn't a real tier raises
+    ValueError instead of silently falling back to DEFAULT_TIER. Empty/None still
+    default (the request field is optional and defaults to Standard). Callers at
+    the HTTP boundary translate the ValueError into a 400."""
+    key = (name or "").strip().lower()
+    if not key:
+        return DEFAULT_TIER
+    if key not in TIERS:
+        raise ValueError(f"unknown tier '{key}'")
+    return key
 
 
 def tier_model(name: Optional[str]) -> str:
@@ -80,6 +112,17 @@ def model_max_tokens(model: Optional[str]) -> int:
         if cfg["model"] == model:
             return cfg["max_tokens"]
     return _DEFAULT_MAX_TOKENS
+
+
+def model_effort(model: Optional[str]) -> Optional[str]:
+    """output_config.effort level for an Anthropic model id, via its tier, or
+    None to omit output_config entirely. Unknown models → None (default surface),
+    matching Standard/Advanced today. Only Pro (Opus 5) currently returns a value
+    ("xhigh")."""
+    for cfg in TIERS.values():
+        if cfg["model"] == model:
+            return cfg.get("effort")
+    return None
 
 
 def model_supports_temperature(model: str) -> bool:
