@@ -40,7 +40,7 @@ export interface Generation<T = any> {
   input_params: Record<string, any>;
   output: T | null;
   model?: string | null;   // Anthropic model id (script/convert); null for local-model gens
-  tier?: string | null;    // "standard" | "advanced" | null
+  tier?: string | null;    // "standard" | "advanced" | "pro" | null
   created_at: string;
 }
 

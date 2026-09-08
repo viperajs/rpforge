@@ -120,7 +120,7 @@ export default function Dashboard() {
         <StatCard label={t('dash.stat.credits')}     value={credits !== null ? `⚡ ${credits}` : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
         <StatCard label={t('dash.stat.generated')}   value={history ? String(successCount) : '—'} color="text-white" />
         <StatCard label={t('dash.stat.account')} value={user ? String(user.generations_used ?? '—') : '—'} color="text-gray-300" />
-        <StatCard label="Cost"        value="1 credit / gen" color="text-green-400" />
+        <StatCard label={t('dash.stat.cost')} value={t('dash.stat.costValue')} color="text-green-400" />
       </div>
 
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 mb-8">

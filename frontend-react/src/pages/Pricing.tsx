@@ -41,7 +41,7 @@ const PACKS: PackDef[] = [
     blurb: 'Try the full toolkit on a real project.',
     cta: 'Get 10 Credits',
     features: [
-      { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 full generations</> },
+      { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 Standard generations</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -58,7 +58,7 @@ const PACKS: PackDef[] = [
     cta: 'Get 50 Credits — Most Popular',
     popular: true,
     features: [
-      { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 full generations</> },
+      { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 Standard generations</> },
       { ok: true, text: <><strong className="text-white">28% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
@@ -75,7 +75,7 @@ const PACKS: PackDef[] = [
     blurb: 'For networks and professional RP studios.',
     cta: 'Get 150 Credits',
     features: [
-      { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 full generations</> },
+      { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 Standard generations</> },
       { ok: true, text: <><strong className="text-white">36% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
@@ -87,11 +87,11 @@ const PACKS: PackDef[] = [
 const FAQS = [
   {
     q: 'How do credits work?',
-    a: '1 credit = 1 generation, in any tool. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
+    a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 6 with RPForge 2.0. The Prompt Builder costs 1 credit per generation. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
   },
   {
     q: 'What if a generation fails?',
-    a: 'Failed generations are free — a credit is only spent when you actually receive output.',
+    a: 'Failed generations are free — credits are only spent when you actually receive output.',
   },
   {
     q: 'What happened to the monthly plans?',
@@ -169,7 +169,7 @@ export default function Pricing() {
           Pay As You Build
         </h1>
         <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-          No subscription. 1 credit = 1 generation, and credits never expire.
+          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 6 with RPForge 2.0 per generation.
         </p>
         {launchBonus?.active && (
           <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
