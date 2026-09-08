@@ -153,8 +153,12 @@ def checkout_event(user_id, credits, event_id="evt_1", customer="cus_1"):
         "id": event_id,
         "type": "checkout.session.completed",
         "data": {"object": {
+            "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
+            "payment_intent": "pi_" + event_id,
+            "amount_total": next(p["amount_cents"] for p in CREDIT_PACKS.values() if p["credits"] == credits),
+            "currency": "eur",
             "customer": customer,
-            "metadata": {"user_id": str(user_id), "pack": "starter", "credits": str(credits)},
+            "metadata": {"user_id": str(user_id), "pack": next(k for k, p in CREDIT_PACKS.items() if p["credits"] == credits), "credits": str(credits)},
         }},
     }
 
@@ -261,6 +265,9 @@ class WebhookEndpointTest(unittest.TestCase):
             "type": "checkout.session.completed",
             "data": {"object": {
                 "object": "checkout.session",
+                "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
+                "payment_intent": "pi_" + event_id,
+                "amount_total": 500, "currency": "eur",
                 "customer": "cus_http",
                 "metadata": {"user_id": str(user_id), "pack": "starter",
                              "credits": str(credits)},

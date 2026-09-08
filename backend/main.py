@@ -1,7 +1,8 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
 import io
@@ -16,7 +17,7 @@ logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
 from models import (
-    User, Generation, StripeEvent, AdminAction, LaunchBonus,
+    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
     DeployServer, Deployment, get_db, create_tables,
 )
 from auth import (
@@ -37,7 +38,8 @@ from ai_generator import (
     expand_script_prompt, UnusableOutputError,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
-from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
+from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS, CURRENCY
+from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
     limit_login, limit_register, limit_forgot_password, make_generation_limiter,
@@ -238,6 +240,12 @@ class ExpandPromptRequest(BaseModel):
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
+    terms_accepted: StrictBool = False
+    terms_version: str = Field(default="", max_length=40)
+    refund_policy_version: str = Field(default="", max_length=40)
+    amount: int = Field(default=0, ge=0)
+    credits: int = Field(default=0, ge=0)
+    currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
 
@@ -1481,6 +1489,7 @@ async def credit_packs():
             "credits":      p["credits"],
             "amount_cents": p["amount_cents"],
             "label":        p["label"],
+            "currency":     CURRENCY,
         }
         for key, p in CREDIT_PACKS.items()
     }
@@ -1505,20 +1514,38 @@ async def launch_bonus_status(db: Session = Depends(get_db)):
 async def credits_purchase(
     req: PurchaseRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
+    if not req.terms_accepted:
+        raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
+    if req.terms_version != TERMS_VERSION or req.refund_policy_version != REFUND_POLICY_VERSION:
+        raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
+    pack = CREDIT_PACKS.get(req.pack)
+    if not pack:
+        raise HTTPException(status_code=400, detail="Unknown credit pack.")
+    if req.amount != pack["amount_cents"] or req.currency != CURRENCY or req.credits != pack["credits"]:
+        raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
+    purchase = Purchase(
+        id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
+        credits_purchased=pack["credits"], amount=pack["amount_cents"], currency=CURRENCY,
+        terms_accepted=True, terms_version=TERMS_VERSION,
+        refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
+        accepted_at=datetime.utcnow(),
+    )
+    db.add(purchase)
+    db.commit()  # Preserve consent even if Stripe times out or the client disconnects.
     try:
-        url = await create_credit_checkout(
-            pack=req.pack,
-            user_email=current_user.email,
-            user_id=current_user.id,
-            success_url=req.success_url,
-            cancel_url=req.cancel_url,
+        session = await create_credit_checkout(
+            pack=req.pack, user_email=current_user.email, user_id=current_user.id,
+            success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
         )
-        return {"checkout_url": url}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        # Only attach the session: a fast webhook may already have fulfilled it.
+        purchase.stripe_session_id = session["id"]
+        db.commit()
+        return {"checkout_url": session["url"]}
     except Exception:
-        logger.exception("stripe checkout creation failed")
+        db.rollback()
+        logger.exception("stripe checkout creation failed for purchase %s", purchase.id)
         raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
 
 
@@ -1544,38 +1571,106 @@ def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str]) -> int
 
 
 def _apply_credit_purchase(db: Session, event: dict) -> bool:
-    """Grant credits for a completed checkout. Idempotent per Stripe event id —
-    Stripe retries webhook delivery on any non-2xx, and a retry must not grant
-    credits twice. The launch-promo bonus (if any) is granted in this same
-    transaction. Returns True when credits were granted."""
-    if event.get("type") != "checkout.session.completed":
-        return False
+    """Atomically record a paid session and grant it once, including its bonus.
 
+    Keep the existing event guard; also deduplicate by session because different
+    events can refer to the same payment. User row locks serialize purchases on
+    Postgres; unique constraints plus rollback protect racing SQLite deliveries.
+    """
+    if event.get("type") not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        return False
     event_id = event.get("id")
-    if event_id and db.query(StripeEvent).filter(StripeEvent.id == event_id).first():
+    session_obj = event.get("data", {}).get("object", {})
+    session_id = session_obj.get("id")
+    if not event_id or not session_id or session_obj.get("payment_status") != "paid":
         return False
-
-    session_obj = event["data"]["object"]
-    meta = session_obj.get("metadata", {}) or {}
-    user_id_str = meta.get("user_id")
+    if session_obj.get("mode") != "payment":
+        return False
+    if db.query(StripeEvent).filter_by(id=event_id).first():
+        return False
+    meta = session_obj.get("metadata") or {}
     try:
-        credits = int(meta.get("credits", 0))
+        user_id = int(meta.get("user_id", ""))
+        credits = int(meta.get("credits", ""))
     except (TypeError, ValueError):
-        credits = 0
-    if not user_id_str or credits <= 0:
+        return False
+    if credits <= 0:
         return False
 
-    user = db.query(User).filter(User.id == int(user_id_str)).first()
+    user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
         return False
+    purchase_id = meta.get("purchase_id")
+    purchase = db.query(Purchase).filter_by(id=purchase_id).first() if purchase_id else (
+        db.query(Purchase).filter_by(stripe_session_id=session_id).first()
+    )
+    if purchase and purchase.granted_at is not None:
+        return False
+    if purchase_id and not purchase:
+        # Missing local evidence is an operational failure: ask Stripe to retry.
+        raise RuntimeError("Checkout purchase record is missing")
+    if purchase:
+        if (purchase.user_id != user_id or purchase.pack != meta.get("pack")
+                or purchase.credits_purchased != credits
+                or purchase.stripe_session_id not in (None, session_id)):
+            raise RuntimeError("Checkout metadata does not match purchase")
+        expected_amount, expected_currency = purchase.amount, purchase.currency
+    else:
+        # Sessions opened before rollout have no purchase_id or consent evidence.
+        pack = CREDIT_PACKS.get(meta.get("pack"))
+        if not pack or pack["credits"] != credits:
+            return False
+        expected_amount, expected_currency = pack["amount_cents"], CURRENCY
+    if (session_obj.get("amount_total") != expected_amount
+            or session_obj.get("currency") != expected_currency):
+        raise RuntimeError("Paid checkout amount/currency does not match purchase")
 
-    bonus = _maybe_launch_bonus(db, user, event_id)
-    user.credits = (user.credits or 0) + credits + bonus
-    user.stripe_customer_id = session_obj.get("customer") or user.stripe_customer_id
-    if event_id:
+    if not purchase:
+        purchase = Purchase(
+            id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
+            credits_purchased=credits, amount=expected_amount, currency=expected_currency,
+        )
+        db.add(purchase)
+    purchase.stripe_session_id = session_id
+    purchase.stripe_payment_intent_id = session_obj.get("payment_intent")
+    purchase.stripe_customer_id = session_obj.get("customer")
+    purchase.stripe_event_id = event_id
+    purchase.amount_paid = session_obj["amount_total"]
+    purchase.paid_currency = session_obj["currency"]
+    presentment = session_obj.get("presentment_details") or {}
+    purchase.presentment_amount = presentment.get("presentment_amount")
+    purchase.presentment_currency = presentment.get("presentment_currency")
+    purchase.purchased_at = datetime.utcfromtimestamp(event["created"]) if event.get("created") else None
+    try:
+        # Flush session uniqueness before any balance mutation. Rollback includes
+        # the event, purchase, balance and bonus together if another worker wins.
+        db.flush()
+        claimed = db.query(Purchase).filter(
+            Purchase.id == purchase.id, Purchase.granted_at.is_(None),
+        ).update({Purchase.granted_at: datetime.utcnow(), Purchase.payment_status: "paid"},
+                 synchronize_session=False)
+        if not claimed:
+            db.rollback()
+            return False
+        bonus = _maybe_launch_bonus(db, user, event_id)
+        purchase.bonus_credits = bonus
+        purchase.credits_granted = credits + bonus
+        db.query(User).filter_by(id=user_id).update(
+            {User.credits: User.credits + credits + bonus,
+             User.stripe_customer_id: session_obj.get("customer") or user.stripe_customer_id},
+            synchronize_session=False,
+        )
         db.add(StripeEvent(id=event_id))
-    db.commit()
-    return True
+        db.commit()
+        db.refresh(user)
+        return True
+    except IntegrityError:
+        db.rollback()
+        if (db.query(StripeEvent).filter_by(id=event_id).first()
+                or db.query(Purchase).filter(Purchase.stripe_session_id == session_id,
+                                             Purchase.granted_at.isnot(None)).first()):
+            return False
+        raise
 
 
 @app.post("/stripe/webhook", tags=["credits"])
