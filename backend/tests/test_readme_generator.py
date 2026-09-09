@@ -16,6 +16,7 @@ from readme_generator import (
     extract_dependencies,
     extract_items,
     extract_money_accounts,
+    extract_runtime_constraints,
 )
 
 
@@ -101,6 +102,31 @@ class DependenciesTest(unittest.TestCase):
     def test_dependency_single_line(self):
         deps = extract_dependencies("dependency 'ox_target'\ngame 'gta5'")
         self.assertEqual(deps, ["ox_target"])
+
+    def test_runtime_constraints_are_not_installable_resources(self):
+        manifest = ("dependencies { '/onesync', '/server:4500', 'ox_lib' }\n"
+                    "dependency '/gameBuild:h4'\n"
+                    "dependency '/native:0xE27C97A0'\n"
+                    "dependencies { '/policy:subdir_file_mapping', '/onesync', 'qb-core' }")
+        self.assertEqual(extract_dependencies(manifest), ["ox_lib", "qb-core"])
+        self.assertEqual(set(extract_runtime_constraints(manifest)), {
+            "/onesync", "/server:4500", "/gameBuild:h4", "/native:0xE27C97A0",
+            "/policy:subdir_file_mapping",
+        })
+        readme = build_readme([{"name": "fxmanifest.lua", "content": manifest}], "QBCore", "audit")
+        dependencies, requirements = readme.split("## Server Requirements")
+        self.assertNotIn("onesync", dependencies)
+        self.assertNotIn("server:4500", dependencies)
+        self.assertIn("FXServer build 4500 or newer", requirements)
+        self.assertIn("OneSync state awareness must be enabled", requirements)
+        self.assertEqual(requirements.count("`/onesync`"), 1)
+
+    def test_constraints_only_do_not_request_installation(self):
+        files = [{"name": "fxmanifest.lua", "content": "dependency '/onesync'"}]
+        readme = build_readme(files, "Standalone", "audit")
+        self.assertIn("## Server Requirements", readme)
+        self.assertNotIn("resources are installed and started", readme)
+        self.assertNotIn("dependencies above are started", readme)
 
     def test_no_dependencies(self):
         self.assertEqual(extract_dependencies("fx_version 'cerulean'\ngame 'gta5'"), [])
@@ -243,6 +269,35 @@ class BuildReadmeFileTest(unittest.TestCase):
 
     def test_skips_empty_output(self):
         self.assertIsNone(build_readme_file([], "QBCore", "x"))
+
+
+class ReadmeAuditRegressionTest(unittest.TestCase):
+    def test_installation_name_matches_zip_filename_rules(self):
+        for title, folder in (("police-hud", "police-hud"), ("Police  HUD", "police__hud"),
+                              ("HUD!", "hud_"), ("a" * 50, "a" * 40),
+                              ("", "rpforge_script"), ("KHUD", "_hud")):
+            with self.subTest(title=title):
+                readme = build_readme([], "Standalone", title)
+                self.assertIn(f"resources/{folder}/", readme)
+                self.assertIn(f"ensure {folder}`", readme)
+
+    def test_inline_sql_preserves_nested_types_quotes_and_options(self):
+        sql = ("CREATE TABLE IF NOT EXISTS balances (id INT PRIMARY KEY, "
+               "amount DECIMAL(10,2) DEFAULT 0, label VARCHAR(40) DEFAULT ') ; (', "
+               "CHECK (amount >= (0))) ENGINE=InnoDB;")
+        files = [{"name": "server.lua", "content": f"MySQL.query.await([[{sql}]])"}]
+        readme = build_readme(files, "QBCore", "bank")
+        self.assertIn(sql, readme)
+
+    def test_sql_with_comments_and_multiple_tables(self):
+        first = "CREATE TABLE a (id INT, /* ) */ amount DECIMAL(10,2));"
+        second = "CREATE TABLE b (id INT, -- )\n name VARCHAR(20));"
+        files = [{"name": "schema.sql", "content": first + "\n" + second}]
+        self.assertEqual(extract_database_info(files, [])["create_statements"], [first, second])
+
+    def test_incomplete_create_table_is_not_offered_for_execution(self):
+        files = [{"name": "server.lua", "content": "MySQL.query.await([[CREATE TABLE a (amount DECIMAL(10,2)]])"}]
+        self.assertEqual(extract_database_info(files, [])["create_statements"], [])
 
 
 if __name__ == "__main__":

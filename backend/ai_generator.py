@@ -629,6 +629,7 @@ async def _complete_validated(
     Anthropic spend (a retry roughly doubles output cost).
 
     Returns {files, raw, truncated, validated, validation_errors, usage, model}.
+    Raises UnusableOutputError for complete output that still fails validation.
     """
     total_usage = dict(usage or {})
     files, installation = parse_script_output(raw)
@@ -658,6 +659,16 @@ async def _complete_validated(
             logger.warning("ScriptForge validation still failing after retry: %s", errors)
     elif errors:
         logger.warning("ScriptForge validation failed (truncated output, no retry): %s", errors)
+
+    # Preserve the callers' more specific empty/incomplete-output errors;
+    # reject complete resources that still contain known validation defects.
+    if (errors and has_usable_files(files, require_fxmanifest=require_fxmanifest)
+            and not _incomplete_reasons(files, truncated)):
+        raise UnusableOutputError(
+            "the generated code failed validation after the correction attempt — "
+            + "; ".join(errors),
+            usage=total_usage, model=model,
+        )
 
     return {
         "files":             files,

@@ -275,10 +275,19 @@ def preprocess_description(description: str, framework: str) -> dict:
         hints.append("No database needed — keep all state in config.lua tables and memory.")
 
     if vague and type_info:
-        hints.append(
-            f"The description is brief; build a complete {type_info[0]} resource with "
-            f"these defaults: {type_info[3]}"
-        )
+        if needs["nui"] != type_info[1] or needs["database"] != type_info[2]:
+            # Canned specs bundle UI and storage assumptions. Do not inject
+            # them when the user's requirements override either assumption.
+            hints.append(
+                f"The description is brief; build a complete {type_info[0]} resource "
+                "respecting the UI and storage requirements above. Choose defaults "
+                "only for details the user has not specified."
+            )
+        else:
+            hints.append(
+                f"The description is brief; build a complete {type_info[0]} resource with "
+                f"these defaults: {type_info[3]}"
+            )
     elif vague:
         hints.append(
             "The description is brief; choose sensible defaults for a small, complete, "

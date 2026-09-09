@@ -43,25 +43,47 @@ _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _AT_IMPORT_RE = re.compile(r"['\"]@([\w-]+)/")
 
 
+def _declared_dependencies(manifest_content: str) -> "list[str]":
+    names = []
+    for block in _DEPS_BLOCK_RE.finditer(manifest_content):
+        names.extend(_QUOTED_RE.findall(block.group(1)))
+    names.extend(_DEP_LINE_RE.findall(manifest_content))
+    return [name.strip() for name in names]
+
+
 def extract_dependencies(manifest_content: str) -> "list[str]":
+    """Resource dependencies only; slash-prefixed entries are runtime constraints."""
     deps: "list[str]" = []
     seen = set()
-
-    def add(name: str) -> None:
-        name = name.strip().lstrip("/")
-        if name and name.lower() not in seen:
+    names = _declared_dependencies(manifest_content) + _AT_IMPORT_RE.findall(manifest_content)
+    for name in names:
+        if name and not name.startswith("/") and name.lower() not in seen:
             seen.add(name.lower())
             deps.append(name)
-
-    block = _DEPS_BLOCK_RE.search(manifest_content)
-    if block:
-        for name in _QUOTED_RE.findall(block.group(1)):
-            add(name)
-    for name in _DEP_LINE_RE.findall(manifest_content):
-        add(name)
-    for name in _AT_IMPORT_RE.findall(manifest_content):
-        add(name)
     return deps
+
+
+def extract_runtime_constraints(manifest_content: str) -> "list[str]":
+    return list(dict.fromkeys(
+        name for name in _declared_dependencies(manifest_content) if name.startswith("/")
+    ))
+
+
+def _runtime_requirement(constraint: str) -> str:
+    kind, _, value = constraint[1:].partition(":")
+    if kind == "onesync":
+        requirement = "OneSync state awareness must be enabled."
+    elif kind == "server" and value:
+        requirement = f"FXServer build {value} or newer is required."
+    elif kind == "gameBuild" and value:
+        requirement = f"The game build must meet the minimum {value} requirement."
+    elif kind == "policy" and value:
+        requirement = f"The server key must have the {value} policy granted."
+    elif kind == "native" and value:
+        requirement = f"The server must support native {value}."
+    else:
+        requirement = "Verify this runtime constraint against your server configuration."
+    return f"- `{constraint}`: {requirement}"
 
 
 # ─── Items ────────────────────────────────────────────────────────────────────
@@ -157,10 +179,58 @@ def extract_money_accounts(files: "list[dict]") -> "list[str]":
 
 _DB_USAGE_RE = re.compile(r"\bMySQL\.|exports\.oxmysql|exports\[['\"]oxmysql['\"]\]")
 # CREATE TABLE statements embedded in Lua strings or .sql files.
-_CREATE_TABLE_RE = re.compile(
-    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?\w+`?\s*\(.*?\)\s*(?:ENGINE[^;]*)?;?",
-    re.IGNORECASE | re.DOTALL,
+_CREATE_TABLE_START_RE = re.compile(
+    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?\w+`?\s*\(",
+    re.IGNORECASE,
 )
+
+
+def _create_statements(sql: str) -> "list[str]":
+    """Extract complete table definitions, respecting nested and quoted parentheses."""
+    statements = []
+    for match in _CREATE_TABLE_START_RE.finditer(sql):
+        depth, quote, pos = 1, None, match.end()
+        while pos < len(sql):
+            char = sql[pos]
+            if quote:
+                if char == "\\":
+                    pos += 2
+                    continue
+                if char == quote:
+                    if pos + 1 < len(sql) and sql[pos + 1] == quote:
+                        pos += 2
+                        continue
+                    quote = None
+            elif char in "'\"`":
+                quote = char
+            elif sql.startswith("/*", pos):
+                end = sql.find("*/", pos + 2)
+                if end < 0:
+                    break
+                pos = end + 2
+                continue
+            elif sql.startswith("--", pos) or char == "#":
+                end = sql.find("\n", pos)
+                if end < 0:
+                    break
+                pos = end + 1
+                continue
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    end = pos + 1
+                    # Keep table options when followed by an SQL terminator.
+                    options = re.match(r"\s*(?:ENGINE\b[^;]*;|;)", sql[end:], re.IGNORECASE)
+                    if options:
+                        end += options.end()
+                    statements.append(sql[match.start():end].strip())
+                    break
+            pos += 1
+    return statements
+
+
 _SQL_TABLE_REF_RE = re.compile(
     r"(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
 )
@@ -181,10 +251,21 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
     for f in files:
         if f.get("name", "").lower().endswith(".sql"):
             create_statements.extend(
-                s.strip() for s in _CREATE_TABLE_RE.findall(f.get("content", ""))
+                s.strip() for s in _create_statements(f.get("content", ""))
             )
     if not create_statements:
-        create_statements = [s.strip() for s in _CREATE_TABLE_RE.findall(code)]
+        # Parse SQL inside Lua strings, not the enclosing function call: its
+        # closing parenthesis must never complete a truncated CREATE TABLE.
+        literals = re.finditer(
+            r"\[(=*)\[(.*?)\]\1\]|'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"",
+            code, re.DOTALL,
+        )
+        for literal in literals:
+            sql = literal.group(2)
+            if sql is None:
+                sql = literal.group(3) if literal.group(3) is not None else literal.group(4)
+                sql = re.sub(r"\\(['\"\\])", r"\1", sql)
+            create_statements.extend(_create_statements(sql))
 
     tables: "list[str]" = []
     seen = set()
@@ -237,8 +318,9 @@ def extract_config_entries(files: "list[dict]") -> "list[tuple[str, str, str]]":
 # ─── README assembly ──────────────────────────────────────────────────────────
 
 def _resource_slug(title: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", (title or "").lower()).strip("_")
-    return slug[:40] or "rpforge_script"
+    # Match ScriptForge downloadZip + frontend src/lib/format.ts safeFilename.
+    slug = re.sub(r"[^a-zA-Z0-9_\-]", "_", title or "rpforge_script").lower()
+    return slug[:40] or "rpforge"
 
 
 def build_readme(
@@ -249,6 +331,7 @@ def build_readme(
 ) -> str:
     manifest = _find_file(files, "fxmanifest.lua")
     deps = extract_dependencies(manifest["content"]) if manifest else []
+    constraints = extract_runtime_constraints(manifest["content"]) if manifest else []
     items = extract_items(files)
     accounts = extract_money_accounts(files)
     db = extract_database_info(files, deps)
@@ -272,6 +355,12 @@ def build_readme(
     else:
         lines.append("No external resource dependencies declared in `fxmanifest.lua`.")
     lines.append("")
+
+    if constraints:
+        lines += ["## Server Requirements", "",
+                  "Check these runtime requirements before starting the resource:", ""]
+        lines.extend(_runtime_requirement(constraint) for constraint in constraints)
+        lines.append("")
 
     if items:
         if framework == "QBCore":

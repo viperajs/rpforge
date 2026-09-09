@@ -197,6 +197,35 @@ class EndpointChargingTest(unittest.TestCase):
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 4)
 
+    def test_invalid_manifest_after_retry_refunds_credit(self):
+        raw = GOOD_RAW.replace("game 'gta5'", "game 'invalid_game'")
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(return_value=(raw, False, {"output_tokens": 7}))) as call:
+            res = self._post_script()
+        self._assert_failed_no_charge(res)
+        self.assertIn("failed validation", res.json()["detail"])
+        self.assertEqual(call.call_count, 2)
+
+    def test_invalid_stream_result_refunds_credit(self):
+        raw = GOOD_RAW.replace("game 'gta5'", "game 'invalid_game'")
+
+        async def fake_stream(*args, **kwargs):
+            yield "chunk", raw
+            yield "final", {"raw": raw, "truncated": False, "usage": {"output_tokens": 7}}
+
+        with mock.patch.object(ai_generator, "_claude_stream", fake_stream), mock.patch.object(
+            ai_generator, "_claude_complete", mock.AsyncMock(return_value=(raw, False, {"output_tokens": 7}))
+        ):
+            res = self.client.post("/generate/script/stream", json={
+                "description": "a hud", "framework": "QBCore",
+            })
+        self.assertEqual(res.status_code, 200)  # SSE headers precede model completion.
+        self.assertIn('"error"', res.text)
+        self.assertNotIn('"done"', res.text)
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+        self.assertIsNone(self.db.query(Generation).one().output)
+
     def test_empty_expand_prompt_no_charge(self):
         with mock.patch.object(main, "expand_script_prompt",
                                mock.AsyncMock(return_value={"prompt": "  ", "framework": "QBCore"})):

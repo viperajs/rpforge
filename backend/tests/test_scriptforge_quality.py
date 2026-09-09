@@ -431,7 +431,7 @@ class SystemPromptRulesTest(unittest.TestCase):
         self.assertIn("INVENTORY / MONEY OPERATIONS", self.prompt)
         self.assertIn("check the removal succeeded", self.prompt)
         self.assertIn("per-player action cooldown (150-300ms)", self.prompt)
-        # The example must use Citizen.SetTimeout — bare SetTimeout is nil in
+        # The example uses Citizen.SetTimeout; SetTimeout is also valid in
         # FiveM Lua and would trip our own validator.
         self.assertIn("Citizen.SetTimeout(300", self.prompt)
         self.assertNotIn("\nSetTimeout(300", self.prompt)

@@ -7,6 +7,7 @@ export interface User {
   credits: number;
   generations_used: number;
   is_admin: boolean;
+  email_verified?: boolean;
   created_at: string | null;
 }
 
@@ -90,12 +91,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!token) return;
     try {
       const me = await apiFetch<User>('/auth/me');
+      if (localStorage.getItem('rpforge_token') !== token) return;
       localStorage.setItem('rpforge_user', JSON.stringify(me));
       setUser(me);
     } catch {
       /* ignore — stale token will get caught on next protected call */
     }
   }, [token]);
+
+  useEffect(() => {
+    void refreshUser();
+    const onFocus = () => { void refreshUser(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshUser]);
 
   // Cross-tab auth sync
   useEffect(() => {

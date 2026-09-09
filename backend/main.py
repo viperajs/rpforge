@@ -42,7 +42,7 @@ from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS,
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
-    limit_login, limit_register, limit_forgot_password, make_generation_limiter,
+    RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter,
 )
 from email_sender import send_verification_email, send_password_reset_email
@@ -375,8 +375,31 @@ async def google_auth(
         db.commit()
         db.refresh(user)
 
+    # A verified Google claim proves this address only, not a different stored email.
+    if normalize_email(user.email) == email and not user.email_verified:
+        user.email_verified = True
+        db.commit()
+        db.refresh(user)
+
     token = create_access_token({"sub": user.id})
     return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
+
+
+verification_resend_limiter = RateLimiter(1, 60, "verification-email")
+
+
+@app.post("/auth/resend-verification", tags=["auth"])
+async def resend_verification(current_user: User = Depends(get_current_user)):
+    if current_user.email_verified:
+        return {"ok": True, "email_verified": True}
+    allowed, retry = verification_resend_limiter.check(str(current_user.id))
+    if not allowed:
+        raise HTTPException(429, detail="Wait before requesting another verification email.",
+                            headers={"Retry-After": str(retry)})
+    sent = await send_verification_email(current_user.email, create_email_token(current_user.id))
+    if not sent:
+        raise HTTPException(503, detail="Verification email could not be sent. Please try again later.")
+    return {"ok": True, "email_verified": False}
 
 
 def _apply_verification(token: str, db: Session) -> bool:

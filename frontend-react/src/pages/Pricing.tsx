@@ -9,8 +9,7 @@ import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } 
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
 
-type PackKey = 'starter' | 'builder' | 'studio';
-type Catalog = Record<PackKey, { credits: number; amount_cents: number; currency: string; label: string }>;
+import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
 
 interface LaunchBonusStatus {
   active: boolean;
@@ -137,7 +136,8 @@ export default function Pricing() {
   }, [params]);
 
   useEffect(() => {
-    apiFetch<Catalog>('/credits/packs').then(setCatalog).catch(() => setCatalogError(true));
+    apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data)))
+      .catch(() => setCatalogError(true));
   }, []);
 
   function selectPack(pack: PackKey) {

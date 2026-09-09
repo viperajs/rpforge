@@ -65,7 +65,7 @@ _ECONOMIC_SIGNALS = (
 )
 
 _JOB_SIGNALS = (
-    r"police", r"cop", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
+    r"police", r"cop", r"officer", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
     r"medic", r"paramedic", r"doctor", r"hospital", r"mechanic",
     r"tow truck", r"towing", r"judge", r"lawyer", r"doj", r"prison guard",
     r"duty", r"on[- ]duty", r"badge", r"impound", r"arrest", r"jail",
@@ -83,9 +83,10 @@ _UTILITY_SIGNALS = (
 # An economic *action* — used to decide whether a job word means "this resource
 # is a job tool" or is just describing who looks at a HUD.
 _STAKE_ACTIONS = (
-    r"sell", r"buy", r"pay", r"charge", r"reward", r"earn", r"steal",
+    r"sell(?:ing)?", r"buy(?:ing)?", r"pay(?:ing)?", r"charg(?:e|ing)",
+    r"reward", r"earn(?:ing)?", r"steal(?:ing)?",
     r"rob", r"give (?:item|money)", r"remove (?:item|money)", r"craft",
-    r"deposit", r"withdraw", r"price", r"salary", r"money", r"item",
+    r"deposit(?:ing)?", r"withdraw(?:al|ing)?", r"transfer(?:ring)?",
 )
 
 
@@ -102,19 +103,32 @@ _JOB_RE = _compile(_JOB_SIGNALS)
 _UTILITY_RE = _compile(_UTILITY_SIGNALS)
 _STAKE_RE = _compile(_STAKE_ACTIONS)
 
+# These can be values displayed by a HUD; naming them does not move funds.
+_DISPLAY_VALUE_SIGNALS = {
+    r"money", r"cash", r"bank", r"black money", r"dirty money",
+    r"salary", r"wage",
+}
+_ECONOMIC_ACTIVITY_RE = _compile(
+    signal for signal in _ECONOMIC_SIGNALS if signal not in _DISPLAY_VALUE_SIGNALS
+)
+_JOB_ACCESS_RE = re.compile(
+    r"\b(?:restricted|limited|exclusive)\s+to\b"
+    r"|\bjob[- ](?:locked|gated|restricted)\b"
+    r"|\b(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff)[- ]only\b"
+    r"|\b(?:only|exclusively)\s+for\s+(?:on[- ]duty\s+)?"
+    r"(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff)\b"
+    r"|\bfor\s+on[- ]duty\s+(?:police|officers?|ems|medics?)\b",
+    re.IGNORECASE,
+)
+
 
 def classify_resource_type(idea: str) -> str:
     """Classify a rough idea into exactly one resource type.
 
-    Precedence is deliberate and covers the observed failures:
-
-    * A display word with no money/item stake wins outright, so "police HUD"
-      is DISPLAY-ONLY and never grows a job gate or a server round-trip.
-    * Otherwise money/item language wins, so "drug script" is ECONOMIC — the
-      police only enter as an *alert*, never as a permission gate.
-    * A job word only produces JOB-GATED when nothing economic is in play,
-      i.e. the resource really is a job tool.
-    * Everything else is UTILITY, the minimal template.
+    Displayed balances are not economic actions. Explicit job restrictions
+    take priority over the display template; an incidental "police HUD" does
+    not imply a restriction. Actual economic flows retain their charge and
+    reward safeguards, including when a job restriction is also requested.
     """
     text = idea or ""
     display = bool(_DISPLAY_RE.search(text))
@@ -123,9 +137,9 @@ def classify_resource_type(idea: str) -> str:
     utility = bool(_UTILITY_RE.search(text))
     stake = bool(_STAKE_RE.search(text))
 
-    if display and not (economic or stake):
-        return DISPLAY_ONLY
-    if economic:
+    if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake):
+        return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
+    if economic or stake:
         return ECONOMIC
     if job:
         return JOB_GATED
@@ -145,9 +159,10 @@ _TEMPLATES: "dict[str, str]" = {
 
 This resource shows the player information they already have. It changes no
 state, moves no money, touches no inventory. The prompt you write MUST state:
-- Exactly which values are displayed, and the CLIENT-SIDE native that reads
-  each one (e.g. GetEntitySpeed, GetVehicleFuelLevel, GetEntityHealth,
-  GetPedArmour) — the client already knows all of this.
+- Exactly which values are displayed, and the CLIENT-SIDE native or framework
+  player data that reads each one (e.g. GetEntitySpeed, GetVehicleFuelLevel,
+  GetEntityHealth, GetPedArmour; framework player data for account balances).
+  Showing cash or bank balances does not require deposits, withdrawals or rewards.
 - Whether it is an NUI overlay (html/index.html + style.css + script.js,
   ui_page in fxmanifest) or drawn with natives, and where on screen it sits.
 - The update cadence in milliseconds (a 200-500ms client loop is right; never
@@ -184,7 +199,7 @@ write MUST state:
   must survive a restart).
 - If the activity is illegal: a police ALERT with a chance % and a minimum cop
   count. An alert is not a permission check — do not gate the activity behind
-  the police job.
+  the police job unless the user explicitly requests that access restriction.
 - 2-3 edge cases (player disconnects mid-action, inventory full, double
   trigger / spam clicking).""",
 
@@ -236,6 +251,9 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
   system, NO built-in crafting system and NO built-in heist framework. Do not
   reference mission objectives, mission timers or a crafting tree unless the
   user named a specific resource that provides them.
+- Preserve explicit job, grade and on-duty access restrictions, including
+  for overlays and shops. A mere mention of police or a police alert does
+  not create an access restriction.
 - Carry every concrete value the user gave into the prompt VERBATIM — key
   names, amounts, cooldowns, item names, job names, command names, percentages.
   Never round them, rename them, or swap them for your own.

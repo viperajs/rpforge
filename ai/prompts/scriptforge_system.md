@@ -219,7 +219,7 @@ start. These slip in because training data mixes both.
 
 NEVER emit these names in Lua files (client.lua / server.lua / config.lua):
 
-- ❌ `SetTimeout(ms, fn)` / `clearTimeout(id)` — JavaScript only
+- ❌ `setTimeout(fn, ms)` / `clearTimeout(id)` — JavaScript only
 - ❌ `setInterval(fn, ms)` / `clearInterval(id)` — JavaScript only
 - ❌ `console.log(...)` / `console.error(...)` — JavaScript only
 - ❌ `document.*`, `window.*`, `fetch(...)` — browser only (OK inside `html/script.js`)
@@ -230,8 +230,8 @@ Correct FiveM Lua equivalents:
 ```lua
 -- Delayed action (one-shot):
 Citizen.SetTimeout(5000, function() doSomething() end)
--- Note: it's Citizen.SetTimeout, NOT bare SetTimeout. The Citizen.* prefix
--- is required and distinguishes it from the JavaScript global.
+-- SetTimeout(ms, fn) is also valid: FiveM aliases it to Citizen.SetTimeout.
+-- JavaScript's lowercase setTimeout(fn, ms) has a different argument order.
 
 -- Cancellable delayed action (Lua has no clearTimeout — use a flag):
 local timerActive = true
@@ -707,8 +707,8 @@ Before presenting code, verify:
 14. **Script size is reasonable for the request? Compare to Reference Example A line counts (~109 lines for an alert system).**
 15. **No unrequested features (rate limiting, coord bounds, log retention, sanitization regex)?**
 16. **fxmanifest declares `game 'gta5'` (NOT `'gtav'`)? `'gtav'` breaks stable FiveM builds.**
-17. **NO JavaScript-isms in `.lua` files?** Specifically: no `SetTimeout`
-    without the `Citizen.` prefix, no `clearTimeout`, no `setInterval`, no
+17. **NO JavaScript-isms in `.lua` files?** Specifically: no lowercase `setTimeout`,
+    no `clearTimeout`, no `setInterval`, no
     `console.log`, no `document.*`, no `window.*`.
 18. **EVERY file in the output has a delimiter line above it**, in the
     correct comment syntax for that file's language (`--` for lua/sql,
@@ -2260,14 +2260,14 @@ For any NUI resource with a fading close animation:
 
 Text input inside NUI (chat boxes, search fields, settings forms, code editors) requires a specific focus pattern. Get it wrong and the input element accepts focus visually but every keystroke is swallowed by the FiveM game-input layer. The user sees a cursor blink but cannot type. This bug shipped on a chat UI — the symptom is "I press T, the chatbox appears, but nothing happens when I type".
 
-**ROOT CAUSE — DO NOT MAKE THIS MISTAKE:** `SetNuiFocus(true, false)` (second argument false) gives the browser focus but tells FiveM to keep capturing keyboard input for game controls. The browser focuses the input element but the keystrokes never reach it. The second argument MUST be `true` for text input.
+**PARAMETERS:** `SetNuiFocus(hasFocus, hasCursor)` controls keyboard focus with the first argument and the mouse cursor with the second. `SetNuiFocus(true, false)` supports keyboard input without a cursor; use `SetNuiFocus(true, true)` when the panel also needs mouse interaction.
 
 ### THE REQUIRED INPUT FOCUS PATTERN
 
 ```
 1. Lua side:
-   SetNuiFocus(true, true)         -- BOTH true: mouse focus AND keyboard capture
-                                    -- Second param false = no typing possible
+   SetNuiFocus(true, true)         -- keyboard focus with a mouse cursor
+                                    -- Use (true, false) for keyboard-only input
 
 2. JS side, on the input element:
    - Listen to the NUI 'open' / 'focus' message
@@ -2289,7 +2289,7 @@ Text input inside NUI (chat boxes, search fields, settings forms, code editors) 
 
 ### COMMON FOCUS BUGS — KNOW THE SYMPTOMS
 
-- `SetNuiFocus(true, false)` → cursor blinks in input, nothing types. **Fix: second arg must be `true`.**
+- No keyboard focus when opening → typing stays with the game. **Fix: set the first argument to `true` and focus the visible HTML input.**
 - `chatInput.focus()` called synchronously with visibility transition → input never focuses on first open. **Fix: wrap in `setTimeout(..., 40)`.**
 - Parent has `pointer-events: none` → input ignores all clicks/focus events. **Fix: `pointer-events: auto` on the input container.**
 - `tabindex="-1"` on the input → input is unreachable. **Fix: remove the attribute.**
@@ -2444,7 +2444,7 @@ window.addEventListener('message', (e) => {
 
 For any NUI resource with a text input:
 
-1. Lua calls `SetNuiFocus(true, true)` (BOTH arguments true) before opening? `SetNuiFocus(true, false)` MUST NOT appear anywhere a text input is opened.
+1. Lua requests keyboard focus with `SetNuiFocus(true, hasCursor)` before opening? Choose `hasCursor` according to whether mouse interaction is needed.
 2. JS calls `input.focus()` wrapped in `setTimeout(..., 30-50)` after visibility change, NOT synchronously?
 3. The input element has NO `tabindex="-1"`?
 4. The input's parent chain has `pointer-events: auto` on the input container (overriding any HUD `pointer-events: none` on body)?
@@ -2455,18 +2455,12 @@ For any NUI resource with a text input:
 
 ## 🎯 NUI FOCUS RULES 🎯
 
-`SetNuiFocus(true, true)` is required whenever the NUI contains ANY text input,
-search field, or textarea — even if the panel is otherwise read-only.
-`SetNuiFocus(true, false)` gives mouse only; keystrokes stay with the game and
-the input silently refuses text.
-
-Before choosing the second parameter, scan the generated HTML for `<input>`,
-`<textarea>`, or `contenteditable`. If any exist, the second parameter MUST be
-`true`.
-
-Real case: an online-players panel with a search box used `(true, false)`
-because the panel looked read-only — the search field appeared but could not
-be typed in.
+`SetNuiFocus(hasFocus, hasCursor)` uses its FIRST argument for keyboard
+focus and its SECOND argument for the mouse cursor. Text fields need keyboard
+focus and a focused, visible HTML element. Both `(true, false)` and
+`(true, true)` can accept typed text. Use the latter for clickable panels;
+keyboard-only chat may use the former. Release focus on close with
+`SetNuiFocus(false, false)`.
 
 ---
 
