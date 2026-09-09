@@ -36,6 +36,7 @@ type Framework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
 const DEFAULT_TIERS: ModelTiers = {
   standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6' },
   advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8' },
+  pro: { credits: 6, label: 'RPForge 2.0', model: 'claude-opus-5' },
 };
 
 /** Friendly tier label for a stored Anthropic model id (history/result badges). */
@@ -79,14 +80,6 @@ function formatClock(sec: number): string {
   return `${m}:${s}`;
 }
 
-/** Tier-aware duration estimate — Advanced (Opus, whole-resource-capable) runs
- * minutes, not the old flat "10-30 seconds" that only ever described Standard. */
-function tierEstimate(tier: string): string {
-  return tier === 'advanced'
-    ? 'Advanced tier — complex or multi-file resources can take 2–5 minutes.'
-    : 'Standard tier — usually 10–40 seconds.';
-}
-
 // Cosmetic-only filtering of the live stream view: code fences and the
 // '=== filename ===' delimiter lines are parser artifacts the header above
 // the panel already summarizes ("Writing x.lua (file N)"), so they're noise
@@ -117,6 +110,7 @@ function LiveStreamPanel({
   startedAt: number | null;
   tier: string;
 }) {
+  const t = useT();
   const elapsed = useElapsedSeconds(startedAt);
   const preRef = useRef<HTMLPreElement>(null);
   const displayText = useMemo(() => filterLiveDisplay(text), [text]);
@@ -133,7 +127,7 @@ function LiveStreamPanel({
           <span className="text-amber-400 font-semibold text-sm truncate">
             {file
               ? `Writing ${file.name} (${file.total ? `${file.index} of ${file.total}` : `file ${file.index}`})`
-              : 'Starting…'}
+              : t(tier === 'pro' ? 'sf.model.pro.starting' : 'sf.stream.starting')}
           </span>
         </div>
         <span className="text-gray-500 text-xs font-mono flex-shrink-0">{formatClock(elapsed)}</span>
@@ -144,10 +138,10 @@ function LiveStreamPanel({
                    text-amber-300/90 whitespace-pre-wrap break-words
                    max-h-[300px] sm:max-h-[480px] min-h-[180px] sm:min-h-[260px]"
       >
-        {displayText || ' '}
+        {displayText || (tier === 'pro' ? t('sf.model.pro.waiting') : ' ')}
       </pre>
       <p className="text-gray-600 text-xs px-4 py-2.5 border-t border-white/[0.07]">
-        {tierEstimate(tier)}
+        {t(`sf.model.${tier}.estimate`, t('sf.model.unknown.estimate'))}
       </p>
     </div>
   );
@@ -405,9 +399,10 @@ function GeneratorTab({
   const t = useT();
   const { credits } = useCredits();
   const creds = credits ?? 0;
-  const [tier, setTier] = useState('standard');
+  const [tierChoice, setTier] = useState(liveTier);
+  const tier = tiers[tierChoice] ? tierChoice : (tiers.standard ? 'standard' : Object.keys(tiers)[0]);
   const cost = tiers[tier]?.credits ?? 1;
-  // Advanced (4 credits) needs its full price up front, so gate on the tier cost.
+  // Each tier needs its full price up front, including RPForge 2.0 (6 credits).
   const insufficient = creds < cost;
   const [activeFileIdx, setActiveFileIdx] = useState(0);
   // Bulgarian in, English out: show the user that their Cyrillic request will
@@ -415,8 +410,7 @@ function GeneratorTab({
   // English either way).
   const [bgInput, setBgInput] = useState(hasCyrillic(prefill?.description || ''));
 
-  // Standard first, Advanced second, any future tiers after.
-  const tierOrder = ['standard', 'advanced'];
+  const tierOrder = ['standard', 'advanced', 'pro'];
   const tierEntries = Object.entries(tiers).sort(
     (a, b) => ((tierOrder.indexOf(a[0]) + 1) || 99) - ((tierOrder.indexOf(b[0]) + 1) || 99),
   );
@@ -501,16 +495,14 @@ function GeneratorTab({
                 </div>
               </div>
 
-              <div>
-                <label className="field-label">{t('sf.field.model')}</label>
+              <fieldset disabled={busy} aria-describedby="model-description">
+                <legend className="field-label">{t('sf.field.model')}</legend>
                 <div className="segmented">
-                  {tierEntries.map(([key, t]) => (
+                  {tierEntries.map(([key, option]) => (
                     <label
                       key={key}
-                      className="min-w-0"
-                      title={key === 'advanced'
-                        ? 'Opus — worth it for complex multi-file resources & NUI-heavy scripts.'
-                        : 'Fast, high-quality default for most scripts.'}
+                      className={`min-w-0 ${key === 'pro' ? 'col-span-2' : ''}`}
+                      title={t(`sf.model.${key}.description`, t('sf.model.unknown.description'))}
                     >
                       <input
                         type="radio"
@@ -520,16 +512,18 @@ function GeneratorTab({
                         onChange={() => setTier(key)}
                         className="peer sr-only"
                       />
-                      <span className="segmented-opt">{t.label} · {t.credits} cr</span>
+                      <span className="segmented-opt flex-wrap gap-x-1.5 gap-y-1 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-orange-400 peer-disabled:cursor-wait">
+                        <span>{option.label}</span>
+                        <span className="font-normal">· {option.credits} {option.credits === 1 ? t('common.credit') : t('common.credits')}</span>
+                        {key === 'pro' && <span className="rounded border border-current/30 px-1.5 py-0.5 text-[10px] uppercase tracking-wide">{t('sf.model.new')}</span>}
+                      </span>
                     </label>
                   ))}
                 </div>
-                <p className="text-gray-500 text-xs mt-1.5">
-                  {tier === 'advanced'
-                    ? 'RPforge 1.2 — worth it for complex multi-file resources & NUI-heavy scripts.'
-                    : 'RPforge 1.1 — fast, high-quality default for most scripts.'}
+                <p id="model-description" className="text-gray-500 text-xs mt-1.5" aria-live="polite">
+                  {t(`sf.model.${tier}.description`, t('sf.model.unknown.description'))}
                 </p>
-              </div>
+              </fieldset>
 
               <div>
                 <label className="field-label">
@@ -591,7 +585,7 @@ function GeneratorTab({
                     .replace('{credits}', cost === 1 ? t('common.credit') : t('common.credits'))
                     .replace('{have}', String(creds))}{' '}
                   <Link to="/pricing" className="text-amber-400 hover:underline">{t('sf.cost.buyPack')}</Link>{' '}
-                  {t('sf.cost.orStandard')}
+                  {tier !== 'standard' && creds >= (tiers.standard?.credits ?? 1) && t('sf.cost.orStandard')}
                 </>
               : t('sf.cost.willUse')
                   .replace('{n}', String(cost))

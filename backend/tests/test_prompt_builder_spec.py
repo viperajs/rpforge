@@ -73,6 +73,39 @@ class ClassificationTest(unittest.TestCase):
             ECONOMIC,
         )
 
+    def test_displayed_account_values_do_not_imply_transactions(self):
+        for idea in ("HUD showing cash and bank balance", "money HUD",
+                     "HUD showing salary and cash", "police HUD showing only bank balance"):
+            with self.subTest(idea=idea):
+                rtype = classify_resource_type(idea)
+                self.assertEqual(rtype, DISPLAY_ONLY)
+                prompt = build_system_prompt(rtype, "QBCore")
+                self.assertIn("RESOURCE TYPE: DISPLAY-ONLY", prompt)
+                self.assertNotIn("RESOURCE TYPE: ECONOMIC", prompt)
+
+    def test_actual_transactions_still_require_economic_template(self):
+        for idea in ("HUD with deposit and withdraw buttons", "HUD charging $50 to open",
+                     "HUD for buying upgrades", "HUD with a transfer money button",
+                     "HUD that costs $50 to open",
+                     "shop overlay for police", "HUD shop where you buy upgrades for $500"):
+            with self.subTest(idea=idea):
+                self.assertEqual(classify_resource_type(idea), ECONOMIC)
+
+    def test_explicit_job_restrictions_survive_display_words(self):
+        for idea in ("police dispatch overlay restricted to on-duty officers",
+                     "police-only HUD", "HUD only for police", "overlay limited to EMS",
+                     "HUD for on-duty officers"):
+            with self.subTest(idea=idea):
+                rtype = classify_resource_type(idea)
+                self.assertEqual(rtype, JOB_GATED)
+                prompt = build_system_prompt(rtype, "QBCore")
+                self.assertIn("SERVER-SIDE on every action", prompt)
+                self.assertNotIn('a "police HUD" is still just a HUD', prompt)
+
+    def test_incidental_job_or_only_word_does_not_add_access_gate(self):
+        for idea in ("police hud showing only speed", "ems status hud", "HUD showing your job"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+
     def test_word_boundaries(self):
         # "workshop" must not fire the shop signal, "copy" must not fire "cop".
         self.assertNotEqual(classify_resource_type("a copy of the tuning menu"), JOB_GATED)

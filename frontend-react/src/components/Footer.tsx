@@ -14,6 +14,9 @@ export default function Footer() {
           <Link to="/generator" className="footer-link">Generator</Link>
           <Link to="/scriptforge" className="footer-link">ScriptForge</Link>
           <Link to="/dashboard" className="footer-link">Dashboard</Link>
+          <Link to="/terms" className="footer-link">Terms</Link>
+          <Link to="/privacy" className="footer-link">Privacy</Link>
+          <Link to="/refund-policy" className="footer-link">Refund Policy</Link>
         </nav>
         <div className="text-[#3f3f50] text-xs text-center">
           © 2026 RP Forge · Built with Claude AI

@@ -5,9 +5,11 @@ import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import { notifyCreditsChanged, useCredits } from '../lib/credits';
+import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
+import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
 
-type PackKey = 'starter' | 'builder' | 'studio';
+import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
 
 interface LaunchBonusStatus {
   active: boolean;
@@ -41,7 +43,7 @@ const PACKS: PackDef[] = [
     blurb: 'Try the full toolkit on a real project.',
     cta: 'Get 10 Credits',
     features: [
-      { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 full generations</> },
+      { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 Standard generations</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -58,7 +60,7 @@ const PACKS: PackDef[] = [
     cta: 'Get 50 Credits — Most Popular',
     popular: true,
     features: [
-      { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 full generations</> },
+      { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 Standard generations</> },
       { ok: true, text: <><strong className="text-white">28% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
@@ -75,7 +77,7 @@ const PACKS: PackDef[] = [
     blurb: 'For networks and professional RP studios.',
     cta: 'Get 150 Credits',
     features: [
-      { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 full generations</> },
+      { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 Standard generations</> },
       { ok: true, text: <><strong className="text-white">36% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
@@ -87,11 +89,11 @@ const PACKS: PackDef[] = [
 const FAQS = [
   {
     q: 'How do credits work?',
-    a: '1 credit = 1 generation, in any tool. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
+    a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 6 with RPForge 2.0. The Prompt Builder costs 1 credit per generation. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
   },
   {
     q: 'What if a generation fails?',
-    a: 'Failed generations are free — a credit is only spent when you actually receive output.',
+    a: 'Failed generations are free — credits are only spent when you actually receive output.',
   },
   {
     q: 'What happened to the monthly plans?',
@@ -109,13 +111,16 @@ export default function Pricing() {
   const { show } = useToast();
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
-  const [pendingPack, setPendingPack] = useState<PackKey | null>(null);
+  const [selectedPack, setSelectedPack] = useState<PackKey | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState<PackKey | null>(null);
   const [launchBonus, setLaunchBonus] = useState<LaunchBonusStatus | null>(null);
 
   useEffect(() => {
     if (params.get('success') === '1') {
-      show('Payment successful! Credits added to your balance.', 'success');
+      show('Returned from checkout. Your balance updates after payment confirmation.', 'info');
       notifyCreditsChanged();
       params.delete('success');
       setParams(params, { replace: true });
@@ -130,18 +135,36 @@ export default function Pricing() {
       .catch(() => setLaunchBonus(null));
   }, [params]);
 
-  async function checkout(pack: PackKey) {
+  useEffect(() => {
+    apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data)))
+      .catch(() => setCatalogError(true));
+  }, []);
+
+  function selectPack(pack: PackKey) {
+    setSelectedPack(pack);
+    setAccepted(false);
+    requestAnimationFrame(() => document.getElementById('purchase-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  async function checkout() {
+    if (!selectedPack || !accepted || !catalog || busy) return;
     if (!token) {
-      setPendingPack(pack);
       setModalMode('register');
       return;
     }
+    const pack = selectedPack;
     setBusy(pack);
     try {
       const data = await apiFetch<{ checkout_url: string }>('/credits/purchase', {
         method: 'POST',
         body: JSON.stringify({
           pack,
+          terms_accepted: accepted,
+          terms_version: TERMS_VERSION,
+          refund_policy_version: REFUND_POLICY_VERSION,
+          amount: catalog[pack].amount_cents,
+          credits: catalog[pack].credits,
+          currency: catalog[pack].currency,
           success_url: `${window.location.origin}/pricing?success=1`,
           cancel_url: `${window.location.origin}/pricing`,
         }),
@@ -154,6 +177,11 @@ export default function Pricing() {
     }
   }
 
+  const selected = selectedPack && catalog ? catalog[selectedPack] : null;
+  const money = (amount: number, currency: string) => new Intl.NumberFormat('en', {
+    style: 'currency', currency, currencyDisplay: 'code',
+  }).format(amount / 100);
+
   return (
     <>
       <motion.section
@@ -163,13 +191,13 @@ export default function Pricing() {
         className="pt-16 pb-12 px-4 text-center relative overflow-hidden"
       >
         <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-6 uppercase tracking-wide font-display">
-          Stripe Test Mode · No real charges
+          One-time credit packs · Secure checkout
         </div>
         <h1 className="text-4xl sm:text-5xl font-black mb-4 tracking-tight font-display">
           Pay As You Build
         </h1>
         <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-          No subscription. 1 credit = 1 generation, and credits never expire.
+          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 6 with RPForge 2.0 per generation.
         </p>
         {launchBonus?.active && (
           <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
@@ -216,12 +244,12 @@ export default function Pricing() {
                 >
                   {p.name}
                 </div>
-                <div className="flex items-end gap-1 mb-1">
-                  <span className="text-5xl font-black text-white">{p.price}</span>
+                <div className="flex flex-wrap items-end gap-1 mb-1">
+                  <span className="text-3xl lg:text-4xl font-black text-white">{catalog ? money(catalog[p.key].amount_cents, catalog[p.key].currency) : p.price}</span>
                   <span className="text-gray-500 text-sm pb-2">one-time</span>
                 </div>
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="text-gray-400 text-sm">{p.perCredit}</span>
+                  <span className="text-gray-400 text-sm">{catalog ? `${money(catalog[p.key].amount_cents / catalog[p.key].credits, catalog[p.key].currency)} / credit` : p.perCredit}</span>
                   {p.discount && (
                     <span className="text-green-400 text-xs font-bold bg-green-500/10 border border-green-500/20 rounded-full px-2 py-0.5">
                       {p.discount}
@@ -251,14 +279,45 @@ export default function Pricing() {
                 </ul>
               </div>
               <button
-                onClick={() => checkout(p.key)}
-                disabled={busy === p.key}
+                onClick={() => selectPack(p.key)}
+                disabled={busy !== null || !catalog}
                 className={`${p.popular ? 'btn-primary' : 'btn-outline'} mt-auto w-full justify-center`}
               >
-                {busy === p.key ? '…' : p.cta}
+                {selectedPack === p.key ? 'Selected' : p.cta}
               </button>
             </motion.div>
           ))}
+        </div>
+
+        {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
+        <div id="purchase-review" className="scroll-mt-24 mt-10 max-w-2xl mx-auto bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5 sm:p-7">
+          <h2 className="text-xl font-bold font-display text-white mb-3">{selected ? 'Review your purchase' : 'About your credits'}</h2>
+          {selected && (
+            <div aria-live="polite" className="mb-5 text-gray-300 space-y-1">
+              <p className="font-semibold text-white">{selected.label}</p>
+              <p>{selected.credits} RPForge Credits for AI generation within RPForge.</p>
+              <p className="text-lg text-amber-400 font-bold">Total: {money(selected.amount_cents, selected.currency)} · One-time payment</p>
+              <p className="text-sm text-gray-400">If you choose a local currency in Stripe, review its converted total before paying.</p>
+            </div>
+          )}
+          <p className="text-sm text-gray-300 leading-relaxed">{CREDIT_DISCLOSURE}</p>
+          <p className="text-sm text-gray-300 mt-2">Credits never expire. Generation costs vary by tool and model tier. Email verification is required to use generation features.</p>
+          <p className="text-sm text-gray-400 mt-3">Read our <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Terms of Service</Link>, <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Refund Policy</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Privacy Policy</Link>. Support: <SupportContact /></p>
+          {selected && (
+            <form className="mt-6" onSubmit={event => { event.preventDefault(); void checkout(); }}>
+              <div className="flex items-start gap-3">
+                <input id="purchase-consent" type="checkbox" required checked={accepted}
+                  disabled={busy !== null} onChange={event => setAccepted(event.target.checked)}
+                  className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
+                <label htmlFor="purchase-consent" className="text-sm text-gray-300 leading-relaxed">
+                  I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Refund Policy</Link>{CONSENT_END}
+                </label>
+              </div>
+              <button type="submit" disabled={!accepted || busy !== null} className="btn-primary w-full justify-center mt-5">
+                {busy ? 'Opening checkout…' : token ? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'}
+              </button>
+            </form>
+          )}
         </div>
 
         <div className="mt-20 max-w-2xl mx-auto">
@@ -294,11 +353,10 @@ export default function Pricing() {
         onClose={() => setModalMode(null)}
         onSwitchMode={setModalMode}
         onSuccess={() => {
-          if (pendingPack) {
-            const p = pendingPack;
-            setPendingPack(null);
-            setTimeout(() => checkout(p), 250);
-          }
+          setModalMode(null);
+          // Require a fresh click using the current authenticated render.
+          // Avoid an automatic checkout with a stale token/consent closure.
+          show('Signed in. Review your purchase and continue to checkout.', 'success');
         }}
       />
     </>

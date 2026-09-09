@@ -1,7 +1,8 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
 import io
@@ -16,7 +17,7 @@ logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
 from models import (
-    User, Generation, StripeEvent, AdminAction, LaunchBonus,
+    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
     DeployServer, Deployment, get_db, create_tables,
 )
 from auth import (
@@ -37,15 +38,17 @@ from ai_generator import (
     expand_script_prompt, UnusableOutputError,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
-from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS
+from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS, CURRENCY
+from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
-    limit_login, limit_register, limit_forgot_password, make_generation_limiter,
+    RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter,
 )
 from email_sender import send_verification_email, send_password_reset_email
 from model_tiers import (
-    TIERS, resolve_tier, tier_model, tier_credits, tier_for_model, usage_cost_usd,
+    TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
+    usage_cost_usd,
 )
 
 # Credits granted on signup. Set to 0: new accounts start with nothing and must
@@ -81,7 +84,13 @@ _dev_origins = [
 _is_dev = os.environ.get("RPFORGE_ENV", "development").lower() == "development"
 _extra = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 _allowed_origins = (_dev_origins if _is_dev else []) + _extra
-if not _allowed_origins:
+# Optional regex allowlist for origins whose exact URL isn't known ahead of time
+# — e.g. Vercel preview deploys, which get a fresh random subdomain every push.
+# Scope it TIGHTLY to your own project (not a bare .*\.vercel\.app, which would
+# let any Vercel-hosted site call this credentialed API). Example value:
+#   CORS_ORIGIN_REGEX=https://rpforge-[a-z0-9]+-project-s-projects-e0aa420a\.vercel\.app
+_origin_regex = os.environ.get("CORS_ORIGIN_REGEX") or None
+if not _allowed_origins and not _origin_regex:
     logger.warning(
         "No CORS origins configured (RPFORGE_ENV=%s, CORS_ORIGINS empty). "
         "Browser clients will be blocked until CORS_ORIGINS is set.",
@@ -91,6 +100,7 @@ if not _allowed_origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
+    allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Stripe-Signature"],
@@ -230,6 +240,12 @@ class ExpandPromptRequest(BaseModel):
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
+    terms_accepted: StrictBool = False
+    terms_version: str = Field(default="", max_length=40)
+    refund_policy_version: str = Field(default="", max_length=40)
+    amount: int = Field(default=0, ge=0)
+    credits: int = Field(default=0, ge=0)
+    currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
 
@@ -359,8 +375,31 @@ async def google_auth(
         db.commit()
         db.refresh(user)
 
+    # A verified Google claim proves this address only, not a different stored email.
+    if normalize_email(user.email) == email and not user.email_verified:
+        user.email_verified = True
+        db.commit()
+        db.refresh(user)
+
     token = create_access_token({"sub": user.id})
     return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
+
+
+verification_resend_limiter = RateLimiter(1, 60, "verification-email")
+
+
+@app.post("/auth/resend-verification", tags=["auth"])
+async def resend_verification(current_user: User = Depends(get_current_user)):
+    if current_user.email_verified:
+        return {"ok": True, "email_verified": True}
+    allowed, retry = verification_resend_limiter.check(str(current_user.id))
+    if not allowed:
+        raise HTTPException(429, detail="Wait before requesting another verification email.",
+                            headers={"Retry-After": str(retry)})
+    sent = await send_verification_email(current_user.email, create_email_token(current_user.id))
+    if not sent:
+        raise HTTPException(503, detail="Verification email could not be sent. Please try again later.")
+    return {"ok": True, "email_verified": False}
 
 
 def _apply_verification(token: str, db: Session) -> bool:
@@ -454,11 +493,55 @@ def _user_dict(user: User) -> dict:
     }
 
 
-def _check_credits(user: User, cost: int = 1):
-    """Gate a generation on the user holding at least `cost` credits (the tier's
-    price). A Standard generation needs 1; an Advanced one needs its full tier
-    cost up front, so a user with 2 credits can't start a 3-credit Advanced run."""
-    if (user.credits or 0) < cost:
+def _resolve_tier_or_400(name: Optional[str]) -> str:
+    """Resolve a user-supplied tier key, rejecting an unknown value with a 400
+    instead of silently falling back to Standard. Empty/None still defaults to
+    Standard (the request field is optional)."""
+    try:
+        return resolve_tier_strict(name)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "unknown_tier",
+                "message": f"Unknown tier '{name}'. Valid tiers: {', '.join(TIERS)}.",
+                "valid_tiers": list(TIERS),
+            },
+        )
+
+
+def _sync_balance(db: Session, user: User):
+    """Reflect the authoritative `credits` value from the DB onto the passed-in
+    `user` object (for the response body / error message). A plain re-read plus
+    attribute set — deliberately NOT db.refresh(user), which raises
+    "not persistent within this Session" when `user` was loaded by a different
+    Session: the SSE path re-fetches its own User via db.get(), and tests inject a
+    detached one."""
+    bal = db.query(User.credits).filter(User.id == user.id).scalar()
+    user.credits = bal if bal is not None else 0
+
+
+def _reserve_credits(db: Session, user: User, cost: int = 1):
+    """Atomic credit HOLD taken up front (the gate). Debits `cost` in a single
+    conditional statement —
+
+        UPDATE users SET credits = credits - cost WHERE id = ? AND credits >= cost
+
+    — and 402s if it matched no row. Gate and debit are one step on purpose: the
+    old read-then-charge-on-success gate let two parallel requests both pass the
+    balance check and each receive a generation for one tier price (an N-for-1
+    exploit, worst on the 6-credit Pro tier). The hold is RELEASED (_refund_credits)
+    on any non-charge outcome — failure, timeout, unusable output, an unanswered
+    chat question, or a client disconnect mid-stream — and simply stays debited on
+    success; nothing decrements a second time (see _save_generation)."""
+    matched = (
+        db.query(User)
+        .filter(User.id == user.id, User.credits >= cost)
+        .update({User.credits: User.credits - cost}, synchronize_session=False)
+    )
+    db.commit()
+    _sync_balance(db, user)  # reflect the (un)changed row on the passed-in object
+    if not matched:
         raise HTTPException(
             status_code=402,
             detail={
@@ -475,15 +558,29 @@ def _check_credits(user: User, cost: int = 1):
         )
 
 
+def _refund_credits(db: Session, user: User, cost: int = 1):
+    """Release a hold taken by _reserve_credits (credits = credits + cost, atomic).
+    Called on every reserved-but-not-charged outcome so credits are never silently
+    kept for a generation the user didn't receive. No-op for cost <= 0."""
+    if cost <= 0:
+        return
+    db.query(User).filter(User.id == user.id).update(
+        {User.credits: User.credits + cost}, synchronize_session=False)
+    db.commit()
+    _sync_balance(db, user)
+
+
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
-                    model: Optional[str] = None, usage: Optional[dict] = None):
+                    model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1):
     """Record a failed generation (never charged — output is None) and surface
-    an explicit no-credit-charged error to the user. Covers every failure path:
-    exceptions, timeouts, model errors, and unusable/empty output. When the
-    failing call still hit Anthropic (e.g. unusable output), `model`/`usage` are
-    recorded so the admin cost view sees the real spend even though 0 credits
-    were charged."""
-    _save_generation(db, user, gen_type, input_params, None, model=model, usage=usage)
+    an explicit no-credit-charged error to the user. Covers every non-streaming
+    failure path: exceptions, timeouts, model errors, and unusable/empty output.
+    `cost` is the tier price held at the gate; passing it through lets
+    _save_generation release the exact hold (a 4-credit Advanced failure must
+    refund 4, not the default 1). When the failing call still hit Anthropic (e.g.
+    unusable output), `model`/`usage` are recorded so the admin cost view sees the
+    real spend even though 0 credits were charged."""
+    _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage)
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
 
 
@@ -499,14 +596,15 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
                      usage: Optional[dict] = None) -> Generation:
-    """Record a generation and charge for it. Successful generations (including
-    truncated ones — the user got output) cost `credits_cost` credits — 1 for
-    Standard, the tier price for Advanced; failed generations (output is None)
-    are recorded for stats but never charged, on either tier.
+    """Record a generation and reconcile its credit hold. Credits are debited up
+    front at the gate (_reserve_credits); this function does NOT debit again —
+    on success it leaves the hold in place, and on failure (output is None) it
+    RELEASES the hold by refunding `credits_cost`. `credits_charged` on the row
+    records what actually stuck: `credits_cost` on success, 0 on failure.
 
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
-    failures. `credits_charged` stores what was actually deducted (0 on failure).
+    failures.
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
@@ -523,10 +621,29 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
-    if charged:
-        user.credits = max(0, (user.credits or 0) - charged)
     db.commit()
     db.refresh(gen)
+    # The gate already debited `credits_cost`. Success keeps that hold; a failure
+    # releases it. There is no second decrement on success — that was the whole
+    # point of moving the debit to the atomic gate.
+    if output is None:
+        _refund_credits(db, user, credits_cost)
+    # Per-generation billing line for post-hoc cost-per-tier analysis. stop_reason
+    # is only known for successful output (which carries `truncated`); truncated-
+    # and-rejected runs (output=None) show stop_reason=n/a here but are logged at
+    # the API boundary (ai_generator._log_scriptforge_call) as stop_reason=max_tokens.
+    # Reasoning/thinking tokens have no separate API field — they are billed inside
+    # output_tokens, so watch output_tokens on Pro.
+    u = usage or {}
+    stop_reason = ("max_tokens" if (output or {}).get("truncated") else "end_turn") \
+        if output is not None else "n/a"
+    logger.info(
+        "generation.billed type=%s tier=%s model=%s input=%s output=%s "
+        "cache_read=%s stop_reason=%s credits_charged=%s",
+        gen_type, tier_for_model(model), model,
+        u.get("input_tokens", 0), u.get("output_tokens", 0),
+        u.get("cache_read_input_tokens", 0), stop_reason, charged,
+    )
     return gen
 
 
@@ -556,6 +673,8 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     correct for an Advanced run that takes minutes: it charges against
     whatever the balance actually is when the stream finishes, not a stale
     snapshot from when it started."""
+    reconciled = False  # True once we've recorded a terminal outcome (success OR
+    # handled failure) that reconciled the gate's hold — see the finally block.
     try:
         result = None
         async for kind, payload in events:
@@ -566,18 +685,44 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             elif kind == "done":
                 result = payload
         user = db.get(User, user_id)
-        gen = _save_generation(db, user, gen_type, input_params, result,
-                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
-        yield _sse({"type": "done", "generation_id": gen.id, "result": result})
+        if result is None:
+            # Stream ended without a usable result — treat as failure, release hold.
+            _save_generation(db, user, gen_type, input_params, None,
+                             credits_cost=cost, model=fallback_model)
+            reconciled = True
+            yield _sse({"type": "error", "message": "AI generation failed. No credit was charged."})
+        else:
+            gen = _save_generation(db, user, gen_type, input_params, result,
+                                   credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
+            reconciled = True
+            yield _sse({"type": "done", "generation_id": gen.id, "result": result,
+                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged})
     except UnusableOutputError as e:
         user = db.get(User, user_id)
-        _save_generation(db, user, gen_type, input_params, None, model=e.model, usage=e.usage)
+        _save_generation(db, user, gen_type, input_params, None,
+                         credits_cost=cost, model=e.model, usage=e.usage)
+        reconciled = True
         yield _sse({"type": "error", "message": f"AI generation failed: {e}. No credit was charged."})
     except Exception:
         logger.exception("%s stream failed", gen_type)
         user = db.get(User, user_id)
-        _save_generation(db, user, gen_type, input_params, None, model=fallback_model)
+        _save_generation(db, user, gen_type, input_params, None,
+                         credits_cost=cost, model=fallback_model)
+        reconciled = True
         yield _sse({"type": "error", "message": "AI generation failed. No credit was charged."})
+    finally:
+        if not reconciled:
+            # The client disconnected (or the task was cancelled) before any terminal
+            # outcome. CancelledError/GeneratorExit are BaseExceptions — they bypass
+            # the `except Exception` handlers above — so without this the gate's hold
+            # would leak. Release it and record the aborted run for stats.
+            try:
+                user = db.get(User, user_id)
+                _refund_credits(db, user, cost)
+                _save_generation(db, user, gen_type, input_params, None,
+                                 credits_cost=0, model=fallback_model)
+            except Exception:
+                logger.exception("%s stream cleanup refund failed", gen_type)
 
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
@@ -600,7 +745,7 @@ async def gen_lore(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_gang_lore(req.name, req.zone, req.style, req.tone)
@@ -621,7 +766,7 @@ async def gen_mission(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_mission(req.mission_type, req.difficulty, req.players, req.setting)
@@ -642,7 +787,7 @@ async def gen_npc(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_npc(req.role, req.personality, req.backstory_depth)
@@ -663,7 +808,7 @@ async def gen_business(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_business(req.business_type, req.is_front, req.gang_name or "")
@@ -684,24 +829,26 @@ async def gen_script(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    tier = resolve_tier(req.model)
+    tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _check_credits(current_user, cost)
+    _reserve_credits(db, current_user, cost)
     output: Optional[dict] = None
     try:
         output = await generate_script(req.description, req.framework, req.features or "", model=model)
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost)
     except Exception:
         logger.exception("script generation failed")
-        _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.", model=model)
+        _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.",
+                        model=model, cost=cost)
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
                            credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
-    return {"generation_id": gen.id, "result": output}
+    return {"generation_id": gen.id, "result": output,
+            "tier": tier, "credits_charged": gen.credits_charged}
 
 
 @app.post("/generate/script/stream", tags=["generate"])
@@ -713,10 +860,10 @@ async def gen_script_stream(
     """SSE twin of /generate/script — same auth, same tier/credit gate (checked
     up front, before the stream opens), same charge-only-on-usable-output rule.
     Streams the model's text live instead of blocking for the full response."""
-    tier = resolve_tier(req.model)
+    tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _check_credits(current_user, cost)
+    _reserve_credits(db, current_user, cost)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
     return StreamingResponse(
         _sse_response(events, db, current_user.id, "script", req.model_dump(), cost, fallback_model=model),
@@ -735,10 +882,10 @@ async def gen_script_chat(
         raise HTTPException(status_code=400, detail="messages array is empty")
     if req.messages[-1].role != "user":
         raise HTTPException(status_code=400, detail="last message must be from the user")
-    tier = resolve_tier(req.model)
+    tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _check_credits(current_user, cost)
+    _reserve_credits(db, current_user, cost)
 
     try:
         output = await chat_script(
@@ -758,7 +905,12 @@ async def gen_script_chat(
         raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
     except Exception:
         logger.exception("script chat generation failed")
-        raise HTTPException(status_code=500, detail="AI generation failed. No credit was charged.")
+        _fail_no_charge(
+            db, current_user, "script",
+            {"framework": req.framework, "features": req.features or "",
+             "messages": [m.model_dump() for m in req.messages], "model": tier},
+            "AI generation failed.", cost=cost,
+        )
 
     if output.get("type") == "script":
         result = output.get("result") or {}
@@ -771,15 +923,20 @@ async def gen_script_chat(
         gen = _save_generation(db, current_user, "script", input_params, result,
                                credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
         return {
-            "generation_id": gen.id,
-            "type":          "script",
-            "result":        result,
+            "generation_id":   gen.id,
+            "type":            "script",
+            "result":          result,
+            "tier":            tier,
+            "credits_charged": gen.credits_charged,
         }
 
-    # Question — don't charge the user yet
+    # Question — not a chargeable generation, so release the hold taken at the gate.
+    _refund_credits(db, current_user, cost)
     return {
         "type": "question",
         "text": output.get("text", ""),
+        "tier": tier,
+        "credits_charged": 0,
     }
 
 
@@ -820,7 +977,7 @@ async def gen_from_prompt(
     db: Session = Depends(get_db),
 ):
     """Final generation step of the prompt-builder flow. Counts toward the limit."""
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_from_prompt(req.prompt, req.content_type, req.length, req.context or {})
@@ -847,7 +1004,7 @@ async def gen_expand_prompt(
     idea = req.idea.strip()
     if len(idea) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
-    _check_credits(current_user)
+    _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await expand_script_prompt(idea, req.framework)
@@ -874,16 +1031,17 @@ async def _run_convert(
     tier = "advanced" if multi else "standard"
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _check_credits(current_user, cost)
+    _reserve_credits(db, current_user, cost)
     output: Optional[dict] = None
     try:
         output = await convert_script(code, from_framework, to_framework, model=model)
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage)
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost)
     except Exception:
         logger.exception("convert generation failed")
-        _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.", model=model)
+        _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.",
+                        model=model, cost=cost)
 
     gen = _save_generation(db, current_user, "convert", input_params, output,
                            credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
@@ -914,7 +1072,7 @@ async def gen_convert_stream(
     tier = "advanced" if multi else "standard"
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _check_credits(current_user, cost)
+    _reserve_credits(db, current_user, cost)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
     return StreamingResponse(
         _sse_response(events, db, current_user.id, "convert", req.model_dump(), cost, fallback_model=model),
@@ -1354,6 +1512,7 @@ async def credit_packs():
             "credits":      p["credits"],
             "amount_cents": p["amount_cents"],
             "label":        p["label"],
+            "currency":     CURRENCY,
         }
         for key, p in CREDIT_PACKS.items()
     }
@@ -1378,20 +1537,38 @@ async def launch_bonus_status(db: Session = Depends(get_db)):
 async def credits_purchase(
     req: PurchaseRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
+    if not req.terms_accepted:
+        raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
+    if req.terms_version != TERMS_VERSION or req.refund_policy_version != REFUND_POLICY_VERSION:
+        raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
+    pack = CREDIT_PACKS.get(req.pack)
+    if not pack:
+        raise HTTPException(status_code=400, detail="Unknown credit pack.")
+    if req.amount != pack["amount_cents"] or req.currency != CURRENCY or req.credits != pack["credits"]:
+        raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
+    purchase = Purchase(
+        id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
+        credits_purchased=pack["credits"], amount=pack["amount_cents"], currency=CURRENCY,
+        terms_accepted=True, terms_version=TERMS_VERSION,
+        refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
+        accepted_at=datetime.utcnow(),
+    )
+    db.add(purchase)
+    db.commit()  # Preserve consent even if Stripe times out or the client disconnects.
     try:
-        url = await create_credit_checkout(
-            pack=req.pack,
-            user_email=current_user.email,
-            user_id=current_user.id,
-            success_url=req.success_url,
-            cancel_url=req.cancel_url,
+        session = await create_credit_checkout(
+            pack=req.pack, user_email=current_user.email, user_id=current_user.id,
+            success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
         )
-        return {"checkout_url": url}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        # Only attach the session: a fast webhook may already have fulfilled it.
+        purchase.stripe_session_id = session["id"]
+        db.commit()
+        return {"checkout_url": session["url"]}
     except Exception:
-        logger.exception("stripe checkout creation failed")
+        db.rollback()
+        logger.exception("stripe checkout creation failed for purchase %s", purchase.id)
         raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
 
 
@@ -1417,38 +1594,106 @@ def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str]) -> int
 
 
 def _apply_credit_purchase(db: Session, event: dict) -> bool:
-    """Grant credits for a completed checkout. Idempotent per Stripe event id —
-    Stripe retries webhook delivery on any non-2xx, and a retry must not grant
-    credits twice. The launch-promo bonus (if any) is granted in this same
-    transaction. Returns True when credits were granted."""
-    if event.get("type") != "checkout.session.completed":
-        return False
+    """Atomically record a paid session and grant it once, including its bonus.
 
+    Keep the existing event guard; also deduplicate by session because different
+    events can refer to the same payment. User row locks serialize purchases on
+    Postgres; unique constraints plus rollback protect racing SQLite deliveries.
+    """
+    if event.get("type") not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        return False
     event_id = event.get("id")
-    if event_id and db.query(StripeEvent).filter(StripeEvent.id == event_id).first():
+    session_obj = event.get("data", {}).get("object", {})
+    session_id = session_obj.get("id")
+    if not event_id or not session_id or session_obj.get("payment_status") != "paid":
         return False
-
-    session_obj = event["data"]["object"]
-    meta = session_obj.get("metadata", {}) or {}
-    user_id_str = meta.get("user_id")
+    if session_obj.get("mode") != "payment":
+        return False
+    if db.query(StripeEvent).filter_by(id=event_id).first():
+        return False
+    meta = session_obj.get("metadata") or {}
     try:
-        credits = int(meta.get("credits", 0))
+        user_id = int(meta.get("user_id", ""))
+        credits = int(meta.get("credits", ""))
     except (TypeError, ValueError):
-        credits = 0
-    if not user_id_str or credits <= 0:
+        return False
+    if credits <= 0:
         return False
 
-    user = db.query(User).filter(User.id == int(user_id_str)).first()
+    user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
         return False
+    purchase_id = meta.get("purchase_id")
+    purchase = db.query(Purchase).filter_by(id=purchase_id).first() if purchase_id else (
+        db.query(Purchase).filter_by(stripe_session_id=session_id).first()
+    )
+    if purchase and purchase.granted_at is not None:
+        return False
+    if purchase_id and not purchase:
+        # Missing local evidence is an operational failure: ask Stripe to retry.
+        raise RuntimeError("Checkout purchase record is missing")
+    if purchase:
+        if (purchase.user_id != user_id or purchase.pack != meta.get("pack")
+                or purchase.credits_purchased != credits
+                or purchase.stripe_session_id not in (None, session_id)):
+            raise RuntimeError("Checkout metadata does not match purchase")
+        expected_amount, expected_currency = purchase.amount, purchase.currency
+    else:
+        # Sessions opened before rollout have no purchase_id or consent evidence.
+        pack = CREDIT_PACKS.get(meta.get("pack"))
+        if not pack or pack["credits"] != credits:
+            return False
+        expected_amount, expected_currency = pack["amount_cents"], CURRENCY
+    if (session_obj.get("amount_total") != expected_amount
+            or session_obj.get("currency") != expected_currency):
+        raise RuntimeError("Paid checkout amount/currency does not match purchase")
 
-    bonus = _maybe_launch_bonus(db, user, event_id)
-    user.credits = (user.credits or 0) + credits + bonus
-    user.stripe_customer_id = session_obj.get("customer") or user.stripe_customer_id
-    if event_id:
+    if not purchase:
+        purchase = Purchase(
+            id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
+            credits_purchased=credits, amount=expected_amount, currency=expected_currency,
+        )
+        db.add(purchase)
+    purchase.stripe_session_id = session_id
+    purchase.stripe_payment_intent_id = session_obj.get("payment_intent")
+    purchase.stripe_customer_id = session_obj.get("customer")
+    purchase.stripe_event_id = event_id
+    purchase.amount_paid = session_obj["amount_total"]
+    purchase.paid_currency = session_obj["currency"]
+    presentment = session_obj.get("presentment_details") or {}
+    purchase.presentment_amount = presentment.get("presentment_amount")
+    purchase.presentment_currency = presentment.get("presentment_currency")
+    purchase.purchased_at = datetime.utcfromtimestamp(event["created"]) if event.get("created") else None
+    try:
+        # Flush session uniqueness before any balance mutation. Rollback includes
+        # the event, purchase, balance and bonus together if another worker wins.
+        db.flush()
+        claimed = db.query(Purchase).filter(
+            Purchase.id == purchase.id, Purchase.granted_at.is_(None),
+        ).update({Purchase.granted_at: datetime.utcnow(), Purchase.payment_status: "paid"},
+                 synchronize_session=False)
+        if not claimed:
+            db.rollback()
+            return False
+        bonus = _maybe_launch_bonus(db, user, event_id)
+        purchase.bonus_credits = bonus
+        purchase.credits_granted = credits + bonus
+        db.query(User).filter_by(id=user_id).update(
+            {User.credits: User.credits + credits + bonus,
+             User.stripe_customer_id: session_obj.get("customer") or user.stripe_customer_id},
+            synchronize_session=False,
+        )
         db.add(StripeEvent(id=event_id))
-    db.commit()
-    return True
+        db.commit()
+        db.refresh(user)
+        return True
+    except IntegrityError:
+        db.rollback()
+        if (db.query(StripeEvent).filter_by(id=event_id).first()
+                or db.query(Purchase).filter(Purchase.stripe_session_id == session_id,
+                                             Purchase.granted_at.isnot(None)).first()):
+            return False
+        raise
 
 
 @app.post("/stripe/webhook", tags=["credits"])

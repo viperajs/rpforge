@@ -57,6 +57,42 @@ class StripeEvent(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class Purchase(Base):
+    """One checkout attempt and its fulfillment evidence; no card data or IPs.
+
+    Created before contacting Stripe. Legacy sessions may be recorded with NULL
+    consent (unknown), never fabricated acceptance. New table: create_all handles
+    existing SQLite/Postgres deployments without altering their historical rows.
+    """
+    __tablename__ = "purchases"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    stripe_session_id = Column(String, unique=True, nullable=True)
+    stripe_payment_intent_id = Column(String, nullable=True, index=True)
+    stripe_customer_id = Column(String, nullable=True)
+    stripe_event_id = Column(String, nullable=True)
+    pack = Column(String, nullable=False)
+    credits_purchased = Column(Integer, nullable=False)
+    amount = Column(Integer, nullable=False)  # quoted amount in minor units
+    currency = Column(String, nullable=False)
+    amount_paid = Column(Integer, nullable=True)
+    paid_currency = Column(String, nullable=True)
+    presentment_amount = Column(Integer, nullable=True)
+    presentment_currency = Column(String, nullable=True)
+    terms_accepted = Column(Boolean, nullable=True)
+    terms_version = Column(String, nullable=True)
+    refund_policy_version = Column(String, nullable=True)
+    consent_text = Column(Text, nullable=True)
+    accepted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    purchased_at = Column(DateTime, nullable=True)  # successful Stripe event time
+    granted_at = Column(DateTime, nullable=True)
+    credits_granted = Column(Integer, default=0, nullable=False)  # includes bonus
+    bonus_credits = Column(Integer, default=0, nullable=False)
+    payment_status = Column(String, default="pending", nullable=False)
+
+
 class LaunchBonus(Base):
     """Audit record for the launch promo: one row per user who received the
     'first N paying customers' bonus. The row's existence is what makes the

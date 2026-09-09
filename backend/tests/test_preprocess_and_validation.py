@@ -166,6 +166,29 @@ class PreprocessDescriptionTest(unittest.TestCase):
         pre = preprocess_description("garage script but no database", "QBCore")
         self.assertFalse(pre["needs_database"])
 
+    def test_brief_garage_request_does_not_reintroduce_forbidden_defaults(self):
+        pre = preprocess_description("garage without a database and without NUI", "QBCore")
+        self.assertFalse(pre["needs_database"])
+        self.assertFalse(pre["needs_nui"])
+        hints = "\n".join(pre["hints"])
+        self.assertNotIn("oxmysql", hints)
+        self.assertNotIn("NUI list", hints)
+        self.assertIn("No NUI needed", hints)
+        self.assertIn("No database needed", hints)
+        self.assertIn("complete garage resource", hints)
+
+    def test_each_override_avoids_conflicting_default_spec(self):
+        for idea, forbidden in (
+            ("garage with no database", "Store owned vehicles per player in the database"),
+            ("garage with no NUI", "NUI list of stored vehicles"),
+            ("phone without a database", "persisted per player in the database"),
+            ("shop without NUI", "NUI shop menu"),
+            ("HUD with database persistence", "no database, config.lua"),
+        ):
+            with self.subTest(idea=idea):
+                hints = "\n".join(preprocess_description(idea, "QBCore")["hints"])
+                self.assertNotIn(forbidden, hints)
+
     def test_detailed_prompt_gets_no_vague_hint(self):
         detailed = (
             "Build a garage system with three fixed locations, vehicle storage in "
@@ -228,11 +251,11 @@ class ValidateScriptFilesTest(unittest.TestCase):
         errors = validate_script_files(files)
         self.assertTrue(any("game 'gta5'" in e for e in errors))
 
-    def test_bare_settimeout_flagged(self):
+    def test_bare_settimeout_accepted(self):
         files = self._good()
         files[2]["content"] += "SetTimeout(1000, function() end)\n"
         errors = validate_script_files(files)
-        self.assertTrue(any("SetTimeout" in e and "client.lua" in e for e in errors))
+        self.assertFalse(any("SetTimeout" in e for e in errors))
 
     def test_citizen_settimeout_ok(self):
         files = self._good()
@@ -283,67 +306,17 @@ NUI_MANIFEST = (
 )
 
 
-class NuiFocusMismatchTest(unittest.TestCase):
-    def _files_with(self, html_body, focus_call):
-        return _files(
-            ("fxmanifest.lua", NUI_MANIFEST),
-            ("client.lua", f"local function openPanel()\n    {focus_call}\n    SendNUIMessage({{action = 'open'}})\nend\n"),
-        ) + [{"name": "html/index.html", "language": "html", "content": html_body}]
-
-    def test_search_box_in_read_only_looking_panel_flagged(self):
-        # Exact reported shape: an online-players panel that looks read-only
-        # but has a search box, opened with SetNuiFocus(true, false).
-        html = (
-            "<div class='players-panel'>\n"
-            "  <input type=\"text\" id=\"search\" placeholder=\"Search players...\">\n"
-            "  <ul id=\"player-list\"></ul>\n"
-            "</div>\n"
-        )
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertTrue(any(
-            "html/index.html" in e and "SetNuiFocus(true, false)" in e and "NUI FOCUS RULES" in e
-            for e in errors
-        ))
-
-    def test_same_panel_with_correct_focus_not_flagged(self):
-        html = (
-            "<div class='players-panel'>\n"
-            "  <input type=\"text\" id=\"search\" placeholder=\"Search players...\">\n"
-            "  <ul id=\"player-list\"></ul>\n"
-            "</div>\n"
-        )
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, true)"))
-        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_truly_read_only_panel_not_flagged(self):
-        html = "<div class='players-panel'>\n  <ul id=\"player-list\"></ul>\n</div>\n"
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_bare_input_defaults_to_text_and_is_flagged(self):
-        html = "<input id='search'>"  # no type= — HTML default is text
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_textarea_flagged(self):
-        html = "<textarea id='note'></textarea>"
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_contenteditable_flagged(self):
-        html = "<div contenteditable='true' id='note'></div>"
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertTrue(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_contenteditable_false_not_flagged(self):
-        html = "<div contenteditable='false' id='note'></div>"
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
-
-    def test_checkbox_input_not_flagged(self):
-        html = "<input type='checkbox' id='toggle'>"
-        errors = validate_script_files(self._files_with(html, "SetNuiFocus(true, false)"))
-        self.assertFalse(any("NUI FOCUS RULES" in e for e in errors))
+class NuiKeyboardFocusTest(unittest.TestCase):
+    def test_keyboard_input_does_not_require_mouse_cursor(self):
+        for html in ("<input>", "<textarea></textarea>", "<div contenteditable='true'></div>"):
+            for cursor in ("false", "true"):
+                with self.subTest(html=html, cursor=cursor):
+                    files = _files(
+                        ("fxmanifest.lua", NUI_MANIFEST),
+                        ("client.lua", f"SetNuiFocus(true, {cursor})\n"),
+                    ) + [{"name": "html/index.html", "language": "html", "content": html}]
+                    errors = validate_script_files(files)
+                    self.assertFalse(any("focus" in e.lower() for e in errors), errors)
 
 
 # ─── Reasoning-artifact leakage (CODE HYGIENE) ────────────────────────────────
@@ -558,7 +531,7 @@ class CompleteValidatedTest(unittest.TestCase):
         async def fake_complete(messages, model=None):
             # Correction message must carry the failure patterns.
             self.assertIn("gtav", messages[-1]["content"])
-            self.assertIn("SetTimeout", messages[-1]["content"])
+            self.assertNotIn("SetTimeout", messages[-1]["content"])
             self.assertEqual(messages[-2]["role"], "assistant")
             return GOOD_RAW, False, {"output_tokens": 10}
 
@@ -572,17 +545,15 @@ class CompleteValidatedTest(unittest.TestCase):
         # Usage accumulates across the initial call + the retry.
         self.assertEqual(out["usage"]["output_tokens"], 15)
 
-    def test_retry_still_failing_reports_unvalidated(self):
-        async def fake_complete(messages, model=None):
-            return BAD_RAW, False, {}
-
-        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake_complete) as m:
-            out = self._run(ai_generator._complete_validated(
-                [{"role": "user", "content": "x"}], BAD_RAW, False, {},
-            ))
-        self.assertEqual(m.call_count, 1)  # exactly one retry, never more
-        self.assertFalse(out["validated"])
-        self.assertTrue(out["validation_errors"])
+    def test_retry_still_failing_raises_with_total_usage(self):
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(return_value=(BAD_RAW, False, {"output_tokens": 10}))) as m:
+            with self.assertRaises(ai_generator.UnusableOutputError) as caught:
+                self._run(ai_generator._complete_validated(
+                    [{"role": "user", "content": "x"}], BAD_RAW, False, {"output_tokens": 5},
+                ))
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual(caught.exception.usage["output_tokens"], 15)
 
     def test_truncated_output_never_retries(self):
         with mock.patch.object(ai_generator, "_claude_complete") as m:

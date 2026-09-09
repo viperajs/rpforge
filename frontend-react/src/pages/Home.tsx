@@ -79,7 +79,7 @@ export default function Home() {
             <a href="#demo" className="btn-outline text-base px-8 py-3.5">See It In Action ↓</a>
           </div>
 
-          <p className="text-[#3f3f50] text-sm">No subscription · 1 credit = 1 generation · Credits never expire</p>
+          <p className="text-[#3f3f50] text-sm">No subscription · Generations from 1 credit · Credits never expire</p>
         </motion.div>
 
         <motion.div
@@ -256,7 +256,7 @@ export default function Home() {
             <h2 className="text-3xl sm:text-4xl font-black mb-4 tracking-tight font-display">
               Pay As You Build
             </h2>
-            <p className="text-[#71717a]">No subscription — buy credits once, spend them whenever. 1 credit = 1 generation.</p>
+            <p className="text-[#71717a]">No subscription — buy credits once, spend them whenever. ScriptForge: Standard 1 credit, Advanced 4 credits, RPForge 2.0 6 credits per generation.</p>
           </motion.div>
 
           <div className="grid sm:grid-cols-3 gap-5">

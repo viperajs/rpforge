@@ -25,9 +25,9 @@ import type { ConvertOutput, ScriptOutput } from '../types';
  * (/generate/script/stream, /convert/stream) so the UI can show code
  * appearing in real time instead of a spinner; zip-upload conversion stays on
  * the plain /generate/convert/zip request (no live text to show for it).
- * Credit rules are untouched either way: the backend deducts on a usable
- * 'done'/success only, nothing on failure — this store just consumes the same
- * outcome and the same refresh hooks as before.
+ * The backend reserves the tier's credits up front and refunds failures.
+ * Refresh the balance after either outcome so a temporary hold seen while
+ * navigating never leaves the UI showing a stale balance after a refund.
  */
 
 /** File currently being written, as reported by the stream's file_start
@@ -153,14 +153,14 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
         }
         if (!result) throw new Error('Stream ended without a result');
         setScript({ ...IDLE_SCRIPT, result, generationId, antiTamper, tier });
-        refreshUser();
-        notifyCreditsChanged();
         show('Script generated!', 'success');
       } catch (err) {
         const msg = handleError(err, 'Generation failed');
         setScript({ ...IDLE_SCRIPT, error: msg });
       } finally {
         scriptInFlight.current = false;
+        refreshUser();
+        notifyCreditsChanged();
       }
     })();
   }, [refreshUser, show, handleError]);
@@ -192,14 +192,14 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
         }
         if (!result) throw new Error('Stream ended without a result');
         setConvert({ ...IDLE_CONVERT, result });
-        refreshUser();
-        notifyCreditsChanged();
         show('Script converted!', 'success');
       } catch (err) {
         const msg = handleError(err, 'Conversion failed');
         setConvert({ ...IDLE_CONVERT, error: msg });
       } finally {
         convertInFlight.current = false;
+        refreshUser();
+        notifyCreditsChanged();
       }
     })();
   }, [refreshUser, show, handleError]);
@@ -216,14 +216,14 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
         fd.append('to_framework', to_framework);
         const json = await apiFetchForm<{ result: ConvertOutput }>('/generate/convert/zip', fd);
         setConvert({ ...IDLE_CONVERT, result: json.result });
-        refreshUser();
-        notifyCreditsChanged();
         show('Resource converted!', 'success');
       } catch (err) {
         const msg = handleError(err, 'Conversion failed');
         setConvert({ ...IDLE_CONVERT, error: msg });
       } finally {
         convertInFlight.current = false;
+        refreshUser();
+        notifyCreditsChanged();
       }
     })();
   }, [refreshUser, show, handleError]);

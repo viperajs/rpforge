@@ -62,57 +62,87 @@ class CreditPacksTest(unittest.TestCase):
         self.assertEqual(per_cr["studio"], 32.0)    # −36% vs Starter
 
 
-# ─── Credit gate ──────────────────────────────────────────────────────────────
+# ─── Credit gate = atomic hold (reserve / refund) ─────────────────────────────
 
-class CheckCreditsTest(unittest.TestCase):
+class ReserveCreditsTest(unittest.TestCase):
     def test_zero_credits_raises_402(self):
         db, _ = make_session()
         user = make_user(db, credits=0)
         with self.assertRaises(HTTPException) as ctx:
-            main._check_credits(user)
+            main._reserve_credits(db, user)
         self.assertEqual(ctx.exception.status_code, 402)
         self.assertEqual(ctx.exception.detail["error"], "insufficient_credits")
+        self.assertEqual(user.credits, 0)  # a rejected hold debits nothing
 
-    def test_none_credits_treated_as_zero(self):
-        db, _ = make_session()
-        user = make_user(db)
-        user.credits = None
-        with self.assertRaises(HTTPException):
-            main._check_credits(user)
-
-    def test_one_credit_passes(self):
+    def test_one_credit_passes_and_debits(self):
         db, _ = make_session()
         user = make_user(db, credits=1)
-        main._check_credits(user)  # must not raise
+        main._reserve_credits(db, user)     # must not raise
+        self.assertEqual(user.credits, 0)   # the hold is debited atomically at the gate
+
+    def test_insufficient_for_tier_price_holds_nothing(self):
+        db, _ = make_session()
+        user = make_user(db, credits=5)
+        with self.assertRaises(HTTPException):
+            main._reserve_credits(db, user, cost=6)   # Pro needs 6
+        self.assertEqual(user.credits, 5)             # unchanged
+
+    def test_second_hold_on_exact_balance_is_rejected(self):
+        """The exploit fix, deterministic form: two 6-credit holds against a
+        6-credit balance. The first debits to 0; the second cannot cover and
+        402s. `UPDATE ... WHERE credits >= cost` is what makes the second one
+        fail instead of driving the balance negative — the read-then-charge gate
+        it replaced let both through."""
+        db, _ = make_session()
+        user = make_user(db, credits=6)
+        main._reserve_credits(db, user, cost=6)
+        self.assertEqual(user.credits, 0)
+        with self.assertRaises(HTTPException) as ctx:
+            main._reserve_credits(db, user, cost=6)
+        self.assertEqual(ctx.exception.status_code, 402)
+        self.assertEqual(user.credits, 0)             # never negative
+
+    def test_refund_releases_the_hold(self):
+        db, _ = make_session()
+        user = make_user(db, credits=6)
+        main._reserve_credits(db, user, cost=6)   # → 0
+        main._refund_credits(db, user, cost=6)    # → 6
+        self.assertEqual(user.credits, 6)
 
 
-# ─── Deduction rules ──────────────────────────────────────────────────────────
+# ─── Hold reconciliation in _save_generation ──────────────────────────────────
+# The gate (_reserve_credits) already debited the tier price. _save_generation
+# does NOT debit again: on success the hold stays, on failure it is refunded.
 
 class DeductionTest(unittest.TestCase):
-    def test_success_deducts_one(self):
+    def test_success_keeps_the_hold(self):
         db, _ = make_session()
         user = make_user(db, credits=5)
+        main._reserve_credits(db, user)                       # gate debits → 4
         main._save_generation(db, user, "script", {"d": 1}, {"files": []})
-        self.assertEqual(user.credits, 4)
+        self.assertEqual(user.credits, 4)                     # no second decrement
 
-    def test_failure_never_deducts(self):
+    def test_failure_refunds_the_hold(self):
         db, _ = make_session()
         user = make_user(db, credits=5)
+        main._reserve_credits(db, user)                       # gate debits → 4
         main._save_generation(db, user, "script", {"d": 1}, None)
-        self.assertEqual(user.credits, 5)
-        # failure is still recorded for admin stats
-        self.assertEqual(db.query(Generation).count(), 1)
+        self.assertEqual(user.credits, 5)                     # hold released
+        g = db.query(Generation).one()                        # still recorded for stats
+        self.assertEqual(g.credits_charged, 0)
 
-    def test_truncated_output_still_deducts(self):
+    def test_truncated_output_keeps_the_hold(self):
         db, _ = make_session()
         user = make_user(db, credits=5)
+        main._reserve_credits(db, user)                       # → 4
         main._save_generation(db, user, "script", {"d": 1}, {"files": [], "truncated": True})
-        self.assertEqual(user.credits, 4)
+        self.assertEqual(user.credits, 4)                     # truncated-but-usable still charges
 
-    def test_never_goes_negative(self):
+    def test_gate_never_goes_negative(self):
         db, _ = make_session()
         user = make_user(db, credits=0)
-        main._save_generation(db, user, "script", {"d": 1}, {"files": []})
+        with self.assertRaises(HTTPException):
+            main._reserve_credits(db, user)                   # can't hold what isn't there
         self.assertEqual(user.credits, 0)
 
 
@@ -123,8 +153,12 @@ def checkout_event(user_id, credits, event_id="evt_1", customer="cus_1"):
         "id": event_id,
         "type": "checkout.session.completed",
         "data": {"object": {
+            "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
+            "payment_intent": "pi_" + event_id,
+            "amount_total": next(p["amount_cents"] for p in CREDIT_PACKS.values() if p["credits"] == credits),
+            "currency": "eur",
             "customer": customer,
-            "metadata": {"user_id": str(user_id), "pack": "starter", "credits": str(credits)},
+            "metadata": {"user_id": str(user_id), "pack": next(k for k, p in CREDIT_PACKS.items() if p["credits"] == credits), "credits": str(credits)},
         }},
     }
 
@@ -231,6 +265,9 @@ class WebhookEndpointTest(unittest.TestCase):
             "type": "checkout.session.completed",
             "data": {"object": {
                 "object": "checkout.session",
+                "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
+                "payment_intent": "pi_" + event_id,
+                "amount_total": 500, "currency": "eur",
                 "customer": "cus_http",
                 "metadata": {"user_id": str(user_id), "pack": "starter",
                              "credits": str(credits)},

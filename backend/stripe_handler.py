@@ -1,6 +1,6 @@
 """Stripe integration — prepaid credit packs (one-time payments).
 
-1 credit = 1 generation, no expiry, no subscription. Starter lists at €0.50/credit;
+Generation cost depends on the tool/tier; no expiry or subscription. Starter lists at €0.50/credit;
 larger packs discount the per-credit price (Builder €0.36, Studio €0.32). Prices
 are set inline via price_data, so no products need to exist in the Stripe dashboard.
 Charged in EUR (base + settlement — matches a EUR payout account); Stripe Adaptive
@@ -31,18 +31,27 @@ async def create_credit_checkout(
     user_id: int,
     success_url: str,
     cancel_url: str,
-) -> str:
+    purchase_id: str,
+) -> dict:
     p = CREDIT_PACKS.get(pack)
     if not p:
         raise ValueError(f"Unknown credit pack: '{pack}'")
 
+    metadata = {
+        "user_id": str(user_id), "pack": pack, "credits": str(p["credits"]),
+        "purchase_id": purchase_id,
+    }
     session = stripe.checkout.Session.create(
         payment_method_types=["card"],
         line_items=[{
             "price_data": {
                 "currency": CURRENCY,
                 "unit_amount": p["amount_cents"],
-                "product_data": {"name": f"RP Forge {p['label']}"},
+                "product_data": {
+                    "name": f"RPForge {p['label']}",
+                    "description": "Prepaid virtual credits for AI generation within RPForge only. "
+                                   "No expiry or cash value; cannot be withdrawn or exchanged for money.",
+                },
             },
             "quantity": 1,
         }],
@@ -50,13 +59,12 @@ async def create_credit_checkout(
         success_url=success_url,
         cancel_url=cancel_url,
         customer_email=user_email,
-        metadata={
-            "user_id": str(user_id),
-            "pack":    pack,
-            "credits": str(p["credits"]),
-        },
+        client_reference_id=str(user_id),
+        metadata=metadata,
+        payment_intent_data={"metadata": metadata},
+        idempotency_key=f"rpforge-purchase-{purchase_id}",
     )
-    return session.url  # type: ignore[return-value]
+    return {"id": session.id, "url": session.url}
 
 
 async def handle_webhook(payload: bytes, sig_header: str) -> dict:
@@ -72,4 +80,4 @@ async def handle_webhook(payload: bytes, sig_header: str) -> dict:
         raise ValueError(f"Invalid payload: {e}")
 
     # id lets the webhook endpoint deduplicate Stripe's delivery retries.
-    return {"id": event["id"], "type": event["type"], "data": event["data"]}
+    return {"id": event["id"], "type": event["type"], "created": event.get("created"), "data": event["data"]}

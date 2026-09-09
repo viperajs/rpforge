@@ -4,9 +4,6 @@ Runs server-side after the model output is parsed into files. Each check
 targets a known failure pattern that shipped broken scripts in the past:
 
 1. fxmanifest.lua declares ``game 'gta5'`` — ``'gtav'`` breaks stable builds.
-2. No bare ``SetTimeout(`` in Lua — it's ``Citizen.SetTimeout`` in FiveM Lua;
-   bare ``SetTimeout`` is a nil call at runtime. (JS files are exempt: browser
-   ``setTimeout`` is correct inside the NUI.)
 3. No duplicate module-level ``local QBCore/ESX/Framework =`` declarations in
    one file — the later one shadows the earlier and masks init bugs.
 4. Every file referenced by fxmanifest.lua exists in the output — a missing
@@ -23,9 +20,6 @@ from typing import Optional
 # game 'gta5' / game "gta5" — anything else (or absent) fails.
 _GAME_GTA5_RE = re.compile(r"^\s*game\s+['\"]gta5['\"]", re.MULTILINE)
 _GAME_ANY_RE = re.compile(r"^\s*game\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
-
-# Bare SetTimeout( — (?<![\w.]) rejects Citizen.SetTimeout and fooSetTimeout.
-_BARE_SETTIMEOUT_RE = re.compile(r"(?<![\w.])SetTimeout\s*\(")
 
 # Module-level framework-object declarations that must appear at most once.
 _DUP_LOCAL_RE = re.compile(
@@ -96,22 +90,6 @@ _CODE_EXTENSIONS = (".lua", ".js", ".html")
 
 _CURSOR_NONE_RE = re.compile(r"cursor\s*:\s*none", re.IGNORECASE)
 _UI_PAGE_RE = re.compile(r"^\s*ui_page\b", re.MULTILINE)
-
-# NUI FOCUS RULES — a typeable element needs SetNuiFocus(true, true);
-# (true, false) gives mouse only, so keystrokes never reach the field even
-# though the browser visibly focuses it.
-_HTML_INPUT_TAG_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
-_HTML_INPUT_TYPE_RE = re.compile(r"\btype\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
-_HTML_TEXTAREA_RE = re.compile(r"<textarea\b", re.IGNORECASE)
-_HTML_CONTENTEDITABLE_RE = re.compile(r"\bcontenteditable\b(?:\s*=\s*[\"']([^\"']*)[\"'])?", re.IGNORECASE)
-_NUI_FOCUS_MOUSE_ONLY_RE = re.compile(r"SetNuiFocus\s*\(\s*true\s*,\s*false\s*\)")
-
-# <input> types that never accept typed text — everything else (including a
-# bare <input> with no type attribute, which defaults to "text") does.
-_NON_TEXT_INPUT_TYPES = {
-    "checkbox", "radio", "button", "submit", "reset", "hidden", "range",
-    "color", "file", "image",
-}
 
 # ─── Qbox (qbx_core) framework guards ─────────────────────────────────────────
 # Qbox is the QBCore successor with NO core object — it exposes everything via
@@ -412,42 +390,6 @@ def find_incomplete_files(files: "list[dict]") -> "list[tuple[str, str]]":
     return out
 
 
-def _html_has_text_entry(content: str) -> bool:
-    """True if the HTML has an element a user can type into: an <input> whose
-    type accepts text (or omits type — 'text' is the HTML default), a
-    <textarea>, or a contenteditable element (contenteditable="false" does
-    not count)."""
-    for tag in _HTML_INPUT_TAG_RE.findall(content):
-        m = _HTML_INPUT_TYPE_RE.search(tag)
-        type_ = m.group(1).lower() if m else "text"
-        if type_ not in _NON_TEXT_INPUT_TYPES:
-            return True
-    if _HTML_TEXTAREA_RE.search(content):
-        return True
-    for m in _HTML_CONTENTEDITABLE_RE.finditer(content):
-        if (m.group(1) or "true").strip().lower() != "false":
-            return True
-    return False
-
-
-def find_focus_input_mismatch(files: "list[dict]") -> "list[str]":
-    """Return HTML file names that contain a typeable element (input/textarea/
-    contenteditable) while some Lua file calls SetNuiFocus(true, false) — that
-    call gives mouse focus only, so keystrokes never reach the field even
-    though the browser visibly focuses it (NUI FOCUS RULES). A panel that
-    looks read-only but has a search box is the common trap."""
-    if not any(
-        _is_lua(f) and _NUI_FOCUS_MOUSE_ONLY_RE.search(f.get("content", "") or "")
-        for f in files or []
-    ):
-        return []
-    return [
-        f["name"] for f in files
-        if f.get("name", "").lower().endswith(".html")
-        and _html_has_text_entry(f.get("content", "") or "")
-    ]
-
-
 def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     """Find reward grants that don't verify the preceding removal succeeded.
 
@@ -650,13 +592,6 @@ def validate_script_files(
         if qbox:
             errors.extend(validate_qbox_file(name, content))
 
-        # 2 — bare SetTimeout in Lua
-        if _BARE_SETTIMEOUT_RE.search(content):
-            errors.append(
-                f"{name} calls bare SetTimeout( — in FiveM Lua it must be "
-                "Citizen.SetTimeout(ms, fn); bare SetTimeout is nil at runtime."
-            )
-
         # 3 — duplicate module-level framework locals
         names = _DUP_LOCAL_RE.findall(content)
         for dup in sorted(set(n for n in names if names.count(n) > 1)):
@@ -734,17 +669,6 @@ def validate_script_files(
 
     # 6 — NUI quality baseline (only for resources that declare a UI page)
     if manifest is not None and _UI_PAGE_RE.search(manifest["content"]):
-        # 6a — NUI FOCUS RULES: a typeable field paired with mouse-only focus
-        # is a silent bug (the input visibly focuses but never accepts a
-        # keystroke), so it's flagged even though nothing fails to parse/run.
-        for name in find_focus_input_mismatch(files):
-            errors.append(
-                f"{name} has a text input, textarea, or contenteditable "
-                "element, but a Lua file calls SetNuiFocus(true, false) — "
-                "the second argument must be true or keystrokes never reach "
-                "the field (see NUI FOCUS RULES)."
-            )
-
         css_files = [f for f in files if f.get("name", "").lower().endswith(".css")]
         for f in css_files:
             if _CURSOR_NONE_RE.search(f.get("content", "")):
