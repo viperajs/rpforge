@@ -58,11 +58,9 @@ const pages = {
 
 export default function Legal({ page }: { page: keyof typeof pages }) {
   const content = pages[page];
+  // Title, description and canonical come from RouteSeo (src/lib/seo.ts).
   useEffect(() => {
-    const previous = document.title;
-    document.title = `${content.title} | RPForge`;
     window.scrollTo(0, 0);
-    return () => { document.title = previous; };
   }, [content.title]);
   return (
     <article className="max-w-3xl mx-auto px-4 py-12 sm:py-16 text-gray-300 leading-relaxed">

@@ -1,0 +1,185 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    color: #e9edf2;
+}
+
+.hidden { display: none !important; }
+
+@keyframes panel-in {
+    from { opacity: 0; transform: translate(-50%, -46%) scale(0.94); }
+    to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+@keyframes panel-out {
+    from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    to   { opacity: 0; transform: translate(-50%, -52%) scale(0.95); }
+}
+
+@keyframes row-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes progress-in {
+    from { opacity: 0; transform: translate(-50%, 14px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes bar-pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.72; }
+}
+
+#panel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 320px;
+    background: #14171c;
+    border: 1px solid #262c34;
+    border-radius: 8px;
+    padding: 14px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    animation: panel-in 180ms ease-out both;
+}
+
+#panel.closing {
+    animation: panel-out 150ms ease-in both;
+}
+
+#header {
+    border-bottom: 1px solid #262c34;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+}
+
+#title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: #4aa8ff;
+    transition: color 150ms ease;
+}
+
+.service {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    background: #1b1f26;
+    border: 1px solid #262c34;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    color: #e9edf2;
+    text-align: left;
+    font-family: inherit;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+    animation: row-in 220ms ease-out both;
+}
+
+.service:nth-child(1) { animation-delay: 60ms; }
+.service:nth-child(2) { animation-delay: 120ms; }
+.service:nth-child(3) { animation-delay: 180ms; }
+.service:nth-child(4) { animation-delay: 240ms; }
+.service:nth-child(n+5) { animation-delay: 300ms; }
+
+.service:hover {
+    background: #222834;
+    border-color: #3a4757;
+    transform: translateX(3px);
+}
+
+.service:active {
+    transform: translateX(1px) scale(0.985);
+    background: #1a212b;
+}
+
+.svc-text { display: flex; flex-direction: column; }
+.svc-name { font-size: 13px; font-weight: 600; }
+.svc-desc { font-size: 11px; color: #8c98a8; margin-top: 2px; }
+
+.svc-price {
+    font-size: 13px;
+    font-weight: 700;
+    color: #58d68d;
+    margin-left: 10px;
+    transition: transform 140ms ease, color 140ms ease;
+}
+
+.service:hover .svc-price {
+    transform: scale(1.06);
+    color: #7ce8a9;
+}
+
+#cancel {
+    width: 100%;
+    margin-top: 4px;
+    padding: 9px;
+    background: #2a1c1f;
+    border: 1px solid #4a2a30;
+    border-radius: 6px;
+    color: #ff7b86;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+    animation: row-in 220ms ease-out both;
+    animation-delay: 220ms;
+}
+
+#cancel:hover {
+    background: #351f24;
+    border-color: #63373f;
+}
+
+#cancel:active {
+    transform: scale(0.985);
+    background: #22171a;
+}
+
+#progress {
+    position: absolute;
+    bottom: 12%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 300px;
+    background: rgba(20, 23, 28, 0.92);
+    border: 1px solid #262c34;
+    border-radius: 6px;
+    padding: 10px 12px;
+    pointer-events: none;
+    animation: progress-in 200ms ease-out both;
+}
+
+#progress-label {
+    display: block;
+    font-size: 12px;
+    margin-bottom: 6px;
+    color: #cfd6df;
+}
+
+#progress-track {
+    width: 100%;
+    height: 6px;
+    background: #21262e;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+#progress-bar {
+    width: 0%;
+    height: 100%;
+    background: #4aa8ff;
+    transition: background-color 200ms ease;
+    animation: bar-pulse 1.2s ease-in-out infinite;
+}

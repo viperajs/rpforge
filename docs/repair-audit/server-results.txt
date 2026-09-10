@@ -1,0 +1,19 @@
+PASS Repair charges 500 once despite duplicate completion
+PASS Wash charges 100
+PASS Insufficient funds rejected before progress
+PASS Passenger rejected
+PASS Too-early completion rejected
+PASS Moving away before completion rejected
+PASS Changing vehicle rejected
+PASS Leaving driver seat rejected
+PASS Cancellation prevents payment
+PASS Disconnect and reused source invalidate old operation
+PASS Resource stop invalidates pending operation
+PASS RemoveMoney failure sends no successful result
+PASS Another player cannot cancel owner operation
+PASS Lifecycle hooks not exposed as network events
+FAIL Cash 300 + bank 300 can pay repair after affordability accepted
+FAIL Expired operation rejected even before cleanup sweep
+PASS Abandoned operation sweep frees vehicle lock
+FAIL Leaving station and returning during progress cancels on server
+RESULT 15 passed, 3 failed

@@ -1,0 +1,2 @@
+PASS Ready callback replies exactly once
+FAIL NUI ready restores an already-open menu
