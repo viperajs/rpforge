@@ -1,0 +1,13 @@
+PASS Normal 3 deliveries pay 1100 exactly once
+PASS Route contains 3 distinct destinations
+PASS Second start does not create a second van
+PASS Complete without begin is rejected
+PASS Too-fast completion is rejected
+PASS Completion far from drop is rejected
+PASS Cancellation removes van without pay
+PASS Disconnect cleans up existing shift
+FAIL Client cannot cancel another player via unload event
+FAIL Server rejects delivery while player is inside van
+FAIL Disconnect during vehicle spawn leaves no orphan
+FAIL Failed AddMoney preserves a recoverable completed shift
+RESULT 8 passed, 4 failed

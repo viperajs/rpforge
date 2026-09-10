@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>audit_delivery_job</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="panel" class="panel hidden">
+        <div class="head">
+            <span class="dot"></span>
+            <span class="title">Delivery Shift</span>
+        </div>
+        <div class="row">
+            <span class="label">Progress</span>
+            <span class="value" id="progress-text">0 / 3</span>
+        </div>
+        <div class="bar"><div class="bar-fill" id="progress-bar"></div></div>
+        <div class="row">
+            <span class="label">Destination</span>
+            <span class="value" id="destination">-</span>
+        </div>
+        <div class="row">
+            <span class="label">Est. pay</span>
+            <span class="value money" id="earnings">$0</span>
+        </div>
+        <div class="row small">
+            <span class="label">Lifetime</span>
+            <span class="value" id="lifetime">0 drops</span>
+        </div>
+        <div class="hold hidden" id="hold-wrap">
+            <span class="label">Unloading</span>
+            <div class="bar"><div class="bar-fill hold-fill" id="hold-bar"></div></div>
+        </div>
+    </div>
+    <div id="message" class="message hidden"></div>
+    <script src="script.js"></script>
+</body>
+</html>
