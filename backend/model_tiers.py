@@ -34,21 +34,20 @@ from typing import Optional
 #             (~$1.00-1.30 real Opus spend) would lose money even at 4 credits.
 #             Above _NONSTREAMING_MAX_TOKENS (21333, ai_generator) the SDK
 #             requires streaming, so 32000 is streamed.
-#   pro       16000 — kept below the streaming threshold on purpose, but Pro is
-#             forced to stream anyway (ai_generator keys streaming off `effort`,
-#             not just max_tokens) because high reasoning makes runs long enough
-#             that a blocking non-streaming call is fragile.
+#   pro       32000 — shared budget for reasoning and code. Raised from 16k
+#             after output-limit failures on multi-file resources. Uses high
+#             effort and streaming; a larger ceiling can increase API spend.
 #
 # effort is the output_config.effort level sent to the model, or None to omit
 # output_config entirely. Standard/Advanced stay None so their request payload is
 # byte-identical to before this field existed. On Opus 5 thinking is on by
 # default and reasoning tokens are billed as output AND consume the same
 # max_tokens budget. Use high rather than xhigh after a production run exhausted
-# all 16k output tokens without producing a usable resource. The cap stays fixed.
+# all 16k output tokens without producing a usable resource. The cap is now 32k.
 TIERS = {
     "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
-    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 16000, "effort": "high"},
+    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 32000, "effort": "high"},
 }
 DEFAULT_TIER = "standard"
 
