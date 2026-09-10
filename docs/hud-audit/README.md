@@ -9,7 +9,10 @@ Original resource extracted from the user's pasted output; no source fixes appli
 - Mock Lua runtime: 10 passed, 2 failed.
 - Chrome desktop UI: 11 passed, 2 failed.
 - Deterministic animation test: 1 passed, 1 failed.
-- Narrow-screen run: interrupted when the browser became unavailable; not verified.
+- Follow-up in-app browser run: 11 passed, 2 failed at desktop and at 390px viewport width.
+- Browser console also reported a MutationObserver error; neither the original HUD
+  nor the simulator uses MutationObserver. Its source was not established, so this
+  audit does not claim a clean browser console.
 
 The two late-readiness failures in Lua and browser scenarios describe the same issue:
 if initial NUI messages are lost before the UI is ready, there is no handshake or

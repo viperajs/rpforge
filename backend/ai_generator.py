@@ -467,7 +467,7 @@ def _first_text(resp) -> str:
     return ""
 
 
-def _log_scriptforge_call(model: str, resp, max_tokens: int) -> None:
+def _log_scriptforge_call(model: str, resp, max_tokens: int, effort: Optional[str] = None) -> None:
     """One structured line per Anthropic call, at the API boundary — the only
     place `stop_reason` is ground truth. Fires for EVERY call, including ones
     whose output is later rejected as unusable/incomplete (those never reach a
@@ -478,13 +478,13 @@ def _log_scriptforge_call(model: str, resp, max_tokens: int) -> None:
     u = getattr(resp, "usage", None)
     logger.info(
         "scriptforge.call model=%s stop_reason=%s input=%s output=%s "
-        "cache_read=%s cache_write=%s max_tokens=%s",
+        "cache_read=%s cache_write=%s max_tokens=%s effort=%s",
         model, getattr(resp, "stop_reason", None),
         getattr(u, "input_tokens", 0) or 0,
         getattr(u, "output_tokens", 0) or 0,
         getattr(u, "cache_read_input_tokens", 0) or 0,
         getattr(u, "cache_creation_input_tokens", 0) or 0,
-        max_tokens,
+        max_tokens, effort or "default",
     )
 
 
@@ -518,8 +518,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
     # effort level (Pro): a non-streaming call whose expected runtime tops 10 min
     # makes the SDK raise ValueError, and a single blocking HTTP connection is
-    # fragile behind proxies. Pro's 16k ceiling sits below the size threshold, but
-    # high reasoning makes runs long, so it must stream anyway.
+    # fragile behind proxies. Pro also streams when its token ceiling alone
+    # would not require it, since reasoning can delay the first visible text.
     # get_final_message() returns the same Message shape as create(), so the rest
     # of the pipeline is untouched. Standard (16k, no effort) stays non-streaming.
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
@@ -528,7 +528,7 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     else:
         resp = await client.messages.create(**kwargs)
     truncated = resp.stop_reason == "max_tokens"
-    _log_scriptforge_call(model, resp, max_tokens)
+    _log_scriptforge_call(model, resp, max_tokens, effort=effort)
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
@@ -599,7 +599,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
                 yield "file_start", {"name": name, "index": file_index, "total": total_files}
         resp = await stream.get_final_message()
 
-    _log_scriptforge_call(model, resp, max_tokens)
+    _log_scriptforge_call(model, resp, max_tokens, effort=effort)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(

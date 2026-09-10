@@ -266,10 +266,57 @@ class ProTierCallTest(unittest.TestCase):
     def test_pro_sets_effort_and_streams(self):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
         _, cap = self._run("claude-opus-5", [block])
-        self.assertEqual(cap["used"], "stream")               # forced to stream at 16k
+        self.assertEqual(cap["used"], "stream")               # Pro remains streamed
         self.assertEqual(cap["output_config"], {"effort": "high"})
-        self.assertEqual(cap["max_tokens"], 16000)
+        self.assertEqual(cap["max_tokens"], 32000)
         self.assertNotIn("temperature", cap)                  # Opus 5 400s on temperature
+
+    def test_pro_live_stream_uses_32k_high_and_logs_actual_settings(self):
+        captured = {}
+        response = type("Resp", (), {
+            "stop_reason": "max_tokens",
+            "usage": type("Usage", (), {"output_tokens": 32000})(),
+        })()
+
+        class FakeStream:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            @property
+            def text_stream(self):
+                async def chunks():
+                    yield "=== fxmanifest.lua ===\n"
+                return chunks()
+
+            async def get_final_message(self):
+                return response
+
+        def stream(**kwargs):
+            captured.update(kwargs)
+            return FakeStream()
+
+        client = type("Client", (), {})()
+        client.messages = type("Messages", (), {})()
+        client.messages.stream = stream
+
+        async def collect():
+            return [event async for event in ai_generator._claude_stream(
+                [{"role": "user", "content": "delivery job"}], model="claude-opus-5"
+            )]
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+             mock.patch.object(ai_generator, "_load_system_prompt", return_value=[]), \
+             self.assertLogs(ai_generator.logger, level="INFO") as logs:
+            events = asyncio.get_event_loop().run_until_complete(collect())
+        self.assertEqual(captured["max_tokens"], 32000)
+        self.assertEqual(captured["output_config"], {"effort": "high"})
+        self.assertNotIn("temperature", captured)
+        self.assertTrue(events[-1][1]["truncated"])
+        self.assertEqual(events[-1][1]["usage"]["output_tokens"], 32000)
+        self.assertTrue(any("max_tokens=32000 effort=high" in line for line in logs.output))
 
     def test_thinking_block_first_is_skipped(self):
         # Opus 5 has thinking on by default → a thinking block precedes the text.
