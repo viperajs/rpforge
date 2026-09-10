@@ -622,6 +622,22 @@ function GeneratorTab({
               <p className="text-emerald-400 text-xs mt-3">
                 Your RP Forge credits were not charged. See the failure reason above.
               </p>
+              {liveText && (
+                <details className="mt-5 w-full text-left">
+                  <summary className="cursor-pointer text-amber-300">Incomplete code — review only, not ready to install</summary>
+                  <p className="mt-2 text-xs text-gray-400">This draft has not passed validation. Download it before starting another generation or reloading.</p>
+                  <button type="button" className="btn-secondary mt-3" onClick={() => {
+                    const blob = new Blob(['INCOMPLETE — NOT VALIDATED — DO NOT INSTALL\n\n' + liveText], { type: 'text/plain;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'scriptforge-incomplete.txt';
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}>Download incomplete draft (.txt)</button>
+                  <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-3 text-xs text-gray-300">{liveText}</pre>
+                </details>
+              )}
             </motion.div>
           )}
 
