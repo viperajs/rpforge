@@ -48,7 +48,7 @@ interface ScriptJob {
   antiTamper: boolean;
   /** Failure message (backend includes "No credit was charged."); null when ok. */
   error: string | null;
-  /** Accumulated raw text from the live stream — cleared once `result` lands. */
+  /** Raw stream text: kept for draft review on failure; cleared on success or a new request. */
   liveText: string;
   liveFile: LiveFile | null;
   /** Tier of the in-flight request, for the "usually takes…" estimate. */
@@ -156,7 +156,7 @@ export function GenerationProvider({ children }: { children: ReactNode }) {
         show('Script generated!', 'success');
       } catch (err) {
         const msg = handleError(err, 'Generation failed');
-        setScript({ ...IDLE_SCRIPT, error: msg });
+        setScript((s) => ({ ...s, busy: false, result: null, generationId: null, error: msg, liveFile: null }));
       } finally {
         scriptInFlight.current = false;
         refreshUser();

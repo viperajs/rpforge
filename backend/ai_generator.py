@@ -8,6 +8,7 @@ ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt ca
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 import logging
 import re
 import httpx
@@ -23,6 +24,7 @@ from script_validator import (
 )
 from readme_generator import build_readme_file
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort
+from script_prompt import generation_system_prompt
 
 
 class UnusableOutputError(RuntimeError):
@@ -160,9 +162,17 @@ _EXT_LANG = {"lua": "lua", "js": "javascript", "html": "html", "css": "css", "sq
 
 _anthropic_client = None
 _system_blocks = None
+_generation_framework = ContextVar("scriptforge_generation_framework", default=None)
 
 
 def _load_system_prompt() -> list[dict]:
+    framework = _generation_framework.get()
+    if framework is not None:
+        prompt = generation_system_prompt(framework)
+        logger.info("scriptforge.prompt mode=focused framework=%s bytes=%s",
+                    framework, len(prompt.encode("utf-8")))
+        return [{"type": "text", "text": prompt,
+                 "cache_control": {"type": "ephemeral"}}]
     global _system_blocks
     if _system_blocks is None:
         try:
@@ -752,9 +762,13 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
 async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    messages = [{"role": "user", "content": user}]
-    raw, truncated, usage = await _claude_complete(messages, model=model)
-    return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+    prompt_context = _generation_framework.set(resolved_framework)
+    try:
+        messages = [{"role": "user", "content": user}]
+        raw, truncated, usage = await _claude_complete(messages, model=model)
+        return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+    finally:
+        _generation_framework.reset(prompt_context)
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
@@ -766,15 +780,19 @@ async def stream_generate_script(description: str, framework: str, features: str
     charged for). The validation-retry pass, if the first output fails static
     checks, runs silently via _finish_script — not streamed live."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    messages = [{"role": "user", "content": user}]
-    raw, truncated, usage = "", False, {}
-    async for kind, payload in _claude_stream(messages, model=model):
-        if kind == "final":
-            raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
-        else:
-            yield kind, payload
-    result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
-    yield "done", result
+    prompt_context = _generation_framework.set(resolved_framework)
+    try:
+        messages = [{"role": "user", "content": user}]
+        raw, truncated, usage = "", False, {}
+        async for kind, payload in _claude_stream(messages, model=model):
+            if kind == "final":
+                raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+            else:
+                yield kind, payload
+        result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+        yield "done", result
+    finally:
+        _generation_framework.reset(prompt_context)
 
 
 # A paste needs at least this many delimited blocks to count as a whole-resource
