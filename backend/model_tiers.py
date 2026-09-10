@@ -22,7 +22,7 @@ from typing import Optional
 #               time, so worst case IS the common case. 4 credits (€1.60) gives
 #               ~1.9× on that worst case and ~2.9× on a warm-cache run.
 #   pro       → Opus 5, 6 credits ("RPForge 2.0"). Same $/token rate as Advanced
-#               (see PRICING); the premium over Advanced buys `effort: "xhigh"`
+#               (see PRICING); the premium over Advanced buys `effort: "high"`
 #               reasoning, not a cheaper model. See the `effort` note below.
 #
 # max_tokens is the per-request output ceiling for that tier's model:
@@ -36,19 +36,19 @@ from typing import Optional
 #             requires streaming, so 32000 is streamed.
 #   pro       16000 — kept below the streaming threshold on purpose, but Pro is
 #             forced to stream anyway (ai_generator keys streaming off `effort`,
-#             not just max_tokens) because xhigh reasoning makes runs long enough
+#             not just max_tokens) because high reasoning makes runs long enough
 #             that a blocking non-streaming call is fragile.
 #
 # effort is the output_config.effort level sent to the model, or None to omit
 # output_config entirely. Standard/Advanced stay None so their request payload is
 # byte-identical to before this field existed. On Opus 5 thinking is on by
 # default and reasoning tokens are billed as output AND consume the same
-# max_tokens budget, so Pro's "xhigh" must actually be set — that is the whole
-# reason it costs more than Advanced.
+# max_tokens budget. Use high rather than xhigh after a production run exhausted
+# all 16k output tokens without producing a usable resource. The cap stays fixed.
 TIERS = {
     "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
-    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 16000, "effort": "xhigh"},
+    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 16000, "effort": "high"},
 }
 DEFAULT_TIER = "standard"
 
@@ -118,7 +118,7 @@ def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
     None to omit output_config entirely. Unknown models → None (default surface),
     matching Standard/Advanced today. Only Pro (Opus 5) currently returns a value
-    ("xhigh")."""
+    ("high")."""
     for cfg in TIERS.values():
         if cfg["model"] == model:
             return cfg.get("effort")

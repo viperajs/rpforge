@@ -1,0 +1,13 @@
+PASS Logged-out startup stays hidden
+PASS Login shows current balances
+PASS Pause hides HUD
+PASS Closing pause restores HUD
+PASS Money event updates balances
+PASS Unchanged balances do not resend
+PASS Logout hides HUD
+PASS Next character gets own balances
+PASS Resource stop hides HUD
+PASS Resource start with logged-in player synchronizes
+FAIL UI ready at 1000ms recovers without user action
+FAIL Pause toggle recovers balances after late UI readiness
+RESULT 10 passed, 2 failed

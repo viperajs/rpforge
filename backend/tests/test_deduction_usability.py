@@ -226,6 +226,35 @@ class EndpointChargingTest(unittest.TestCase):
         self.assertEqual(self.user.credits, 5)
         self.assertIsNone(self.db.query(Generation).one().output)
 
+    def test_pro_output_limit_reports_cause_refunds_and_records_api_usage(self):
+        self.user.credits = 10
+        self.db.commit()
+        usage = {"input_tokens": 978, "output_tokens": 16000,
+                 "cache_creation_input_tokens": 44268, "cache_read_input_tokens": 0}
+
+        async def fake_stream(*args, **kwargs):
+            yield "final", {"raw": "", "truncated": True, "usage": usage}
+
+        with mock.patch.object(ai_generator, "_claude_stream", fake_stream), mock.patch.object(
+            ai_generator, "_claude_complete", mock.AsyncMock()
+        ) as retry:
+            res = self.client.post("/generate/script/stream", json={
+                "description": "delivery job", "framework": "QBCore", "model": "pro",
+            })
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("output token limit", res.text)
+        self.assertNotIn("missing fxmanifest", res.text)
+        self.assertNotIn('"done"', res.text)
+        retry.assert_not_awaited()
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 10)
+        gen = self.db.query(Generation).one()
+        self.assertIsNone(gen.output)
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertEqual(gen.model, "claude-opus-5")
+        import json
+        self.assertEqual(json.loads(gen.token_usage), usage)
+
     def test_empty_expand_prompt_no_charge(self):
         with mock.patch.object(main, "expand_script_prompt",
                                mock.AsyncMock(return_value={"prompt": "  ", "framework": "QBCore"})):
