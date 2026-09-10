@@ -1,0 +1,13 @@
+# RP Forge — https://www.rpforge.co
+# Vercel serves files from public/ before the SPA rewrite in vercel.json,
+# so this file is reachable even though all other paths fall back to index.html.
+
+User-agent: *
+Allow: /
+
+# Authenticated app surfaces — nothing here is useful to a crawler.
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /reset-password
+
+Sitemap: https://www.rpforge.co/sitemap.xml

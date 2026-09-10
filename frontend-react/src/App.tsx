@@ -3,6 +3,7 @@ import { AuthProvider } from './lib/auth';
 import { I18nProvider } from './lib/i18n';
 import { ToastProvider } from './lib/toast';
 import { GenerationProvider } from './lib/generation';
+import { RouteSeo } from './lib/seo';
 import Layout from './components/Layout';
 import Home from './pages/Home';
 import Pricing from './pages/Pricing';
@@ -19,6 +20,7 @@ export default function App() {
     <AuthProvider>
       <ToastProvider>
         <GenerationProvider>
+        <RouteSeo />
         <Layout>
           <Routes>
             <Route path="/"             element={<Home />} />
