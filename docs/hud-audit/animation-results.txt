@@ -1,0 +1,2 @@
+FAIL Animation continuity at the same timestamp: $88 -> $100
+PASS Final balance after rapid updates: $200

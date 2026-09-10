@@ -471,7 +471,7 @@ def _log_scriptforge_call(model: str, resp, max_tokens: int) -> None:
     """One structured line per Anthropic call, at the API boundary — the only
     place `stop_reason` is ground truth. Fires for EVERY call, including ones
     whose output is later rejected as unusable/incomplete (those never reach a
-    charged Generation row), so a Pro run that truncates at xhigh is always
+    charged Generation row), so a Pro run that truncates at high is always
     visible here as stop_reason=max_tokens. Note: the Messages API `usage` has no
     separate reasoning/thinking count — thinking output is billed inside
     `output_tokens`, so that is the figure to watch on Pro."""
@@ -510,16 +510,16 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # 400 — only send it to models that still accept sampling params.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5) sets output_config.effort=xhigh; Standard/Advanced leave effort
+    # Pro (Opus 5) sets output_config.effort=high; Standard/Advanced leave effort
     # None so their payload is unchanged. On Opus 5 thinking is on by default, so
-    # xhigh reasoning is billed as output and eats the same max_tokens budget.
+    # high reasoning is billed as output and eats the same max_tokens budget.
     if effort:
         kwargs["output_config"] = {"effort": effort}
     # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
     # effort level (Pro): a non-streaming call whose expected runtime tops 10 min
     # makes the SDK raise ValueError, and a single blocking HTTP connection is
     # fragile behind proxies. Pro's 16k ceiling sits below the size threshold, but
-    # xhigh reasoning makes runs long, so it must stream anyway.
+    # high reasoning makes runs long, so it must stream anyway.
     # get_final_message() returns the same Message shape as create(), so the rest
     # of the pipeline is untouched. Standard (16k, no effort) stays non-streaming.
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
@@ -582,7 +582,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5) → output_config.effort=xhigh; Standard/Advanced stay unchanged.
+    # Pro (Opus 5) → output_config.effort=high; Standard/Advanced stay unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
 
@@ -713,6 +713,14 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model)
+    # Report the provider's known stop condition before missing-file symptoms.
+    # _complete_validated skips correction calls for truncated responses.
+    if checked["truncated"]:
+        raise UnusableOutputError(
+            "the model reached its output token limit before completing the resource. "
+            "No automatic retry was made",
+            usage=checked["usage"], model=model,
+        )
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
             "the model did not return a usable resource (missing fxmanifest.lua "

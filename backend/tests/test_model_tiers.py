@@ -267,7 +267,8 @@ class ProTierCallTest(unittest.TestCase):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
         _, cap = self._run("claude-opus-5", [block])
         self.assertEqual(cap["used"], "stream")               # forced to stream at 16k
-        self.assertEqual(cap["output_config"], {"effort": "xhigh"})
+        self.assertEqual(cap["output_config"], {"effort": "high"})
+        self.assertEqual(cap["max_tokens"], 16000)
         self.assertNotIn("temperature", cap)                  # Opus 5 400s on temperature
 
     def test_thinking_block_first_is_skipped(self):

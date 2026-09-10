@@ -617,10 +617,10 @@ function GeneratorTab({
               className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-red-500/25 rounded-2xl p-8"
             >
               <div className="w-16 h-16 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-center text-3xl mb-4">⚠️</div>
-              <h3 className="text-white font-bold text-lg mb-2 font-display">Generation failed — no credit charged</h3>
+              <h3 className="text-white font-bold text-lg mb-2 font-display">Generation failed — no RP Forge credits charged</h3>
               <p className="text-gray-500 text-sm max-w-sm break-words">{error}</p>
               <p className="text-emerald-400 text-xs mt-3">
-                Your balance is untouched — adjust the description and try again.
+                Your RP Forge credits were not charged. See the failure reason above.
               </p>
             </motion.div>
           )}
