@@ -68,6 +68,20 @@ and resource stop. The two SetNuiFocus arguments control keyboard and cursor
 independently. Avoid invisible focused overlays. Keep focus during a requested
 fade-out, then release once (transitionend with timeout fallback).
 Use textContent for dynamic text, never interpolate untrusted text into HTML.
+Write complete JavaScript event handlers with matched braces and parentheses.
+For Escape-to-close, preserve the conditional and the complete callback:
+document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') {
+        closeMenu();
+    }
+});
+Adapt the function name to the implementation. Never leave a closing brace from
+a removed if-statement, and do not close the menu on unrelated keys. Review the
+entire script.js for syntax errors, especially the final event handlers, before
+finishing. Do not claim a parser/test was run unless it actually was.
+On NUI ready, restore current visibility as well as config: reopen an already-open
+menu or resume active progress with its remaining duration. For exit animations,
+ignore animationend events from child elements and unrelated animation names.
 Validate message payloads; hide UI initially. Support configured visibility and
 positions. For animated values, start from the currently displayed value and
 cancel stale animations/timers. Keep passive HUD pointer-events disabled.
@@ -84,6 +98,13 @@ For time comparisons use consistent units (GetGameTimer milliseconds versus
 os.time seconds). Do not add anti-tamper wrappers or obfuscation to normal logic.
 For death-related features, account for existing medical/death resources; do not
 assume death event payloads always contain a valid attacker or coordinate table.
+For paid timed services, use the same account policy for affordability and charging:
+if payment uses one account, require the full price in that account at both checks;
+never admit a player using cash + bank and then debit only one insufficient account.
+Enforce both minimum duration and operation expiry inside the completion handler;
+a periodic cleanup alone is insufficient. If leaving a zone/seat cancels a service,
+periodically revalidate active operations server-side as well as at completion.
+Document the sampling interval; do not claim continuous movement verification.
 
 ## Final check
 Check requested features, server authority, lifecycle cleanup, manifest paths,
