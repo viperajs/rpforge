@@ -1,0 +1,9 @@
+PASS NUI-ready callback requested once
+PASS Initially hidden
+PASS Progress destination earnings and lifetime render
+PASS Progress clamp and return destination
+PASS Hold progress clamped to 100%
+PASS Invalid hold hidden
+PASS Message remains literal text
+PASS Inactive state hides panel
+RESULT 8 passed, 0 failed

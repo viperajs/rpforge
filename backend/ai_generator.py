@@ -627,6 +627,7 @@ async def _complete_validated(
     require_fxmanifest: bool = True,
     framework: Optional[str] = None,
     model: str = _SCRIPTFORGE_MODEL,
+    description: str = "",
 ) -> dict:
     """Parse + statically validate model output; on failure retry ONCE with the
     validation errors appended as a correction instruction.
@@ -643,7 +644,7 @@ async def _complete_validated(
     """
     total_usage = dict(usage or {})
     files, installation = parse_script_output(raw)
-    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework)
+    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
 
     if errors and not truncated:
         logger.warning("ScriptForge validation failed (retrying once): %s", errors)
@@ -661,7 +662,7 @@ async def _complete_validated(
         retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model)
         _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
         retry_files, retry_installation = parse_script_output(retry_raw)
-        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework)
+        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
         if len(retry_errors) <= len(errors):
             raw, truncated, files, errors = retry_raw, retry_truncated, retry_files, retry_errors
             installation = retry_installation
@@ -722,7 +723,7 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
-    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model)
+    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model, description=description)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses.
     if checked["truncated"]:

@@ -1,0 +1,13 @@
+<!doctype html><html lang="bg"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery Job — audit preview</title><style>body{background:#17202f;color:#fff;font:16px system-ui;margin:24px}button{padding:12px;margin:6px;background:#244565;color:white;border:1px solid #789;border-radius:6px}iframe{width:100%;height:570px;border:1px solid #678;background:linear-gradient(130deg,#53636a,#222c3e)}p{color:#b8c6d5}</style><h1>Delivery Job — тестов преглед</h1><p>Оригинален интерфейс. Симулирани сървърни събития; няма връзка с FiveM, база данни или API.</p><button id="start">Начало на смяна</button><button id="drop">Доставка 1/3</button><button id="ret">Връщане на вана</button><button id="cancel">Отказ</button><iframe title="Delivery HUD" id="preview"></iframe><script>
+const f=document.getElementById('preview');
+fetch('original/html/index.html').then(r=>r.text()).then(html=>{
+ const base='<base href="'+location.origin+'/original/html/"><script>window.fetch=()=>Promise.resolve({ok:true});<\/script>';
+ f.srcdoc=html.replace('<head>','<head>'+base);
+});
+function send(data){f.contentWindow.postMessage(data,location.origin)}
+function state(delivered,stage){send({action:'state',data:{active:true,delivered,total:3,stage,earnings:1100,destination:{label:'Strawberry 24/7'},lifetime:{deliveries:6,earnings:2200}}})}
+document.getElementById('start').onclick=()=>state(0,'deliver');
+document.getElementById('drop').onclick=()=>{state(1,'deliver');send({action:'hold',value:.6})};
+document.getElementById('ret').onclick=()=>{state(3,'return');send({action:'hold',value:0})};
+document.getElementById('cancel').onclick=()=>send({action:'state',data:{active:false}});
+</script></html>

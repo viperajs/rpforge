@@ -336,7 +336,12 @@ def build_readme(
     accounts = extract_money_accounts(files)
     db = extract_database_info(files, deps)
     config_entries = extract_config_entries(files)
-    slug = _resource_slug(title)
+    # Honor the generated resource identity instead of inventing a title slug.
+    declared_name = re.search(
+        r"^\s*name\s+['\"]([A-Za-z0-9_-]+)['\"]",
+        manifest.get("content", "") if manifest else "", re.MULTILINE,
+    )
+    slug = declared_name.group(1) if declared_name else _resource_slug(title)
     standard = _STANDARD_ACCOUNTS.get(framework, _STANDARD_ACCOUNTS["QBCore"])
 
     lines: "list[str]" = [

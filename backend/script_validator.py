@@ -17,6 +17,62 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from script_preprocess import detect_needs
+
+# Tokenize without executing generated code. Comments are discarded and strings
+# remain single tokens, so examples inside strings cannot register fake events.
+_LUA_TOKEN_RE = re.compile(
+    r"--\[(?P<comment_eq>=*)\[.*?\](?P=comment_eq)\]|--[^\n]*"
+    r"|\[(?P<string_eq>=*)\[.*?\](?P=string_eq)\]"
+    r"|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
+    r"|[A-Za-z_][A-Za-z_0-9]*|[^\s]", re.DOTALL
+)
+_LOCAL_EVENTS = {
+    "playerDropped", "onResourceStop", "onResourceStart",
+    "QBCore:Server:OnPlayerUnload",
+}
+
+
+def _lua_tokens(content: str) -> list[str]:
+    return [m.group() for m in _LUA_TOKEN_RE.finditer(content)
+            if not m.group().startswith("--")]
+
+
+def _literal(token: str) -> Optional[str]:
+    if token.startswith(("'", '"')):
+        return token[1:-1]
+    match = re.fullmatch(r"\[(=*)\[(.*?)\]\1\]", token, re.DOTALL)
+    return match.group(2) if match else None
+
+
+def validate_generation_contract(files: list[dict], description: str = "") -> list[str]:
+    """Conservative lexical guards, not proof of runtime/economy correctness."""
+    errors = []
+    no_database = detect_needs(description)["database"] is False
+    for file in files:
+        name = file.get("name", "")
+        if no_database and name.lower().endswith(".sql"):
+            errors.append(f"{name}: request forbids SQL/database; remove SQL files and persistence.")
+        if not name.lower().endswith(".lua"):
+            continue
+        tokens = _lua_tokens(file.get("content", ""))
+        for index, token in enumerate(tokens[:-2]):
+            if (token in {"RegisterNetEvent", "RegisterServerEvent"}
+                    and tokens[index + 1] == "("
+                    and _literal(tokens[index + 2]) in _LOCAL_EVENTS):
+                errors.append(
+                    f"{name}: server-only lifecycle event {_literal(tokens[index + 2])} "
+                    "is network-registered. Use AddEventHandler and trusted lifecycle identity; "
+                    "never expose another player's cleanup to clients."
+                )
+        if no_database and any(
+            token == "MySQL" or _literal(token) in {"oxmysql", "mysql-async", "ghmattimysql"}
+            or (_literal(token) or "").startswith(("@oxmysql/", "@mysql-async/", "@ghmattimysql/"))
+            for token in tokens
+        ):
+            errors.append(f"{name}: request forbids SQL/database; remove database calls/imports/dependencies.")
+    return errors
+
 # game 'gta5' / game "gta5" — anything else (or absent) fails.
 _GAME_GTA5_RE = re.compile(r"^\s*game\s+['\"]gta5['\"]", re.MULTILINE)
 _GAME_ANY_RE = re.compile(r"^\s*game\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
@@ -537,6 +593,7 @@ def validate_script_files(
     files: "list[dict]",
     require_fxmanifest: bool = True,
     framework: Optional[str] = None,
+    description: str = "",
 ) -> "list[str]":
     """Run all static checks over parsed output files.
 
@@ -550,6 +607,8 @@ def validate_script_files(
     errors: "list[str]" = []
     if not files:
         return ["Output contains no files."]
+
+    errors.extend(validate_generation_contract(files, description))
 
     qbox = _is_qbox(framework)
     manifest = _find_file(files, "fxmanifest.lua")

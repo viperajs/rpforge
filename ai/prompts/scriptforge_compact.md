@@ -32,7 +32,10 @@ Resolve players from source; nil-check and verify permissions, job/duty, distanc
 expected state and assigned entities before side effects. Validate types and
 bounds at exposed events. Use stable event names and short per-player cooldowns
 for economic actions. Prevent concurrent/duplicate fulfillment with server state;
-mark completion before granting a reward and handle failed operations explicitly.
+lock fulfillment before granting a reward; mark it paid only after confirmed success.
+On a definite payment failure, retain the completed job and permit a guarded retry.
+Do not delete the only entitlement record before AddMoney succeeds. An exception
+with unknown payment outcome requires reconciliation, never a blind retry.
 Check item/money removal succeeded before granting anything. SQL read-check-write
 balances need an atomic conditional UPDATE and affected-row check or transaction.
 Do not introduce database persistence for display-only or session-only state.
@@ -40,6 +43,18 @@ Clean up per-player state and owned entities on cancellation, disconnect and
 resource stop. Handle resource restart and players already logged in. Reuse
 framework state/events rather than frequent client-to-server polling.
 Do not use randomized event names or client/server token handshakes as security.
+Use AddEventHandler for server-only lifecycle hooks (including playerDropped,
+onResourceStop and QBCore:Server:OnPlayerUnload), never RegisterNetEvent or
+RegisterServerEvent. Never accept a client's chosen player ID for lifecycle cleanup.
+Capture source before any yield. Reserve a unique session before spawning entities;
+after every Wait/await revalidate that exact session and current player identity.
+On disconnect, cancellation or failed spawn invalidate pending work and delete
+entities created by it; a reused numeric source must not inherit the old job.
+For on-foot jobs, check the server ped is outside a vehicle both when beginning
+and completing the action, alongside distance, assigned vehicle and stage checks.
+Client animations or held keys alone do not prove task completion.
+If the request says no SQL/database, do not add SQL files, database dependencies
+or lifetime statistics. Keep session data in memory and document restart limits.
 A NUI-ready callback is lifecycle synchronization, not authentication: use it to
 resend config, values and visibility once the browser UI is actually listening.
 Do not rely on a fixed delay to establish NUI readiness. Invoke each NUI callback
@@ -74,3 +89,6 @@ assume death event payloads always contain a valid attacker or coordinate table.
 Check requested features, server authority, lifecycle cleanup, manifest paths,
 Lua/JS syntax and complete file bodies. Keep the output focused enough to finish
 within the response budget. Do not restart the answer or repeat complete files.
+Review duplicate reward requests, failed payment, disconnect during spawn, reused
+player IDs, another player's cleanup request and completion while inside a vehicle.
+Use one filesystem-safe manifest name and the same folder/ensure name in installation.
