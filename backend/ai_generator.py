@@ -8,6 +8,8 @@ ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt ca
 from __future__ import annotations
 
 import os
+import importlib.util
+from functools import lru_cache
 from contextvars import ContextVar
 import logging
 import re
@@ -126,22 +128,36 @@ async def generate_from_prompt(prompt: str, content_type: str, length: str, cont
     })
 
 
-async def expand_script_prompt(idea: str, framework: str) -> dict:
-    """Prompt Builder: expand a rough script idea into a detailed ScriptForge
-    prompt via the local Ollama server.
+@lru_cache(maxsize=1)
+def _prompt_builder_spec():
+    path = Path(__file__).resolve().parent.parent / "ai" / "prompt_builder_spec.py"
+    spec = importlib.util.spec_from_file_location("rpforge_prompt_builder_spec", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    A Bulgarian idea is translated to English before it is sent: the builder
-    writes an English ScriptForge prompt, which is what the user then edits and
-    feeds to ScriptForge. Concrete values (amounts, keys, item names) survive
-    the translation verbatim — see `bg_translate`."""
+
+async def expand_script_prompt(idea: str, framework: str) -> dict:
+    """Expand via the configured Anthropic client; no local Ollama required."""
     bg = to_english(idea)
-    result = await _post("/generate/expand-prompt", {
-        "idea":      bg["text"],
-        "framework": framework,
-    })
+    spec = _prompt_builder_spec()
+    resource_type = spec.classify_resource_type(bg["text"])
+    response = await _get_anthropic_client().messages.create(
+        model=_SCRIPTFORGE_MODEL,
+        max_tokens=4096,
+        system=spec.build_system_prompt(resource_type, framework),
+        messages=[{"role": "user", "content": spec.build_user_message(bg["text"], framework, resource_type)}],
+    )
+    usage = _usage_dict(response.usage)
+    raw = _first_text(response).strip()
+    if not raw or response.stop_reason == "max_tokens":
+        raise UnusableOutputError("Prompt Builder returned empty or incomplete output", usage=usage, model=_SCRIPTFORGE_MODEL)
+    result = {
+        "prompt": spec.ensure_output_format(raw), "framework": framework,
+        "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
+        "model": _SCRIPTFORGE_MODEL, "usage": usage,
+    }
     if bg["translated"]:
-        # The UI shows the English prompt for editing; keep what they typed so
-        # it can show "translated from Bulgarian" alongside it.
         result["original_idea"] = bg["original"]
         result["translated_from"] = "bg"
     return result

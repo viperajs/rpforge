@@ -68,20 +68,25 @@ and resource stop. The two SetNuiFocus arguments control keyboard and cursor
 independently. Avoid invisible focused overlays. Keep focus during a requested
 fade-out, then release once (transitionend with timeout fallback).
 Use textContent for dynamic text, never interpolate untrusted text into HTML.
-Write complete JavaScript event handlers with matched braces and parentheses.
 For Escape-to-close, preserve the conditional and the complete callback:
 document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
         closeMenu();
     }
 });
-Adapt the function name to the implementation. Never leave a closing brace from
-a removed if-statement, and do not close the menu on unrelated keys. Review the
-entire script.js for syntax errors, especially the final event handlers, before
-finishing. Do not claim a parser/test was run unless it actually was.
+Adapt closeMenu to the actual function. Keep braces/parentheses matched; unrelated
+keys must not close the menu. Review all script.js handlers for syntax errors.
 On NUI ready, restore current visibility as well as config: reopen an already-open
 menu or resume active progress with its remaining duration. For exit animations,
 ignore animationend events from child elements and unrelated animation names.
+Use 'use strict' and declare variables. Initialize a local mode from data.mode on
+EVERY open; whitelist own view names and choose a safe existing fallback. Never
+inherit a global mode or hide every view on undefined mode. Expired refusals select
+the locked view; valid response modes select that view; other errors preserve it.
+On Lua AND JS, bind async replies to a panel/request generation. Ignore stale
+replies after close/logout/reopen, still completing NUI callbacks exactly once.
+Checking open alone is insufficient. Never restore private data/focus from old
+replies; on reload restore remaining session time, not its full original duration.
 Validate message payloads; hide UI initially. Support configured visibility and
 positions. For animated values, start from the currently displayed value and
 cancel stale animations/timers. Keep passive HUD pointer-events disabled.
@@ -110,6 +115,6 @@ Document the sampling interval; do not claim continuous movement verification.
 Check requested features, server authority, lifecycle cleanup, manifest paths,
 Lua/JS syntax and complete file bodies. Keep the output focused enough to finish
 within the response budget. Do not restart the answer or repeat complete files.
-Review duplicate reward requests, failed payment, disconnect during spawn, reused
-player IDs, another player's cleanup request and completion while inside a vehicle.
-Use one filesystem-safe manifest name and the same folder/ensure name in installation.
+Review fresh opens of every view, missing/unknown mode, lockout then reopen,
+expiry without response.mode, and late replies after reopen. Syntax checks alone
+cannot detect these runtime failures; never claim unexecuted tests passed.
