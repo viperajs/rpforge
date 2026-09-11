@@ -24,7 +24,7 @@ from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
     create_password_reset_token, verify_password_reset_token,
-    verify_google_id_token,
+    verify_google_id_token, password_problem, password_message,
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
@@ -285,8 +285,9 @@ async def register(
         )
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
-    if len(req.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    problem = password_problem(req.password)
+    if problem:
+        raise HTTPException(status_code=400, detail=password_message(problem))
 
     user = User(
         email=email,
@@ -464,8 +465,9 @@ async def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db
     user_id = verify_password_reset_token(req.token)
     if user_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
-    if len(req.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    problem = password_problem(req.new_password)
+    if problem:
+        raise HTTPException(status_code=400, detail=password_message(problem))
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")

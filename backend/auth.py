@@ -50,6 +50,33 @@ TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 security = HTTPBearer()
 
 
+# ── Password policy ──────────────────────────────────────────────────────────
+# Enforced on register and on password reset. Login never calls this, so
+# accounts created before the policy existed can still sign in.
+PASSWORD_MIN_LENGTH = 8
+
+_PASSWORD_MESSAGES = {
+    "short": f"Password must be at least {PASSWORD_MIN_LENGTH} characters",
+    "letter": "Password must contain a letter",
+    "number": "Password must contain a number",
+}
+
+
+def password_problem(password: str) -> Optional[str]:
+    """Reason code when the password is too weak, else None."""
+    if len(password) < PASSWORD_MIN_LENGTH:
+        return "short"
+    if not any(ch.isalpha() for ch in password):
+        return "letter"
+    if not any(ch.isdigit() for ch in password):
+        return "number"
+    return None
+
+
+def password_message(problem: str) -> str:
+    return _PASSWORD_MESSAGES.get(problem, "Password is too weak")
+
+
 def hash_password(password: str) -> str:
     # bcrypt silently truncates input over 72 bytes; cap explicitly to match verify behaviour.
     pw = password.encode("utf-8")[:72]

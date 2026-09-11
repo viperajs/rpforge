@@ -188,29 +188,44 @@ class RegisterFlowTest(unittest.TestCase):
         self.main.app.dependency_overrides.clear()
 
     def test_disposable_email_rejected(self):
-        r = self.client.post("/auth/register", json={"email": "a@mailinator.com", "password": "secret1"})
+        r = self.client.post("/auth/register", json={"email": "a@mailinator.com", "password": "secret123"})
         self.assertEqual(r.status_code, 400)
         self.assertIn("Disposable", r.json()["detail"])
 
     def test_invalid_email_rejected(self):
-        r = self.client.post("/auth/register", json={"email": "not-an-email", "password": "secret1"})
+        r = self.client.post("/auth/register", json={"email": "not-an-email", "password": "secret123"})
         self.assertEqual(r.status_code, 400)
 
-    def test_token_not_in_response(self):
+    def test_short_password_rejected(self):
         r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn("at least 8 characters", r.json()["detail"])
+
+    def test_password_without_number_rejected(self):
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "onlyletters"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn("number", r.json()["detail"])
+
+    def test_password_without_letter_rejected(self):
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "12345678"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn("letter", r.json()["detail"])
+
+    def test_token_not_in_response(self):
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret123"})
         self.assertEqual(r.status_code, 200, r.text)
         # The bypass fix: the token must NOT be readable from the HTTP body.
         self.assertNotIn("verification_token", r.json())
 
     def test_email_sent_with_token(self):
-        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret123"})
         self.assertEqual(len(self.sent), 1)
         to_email, token = self.sent[0]
         self.assertEqual(to_email, "new@gmail.com")
         self.assertTrue(token)
 
     def test_register_unverified_then_verify(self):
-        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        r = self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret123"})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         self.assertTrue(body["verification_required"])
@@ -223,7 +238,7 @@ class RegisterFlowTest(unittest.TestCase):
         self.assertTrue(v.json()["email_verified"])
 
     def test_verify_get_link_returns_html(self):
-        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret1"})
+        self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret123"})
         _, token = self.sent[0]
         v = self.client.get(f"/auth/verify?token={token}")
         self.assertEqual(v.status_code, 200)
@@ -233,7 +248,7 @@ class RegisterFlowTest(unittest.TestCase):
         self.assertEqual(self.client.post("/auth/verify?token=nope").status_code, 400)
 
     def test_signup_ip_recorded(self):
-        self.client.post("/auth/register", json={"email": "ip@gmail.com", "password": "secret1"})
+        self.client.post("/auth/register", json={"email": "ip@gmail.com", "password": "secret123"})
         db = self.Session()
         try:
             u = db.query(User).filter(User.email == "ip@gmail.com").first()
@@ -245,7 +260,7 @@ class RegisterFlowTest(unittest.TestCase):
         # register_limiter default is 5/hour per IP.
         codes = []
         for i in range(7):
-            r = self.client.post("/auth/register", json={"email": f"u{i}@gmail.com", "password": "secret1"})
+            r = self.client.post("/auth/register", json={"email": f"u{i}@gmail.com", "password": "secret123"})
             codes.append(r.status_code)
         self.assertIn(429, codes)
 

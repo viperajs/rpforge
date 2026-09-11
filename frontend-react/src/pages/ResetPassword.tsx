@@ -3,6 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
+import { isPasswordValid, PASSWORD_MIN_LENGTH } from '../lib/password';
+import { authErrorText } from '../lib/authErrors';
+import PasswordInput from '../components/PasswordInput';
+import PasswordStrength from '../components/PasswordStrength';
 
 export default function ResetPassword() {
   const [params] = useSearchParams();
@@ -19,6 +23,7 @@ export default function ResetPassword() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!isPasswordValid(pw)) { setError(t('auth.pw.tooWeak')); return; }
     if (pw !== confirm) { setError(t('auth.passwordsMismatch')); return; }
     setBusy(true);
     try {
@@ -26,7 +31,7 @@ export default function ResetPassword() {
       show(t('auth.resetDone'), 'success');
       nav('/');
     } catch (err: any) {
-      setError(err?.message || t('auth.resetInvalid'));
+      setError(authErrorText(err?.message, t) || t('auth.resetInvalid'));
     } finally {
       setBusy(false);
     }
@@ -41,18 +46,32 @@ export default function ResetPassword() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="field-label">{t('auth.newPassword')}</label>
-            <input type="password" required value={pw} onChange={(e) => setPw(e.target.value)}
-                   placeholder="••••••••" className="input-dark" />
+            <PasswordInput
+              value={pw}
+              onChange={setPw}
+              required
+              autoComplete="new-password"
+              minLength={PASSWORD_MIN_LENGTH}
+            />
+            <PasswordStrength password={pw} />
           </div>
           <div>
             <label className="field-label">{t('auth.confirmPassword')}</label>
-            <input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)}
-                   placeholder="••••••••" className="input-dark" />
+            <PasswordInput
+              value={confirm}
+              onChange={setConfirm}
+              required
+              autoComplete="new-password"
+            />
           </div>
-          <button type="submit" disabled={busy} className="btn-primary w-full justify-center">
+          <button
+            type="submit"
+            disabled={busy || !isPasswordValid(pw)}
+            className="btn-primary w-full justify-center disabled:opacity-50"
+          >
             {busy ? '…' : t('auth.resetTitle')}
           </button>
-          {error && <p className="text-center text-xs text-red-400">{error}</p>}
+          {error && <p className="text-center text-xs text-red-400" role="alert">{error}</p>}
         </form>
       )}
     </div>

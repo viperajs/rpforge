@@ -10,7 +10,14 @@ class FocusedPromptTest(unittest.TestCase):
     def test_profiles_are_small_and_framework_specific(self):
         for framework in ('QBCore', 'Qbox', 'ESX', 'Standalone'):
             prompt = generation_system_prompt(framework)
-            self.assertLess(len(prompt.encode()), 9000)
+            # Budget covers the NUI state-machine rules (view whitelist, stale
+            # replies, remaining session time) that the personal-locker defect
+            # class required. Raise it deliberately, never to silence a failure.
+            self.assertLess(len(prompt.encode()), 11000)
+            self.assertIn("never write `onesync 'on'`", prompt)
+            self.assertIn('var VIEWS', prompt)
+            self.assertIn('generation counter', prompt)
+            self.assertIn('REMAINING session time', prompt)
             self.assertIn('NUI-ready callback is lifecycle synchronization', prompt)
             self.assertIn('server owns money', prompt)
             self.assertIn('atomic conditional UPDATE', prompt)
