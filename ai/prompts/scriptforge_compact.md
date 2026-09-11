@@ -20,8 +20,10 @@ creates README.md; do not generate another README file.
 ## Manifest and dependencies
 Use fx_version 'cerulean' and game 'gta5'. Declare every referenced script, NUI
 asset and required dependency. Include only actual dependencies. Use server and
-client natives on the correct side. Declare /onesync when required by server
-entity logic; it is a server constraint, not a resource to install. Keep secrets
+client natives on the correct side. OneSync: never write `onesync 'on'` — that
+metadata key is ignored and enforces nothing. When any server-side code calls
+GetPlayerPed/GetEntityCoords, add the runtime constraint to the manifest:
+dependencies { 'qb-core', '/onesync' }. Keep secrets
 server-side, never in shared config or NUI. No external CDN or build step unless
 requested. Return all assets that are needed to run the resource.
 
@@ -83,10 +85,36 @@ Use 'use strict' and declare variables. Initialize a local mode from data.mode o
 EVERY open; whitelist own view names and choose a safe existing fallback. Never
 inherit a global mode or hide every view on undefined mode. Expired refusals select
 the locked view; valid response modes select that view; other errors preserve it.
-On Lua AND JS, bind async replies to a panel/request generation. Ignore stale
-replies after close/logout/reopen, still completing NUI callbacks exactly once.
-Checking open alone is insufficient. Never restore private data/focus from old
-replies; on reload restore remaining session time, not its full original duration.
+
+Multi-view panels use exactly this shape — a declared whitelist, never a view name
+invented on the fly, and a fallback that always exists:
+
+```js
+var VIEWS = { create: el('view-create'), unlock: el('view-unlock'), note: el('view-note') };
+
+function owns(name) {
+    return typeof name === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, name);
+}
+
+function showView(name) {
+    if (!owns(name)) { name = 'create'; }
+    Object.keys(VIEWS).forEach(function (key) {
+        VIEWS[key].classList.toggle('hidden', key !== name);
+    });
+    state.mode = name;
+}
+// open:     var mode = owns(data.mode) ? data.mode : 'create';  showView(mode);
+// refusal:  owns(res.mode) ? showView(res.mode) : (res.expired && showView('unlock'));
+```
+On Lua AND JS, bind async replies to a panel/request generation: keep a counter,
+increment it in BOTH the open and the close path, capture its value when the request
+is sent, pass it into the reply handler and return there immediately when the
+captured value no longer matches the counter. Ignore stale replies after
+close/logout/reopen — checking `state.open` alone is insufficient — while still
+completing NUI callbacks exactly once. Never restore private data or focus from an
+old reply; on reload restore the REMAINING session time, not the full original
+duration: store an absolute `sessionEndsAt` on open and recompute the remainder when
+answering `uiReady`.
 Validate message payloads; hide UI initially. Support configured visibility and
 positions. For animated values, start from the currently displayed value and
 cancel stale animations/timers. Keep passive HUD pointer-events disabled.
@@ -118,3 +146,17 @@ within the response budget. Do not restart the answer or repeat complete files.
 Review fresh opens of every view, missing/unknown mode, lockout then reopen,
 expiry without response.mode, and late replies after reopen. Syntax checks alone
 cannot detect these runtime failures; never claim unexecuted tests passed.
+
+## NUI hot spots — check these five literally before finishing
+
+1. `'use strict';` is the first line of script.js; the view mode is a LOCAL declared
+   from `data.mode` against a whitelist, with `'create'` as the fallback.
+2. Refusals: `expired` -> the locked view; a whitelisted `response.mode` -> that
+   view; anything else -> keep the current view. Never show an undefined view.
+3. Stale replies: a generation counter bumped on open AND close, captured when the
+   request is sent, compared in the reply handler. `state.open` alone is not enough.
+4. NUI reload: `uiReady` re-answers with the current visibility and the remaining
+   session time derived from an absolute end timestamp, never the full duration.
+5. Focus: `SetNuiFocus(true, true)` only while an interactive panel is visible,
+   released exactly once on every close path and on resource stop — never leave
+   focus on a hidden overlay.
