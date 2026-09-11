@@ -132,6 +132,14 @@ class ResetEndpointTest(unittest.TestCase):
         _, token = self.sent[0]
         r = self.client.post("/auth/reset-password", json={"token": token, "new_password": "x"})
         self.assertEqual(r.status_code, 400)
+        # Reset must enforce the same policy as register.
+        self.assertIn("at least 8 characters", r.json()["detail"])
+
+    def test_legacy_short_password_can_still_log_in(self):
+        # The strength policy is for register/reset only: accounts created
+        # before it existed must keep signing in.
+        r = self.client.post("/auth/login", json={"email": "bob@gmail.com", "password": "oldpass1"})
+        self.assertEqual(r.status_code, 200, r.text)
 
     def test_reset_bad_token_rejected(self):
         r = self.client.post("/auth/reset-password", json={"token": "garbage", "new_password": "newpass2"})

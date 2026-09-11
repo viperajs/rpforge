@@ -3,7 +3,11 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
-import GoogleButton from './GoogleButton';
+import { isPasswordValid, PASSWORD_MIN_LENGTH } from '../lib/password';
+import { authErrorText } from '../lib/authErrors';
+import GoogleButton, { GOOGLE_ENABLED } from './GoogleButton';
+import PasswordInput from './PasswordInput';
+import PasswordStrength from './PasswordStrength';
 
 interface Props {
   mode: 'login' | 'register' | null;
@@ -44,20 +48,24 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError('');
+    if (view === 'register' && !isPasswordValid(password)) {
+      setError(t('auth.pw.tooWeak'));
+      return;
+    }
+    setBusy(true);
     try {
       if (view === 'login') {
         await login(email, password);
-        show('Welcome back!', 'success');
+        show(t('auth.welcomeBack'), 'success');
       } else {
         await register(email, password);
-        show('Welcome to RP Forge!', 'success');
+        show(t('auth.welcomeCreated'), 'success');
       }
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Auth failed');
+      setError(authErrorText(err?.message, t));
     } finally {
       setBusy(false);
     }
@@ -68,11 +76,11 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
     setError('');
     try {
       await loginWithGoogle(credential);
-      show('Welcome to RP Forge!', 'success');
+      show(t('auth.googleWelcome'), 'success');
       onSuccess?.();
       onClose();
     } catch (err: any) {
-      setError(err?.message || 'Google sign-in failed');
+      setError(authErrorText(err?.message, t));
     } finally {
       setBusy(false);
     }
@@ -92,6 +100,8 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
       setBusy(false);
     }
   }
+
+  const canSubmit = !busy && (view !== 'register' || isPasswordValid(password));
 
   return (
     <AnimatePresence>
@@ -121,12 +131,13 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                   {view === 'forgot'
                     ? t('auth.forgotSubtitle')
                     : view === 'login'
-                      ? 'Welcome back to RP Forge'
-                      : 'Create your account to buy credits'}
+                      ? t('auth.loginSubtitle')
+                      : t('auth.registerSubtitle')}
                 </p>
               </div>
               <button
                 onClick={onClose}
+                aria-label={t('common.close')}
                 className="text-[#71717a] hover:text-[#f0f0f5] text-xl leading-none"
               >
                 ✕
@@ -200,29 +211,30 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
+                      autoComplete="email"
                       className="input-dark"
                     />
                   </div>
                   <div>
                     <label className="field-label">{t('auth.password')}</label>
-                    <input
-                      type="password"
-                      required
+                    <PasswordInput
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="input-dark"
+                      onChange={setPassword}
+                      required
+                      autoComplete={view === 'register' ? 'new-password' : 'current-password'}
+                      minLength={view === 'register' ? PASSWORD_MIN_LENGTH : undefined}
                     />
+                    {view === 'register' && <PasswordStrength password={password} />}
                   </div>
                   <button
                     type="submit"
-                    disabled={busy}
-                    className="btn-primary w-full justify-center"
+                    disabled={!canSubmit}
+                    className="btn-primary w-full justify-center disabled:opacity-50"
                   >
                     {busy ? '…' : view === 'login' ? t('auth.login') : t('auth.register')}
                   </button>
                   {error && (
-                    <p className="text-center text-xs text-red-400">{error}</p>
+                    <p className="text-center text-xs text-red-400" role="alert">{error}</p>
                   )}
                   {view === 'login' && (
                     <button
@@ -235,12 +247,16 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                   )}
                 </form>
 
-                <div className="flex items-center gap-3 my-4">
-                  <span className="h-px flex-1 bg-white/[0.07]" />
-                  <span className="text-xs text-[#71717a]">{t('auth.or')}</span>
-                  <span className="h-px flex-1 bg-white/[0.07]" />
-                </div>
-                <GoogleButton onCredential={handleGoogle} />
+                {GOOGLE_ENABLED && (
+                  <>
+                    <div className="flex items-center gap-3 my-4">
+                      <span className="h-px flex-1 bg-white/[0.07]" />
+                      <span className="text-xs text-[#71717a]">{t('auth.or')}</span>
+                      <span className="h-px flex-1 bg-white/[0.07]" />
+                    </div>
+                    <GoogleButton onCredential={handleGoogle} />
+                  </>
+                )}
               </>
             )}
           </motion.div>

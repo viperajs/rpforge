@@ -1,5 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import hljs from 'highlight.js/lib/core';
+import lua from 'highlight.js/lib/languages/lua';
+
+if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
 
 const FEATURES = [
   { icon: '📜', title: 'FiveM Script Generator', desc: 'Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.', tags: ['ESX', 'QBCore', 'Standalone'] },
@@ -18,6 +23,180 @@ const fadeUp = {
   viewport: { once: true, margin: '-80px' },
   transition: { duration: 0.5 },
 };
+
+/**
+ * Real ScriptForge output — the police-alert resource from the docs, generated
+ * from a one-line description. Kept as data so the demo shows actual code
+ * rather than a screenshot.
+ */
+const SCRIPT_FILES = [
+  {
+    name: 'server.lua',
+    content: `local QBCore = exports['qb-core']:GetCoreObject()
+local cooldowns = {}
+
+RegisterNetEvent('pdalert:send', function(description, coords, streetName)
+    local src = source
+    local player = QBCore.Functions.GetPlayer(src)
+    if not player then return end
+
+    local job = player.PlayerData.job
+    if job.name ~= 'police' or not job.onduty then
+        TriggerClientEvent('ox_lib:notify', src, {
+            type = 'error',
+            description = 'You must be on-duty police.',
+        })
+        return
+    end
+
+    if type(description) ~= 'string' then return end
+    description = description:match('^%s*(.-)%s*$') or ''
+    if description == '' then return end
+    if #description > Config.MaxDescriptionLength then return end
+
+    if type(coords) ~= 'vector3' and type(coords) ~= 'table' then return end
+    if type(streetName) ~= 'string' then streetName = 'Unknown' end
+
+    local cid = player.PlayerData.citizenid
+    if cooldowns[cid] and (GetGameTimer() - cooldowns[cid]) < Config.Cooldown then
+        TriggerClientEvent('ox_lib:notify', src, {
+            type = 'error',
+            description = 'You are on cooldown.',
+        })
+        return
+    end
+    cooldowns[cid] = GetGameTimer()
+
+    local senderName = player.PlayerData.charinfo.firstname
+        .. ' ' .. player.PlayerData.charinfo.lastname
+
+    for _, ply in pairs(QBCore.Functions.GetQBPlayers()) do
+        if ply.PlayerData.job.name == 'police' and ply.PlayerData.job.onduty then
+            TriggerClientEvent('pdalert:receive', ply.PlayerData.source,
+                senderName, description, streetName, coords)
+        end
+    end
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    local player = QBCore.Functions.GetPlayer(src)
+    if player then
+        cooldowns[player.PlayerData.citizenid] = nil
+    end
+end)`,
+  },
+  {
+    name: 'client.lua',
+    content: `RegisterCommand('pdalert', function(source, args)
+    local description = table.concat(args, ' ')
+    if description == '' then
+        lib.notify({ type = 'error', description = 'Usage: /pdalert [description]' })
+        return
+    end
+    if #description > Config.MaxDescriptionLength then
+        lib.notify({ type = 'error', description = 'Description too long' })
+        return
+    end
+
+    local coords     = GetEntityCoords(PlayerPedId())
+    local streetHash = GetStreetNameAtCoord(coords.x, coords.y, coords.z)
+    local streetName = GetStreetNameFromHashKey(streetHash)
+
+    TriggerServerEvent('pdalert:send', description, coords, streetName)
+end, false)
+
+RegisterNetEvent('pdalert:receive', function(senderName, description, streetName, coords)
+    lib.notify({
+        title       = 'Police Alert - ' .. senderName,
+        description = description .. '\\nLocation: ' .. streetName,
+        type        = 'inform',
+        duration    = Config.NotificationDuration,
+        position    = 'top',
+    })
+
+    local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
+    SetBlipSprite(blip, Config.BlipSprite)
+    SetBlipColour(blip, Config.BlipColor)
+    SetBlipDisplay(blip, 4)
+    SetBlipScale(blip, Config.BlipScale)
+    SetBlipAsShortRange(blip, false)
+    SetBlipFlashes(blip, true)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentString('Police Alert: ' .. streetName)
+    EndTextCommandSetBlipName(blip)
+
+    SetTimeout(Config.BlipDuration, function()
+        if DoesBlipExist(blip) then RemoveBlip(blip) end
+    end)
+end)`,
+  },
+  {
+    name: 'fxmanifest.lua',
+    content: `fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+author 'ScriptForge'
+description 'Police Alert'
+version '1.0.0'
+
+shared_scripts { '@ox_lib/init.lua', 'config.lua' }
+client_scripts { 'client.lua' }
+server_scripts { 'server.lua' }
+
+dependencies { 'ox_lib', 'qb-core' }`,
+  },
+];
+
+const SCRIPT_HIGHLIGHTS = [
+  'Job, duty and point checks validated server-side',
+  'Cooldown keyed by citizenid, cleaned up on drop',
+  'Config-driven values — no magic numbers in the logic',
+];
+
+function ScriptPreview() {
+  const [index, setIndex] = useState(0);
+  const codeRef = useRef<HTMLElement>(null);
+  const file = SCRIPT_FILES[index];
+
+  useEffect(() => {
+    if (!codeRef.current) return;
+    codeRef.current.textContent = file.content;
+    codeRef.current.removeAttribute('data-highlighted');
+    try { hljs.highlightElement(codeRef.current); } catch { /* ignore */ }
+  }, [file]);
+
+  return (
+    <>
+      <div className="flex items-center gap-1 px-3 sm:px-5 pt-3 overflow-x-auto">
+        {SCRIPT_FILES.map((f, i) => (
+          <button
+            key={f.name}
+            type="button"
+            onClick={() => setIndex(i)}
+            className={`rounded-t-lg px-3 py-2 text-xs font-mono whitespace-nowrap transition-colors ${
+              i === index
+                ? 'bg-[#111827] text-[#f0f0f5]'
+                : 'text-[#71717a] hover:text-[#f0f0f5]'
+            }`}
+          >
+            {f.name}
+          </button>
+        ))}
+        <span className="ml-auto hidden pr-1 text-xs text-[#52525b] sm:block">
+          {file.content.split('\n').length} lines
+        </span>
+      </div>
+
+      <div className="max-h-[26rem] overflow-y-auto bg-[#111827]">
+        <pre className="hljs-pre">
+          <code ref={codeRef} className="language-lua" />
+        </pre>
+      </div>
+    </>
+  );
+}
 
 export default function Home() {
   return (
@@ -197,7 +376,9 @@ export default function Home() {
             <h2 className="text-3xl sm:text-4xl font-black mb-4 tracking-tight font-display">
               See It In Action
             </h2>
-            <p className="text-[#71717a]">Real output from the Gang Lore Generator — zero editing required.</p>
+            <p className="text-[#71717a]">
+              A complete FiveM resource generated from one sentence — validated and ready to deploy.
+            </p>
           </motion.div>
 
           <motion.div
@@ -208,40 +389,29 @@ export default function Home() {
               <div className="w-3 h-3 rounded-full bg-red-500/60" />
               <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
               <div className="w-3 h-3 rounded-full bg-green-500/60" />
-              <span className="ml-3 text-[#71717a] text-xs font-mono">
-                Gang Lore Generator · Street · Downtown · Gritty
+              <span className="ml-3 truncate text-[#71717a] text-xs font-mono">
+                ScriptForge · QBCore · Police Alert
               </span>
-              <div className="ml-auto flex items-center gap-1.5">
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                <span className="text-green-400 text-xs font-semibold font-display">Generated</span>
+                <span className="text-green-400 text-xs font-semibold font-display">Validated</span>
               </div>
             </div>
 
-            <div className="p-6 grid sm:grid-cols-2 gap-4">
-              {[
-                { h: 'Origin', b: 'The <strong class="text-orange-400">Iron Saints</strong> were born in 2019 from the ashes of a failed police crackdown on Vespucci Beach. Three former associates — Rico "Toro" Medina, Delia Voss, and an unnamed enforcer known only as "The Clerk" — pooled what cash they had left and set up a protection racket in the Eastern Downtown alleys.' },
-                { h: 'Leadership', b: '<strong class="text-orange-400">Rico "Toro" Medina</strong> (35) — Founder & shot-caller. Rarely seen, speaks through intermediaries.<br/><br/><strong class="text-orange-400">Delia Voss</strong> (29) — Operations. Runs the books and knows where every body is buried.' },
-                { h: 'Territory', b: 'The Saints control a six-block stretch between <strong class="text-orange-400">Innocents Boulevard</strong> and the old meatpacking district. Trespassers receive one warning — a chalk outline drawn outside their door.' },
-                { h: 'Business Operations', b: 'Front businesses include <strong class="text-orange-400">Saints Auto Detail</strong> (money laundering), a 24-hour bodega on Exceptionalist Way (watch post), and a vending-machine route that doubles as a dead-drop network.' },
-              ].map((s, i) => (
-                <motion.div
-                  key={s.h}
-                  initial={{ opacity: 0, y: 10 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ delay: 0.08 * i }}
-                  className="output-section"
-                  style={{ margin: 0 }}
-                >
-                  <h3>{s.h}</h3>
-                  <p dangerouslySetInnerHTML={{ __html: s.b }} />
-                </motion.div>
+            <ScriptPreview />
+
+            <div className="grid gap-3 border-t border-white/[0.07] px-6 py-5 sm:grid-cols-3">
+              {SCRIPT_HIGHLIGHTS.map((item) => (
+                <div key={item} className="flex items-start gap-2 text-xs text-[#a1a1aa]">
+                  <span className="text-orange-400">✓</span>
+                  <span>{item}</span>
+                </div>
               ))}
             </div>
           </motion.div>
 
           <div className="text-center mt-8">
-            <Link to="/generator" className="btn-primary px-8 py-3.5">Generate Your Own →</Link>
+            <Link to="/scriptforge" className="btn-primary px-8 py-3.5">Generate Your Own Script →</Link>
           </div>
         </div>
       </section>

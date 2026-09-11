@@ -1,7 +1,12 @@
 import { useEffect, useRef } from 'react';
 
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
-const GSI_SRC = 'https://accounts.google.com/gsi/client';
+/** True when the client id is configured — the modal hides the divider if not. */
+export const GOOGLE_ENABLED = Boolean(CLIENT_ID);
+
+// ?hl=en pins the library itself to English. Without it GIS follows the browser
+// locale, so the same page renders a Bulgarian button for a Bulgarian visitor.
+const GSI_SRC = 'https://accounts.google.com/gsi/client?hl=en';
 
 declare global {
   interface Window { google?: any; }
@@ -24,7 +29,7 @@ export default function GoogleButton({ onCredential }: { onCredential: (c: strin
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!CLIENT_ID) return;  // not configured → render nothing
+    if (!GOOGLE_ENABLED) return;  // not configured → render nothing
     let cancelled = false;
     loadGsi().then(() => {
       if (cancelled || !ref.current || !window.google) return;
@@ -33,12 +38,18 @@ export default function GoogleButton({ onCredential }: { onCredential: (c: strin
         callback: (resp: { credential: string }) => onCredential(resp.credential),
       });
       window.google.accounts.id.renderButton(ref.current, {
-        theme: 'outline', size: 'large', width: 320, text: 'continue_with',
+        theme: 'outline',
+        size: 'large',
+        width: 320,
+        text: 'continue_with',
+        // locale keeps the label English for every visitor (and stops the
+        // button from changing size between locales).
+        locale: 'en',
       });
     }).catch(() => { /* network/script failure — button just won't show */ });
     return () => { cancelled = true; };
   }, [onCredential]);
 
-  if (!CLIENT_ID) return null;
+  if (!GOOGLE_ENABLED) return null;
   return <div ref={ref} className="flex justify-center" />;
 }
