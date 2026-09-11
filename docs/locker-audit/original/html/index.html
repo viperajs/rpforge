@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Personal Locker</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="wrapper" class="hidden">
+        <div id="panel">
+            <div id="header">
+                <span id="title">Personal Locker</span>
+                <button id="close-btn" type="button" title="Close">&#10005;</button>
+            </div>
+
+            <div id="message" class="msg hidden"></div>
+
+            <div id="view-create" class="view hidden">
+                <p class="hint row-item">Set a 4-digit PIN for this locker.</p>
+                <div class="field row-item">
+                    <label for="create-pin">New PIN</label>
+                    <input id="create-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                </div>
+                <div class="field row-item">
+                    <label for="create-pin-confirm">Confirm PIN</label>
+                    <input id="create-pin-confirm" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                </div>
+                <button id="create-btn" class="primary row-item" type="button">Create PIN</button>
+            </div>
+
+            <div id="view-unlock" class="view hidden">
+                <p class="hint row-item">Enter your 4-digit PIN.</p>
+                <div class="field row-item">
+                    <label for="unlock-pin">PIN</label>
+                    <input id="unlock-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                </div>
+                <button id="unlock-btn" class="primary row-item" type="button">Unlock</button>
+                <p id="lockout" class="lockout row-item hidden"></p>
+            </div>
+
+            <div id="view-note" class="view hidden">
+                <div class="field row-item">
+                    <label for="note">Private note</label>
+                    <textarea id="note" maxlength="300" spellcheck="false"></textarea>
+                </div>
+                <div class="row row-item">
+                    <span id="counter">0 / 300</span>
+                    <span id="session" class="session"></span>
+                </div>
+                <button id="save-btn" class="primary row-item" type="button">Save note</button>
+            </div>
+
+            <p class="footer">Roleplay privacy only &mdash; never store real passwords here.</p>
+        </div>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>

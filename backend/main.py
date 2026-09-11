@@ -1008,14 +1008,16 @@ async def gen_expand_prompt(
     output: Optional[dict] = None
     try:
         output = await expand_script_prompt(idea, req.framework)
-    except Exception:
+    except Exception as exc:
         logger.exception("script_prompt generation failed")
-        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.",
+                        model=getattr(exc, "model", None), usage=getattr(exc, "usage", None))
 
     if not ((output or {}).get("prompt") or "").strip():
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.")
 
-    gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output,
+                           model=output.get("model"), usage=output.get("usage"))
     return {"generation_id": gen.id, "result": output}
 
 

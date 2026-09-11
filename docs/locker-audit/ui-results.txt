@@ -1,0 +1,8 @@
+PASS NUI ready requested once
+PASS Initially hidden
+FAIL Fresh open create: mode is not defined
+FAIL Fresh open unlock: mode is not defined
+FAIL Fresh open note: mode is not defined
+PASS Lockout open shows unlock view
+FAIL Opening note after lockout selects note view: assertion failed
+RESULT 3 passed, 4 failed

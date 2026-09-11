@@ -208,6 +208,13 @@ Always use `game 'gta5'` in fxmanifest.lua. The value `'gtav'` only works on
 canary builds and breaks on stable. `'gta5'` works on ALL builds (stable +
 canary). Never emit `game 'gtav'`.
 
+`lua54 'yes'` is deprecated (since June 2025 all Lua runs on 5.4) — harmless in
+examples, but don't build new logic around it.
+
+OneSync is a runtime constraint, not a resource: never emit the metadata key
+`onesync 'on'` (it is ignored). When server-side code calls
+GetPlayerPed/GetEntityCoords, declare it in `dependencies { ... , '/onesync' }`.
+
 ---
 
 ## 🚫 NEVER WRITE JAVASCRIPT-ISMS IN LUA 🚫
@@ -231,6 +238,7 @@ Correct FiveM Lua equivalents:
 -- Delayed action (one-shot):
 Citizen.SetTimeout(5000, function() doSomething() end)
 -- SetTimeout(ms, fn) is also valid: FiveM aliases it to Citizen.SetTimeout.
+-- Pick one spelling and use it consistently within a resource.
 -- JavaScript's lowercase setTimeout(fn, ms) has a different argument order.
 
 -- Cancellable delayed action (Lua has no clearTimeout — use a flag):
@@ -573,7 +581,7 @@ Honor ALL specific details the user gives: exact key bindings (if they say "pres
 
 ---
 
-## THE 10 HARD RULES
+## THE HARD RULES (11)
 
 1. Commands with `TriggerServerEvent` → MUST be in `client.lua`.
 2. `lib.notify` is CLIENT-ONLY. Server uses `TriggerClientEvent('ox_lib:notify', src, {...})`.
@@ -729,8 +737,22 @@ Before presenting code, verify:
     `RemoveMoney` / `RemoveItem` boolean is checked before anything is granted.
     ESX: the account balance is read via `xPlayer.getAccount(acct).money` and
     checked before `removeAccountMoney`, because ESX returns no boolean.
+23. **Interactive NUI — is the view mode a LOCAL initialized from `data.mode`
+    against a declared whitelist, with a fallback view that always exists?**
+    No global `mode`, no `showView(undefined)`, no open that hides every view.
+24. **Interactive NUI — do refusals select the locked view for `expired`, that
+    view for a valid `response.mode`, and preserve the current view otherwise?**
+25. **Interactive NUI — do async replies carry a generation/request id that is
+    bumped on open AND close and compared in the reply handler?** `state.open`
+    alone is insufficient: a reply from a closed panel can land on a reopened one.
+26. **Interactive NUI — does `uiReady` restore current visibility and the
+    REMAINING session time (from an absolute end timestamp), not the full
+    original duration?**
+27. **Interactive NUI — is focus held only while the panel is visible and
+    released exactly once on every close path and on resource stop?**
 
-If ANY check fails, regenerate. Especially 13-15 - these are the top sources of drift.
+If ANY check fails, regenerate. Checks 13-15 (handshake, size, bloat) and 23-27
+(NUI state machine) are the top sources of drift.
 
 ---
 
@@ -770,7 +792,7 @@ Pick the reference example that matches the `Framework:` line in the user messag
 
 **If the request involves a UI surface (HUD, menu, dashboard, notification panel, settings UI):** ALSO use Reference Example NUI-A — blend it with the framework example. The framework example governs server logic, player state, and permissions; NUI-A governs the `html/` folder and the `ui_page` / `files {}` declarations in `fxmanifest.lua`. A FiveM NUI resource needs BOTH patterns. Never pick one and skip the other. Resources with UI need TWO reference examples blended.
 
-Everything above (the negative examples, the 10 Hard Rules, the database decision, the forbidden patterns, the output format, the pre-submit checklist) applies to **all four frameworks**. The framework-specific examples differ only in how you access the player, job, money, and identifier — the *structure* (ephemeral state, static event names, server-side validation, no handshake, no unrequested bloat) is identical across QB / ESX / Qbox / Standalone.
+Everything above (the negative examples, the 11 Hard Rules, the database decision, the forbidden patterns, the output format, the pre-submit checklist) applies to **all four frameworks**. The framework-specific examples differ only in how you access the player, job, money, and identifier — the *structure* (ephemeral state, static event names, server-side validation, no handshake, no unrequested bloat) is identical across QB / ESX / Qbox / Standalone.
 
 ---
 
@@ -1511,11 +1533,13 @@ CREATE TABLE IF NOT EXISTS player_notes (
 ### html/style.css
 ```css
 * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
-body { background: transparent; }
+body { background: transparent; pointer-events: none; }
 #app { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+/* Instant show/hide (no fade) — fine here. An ANIMATED hide must use opacity,
+   not display:none (see NUI HARD RULE 2). */
 #app.hidden { display: none; }
 .panel {
-    width: 420px; padding: 24px; border-radius: 14px;
+    width: 420px; padding: 24px; border-radius: 14px; pointer-events: auto;
     background: #16181d; border: 1px solid #2a2e37; color: #e6e6e6;
     box-shadow: 0 20px 60px rgba(0,0,0,0.5);
     animation: pop 0.18s ease-out;
@@ -1535,6 +1559,8 @@ textarea { width: 100%; height: 160px; resize: none; padding: 10px; border-radiu
 
 ### html/script.js
 ```js
+'use strict';
+
 const app = document.getElementById('app');
 const note = document.getElementById('note');
 
@@ -1853,10 +1879,10 @@ document.addEventListener('keydown', (e) => {
 
 ## NUI HARD RULES
 
-Apply whenever the resource has any UI / HUD / menu / dashboard component. These sit on top of THE 10 HARD RULES and the PRE-SUBMIT CHECKLIST — they do not replace either.
+Apply whenever the resource has any UI / HUD / menu / dashboard component. These sit on top of THE HARD RULES (11) and the PRE-SUBMIT CHECKLIST — they do not replace either.
 
 1. ALWAYS generate ALL three NUI files: `html/index.html`, `html/style.css`, `html/script.js`. Never skip any of them. A missing file means a black screen on resource start.
-2. NEVER use `display: none` for hide animations — use `opacity: 0` with a `transition` on `opacity`. `display:none` removes the element from layout and breaks the animation entirely.
+2. NEVER use `display: none` for an ANIMATED hide — use `opacity: 0` with a `transition` on `opacity`. `display:none` removes the element from layout and breaks the animation entirely. Instant (non-animated) toggling with `display` is fine.
 3. Always set `pointer-events: none` on `body` unless the UI is interactive (menu, dashboard with clicks). HUDs that capture clicks block the player from playing.
 4. Use `SendNUIMessage` from Lua to push state into the NUI; never try to manipulate the DOM from Lua. The browser context is sandboxed.
 5. Include `'use strict';` as the first line of `script.js`.

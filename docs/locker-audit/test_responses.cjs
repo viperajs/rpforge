@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+function world(){let els={},win={},doc={},pending=[];function el(id){if(els[id])return els[id];const c=new Set();return els[id]={value:'',style:{},events:{},classList:{add(...a){a.forEach(x=>c.add(x))},remove(...a){a.forEach(x=>c.delete(x))},contains(x){return c.has(x)},toggle(x,b){b?c.add(x):c.delete(x)}},setAttribute(){},addEventListener(n,f){this.events[n]=f},focus(){}}}
+const context={document:{getElementById:el,addEventListener(n,f){doc[n]=f}},window:{addEventListener(n,f){win[n]=f}},Date,setInterval(){return 1},clearInterval(){},setTimeout(){return 1},clearTimeout(){},fetch(url){if(url.endsWith('/uiReady'))return Promise.resolve({json:()=>({ok:true})});return new Promise(resolve=>pending.push(body=>resolve({json:()=>Promise.resolve(body)})))}};
+vm.runInNewContext(fs.readFileSync('rp_personal_locker/html/script.js','utf8'),context);return {els,pending,send(data){win.message({data})},key(key){doc.keydown({key})}};}
+const flush=()=>new Promise(r=>setImmediate(r));
+async function test(name,fn){await fn();console.log('PASS '+name)}
+(async()=>{
+await test('Expired refusal preserves unlock screen',async()=>{let w=world();w.send({action:'open',mode:'note'});w.els['save-btn'].events.click();w.pending.shift()({ok:false,expired:true});await flush();assert.equal(w.els['view-unlock'].classList.contains('hidden'),false)});
+await test('Server refusal can switch create to unlock',async()=>{let w=world();w.send({action:'open',mode:'create'});w.els['create-pin'].value=w.els['create-pin-confirm'].value='0042';w.els['create-btn'].events.click();w.pending.shift()({ok:false,mode:'unlock'});await flush();assert.equal(w.els['view-unlock'].classList.contains('hidden'),false)});
+await test('Late response cannot overwrite reopened panel',async()=>{let w=world();w.send({action:'open',mode:'note',note:'old'});w.els['save-btn'].events.click();w.send({action:'close'});w.send({action:'open',mode:'create'});w.pending.shift()({ok:true,note:'late private note'});await flush();assert.equal(w.els.note.value,'');assert.equal(w.els['view-create'].classList.contains('hidden'),false)});
+await test('Ordinary typing does not close; Escape begins closing',async()=>{let w=world();w.send({action:'open',mode:'create'});w.key('a');assert.equal(w.els.panel.classList.contains('anim-out'),false);w.key('Escape');assert.equal(w.els.panel.classList.contains('anim-out'),true)});
+await test('Unknown mode falls back to create',async()=>{let w=world();w.send({action:'open',mode:'constructor'});assert.equal(w.els['view-create'].classList.contains('hidden'),false)});
+})().catch(e=>{console.error(e);process.exitCode=1});
