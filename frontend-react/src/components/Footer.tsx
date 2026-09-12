@@ -19,7 +19,7 @@ export default function Footer() {
           <Link to="/refund-policy" className="footer-link">Refund Policy</Link>
         </nav>
         <div className="text-[#3f3f50] text-xs text-center">
-          © 2026 RP Forge · Built with Claude AI
+          © 2026 RP Forge · Built with RPForge AI
         </div>
       </div>
     </footer>

@@ -121,6 +121,17 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+@app.get("/health", tags=["meta"])
+async def health():
+    """Liveness probe for uptime monitors and the client-side warm-up.
+
+    Deliberately dependency-free (no DB, no auth): it must answer while the
+    instance is still booting, and it is the endpoint a keep-alive monitor
+    should poll so the host does not spin the service down between visitors.
+    """
+    return {"ok": True}
+
+
 @app.on_event("startup")
 async def startup():
     create_tables()
