@@ -1,6 +1,39 @@
 export const API_BASE =
   (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
 
+/**
+ * The API is hosted on a platform that spins the instance down when idle, so
+ * the first request after a quiet spell can take 20-30 s while it boots.
+ *
+ * bootstrapApi() moves that wait off the critical path: it preconnects to the
+ * API origin and fires a dependency-free /health request as early as possible,
+ * so the instance is already waking while the visitor reads the page or types.
+ */
+let lastWarmUp = 0;
+const WARM_UP_THROTTLE_MS = 60_000;
+
+export function warmUpApi(): void {
+  const now = Date.now();
+  if (now - lastWarmUp < WARM_UP_THROTTLE_MS) return;
+  lastWarmUp = now;
+  void fetch(`${API_BASE}/health`, { cache: 'no-store' }).catch(() => {
+    /* best effort — a failed warm-up must never surface to the user */
+  });
+}
+
+export function bootstrapApi(): void {
+  try {
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = new URL(API_BASE).origin;
+    link.crossOrigin = 'anonymous';
+    document.head.appendChild(link);
+  } catch {
+    /* ignore — malformed API_BASE only costs us the head start */
+  }
+  warmUpApi();
+}
+
 export class ApiError extends Error {
   status: number;
   body: any;

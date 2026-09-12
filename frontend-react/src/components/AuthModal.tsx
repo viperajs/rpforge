@@ -5,6 +5,7 @@ import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
 import { isPasswordValid, PASSWORD_MIN_LENGTH } from '../lib/password';
 import { authErrorText } from '../lib/authErrors';
+import { warmUpApi } from '../lib/api';
 import GoogleButton, { GOOGLE_ENABLED } from './GoogleButton';
 import PasswordInput from './PasswordInput';
 import PasswordStrength from './PasswordStrength';
@@ -31,6 +32,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
   const [error, setError] = useState('');
   const [resetMsg, setResetMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     if (!mode) {
@@ -43,6 +45,8 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
       setView(mode);
       setError('');
       setResetMsg('');
+      // The visitor is about to authenticate anyway: wake the API while they type.
+      warmUpApi();
     }
   }, [mode]);
 
@@ -54,6 +58,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
       return;
     }
     setBusy(true);
+    const slowTimer = window.setTimeout(() => setSlow(true), 2500);
     try {
       if (view === 'login') {
         await login(email, password);
@@ -67,6 +72,8 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
     } catch (err: any) {
       setError(authErrorText(err?.message, t));
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
       setBusy(false);
     }
   }
@@ -74,6 +81,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
   async function handleGoogle(credential: string) {
     setBusy(true);
     setError('');
+    const slowTimer = window.setTimeout(() => setSlow(true), 2500);
     try {
       await loginWithGoogle(credential);
       show(t('auth.googleWelcome'), 'success');
@@ -82,6 +90,8 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
     } catch (err: any) {
       setError(authErrorText(err?.message, t));
     } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
       setBusy(false);
     }
   }
@@ -246,6 +256,12 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     </button>
                   )}
                 </form>
+
+                {slow && (
+                  <p className="text-center text-xs text-[#71717a]" role="status">
+                    {t('auth.wakingServer')}
+                  </p>
+                )}
 
                 {GOOGLE_ENABLED && (
                   <>
