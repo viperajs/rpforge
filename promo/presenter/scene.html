@@ -1,0 +1,319 @@
+<title>RP Forge presenter scene</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; background:#07070b; overflow:hidden; }
+body { font-family:'Outfit','DejaVu Sans',sans-serif; color:#f0f0f5; -webkit-font-smoothing:antialiased; }
+#stage { position:absolute; inset:0; overflow:hidden; }
+#grid { position:absolute; inset:-10%;
+  background-image:radial-gradient(circle, rgba(255,255,255,0.05) 1px, transparent 1px); background-size:28px 28px; }
+#glow { position:absolute; inset:0;
+  background:radial-gradient(ellipse 58% 48% at 50% 40%, rgba(249,115,22,0.18) 0%, transparent 68%); }
+#embers { position:absolute; inset:0; }
+#vignette { position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(ellipse 80% 80% at 50% 50%, transparent 42%, rgba(0,0,0,0.72) 100%); }
+#fadeout { position:absolute; inset:0; background:#000; opacity:0; }
+.scene { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; opacity:0; }
+.col { display:flex; flex-direction:column; align-items:center; text-align:center; }
+
+.kicker { font-weight:600; letter-spacing:.32em; text-transform:uppercase; color:#f97316; font-size:var(--kicker); }
+.h1 { font-weight:900; letter-spacing:-.035em; line-height:.96; font-size:var(--h1); }
+.h2 { font-weight:900; letter-spacing:-.03em; line-height:1.05; font-size:var(--h2); }
+.sub { font-family:'Inter','DejaVu Sans',sans-serif; color:#9a9aab; font-size:var(--sub);
+       line-height:1.5; max-width:var(--subMax); }
+.mono { font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; }
+.grad { background:linear-gradient(115deg,#fb923c 0%,#f97316 45%,#ef4444 100%);
+        -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+
+/* ── the presenter ─────────────────────────────────────────────── */
+.host { border-radius:24px; overflow:hidden; border:1.5px solid rgba(249,115,22,.30);
+        box-shadow:0 40px 110px rgba(0,0,0,.8), 0 0 70px rgba(249,115,22,.14); flex:none; }
+.host img { display:block; width:100%; height:100%; object-fit:cover; }
+#hostBig { width:var(--hostBig); height:var(--hostBig); }
+/* the corner "reaction cam" that keeps him present through the feature beats */
+#hostBug { position:absolute; left:var(--bugX); bottom:var(--bugY);
+           width:var(--bugW); height:var(--bugW); border-radius:18px; overflow:hidden;
+           border:1.5px solid rgba(249,115,22,.30); opacity:0;
+           box-shadow:0 20px 60px rgba(0,0,0,.75); }
+#hostBug img { display:block; width:100%; height:100%; object-fit:cover; }
+
+.url { font-family:'JetBrains Mono',monospace; font-weight:500; font-size:var(--urlFs);
+       color:#fb923c; border:1.5px solid rgba(249,115,22,.4); border-radius:99px;
+       padding:var(--urlPad); background:rgba(249,115,22,.07); }
+
+/* ── file list ── */
+.files { display:flex; flex-direction:column; gap:8px; }
+.file { display:flex; align-items:center; gap:14px; font-family:'JetBrains Mono',monospace;
+        font-size:var(--fileFs); color:#c9c9d6; background:#0d0d13;
+        border:1px solid rgba(255,255,255,.07); border-radius:9px; padding:10px 18px; }
+.file .dot { width:6px; height:6px; border-radius:99px; background:#f97316; flex:none; }
+.file .sz { margin-left:auto; color:#4d4d5c; }
+
+/* ── framework pills ── */
+.fws { display:flex; gap:var(--fwGap); flex-wrap:wrap; justify-content:center; }
+.fw { font-weight:800; font-size:var(--fwFs); padding:var(--fwPad); border-radius:13px;
+      border:1.5px solid rgba(255,255,255,.1); background:#0d0d13; color:#6b6b7a; }
+.fw.on { color:#0a0a0f; background:linear-gradient(135deg,#fb923c,#f97316); border-color:transparent;
+         box-shadow:0 0 40px rgba(249,115,22,.4); }
+
+/* ── real footage ── */
+#shot { position:relative; width:1100px; height:844px; overflow:hidden; border-radius:12px;
+        border:1px solid rgba(255,255,255,.09);
+        box-shadow:0 40px 120px rgba(0,0,0,.8), 0 0 90px rgba(249,115,22,.07); }
+#nui { position:absolute; left:-410px; top:-118px; width:1920px; height:1080px; }
+
+/* ── price row ── */
+.packs { display:flex; gap:var(--packGap); }
+.pack { width:var(--packW); background:#0b0b10; border:1px solid rgba(255,255,255,.08);
+        border-radius:15px; padding:var(--packPad); text-align:left; }
+.pack.hot { border-color:rgba(249,115,22,.45); box-shadow:0 0 44px rgba(249,115,22,.13); }
+.pack .nm { font-family:'Inter',sans-serif; font-weight:600; letter-spacing:.18em;
+            text-transform:uppercase; font-size:var(--packNm); color:#6b6b7a; }
+.pack .pr { font-weight:900; font-size:var(--packPr); letter-spacing:-.03em; margin:5px 0 2px; }
+.pack .cr { font-family:'Inter',sans-serif; font-size:var(--packCr); color:#8b8b99; }
+
+html[data-format="wide"] {
+  --kicker:19px; --h1:86px; --h2:60px; --sub:27px; --subMax:34em;
+  --hostBig:470px; --bugW:200px; --bugX:70px; --bugY:70px;
+  --urlFs:26px; --urlPad:13px 30px;
+  --fileFs:19px; --fwGap:18px; --fwFs:34px; --fwPad:16px 32px;
+  --packGap:22px; --packW:280px; --packPad:24px; --packNm:13px; --packPr:46px; --packCr:16px;
+  --shotScale:1;
+}
+html[data-format="tall"] {
+  --kicker:23px; --h1:104px; --h2:74px; --sub:32px; --subMax:16em;
+  --hostBig:720px; --bugW:250px; --bugX:60px; --bugY:300px;
+  --urlFs:32px; --urlPad:16px 36px;
+  --fileFs:23px; --fwGap:16px; --fwFs:40px; --fwPad:18px 36px;
+  --packGap:18px; --packW:760px; --packPad:24px 30px; --packNm:16px; --packPr:52px; --packCr:20px;
+  --shotScale:0.78;   /* the 1100px capture has to fit a 1080px frame */
+}
+html[data-format="tall"] .packs { flex-direction:column; }
+html[data-format="tall"] .pack { display:flex; align-items:center; gap:18px; }
+html[data-format="tall"] .pack .pr { margin:0; }
+html[data-format="tall"] .pack .cr { margin-left:auto; }
+html[data-format="tall"] .fws { max-width:900px; }
+</style>
+
+<div id="stage">
+  <div id="grid"></div><div id="glow"></div><canvas id="embers"></canvas>
+
+  <!-- 1 · host open -->
+  <div class="scene" id="s1"><div class="col">
+    <div class="host" id="hostBig"><img src="presenter.png" alt=""></div>
+    <div class="kicker" id="s1k" style="margin-top:34px">FiveM · QBCore · ESX · Qbox</div>
+    <div class="h1" id="s1h" style="margin-top:18px">AI that writes<br><span class="grad">your FiveM scripts</span></div>
+  </div></div>
+
+  <!-- 2 · scriptforge -->
+  <div class="scene" id="s2"><div class="col">
+    <div class="h2" id="s2h">Describe it. <span class="grad">Get the whole resource.</span></div>
+    <div class="files" id="s2f" style="margin-top:32px"></div>
+    <div class="fws" id="s2w" style="margin-top:30px"></div>
+  </div></div>
+
+  <!-- 3 · real footage -->
+  <div class="scene" id="s3"><div class="col">
+    <div class="h2" id="s3h" style="margin-bottom:22px">Not a mockup — <span class="grad">it runs</span></div>
+    <div id="shot"><video id="nui" src="nui.webm" muted preload="auto"></video></div>
+  </div></div>
+
+  <!-- 4 · converter -->
+  <div class="scene" id="s4"><div class="col">
+    <div class="h2" id="s4h">Wrong framework?<br><span class="grad">Convert it.</span></div>
+    <div class="fws" id="s4w" style="margin-top:44px"></div>
+    <div class="sub" id="s4s" style="margin-top:38px">Paste a whole resource — every file rewritten, cross-file consistent.</div>
+  </div></div>
+
+  <!-- 5 · deploy -->
+  <div class="scene" id="s5"><div class="col">
+    <div class="h2" id="s5h">Straight to your <span class="grad">server</span></div>
+    <div class="sub" id="s5s" style="margin-top:26px">Pair your FiveM server once, then push any generation to it from the browser.</div>
+  </div></div>
+
+  <!-- 6 · pricing -->
+  <div class="scene" id="s6"><div class="col">
+    <div class="h2" id="s6h">No subscription.</div>
+    <div class="packs" id="s6p" style="margin-top:38px">
+      <div class="pack"><div class="nm">Starter</div><div class="pr">€5</div><div class="cr">10 credits</div></div>
+      <div class="pack hot"><div class="nm">Builder</div><div class="pr">€18</div><div class="cr">50 credits</div></div>
+      <div class="pack"><div class="nm">Studio</div><div class="pr">€48</div><div class="cr">150 credits</div></div>
+    </div>
+    <div class="sub" id="s6s" style="margin-top:34px">Credits never expire · A failed generation never costs one</div>
+  </div></div>
+
+  <!-- 7 · host close -->
+  <div class="scene" id="s7"><div class="col">
+    <div class="host" id="hostEnd" style="width:var(--hostBig); height:var(--hostBig)">
+      <img src="presenter.png" alt=""></div>
+    <div class="h2" id="s7h" style="margin-top:32px">Build your server <span class="grad">faster.</span></div>
+    <div class="url" id="s7u" style="margin-top:28px">rpforge.co</div>
+  </div></div>
+
+  <div id="hostBug"><img src="presenter.png" alt=""></div>
+  <div id="vignette"></div><div id="fadeout"></div>
+</div>
+
+<script>
+/* seek(t) derives every frame from t — including the embedded capture's own
+   position — so the renderer can step it instead of recording playback. */
+const DURATION = 46.0, FPS = 30;
+const $ = id => document.getElementById(id);
+const clamp = (v,a=0,b=1) => v<a?a:v>b?b:v;
+const lerp = (a,b,p) => a+(b-a)*p;
+const win = (t,s,e) => clamp((t-s)/(e-s));
+const outExpo = p => p>=1?1:1-Math.pow(2,-10*p);
+const outBack = p => { const c=2.70158; return 1+c*Math.pow(p-1,3)+1.70158*Math.pow(p-1,2); };
+function env(t,s,e,fi=.4,fo=.4){ if(t<s||t>e) return 0; return Math.min(win(t,s,s+fi),1-win(t,e-fo,e)); }
+function rise(t,s,d=.7,dist=34){ const p=outExpo(win(t,s,s+d)); return {o:clamp(win(t,s,s+d*.55)), y:lerp(dist,0,p)}; }
+function setEl(el,o,y=0,sc=1){ el.style.opacity=o; el.style.transform=`translate3d(0,${y}px,0) scale(${sc})`; }
+
+const S = { s1:[0.0,6.4], s2:[6.2,13.4], s3:[13.2,21.6], s4:[21.4,27.6],
+            s5:[27.4,32.8], s6:[32.6,39.0], s7:[38.8,46.0] };
+/* Window the capture on its result-bearing stretch: the citizen results land at
+   ~2.0s and the plate result at ~5.7s, so starting at 1.6 keeps filled panels on
+   screen instead of the empty ones between a tab click and a search. */
+const NUI_IN = 14.0, NUI_FROM = 1.6;
+let NUI_LEN = 8.0;
+
+const FILES = [
+  ['fxmanifest.lua','the manifest'], ['config.lua','your settings'], ['client.lua','client side'],
+  ['server.lua','server side'], ['html/','the NUI'], ['sql/install.sql','the schema'],
+];
+const FWS = ['QBCore','ESX','Qbox','Standalone'];
+
+/* ── embers ── */
+const cv=$('embers'), cx=cv.getContext('2d');
+let W=0,H=0,noise=null,SHOT=1;
+function fit(){
+  SHOT=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shotScale'))||1;
+  W=window.innerWidth; H=window.innerHeight; cv.width=W; cv.height=H;
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  const n=document.createElement('canvas'); n.width=n.height=110;
+  const nc=n.getContext('2d'), img=nc.createImageData(110,110); let s=991;
+  for(let i=0;i<img.data.length;i+=4){ s=(s*1103515245+12345)&0x7fffffff;
+    const v=s%255; img.data[i]=img.data[i+1]=img.data[i+2]=v; img.data[i+3]=255; }
+  nc.putImageData(img,0,0); noise=n;
+}
+function rng(seed){ let s=seed>>>0; return ()=>{ s=(s+0x6D2B79F5)>>>0;
+  let x=Math.imul(s^(s>>>15),1|s); x=(x+Math.imul(x^(x>>>7),61|x))^x;
+  return ((x^(x>>>14))>>>0)/4294967296; }; }
+const P=[]; { const r=rng(0x5F09E);
+  for(let i=0;i<120;i++) P.push({x:r(),sp:0.02+r()*0.065,ph:r(),sz:0.6+r()*2.2,sw:r()*2.2,amp:8+r()*42,hot:r()}); }
+function drawEmbers(t,I){
+  cx.clearRect(0,0,W,H);
+  if(I>0.002){ cx.globalCompositeOperation='lighter';
+    for(const p of P){
+      const life=(p.ph+t*p.sp)%1, y=H*1.06-life*H*1.16;
+      const x=p.x*W+Math.sin(t*p.sw+p.ph*6.28)*p.amp, fd=Math.sin(life*Math.PI);
+      const a=fd*fd*I*(0.3+p.hot*0.45); if(a<=0.004) continue;
+      const R=p.sz*(1+p.hot)*0.8, g=cx.createRadialGradient(x,y,0,x,y,R*6);
+      g.addColorStop(0,`rgba(255,${Math.round(190-70*p.hot)},110,${a})`);
+      g.addColorStop(0.35,`rgba(249,115,22,${a*0.4})`); g.addColorStop(1,'rgba(249,115,22,0)');
+      cx.fillStyle=g; cx.beginPath(); cx.arc(x,y,R*6,0,6.2832); cx.fill();
+    }
+    cx.globalCompositeOperation='source-over';
+  }
+  if(noise){ const f=Math.round(t*FPS);
+    cx.save(); cx.globalAlpha=0.024; cx.globalCompositeOperation='overlay';
+    cx.translate(-((f*37)%110),-((f*61)%110));
+    cx.fillStyle=cx.createPattern(noise,'repeat'); cx.fillRect(0,0,W+110,H+110); cx.restore(); }
+}
+
+/* ── the capture, seeked deterministically ── */
+const vid=$('nui');
+function seekVideo(local){
+  return new Promise(res=>{
+    const want=clamp(local,0,NUI_LEN)+NUI_FROM;
+    if(Math.abs(vid.currentTime-want)<0.004){ res(); return; }
+    let done=false;
+    const fin=()=>{ if(done) return; done=true; vid.removeEventListener('seeked',fin); res(); };
+    vid.addEventListener('seeked',fin,{once:true});
+    vid.currentTime=want; setTimeout(fin,300);
+  });
+}
+
+async function seek(t){
+  t=clamp(t,0,DURATION);
+  drawEmbers(t, 0.30+0.35*env(t,0,6.6,1.1,1.1)+0.35*env(t,S.s7[0],DURATION,1.1,0.001));
+  $('glow').style.opacity=clamp(0.55+0.45*env(t,0,6.6,1.2,1.2),0,1);
+  $('grid').style.opacity=clamp(0.35+0.45*win(t,4.0,7.0),0,1);
+  for(const k of Object.keys(S)) $(k).style.opacity=env(t,S[k][0],S[k][1],0.42,k==='s7'?0.001:0.42);
+
+  /* the reaction-cam bug rides the feature beats only */
+  const bug=$('hostBug');
+  bug.style.opacity = env(t, S.s2[0]+0.5, S.s6[1]-0.2, 0.6, 0.5)*0.96;
+  bug.style.transform = `scale(${lerp(0.9,1,outBack(clamp(win(t,S.s2[0]+0.5,S.s2[0]+1.2))))})`;
+
+  /* 1 · host open */
+  { const p=outExpo(win(t,0.3,1.6));
+    setEl($('hostBig'), clamp(win(t,0.3,1.0)), lerp(26,0,p), lerp(1.06,1,p));
+    const k=rise(t,1.3,0.6,16); setEl($('s1k'),k.o,k.y);
+    const h=rise(t,1.6,0.85,30); setEl($('s1h'),h.o,h.y); }
+
+  /* 2 · scriptforge */
+  { const h=rise(t,6.5,0.7,30); setEl($('s2h'),h.o,h.y);
+    if(!$('s2f').childElementCount)
+      $('s2f').innerHTML=FILES.map(([n,d])=>
+        `<div class="file"><span class="dot"></span>${n}<span class="sz">${d}</span></div>`).join('');
+    [...$('s2f').children].forEach((el,i)=>{
+      const s=6.9+i*0.12, p=outExpo(win(t,s,s+0.6));
+      setEl(el,clamp(win(t,s,s+0.28)),lerp(18,0,p),lerp(0.95,1,p)); });
+    if(!$('s2w').childElementCount)
+      $('s2w').innerHTML=FWS.map(f=>`<span class="fw">${f}</span>`).join('');
+    [...$('s2w').children].forEach((el,i)=>{
+      const s=9.0+i*0.13, p=outBack(win(t,s,s+0.5));
+      el.style.opacity=clamp(win(t,s,s+0.25));
+      el.style.transform=`scale(${lerp(0.86,1,clamp(p,0,1.25))})`;
+      el.className='fw'+(t>s+0.3?' on':''); }); }
+
+  /* 3 · real footage */
+  { const h=rise(t,13.4,0.65,26); setEl($('s3h'),h.o,h.y);
+    const p=outExpo(win(t,13.7,14.5));
+    setEl($('shot'),clamp(win(t,13.7,14.2)),lerp(24,0,p),lerp(0.985,1,p)*SHOT);
+    if(t>=S.s3[0]-0.4 && t<=S.s3[1]+0.4) await seekVideo(t-NUI_IN); }
+
+  /* 4 · converter */
+  { const h=rise(t,21.6,0.7,30); setEl($('s4h'),h.o,h.y);
+    if(!$('s4w').childElementCount)
+      $('s4w').innerHTML=['ESX','QBCore','Qbox'].map(f=>`<span class="fw">${f}</span>`).join('');
+    const stage = t<23.3?0 : t<24.4?1 : 2;
+    [...$('s4w').children].forEach((el,i)=>{
+      const s=22.0+i*0.14, p=outBack(win(t,s,s+0.5));
+      el.style.opacity=clamp(win(t,s,s+0.25));
+      el.style.transform=`scale(${lerp(0.86,1,clamp(p,0,1.25))*(stage===i?1.06:1)})`;
+      el.className='fw'+(stage===i?' on':''); });
+    const s=rise(t,24.8,0.7,22); setEl($('s4s'),s.o,s.y); }
+
+  /* 5 · deploy */
+  { const h=rise(t,27.6,0.7,30); setEl($('s5h'),h.o,h.y);
+    const s=rise(t,28.0,0.7,22); setEl($('s5s'),s.o,s.y); }
+
+  /* 6 · pricing */
+  { const h=rise(t,32.8,0.65,28); setEl($('s6h'),h.o,h.y);
+    [...$('s6p').children].forEach((el,i)=>{
+      const s=33.15+i*0.13, p=outExpo(win(t,s,s+0.7));
+      setEl(el,clamp(win(t,s,s+0.3)),lerp(28,0,p),lerp(0.96,1,p)); });
+    const s=rise(t,34.3,0.7,20); setEl($('s6s'),s.o,s.y); }
+
+  /* 7 · host close */
+  { const p=outExpo(win(t,39.0,40.2));
+    setEl($('hostEnd'), clamp(win(t,39.0,39.7)), lerp(24,0,p), lerp(1.05,1,p));
+    const h=rise(t,39.9,0.75,26); setEl($('s7h'),h.o,h.y);
+    const u=outBack(win(t,40.6,41.3));
+    setEl($('s7u'), clamp(win(t,40.6,40.9)), 0, lerp(0.85,1,clamp(u,0,1.2))); }
+
+  $('fadeout').style.opacity=win(t,DURATION-1.0,DURATION-0.05);
+}
+
+fit(); window.addEventListener('resize',fit);
+window.__ready = (async () => {
+  await new Promise(r=>{ if(vid.readyState>=2) return r();
+    vid.addEventListener('loadeddata',r,{once:true}); vid.addEventListener('error',r,{once:true}); });
+  if (vid.duration && isFinite(vid.duration)) NUI_LEN = Math.min(8.0, vid.duration - NUI_FROM - 0.05);
+  await Promise.all([...document.images].map(i=>i.complete?null:new Promise(r=>{i.onload=i.onerror=r;})));
+  await seek(0);
+  return true;
+})();
+window.seek = seek;
+window.__meta = { DURATION, FPS };
+</script>

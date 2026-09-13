@@ -141,6 +141,62 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Description — What RP Forge does (presenter cut)
+
+| File | Ratio | Length | Cover |
+|---|---|---|---|
+| `rpforge-what-it-does.mp4` | 16:9 | 46s | `covers/what-it-does.png` |
+| `shorts/rpforge-what-it-does-short.mp4` | 9:16 | 46s | `covers/what-it-does-short.png` |
+
+Silent — add music on upload. Hosted by the RP Forge avatar; he is **not**
+lip-synced (see `promo/presenter/README.md` for why), so nothing on screen
+implies he is speaking.
+
+**Title**
+> Everything RP Forge does, in 45 seconds
+
+Alternates:
+- Describe a FiveM script. Get the whole resource.
+- The AI that writes your FiveM scripts — QBCore, ESX, Qbox
+
+**Description**
+```
+RP Forge writes complete FiveM resources from a plain-English description.
+
+Not a snippet — the whole thing: fxmanifest, config, client, server, the NUI and the SQL schema. QBCore, ESX, Qbox or Standalone.
+
+Already have a script on the wrong framework? Paste the whole resource in and get it converted, every file, cross-file consistent.
+
+Then push it to your server. Pair your FiveM server once and deploy any generation from the browser.
+
+No subscription. Credits are bought once and never expire, one credit is one generation, and a generation that fails doesn't charge you.
+
+The Police MDT at 0:13 is real footage of a generated resource actually running against a real database — not a mockup.
+
+https://www.rpforge.co
+
+0:00 What it is
+0:06 One prompt, the whole resource
+0:13 A generated script, actually running
+0:21 Framework converter
+0:27 Deploy to your server
+0:32 Pricing
+0:38 rpforge.co
+
+#FiveM #QBCore #ESX #Qbox #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+**Tags**
+`fivem, fivem scripts, qbcore, esx, qbox, fivem script generator, ai fivem, gta rp, fivem development, ai code generation, roleplay server, fivem server, lua, fivem mdt`
+
+**Short description**
+```
+Describe a FiveM script, get the whole resource — manifest, client, server, NUI, SQL. QBCore, ESX, Qbox. Convert between frameworks, deploy from the browser. Credits never expire. rpforge.co
+#FiveM #QBCore #GTARP #AI
+```
+
+---
+
 # Description — rpf_mdt, actually running
 
 | File | Ratio | Length | Cover |
@@ -180,8 +236,8 @@ qb-core, ox_lib and oxmysql are stubbed — they're third-party resources, not m
 
 Test on your own dev server before going live. That goes for any generated script, mine included.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 The resource
 0:10 Citizen search
@@ -199,7 +255,7 @@ RP Forge is launching soon.
 
 **Short description**
 ```
-Not the generator — the generated script. An AI-written QBCore police MDT running on real Lua against a real MariaDB, gates and all. What's stubbed is on screen at the end. RP Forge, launching soon. [YOUR LINK]
+Not the generator — the generated script. An AI-written QBCore police MDT running on real Lua against a real MariaDB, gates and all. What's stubbed is on screen at the end. RP Forge — live at rpforge.co
 #FiveM #QBCore #GTARP #AI
 ```
 
@@ -214,6 +270,10 @@ Not the generator — the generated script. An AI-written QBCore police MDT runn
 
 Silent — add music on upload. **The countdown is relative: it says "in 2 days"
 with no date on screen, so it is only correct if posted the day it was rendered.**
+
+**EXPIRED — do not upload as-is.** It ends on "LAUNCHING IN 2 DAYS" and RP Forge
+went live on 2026-09-06. Re-render with different copy (`s7l1`/`s7l2` in
+`promo/launch/scene.html`) or use the presenter cut below instead.
 
 **Title**
 > RP Forge — launching in 2 days
@@ -234,7 +294,7 @@ No subscription. Credits are bought once and never expire, one credit is one gen
 
 The code panel in this video is real output — it's the server.lua from a generated bank heist, not a mockup.
 
-[YOUR LINK]
+https://www.rpforge.co
 
 0:00 RP Forge
 0:06 What it makes
@@ -252,7 +312,7 @@ The code panel in this video is real output — it's the server.lua from a gener
 
 **Short description**
 ```
-RP Forge launches in 2 days. Describe a FiveM script, get the whole resource — manifest, client, server, NUI, SQL. ESX, QBCore, Qbox. No subscription, credits never expire. [YOUR LINK]
+RP Forge launches in 2 days. Describe a FiveM script, get the whole resource — manifest, client, server, NUI, SQL. ESX, QBCore, Qbox. No subscription, credits never expire. https://www.rpforge.co
 #FiveM #QBCore #GTARP #AI
 ```
 
@@ -287,8 +347,8 @@ Deploying is free. The generation was already paid for when you made it — push
 
 One honest note, and it's in the video: the last step is manual. FiveM's server sandbox won't let one resource write into another resource's folder at runtime, so the files are staged inside the companion's own folder and you move them into resources/ and run ensure. Everything up to that point is automatic. I'd rather show you that than pretend it's one click.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 Pairing your server
 0:17 Deploying a generation
@@ -302,7 +362,7 @@ RP Forge is launching soon.
 
 **Short description**
 ```
-Pair your FiveM server once, then push any generated resource to it from the browser. Deploying is free. Last step's manual — the sandbox won't allow otherwise. RP Forge, launching soon. [YOUR LINK]
+Pair your FiveM server once, then push any generated resource to it from the browser. Deploying is free. Last step's manual — the sandbox won't allow otherwise. RP Forge — live at rpforge.co
 #FiveM #QBCore #GTARP #AI
 ```
 
@@ -341,8 +401,8 @@ It's one charge for the whole resource, not per file.
 
 I also checked the output rather than trusting it: no QBCore idioms left anywhere in the code, the converted server file loads and runs on an ESX runtime, and the security fix that was in the original is still there afterwards.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 Pasting a whole QBCore resource
 0:17 Converting
@@ -357,7 +417,7 @@ RP Forge is launching soon.
 
 **Short description**
 ```
-Paste a whole QBCore resource, get ESX back — 8 files, one pass, one charge. Every money call and job check rewritten; the SQL left alone. RP Forge, launching soon. [YOUR LINK]
+Paste a whole QBCore resource, get ESX back — 8 files, one pass, one charge. Every money call and job check rewritten; the SQL left alone. RP Forge — live at rpforge.co
 #FiveM #QBCore #ESX #GTARP #AI
 ```
 
@@ -367,7 +427,7 @@ Paste a whole QBCore resource, get ESX back — 8 files, one pass, one charge. E
 
 Chapters below are checked against the real cut and against YouTube's rules:
 first chapter at 0:00, at least three, none shorter than 10 seconds. Replace
-`[YOUR LINK]` before uploading.
+`https://www.rpforge.co` before uploading.
 
 ## 1 — Bank Heist walkthrough (`rpforge-heist-howto.mp4`, 1:17)
 
@@ -386,8 +446,8 @@ At the end you can see the generated minigame actually running: tracing a path a
 
 Everything here is real screen capture — the generator running, and the generated UI running. There's no gameplay footage in this one.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 What it is, and picking the framework
 0:20 Describing the heist in plain English
@@ -418,8 +478,8 @@ At the end you can see the generated HUD actually running — rings draining, sp
 
 Real screen capture throughout: the generator, then the generated interface.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 What it is, and picking the framework
 0:19 Describing the HUD
@@ -450,8 +510,8 @@ At the end you can see the generated MDT actually running — searching a citize
 
 Real screen capture throughout: the generator, then the generated interface.
 
-RP Forge is launching soon.
-[YOUR LINK]
+RP Forge is live.
+https://www.rpforge.co
 
 0:00 What it is, and picking the framework
 0:21 Describing the MDT
@@ -472,19 +532,19 @@ line plus tags.
 
 **Heist Short**
 ```
-I described a bank heist to my AI and it wrote all 9 files — Lua, NUI minigame, SQL schema. The minigame at the end is the generated one, running. RP Forge, launching soon. [YOUR LINK]
+I described a bank heist to my AI and it wrote all 9 files — Lua, NUI minigame, SQL schema. The minigame at the end is the generated one, running. RP Forge — live at rpforge.co
 #FiveM #QBCore #GTARP #FiveMScripts #AI
 ```
 
 **HUD Short**
 ```
-One paragraph in, a complete QBCore HUD out — rings, vehicle panel, saved settings, 9 files. That's the generated HUD running at the end. RP Forge, launching soon. [YOUR LINK]
+One paragraph in, a complete QBCore HUD out — rings, vehicle panel, saved settings, 9 files. That's the generated HUD running at the end. RP Forge — live at rpforge.co
 #FiveM #QBCore #FiveMHUD #GTARP #AI
 ```
 
 **MDT Short**
 ```
-Citizens, vehicles, reports, warrants — a full police MDT written by AI from one paragraph. The terminal at the end is the generated one. RP Forge, launching soon. [YOUR LINK]
+Citizens, vehicles, reports, warrants — a full police MDT written by AI from one paragraph. The terminal at the end is the generated one. RP Forge — live at rpforge.co
 #FiveM #QBCore #FiveMPolice #GTARP #AI
 ```
 
@@ -520,7 +580,7 @@ It produced 9 files: fxmanifest.lua, config.lua, client.lua, server.lua, sql/ins
 
 Everything you see is real screen capture of the tool running — no gameplay footage in this one, this is the generation itself.
 
-Try it: [YOUR LINK]
+Try it: https://www.rpforge.co
 
 00:00 The prompt
 00:06 ScriptForge writes the resource
@@ -553,7 +613,7 @@ It wrote 9 files including the full NUI and the SQL schema. The server side clam
 
 This is real screen capture of the generator running.
 
-Try it: [YOUR LINK]
+Try it: https://www.rpforge.co
 
 00:00 The prompt
 00:06 ScriptForge writes the resource
@@ -586,7 +646,7 @@ Every callback re-checks the officer's job and rank on the server and uses param
 
 Real screen capture of the generation, start to finish.
 
-Try it: [YOUR LINK]
+Try it: https://www.rpforge.co
 
 00:00 The prompt
 00:06 ScriptForge writes the resource
