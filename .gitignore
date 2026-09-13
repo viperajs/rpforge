@@ -25,6 +25,9 @@ env/
 node_modules/
 frontend-react/dist/
 frontend-react/node_modules/
+# tsc's incremental build cache. Regenerated on every build, and it churns
+# filename casing between macOS and Linux, so tracking it only makes noise.
+frontend-react/tsconfig.tsbuildinfo
 
 # ─── Model weights / AI artifacts ─────────────────────────────────────────────
 rpforge_model/
