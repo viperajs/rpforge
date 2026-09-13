@@ -99,3 +99,95 @@ fix and it's the top item in BACKLOG.md.
 - https://rocketnode.com/blog/how-to-find-fivem-scripts
 - https://disboard.org/servers/tag/fivem-scripts
 - https://discord.me/servers/tag/fivem-scripts
+
+---
+
+## 2026-09-13, 22:00 UTC — Channel rules + real price anchors
+
+### 🔴 Cfx.re **Releases** category is not available to us
+
+From the official Releases Rules and FAQ (forum.cfx.re/t/releases-rules-and-faq/240725):
+
+> "All paid releases must be sold through **Tebex** and abide to their Acceptable Use Policy."
+
+> Releases must be "a complete product you want to share with others."
+
+> "You may only include links to your Discord server or support website, to your
+> Tebex store and to platforms hosting your marketing materials like YouTube but
+> not to other social medias platforms."
+
+**Two hard blockers for RP Forge:**
+1. We sell through **Stripe**, not Tebex. There is no compliant way to post a
+   paid release. Tebex is mandatory, not preferred.
+2. The Releases category is scoped to FiveM *resources* — scripts, maps,
+   vehicles, assets. RP Forge is a web SaaS tool, not a resource you install.
+   It falls outside the category's scope entirely.
+
+**Consequence: drop post R5.** It was written for Releases and cannot be posted
+there in any form. Removed from the calendar.
+
+The one useful thing in that rule: a **support website link is explicitly
+permitted** on the forum, alongside Discord and YouTube. So a link to
+rpforge.co is not inherently forbidden forum-wide — the problem is specifically
+the Releases category's Tebex + resource requirements.
+
+### 🟡 Cfx.re forum-wide advertising posture is strict
+
+A moderator thread on Discord/website advertising (forum.cfx.re/t/.../1867140)
+records the moderators' stated reasoning: they keep guidelines deliberately
+blunt because "it's nearly impossible to scope what is and what isn't allowed"
+without heavy manual moderation, so being strict is "more efficient" than
+case-by-case exceptions.
+
+Read that as: **a borderline post gets removed rather than judged charitably.**
+
+This does not kill the R1 technical teardown for the Development/Discussion
+category — that post's value is the content, and the product mention is a
+one-line disclosure at the bottom. But it does mean R1 should be posted with
+the expectation that it may be removed, and the disclosure should stay a
+disclosure, not a pitch. Consider posting it with no link at all and letting
+people ask.
+
+### 🟠 Reddit rules — NOT verified, owner action required
+
+Reddit is unreachable from this environment. `www.reddit.com` is blocked by the
+fetch tool, and both `old.reddit.com/r/FiveM/about/rules.json` and
+`/about.json` return an empty shell rather than JSON. I could not read the
+rules, and I am not going to guess them.
+
+**This stays blocking.** Before posting R2 or R3, open these by hand and read
+the sidebar:
+- https://www.reddit.com/r/FiveM/about/rules/
+- https://www.reddit.com/r/FiveMServers/about/rules/
+
+Look specifically for: a self-promotion ratio rule (commonly "1 in 10 posts"),
+an outright ban on advertising or commercial links, a minimum account
+age/karma gate, and whether a flair is required. Any of the first two changes
+the posts materially.
+
+### ✅ Real price anchors (replaces the unverified €15-40 estimate)
+
+| What | Real 2026 range | Source |
+|---|---|---|
+| Pre-made store script | **$5–80** depending on category | store/marketplace survey |
+| Small custom work (Fiverr tier) | **$80–90** typical; some gigs $5–30 | Fiverr FiveM category |
+| Large custom systems (heist, economy core, dispatch, gamemode-scale) | **several hundred to a few thousand USD**, usually milestone-billed | fivesecured.com hire guide |
+| Server exclusivity | a meaningful multiple on top | same |
+| Source access / copyright transfer | the largest multiple | same |
+
+My original tweet A8 claimed "Tebex pre-made €15-40" and "freelance €50-150 and
+two weeks". The pre-made figure was too narrow at both ends and the freelance
+figure was too low. **A8 rewritten with sourced numbers** — see
+`content/x-twitter.md`.
+
+The stronger comparison is actually against *custom* work, not store scripts:
+a store script is a different product (generic, already built, not yours). The
+honest anchor is "$80-90 for a small custom script on Fiverr, hundreds to
+thousands for a system" vs. our €0.50–€3.20 per generation.
+
+**Sources:**
+- https://forum.cfx.re/t/releases-rules-and-faq/240725
+- https://forum.cfx.re/t/poll-allowing-a-discord-advertisement-within-the-releases-section-under-certain-guidelines/1867140
+- https://forum.cfx.re/t/paid-content-in-releases/1798669
+- https://fivesecured.com/guides/hire-fivem-developer
+- https://www.fiverr.com/categories/programming-tech/buy/game-development/customization/fivem

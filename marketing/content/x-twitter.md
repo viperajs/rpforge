@@ -108,19 +108,28 @@ bar for anyone selling an AI code tool.
 https://www.rpforge.co
 ```
 
-### A8 — price framing
+### A8 — price framing  ✅ figures verified 2026-09-13
 ```
-What a custom FiveM script costs:
+What a custom FiveM script actually costs in 2026:
 
-Tebex, pre-made          €15-40
-Freelance dev            €50-150 and two weeks
-RP Forge, Standard tier  €0.50
+Small custom script, Fiverr    $80-90
+A heist or economy system      several hundred to a few thousand,
+                               milestone-billed
+RP Forge, Standard tier        €0.50
 
 The catch is you test it on a dev server before you go live. Which you were
 doing anyway. Right?
 
 https://www.rpforge.co
 ```
+
+*Note: the earlier draft of this tweet said "Tebex pre-made €15-40, freelance
+€50-150". Both were wrong. Pre-made store scripts run $5-80, and custom work
+starts around $80-90 for something small. Don't post the old numbers.*
+
+*Deliberately compares against **custom** work, not pre-made store scripts — a
+store script is a different product (generic, already built, not yours), so
+that comparison would be dishonest.*
 
 ### A9 — tier choice
 ```

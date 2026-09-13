@@ -5,8 +5,13 @@ straight promo. Every post below leads with something useful and mentions the
 product once, at the bottom, as a disclosure. That's not modesty — it's the
 only version that survives moderation.
 
-⚠️ Subreddit rules and forum self-promo policy still need verifying before the
-first post. Tracked in `marketing/BACKLOG.md`.
+**Status of rule verification (2026-09-13):**
+- ✅ **Cfx.re** — verified. Releases category is closed to us (Tebex mandatory,
+  resources only), so R5 is cancelled. Development/Discussion is the only route.
+- 🔴 **Reddit** — still unverified. Reddit is unreachable from the research
+  environment; `old.reddit.com/r/FiveM/about/rules.json` returns an empty shell.
+  **You must read the sidebars by hand before posting R2 or R3.** Details and
+  what to look for: `marketing/RESEARCH.md`.
 
 ---
 
@@ -16,7 +21,7 @@ first post. Tracked in `marketing/BACKLOG.md`.
 |---|---|
 | r/FiveM | Main target. Read rules on self-promotion first. |
 | r/FiveMServers | Smaller, more owner-heavy, usually friendlier to tools. |
-| Cfx.re forum → Resources | The official one. Highest trust, strictest tone. |
+| ~~Cfx.re forum → Releases~~ | 🔴 Closed to us — paid releases must sell via Tebex, and the category is for FiveM resources, not SaaS tools. |
 | Cfx.re forum → Development | Better fit for the teardown/technical posts. |
 | Discord: Mods & Bases FiveM | Dev-heavy, has a self-promo channel. |
 | Discord: DevNEXUS | FiveM development hub, resource sharing. |
@@ -27,6 +32,16 @@ present in the server for a week before you post anything.
 ---
 
 ## R1 — Cfx.re forum, Development category (post this FIRST, no hard sell)
+
+> ⚠️ **Posting note added 2026-09-13.** Cfx.re moderators keep advertising
+> rules deliberately blunt — they've stated publicly that it's "nearly
+> impossible to scope what is and what isn't allowed", so they'd rather be
+> strict than judge case by case. A borderline post gets removed, not debated.
+>
+> This post's value is the technical content; the product is one line at the
+> end. **Consider posting it with the disclosure but no URL** and letting people
+> ask in replies — it costs nothing and removes the only thing a moderator could
+> object to. If it stays up and people engage, the link can go in a reply.
 
 **Title:** `Four things I keep seeing break generated FiveM resources`
 
@@ -174,12 +189,27 @@ Happy to take questions.
 
 ---
 
-## R5 — Cfx.re forum, Resources category (only after R1 has landed well)
+## ~~R5 — Cfx.re Releases category~~ 🔴 CANCELLED — rules make it impossible
 
-**Title:** `[Tool] RP Forge — generate, convert and deploy FiveM resources`
+**Do not write this post. It cannot be posted compliantly.**
 
-Use the R3 body, trimmed. The Cfx.re Resources category expects a screenshot or
-video — attach `promo/rpforge-how-it-works.mp4` or the heist walkthrough.
+The official Releases Rules and FAQ state:
+
+> "All paid releases must be sold through **Tebex** and abide to their
+> Acceptable Use Policy."
+
+RP Forge sells through Stripe. There is no compliant route — Tebex is mandatory
+for any paid release, not merely preferred.
+
+Separately, the Releases category is scoped to FiveM *resources* (scripts, maps,
+vehicles, assets). RP Forge is a web SaaS tool, not something you drop into
+`resources/`. It's out of scope for the category regardless of payment method.
+
+**What replaces it:** nothing, for now. The Cfx.re route runs through R1 in the
+Development/Discussion category only — a genuine technical post where the
+product is a footnote. See the revised note on R1 above.
+
+Full rule text and sources: `marketing/RESEARCH.md`, entry 2026-09-13 22:00.
 
 ---
 

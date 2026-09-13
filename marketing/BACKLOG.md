@@ -56,17 +56,28 @@ exchange for honest public feedback — including the criticism.
 
 ## P2 — worth doing, not urgent
 
-### 7. Verify the community rules before posting
-r/FiveM and r/FiveMServers self-promo policy; Cfx.re Development vs Resources
-policy on commercial tools. Blocking for `content/reddit-forum.md`.
+### 7. Verify the community rules before posting — ⚠️ HALF DONE
+- ✅ **Cfx.re — verified 2026-09-13.** Releases category is closed to us: paid
+  releases must sell through Tebex (we use Stripe) and the category is for FiveM
+  resources, not SaaS. Post R5 cancelled. Development/Discussion is the only
+  viable route and moderation there is strict.
+- 🔴 **Reddit — still unverified and not automatable.** Reddit is unreachable
+  from the research environment. **The owner must read both sidebars by hand.**
+  Blocks R2 and R3.
 
 ### 8. Landing pages for the two high-intent queries
 `/convert` → "ESX to QBCore converter" · `/deploy` → "deploy FiveM resource".
 Both are lower-competition, higher-intent searches than "fivem script generator".
 
-### 9. Price-anchor verification
-The €15-40 Tebex figure used in tweet A8 is an estimate. Verify before posting
-a number publicly.
+### 9. ~~Price-anchor verification~~ ✅ DONE 2026-09-13
+Verified and corrected. Real 2026 figures: pre-made store scripts **$5-80**;
+small custom work **$80-90** on Fiverr; large systems (heist, economy core,
+dispatch) **several hundred to a few thousand USD**, milestone-billed. The old
+"€15-40 / €50-150" numbers in tweet A8 were wrong and have been replaced.
+
+Note the framing change: A8 now compares against **custom** work, not pre-made
+store scripts — comparing a generated bespoke resource to a generic pre-built
+one would be dishonest, and the custom comparison is more favourable anyway.
 
 ### 10. Reach out to FiveM tooling YouTubers
 Identify who covers FiveM dev tooling and whether any take sponsorships or do

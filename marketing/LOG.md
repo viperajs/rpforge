@@ -5,6 +5,85 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-13, 22:00–23:00 UTC — shifts 1+2 (caught up together)
+
+Both scheduled shifts (21:05 and 22:03 UTC) queued while the session was idle
+and were run together at 22:54.
+
+### 🔴 Cfx.re Releases is closed to us — post R5 cancelled
+
+Read the official Releases Rules and FAQ. Two hard blockers:
+- *"All paid releases must be sold through **Tebex**"* — we sell via Stripe.
+  Mandatory, not preferred. No compliant route exists.
+- The category is scoped to FiveM **resources** (scripts, maps, vehicles).
+  RP Forge is a web SaaS tool, out of scope regardless of payment method.
+
+R5 cancelled in `content/reddit-forum.md` and struck from the calendar. Also
+recorded the moderators' stated posture — they keep rules deliberately blunt
+because scoping exceptions is "nearly impossible", so borderline posts get
+removed rather than judged. R1 now carries a note suggesting it be posted
+**without a URL**, letting people ask in replies instead.
+
+One useful carve-out found: a **support website link is explicitly permitted**
+on the forum (alongside Discord and YouTube). So rpforge.co isn't banned
+forum-wide — the Releases category's Tebex requirement is the specific blocker.
+
+### 🔴 Reddit rules — could NOT be verified, owner action needed
+
+Reddit is unreachable from this environment. `www.reddit.com` is blocked by the
+fetch tool; `old.reddit.com/r/FiveM/about/rules.json` and `/about.json` both
+return an empty shell. I did not guess.
+
+**This stays blocking for R2 and R3.** Open both sidebars by hand and check for:
+a self-promo ratio rule, a commercial-link ban, account age/karma gates, flair
+requirements. `RESEARCH.md` has the checklist.
+
+### ✅ Price anchors verified — tweet A8 was wrong, now fixed
+
+Old draft claimed "Tebex pre-made €15-40, freelance €50-150". Real 2026 figures:
+
+| | Real range |
+|---|---|
+| Pre-made store script | $5-80 |
+| Small custom work (Fiverr) | $80-90 |
+| Large system (heist, economy core, dispatch) | hundreds to a few thousand USD |
+
+A8 rewritten with sourced numbers, and reframed to compare against **custom**
+work rather than pre-made store scripts — comparing a bespoke generated resource
+to a generic pre-built one would have been dishonest, and the custom comparison
+is more favourable anyway.
+
+### ✅ Wrote the comparison article (BACKLOG #4)
+
+`content/comparison-article.md`, ~1,550 words. Honest round-up of all 8 tools
+that explicitly recommends competitors where they're better — SwisserAI for its
+free tier and API grounding, RPForger for steady high-volume use, PixelPilot for
+zero-commitment trial — and states plainly that our lack of a free tier is worse
+than several of them.
+
+Marked draft: competitor claims come from their marketing, not from testing, so
+they're phrased as "they say" and need a fact-check before publishing.
+
+**Strategic note:** with Cfx.re Releases closed and Reddit unverified, owned
+media matters more than planned. This article is now the highest-value asset in
+the folder — it's the one piece that can be linked anywhere without a moderator
+deciding whether it counts as advertising, and it's the right reply when someone
+asks "which of these is good?". Publishing it needs a blog route, which the
+frontend doesn't have yet.
+
+### Channel mix has shifted
+
+YouTube is now the primary channel, not a secondary one: it's unblocked, we own
+20+ finished assets, and Cfx.re explicitly permits YouTube links as "platforms
+hosting your marketing materials". The 20+ unposted videos went from "nice to
+have" to the main lever.
+
+**No Higgsfield credits spent.** Balance untouched at 24.55.
+
+**Nothing was posted anywhere.** All output is copy-paste ready.
+
+---
+
 ## 2026-09-13, 21:00 UTC — setup session
 
 **Built the workspace.** `marketing/` created with playbook, research, backlog,
