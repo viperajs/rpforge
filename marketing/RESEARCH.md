@@ -191,3 +191,104 @@ thousands for a system" vs. our €0.50–€3.20 per generation.
 - https://forum.cfx.re/t/paid-content-in-releases/1798669
 - https://fivesecured.com/guides/hire-fivem-developer
 - https://www.fiverr.com/categories/programming-tech/buy/game-development/customization/fivem
+
+---
+
+## 2026-09-13, 23:15 UTC — FiveM YouTube ecosystem & sponsorship viability
+
+**Question asked:** which FiveM YouTube channels cover tooling, and do any take
+sponsorships?
+
+**Short answer: sponsorship is probably a dead end for us, and the reason is
+structural rather than budgetary.**
+
+### The FiveM content ecosystem is owned by script stores
+
+Nearly every significant FiveM channel and blog found is the content-marketing
+arm of a Tebex script store, not an independent creator:
+
+| Channel / site | What it actually is |
+|---|---|
+| Quasar Direct (YouTube) | Quasar Store's launch show — "13 scripts releasing LIVE + 11 previews" |
+| quasar-store.com/docs, quasaruniversity.com | Quasar's docs + SEO blog |
+| fivem-store.com/blog | FiveM Store's SEO blog (multiple near-duplicate "FiveM Scripting Tutorial" posts) |
+| ybnlimax.com | YBN Limax Scripts' free-scripts funnel + tutorial blog |
+| your-script.com/guides | Another store's guides funnel |
+| "TOP 9 MEJORES SCRIPTS FIVEM" style channels | Affiliate/showcase channels monetised by store links |
+
+**Why this blocks sponsorship:** these channels' entire business is selling
+finished scripts for $5–80. RP Forge lets their audience generate a bespoke one
+for €0.50. We are not a complementary advertiser — we're a substitute for the
+product they make their money from. Asking Quasar to sponsor us is asking them
+to advertise the thing that undercuts their catalogue.
+
+Independent, non-store FiveM dev channels exist but none surfaced with enough
+reach to be worth a paid placement. **Recommendation: drop paid sponsorship from
+the plan** until a genuinely independent channel is identified. Don't spend time
+pitching stores.
+
+### ⚠️ Caveat on the FiveM marketing advice in circulation
+
+Most FiveM growth writing (fivemcoach.com, rocketnode.com and similar) is about
+advertising a **server** to **players**. We sell a tool to **server owners and
+devs**. The advice does not transfer wholesale — "partner with streamers for
+in-game perks" is meaningless for us, because our buyer isn't looking for
+somewhere to play.
+
+One idea from it does transfer, and it's the useful one:
+
+> Channels that **compound** (clips, creators, forum presence, partnerships)
+> build an asset you keep. Channels you **rent** (listing sites, paid upvotes,
+> ads) buy a spike that ends when the spend ends.
+
+That maps cleanly onto our situation: our 20+ finished videos and the comparison
+article are compounding assets. There is no rentable channel worth buying here
+anyway, which makes the choice easy.
+
+Its explicit don'ts are worth keeping: no mass DMs, no bought Discord members,
+and **don't advertise while you have a retention problem**. That last one is
+pointed for us — we have no free tier and no public proof yet, so paid traffic
+would land on a page with a €5 wall and nothing to establish trust. Fix the
+funnel before buying attention. (Not that we're buying any.)
+
+### 🟢 The real opening: educational SEO, not sponsorship
+
+The most interesting finding is what those store blogs are *doing*. They publish
+volumes of beginner content — "FiveM Lua Scripting Tutorial for Beginners
+(2026)", "Master Lua Coding & Create Custom Game Servers" — aimed at people
+learning to build their own scripts.
+
+**Those readers are precisely our ICP.** Someone searching "how do I write a
+FiveM script" is someone who needs scripts and doesn't have a developer. The
+stores capture that traffic and funnel it to pre-made scripts. We could capture
+it and funnel it to a tool that writes the script.
+
+And critically: **this content is weak.** fivem-store.com alone has several
+near-duplicate "FiveM Scripting Tutorial" posts, which is a signal of
+volume-over-quality SEO. That's beatable with one genuinely good guide.
+
+This is the same play as the comparison article and it reinforces it: **owned
+educational content is our best channel**, not because it's clever, but because
+every other route is either closed (Cfx.re Releases), unverified (Reddit), or
+structurally hostile (store-owned YouTube).
+
+Consequence: the "blog route" dependency for the comparison article is no longer
+a one-article problem. It's the foundation of the primary channel. Raised in
+BACKLOG.
+
+### Quality bar worth knowing
+
+Repeated advice across sources: the way to learn good FiveM code is to read
+**Overextended's** open-source resources (ox_lib, oxmysql). That's the community's
+reference standard. Worth checking our generated output against it — if our
+resources read like Overextended's, that's a defensible quality claim; if they
+don't, that's a product gap worth knowing about before someone else says it.
+
+**Sources:**
+- https://fivemcoach.com/en/blog/how-to-advertise-fivem-server
+- https://rocketnode.com/blog/how-to-advertise-your-fivem-server
+- https://www.youtube.com/watch?v=fSiyN-pgI5k (Quasar Direct)
+- https://fivem-store.com/blog/fivem-scripting-tutorial-step-by-step-guide-to-master-lua-mods-servers/
+- https://ybnlimax.com/blog/fivem-lua-scripting-tutorial-beginners/
+- https://www.your-script.com/guides/fivem-lua-basics-guide
+- https://forum.cfx.re/t/tutorial-fivem-scripting-for-beginners-lua/2490950

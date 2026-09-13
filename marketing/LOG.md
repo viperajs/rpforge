@@ -5,6 +5,67 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-13, 23:15 UTC — shift 3: YouTube / sponsorship research
+
+**Result: a negative finding that redirects the plan.**
+
+### 🔴 Paid sponsorship dropped — structural, not budgetary
+
+Nearly every FiveM channel and blog with reach is the content-marketing arm of a
+Tebex script store: Quasar Direct, fivem-store.com/blog, ybnlimax.com,
+your-script.com/guides, plus the "TOP SCRIPTS" affiliate channels.
+
+Their business is selling finished scripts for $5-80. We let their audience
+generate a bespoke one for €0.50. **We substitute for the product they sell**,
+so we're not a complementary advertiser — asking them to take our money is
+asking them to advertise their own undercutting. No independent FiveM dev
+channel with real reach surfaced.
+
+BACKLOG #10 dropped with the reasoning recorded, so nobody re-proposes it.
+
+### ⚠️ Also flagged: most FiveM marketing advice doesn't apply to us
+
+The circulating growth writing is about advertising a **server** to **players**.
+We sell a tool to **owners and devs**. "Partner with streamers for in-game
+perks" is meaningless here. Noted in RESEARCH so future sessions don't import it
+uncritically.
+
+One idea does transfer: channels that **compound** (clips, forum presence,
+owned content) build an asset you keep; channels you **rent** buy a spike that
+ends with the spend. Our 20+ videos and the comparison article are compounding
+assets — and there's nothing worth renting in this niche anyway.
+
+Its sharpest warning applies directly to us: **don't advertise while you have a
+retention problem.** We have no free tier and no public proof, so paid traffic
+would hit a €5 wall with nothing establishing trust. Fix the funnel first.
+
+### 🟢 The opening: educational SEO
+
+The most useful finding is what the store blogs are *doing* — publishing volumes
+of beginner content ("FiveM Lua Scripting Tutorial for Beginners 2026") to
+capture people learning to build their own scripts. **Those readers are exactly
+our ICP**, and the stores funnel them to pre-made scripts. We could funnel them
+to a tool that writes one.
+
+The incumbent content is weak — fivem-store.com alone runs several near-duplicate
+tutorial posts, which is volume-over-quality SEO. Beatable with one good guide.
+
+### Consequence: the blog route is now P0
+
+Promoted BACKLOG #4 from "publish the comparison article" to **"ship a blog
+route — this is the primary channel"**. With Cfx.re closed, Reddit unverified
+and YouTube structurally hostile, owned media is what's left — and we can't
+publish any because the frontend has no blog route. That's now the single
+biggest thing standing between the finished content and an audience.
+
+Also added #4b: check generated output against Overextended's resources (ox_lib,
+oxmysql), which the community repeatedly cites as the quality bar. If ours reads
+like theirs that's a defensible claim; if not, better we find out first.
+
+**No Higgsfield credits spent** (still 24.55). **Nothing posted anywhere.**
+
+---
+
 ## 2026-09-13, 22:00–23:00 UTC — shifts 1+2 (caught up together)
 
 Both scheduled shifts (21:05 and 22:03 UTC) queued while the session was idle

@@ -34,13 +34,40 @@ our weakest answer in the playbook.
 
 ---
 
+### 4. 🔨 Ship a blog route — this is now the primary channel, not a nice-to-have
+
+**Reframed 2026-09-13 after channel research.** Originally "publish the
+comparison article". It's bigger than that now.
+
+Every other route is constrained:
+- Cfx.re Releases — **closed** (Tebex mandatory, resources only)
+- Reddit — **unverified**, rules unreadable from automation
+- FiveM YouTube — **structurally hostile**: nearly every channel and blog with
+  reach is a Tebex script store's marketing arm, and we substitute for the
+  product they sell. They will not promote us.
+
+What's left is owned media, and we can't publish any because the frontend has
+no blog route.
+
+Two things to publish once it exists:
+1. `content/comparison-article.md` — written, drafted, needs a fact-check pass.
+2. **Beginner educational content.** The store blogs rank for "FiveM Lua
+   scripting tutorial" and similar with thin, near-duplicate posts. Those
+   readers — people trying to build their own scripts — are exactly our ICP,
+   and the incumbent content is weak enough to beat with one good guide.
+
+Effort: a static page under `frontend-react/public/`, or a small Vite/React
+route. Add published URLs to `sitemap.xml`.
+
+---
+
 ## P1 — high value, more effort
 
-### 4. Publish our own comparison article
-"Best AI FiveM script generators in 2026, including where mine loses."
-The competitor-authored round-ups rank for the buying query and we're absent
-from them. An honest comparison that concedes real competitor advantages is
-both more credible and more linkable than the usual version.
+### 4b. Check our output against the community quality bar
+The repeated community advice on what good FiveM code looks like is "read
+**Overextended's** resources" (ox_lib, oxmysql). Diff a generated resource
+against that standard. If ours reads like theirs, that's a defensible public
+quality claim. If it doesn't, better we find out than a reviewer does.
 
 ### 5. Surface the completeness guarantee in the product UI
 "You are not charged for incomplete output" is our strongest differentiator and
@@ -79,9 +106,15 @@ Note the framing change: A8 now compares against **custom** work, not pre-made
 store scripts — comparing a generated bespoke resource to a generic pre-built
 one would be dishonest, and the custom comparison is more favourable anyway.
 
-### 10. Reach out to FiveM tooling YouTubers
-Identify who covers FiveM dev tooling and whether any take sponsorships or do
-honest tool reviews.
+### 10. ~~Reach out to FiveM tooling YouTubers~~ 🔴 DROPPED 2026-09-13
+Researched. Nearly every FiveM channel and blog with reach is the content arm of
+a Tebex script store (Quasar, FiveM Store, YBN Limax, your-script). Their
+business is selling finished scripts for $5-80; we let their audience generate
+one for €0.50. We're a substitute for their product, not a complementary
+advertiser — they have no reason to take our money.
+
+No independent FiveM dev channel with meaningful reach surfaced. Revisit only if
+one is identified. Don't spend time pitching stores.
 
 ---
 
