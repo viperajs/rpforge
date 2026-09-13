@@ -1,0 +1,56 @@
+---
+name: RP Forge Marketing & Growth
+description: Positioning, competitive landscape, channels, and go-to-market state for RP Forge
+type: marketing
+---
+
+Live site: https://www.rpforge.co · Workspace: `marketing/` in the repo.
+
+## Positioning
+**"Pay for scripts, not for months."** Every direct competitor (RPForger
+$9.99/mo, SwisserAI $9.99–39.99/mo, bldr.chat, fivem-ai.com, PixelPilot,
+Intelliscripts) is a monthly subscription. RP Forge is prepaid credits that
+never expire. FiveM server owners build in bursts, so subscriptions overcharge
+them through quiet months. This lane is ours and competitors can't take it
+without abandoning their revenue model.
+
+## The three claims that sell
+1. **No subscription** — €5 for 10 complete resources, no expiry.
+2. **Not charged for broken output** — completeness-gated billing. No competitor
+   claims this. Strongest trust line we have, currently invisible in the UI.
+3. **Whole resource, deployed** — 9 files including a working NUI, pushed to
+   your server from the browser. No competitor found offers deploy.
+
+## Known weaknesses (be first to say them)
+- No free tier. PixelPilot and SwisserAI both have one. Top conversion blocker.
+- Absent from competitor-authored comparison round-ups that rank for the buying query.
+- No public proof — zero testimonials, zero named servers using it.
+- Deploy's last step is manual (FiveM sandbox — genuinely unfixable).
+
+## Tone
+Builder-to-builder, first person. Show real footage, never mockups. Volunteer
+the limitation before anyone asks — the pinned comment on every promo video
+admits the scripts weren't run on a live server. Honesty is the positioning,
+not a disclaimer. No hype adjectives; FiveM devs are immune to Tebex-speak.
+
+## Open finding — site headline is off-target
+The live headline says "AI Tools for GTA 6 Roleplay Servers". The product is
+FiveM and buyers search "FiveM script generator" / "QBCore script AI" /
+"ESX to QBCore converter". Top item in `marketing/BACKLOG.md`.
+
+## Channels, in order of trust
+Cfx.re forum (official, strictest, highest trust — lead with a pure-value
+technical post) → r/FiveM, r/FiveMServers → FiveM dev Discords (Mods & Bases,
+DevNEXUS — be present a week before posting) → YouTube (20+ finished videos in
+`promo/` already built and unposted) → X.
+
+## Assets that exist and are unused
+`promo/` holds 6 promo cuts, 4 walkthroughs, 9 Shorts, covers, thumbnails and a
+channel banner — all finished. Their descriptions in `promo/YOUTUBE.md` still
+say "launching soon" with a `[YOUR LINK]` placeholder; corrected versions are in
+`marketing/content/youtube-updated.md`.
+
+## How to apply
+When asked for marketing work, read `marketing/PLAYBOOK.md` first for verified
+claims — never invent a product claim. Log every session in `marketing/LOG.md`.
+Nothing is posted automatically; all content is prepared for human copy-paste.
