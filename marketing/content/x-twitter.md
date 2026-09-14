@@ -155,6 +155,34 @@ Lua, NUI, SQL схема. Кодът и коментарите излизат н
 https://www.rpforge.co
 ```
 
+### A11 — the money dupe (our own failure, told straight)  ⭐
+```
+My own generator shipped a money dupe and I only found it by running the code,
+not reading it.
+
+The generated heist put a 300ms debounce on its loot-grab event. Looks correct.
+Passes every static check I had.
+
+So I loaded it on a FiveM runtime stub and fired the event 200 times, respecting
+the debounce the whole way.
+
+$978,400 paid out. Legitimate max was $40,000.
+
+The debounce limited how FAST it could fire. Nothing limited how OFTEN. Two
+different problems, one of them solved.
+
+Fixed with a per-player claim budget. Same 200 calls now pay six stacks and stop.
+
+Posting this because a tool that tells you it never gets things wrong is lying,
+and because reading code will not find this class of bug. Run it.
+
+https://www.rpforge.co
+```
+
+*This is the strongest thing in this file. It's the honesty positioning working
+as intended: nobody else in this market publishes their own exploit. Full
+write-up in `marketing/OUTPUT-AUDIT.md`.*
+
 ---
 
 ## B. Threads
@@ -175,9 +203,11 @@ a general model's training data.
 
 3/
 So RP Forge doesn't just prompt a model and hope. Every generation gets
-statically validated after the fact — Lua and JS syntax, the manifest checked
-against the files that were actually produced, and the known FiveM failure
-patterns (game 'gta5', bare SetTimeout, duplicate framework locals) caught.
+statically validated after the fact — the manifest cross-checked against the
+files actually produced, the known FiveM failure patterns caught (game 'gta5',
+bare SetTimeout, duplicate framework locals), and two economy checks I care
+about: a SQL balance decrement with no `>=` guard, and a reward granted without
+checking the removal succeeded. Both are money dupes waiting to happen.
 
 4/
 And the part I care most about: if the output comes back truncated, or the

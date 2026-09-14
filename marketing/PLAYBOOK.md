@@ -5,6 +5,13 @@ Live: https://www.rpforge.co · Last updated: 2026-09-13
 This is the "how to sell it" file. Everything here is checked against the
 codebase, not invented. If a claim isn't in this file, don't make it in a post.
 
+> ⚠️ **Before writing anything about validation, read `CLAIMS-AUDIT.md`.**
+> "Validated", "checked" and "tested" mean three different things here, and two
+> false claims already reached drafts by blurring them. Nothing parses or
+> executes code on the production path — so **"syntax-checked", "tested" and
+> "runs" are not available for product copy.** `OUTPUT-AUDIT.md` has what the
+> generated output actually demonstrates, including where it failed.
+
 ---
 
 ## 1. What we actually sell (verified against code)
@@ -114,12 +121,22 @@ Short variants:
 ## 5. Objection handling
 
 **"AI-generated FiveM scripts are garbage / will break my server."**
-> Fair — most are. Two things we do differently: every generation is statically
-> validated (Lua + JS syntax, manifest cross-checked against the files actually
-> produced, known FiveM failure patterns like `game 'gta5'` and bare
-> `SetTimeout` caught), and if the output comes back truncated or missing a
-> file the manifest declares, you're not charged for it. Test on a dev server
-> first — we say that in every video. We'd rather you check than churn.
+> Fair — most are, and I'll go further: mine shipped a money dupe once. The
+> generated heist had a 300ms debounce on its loot grab that passed every static
+> check I had; running it 200 times paid $978,400 against a $40,000 legitimate
+> maximum. I found it by executing the resource, not reading it.
+>
+> What we do about it: every generation is statically validated — the manifest
+> cross-checked against the files actually produced, known FiveM failure
+> patterns caught, and two economy checks specifically (a SQL balance decrement
+> with no `>=` guard, and a reward granted without checking the removal
+> succeeded). If output comes back truncated or incomplete, you're not charged.
+>
+> What we don't do: parse or execute your code. Nothing static finds the bug I
+> just described. Test on a dev server first — we say that in every video.
+>
+> *(This answer is stronger than a reassurance. A technical buyer who hears a
+> vendor admit a real exploit trusts everything else more.)*
 
 **"Why not just use ChatGPT for $20?"**
 > Because general models invent FiveM APIs that don't exist — `ox_lib.notify_player()`

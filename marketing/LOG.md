@@ -5,6 +5,70 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-14, 02:15 UTC — shift 6: claims audit
+
+After last shift's false claim, I checked **every** validation claim in the
+folder against the code that runs it. Found another one.
+
+### 🔴 Nothing parses or executes code on the production path
+
+`script_validator.py`'s own docstring: *"Pure string analysis: no model calls,
+no I/O."* There is no Lua parser, no JS parser, no `node --check`, nothing.
+
+`backend/tools/` does contain `fivem_lint.py`, `fivem_harness.lua` and
+`nui_harness.js` — but `main.py` and `ai_generator.py` contain **no reference to
+`tools/`**. They're dev-time verification used on the promo demos, not
+per-generation validation. Conflating the two is how both errors happened.
+
+**Tweet B1 said** "every generation gets statically validated — Lua and JS
+syntax…". Wrong, fixed. The completeness check catches files that stop
+mid-construct, which overlaps with but is not syntax validation.
+
+**The pinned video comment** ("Lua and JS syntax-checked … server logic and the
+NUI both exercised") is *true of the resources in those videos*, but under a
+product video it reads as what the product does to your generation. Not false,
+so not urgent — corrected wording written into `content/youtube-updated.md` that
+scopes it explicitly.
+
+Wrote `marketing/CLAIMS-AUDIT.md`: what runs per generation vs. what was run once
+by hand, the claims that check out, and a table of which words are licensed to
+mean what. "Syntax-checked", "tested" and "runs" are **not** available for
+product copy until BACKLOG #4a ships.
+
+### 🟢 We've been underselling something real
+
+The validator has two economy checks nobody in our copy mentions:
+`find_non_atomic_decrements` (a SQL `SET bal = bal - ?` with no `bal >= ?`
+guard — the read-check-write race that drives balances negative) and
+`find_unchecked_remove_then_add` (a reward granted without checking the removal
+succeeded — two racing requests both get paid).
+
+Both are specific, real money-dupe classes, and no competitor claims anything
+equivalent. Added to B1 in place of the false syntax claim, which is a better
+tweet than the one it replaces.
+
+### ⭐ Added tweet A11 — the money dupe, told straight
+
+Our own exploit, with the figures, and why reading code can't find that class.
+Probably the strongest single post in the folder. Nobody else in this market
+publishes their own failure.
+
+Also rewrote the playbook's "AI scripts are garbage" objection to lead with it.
+Admitting a real exploit makes a technical buyer trust everything else more.
+
+### The pattern worth naming
+
+Two claim errors in two nights, same cause both times: plausible copy assembled
+from what the product *should* do rather than what the code *does*. The buyer
+here is technical and can check every one of these by signing up.
+
+Rule now written into the playbook and memory: **open the file before writing
+the sentence.**
+
+**No Higgsfield credits spent** (24.55). **Nothing posted anywhere.**
+
+---
+
 ## 2026-09-14, 01:30 UTC — shift 5: output audit, and a correction to shift 4
 
 ### 🔴 I was wrong last shift. Correcting it plainly.

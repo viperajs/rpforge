@@ -50,7 +50,26 @@ channel banner — all finished. Their descriptions in `promo/YOUTUBE.md` still
 say "launching soon" with a `[YOUR LINK]` placeholder; corrected versions are in
 `marketing/content/youtube-updated.md`.
 
+## Claim discipline — learned the hard way
+Two false claims reached drafts in two nights, both from writing confident copy
+without opening the file. **Nothing parses or executes code on the production
+path** — `script_validator.py` is "pure string analysis", and `backend/tools/`
+(lint, runtime harness, NUI harness) is dev-time only, never in the request
+path. So "syntax-checked", "tested" and "runs" are NOT available for product
+copy. See `marketing/CLAIMS-AUDIT.md`.
+
+The buyer is technical and will check. Overstating a dev tool fails in the worst
+way: they verify, then post about it.
+
+## The best story we have
+Our own generated heist shipped a money-duplication exploit — a 300ms debounce
+that passed every static check but paid $978,400 against a $40,000 legitimate
+maximum when fired 200 times on a runtime stub. We publish it. No competitor
+publishes their own exploit, and a technical buyer who sees a vendor admit one
+trusts everything else more. Full detail in `marketing/OUTPUT-AUDIT.md`.
+
 ## How to apply
 When asked for marketing work, read `marketing/PLAYBOOK.md` first for verified
-claims — never invent a product claim. Log every session in `marketing/LOG.md`.
-Nothing is posted automatically; all content is prepared for human copy-paste.
+claims and `CLAIMS-AUDIT.md` before any validation claim — never invent a
+product claim. Log every session in `marketing/LOG.md`. Nothing is posted
+automatically; all content is prepared for human copy-paste.
