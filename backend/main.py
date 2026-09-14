@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -302,7 +303,7 @@ async def register(
 
     user = User(
         email=email,
-        password_hash=hash_password(req.password),
+        password_hash=await run_in_threadpool(hash_password, req.password),
         generations_used=0,
         # Credits are granted now but only become usable after email verification
         # (require_verified) — this is the anti-farming gate.
@@ -338,7 +339,12 @@ async def login(
     db: Session = Depends(get_db),
 ):
     user = db.query(User).filter(User.email == normalize_email(req.email)).first()
-    if not user or not verify_password(req.password, user.password_hash):
+    # bcrypt is CPU-bound and blocks the event loop; run it off-thread so a slow
+    # verify (Render's shared CPU) can't stall every other request in flight.
+    password_ok = user is not None and await run_in_threadpool(
+        verify_password, req.password, user.password_hash
+    )
+    if not password_ok:
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     token = create_access_token({"sub": user.id})

@@ -77,10 +77,18 @@ def password_message(problem: str) -> str:
     return _PASSWORD_MESSAGES.get(problem, "Password is too weak")
 
 
+# bcrypt work factor. 10 rounds is ~4x faster than the library default (12) and
+# still well within safe territory for a web login; on Render's shared 0.1 vCPU
+# free tier 12 rounds cost ~1.7s per verify (measured), which blocked the async
+# event loop and slowed the whole API. Existing 12-round hashes keep verifying
+# fine — the cost is embedded in each stored hash.
+_BCRYPT_ROUNDS = 10
+
+
 def hash_password(password: str) -> str:
     # bcrypt silently truncates input over 72 bytes; cap explicitly to match verify behaviour.
     pw = password.encode("utf-8")[:72]
-    return bcrypt.hashpw(pw, bcrypt.gensalt()).decode("utf-8")
+    return bcrypt.hashpw(pw, bcrypt.gensalt(rounds=_BCRYPT_ROUNDS)).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
