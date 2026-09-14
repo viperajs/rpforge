@@ -63,7 +63,30 @@ route. Add published URLs to `sitemap.xml`.
 
 ## P1 — high value, more effort
 
-### 4b. Check our output against the community quality bar
+### 4a. 🔨 Run generated resources before charging — the claim nobody could match
+
+**New 2026-09-14, and possibly the strongest idea in this file.**
+
+`backend/tools/fivem_harness.lua` already stubs the FiveM server runtime —
+qb-core exports, ox_lib callbacks, oxmysql, `Citizen.SetTimeout`, `vector3`,
+the implicit `source` — well enough to load a resource and actually fire its
+handlers. It was used once, and it found a money-duplication exploit in our own
+flagship demo that every static check passed (see `OUTPUT-AUDIT.md`).
+
+Today we validate *statically*, which proves the code parses and the manifest is
+honest. It cannot prove the economy is sound.
+
+If the harness ran as part of generation, the claim becomes: **"we execute your
+resource and exercise its handlers before you're charged."** No competitor
+claims anything close — they all check text. It also strengthens the billing
+guarantee we already have, from "complete" to "complete and it ran".
+
+Unknown: how much of the generated surface the harness covers today, and what it
+costs per generation. Worth scoping before promising anything.
+
+### 4b. ~~Check our output against the community quality bar~~ ✅ DONE
+See `marketing/OUTPUT-AUDIT.md`. Four resources, nine checks, 19/19 server entry
+points guarded — plus one documented failure the static checks missed.
 The repeated community advice on what good FiveM code looks like is "read
 **Overextended's** resources" (ox_lib, oxmysql). Diff a generated resource
 against that standard. If ours reads like theirs, that's a defensible public

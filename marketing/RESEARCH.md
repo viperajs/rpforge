@@ -297,6 +297,14 @@ don't, that's a product gap worth knowing about before someone else says it.
 
 ## 2026-09-14, 00:30 UTC — Output quality vs. the community bar (BACKLOG #4b, first pass)
 
+> 🔴 **CORRECTED 2026-09-14 01:30 — read `marketing/OUTPUT-AUDIT.md` instead.**
+> This entry credits the `grabsLeft` counter to the generator. It is wrong.
+> `grabsLeft` is a **hand patch** (commit `d6528af`); the generated code
+> contained a money-duplication exploit that paid $978,400 against a $40,000
+> legitimate maximum. The error was writing this up without checking the file's
+> git history first. The rest of the entry — ox_lib/oxmysql stack, manifest
+> correctness, distance and job checks — holds and is re-verified in the audit.
+
 **Question:** the community's stated standard for good FiveM code is
 "read Overextended's resources" (ox_lib, oxmysql). Does our output meet it?
 

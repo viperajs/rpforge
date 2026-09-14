@@ -5,6 +5,70 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-14, 01:30 UTC — shift 5: output audit, and a correction to shift 4
+
+### 🔴 I was wrong last shift. Correcting it plainly.
+
+Shift 4 credited the `grabsLeft` loot counter to the generator and praised it
+for "doing the safe thing for the stated reason". **It is a hand patch**
+(commit `d6528af`), not model output.
+
+The generated heist had a **money-duplication exploit**. Its loot-grab event had
+a 300ms debounce and passed every static check. Loaded on a FiveM runtime stub
+and fired 200 times — respecting the debounce — it paid **$978,400** against a
+**$40,000** legitimate maximum. Unbounded, linear in call count.
+
+I wrote that praise without checking the file's git history. The claim also went
+into the security guide as "real generated output". Both are now fixed.
+
+### ✅ Full audit instead — `marketing/OUTPUT-AUDIT.md`
+
+Four resources, nine checks each. All pass: manifest correctness, no missing
+declared files, real ox_lib/oxmysql stack, no invented ox_lib APIs, no SQL
+concatenation, parameterised queries throughout, and **19/19 server entry points
+validate the caller**.
+
+Provenance pinned per commit `d6528af`: three of four resources are pure model
+output; the heist differs in exactly one documented place.
+
+**My own audit had a blind spot too.** The first pass only looked for
+`RegisterNetEvent`/`RegisterServerEvent` and reported the MDT as having zero
+server entry points — implausible for an MDT, which is what prompted a re-check.
+It uses `lib.callback.register`, just as reachable from a client, and my regex
+missed the class entirely. Recorded, because a checklist that misses a whole
+class of entry point produces false confidence, which is worse than no checklist.
+
+### The story is better told honestly
+
+The money dupe is now **section 3 of the security guide**, written up as our own
+failure, with the payout figures. Deliberate: a post about exploits that implies
+our generator never produces one is exactly the dishonesty the playbook says we
+win by avoiding. "Here's the bug my own tool shipped, and how I found it" is a
+stronger credibility signal than a clean example.
+
+The guide's closing now says the real thing too — nothing that checks code
+without executing it, ours included, can find a bug like that one.
+
+### 🟢 Product idea this surfaced (BACKLOG #4a)
+
+`backend/tools/fivem_harness.lua` already loads a resource and fires its
+handlers. It found what static validation couldn't. If it ran as part of
+generation, the claim becomes **"we execute your resource before you're
+charged"** — no competitor claims anything near that; they all check text. It
+also upgrades the billing guarantee from "complete" to "complete and it ran".
+Needs scoping: coverage and cost per generation are unknown.
+
+### Standing limit on all of this
+
+Four resources, all built as promo demos — not a random sample, and demos are
+the ones most likely retried until good. **Nothing here supports "always" or a
+pass rate.** The honest line is "read these four, including the one that
+shipped a money dupe", which is more persuasive than a percentage anyway.
+
+**No Higgsfield credits spent** (24.55). **Nothing posted anywhere.**
+
+---
+
 ## 2026-09-14, 00:30 UTC — shift 4: educational guide + first quality evidence
 
 ### ✅ Wrote the security guide (`content/guide-server-side-security.md`)

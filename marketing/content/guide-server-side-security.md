@@ -12,8 +12,16 @@ these exact patterns is what our validator does.
 
 It sells nothing until the last three lines. That's deliberate.
 
-**Status:** draft. Every code example below is real — taken from or verified
-against `generated/rpf_bankheist/` and `backend/script_validator.py`.
+**Status:** draft. Every code example is real — from `generated/rpf_bankheist/`
+and `backend/script_validator.py`.
+
+**Note on section 3:** it describes a genuine money-duplication exploit in our
+own generated output, found by executing the resource on a FiveM runtime stub
+(commit `d6528af`). Publishing this is deliberate. A post about exploits that
+quietly implies our generator never produces one would be the exact dishonesty
+the playbook says we win by avoiding — and "here's the bug my own tool shipped,
+here's how I found it" is a far stronger credibility signal than a clean
+example. Do not soften it before publishing.
 
 ---
 
@@ -125,8 +133,20 @@ the field people forget.
 A debounce stops an action happening *quickly*. It does not stop it happening
 *often*. Those are different problems and people routinely solve only the first.
 
-Here's the real pattern from a heist resource, with the comment that explains
-why both exist:
+I know this one because my own generator got it wrong, and I only found out by
+running the code rather than reading it.
+
+The generated heist put a 300ms debounce on its loot-grab event. Reading it, it
+looks fine. So I loaded the resource on a FiveM runtime stub and fired
+`ps_heist:grabLoot` 200 times, respecting the debounce the whole way.
+
+It paid out **$978,400** of dirty money. The legitimate maximum for that heist
+was $40,000. The payout was unbounded and linear in the number of calls.
+
+The debounce was doing exactly what it was written to do. It was never the thing
+that limits the total.
+
+The fix is a budget granted once and spent down:
 
 ```lua
 -- Stacks each player may still claim this run. The grab debounce only limits
@@ -134,6 +154,9 @@ why both exist:
 -- keep firing the event and mint dirty money indefinitely.
 local grabsLeft = {}
 ```
+
+Granted when the loot spawns, decremented per grab, run closed out when spent,
+cleared on `playerDropped`. The same 200 calls now pay for six stacks and stop.
 
 A two-second cooldown on a loot grab feels like a limit. Left alone overnight,
 it's 1,800 grabs an hour.
@@ -225,9 +248,14 @@ Every item on this list is that sentence applied somewhere specific.
 ---
 
 *I build [RP Forge](https://www.rpforge.co), which generates complete FiveM
-resources and runs these checks automatically before returning one. The heist
-code quoted above — including the `grabsLeft` counter and the distance check —
-is real generated output, not an illustration I wrote for this post.*
+resources and statically validates them before returning one. The heist code
+above is real output from it — and as you read, the money-dupe was real too.
+Static validation proved that code parsed and that its manifest was honest. It
+could not prove the economy was sound. Only running it did that.*
+
+*Which is the actual point of this post: nothing that checks your code without
+executing it — my tool included — can find a bug like #3. Test on a dev server
+before you go live.*
 
 *Whatever you use to write scripts, mine included: test on a dev server first.*
 
