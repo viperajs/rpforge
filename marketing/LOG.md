@@ -5,6 +5,62 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-14, 00:30 UTC — shift 4: educational guide + first quality evidence
+
+### ✅ Wrote the security guide (`content/guide-server-side-security.md`)
+
+~1,375 words: "Five ways your FiveM script can be exploited, and how to close
+each one."
+
+**Deliberately not a beginner-Lua tutorial.** The store blogs all publish
+near-duplicate "FiveM Lua Scripting Tutorial for Beginners" posts — a crowded
+query full of people who never buy. This targets the same audience one step
+later: someone about to put a script on a live server. Thinner competition,
+much higher intent, and it's where we actually have authority, since catching
+these patterns is literally what our validator does.
+
+Covers: client-as-source-of-truth, client-only job/rank checks, debounces that
+limit speed but not total, distance checks (and the latency margin), SQL
+concatenation — plus a copy-pasteable five-minute grep audit.
+
+Every code example is real, from `generated/rpf_bankheist/` or
+`backend/script_validator.py`. Nothing illustrative was invented.
+
+It sells nothing until three lines at the end. That makes it the strongest
+forum post we have — pure value with a disclosure is exactly what Cfx.re's
+Development category tolerates. It may be a better R1 than R1.
+
+### ✅ BACKLOG #4b, first pass — we meet the Overextended bar
+
+Inspected `generated/rpf_bankheist/` against the community's stated quality
+standard.
+
+Manifest declares and uses the real stack — `@ox_lib/init.lua`,
+`@oxmysql/lib/MySQL.lua`, correct `dependencies` — rather than reinventing it or
+inventing ox_lib functions that don't exist. `fx_version 'cerulean'` and
+`game 'gta5'` both correct.
+
+Server-side posture is real: distance check with a latency margin, police count
+testing `onduty` as well as job name, a `grabsLeft` budget *on top of* a
+debounce, and server-derived payout shares. The generated source even comments
+its reasoning about modded clients.
+
+**Honest limit, recorded in RESEARCH:** this is **one** resource. It's a good
+sample, not a measured rate. Do not let this become "always" in any copy. To
+make it a real claim, sample 5-10 generations across tiers and count how many
+clear each check.
+
+### The thing worth noticing
+
+The playbook says our biggest gap is **no public proof**. It turns out the proof
+was already in the repo. The strongest asset we have isn't a claim about
+quality — it's a real generated resource a sceptic can read line by line.
+Suggested in RESEARCH: publish `generated/rpf_bankheist/` as a browsable sample.
+
+**No Higgsfield credits spent** (24.55). **Nothing posted anywhere.**
+
+---
+
 ## 2026-09-13, 23:15 UTC — shift 3: YouTube / sponsorship research
 
 **Result: a negative finding that redirects the plan.**

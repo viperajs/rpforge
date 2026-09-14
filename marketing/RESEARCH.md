@@ -292,3 +292,69 @@ don't, that's a product gap worth knowing about before someone else says it.
 - https://ybnlimax.com/blog/fivem-lua-scripting-tutorial-beginners/
 - https://www.your-script.com/guides/fivem-lua-basics-guide
 - https://forum.cfx.re/t/tutorial-fivem-scripting-for-beginners-lua/2490950
+
+---
+
+## 2026-09-14, 00:30 UTC — Output quality vs. the community bar (BACKLOG #4b, first pass)
+
+**Question:** the community's stated standard for good FiveM code is
+"read Overextended's resources" (ox_lib, oxmysql). Does our output meet it?
+
+**Method:** inspected a real generated resource committed in the repo —
+`generated/rpf_bankheist/` — rather than generating a fresh one.
+
+### ✅ It builds on the Overextended stack, not around it
+
+```lua
+shared_scripts { '@ox_lib/init.lua', 'config.lua' }
+server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }
+dependencies { 'ox_lib', 'qb-core', 'oxmysql' }
+```
+
+This is the right answer and worth knowing we get it right. Generated FiveM code
+commonly reinvents what ox_lib already provides, or invents ox_lib functions
+that don't exist (`ox_lib.notify_player()` being the canonical hallucination).
+Ours declares the real dependencies and uses the real init paths.
+
+Manifest is also correct on the two things that silently break resources:
+`fx_version 'cerulean'` and `game 'gta5'` (not `'gtav'`).
+
+### ✅ The server-side security posture is real, not decorative
+
+Concrete patterns found in `generated/rpf_bankheist/server.lua`:
+
+| Pattern | What it prevents |
+|---|---|
+| Server-side distance check with a latency margin (`> Config.InteractDist + 3.0`) | Triggering the heist from across the map |
+| Police count checked server-side via `GetQBPlayers()`, testing both `job.name`/`job.type` **and** `onduty` | Off-duty officers counting toward the gate |
+| `grabsLeft` per-player counter **in addition to** a grab debounce | A modded client minting dirty money by spamming the event — the debounce alone only limits speed, not total |
+| Payout share computed server-side (`sharePerPlayer`) | Client-supplied amounts |
+
+The `grabsLeft` comment in the generated source explicitly reasons about the
+modded-client case. That's a distinction worth noting: it isn't just doing the
+safe thing, it's doing it *for the stated reason*.
+
+### What this licenses us to claim publicly
+
+**Claimable, with evidence:**
+- Generated resources declare and use the real ox_lib/oxmysql stack.
+- Server-side validation of job, rank, on-duty status, distance and action
+  budgets is present in real generated output.
+- Money amounts are server-derived, not client-supplied.
+
+**Still NOT claimable:**
+- That every generation reaches this standard. **One resource inspected.** This
+  is one good sample, not a measured rate. Do not turn it into "always".
+- Anything about runtime behaviour on a live server. Nothing here was executed.
+
+**To make it a real claim:** sample 5–10 generations across tiers and resource
+types and record how many clear each check. Until then the honest phrasing is
+"here is a resource it produced, go read it" — which is strong enough, and
+happens to be more persuasive than a percentage anyway.
+
+### Marketing consequence
+
+This is the proof the playbook says we're missing. The strongest asset we have
+isn't a claim about quality — it's a real generated resource someone can read.
+Consider publishing `generated/rpf_bankheist/` as a browsable sample, and
+quoting from it in content (the security guide written this shift already does).
