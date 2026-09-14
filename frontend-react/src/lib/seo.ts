@@ -97,7 +97,7 @@ export function useSeo({ title, description, path = '/', noindex = false }: SeoO
  */
 export const ROUTE_SEO: Record<string, SeoOptions> = {
   '/': {
-    title: 'RP Forge — AI Tools for GTA 6 Roleplay Servers',
+    title: 'RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox',
     description:
       'Generate complete FiveM scripts, convert resources between ESX, QBCore and Qbox, and build GTA roleplay content with AI. Prepaid credits, no subscription.',
     path: '/',

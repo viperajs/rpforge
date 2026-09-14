@@ -6,7 +6,7 @@ export default function Footer() {
       <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
         <div>
           <div className="text-xl font-black text-gradient font-display mb-1">RP Forge</div>
-          <div className="text-[#3f3f50] text-xs">AI-powered tools for GTA 6 roleplay servers.</div>
+          <div className="text-[#3f3f50] text-xs">AI that writes complete FiveM resources — QBCore, ESX, Qbox.</div>
         </div>
         <nav className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[#71717a]">
           <Link to="/" className="footer-link">Home</Link>

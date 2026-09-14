@@ -234,12 +234,12 @@ export default function Home() {
         >
           <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-8 tracking-wide uppercase font-display">
             <span className="w-1.5 h-1.5 bg-orange-400 rounded-full animate-pulse" />
-            AI-Powered · Built for GTA 6 RP
+            AI-Powered · Built for FiveM
           </div>
 
           <h1 className="text-[clamp(2.8rem,9vw,6rem)] font-black leading-[0.92] tracking-tighter mb-7 font-display">
             <span style={{ color: '#f0f0f5' }}>Build Your</span><br />
-            <span className="text-gradient">GTA 6 RP Server</span><br />
+            <span className="text-gradient">FiveM Server</span><br />
             <span style={{ color: '#f0f0f5' }}>with AI</span>
           </h1>
 
