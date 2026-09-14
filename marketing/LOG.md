@@ -5,6 +5,41 @@ what was produced, what was found, what's blocked.
 
 ---
 
+## 2026-09-14, 03:05 UTC — shift 7: morning brief, window closing
+
+Final shift of the window (00:00-07:00 Bulgarian). Wrote
+`marketing/MORNING-BRIEF.md` — the handover page. Six shifts produced ~17,000
+words across 13 files; the brief reduces that to three decisions only the owner
+can make, what's ready to use today, and a suggested order.
+
+Leads with the three blockers: the GTA 6 headline, the unverifiable Reddit
+rules, and the missing blog route. States both claim errors plainly rather than
+burying them, since the owner should hear them from me.
+
+Updated `README.md` to point new sessions at the brief and the two audits.
+
+### Night summary
+
+**Verified:** Cfx.re rules (Releases closed to us — Tebex mandatory, resources
+only), real 2026 FiveM price anchors, FiveM YouTube ecosystem (store-owned,
+sponsorship dropped).
+
+**Produced:** playbook, research, backlog, calendar, 11 tweets + 3 threads, 5
+Reddit/forum/Discord posts, corrected YouTube descriptions + upload order, a
+1,550-word comparison article, a 1,375-word security guide, an output audit and
+a claims audit.
+
+**Corrected:** two false claims of my own, plus an unverified price figure.
+Found one genuine product finding (the money dupe static validation missed) and
+one strong product idea (run the harness during generation).
+
+**Unblocked nothing that needed publishing** — there is no posting access, by
+design. All output is copy-paste ready.
+
+**Higgsfield: 24.55, untouched all night.**
+
+---
+
 ## 2026-09-14, 02:15 UTC — shift 6: claims audit
 
 After last shift's false claim, I checked **every** validation claim in the

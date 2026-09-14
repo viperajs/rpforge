@@ -7,7 +7,8 @@ with no memory of the last one.
 
 | File | What it's for |
 |---|---|
-| `PLAYBOOK.md` | **Read first.** Verified claims, ICP, differentiators, objection handling, tone. Never make a product claim that isn't in here. |
+| `MORNING-BRIEF.md` | **Owner starts here.** Decisions needed, what's ready, what's blocked. |
+| `PLAYBOOK.md` | Read before writing copy. Verified claims, ICP, differentiators, objection handling, tone. Never make a product claim that isn't in here. |
 | `RESEARCH.md` | Competitive intel and channel research. Dated entries — append, don't rewrite. |
 | `BACKLOG.md` | Ranked growth work, including product changes. |
 | `CALENDAR.md` | 14-day posting running order. |
@@ -15,6 +16,10 @@ with no memory of the last one.
 | `content/x-twitter.md` | Ready tweets and threads. |
 | `content/reddit-forum.md` | Ready Reddit / Cfx.re / Discord posts. |
 | `content/youtube-updated.md` | Corrected descriptions for the finished `promo/` videos. |
+| `content/comparison-article.md` | Honest competitor round-up, drafted. |
+| `content/guide-server-side-security.md` | Educational guide, drafted. |
+| `OUTPUT-AUDIT.md` | What the generated output actually demonstrates — including where it failed. |
+| `CLAIMS-AUDIT.md` | **Read before any validation claim.** Which words are licensed to mean what. |
 
 ## Ground rules
 
