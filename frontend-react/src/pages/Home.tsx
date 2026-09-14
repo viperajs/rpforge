@@ -345,7 +345,7 @@ export default function Home() {
 
           <div className="grid sm:grid-cols-3 gap-8">
             {[
-              { n: 1, t: 'Create Your Account', d: 'Sign up free — no credit card needed. Get 3 generations instantly to explore the tools.' },
+              { n: 1, t: 'Create Your Account', d: 'Sign up and verify your email, then pick a credit pack. €5 gets you 10 full resources, and credits never expire.' },
               { n: 2, t: 'Choose a Generator', d: 'Pick from Gang Lore, Mission Builder, NPC Creator, Business Lore, Script Generator, or Converter.' },
               { n: 3, t: 'Copy & Deploy',       d: 'Export as TXT or JSON, copy to clipboard, and paste directly into your server\'s documents or scripts.' },
             ].map((s, i) => (
@@ -494,7 +494,7 @@ export default function Home() {
             Ready to <span className="text-gradient">Build?</span>
           </h2>
           <p className="text-[#71717a] text-lg mb-10">
-            Join GTA 6 RP admins using AI to create richer worlds — free to start.
+            Join FiveM server owners using AI to build complete resources — €5 for 10, no subscription.
           </p>
           <Link to="/generator" className="btn-primary text-lg px-12 py-4 glow-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
