@@ -1,3 +1,9 @@
+---
+tags: [research, competitors, channels]
+summary: Dated market and channel findings. Append, never rewrite.
+updated: 2026-09-14
+---
+
 # Market research — RP Forge
 
 Everything here is dated and sourced. Add to it, don't rewrite it.
@@ -178,7 +184,7 @@ the posts materially.
 My original tweet A8 claimed "Tebex pre-made €15-40" and "freelance €50-150 and
 two weeks". The pre-made figure was too narrow at both ends and the freelance
 figure was too low. **A8 rewritten with sourced numbers** — see
-`content/x-twitter.md`.
+[[x-twitter]].
 
 The stronger comparison is actually against *custom* work, not store scripts:
 a store script is a different product (generic, already built, not yours). The
@@ -297,7 +303,7 @@ don't, that's a product gap worth knowing about before someone else says it.
 
 ## 2026-09-14, 00:30 UTC — Output quality vs. the community bar (BACKLOG #4b, first pass)
 
-> 🔴 **CORRECTED 2026-09-14 01:30 — read `marketing/OUTPUT-AUDIT.md` instead.**
+> 🔴 **CORRECTED 2026-09-14 01:30 — read [[OUTPUT-AUDIT]] instead.**
 > This entry credits the `grabsLeft` counter to the generator. It is wrong.
 > `grabsLeft` is a **hand patch** (commit `d6528af`); the generated code
 > contained a money-duplication exploit that paid $978,400 against a $40,000

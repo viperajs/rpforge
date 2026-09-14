@@ -1,6 +1,12 @@
+---
+tags: [audit, evidence, product]
+summary: What the generated output actually demonstrates, including where it failed.
+updated: 2026-09-14
+---
+
 # Generated output — audit of what we can actually claim
 
-Run 2026-09-14. Supersedes the looser claims in `RESEARCH.md` (2026-09-14 00:30).
+Run 2026-09-14. Supersedes the looser claims in [[RESEARCH]] (2026-09-14 00:30).
 
 The playbook says our biggest gap is no public proof. This is an attempt to
 build some — by auditing real generated resources rather than asserting quality.
@@ -77,7 +83,7 @@ stacks and stop.
 
 ### Correction to the previous session's claim
 
-The 2026-09-14 00:30 `RESEARCH.md` entry credited `grabsLeft` and its reasoning
+The 2026-09-14 00:30 [[RESEARCH]] entry credited `grabsLeft` and its reasoning
 comment to the generator, and called it "doing the safe thing for the stated
 reason". **That was wrong.** `grabsLeft` is the hand patch. The generated code
 is what had the exploit.
@@ -121,10 +127,10 @@ its own failure far more than one that publishes a pass rate.
 1. **Publish the four resources as browsable samples.** The proof already exists
    and costs nothing to expose.
 2. **Publish the money-dupe story.** Drafted into
-   `content/guide-server-side-security.md` section 3.
+   [[guide-server-side-security]] section 3.
 3. **Product:** the runtime harness (`backend/tools/fivem_harness.lua`) found a
    class of bug static validation cannot. If it ran as part of generation,
    "we execute your resource before charging you" would be a claim no
-   competitor could match. Raised in `BACKLOG.md`.
+   competitor could match. Raised in [[BACKLOG]].
 4. **Widen the sample** before any number is used in marketing — 5-10 fresh
    generations across tiers and resource types, unretried.

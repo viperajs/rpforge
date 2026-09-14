@@ -1,3 +1,9 @@
+---
+tags: [backlog, growth]
+summary: Ranked growth work, including product changes.
+updated: 2026-09-14
+---
+
 # Marketing & growth backlog — ranked by leverage
 
 Product changes that would move revenue, and the marketing work behind them.
@@ -24,7 +30,7 @@ completed work in the project not currently generating traffic.
 
 ⚠️ Every description in `promo/YOUTUBE.md` still says **"RP Forge is launching
 soon"** and **`[YOUR LINK]`**. Both are now false — the site is live. Fixed
-copies with the real link are in `marketing/content/youtube-updated.md`.
+copies with the real link are in [[youtube-updated]].
 
 ### 3. 🔨 One free generation
 The top conversion objection and the one thing every freemium competitor
@@ -50,7 +56,7 @@ What's left is owned media, and we can't publish any because the frontend has
 no blog route.
 
 Two things to publish once it exists:
-1. `content/comparison-article.md` — written, drafted, needs a fact-check pass.
+1. [[comparison-article]] — written, drafted, needs a fact-check pass.
 2. **Beginner educational content.** The store blogs rank for "FiveM Lua
    scripting tutorial" and similar with thin, near-duplicate posts. Those
    readers — people trying to build their own scripts — are exactly our ICP,
@@ -71,7 +77,7 @@ route. Add published URLs to `sitemap.xml`.
 qb-core exports, ox_lib callbacks, oxmysql, `Citizen.SetTimeout`, `vector3`,
 the implicit `source` — well enough to load a resource and actually fire its
 handlers. It was used once, and it found a money-duplication exploit in our own
-flagship demo that every static check passed (see `OUTPUT-AUDIT.md`).
+flagship demo that every static check passed (see [[OUTPUT-AUDIT]]).
 
 Today we validate *statically*, which proves the code parses and the manifest is
 honest. It cannot prove the economy is sound.
@@ -85,7 +91,7 @@ Unknown: how much of the generated surface the harness covers today, and what it
 costs per generation. Worth scoping before promising anything.
 
 ### 4b. ~~Check our output against the community quality bar~~ ✅ DONE
-See `marketing/OUTPUT-AUDIT.md`. Four resources, nine checks, 19/19 server entry
+See [[OUTPUT-AUDIT]]. Four resources, nine checks, 19/19 server entry
 points guarded — plus one documented failure the static checks missed.
 The repeated community advice on what good FiveM code looks like is "read
 **Overextended's** resources" (ox_lib, oxmysql). Diff a generated resource

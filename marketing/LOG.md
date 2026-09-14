@@ -1,3 +1,9 @@
+---
+tags: [log]
+summary: Session log, newest first.
+updated: 2026-09-14
+---
+
 # Session log
 
 Newest first. One entry per session. Keep entries short and factual —
@@ -8,7 +14,7 @@ what was produced, what was found, what's blocked.
 ## 2026-09-14, 03:05 UTC — shift 7: morning brief, window closing
 
 Final shift of the window (00:00-07:00 Bulgarian). Wrote
-`marketing/MORNING-BRIEF.md` — the handover page. Six shifts produced ~17,000
+[[MORNING-BRIEF]] — the handover page. Six shifts produced ~17,000
 words across 13 files; the brief reduces that to three decisions only the owner
 can make, what's ready to use today, and a suggested order.
 
@@ -62,10 +68,10 @@ mid-construct, which overlaps with but is not syntax validation.
 **The pinned video comment** ("Lua and JS syntax-checked … server logic and the
 NUI both exercised") is *true of the resources in those videos*, but under a
 product video it reads as what the product does to your generation. Not false,
-so not urgent — corrected wording written into `content/youtube-updated.md` that
+so not urgent — corrected wording written into [[youtube-updated]] that
 scopes it explicitly.
 
-Wrote `marketing/CLAIMS-AUDIT.md`: what runs per generation vs. what was run once
+Wrote [[CLAIMS-AUDIT]]: what runs per generation vs. what was run once
 by hand, the claims that check out, and a table of which words are licensed to
 mean what. "Syntax-checked", "tested" and "runs" are **not** available for
 product copy until BACKLOG #4a ships.
@@ -120,7 +126,7 @@ and fired 200 times — respecting the debounce — it paid **$978,400** against
 I wrote that praise without checking the file's git history. The claim also went
 into the security guide as "real generated output". Both are now fixed.
 
-### ✅ Full audit instead — `marketing/OUTPUT-AUDIT.md`
+### ✅ Full audit instead — [[OUTPUT-AUDIT]]
 
 Four resources, nine checks each. All pass: manifest correctness, no missing
 declared files, real ox_lib/oxmysql stack, no invented ox_lib APIs, no SQL
@@ -170,7 +176,7 @@ shipped a money dupe", which is more persuasive than a percentage anyway.
 
 ## 2026-09-14, 00:30 UTC — shift 4: educational guide + first quality evidence
 
-### ✅ Wrote the security guide (`content/guide-server-side-security.md`)
+### ✅ Wrote the security guide ([[guide-server-side-security]])
 
 ~1,375 words: "Five ways your FiveM script can be exploited, and how to close
 each one."
@@ -298,7 +304,7 @@ Read the official Releases Rules and FAQ. Two hard blockers:
 - The category is scoped to FiveM **resources** (scripts, maps, vehicles).
   RP Forge is a web SaaS tool, out of scope regardless of payment method.
 
-R5 cancelled in `content/reddit-forum.md` and struck from the calendar. Also
+R5 cancelled in [[reddit-forum]] and struck from the calendar. Also
 recorded the moderators' stated posture — they keep rules deliberately blunt
 because scoping exceptions is "nearly impossible", so borderline posts get
 removed rather than judged. R1 now carries a note suggesting it be posted
@@ -316,7 +322,7 @@ return an empty shell. I did not guess.
 
 **This stays blocking for R2 and R3.** Open both sidebars by hand and check for:
 a self-promo ratio rule, a commercial-link ban, account age/karma gates, flair
-requirements. `RESEARCH.md` has the checklist.
+requirements. [[RESEARCH]] has the checklist.
 
 ### ✅ Price anchors verified — tweet A8 was wrong, now fixed
 
@@ -335,7 +341,7 @@ is more favourable anyway.
 
 ### ✅ Wrote the comparison article (BACKLOG #4)
 
-`content/comparison-article.md`, ~1,550 words. Honest round-up of all 8 tools
+[[comparison-article]], ~1,550 words. Honest round-up of all 8 tools
 that explicitly recommends competitors where they're better — SwisserAI for its
 free tier and API grounding, RPForger for steady high-volume use, PixelPilot for
 zero-commitment trial — and states plainly that our lack of a free tier is worse
@@ -384,7 +390,7 @@ calendar, session log and three content files.
    is FiveM; buyers search FiveM + framework names. Top backlog item.
 2. 🔴 **All 20+ finished promo videos are unposted**, and their descriptions in
    `promo/YOUTUBE.md` still say "launching soon" with a `[YOUR LINK]`
-   placeholder. Corrected copy written to `content/youtube-updated.md`.
+   placeholder. Corrected copy written to [[youtube-updated]].
 3. 🟡 **No free tier** — the one thing freemium competitors have that we don't,
    and our weakest objection answer.
 

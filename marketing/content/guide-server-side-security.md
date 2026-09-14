@@ -1,3 +1,9 @@
+---
+tags: [content, article, seo, security]
+summary: Educational guide on FiveM server-side security. Draft.
+updated: 2026-09-14
+---
+
 # Educational guide — draft for rpforge.co/blog
 
 **The angle and why it's this one.** The store blogs (fivem-store, YBN Limax,

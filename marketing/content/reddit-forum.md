@@ -1,3 +1,9 @@
+---
+tags: [content, reddit, forum, discord]
+summary: Ready Reddit / Cfx.re / Discord posts.
+updated: 2026-09-14
+---
+
 # Reddit + Cfx.re forum + Discord — ready to post
 
 **Read this before posting anywhere.** Reddit and the Cfx.re forum both kill
@@ -11,7 +17,7 @@ only version that survives moderation.
 - 🔴 **Reddit** — still unverified. Reddit is unreachable from the research
   environment; `old.reddit.com/r/FiveM/about/rules.json` returns an empty shell.
   **You must read the sidebars by hand before posting R2 or R3.** Details and
-  what to look for: `marketing/RESEARCH.md`.
+  what to look for: [[RESEARCH]].
 
 ---
 
@@ -209,7 +215,7 @@ vehicles, assets). RP Forge is a web SaaS tool, not something you drop into
 Development/Discussion category only — a genuine technical post where the
 product is a footnote. See the revised note on R1 above.
 
-Full rule text and sources: `marketing/RESEARCH.md`, entry 2026-09-13 22:00.
+Full rule text and sources: [[RESEARCH]], entry 2026-09-13 22:00.
 
 ---
 

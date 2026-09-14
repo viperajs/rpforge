@@ -1,3 +1,9 @@
+---
+tags: [brief, decisions]
+summary: Start here. Decisions needed, what is ready, what is blocked.
+updated: 2026-09-14
+---
+
 # Morning brief — 14 Sep 2026
 
 Six overnight shifts, 00:00–07:00. Everything is committed and pushed to
@@ -24,7 +30,7 @@ you drive any traffic — otherwise arrivals land on a GTA 6 page.
 Suggested: **"Describe a FiveM script. Get the whole resource — Lua, NUI, SQL."**
 sub: *"No subscription. Not charged if it comes out broken."*
 
-→ `BACKLOG.md` #1
+→ [[BACKLOG]] #1
 
 ### 2. 🔴 Reddit rules — I could not check these, and they block two posts
 
@@ -38,7 +44,7 @@ Reddit is unreachable from my environment (`www.reddit.com` blocked;
 Look for: a self-promo ratio rule ("1 in 10"), an outright commercial-link ban,
 account age/karma gates. Any of the first two changes the posts materially.
 
-→ blocks posts R2 and R3 in `content/reddit-forum.md`
+→ blocks posts R2 and R3 in [[reddit-forum]]
 
 ### 3. 🟡 The blog route — now the primary channel, and it needs code
 
@@ -51,7 +57,7 @@ marketing arm, and we substitute for the product they sell.
 What's left is owned media, and the frontend has no blog route, so none of it
 can go anywhere. Two finished pieces are waiting on it.
 
-→ `BACKLOG.md` #4
+→ [[BACKLOG]] #4
 
 ---
 
@@ -59,12 +65,12 @@ can go anywhere. Two finished pieces are waiting on it.
 
 | Asset | Where | Note |
 |---|---|---|
-| 10 tweets + 3 threads | `content/x-twitter.md` | **A11 is the best one** — see below |
-| 4 Reddit/forum/Discord posts | `content/reddit-forum.md` | R2/R3 blocked on decision #2 |
-| Comparison article, ~1,550 words | `content/comparison-article.md` | Fact-check competitor claims first |
-| Security guide, ~1,375 words | `content/guide-server-side-security.md` | Our strongest forum post |
-| Corrected YouTube descriptions | `content/youtube-updated.md` | + upload order |
-| Sales playbook | `PLAYBOOK.md` | Read before writing any copy |
+| 10 tweets + 3 threads | [[x-twitter]] | **A11 is the best one** — see below |
+| 4 Reddit/forum/Discord posts | [[reddit-forum]] | R2/R3 blocked on decision #2 |
+| Comparison article, ~1,550 words | [[comparison-article]] | Fact-check competitor claims first |
+| Security guide, ~1,375 words | [[guide-server-side-security]] | Our strongest forum post |
+| Corrected YouTube descriptions | [[youtube-updated]] | + upload order |
+| Sales playbook | [[PLAYBOOK]] | Read before writing any copy |
 
 ### The fastest win available
 
@@ -72,7 +78,7 @@ can go anywhere. Two finished pieces are waiting on it.
 nine Shorts, covers, thumbnails, a channel banner — all built, all earning
 nothing. Their descriptions still said *"launching soon"* with a `[YOUR LINK]`
 placeholder; corrected versions and an upload order are in
-`content/youtube-updated.md`.
+[[youtube-updated]].
 
 That's the single largest pile of completed work in this project generating zero
 return. Add music to the silent ones and start uploading.
@@ -81,7 +87,7 @@ return. Add music to the silent ones and start uploading.
 
 ## The one thing to read in full
 
-**`OUTPUT-AUDIT.md`.** Your generated bank heist shipped a **money-duplication
+**[[OUTPUT-AUDIT]].** Your generated bank heist shipped a **money-duplication
 exploit**. A 300ms debounce on the loot grab that passed every static check;
 fired 200 times on a runtime stub it paid **$978,400** against a **$40,000**
 legitimate maximum.
@@ -91,7 +97,7 @@ Two things follow.
 **Product:** `backend/tools/fivem_harness.lua` found that, and static validation
 never could. It isn't wired into generation today. If it were, the claim becomes
 *"we execute your resource before you're charged"* — nobody in this market
-claims anything close; they all check text. That's `BACKLOG.md` #4a and it may
+claims anything close; they all check text. That's [[BACKLOG]] #4a and it may
 be the strongest idea in the folder.
 
 **Marketing:** publish it. Tweet **A11** tells the story straight, with the
@@ -114,7 +120,7 @@ honest version turned out to be the better story.
 **Shift 6:** a tweet claimed every generation is "Lua and JS syntax-checked".
 **Nothing parses or executes code on the production path** — `script_validator.py`
 is pure string analysis, and `backend/tools/` is dev-time only, never in the
-request path. Corrected, and `CLAIMS-AUDIT.md` now records which words are
+request path. Corrected, and [[CLAIMS-AUDIT]] now records which words are
 licensed to mean what.
 
 Same cause both times: copy assembled from what the product *should* do rather
@@ -148,10 +154,10 @@ not at generation time.
 
 ## Suggested order for today
 
-1. Read this page and `OUTPUT-AUDIT.md`. (15 min)
+1. Read this page and [[OUTPUT-AUDIT]]. (15 min)
 2. Check the two Reddit sidebars. (5 min — unblocks two posts)
 3. Fix the headline. (30 min — biggest free win)
-4. Start uploading videos, two a day, order in `content/youtube-updated.md`.
+4. Start uploading videos, two a day, order in [[youtube-updated]].
 5. Decide on the blog route and the runtime-harness idea (#4 and #4a).
 
 ---
@@ -164,4 +170,4 @@ not at generation time.
 - The overnight Routine (`trig_01F3mwsj5vZrfaWu7KmVh9pT`) fires hourly
   00:00–07:00 Bulgarian and will run again tonight. Tell me to stop it if you'd
   rather it didn't.
-- Every session appends to `LOG.md`, newest first, so nothing is redone.
+- Every session appends to [[LOG]], newest first, so nothing is redone.

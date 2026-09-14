@@ -1,3 +1,9 @@
+---
+tags: [playbook, positioning, sales]
+summary: How to sell it. Verified claims, ICP, objections, tone.
+updated: 2026-09-14
+---
+
 # RP Forge — Sales & Positioning Playbook
 
 Live: https://www.rpforge.co · Last updated: 2026-09-13
@@ -5,11 +11,11 @@ Live: https://www.rpforge.co · Last updated: 2026-09-13
 This is the "how to sell it" file. Everything here is checked against the
 codebase, not invented. If a claim isn't in this file, don't make it in a post.
 
-> ⚠️ **Before writing anything about validation, read `CLAIMS-AUDIT.md`.**
+> ⚠️ **Before writing anything about validation, read [[CLAIMS-AUDIT]].**
 > "Validated", "checked" and "tested" mean three different things here, and two
 > false claims already reached drafts by blurring them. Nothing parses or
 > executes code on the production path — so **"syntax-checked", "tested" and
-> "runs" are not available for product copy.** `OUTPUT-AUDIT.md` has what the
+> "runs" are not available for product copy.** [[OUTPUT-AUDIT]] has what the
 > generated output actually demonstrates, including where it failed.
 
 ---

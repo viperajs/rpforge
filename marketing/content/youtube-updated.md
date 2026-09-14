@@ -1,3 +1,9 @@
+---
+tags: [content, youtube]
+summary: Corrected descriptions and upload order for the finished promo videos.
+updated: 2026-09-14
+---
+
 # YouTube descriptions — corrected for launch
 
 `promo/YOUTUBE.md` was written pre-launch. Every description in it ends with
@@ -84,7 +90,7 @@ Remaining `-broll` variants: hold as re-uploads or A/B tests. Per
   *these specific resources* — they went through `backend/tools/`'s lint and
   harnesses — but under a product video it reads as what the product does to
   *your* generation, and it isn't. Nothing parses or executes code on the
-  production path. See `marketing/CLAIMS-AUDIT.md`.
+  production path. See [[CLAIMS-AUDIT]].
 
   Corrected pinned comment — one word ("These", scoped explicitly) does it:
 

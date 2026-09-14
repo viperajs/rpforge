@@ -1,3 +1,9 @@
+---
+tags: [content, x]
+summary: Ready tweets and threads.
+updated: 2026-09-14
+---
+
 # X / Twitter — ready to post
 
 Rules: no "launching soon" (we're live), link is https://www.rpforge.co,
@@ -181,7 +187,7 @@ https://www.rpforge.co
 
 *This is the strongest thing in this file. It's the honesty positioning working
 as intended: nobody else in this market publishes their own exploit. Full
-write-up in `marketing/OUTPUT-AUDIT.md`.*
+write-up in [[OUTPUT-AUDIT]].*
 
 ---
 

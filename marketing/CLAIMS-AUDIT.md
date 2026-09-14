@@ -1,3 +1,9 @@
+---
+tags: [audit, claims]
+summary: Read before any validation claim. Which words are licensed to mean what.
+updated: 2026-09-14
+---
+
 # Claims audit — what the pipeline actually does
 
 Run 2026-09-14 02:15, after a false claim slipped into a draft the night before.
@@ -50,7 +56,7 @@ JS syntax, the manifest checked against the files actually produced…"*
 check catches a file that stops mid-construct, which overlaps with but is not
 syntax validation — a file can be complete and still not parse.
 
-Fixed in `content/x-twitter.md`.
+Fixed in [[x-twitter]].
 
 ## 🟡 Correction 2 — the pinned video comment is true, but reads as more
 
@@ -63,7 +69,7 @@ run through the harnesses. But it sits under a product video, so a viewer reads
 it as what the product does to their generation. It doesn't.
 
 Not false, so not urgent — but one word fixes the ambiguity. Corrected wording
-in `content/youtube-updated.md`.
+in [[youtube-updated]].
 
 ## ✅ Claims that check out
 

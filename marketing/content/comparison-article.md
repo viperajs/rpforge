@@ -1,3 +1,9 @@
+---
+tags: [content, article, seo]
+summary: Honest competitor round-up. Draft.
+updated: 2026-09-14
+---
+
 # Comparison article — draft for rpforge.co/blog
 
 **Why this exists:** the round-ups that rank for "best FiveM AI script
