@@ -1,244 +1,125 @@
 # RP Forge
 
-AI-powered GTA 6 roleplay content generator. **No external AI API** — you train and own the model yourself.
+AI that writes complete **FiveM** resources — Lua, NUI and SQL — converts them
+between frameworks, and pushes them to your server.
+
+Live at **https://www.rpforge.co**
 
 ---
 
-## How It Works
+## Two AI backends — do not confuse them
 
-```
-generate_dataset.py   →   train.py   →   serve.py   →   backend/main.py
-   (create data)          (fine-tune)     (local AI)      (web API)
-```
+This is the thing the old README got wrong, so it goes first.
 
-1. **Dataset** — 200+ hand-crafted GTA RP training examples (lore, missions, NPCs, businesses)
-2. **Fine-tune** — Llama 3.1 8B is trained on your data with QLoRA (you own the weights)
-3. **Serve** — The trained model runs locally as an inference server on port 8001
-4. **Backend** — FastAPI calls your local model, no external API calls
+| What | Backend | Self-hosted? |
+|---|---|---|
+| **ScriptForge** — script generation, chat, framework conversion | **Anthropic Claude API** (with prompt caching) | ❌ No. Needs `ANTHROPIC_API_KEY`. |
+| **Creative generators** — gang lore, missions, NPCs, businesses | Your own fine-tuned model on `localhost:8001` | ✅ Yes. Usually Ollama. |
 
----
+The flagship feature calls an external API. The fine-tuned model is real, but it
+serves the creative generators only.
 
-## Running Frontend & Backend
+## What it does
 
-> Assumes the AI server is already running on port 8001 (see Step 3 below). Skip the AI steps if you just want to test the web interface.
+- **ScriptForge** — describe a resource in plain English, get the whole thing:
+  `fxmanifest.lua`, `config.lua`, `client.lua`, `server.lua`, `sql/install.sql`,
+  a working `html/css/js` NUI, and a README. Usually nine files.
+  Three model tiers: Standard (1 credit), Advanced (4), RPForge 2.0 (6).
+- **Framework Converter** — paste a whole resource, get ESX / QBCore / Qbox
+  back. One charge for the resource, regardless of file count.
+- **Deploy to Server** — pair a FiveM server once, then push any generation
+  from the browser. Free. The last step is manual: FiveM's sandbox won't let one
+  resource write into another's folder at runtime, so you move the folder and
+  run `ensure`.
+- **Creative generators** — gang lore, missions, NPCs, business profiles.
 
-**Backend** (FastAPI — port 8000)
+**Billing:** prepaid credits, no subscription. €5 / 10, €18 / 50, €48 / 150.
+Credits never expire. `TRIAL_CREDITS = 0` — new accounts start with nothing and
+buy a pack.
 
-```bash
-cd /Users/ediz/rpforge/backend
-pip3 install -r requirements.txt
-python3 main.py
-# API available at http://localhost:8000
-```
-
-**Frontend — React + Vite + Tailwind** (port 5500, recommended)
-
-```bash
-cd /Users/ediz/rpforge/frontend-react
-npm install        # first time only
-npm run dev
-# Opens http://localhost:5500 automatically
-```
-
-The React app is a full rewrite of the old static HTML (more dynamic, animated with Framer Motion, typed with TypeScript). It points at the backend on `http://localhost:8000` by default — override with a `.env.local` in `frontend-react/`:
-
-```
-VITE_API_URL=http://localhost:8000
-```
-
-Available scripts (run inside `frontend-react/`):
-
-| Command           | Purpose                                              |
-|-------------------|------------------------------------------------------|
-| `npm run dev`     | Start Vite dev server with HMR on port 5500         |
-| `npm run build`   | Type-check + production build into `dist/`         |
-| `npm run preview` | Serve the production `dist/` locally for smoke-test |
-
-**Legacy frontend** (static HTML — still works, port 5500)
-
-```bash
-cd /Users/ediz/rpforge/frontend
-python3 -m http.server 5500
-# Open http://localhost:5500
-```
-
-Both backend and frontend must be running at the same time. Open two terminal tabs.
+Generations are statically validated before they reach you, and **a truncated or
+manifest-incomplete resource is never charged**. Nothing parses or executes your
+code on the production path — see `marketing/CLAIMS-AUDIT` in the
+[rpforgemarketing](https://github.com/viperajs/rpforgemarketing) repo for exactly
+what each word is licensed to mean.
 
 ---
 
-## Requirements
+## Running it
 
-- Python 3.10+
-- NVIDIA GPU with **8 GB+ VRAM** (for Llama 3.1 8B)
-  - 6 GB VRAM: use `--model mistral`
-  - 4 GB VRAM: use `--model phi3` (lower quality)
-  - No GPU: use `--device cpu` (very slow, for testing only)
-- ~15 GB disk space for model weights
-
----
-
-## Step 1 — Generate Training Data
+Backend and frontend are required. The local inference server is only needed for
+the creative generators — ScriptForge works with just `ANTHROPIC_API_KEY`.
 
 ```bash
-cd rpforge
-pip install -r ai/requirements.txt
+# 1. Backend API — port 8000
+cd backend && pip3 install -r requirements.txt && python3 main.py
 
-python ai/generate_dataset.py
-# Creates: ai/data/gang_lore.jsonl, missions.jsonl, npcs.jsonl, businesses.jsonl
-# ~200+ total training examples
-```
+# 2. Frontend — port 5500
+cd frontend-react && npm install && npm run dev
 
----
-
-## Step 2 — Fine-Tune the Model
-
-```bash
-# Default: Llama 3.1 8B (best quality, needs 8 GB VRAM)
-python ai/train.py
-
-# With less VRAM:
-python ai/train.py --model mistral   # 6 GB VRAM
-python ai/train.py --model phi3      # 4 GB VRAM
-
-# More epochs = better quality (default: 3)
-python ai/train.py --epochs 5
-
-# Also export GGUF for Ollama
-python ai/train.py --gguf
-
-# Output: ./rpforge_model/
-```
-
-Training takes **15–60 minutes** depending on GPU. Progress is logged every 10 steps.
-
----
-
-## Step 3 — Start the AI Server
-
-```bash
-# Uses your fine-tuned model
-python ai/serve.py
-
-# Test before training is done (loads base Llama, no fine-tuning)
-python ai/serve.py --base-only
-
-# Use Ollama instead (after --gguf export)
+# 3. Optional: local inference server for the creative generators — port 8001
 python ai/serve.py --ollama --model rpforge
-
-# CPU only (slow)
-python ai/serve.py --device cpu
 ```
 
-AI server runs on **http://localhost:8001**
+`backend/.env` needs at minimum `JWT_SECRET` (no default — the app refuses to
+start without one) and `ANTHROPIC_API_KEY`. See `.env.example`.
 
----
-
-## Step 4 — Start the Backend
+**Tests** — plain `unittest`, run directly:
 
 ```bash
-cd /Users/ediz/rpforge
-cp .env.example .env    # edit Stripe keys if needed
-
-cd backend
-pip3 install -r requirements.txt
-python3 main.py
+cd backend && for t in tests/test_*.py; do python3 "$t"; done
 ```
 
-Backend API runs on **http://localhost:8000**
-
----
-
-## Step 5 — Open the Frontend
+**Check the site copy against the code** — catches marketing claims that drift
+away from what the backend actually does:
 
 ```bash
-# React frontend (recommended)
-cd /Users/ediz/rpforge/frontend-react
-npm install        # first time only
-npm run dev        # auto-opens http://localhost:5500
+python3 tools/check_claims.py
 ```
 
-Or the legacy static HTML frontend:
+**Build promo videos** from screen recordings and title cards:
 
 ```bash
-cd /Users/ediz/rpforge/frontend
-python3 -m http.server 5500
+tools/video/setup.sh          # fetches a real ffmpeg, once per container
+tools/video/build.sh out.mp4 tall "card:3:Title|Subtitle|KICKER" "clip:footage.mp4:0:6"
 ```
 
 ---
 
-## Adding More Training Data
-
-The more examples you add, the better your model gets. Edit `ai/generate_dataset.py`:
-
-- Add more `make_example(...)` entries to the `GANG_LORE_EXAMPLES`, `MISSION_EXAMPLES`, etc. lists
-- Write real GTA RP content you like — the model learns your style
-- Re-run `generate_dataset.py` then re-run `train.py`
-
-Each training run replaces the previous model weights. Your model improves with every iteration.
-
----
-
-## Project Structure
+## The fine-tuned model (creative generators only)
 
 ```
-rpforge/
-├── ai/
-│   ├── generate_dataset.py   # Creates training data (edit this to teach the model)
-│   ├── train.py              # Fine-tunes Llama/Mistral/Phi-3 with Unsloth + QLoRA
-│   ├── serve.py              # Local inference server (FastAPI, port 8001)
-│   ├── requirements.txt      # AI-specific deps
-│   └── data/                 # Generated JSONL training files (created by generate_dataset.py)
-├── backend/
-│   ├── main.py               # FastAPI web API
-│   ├── models.py             # SQLAlchemy DB models
-│   ├── ai_generator.py       # Calls local AI server (no API keys)
-│   ├── stripe_handler.py     # Stripe payments
-│   ├── auth.py               # JWT auth
-│   └── requirements.txt
-├── frontend/                # Legacy static HTML (still runs)
-│   ├── index.html
-│   ├── generator.html
-│   ├── pricing.html
-│   ├── scriptforge.html
-│   ├── dashboard.html
-│   ├── admin.html
-│   └── assets/style.css
-├── frontend-react/          # Current Vite + React + Tailwind app
-│   ├── index.html
-│   ├── vite.config.ts
-│   ├── tailwind.config.ts
-│   └── src/
-│       ├── main.tsx
-│       ├── App.tsx
-│       ├── index.css        # Design system (buttons, cards, tabs, code blocks)
-│       ├── components/      # Navbar, Footer, AuthModal, UpgradeModal, Spinner, UsageBadge, Layout
-│       ├── lib/             # api.ts (fetch wrapper), auth.tsx, toast.tsx, format.ts
-│       ├── pages/           # Home, Pricing, Generator, ScriptForge, Dashboard, Admin
-│       └── types.ts
-├── .env.example
-└── README.md
+generate_dataset.py  →  train.py  →  serve.py
+   (create data)        (QLoRA)      (port 8001)
 ```
-
----
-
-## Teaching the Model Better Content
-
-Edit the hand-crafted examples in `generate_dataset.py` — the `GANG_LORE_EXAMPLES`, `MISSION_EXAMPLES`, `NPC_EXAMPLES`, `BUSINESS_EXAMPLES` lists. These are the highest-quality training signals.
-
-**Write like the output you want.** If you want darker lore, write darker examples. If you want more comedic NPCs, add comedic NPC examples. The model learns to replicate your style.
-
----
-
-## Improving Over Time
 
 ```bash
-# 1. Add new examples to generate_dataset.py
-# 2. Regenerate the dataset
-python ai/generate_dataset.py
-
-# 3. Re-train (starts fresh from base model each time)
-python ai/train.py --epochs 5
-
-# 4. Restart the inference server
-python ai/serve.py
+pip install -r ai/requirements.txt
+python ai/generate_dataset.py          # 200+ hand-crafted GTA RP examples → ai/data/*.jsonl
+python ai/train.py --gguf              # QLoRA fine-tune, exports for Ollama
+python ai/serve.py --ollama --model rpforge
 ```
+
+Needs an NVIDIA GPU with 8 GB+ VRAM for Llama 3.1 8B (`--model mistral` for 6 GB,
+`--model phi3` for 4 GB). Training takes 15–60 minutes.
+
+The system prompts in `serve.py` have deliberately drifted from
+`generate_dataset.py` — that only matters if you re-run the fine-tune.
+
+---
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `backend/` | FastAPI — endpoints, credit invariant, ScriptForge pipeline, deploy |
+| `frontend-react/` | Vite + React + TS + Tailwind. EN/BG. |
+| `ai/` | Dataset → fine-tune → inference server, plus the Prompt Builder spec |
+| `companion/` | The FiveM resource that receives deploys |
+| `tools/` | Claim checker and the promo video pipeline |
+| `promo/` | Finished promo videos, covers, thumbnails |
+| `generated/` | Real generated resources, kept as samples |
+
+**`CLAUDE.md` is the detailed architecture reference** — read it before changing
+anything in `backend/`. It documents the credit invariant, the model tiers, the
+deploy sandbox constraints and the validation pipeline.
