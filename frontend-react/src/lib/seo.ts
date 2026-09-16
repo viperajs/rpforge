@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { postBySlug } from './blog';
 
 /**
  * Canonical production origin.
@@ -161,10 +162,31 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   },
 };
 
+/**
+ * Blog posts are data, not routes, so they have no ROUTE_SEO entry. Without
+ * this every article would inherit the homepage title and description — which
+ * defeats the reason the articles exist. Resolve them from POSTS instead.
+ */
+function seoForPath(normalized: string): SeoOptions {
+  if (normalized.startsWith('/blog/')) {
+    const post = postBySlug(normalized.slice('/blog/'.length));
+    if (post) {
+      return {
+        title: `${post.title} | ${SITE_NAME}`,
+        description: post.description,
+        path: normalized,
+      };
+    }
+    // Unknown slug renders a "post not found" page — keep it out of the index.
+    return { ...ROUTE_SEO['/blog'], path: normalized, noindex: true };
+  }
+  return ROUTE_SEO[normalized] ?? ROUTE_SEO['/'];
+}
+
 /** Applies ROUTE_SEO for the current location. Renders nothing. */
 export function RouteSeo() {
   const { pathname } = useLocation();
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : '/';
-  useSeo(ROUTE_SEO[normalized] ?? ROUTE_SEO['/']);
+  useSeo(seoForPath(normalized));
   return null;
 }

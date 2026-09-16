@@ -96,6 +96,88 @@ export const POSTS: Post[] = [
       { t: 'p', text: 'Which is the actual point of this post: nothing that checks your code without executing it — my tool included — can find a bug like number three. Test on a dev server before you go live.' },
     ],
   },
+  {
+    slug: 'ai-fivem-script-generators-compared',
+    title: 'Every AI FiveM script generator in 2026, including mine — and when not to use it',
+    description:
+      'An honest round-up of the AI tools that write FiveM scripts, written by someone who builds one of them: what each is good at, where the others beat mine, and why comparing price per credit is meaningless.',
+    date: '2026-09-16',
+    readingMinutes: 8,
+    blocks: [
+      { t: 'p', text: 'I build RP Forge, which is one of the tools in this list. You should factor that in. I have tried to write the article I wanted to find when I started, which means saying plainly where the others are better, because a comparison that concludes “mine wins” is not a comparison.' },
+      { t: 'p', text: 'Where it matters: RPForger’s and SwisserAI’s pricing below comes from their own pages, checked on 16 September 2026. The smaller tools are summarised from their marketing and from third-party round-ups, not from my own testing, and I have flagged which is which. Pricing pages change fast in this category — verify before you buy anything, including from me.' },
+
+      { t: 'h2', text: 'The short version' },
+      { t: 'ul', items: [
+        'SwisserAI — free tier (250 credits), then $9.99 / $19.99 / $39.99 a month. Best for a free tier and output grounded against real APIs.',
+        'RPForger — $9.99 to $39.99 a month, or one-time credit packs from $12 to $149. Credits never expire. Best for steady, high-volume generation.',
+        'PixelPilot AI — freemium, free first prompt. Best for trying one thing before committing anything.',
+        'MATO — freemium. Best for community sharing around generated scripts.',
+        'bldr.chat — paid. Best for chat-style iteration on a single script.',
+        'Intelliscripts — per-script quota. Best for one-off scripts with no ongoing commitment.',
+        'ChatGPT / Claude / Cursor — around $20 a month. Best at everything except FiveM specifically.',
+        'RP Forge (mine) — prepaid credits only, €5 / €18 / €48, no expiry. Best for whole resources, framework conversion, and pushing generations to your server.',
+      ]},
+
+      { t: 'h2', text: 'First, the thing nobody selling these will tell you' },
+      { t: 'p', text: 'Every one of these tools, mine included, produces code you have to test. Not “should probably test” — have to. Generated FiveM Lua has a characteristic failure mode where it looks completely correct, starts without errors, and then does the wrong thing under load or with a modded client.' },
+      { t: 'p', text: 'If you are not willing to run a dev server, none of these tools are for you and you should buy finished scripts instead. That is not a sales pitch against the category, it is the honest entry requirement.' },
+
+      { t: 'h2', text: 'The comparison I am not going to make: price per credit' },
+      { t: 'p', text: 'Most of these tools sell credits. It is tempting to divide price by credits and rank them, and I am not going to, because the numbers are not in the same unit.' },
+      { t: 'p', text: 'I do not know what one credit buys anywhere except my own tool. On mine, one credit is one complete generation on the Standard tier — typically a nine-file resource with a manifest, config, client, server, SQL and a working NUI. Somewhere else a credit might be one chat message, one file, or one retry. Until you know that, “$0.09 a credit” and “€0.36 a credit” are two different measurements pretending to be comparable.' },
+      { t: 'p', text: 'So: check what a credit buys before you compare prices, including mine. Every tool here tells you its price per credit and none of them tell you that clearly. If you want the real number, generate the same script on two tools and compare what you were charged for the same finished result.' },
+
+      { t: 'h2', text: 'Where the general models fail' },
+      { t: 'p', text: 'ChatGPT, Claude and Cursor are better at writing code than any FiveM-specific tool here, mine included. They are also the worst choice for FiveM, and the reason is training data.' },
+      { t: 'p', text: 'FiveM is a rounding error in a general model’s corpus. So they hallucinate the API surface — the canonical example, which shows up in every comparison of these tools, is ox_lib.notify_player(). It does not exist. It has never existed. The model will write it, explain it, and use it consistently across a file.' },
+      { t: 'p', text: 'You can partly fix this with Cursor rules or a custom GPT, and people do. But you are maintaining that rule set yourself, forever, against a moving target.' },
+      { t: 'p', text: 'Use them if: you are writing something mostly framework-agnostic, or you are an experienced FiveM dev who will catch the invented calls instantly.' },
+
+      { t: 'h2', text: 'SwisserAI — the one I would recommend over mine in one specific case' },
+      { t: 'p', text: 'SwisserAI grounds generation against the real ox_lib, oxmysql, QBCore, Qbox and ESX APIs and runs a linter that catches invented exports. That is a genuinely good approach to the hallucination problem and I would rather say so than pretend otherwise.' },
+      { t: 'p', text: 'They also have a free tier — 250 credits, no card, with a small daily refill. I do not. If you want to try one of these tools tonight without paying anything, they are the answer and I am not.' },
+      { t: 'p', text: 'Their weakness, per their own comparison, is being limited to stock libraries. If your server runs heavily customised internals, grounding against stock APIs helps less.' },
+      { t: 'p', text: 'Use them if: you want a free tier, or your server is close to stock.' },
+
+      { t: 'h2', text: 'RPForger — the closest thing to a direct competitor' },
+      { t: 'p', text: 'A 12,000-word FiveM system prompt covering Cfx.re natives, ox_lib exports, QBCore and ESX internals and oxmysql patterns. Same problem, same general approach, and the most similar product in this list.' },
+      { t: 'p', text: 'Their billing is more flexible than most write-ups — including an earlier draft of this one — give them credit for: subscriptions from $9.99 to $39.99 a month, and one-time credit packs from $12 to $149, with credits that do not expire. If you generate steadily, the subscription is the cheaper shape; if you do not, the packs exist. I had this wrong and it is worth correcting in public.' },
+      { t: 'p', text: 'Two things to know. Their free generation is currently paused — their own words are that free access is temporarily limited due to demand and will return when capacity allows — so as of this writing you cannot try it for nothing either. And their delivery model is download-and-drop: you get files, you put them in resources/ yourself.' },
+      { t: 'p', text: 'Use them if: you build constantly, or you want a very large FiveM-specific prompt behind a familiar chat flow.' },
+
+      { t: 'h2', text: 'PixelPilot AI, MATO, bldr.chat, Intelliscripts' },
+      { t: 'p', text: 'PixelPilot gives you a free first prompt with a Discord sign-in and no card, which is the lowest-friction way to see what any of these tools produce. MATO adds community sharing around generated scripts. bldr.chat is chat-style, good for iterating on one script, and is described in third-party comparisons as having heavier credit gating. Intelliscripts works on a per-script quota and does generation only, without iteration or debugging.' },
+      { t: 'p', text: 'Use PixelPilot if: you want to see output quality before deciding anything.' },
+
+      { t: 'h2', text: 'RP Forge — mine' },
+      { t: 'p', text: 'The honest framing is that the pricing model is not what separates me from this list. Three things about the output do, and one thing makes me worse.' },
+      { t: 'h3', text: 'It writes whole resources, not snippets' },
+      { t: 'p', text: 'fxmanifest, config, client, server, the SQL schema, a full html/css/js NUI, and a README — usually nine files, ready to drop in as a folder. The thing I was trying to avoid when I built it was assembling a resource by hand out of six chat replies.' },
+      { t: 'h3', text: 'It converts an entire existing resource between ESX, QBCore and Qbox' },
+      { t: 'p', text: 'In one pass, for one charge regardless of how many files it contains. Not file by file: event names, job-grade differences, money and item API calls and the manifest dependencies are all kept consistent across the resource. I have not found another tool in this list that converts a whole resource in one pass — if one does, tell me and I will correct this.' },
+      { t: 'h3', text: 'It pushes generations to your server from the browser' },
+      { t: 'p', text: 'You pair your FiveM server once, then any generation can be sent to it without a download. The rest of this list is download-and-drop.' },
+      { t: 'p', text: 'One honest note on that last part: the final step is manual. You move the folder and run ensure. FiveM’s server sandbox will not let one resource write into another resource’s folder at runtime, so nobody can make that fully one-click — not me, not anyone. Everything before that step is automatic.' },
+      { t: 'h3', text: 'And a billing rule I have not seen anyone else make' },
+      { t: 'p', text: 'You are not charged for broken output. If a generation comes back truncated, or the manifest declares a file that never got written, the charge does not happen — the completeness check sits in the billing path, not in a support ticket. This is the thing that made me distrust credit-based tools in the first place.' },
+      { t: 'p', text: 'I only sell prepaid credits — €5 for 10, €18 for 50, €48 for 150, no expiry, no subscription option. That is a preference, not an advantage; RPForger will sell you non-expiring credits too. If a subscription suits your volume better, mine is the wrong shape for you.' },
+      { t: 'p', text: 'The thing that makes it worse than several tools here: there is no free tier. €5 for 10 generations is the cheapest way in. If that is the blocker, PixelPilot’s free prompt or SwisserAI’s free tier are better starting points, and I would rather tell you that than have you pay €5 and feel misled.' },
+      { t: 'p', text: 'Use it if: you want the whole resource instead of a snippet, you need framework conversion, or you are tired of paying for generations you could not use.' },
+
+      { t: 'h2', text: 'How to actually choose' },
+      { t: 'ul', items: [
+        'Want to spend nothing tonight → PixelPilot’s free prompt or SwisserAI’s free tier. Those are the two working free entry points right now.',
+        'Build constantly, every month → RPForger or SwisserAI on a monthly plan. Flat monthly beats per-generation at volume.',
+        'Build occasionally → prepaid credits that do not expire. RPForger sells those and so do I; compare what one credit buys before you pick.',
+        'Need a whole resource with a working NUI, or framework conversion → RP Forge.',
+        'Want generations pushed to your server instead of downloaded → RP Forge.',
+        'Server runs close to stock and you want API grounding → SwisserAI.',
+        'You are an experienced FiveM dev writing something simple → honestly, just use Claude or ChatGPT and check its work. You will catch the invented calls.',
+      ]},
+      { t: 'p', text: 'Whatever you pick: test on a dev server first.' },
+    ],
+  },
 ];
 
 export const postBySlug = (slug: string): Post | undefined =>
