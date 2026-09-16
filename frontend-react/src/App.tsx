@@ -12,6 +12,7 @@ import ScriptForge from './pages/ScriptForge';
 import Dashboard from './pages/Dashboard';
 import Admin from './pages/Admin';
 import Legal from './pages/Legal';
+import Blog from './pages/Blog';
 import ResetPassword from './pages/ResetPassword';
 
 export default function App() {
@@ -30,6 +31,8 @@ export default function App() {
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/blog"        element={<Blog />} />
+            <Route path="/blog/:slug"  element={<Blog />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />

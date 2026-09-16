@@ -120,6 +120,12 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       'Buy prepaid RP Forge credits from €5 for 10. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.',
     path: '/pricing',
   },
+  '/blog': {
+    title: 'Blog — Notes on building for FiveM | RP Forge',
+    description:
+      'What breaks in FiveM resources and why — server-side security, framework conversion, and what static validation can and cannot prove.',
+    path: '/blog',
+  },
   '/terms': {
     title: 'Terms of Service | RP Forge',
     description:
