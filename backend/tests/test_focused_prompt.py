@@ -1,6 +1,13 @@
 import asyncio
+import os
+import sys
 import unittest
 from unittest import mock
+
+# Всеки друг тест тук слага това; този го нямаше, така че документираният
+# начин за пускане (cd backend && python3 tests/test_focused_prompt.py) гърми
+# с ModuleNotFoundError и циклът „пусни всички" го брои за провал.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 import ai_generator as ai
 from script_prompt import generation_system_prompt

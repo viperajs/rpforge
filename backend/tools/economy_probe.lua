@@ -24,6 +24,8 @@
       before d6528af   $3,762 once → $1,108,800   295x   FLAGGED
       after  d6528af   $6,183 once →    $20,790     3x   passes
 
+    FRAMEWORKS: QBCore and ESX, detected from the source. Qbox is untested.
+
     SCOPE: server Lua only. It executes ~40% of a generated server.lua's
     bytecode lines and none of the client Lua or NUI JavaScript.
 
@@ -45,17 +47,32 @@ local function is_teardown(name)
   return false
 end
 
-local function seed()
-  H.addPlayer(1, { items = { thermite = 99, drill = 99, lockpick = 99 } })
-  for i = 2, 5 do H.addPlayer(i, { job = "police", onduty = true, grade = 4 }) end
+--- Which framework the resource talks to. The probe has to know before it
+--- loads anything, because the resource grabs its core object at load time.
+local function detect(dir)
+  local f = io.open(dir .. "/server.lua", "r")
+  if not f then return "qbcore" end
+  local src = f:read("a"); f:close()
+  if src:find("es_extended", 1, true) or src:find("getSharedObject", 1, true) then
+    return "esx"
+  end
+  return "qbcore"
+end
+
+local function seed(fw)
+  local add = (fw == "esx") and H.addEsxPlayer or H.addPlayer
+  add(1, { items = { thermite = 99, drill = 99, lockpick = 99 } })
+  for i = 2, 5 do add(i, { job = "police", onduty = true, grade = 4 }) end
   H.state.db.nextSingle = nil
 end
 
 local function boot(dir)
   H.reset()
+  local fw = detect(dir)
+  if fw == "esx" then H.useESX() end
   H.load(dir, "config.lua")
   H.load(dir, "server.lua")
-  seed()
+  seed(fw)
   local names = {}
   for k in pairs(H.handlers) do names[#names+1] = k end
   table.sort(names)
@@ -76,7 +93,7 @@ local function probe(dir)
   end
 
   local flagged = 0
-  print(("\n%s — %d handlers, %d grant money"):format(dir, #names, #givers))
+  print(("\n%s [%s] — %d handlers, %d grant money"):format(dir, detect(dir), #names, #givers))
   for _, g in ipairs(givers) do
     boot(dir)
     for _, ev in ipairs(names) do
@@ -104,7 +121,8 @@ local dirs = {}
 for i = 1, #arg do dirs[#dirs+1] = arg[i] end
 if #dirs == 0 then
   local base = "/home/user/rpforge/generated/"
-  dirs = { base .. "rpf_bankheist", base .. "rpf_hud", base .. "rpf_mdt" }
+  dirs = { base .. "rpf_bankheist", base .. "rpf_bankheist_esx",
+           base .. "rpf_hud", base .. "rpf_mdt" }
 end
 
 local flagged = 0

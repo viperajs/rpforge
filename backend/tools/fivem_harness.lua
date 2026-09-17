@@ -115,7 +115,7 @@ local QBCore = {
   },
   Shared = { Items = {} },
 }
-exports = setmetatable({}, {
+local qbExports = setmetatable({}, {
   __index = function(_, resource)
     return {
       GetCoreObject = function() return QBCore end,
@@ -125,6 +125,7 @@ exports = setmetatable({}, {
   end,
   __call = function(_, name, fn) return fn end,
 })
+exports = qbExports
 
 -- ox_lib
 lib = {
@@ -150,6 +151,66 @@ MySQL = {
   scalar  = { await = function(sql, params) record("scalar", sql, params)
                 return S.db.nextScalar end },
 }
+
+-- ── ESX mode ───────────────────────────────────────────────────────────────
+-- The ESX shim used to live inside test_convert_esx.lua, which meant anything
+-- generic (economy_probe) could only ever see QBCore resources. It lives here
+-- now so a caller can switch frameworks without hand-rolling the mocks.
+--
+-- Money and items stay in the SAME state tables as the QBCore path, so every
+-- assertion written against H.state works unchanged across frameworks.
+
+local esxPlayers = {}
+
+function M.addEsxPlayer(src, opts)
+  opts = opts or {}
+  M.addPlayer(src, opts)                     -- seeds S.money / S.removedItems
+  local p = {
+    source = src,
+    identifier = "char1:" .. src,
+    job = { name = opts.job or "unemployed", grade = opts.grade or 0,
+            grade_name = opts.gradeName or (opts.job or "unemployed"),
+            onDuty = opts.onduty ~= false },
+    getInventoryItem = function(name)
+      local n = (opts.items or {})[name]
+      return { name = name, count = n or 0, amount = n or 0 }
+    end,
+    removeInventoryItem = function(name, amount)
+      local have = (opts.items or {})[name] or 0
+      if have < amount then return false end
+      opts.items[name] = have - amount
+      S.removedItems[src][name] = (S.removedItems[src][name] or 0) + amount
+      return true
+    end,
+    addAccountMoney = function(account, amount)
+      S.money[src][account] = (S.money[src][account] or 0) + amount
+      return true
+    end,
+    addInventoryItem = function() return true end,
+  }
+  esxPlayers[src] = p
+  return p
+end
+
+--- Installs the ESX globals. Call BEFORE loading the resource, since the
+--- resource grabs the shared object at load time.
+function M.useESX()
+  esxPlayers = {}
+  GetResourceState = function() return "started" end
+  local ESX = {
+    GetPlayerFromId = function(src) return esxPlayers[src] end,
+    GetExtendedPlayers = function()
+      local out = {}
+      for _, p in pairs(esxPlayers) do out[#out+1] = p end
+      return out
+    end,
+  }
+  exports = setmetatable({}, { __index = function() return {
+    getSharedObject = function() return ESX end,
+    GetCoreObject = function() return ESX end,
+  } end })
+  return ESX
+end
 
 -- ── helpers for the test files ─────────────────────────────────────────────
 function M.fire(event, src, ...)
@@ -178,6 +239,8 @@ end
 
 function M.reset()
   S.players, S.clientEvents, S.money, S.removedItems = {}, {}, {}, {}
+  esxPlayers = {}
+  exports = qbExports          -- връщане към QBCore, иначе ESX зарежда следващия
   S.db = { rows = {}, queries = {} }
   S.timers, S.gameTimer, S.pedCoords = {}, 0, {}
   for k in pairs(handlers) do handlers[k] = nil end
