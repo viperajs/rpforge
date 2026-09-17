@@ -106,9 +106,13 @@ const EN: Dict = {
   'sf.cost.short': 'This tier needs {n} {credits}; you have {have} —',
   'sf.cost.buyPack': 'buy a pack',
   'sf.cost.orStandard': 'or pick Standard.',
+  // Гаранцията за пълнота (_incomplete_reasons → UnusableOutputError, и
+  // холдът се освобождава от _refund_credits) се показва точно преди
+  // харченето — дотук се виждаше само на страницата с цените.
+  'sf.cost.guarantee': 'If it comes back truncated or with files missing, you are not charged for it.',
   'sf.banner.filesHere': 'Your resource files will appear here.',
   'sf.banner.filesHereBody':
-    "Describe your script, pick a framework, and click Generate — you'll get a complete, ready-to-install FiveM resource.",
+    "Describe your script, pick a framework, and click Generate — you'll get a complete FiveM resource to test on your dev server.",
   'pb.cost.willUse': 'This will use 1 credit.',
 
   // ── Prompt Builder
@@ -279,9 +283,10 @@ const BG: Dict = {
   'sf.cost.short': 'Този модел иска {n} {credits}; имаш {have} —',
   'sf.cost.buyPack': 'купи пакет',
   'sf.cost.orStandard': 'или избери Standard.',
+  'sf.cost.guarantee': 'Ако излезе отрязана или с липсващи файлове, не се таксува.',
   'sf.banner.filesHere': 'Файловете на ресурса ти ще се появят тук.',
   'sf.banner.filesHereBody':
-    'Опиши скрипта, избери фреймуърк и натисни Генерирай — получаваш цял, готов за инсталиране FiveM ресурс.',
+    'Опиши скрипта, избери фреймуърк и натисни Генерирай — получаваш цял FiveM ресурс за тест на твоя dev сървър.',
   'pb.cost.willUse': 'Това ще използва 1 кредит.',
 
   'pb.title': 'Промпт билдър',

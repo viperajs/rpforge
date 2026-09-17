@@ -86,7 +86,7 @@ def check_deploy_readiness_claims() -> None:
     if anchor not in terms:
         return  # Условията вече не казват това — няма противоречие за ловене.
 
-    banned = re.compile(r"ready to (deploy|install|go live)|production[- ]ready", re.I)
+    banned = re.compile(r"ready[- ]to[- ](deploy|install|go live)|production[- ]ready", re.I)
     for f in sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")):
         if f.name == "Legal.tsx":
             continue
@@ -94,7 +94,7 @@ def check_deploy_readiness_claims() -> None:
             stripped = line.lstrip()
             if stripped.startswith(("//", "*")):
                 continue
-            if "not ready to" in line.lower():
+            if re.search(r"not ready[- ]to", line, re.I):
                 continue  # отрицание — предупреждение, не обещание
             if banned.search(line):
                 problems.append(

@@ -591,6 +591,9 @@ function GeneratorTab({
                   .replace('{n}', String(cost))
                   .replace('{credits}', cost === 1 ? t('common.credit') : t('common.credits'))}
           </p>
+          {!insufficient && (
+            <p className="text-gray-500 text-xs text-center">{t('sf.cost.guarantee')}</p>
+          )}
         </form>
       </div>
 
@@ -1028,6 +1031,9 @@ function ConverterTab({
                 ? <>Whole-resource conversion ({detectedFileCount} files) uses the Advanced tier — {cost} credits, one charge.</>
                 : <>This conversion will use {cost} credit{cost !== 1 ? 's' : ''}.</>}
           </p>
+          {!insufficient && (
+            <p className="text-gray-500 text-xs mt-1 text-center">{t('sf.cost.guarantee')}</p>
+          )}
         </form>
       </div>
 
