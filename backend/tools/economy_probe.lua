@@ -24,6 +24,14 @@
       before d6528af   $3,762 once → $1,108,800   295x   FLAGGED
       after  d6528af   $6,183 once →    $20,790     3x   passes
 
+    SECOND RULE — does the payout depend on what the CLIENT sent?
+    Rule 1 of our own server-side security guide is "the client is not a source
+    of truth". A handler that pays out `amount` straight from its argument hands
+    the economy to anyone with a cheat menu. The probe fires each money-granting
+    handler with no argument, then with a huge number, then with a table of
+    money-shaped fields, and compares the payouts. If the payout tracks the
+    argument, the server is trusting the client.
+
     FRAMEWORKS: QBCore and ESX, detected from the source. Qbox is untested.
 
     SCOPE: server Lua only. It executes ~40% of a generated server.lua's
@@ -113,6 +121,35 @@ local function probe(dir)
     print(("  %-28s once $%-8d  x%d $%-10d  (%.0fx)  %s")
           :format(g.ev, g.single, CALLS, total, ratio,
                   bad and "UNCAPPED" or "capped"))
+
+    -- Second rule: is the payout driven by the client's argument?
+    local HUGE = 999999999
+    local function payout_with(...)
+      local args = table.pack(...)          -- `...` cannot cross into the pcall closure
+      boot(dir)
+      for _, ev in ipairs(names) do
+        if ev ~= g.ev and not is_teardown(ev) then
+          pcall(function() H.fire(ev, 1) end)
+        end
+      end
+      local b = money()
+      pcall(function() H.fire(g.ev, 1, table.unpack(args, 1, args.n)) end)
+      return money() - b
+    end
+    local plain  = payout_with()
+    local number = payout_with(HUGE)
+    local tbl    = payout_with({ amount = HUGE, count = HUGE, value = HUGE,
+                                 price = HUGE, reward = HUGE })
+    local worst  = math.max(number, tbl)
+    -- plain can be 0 if the handler needs its argument; compare against the
+    -- resource's own ceiling too, so a zero baseline cannot hide the finding.
+    local ceiling = (Config and Config.PayoutMax) or math.max(plain, 1)
+    local trusts = worst > math.max(plain * 10, ceiling * 10)
+    if trusts then
+      flagged = flagged + 1
+      print(("  %-28s arg-driven: no-arg $%d, huge $%d  →  CLIENT-TRUSTED AMOUNT")
+            :format("", plain, worst))
+    end
   end
   return flagged
 end
@@ -127,5 +164,5 @@ end
 
 local flagged = 0
 for _, d in ipairs(dirs) do flagged = flagged + probe(d) end
-print(("\n%d uncapped payout handler(s) found\n"):format(flagged))
+print(("\n%d economy finding(s): uncapped payouts and/or client-trusted amounts\n"):format(flagged))
 os.exit(flagged == 0 and 0 or 1)
