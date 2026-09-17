@@ -49,8 +49,15 @@ def check_free_claims(t: dict) -> None:
         return
     if t["trial"] > 0:
         return  # има безплатни кредити; обещанията са позволени
+    # „Start Building Free" мина под радара на първата версия: тя търсеше
+    # „start free", а между двете думи стоеше трета. Затова CTA-тата се ловят
+    # като глагол за започване + „free" наблизо, а не като точен низ.
+    # Нарочно НЕ лови „Failed generations are free" и „Deploying is free" —
+    # те са верни и нямат глагол за започване пред себе си.
     banned = re.compile(
-        r"free to start|sign up free|start free|free trial(?!\?)|"
+        r"free to start|sign up free|free trial(?!\?)|"
+        r"\b(start|try|get started|begin|build|building)\b[^.<>|]{0,24}\bfree\b|"
+        r"\bfree\b[^.<>|]{0,24}\b(start|forever)\b|"
         r"get \d+ generations? (instantly|free)|\d+ free (generations?|credits?)",
         re.I)
     for f in sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")):

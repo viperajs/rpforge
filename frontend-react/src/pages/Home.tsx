@@ -494,13 +494,13 @@ export default function Home() {
             Ready to <span className="text-gradient">Build?</span>
           </h2>
           <p className="text-[#71717a] text-lg mb-10">
-            Join FiveM server owners using AI to build complete resources — €5 for 10, no subscription.
+            Build complete FiveM resources with AI — €5 for 10 credits, no subscription.
           </p>
           <Link to="/generator" className="btn-primary text-lg px-12 py-4 glow-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
-            Start Building Free
+            Start Building
           </Link>
         </motion.div>
       </section>
