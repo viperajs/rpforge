@@ -70,6 +70,39 @@ def check_free_claims(t: dict) -> None:
                     f"а TRIAL_CREDITS = {t['trial']}\n      → {line.strip()[:100]}")
 
 
+def check_deploy_readiness_claims() -> None:
+    """Копито не бива да противоречи на собствените ни Условия.
+
+    `Legal.tsx` казва на потребителя да тества изхода в безопасна среда, преди
+    да го качи на жив сървър. Ако маркетинговото копи едновременно обещава
+    „ready to deploy" / „production-ready", двете твърдения се бият — а при спор
+    за връщане на пари важи това, което пише в Условията.
+
+    Затова правилото има ко̀дова котва: пали се само докато този ред стои в
+    Условията. Махне ли се оттам, правилото млъква само.
+    """
+    terms = read(FE / "pages" / "Legal.tsx")
+    anchor = "test outputs in a safe environment before deploying them to a live server"
+    if anchor not in terms:
+        return  # Условията вече не казват това — няма противоречие за ловене.
+
+    banned = re.compile(r"ready to (deploy|install|go live)|production[- ]ready", re.I)
+    for f in sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")):
+        if f.name == "Legal.tsx":
+            continue
+        for i, line in enumerate(read(f).splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith(("//", "*")):
+                continue
+            if "not ready to" in line.lower():
+                continue  # отрицание — предупреждение, не обещание
+            if banned.search(line):
+                problems.append(
+                    f"{f.relative_to(ROOT)}:{i}: обещава готовност за качване, "
+                    f"а Условията искат тест в безопасна среда първо"
+                    f"\n      → {stripped[:100]}")
+
+
 def check_pack_prices(t: dict) -> None:
     """Всяка цена/брой кредити в копито трябва да отговаря на CREDIT_PACKS."""
     real = {p["credits"]: p["amount_cents"] / 100 for p in t["packs"].values()}
@@ -108,6 +141,7 @@ def main() -> int:
           f"тирове={ {k: v['credits'] for k, v in t['tiers'].items()} }  "
           f"пакети={ {p['credits']: p['amount_cents']/100 for p in t['packs'].values()} }\n")
     check_free_claims(t)
+    check_deploy_readiness_claims()
     check_pack_prices(t)
     check_tier_costs(t)
     check_stale_positioning()

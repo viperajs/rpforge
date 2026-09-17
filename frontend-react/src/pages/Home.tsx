@@ -377,7 +377,7 @@ export default function Home() {
               See It In Action
             </h2>
             <p className="text-[#71717a]">
-              A complete FiveM resource generated from one sentence — validated and ready to deploy.
+              A complete FiveM resource generated from one sentence — statically validated, complete, and ready to test on your dev server.
             </p>
           </motion.div>
 
