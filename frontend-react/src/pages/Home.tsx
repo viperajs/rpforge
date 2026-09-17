@@ -345,7 +345,7 @@ export default function Home() {
 
           <div className="grid sm:grid-cols-3 gap-8">
             {[
-              { n: 1, t: 'Create Your Account', d: 'Sign up and verify your email, then pick a credit pack. €5 gets you 10 full resources, and credits never expire.' },
+              { n: 1, t: 'Create Your Account', d: 'Sign up and verify your email, then pick a credit pack. €5 gets you 10 credits — most scripts cost 1 on Standard, NUI-heavy multi-file resources are better on Advanced at 4. Credits never expire.' },
               { n: 2, t: 'Choose a Generator', d: 'Pick from Gang Lore, Mission Builder, NPC Creator, Business Lore, Script Generator, or Converter.' },
               { n: 3, t: 'Copy & Deploy',       d: 'Export as TXT or JSON, copy to clipboard, and paste directly into your server\'s documents or scripts.' },
             ].map((s, i) => (

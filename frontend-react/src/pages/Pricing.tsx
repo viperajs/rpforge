@@ -92,6 +92,14 @@ const FAQS = [
     a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 6 with RPForge 2.0. The Prompt Builder costs 1 credit per generation. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
   },
   {
+    // Всяко публично демо е генерирано на Advanced (4 кредита) — вж.
+    // generated/TEST_REPORT.md. Страницата брои пакетите в Standard генерации,
+    // така че тирът трябва да се каже ТУК, преди плащането, а не чак в
+    // ScriptForge след него.
+    q: 'Which tier do I need?',
+    a: 'Standard (1 credit) is the default and handles most scripts. Advanced (4 credits) is the one to use for complex multi-file resources with a full NUI — and that is the tier the demo scripts in our videos were generated on, so a resource like those costs 4 credits, not 1. If a generation comes back truncated or incomplete you are not charged for it, on any tier.',
+  },
+  {
     q: 'What if a generation fails?',
     a: 'Failed generations are free — credits are only spent when you actually receive output.',
   },
@@ -197,7 +205,7 @@ export default function Pricing() {
           Pay As You Build
         </h1>
         <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 6 with RPForge 2.0 per generation.
+          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 6 with RPForge 2.0 per generation — Standard handles most scripts, Advanced is for NUI-heavy multi-file resources.
         </p>
         {launchBonus?.active && (
           <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
