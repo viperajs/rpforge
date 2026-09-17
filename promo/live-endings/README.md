@@ -33,6 +33,23 @@ AI-generated FiveM resources — Follow for the launch"**.
 resource. / RPFORGE.CO" — същият смисъл като края на останалите шест клипа, които
 вече бяха правилни.
 
+## Същото и в Short-овете — `live-endings/shorts/`
+
+**Шест от деветте Short-а в `promo/shorts/` завършват със същата карта.** Те са
+първите за качване (YouTube Shorts няма trust level), тоест проблемът беше в
+по-приоритетната партида.
+
+| Short | Отрязано на | Нова дължина |
+|---|---|---|
+| `rpforge-convert-short` | 34.63s | 38.6s |
+| `rpforge-deploy-short` | 36.3s | 40.3s |
+| `rpforge-heist-howto-short` | 47.07s | 51.1s |
+| `rpforge-how-it-works-short` | 50.67s | 54.7s |
+| `rpforge-hud-howto-short` | 42.37s | 46.4s |
+| `rpforge-mdt-howto-short` | 44.13s | 48.1s |
+
+Наред са: `rpforge-heist-short`, `rpforge-hud-short`, `rpforge-mdt-short`.
+
 ## Какво НЕ е сменено
 
 Останалите шест клипа в `promo/` завършват с „Build yours at RP Forge" и са
