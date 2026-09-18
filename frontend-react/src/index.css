@@ -396,6 +396,18 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   }
   .table-scroll > table { min-width: 640px; }
 
+  /* Блоковете с код в статиите. Името се ползваше от Blog.tsx, но го нямаше
+     тук — блокът се държеше само на Tailwind утилити. На телефон дългият ред
+     се реже без никакъв знак, че скролва: в първия пример от водача по
+     сигурност отрязаното беше точно `AddMoney('cash', amount)` — поантата.
+     Затова под 480px редът се пренася вместо да скролва; `pre-wrap` пази
+     водещите интервали, така че отстъпите се четат. */
+  .code-block {
+    @apply overflow-x-auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
   /* Mobile nav drawer row */
   .mobile-nav-link {
     @apply flex items-center rounded-lg px-4 text-sm font-medium transition-colors;
@@ -462,6 +474,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .tab-btn { padding-left: 0.5rem; padding-right: 0.5rem; font-size: 0.8rem; }
   .output-section { padding: 1rem; }
   pre.hljs-pre { font-size: 0.7rem; padding: 12px; line-height: 1.55; }
+  .code-block { white-space: pre-wrap; overflow-wrap: anywhere; }
   .code-header { padding: 8px 10px; }
   .file-tab { padding: 6px 10px; font-size: 0.7rem; }
   .table-scroll > table { min-width: 560px; }
