@@ -97,7 +97,12 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `og-image.mjs` regenerates
+  `frontend-react/public/og-image.png` (the card every share shows) — it lives
+  here because Playwright/Chromium do, and it **fails the run** if any text
+  overflows the 1200x630 canvas. The previous image was a committed PNG with no
+  source whose tagline was clipped mid-word (`written by A`), live for weeks.
+  Run it by hand; the PNG is a committed asset, not a build artifact.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.
