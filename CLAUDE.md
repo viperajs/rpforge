@@ -26,7 +26,14 @@ cd frontend-react && npm install && npm run dev
 
 The user runs the local model via **Ollama, not HuggingFace** — default to the `--ollama` flag when suggesting `serve.py` commands.
 
-Frontend build/preview (run in `frontend-react/`): `npm run build` (tsc + vite build), `npm run preview`.
+Frontend build/preview (run in `frontend-react/`): `npm run build` (tsc + vite build +
+`scripts/prerender-meta.mjs`), `npm run preview`. The prerender step writes a
+`dist/<route>/index.html` per public route with that route's real title, description,
+canonical and OG tags: `vercel.json` rewrites every path to `/index.html` and the
+per-route meta is applied by React at runtime, so crawlers that do not execute JS —
+every social unfurler — saw the homepage card for every URL. Vercel checks the
+filesystem before rewrites, so the generated files win. Route data is read from
+`src/lib/seo.ts` and `src/lib/blog.ts` via esbuild, never duplicated.
 
 ## Tests
 
