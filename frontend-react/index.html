@@ -13,6 +13,10 @@
     <meta name="author" content="RP Forge" />
     <link rel="canonical" href="https://www.rpforge.co/" />
 
+    <!-- /favicon.ico е пътят, който много crawler-и и preview услуги искат по
+         подразбиране. Без реален файл SPA rewrite-ът им връщаше index.html с
+         content-type: text/html — 4.6 KB страница, представяща се за икона. -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
     <link rel="apple-touch-icon" sizes="256x256" href="/apple-touch-icon.png" />
@@ -44,7 +48,7 @@
     <meta name="twitter:image" content="https://www.rpforge.co/og-image.png" />
     <meta
       name="twitter:image:alt"
-      content="RP Forge — AI tools for GTA roleplay servers"
+      content="RP Forge — AI that writes complete FiveM resources"
     />
 
     <script type="application/ld+json">
