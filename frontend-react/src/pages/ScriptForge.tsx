@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
@@ -29,6 +29,19 @@ hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
 
 type Tab = 'generator' | 'converter' | 'history';
+const TABS: Tab[] = ['generator', 'converter', 'history'];
+
+/**
+ * The tab lives in `?tab=` so a link can point at one.
+ *
+ * Without this the converter is unreachable from outside the app: every link
+ * we publish lands on the generator tab and the reader has to find the
+ * converter themselves. `generator` is the default and stays out of the URL,
+ * so the clean /scriptforge address keeps working and stays canonical.
+ */
+function tabFromParam(value: string | null): Tab {
+  return TABS.includes(value as Tab) ? (value as Tab) : 'generator';
+}
 type Framework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
 
 // Fallback tier catalog so the selector renders even before /models/tiers loads
@@ -158,7 +171,23 @@ export default function ScriptForge() {
     upgradeNeeded, clearUpgradeNeeded,
     pendingScriptPrompt, clearPendingScriptPrompt,
   } = useGeneration();
-  const [tab, setTab] = useState<Tab>('generator');
+  const [params, setParams] = useSearchParams();
+  const [tab, setTabState] = useState<Tab>(() => tabFromParam(params.get('tab')));
+
+  // Clicking a tab rewrites the query so the address stays shareable.
+  // `replace` — switching tabs should not stack up browser history entries.
+  function setTab(next: Tab) {
+    setTabState(next);
+    const p = new URLSearchParams(params);
+    if (next === 'generator') p.delete('tab');
+    else p.set('tab', next);
+    setParams(p, { replace: true });
+  }
+
+  // Back/forward, or a second link clicked while already here.
+  useEffect(() => {
+    setTabState(tabFromParam(params.get('tab')));
+  }, [params]);
   // Prompt handed off by the Prompt Builder — captured once on mount so it
   // survives the store being cleared, and prefills the generator form.
   const prefillRef = useRef(pendingScriptPrompt);
