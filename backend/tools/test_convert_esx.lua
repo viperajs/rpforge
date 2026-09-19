@@ -114,5 +114,31 @@ check(("loot cap survived conversion (got $%d from 200 calls, ceiling $%d)")
       farmed <= Config.PayoutMax,
       farmed > Config.PayoutMax and "UNCAPPED after conversion" or nil)
 
+-- The converted resource inherits the ORIGINAL's flaws too. drillComplete is
+-- what grants the loot budget, so if it can be re-fired the grabsLeft counter
+-- resets and the farm is open again — through a different handler than the one
+-- the check above spams. On ESX this pays for real: addAccountMoney('black_money')
+-- is a valid ESX account, unlike the QBCore original's AddMoney('black_money').
+boot()
+players[1] = esxPlayer(1, { items = { thermite = 1 } })
+for i = 2, 5 do players[i] = esxPlayer(i, { job = "police", onduty = true }) end
+H.state.db.nextSingle = nil
+H.fire("ps_heist:attemptStart", 1)
+H.fire("ps_heist:minigameSuccess", 1)
+H.fire("ps_heist:drillComplete", 1)
+
+local drillBefore = H.state.money[1].black_money or 0
+for _ = 1, 200 do
+  H.fire("ps_heist:drillComplete", 1)
+  H.fire("ps_heist:grabLoot", 1)
+  H.advance(400)
+end
+local drillFarmed = (H.state.money[1].black_money or 0) - drillBefore
+check(("re-firing drillComplete cannot re-grant stacks (got $%d from 200 rounds, ceiling $%d)")
+        :format(drillFarmed, Config.PayoutMax),
+      drillFarmed <= Config.PayoutMax,
+      drillFarmed > Config.PayoutMax
+        and "UNCAPPED — drillComplete resets grabsLeft with no guard" or nil)
+
 print(("\n%d passed, %d failed\n"):format(pass, fail))
 os.exit(fail == 0 and 0 or 1)

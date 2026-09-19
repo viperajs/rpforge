@@ -6,6 +6,13 @@ local activeCrew = {}          -- src -> true, players allowed to grab loot this
 -- how FAST grabLoot can be called; without this counter a modded client can
 -- keep firing the event and mint dirty money indefinitely.
 local grabsLeft = {}
+-- src -> true between minigameSuccess and drillComplete. grabsLeft alone is not
+-- enough: drillComplete is what GRANTS it, and its only other guard is
+-- activeCrew[src], which stays true while the player still has stacks. Without
+-- this flag a modded client re-fires drillComplete between grabs, re-grants its
+-- own budget and farms indefinitely — the same exploit the grabsLeft counter was
+-- added to close, reached through the handler that hands the counter out.
+local drilling = {}
 local sharePerPlayer = 0       -- computed dirty-money share per crew member
 
 local function countPolice()
@@ -116,6 +123,8 @@ end)
 RegisterNetEvent('ps_heist:minigameSuccess', function()
     local src = source
     if not activeCrew[src] then return end
+    if drilling[src] then return end          -- one drill per breach
+    drilling[src] = true
     TriggerClientEvent('ps_heist:startDrill', src)
 end)
 
@@ -123,6 +132,7 @@ RegisterNetEvent('ps_heist:minigameFailed', function()
     local src = source
     if not activeCrew[src] then return end
     activeCrew[src] = nil
+    drilling[src] = nil
     doorLockout = GetGameTimer() + Config.LockoutTime
     TriggerClientEvent('ps_heist:notify', src, {
         type = 'error',
@@ -133,6 +143,10 @@ end)
 RegisterNetEvent('ps_heist:drillComplete', function()
     local src = source
     if not activeCrew[src] then return end
+    -- Consume the drill BEFORE any work: this handler grants the loot budget,
+    -- so it must be reachable exactly once per minigameSuccess.
+    if not drilling[src] then return end
+    drilling[src] = nil
     local player = QBCore.Functions.GetPlayer(src)
     if not player then return end
 
@@ -190,4 +204,5 @@ AddEventHandler('playerDropped', function()
     activeCrew[src] = nil
     grabCooldown[src] = nil
     grabsLeft[src] = nil
+    drilling[src] = nil
 end)

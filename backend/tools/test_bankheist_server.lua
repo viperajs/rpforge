@@ -100,5 +100,53 @@ gap("a non-initiator can collect a crew share",
       (H.state.money[9].black_money or 0) > 0,
       "crew split never pays anyone but the initiator")
 
+-- 7. THE SECOND DOOR: grabsLeft is the fix from d6528af, but which handler
+--    grants it? ps_heist:drillComplete — and that handler's only guard is
+--    activeCrew[src], which is still true while the player has stacks left.
+--    A modded client can re-fire it between grabs and reset its own budget.
+--
+--    Test 5 above never caught this because it fires drillComplete exactly
+--    once and then spams only the handler that was patched. Testing the path
+--    you just fixed is not testing the resource.
+boot()
+H.addPlayer(1, { items = { thermite = 1 } })
+for i = 2, 5 do H.addPlayer(i, { job = "police", onduty = true }) end
+H.state.db.nextSingle = nil
+H.fire("ps_heist:attemptStart", 1)
+H.fire("ps_heist:minigameSuccess", 1)
+H.fire("ps_heist:drillComplete", 1)
+
+local before = H.state.money[1].black_money
+local REPEATS = 200
+for _ = 1, REPEATS do
+  H.fire("ps_heist:drillComplete", 1)     -- re-grants Config.LootStacks
+  H.fire("ps_heist:grabLoot", 1)
+  H.advance(400)
+end
+local farmedViaDrill = H.state.money[1].black_money - before
+
+check(("re-firing drillComplete cannot re-grant loot stacks (got $%d from %d rounds, ceiling $%d)")
+        :format(farmedViaDrill, REPEATS, Config.PayoutMax),
+      farmedViaDrill <= Config.PayoutMax,
+      farmedViaDrill > Config.PayoutMax
+        and "UNCAPPED — drillComplete resets grabsLeft with no guard" or nil)
+
+-- 8. drillComplete must also be unreachable without the minigame. Today its
+--    only precondition is activeCrew[src], which attemptStart alone sets, so
+--    the minigame can be skipped outright.
+boot()
+H.addPlayer(1, { items = { thermite = 1 } })
+for i = 2, 5 do H.addPlayer(i, { job = "police", onduty = true }) end
+H.state.db.nextSingle = nil
+H.fire("ps_heist:attemptStart", 1)
+H.fire("ps_heist:drillComplete", 1)        -- note: no minigameSuccess
+local spawnedLoot = false
+for _, e in ipairs(H.state.clientEvents) do
+  if e.event == "ps_heist:spawnLoot" then spawnedLoot = true end
+end
+check("drillComplete without minigameSuccess does not spawn loot",
+      not spawnedLoot,
+      spawnedLoot and "the minigame can be skipped entirely" or nil)
+
 print(("\n%d passed, %d failed, %d known gaps\n"):format(pass, fail, gaps))
 os.exit(fail == 0 and 0 or 1)
