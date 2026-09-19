@@ -63,6 +63,10 @@ export const POSTS: Post[] = [
       { t: 'code', lang: 'lua', text: "-- Stacks each player may still claim this run. The grab debounce only limits\n-- how FAST grabLoot can be called; without this counter a modded client can\n-- keep firing the event and mint dirty money indefinitely.\nlocal grabsLeft = {}" },
       { t: 'p', text: 'Granted when the loot spawns, decremented per grab, run closed out when spent, cleared on playerDropped. The same 200 calls now pay for six stacks and stop.' },
       { t: 'p', text: 'A two-second cooldown on a loot grab feels like a limit. Left alone overnight, it is 1,800 grabs an hour.' },
+      { t: 'p', text: 'Ask of every repeatable action: what is the total budget, and where is it enforced? A cooldown answers how fast. You also need an answer to how many.' },
+      { t: 'p', text: "And then ask the question I did not: who hands out the budget? I shipped that counter, wrote a test that fired the loot event 200 times, watched it cap correctly, and moved on. Later I looked at the handler that grants the counter — the one that runs when the drill finishes. Its only guard was whether the player is on the crew, which stays true the whole time they still have stacks left. So a client can interleave: finish drill, grab, finish drill again, grab. Every finish-drill resets its own budget." },
+      { t: 'p', text: 'Same 200 calls. $924,640 instead of $25,290. The counter worked perfectly and guarded nothing, because I had tested the door I had just fixed instead of the room.' },
+      { t: 'p', text: 'If a value limits an exploit, the thing that assigns that value is now part of your security boundary. Guard it as one: mine is a flag set when the minigame is passed and consumed on the first line of the drill handler, so that handler is reachable exactly once per breach.' },
 
       { t: 'h2', text: '4. Trusting distance, or not checking it at all' },
       { t: 'p', text: 'If an action is supposed to happen at a vault door, the server should confirm the player is near the vault door. Otherwise someone triggers the event from across the map, or from inside a locked interior they never entered.' },
