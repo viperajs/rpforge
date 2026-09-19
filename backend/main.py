@@ -434,17 +434,58 @@ def _apply_verification(token: str, db: Session) -> bool:
     return True
 
 
+def _verify_page(heading: str, body: str, cta_label: str, cta_path: str) -> str:
+    """The page a buyer lands on after clicking the link in the verification
+    email. It used to be two bare tags with no way back — the customer had just
+    unlocked credits they paid for and the page told them to close the tab.
+
+    A full document, inline styles only (no build step reaches this backend
+    template), and a real link onward. Same shell as the emails so the two do
+    not look like different products.
+    """
+    from email_sender import _frontend_url
+
+    href = f"{_frontend_url()}{cta_path}"
+    return (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<meta name=\"robots\" content=\"noindex\">"
+        f"<title>{heading} — RP Forge</title></head>"
+        "<body style=\"margin:0;min-height:100vh;display:flex;align-items:center;"
+        "justify-content:center;background:#0b0e14;color:#d7dae0;padding:24px;"
+        "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif\">"
+        "<div style=\"max-width:480px;width:100%;background:#12151d;"
+        "border-radius:12px;padding:28px;line-height:1.6\">"
+        "<div style=\"color:#f97316;font-weight:700;font-size:18px;"
+        "margin-bottom:18px\">RP Forge</div>"
+        f"<h1 style=\"color:#fff;font-size:22px;margin:0 0 12px\">{heading}</h1>"
+        f"<p style=\"margin:0;font-size:15px\">{body}</p>"
+        f"<p style=\"margin:24px 0 0\"><a href=\"{href}\" "
+        "style=\"background:#f97316;color:#12151d;text-decoration:none;"
+        "font-weight:700;padding:12px 22px;border-radius:8px;"
+        f"display:inline-block\">{cta_label}</a></p>"
+        "</div></body></html>"
+    )
+
+
 @app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
 async def verify_email_page(token: str, db: Session = Depends(get_db)):
     """Clickable target for the link in the verification email."""
     if _apply_verification(token, db):
-        return HTMLResponse(
-            "<h1>Email verified ✓</h1>"
-            "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
-        )
+        return HTMLResponse(_verify_page(
+            "Email verified",
+            "Your RP Forge credits are active. Head back to ScriptForge and "
+            "describe the resource you want.",
+            "Open ScriptForge", "/scriptforge",
+        ))
     return HTMLResponse(
-        "<h1>Verification failed</h1>"
-        "<p>This link is invalid or has expired. Request a new one from the app.</p>",
+        _verify_page(
+            "This link didn't work",
+            "It has either expired (links are valid for 24 hours) or been used "
+            "already. Sign in and press \u201cResend verification email\u201d "
+            "to get a fresh one.",
+            "Go to RP Forge", "/",
+        ),
         status_code=400,
     )
 
