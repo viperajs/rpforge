@@ -75,3 +75,7 @@ class VerificationTest(unittest.TestCase):
         with patch.object(self.main, 'verify_google_id_token', return_value=claims):
             response = self.client.post('/auth/google', json={'credential': 'mock'})
         self.assertFalse(response.json()['user']['email_verified'])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

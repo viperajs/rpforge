@@ -85,3 +85,7 @@ class FocusedPromptTest(unittest.TestCase):
         asyncio.get_event_loop().run_until_complete(run())
         self.assertEqual(seen[0], seen[1])
         self.assertIn('ESX.GetPlayerFromId', seen[0])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

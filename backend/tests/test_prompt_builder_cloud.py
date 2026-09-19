@@ -44,3 +44,7 @@ class CloudBuilderTests(unittest.TestCase):
     async def test_truncated_prompt_rejected(self):
         with self.assertRaises(ai.UnusableOutputError):
             await self.call_builder('partial prompt','max_tokens')
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -30,6 +30,7 @@ from auth import get_current_user
 import ai_generator
 import main
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
+from script_validator import validate_qbox_file
 
 
 def make_session():
@@ -375,6 +376,54 @@ class ConvertZipEndpointTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 4)  # 5 − 1, Standard price
+
+
+# ─── whole-resource conversion prompt — factual accuracy ───────────────────
+
+class ConvertPromptGradeTest(unittest.TestCase):
+    """The multi-file convert prompt used to tell the model that job grades are
+    "NUMBERS in Qbox and STRINGS in QBCore/ESX". The verified FRAMEWORK API
+    REFERENCE in ai/prompts/scriptforge_system.md says the opposite for two of
+    the three: QBCore's `job.grade.level` and ESX's `xPlayer.job.grade` are both
+    NUMBERS, and the pre-submit checklist requires "no string job-grade
+    comparison on any framework". Acting on the old bullet meant converting a
+    working numeric job gate into a string comparison — the gate on every
+    job-restricted action in the resource. These assertions pin the prompt to
+    the reference, not to prose."""
+
+    def setUp(self):
+        self.instructions = ai_generator._CONVERT_MULTI_INSTRUCTIONS
+
+    def test_does_not_claim_qbcore_or_esx_grades_are_strings(self):
+        self.assertNotIn("STRINGS in QBCore", self.instructions)
+        self.assertNotIn("strings in QBCore", self.instructions)
+
+    def test_states_the_level_is_numeric_on_every_framework(self):
+        self.assertIn("NUMBER on all three frameworks", self.instructions)
+
+    def test_names_the_real_difference_which_is_the_path(self):
+        # ESX is flat, QBCore/Qbox nest the level under `grade`.
+        self.assertIn("xPlayer.job.grade", self.instructions)
+        self.assertIn("job.grade.level", self.instructions)
+
+    def test_rendered_prompt_carries_the_rule(self):
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"},
+                 {"name": "server.lua", "content": "-- x"}]
+        prompt = ai_generator._multi_convert_prompt(files, "QBCore", "Qbox")
+        self.assertIn("NUMBER on all three frameworks", prompt)
+        self.assertNotIn("STRINGS in QBCore", prompt)
+
+
+class QboxGradeValidatorMessageTest(unittest.TestCase):
+    """The validator's own correction text is fed back to the model on the
+    retry, so it must not reintroduce the claim the prompt just dropped."""
+
+    def test_message_flags_the_error_without_claiming_qbcore_uses_strings(self):
+        errors = validate_qbox_file("server.lua", "if job.grade.name == 'boss' then end")
+        self.assertTrue(errors, "expected the quoted-grade rule to fire")
+        joined = " ".join(errors)
+        self.assertIn("NUMBER", joined)
+        self.assertNotIn("unlike QBCore", joined)
 
 
 if __name__ == "__main__":

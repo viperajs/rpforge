@@ -582,9 +582,10 @@ def validate_qbox_file(name: str, content: str) -> "list[str]":
         )
     if _QBX_QUOTED_GRADE_RE.search(content):
         errors.append(
-            f"{name} compares a job grade to a string literal — job grades are "
-            "NUMBERS in Qbox (unlike QBCore where they are strings). Compare "
-            "against a numeric grade level, e.g. job.grade.level >= 3."
+            f"{name} compares a job grade to a string literal — the job grade "
+            "level is a NUMBER in Qbox (job.grade.level). A string grade name "
+            "is a display label, not an authorisation level. Compare against a "
+            "numeric grade level, e.g. job.grade.level >= 3."
         )
     return errors
 
