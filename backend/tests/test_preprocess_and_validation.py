@@ -24,6 +24,7 @@ from script_validator import (
     find_missing_manifest_files,
     find_reasoning_leak_comments,
     manifest_references,
+    validate_money_accounts,
     validate_script_files,
 )
 import ai_generator
@@ -688,6 +689,63 @@ class FindMissingManifestFilesTest(unittest.TestCase):
         ]
         errors = validate_script_files(files)
         self.assertTrue(any("html/script.js" in e and "missing" in e for e in errors), errors)
+
+
+class MoneyAccountTest(unittest.TestCase):
+    """The call form pins the framework, so a money account can be checked
+    without knowing what the user asked for.
+
+    Live case: generated/rpf_bankheist (QBCore) pays its heist reward with
+    `Player.Functions.AddMoney('black_money', ...)`. black_money is an ESX
+    account; qb-core has exactly cash/bank/crypto. The call credits nothing
+    and raises nothing, so the heist completes and the player is paid zero.
+    Neither the static checks nor the runtime harness caught it — the harness
+    stubs AddMoney as "store whatever key you were given".
+    """
+
+    def flag(self, content):
+        return validate_money_accounts("server.lua", content)
+
+    def test_qbcore_rejects_esx_account(self):
+        errs = self.flag("player.Functions.AddMoney('black_money', n, 'heist')")
+        self.assertTrue(errs)
+        self.assertIn("black_money", errs[0])
+        self.assertIn("markedbills", errs[0])   # names the real QBCore idiom
+
+    def test_qbcore_accepts_its_three(self):
+        for acct in ("cash", "bank", "crypto"):
+            self.assertEqual(self.flag(f"player.Functions.AddMoney('{acct}', 1, 'r')"), [])
+
+    def test_qbcore_rejects_a_typo(self):
+        self.assertTrue(self.flag("player.Functions.AddMoney('bnak', 1, 'r')"))
+
+    def test_qbox_export_form_is_checked_past_the_src_argument(self):
+        self.assertEqual(self.flag("exports.qbx_core:AddMoney(src, 'crypto', 10, 'r')"), [])
+        self.assertTrue(self.flag("exports.qbx_core:AddMoney(src, 'black_money', 10, 'r')"))
+
+    def test_esx_accepts_its_three(self):
+        for acct in ("money", "bank", "black_money"):
+            self.assertEqual(self.flag(f"xPlayer.addAccountMoney('{acct}', n)"), [])
+        self.assertEqual(self.flag("local a = xPlayer.getAccount('bank').money"), [])
+
+    def test_esx_rejects_qbcore_accounts(self):
+        self.assertTrue(self.flag("xPlayer.addAccountMoney('crypto', n)"))
+        self.assertTrue(self.flag("xPlayer.removeAccountMoney('cash', n)"))
+
+    def test_runs_as_part_of_validate_script_files(self):
+        files = [
+            {"name": "fxmanifest.lua",
+             "content": "fx_version 'cerulean'\ngame 'gta5'\nserver_script 'server.lua'"},
+            {"name": "server.lua",
+             "content": "local QBCore = exports['qb-core']:GetCoreObject()\n"
+                        "player.Functions.AddMoney('black_money', 500, 'heist')"},
+        ]
+        errors = validate_script_files(files)
+        self.assertTrue(any("black_money" in e for e in errors), errors)
+
+    def test_the_shipped_esx_conversion_is_not_flagged(self):
+        # rpf_bankheist_esx uses the same account name, and there it is correct.
+        self.assertEqual(self.flag("xPlayer.addAccountMoney('black_money', stackValue)"), [])
 
 
 if __name__ == "__main__":

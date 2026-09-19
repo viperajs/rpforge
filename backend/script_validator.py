@@ -553,6 +553,69 @@ def find_reasoning_leak_comments(content: str) -> "list[int]":
     return offenders
 
 
+# Money accounts, per framework. The CALL FORM pins the framework, so these are
+# checkable without knowing what the user asked for:
+#   Player.Functions.AddMoney('x', …)      / exports.qbx_core:AddMoney(src, 'x', …)
+#   xPlayer.addAccountMoney('x', …)        / xPlayer.getAccount('x')
+# Source of truth: the FRAMEWORK API REFERENCE in ai/prompts/scriptforge_system.md.
+_QB_ACCOUNTS = ("cash", "bank", "crypto")          # QBCore and Qbox
+_ESX_ACCOUNTS = ("money", "bank", "black_money")   # ESX
+
+# First string literal passed to a QBCore/Qbox money call. The optional
+# leading identifier skips Qbox's `src` first argument.
+_QB_MONEY_CALL_RE = re.compile(
+    r"\b(AddMoney|RemoveMoney|SetMoney|GetMoney)\s*\(\s*"
+    r"(?:[A-Za-z_][\w.\[\]'\"]*\s*,\s*)?['\"](\w+)['\"]"
+)
+_ESX_MONEY_CALL_RE = re.compile(
+    r"\b(addAccountMoney|removeAccountMoney|setAccountMoney|getAccount)\s*\(\s*"
+    r"['\"](\w+)['\"]"
+)
+
+
+def validate_money_accounts(name: str, content: str) -> "list[str]":
+    """Flag a money call whose account name does not exist on the framework
+    that call form belongs to.
+
+    This is not a style rule. `Player.Functions.AddMoney('black_money', n)` is
+    QBCore's call form with an ESX-only account: qb-core looks the money type
+    up in the player's money table, does not find it, and credits nothing. The
+    heist completes and the player is paid zero — with no error anywhere, which
+    is why neither the static checks nor a runtime harness that stubs AddMoney
+    as "store whatever key you were given" can see it.
+
+    Found 2026-09-19 in generated/rpf_bankheist, our own flagship demo.
+    """
+    errors: "list[str]" = []
+    for fn, account in _QB_MONEY_CALL_RE.findall(content):
+        if account in _QB_ACCOUNTS:
+            continue
+        hint = (
+            " That is an ESX account name — the QBCore/Qbox equivalent of dirty "
+            "money is an item (e.g. AddItem('markedbills', n)), not a money type."
+            if account in _ESX_ACCOUNTS else ""
+        )
+        errors.append(
+            f"{name} calls {fn}('{account}', ...) — QBCore and Qbox have exactly "
+            f"three money types: {', '.join(_QB_ACCOUNTS)}. An unknown money type "
+            f"is not created, so the call credits nothing and fails silently.{hint}"
+        )
+    for fn, account in _ESX_MONEY_CALL_RE.findall(content):
+        if account in _ESX_ACCOUNTS:
+            continue
+        hint = (
+            " That is a QBCore account name; ESX's cash-on-hand account is "
+            "'money' and it has no 'crypto'."
+            if account in _QB_ACCOUNTS else ""
+        )
+        errors.append(
+            f"{name} calls {fn}('{account}', ...) — ESX has exactly three "
+            f"accounts: {', '.join(_ESX_ACCOUNTS)}. An unknown account does not "
+            f"exist on the player, so the call does nothing.{hint}"
+        )
+    return errors
+
+
 def _is_qbox(framework: Optional[str]) -> bool:
     return (framework or "").strip().lower() in ("qbox", "qbx", "qbx_core")
 
@@ -651,6 +714,10 @@ def validate_script_files(
         # Qbox — QBCore-ism guards (only when generating for Qbox)
         if qbox:
             errors.extend(validate_qbox_file(name, content))
+
+        # Money account names — the call form pins the framework, so this
+        # runs on every Lua file regardless of the requested framework.
+        errors.extend(validate_money_accounts(name, content))
 
         # 3 — duplicate module-level framework locals
         names = _DUP_LOCAL_RE.findall(content)

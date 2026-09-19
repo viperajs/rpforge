@@ -144,7 +144,7 @@ RegisterNetEvent('drugs:sell', function(item, qty)
     local have = Player.Functions.GetItemByName(item).amount
     if have < qty then return end
     Player.Functions.RemoveItem(item, qty)
-    Player.Functions.AddMoney('black_money', qty * 100)
+    Player.Functions.AddMoney('cash', qty * 100)
 end)
 """
 
@@ -154,7 +154,7 @@ RegisterNetEvent('drugs:sell', function(item, qty)
     local Player = QBCore.Functions.GetPlayer(src)
     local removed = Player.Functions.RemoveItem(item, qty)
     if not removed then return end
-    Player.Functions.AddMoney('black_money', qty * 100)
+    Player.Functions.AddMoney('cash', qty * 100)
 end)
 """
 
@@ -162,7 +162,7 @@ CHECKED_SELL_INLINE = """
 RegisterNetEvent('drugs:sell', function(item, qty)
     local Player = QBCore.Functions.GetPlayer(source)
     if Player.Functions.RemoveItem(item, qty) then
-        Player.Functions.AddMoney('black_money', qty * 100)
+        Player.Functions.AddMoney('cash', qty * 100)
     end
 end)
 """
