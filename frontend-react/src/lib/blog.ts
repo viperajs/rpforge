@@ -40,7 +40,8 @@ export const POSTS: Post[] = [
       { t: 'code', lang: 'lua', text: "RegisterNetEvent('myheist:payout', function(amount)\n    local player = QBCore.Functions.GetPlayer(source)\n    player.Functions.AddMoney('cash', amount)   -- amount came from the client\nend)" },
       { t: 'p', text: 'A player sends amount = 999999999. Your economy is finished.' },
       { t: 'p', text: 'The fix is that the server decides the amount, and the client’s opinion is not consulted:' },
-      { t: 'code', lang: 'lua', text: "RegisterNetEvent('myheist:payout', function()\n    local src = source\n    local player = QBCore.Functions.GetPlayer(src)\n    if not player then return end\n    local amount = math.random(Config.PayoutMin, Config.PayoutMax)\n    player.Functions.AddMoney('black_money', amount)\nend)" },
+      { t: 'code', lang: 'lua', text: "RegisterNetEvent('myheist:payout', function()\n    local src = source\n    local player = QBCore.Functions.GetPlayer(src)\n    if not player then return end\n    local amount = math.random(Config.PayoutMin, Config.PayoutMax)\n    player.Functions.AddMoney('cash', amount, 'heist-payout')\nend)" },
+      { t: 'p', text: "Note the account name. QBCore has exactly three money types — cash, bank and crypto. There is no black_money; that is an ESX account. Pass a money type QBCore does not know and it credits nothing, silently. That is its own bug, and one I shipped — more on it at the end." },
       { t: 'p', text: 'Check every RegisterNetEvent in your resource. For each parameter, ask: if a player set this to any value they liked, what happens? If the answer is anything worse than nothing, the server has to derive it instead.' },
 
       { t: 'h2', text: '2. Job and rank checks that only happen on the client' },
@@ -78,7 +79,8 @@ export const POSTS: Post[] = [
 
       { t: 'h2', text: 'A five-minute audit you can run on any resource' },
       { t: 'p', text: 'Before anything goes on your live server, from the resource folder:' },
-      { t: 'code', lang: 'bash', text: "# 1. Every net event the server exposes — check each one's parameters\ngrep -rn \"RegisterNetEvent\\|RegisterServerEvent\" server*.lua server/\n\n# 2. Money and item calls — each should use a server-derived amount\ngrep -rn \"AddMoney\\|RemoveMoney\\|AddItem\\|addAccountMoney\" server*.lua server/\n\n# 3. SQL built by concatenation\ngrep -rn \"MySQL\" server*.lua server/ | grep \"\\.\\.\"\n\n# 4. Files the manifest declares that don't exist\ngrep -oE \"'[^']+\\.(lua|html|css|js|sql)'\" fxmanifest.lua" },
+      { t: 'code', lang: 'bash', text: "# 1. Every server entry point a client can reach.\n#    NOT just net events — ox_lib callbacks and exports are equally callable.\ngrep -rnE \"RegisterNetEvent|RegisterServerEvent|lib\\.callback\\.register|^\\s*exports\\(\" \\\n    --include=\"*.lua\" . | grep -v \"/client\"\n\n# 2. Money and item calls — each should use a server-derived amount\ngrep -rnE \"AddMoney|RemoveMoney|AddItem|addAccountMoney|addInventoryItem\" \\\n    --include=\"*.lua\" . | grep -v \"/client\"\n\n# 3. SQL built by concatenation\ngrep -rn \"MySQL\" --include=\"*.lua\" . | grep \"\\.\\.\"\n\n# 4. Files the manifest declares that don't exist\ngrep -oE \"'[^']+\\.(lua|html|css|js|sql)'\" fxmanifest.lua" },
+      { t: 'p', text: "Why command one is written that way: the obvious version greps only for RegisterNetEvent and RegisterServerEvent. I ran that version against one of my own resources — an MDT — and it returned nothing. The resource exposes seven server entry points, all of them lib.callback.register, including the one that marks a warrant served. A checklist that misses an entire class of entry point is worse than no checklist, because it hands you a clean result. If a resource uses ox_lib, lib.callback.register is a net event with a return value, and every rule on this page applies to it identically." },
       { t: 'p', text: 'That last one catches a quieter failure: fxmanifest.lua listing a file that was never created. FXServer does not always complain loudly — the resource starts, the missing file silently does not load, and the bug surfaces somewhere unrelated.' },
       { t: 'p', text: 'Two more worth knowing:' },
       { t: 'ul', items: [
@@ -93,7 +95,8 @@ export const POSTS: Post[] = [
 
       { t: 'h2', text: 'Disclosure' },
       { t: 'p', text: 'I build RP Forge, which generates complete FiveM resources and statically validates them before returning one. The heist code above is real output from it — and as you read, the money-dupe was real too. Static validation proved that code parsed and that its manifest was honest. It could not prove the economy was sound. Only running it did that.' },
-      { t: 'p', text: 'Which is the actual point of this post: nothing that checks your code without executing it — my tool included — can find a bug like number three. Test on a dev server before you go live.' },
+      { t: 'p', text: 'And running it was not enough either. That same heist paid out with AddMoney(black_money) on a QBCore resource, and black_money is an ESX account. On a real qb-core server that call credits nothing: the heist completes, the player is paid zero, and nothing anywhere throws. My static checks had no rule for account names. My runtime harness stubbed AddMoney as "store whatever key you were given", so it happily recorded money a live server would never have paid. Both of my safety nets were shaped like the bug.' },
+      { t: 'p', text: 'Which is the actual point of this post: nothing that checks your code without executing it — my tool included — can find a bug like number three, and executing it only catches what your stubs are honest about. Test on a dev server before you go live.' },
     ],
   },
   {
