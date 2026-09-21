@@ -19,9 +19,9 @@ stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 CURRENCY = "eur"
 
 CREDIT_PACKS: dict = {
-    "starter": {"credits": 10,  "amount_cents": 500,  "label": "Starter — 10 credits"},
-    "builder": {"credits": 50,  "amount_cents": 1800, "label": "Builder — 50 credits"},
-    "studio":  {"credits": 150, "amount_cents": 4800, "label": "Studio — 150 credits"},
+    "starter": {"credits": 10,  "amount_cents": 499,  "label": "Starter — 10 credits"},
+    "builder": {"credits": 50,  "amount_cents": 1799, "label": "Builder — 50 credits"},
+    "studio":  {"credits": 150, "amount_cents": 4799, "label": "Studio — 150 credits"},
 }
 
 
