@@ -47,19 +47,19 @@ def make_user(db, credits=0, **kw):
 
 class CreditPacksTest(unittest.TestCase):
     def test_approved_pricing(self):
-        """EUR base; Starter €0.50/cr; Builder €0.36 (−28%); Studio €0.32 (−36%) (2026-09-03)."""
+        """EUR base; Starter €4.99; Builder €17.99; Studio €47.99 (2026-09-22)."""
         self.assertEqual(CURRENCY, "eur")
-        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 500, "label": "Starter — 10 credits"})
+        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 499, "label": "Starter — 10 credits"})
         self.assertEqual(CREDIT_PACKS["builder"]["credits"], 50)
-        self.assertEqual(CREDIT_PACKS["builder"]["amount_cents"], 1800)
+        self.assertEqual(CREDIT_PACKS["builder"]["amount_cents"], 1799)
         self.assertEqual(CREDIT_PACKS["studio"]["credits"], 150)
-        self.assertEqual(CREDIT_PACKS["studio"]["amount_cents"], 4800)
+        self.assertEqual(CREDIT_PACKS["studio"]["amount_cents"], 4799)
 
     def test_per_credit_discount_ladder(self):
         per_cr = {k: p["amount_cents"] / p["credits"] for k, p in CREDIT_PACKS.items()}
-        self.assertEqual(per_cr["starter"], 50.0)
-        self.assertEqual(per_cr["builder"], 36.0)   # −28% vs Starter
-        self.assertEqual(per_cr["studio"], 32.0)    # −36% vs Starter
+        self.assertAlmostEqual(per_cr["starter"], 49.9)
+        self.assertAlmostEqual(per_cr["builder"], 35.98)   # −28% vs Starter
+        self.assertAlmostEqual(per_cr["studio"], 4799 / 150)    # −36% vs Starter
 
 
 # ─── Credit gate = atomic hold (reserve / refund) ─────────────────────────────
@@ -267,7 +267,7 @@ class WebhookEndpointTest(unittest.TestCase):
                 "object": "checkout.session",
                 "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
                 "payment_intent": "pi_" + event_id,
-                "amount_total": 500, "currency": "eur",
+                "amount_total": 499, "currency": "eur",
                 "customer": "cus_http",
                 "metadata": {"user_id": str(user_id), "pack": "starter",
                              "credits": str(credits)},
