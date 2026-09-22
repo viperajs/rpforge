@@ -1,6 +1,8 @@
 import Icon from '../components/Icon';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { apiFetch } from '../lib/api';
+import { parseCatalog, PACK_KEYS, type Catalog } from '../lib/catalog';
 import { motion } from 'framer-motion';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
@@ -12,10 +14,17 @@ const FEATURES = [
   { icon: <Icon name="convert" />, title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
 ];
 
+// Prices here are only the pre-fetch fallback — the live values come from
+// /credits/packs below, which is the same source the Pricing page and checkout
+// use. Hardcoding them drifted once already: this table still said €17.99 and
+// €47.99 after PR #17 moved the packs to backend/pricing.py, so the homepage
+// advertised two prices that did not exist in checkout. Keep them in step with
+// backend/pricing.py's regular_cents, and run tools/check_claims.py after any
+// pricing change.
 const PLANS = [
-  { name: 'Starter', price: '€4.99',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
-  { name: 'Builder', price: '€17.99', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 28% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
-  { name: 'Studio',  price: '€47.99', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 36% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
+  { key: 'starter' as const, name: 'Starter', price: '€4.99',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
+  { key: 'builder' as const, name: 'Builder', price: '€19.99', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.40 each', 'Save 20% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
+  { key: 'studio'  as const, name: 'Studio',  price: '€54.99', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.37 each', 'Save 27% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
 ];
 
 const fadeUp = {
@@ -200,6 +209,37 @@ function ScriptPreview() {
 }
 
 export default function Home() {
+  // Live pack prices, so this page cannot quote a price checkout does not charge.
+  // The static PLANS table above is the pre-fetch fallback; if the request fails
+  // the page keeps rendering it rather than showing nothing.
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  useEffect(() => {
+    let alive = true;
+    apiFetch<unknown>('/credits/packs')
+      .then((data) => { if (alive) setCatalog(parseCatalog(data)); })
+      .catch(() => { /* keep the fallback */ });
+    return () => { alive = false; };
+  }, []);
+
+  const plans = PLANS.map((p) => {
+    const pack = catalog?.[p.key];
+    if (!pack) return p;
+    const eur = (cents: number) => `€${(cents / 100).toFixed(2)}`;
+    const per = pack.amount_cents / 100 / pack.credits;
+    const starter = catalog[PACK_KEYS[0]];
+    const starterPer = starter.amount_cents / 100 / starter.credits;
+    const savedPct = Math.round((1 - per / starterPer) * 100);
+    return {
+      ...p,
+      price: eur(pack.amount_cents),
+      bullets: [
+        `${pack.credits} credits — €${per.toFixed(2)} each`,
+        ...(savedPct > 0 ? [`Save ${savedPct}% per credit`] : []),
+        ...p.bullets.slice(savedPct > 0 ? 2 : 1),
+      ],
+    };
+  });
+
   return (
     <>
       {/* HERO */}
@@ -346,7 +386,7 @@ export default function Home() {
 
           <div className="grid sm:grid-cols-3 gap-8">
             {[
-              { n: 1, t: 'Create Your Account', d: 'Sign up and verify your email, then pick a credit pack. €5 gets you 10 credits — most scripts cost 1 on Standard, NUI-heavy multi-file resources are better on Advanced at 4. Credits never expire.' },
+              { n: 1, t: 'Create Your Account', d: 'Sign up and verify your email, then pick a credit pack. €4.99 gets you 10 credits — most scripts cost 1 on Standard, NUI-heavy multi-file resources are better on Advanced at 4. Credits never expire.' },
               { n: 2, t: 'Choose a Generator', d: 'Pick from Gang Lore, Mission Builder, NPC Creator, Business Lore, Script Generator, or Converter.' },
               { n: 3, t: 'Copy & Deploy',       d: 'Export as TXT or JSON, copy to clipboard, and paste directly into your server\'s documents or scripts.' },
             ].map((s, i) => (
@@ -431,7 +471,7 @@ export default function Home() {
           </motion.div>
 
           <div className="grid sm:grid-cols-3 gap-5">
-            {PLANS.map((p, i) => (
+            {plans.map((p, i) => (
               <motion.div
                 key={p.name}
                 initial={{ opacity: 0, y: 20 }}
@@ -495,7 +535,7 @@ export default function Home() {
             Ready to <span className="text-gradient">Build?</span>
           </h2>
           <p className="text-[#71717a] text-lg mb-10">
-            Build complete FiveM resources with AI — €5 for 10 credits, no subscription.
+            Build complete FiveM resources with AI — 10 credits from €4.99, no subscription.
           </p>
           <Link to="/generator" className="btn-primary text-lg px-12 py-4 glow-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
