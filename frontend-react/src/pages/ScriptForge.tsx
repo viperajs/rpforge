@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -280,7 +281,7 @@ export default function ScriptForge() {
         <div className="max-w-5xl mx-auto flex items-center justify-between flex-wrap gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">⚙️</span>
+              <span className="text-2xl"><Icon name="code" /></span>
               <h1 className="text-2xl sm:text-3xl font-black font-display">{t('sf.title')}</h1>
               <span className="badge badge-amber">AI</span>
             </div>
@@ -293,13 +294,13 @@ export default function ScriptForge() {
       <div className="max-w-5xl mx-auto px-4 pb-16 pt-4">
         <div className="tab-bar mb-6">
           <button className={`tab-btn ${tab === 'generator' ? 'active' : ''}`} onClick={() => setTab('generator')}>
-            🛠 {t('sf.tab.generator')}
+            <Icon name="code" /> {t('sf.tab.generator')}
           </button>
           <button className={`tab-btn ${tab === 'converter' ? 'active' : ''}`} onClick={() => setTab('converter')}>
-            🔄 {t('sf.tab.converter')}
+            <Icon name="convert" /> {t('sf.tab.converter')}
           </button>
           <button className={`tab-btn ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-            📚 {t('sf.tab.history')}
+            <Icon name="history" /> {t('sf.tab.history')}
           </button>
         </div>
 
@@ -464,7 +465,7 @@ function GeneratorTab({
     <div className={showPanel ? 'grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start' : ''}>
       <div className={`min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6 ${showPanel ? '' : 'max-w-4xl mx-auto'}`}>
         <div className="flex items-center gap-2 mb-5">
-          <span className="text-2xl">🛠</span>
+          <span className="text-2xl"><Icon name="code" /></span>
           <div>
             <h2 className="font-bold text-white">{t('sf.generator.heading')}</h2>
             <p className="text-gray-500 text-xs">{t('sf.generator.sub')}</p>
@@ -544,7 +545,7 @@ function GeneratorTab({
                   >
                     <input type="checkbox" name="features" value={ANTI_TAMPER_VALUE} className="peer sr-only" />
                     <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.14] px-3 py-1.5 text-xs text-gray-400 transition-all hover:border-white/30 peer-checked:bg-emerald-500/15 peer-checked:border-emerald-500 peer-checked:text-emerald-300">
-                      🔒 {t('sf.feature.antiTamper')}
+                      <Icon name="shield" /> {t('sf.feature.antiTamper')}
                     </span>
                   </label>
                 </div>
@@ -565,7 +566,7 @@ function GeneratorTab({
               />
               <p className="text-gray-600 text-xs mt-1">{t('sf.hint.moreDetail')}</p>
               {bgInput && (
-                <p className="text-amber-400/90 text-xs mt-1">🇧🇬 {t('sf.bg.notice')}</p>
+                <p className="text-amber-400/90 text-xs mt-1"><Icon name="language" /> {t('sf.bg.notice')}</p>
               )}
             </div>
           </div>
@@ -574,8 +575,8 @@ function GeneratorTab({
             {busy
               ? t('sf.btn.generating')
               : insufficient
-                ? `⚡ ${t('sf.btn.insufficient')}`
-                : `⚙️ ${t('sf.btn.generate')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}
+                ? <><Icon name="credits" />{` ${t('sf.btn.insufficient')}`}</>
+                : <><Icon name="code" />{` ${t('sf.btn.generate')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}</>}
           </button>
           <p className="text-gray-600 text-xs text-center">
             {insufficient
@@ -616,7 +617,7 @@ function GeneratorTab({
               exit={{ opacity: 0 }}
               className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-red-500/25 rounded-2xl p-8"
             >
-              <div className="w-16 h-16 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-center text-3xl mb-4">⚠️</div>
+              <div className="w-16 h-16 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-center text-3xl mb-4"><Icon name="warning" /></div>
               <h3 className="text-white font-bold text-lg mb-2 font-display">Generation failed — no RP Forge credits charged</h3>
               <p className="text-gray-500 text-sm max-w-sm break-words">{error}</p>
               <p className="text-emerald-400 text-xs mt-3">
@@ -665,16 +666,16 @@ function GeneratorTab({
                       <span className="text-gray-600 text-xs">
                         {result.files.length} file{result.files.length !== 1 ? 's' : ''}
                       </span>
-                      {antiTamper && <span className="badge-antitamper">🔒 Anti-Tamper</span>}
+                      {antiTamper && <span className="badge-antitamper"><Icon name="shield" /> Anti-Tamper</span>}
                       {result.validated && (
                         <span className="badge-validated" title="Passed automated static checks: manifest, natives, framework declarations, file completeness">
-                          ✓ Validated
+                          <Icon name="check" /> Validated
                         </span>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}>⬇ ZIP</button>
+                    <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}><Icon name="download" /> ZIP</button>
                     <button onClick={copyAll} className="btn-ghost text-xs py-1.5 px-3">Copy All</button>
                     {generationId != null && <DeployButton generationId={generationId} compact />}
                   </div>
@@ -706,7 +707,7 @@ function GeneratorTab({
         </div>
       ) : (
         <div className="max-w-4xl mx-auto mt-4 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0d0d13] px-5 py-3">
-          <span className="w-9 h-9 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg">⚙️</span>
+          <span className="w-9 h-9 flex-shrink-0 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-lg"><Icon name="code" /></span>
           <p className="text-gray-500 text-sm">
             <span className="text-gray-300 font-semibold">{t('sf.banner.filesHere')}</span>{' '}
             {t('sf.banner.filesHereBody')}
@@ -742,7 +743,7 @@ function CodeBlock({
       <div className="code-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#0f172a', borderBottom: '1px solid #1e293b' }}>
         <span style={{ fontSize: '0.7rem', color: '#64748b', fontFamily: 'monospace' }}>{file.name}</span>
         <div style={{ display: 'flex', gap: '6px' }}>
-          <button onClick={onDownload} className="btn-download">⬇ Download</button>
+          <button onClick={onDownload} className="btn-download"><Icon name="download" /> Download</button>
           <button onClick={onCopy} className="code-copy-btn">Copy</button>
         </div>
       </div>
@@ -903,7 +904,7 @@ function ConverterTab({
     <div className="grid lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
       <div className="min-w-0 bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
-          <span className="text-2xl">🔄</span>
+          <span className="text-2xl"><Icon name="convert" /></span>
           <div>
             <h2 className="font-bold text-white">{t('sf.converter.heading')}</h2>
             <p className="text-gray-500 text-xs">{t('sf.converter.sub')}</p>
@@ -966,7 +967,7 @@ function ConverterTab({
                     onChange={() => setMode(m)}
                     className="peer sr-only"
                   />
-                  <span className="segmented-opt">{m === 'paste' ? '📋 Paste' : '🗜 Upload .zip'}</span>
+                  <span className="segmented-opt gap-1.5">{m === 'paste' ? <><Icon name="clipboard" /> Paste</> : <><Icon name="archive" /> Upload .zip</>}</span>
                 </label>
               ))}
             </div>
@@ -986,7 +987,7 @@ function ConverterTab({
                 placeholder={`Paste a single file…\n\nESX = nil\nTriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)\n\n…or a whole resource — paste a full ScriptForge generation straight back in, delimited files and all:\n\n-- === fxmanifest.lua ===\n...\n\n-- === server.lua ===\n...`}
               />
               {pasteFileCount >= 2 && (
-                <p className="text-amber-400 text-xs mt-1.5">🗂 {pasteFileCount} files detected — whole-resource conversion</p>
+                <p className="text-amber-400 text-xs mt-1.5"><Icon name="files" /> {pasteFileCount} files detected — whole-resource conversion</p>
               )}
             </div>
           ) : (
@@ -1001,7 +1002,7 @@ function ConverterTab({
               {zipError && <p className="text-red-400 text-xs mt-1.5">{zipError}</p>}
               {zipFile && zipFileCount != null && !zipError && (
                 <p className="text-amber-400 text-xs mt-1.5">
-                  🗂 {zipFileCount} file{zipFileCount !== 1 ? 's' : ''} detected in {zipFile.name}
+                  <Icon name="files" /> {zipFileCount} file{zipFileCount !== 1 ? 's' : ''} detected in {zipFile.name}
                 </p>
               )}
               <p className="text-gray-600 text-xs mt-1">
@@ -1018,8 +1019,8 @@ function ConverterTab({
             {busy
               ? t('sf.btn.converting')
               : insufficient
-                ? `⚡ ${t('sf.btn.insufficient')}`
-                : `🔄 ${t('sf.btn.convert')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}
+                ? <><Icon name="credits" />{` ${t('sf.btn.insufficient')}`}</>
+                : <><Icon name="convert" />{` ${t('sf.btn.convert')} (${cost} ${cost === 1 ? t('common.credit') : t('common.credits')})`}</>}
           </button>
           <p className="text-gray-600 text-xs mt-2 text-center">
             {insufficient
@@ -1067,7 +1068,7 @@ function ConverterTab({
               exit={{ opacity: 0 }}
               className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-red-500/25 rounded-2xl p-8"
             >
-              <div className="w-16 h-16 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-center text-3xl mb-4">⚠️</div>
+              <div className="w-16 h-16 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-center text-3xl mb-4"><Icon name="warning" /></div>
               <h3 className="text-white font-bold text-lg mb-2 font-display">Conversion failed — no credit charged</h3>
               <p className="text-gray-500 text-sm max-w-sm break-words">{error}</p>
               <p className="text-emerald-400 text-xs mt-3">
@@ -1084,7 +1085,7 @@ function ConverterTab({
               exit={{ opacity: 0 }}
               className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8"
             >
-              <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">🔄</div>
+              <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4"><Icon name="convert" /></div>
               <h3 className="text-white font-bold text-lg mb-2 font-display">Converted files will appear here</h3>
               <p className="text-gray-500 text-sm max-w-xs">Paste a script (or a whole resource), or upload a .zip — pick the source and target frameworks, and click Convert.</p>
             </motion.div>
@@ -1116,13 +1117,13 @@ function ConverterTab({
                       </span>
                       {result.validated && (
                         <span className="badge-validated" title="Passed automated static checks: manifest, natives, framework declarations, file completeness">
-                          ✓ Validated
+                          <Icon name="check" /> Validated
                         </span>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}>⬇ ZIP</button>
+                    <button onClick={downloadZip} className="btn-ghost text-xs py-1.5 px-3" style={{ color: '#34d399', borderColor: '#10b98133' }}><Icon name="download" /> ZIP</button>
                     <button onClick={copyAll} className="btn-ghost text-xs py-1.5 px-3">Copy All</button>
                   </div>
                 </div>
@@ -1179,7 +1180,7 @@ function HistoryTab({
     <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
       <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
         <div className="flex items-center gap-2">
-          <span className="text-2xl">📚</span>
+          <span className="text-2xl"><Icon name="history" /></span>
           <div>
             <h2 className="font-bold text-white">Your Script History</h2>
             <p className="text-gray-500 text-xs">
@@ -1194,7 +1195,7 @@ function HistoryTab({
 
       {!token && (
         <div className="text-center py-10">
-          <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3">🔒</div>
+          <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3"><Icon name="lock" /></div>
           <p className="text-gray-400 text-sm font-semibold">{t('sf.history.locked')}</p>
           <button onClick={onLoginClick} className="btn-primary mt-4 py-2 px-5 text-sm">{t('nav.login')}</button>
         </div>
@@ -1209,7 +1210,7 @@ function HistoryTab({
 
       {token && !loading && items && items.length === 0 && (
         <div className="text-center py-10">
-          <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3">📭</div>
+          <div className="w-14 h-14 mx-auto bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-2xl mb-3"><Icon name="inbox" /></div>
           <p className="text-gray-400 text-sm font-semibold">{t('sf.history.empty')}</p>
           <p className="text-gray-600 text-xs mt-1">Generate or convert a script — it'll show up here.</p>
         </div>

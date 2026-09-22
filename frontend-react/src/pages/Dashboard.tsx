@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import Icon from '../components/Icon';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -18,8 +20,8 @@ import {
 import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import type { Generation } from '../types';
 
-const TYPE_ICONS: Record<string, string> = {
-  lore: '🏴', mission: '🎯', npc: '👤', business: '🏢', script: '⚙️', convert: '🔄', from_prompt: '✨', script_prompt: '💡',
+const TYPE_ICONS: Record<string, ReactNode> = {
+  lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />,
 };
 const TYPE_LABELS: Record<string, string> = {
   lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Convert', from_prompt: 'AI Generated', script_prompt: 'Script Prompt',
@@ -68,7 +70,7 @@ export default function Dashboard() {
             animate={{ opacity: 1, y: 0 }}
             className="text-center max-w-sm"
           >
-            <div className="text-5xl mb-4">🔒</div>
+            <div className="text-5xl mb-4"><Icon name="lock" /></div>
             <h2 className="text-2xl font-bold mb-2 font-display">Sign In Required</h2>
             <p className="text-gray-500 text-sm mb-6">
               Create a free account to access your dashboard and generation history.
@@ -117,7 +119,7 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
-        <StatCard label={t('dash.stat.credits')}     value={credits !== null ? `⚡ ${credits}` : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
+        <StatCard label={t('dash.stat.credits')}     value={credits !== null ? <><Icon name="credits" />{` ${credits}`}</> : '—'} color={credits === 0 ? 'text-red-400' : 'text-amber-400'} />
         <StatCard label={t('dash.stat.generated')}   value={history ? String(successCount) : '—'} color="text-white" />
         <StatCard label={t('dash.stat.account')} value={user ? String(user.generations_used ?? '—') : '—'} color="text-gray-300" />
         <StatCard label={t('dash.stat.cost')} value={t('dash.stat.costValue')} color="text-green-400" />
@@ -131,7 +133,7 @@ export default function Dashboard() {
           </div>
           <div className="flex items-center gap-4">
             <span className={`text-2xl font-black ${credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
-              ⚡ {credits ?? '—'}
+              <Icon name="credits" /> {credits ?? '—'}
             </span>
             <Link to="/pricing" className="btn-primary text-sm">{t('common.buyCredits')}</Link>
           </div>
@@ -155,7 +157,7 @@ export default function Dashboard() {
 
         {!loading && history && history.length === 0 && (
           <div className="px-5 py-12 text-center">
-            <div className="text-4xl mb-3">📭</div>
+            <div className="text-4xl mb-3"><Icon name="inbox" /></div>
             <p className="text-gray-500">{t('dash.empty')}</p>
             <Link to="/generator" className="btn-primary mt-4 inline-flex text-sm">{t('dash.empty.cta')}</Link>
           </div>
@@ -179,7 +181,7 @@ export default function Dashboard() {
   );
 }
 
-function StatCard({ label, value, color }: { label: string; value: string; color: string }) {
+function StatCard({ label, value, color }: { label: string; value: ReactNode; color: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -195,7 +197,7 @@ function StatCard({ label, value, color }: { label: string; value: string; color
 function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   const failed = !gen.output;
   const title = (gen.output as any)?.title || 'Failed generation';
-  const icon = TYPE_ICONS[gen.type] || '⚡';
+  const icon = TYPE_ICONS[gen.type] || <Icon name="credits" />;
   const label = TYPE_LABELS[gen.type] || gen.type;
   const wc = (gen.output as any)?.word_count;
   const tags: string[] = (gen.output as any)?.tags?.slice?.(0, 3) || [];
@@ -277,7 +279,7 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
               ) : null}
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close" className="icon-btn text-xl ml-2 flex-shrink-0">✕</button>
+          <button onClick={onClose} aria-label="Close" className="icon-btn text-xl ml-2 flex-shrink-0"><Icon name="close" /></button>
         </div>
 
         <div className="space-y-3">

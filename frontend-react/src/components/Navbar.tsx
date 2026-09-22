@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../lib/auth';
@@ -109,7 +110,7 @@ export default function Navbar() {
               aria-controls="mobile-nav"
               className="icon-btn md:hidden border border-white/[0.12]"
             >
-              <span className="text-lg leading-none">{menuOpen ? '✕' : '☰'}</span>
+              <span className="text-lg leading-none">{menuOpen ? <Icon name="close" /> : <Icon name="menu" />}</span>
             </button>
           </div>
         </div>
