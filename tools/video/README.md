@@ -40,6 +40,20 @@ tools/video/build.sh out.mp4 tall \
   "card:2.5:rpforge.co|No subscription. Prepaid credits.|TRY IT"
 ```
 
+## Клип от картинки (банери, скрийншоти)
+
+```bash
+tools/video/slides.sh out.mp4 wide|tall <сек на кадър> <картинка> [картинка...]
+```
+
+Бавен Ken Burns зум на всяка картинка + xfade преход между тях + fade in/out.
+Отделно от `build.sh`, защото `build.sh` лепи през `concat`, а concat не умее
+преходи — рязката смяна между два банера изглежда евтино.
+
+```bash
+tools/video/slides.sh promo.mp4 wide 5.5 banner-1.webp banner-2.webp
+```
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
