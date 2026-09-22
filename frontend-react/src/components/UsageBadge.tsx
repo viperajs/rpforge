@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { Link } from 'react-router-dom';
 import { useCredits } from '../lib/credits';
 import { useT } from '../lib/i18n';
@@ -23,7 +24,7 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
           : 'bg-[#111] border-white/[0.07] hover:border-amber-500/40'
       }`}
     >
-      <span className={empty ? 'text-red-400' : 'text-amber-400'}>⚡</span>
+      <span className={empty ? 'text-red-400' : 'text-amber-400'}><Icon name="credits" /></span>
       <span className={`font-bold ${empty ? 'text-red-400' : 'text-amber-400'}`}>{credits}</span>
       <span className="text-gray-400">{credits === 1 ? t('common.credit') : t('common.credits')}</span>
       {empty && <span className="text-red-400 font-semibold ml-1">{t('common.topUp')}</span>}

@@ -17,6 +17,13 @@ body {
 
 h1, h2, h3, h4, h5, h6 { font-family: 'Outfit', sans-serif; }
 
+/* Inline icons share one baseline in labels, buttons, and numeric balances. */
+.ui-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: -0.125em;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: #0d0d13; }

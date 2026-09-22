@@ -118,7 +118,7 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   '/pricing': {
     title: 'Pricing — Prepaid RP Forge Credits',
     description:
-      'Buy prepaid RP Forge credits from €5 for 10. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.',
+      'Buy prepaid RP Forge credits from €4.99 for 10. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.',
     path: '/pricing',
   },
   '/blog': {

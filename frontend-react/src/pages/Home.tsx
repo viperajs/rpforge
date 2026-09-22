@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -7,14 +8,14 @@ import lua from 'highlight.js/lib/languages/lua';
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
 
 const FEATURES = [
-  { icon: '📜', title: 'FiveM Script Generator', desc: 'Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.', tags: ['ESX', 'QBCore', 'Standalone'] },
-  { icon: '🔄', title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
+  { icon: <Icon name="code" />, title: 'FiveM Script Generator', desc: 'Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.', tags: ['ESX', 'QBCore', 'Standalone'] },
+  { icon: <Icon name="convert" />, title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
 ];
 
 const PLANS = [
-  { name: 'Starter', price: '€5',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
-  { name: 'Builder', price: '€18', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 28% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
-  { name: 'Studio',  price: '€48', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 36% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
+  { name: 'Starter', price: '€4.99',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
+  { name: 'Builder', price: '€17.99', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 28% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
+  { name: 'Studio',  price: '€47.99', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 36% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
 ];
 
 const fadeUp = {
@@ -403,7 +404,7 @@ export default function Home() {
             <div className="grid gap-3 border-t border-white/[0.07] px-6 py-5 sm:grid-cols-3">
               {SCRIPT_HIGHLIGHTS.map((item) => (
                 <div key={item} className="flex items-start gap-2 text-xs text-[#a1a1aa]">
-                  <span className="text-orange-400">✓</span>
+                  <span className="text-orange-400"><Icon name="check" /></span>
                   <span>{item}</span>
                 </div>
               ))}
@@ -460,7 +461,7 @@ export default function Home() {
                 <ul className="space-y-2.5 flex-1">
                   {p.bullets.map((b) => (
                     <li key={b} className="flex items-center gap-2.5 text-sm text-[#c4c4d4]">
-                      <span className="text-orange-400 text-base">✓</span> {b}
+                      <span className="text-orange-400 text-base"><Icon name="check" /></span> {b}
                     </li>
                   ))}
                 </ul>

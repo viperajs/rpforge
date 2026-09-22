@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../lib/toast';
@@ -9,7 +10,7 @@ import {
 const STATUS_LABEL: Record<DeploymentStatus, string> = {
   queued: 'Queued — waiting for the server to pick it up…',
   installing: 'Installing on the server…',
-  installed: 'Installed and started ✓',
+  installed: 'Installed and started',
   action_required: 'Files staged — one manual step left',
   failed: 'Install failed',
 };
@@ -112,7 +113,7 @@ export default function DeployButton({ generationId, compact }: { generationId: 
         className={`btn-ghost ${compact ? 'text-xs py-1.5 px-3' : 'text-sm'}`}
         style={{ color: '#60a5fa', borderColor: '#3b82f633' }}
       >
-        🚀 Deploy to Server
+        <Icon name="upload" /> Deploy to Server
       </button>
 
       {open && (

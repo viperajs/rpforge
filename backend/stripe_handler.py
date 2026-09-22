@@ -1,8 +1,9 @@
 """Stripe integration — prepaid credit packs (one-time payments).
 
-Generation cost depends on the tool/tier; no expiry or subscription. Starter lists at €0.50/credit;
-larger packs discount the per-credit price (Builder €0.36, Studio €0.32). Prices
-are set inline via price_data, so no products need to exist in the Stripe dashboard.
+Generation cost depends on the tool/tier; no expiry or subscription. Pack prices
+(regular + launch) live in pricing.py; the caller passes the amount to charge, which
+it has already recorded on the Purchase row. Prices are set inline via price_data,
+so no products need to exist in the Stripe dashboard.
 Charged in EUR (base + settlement — matches a EUR payout account); Stripe Adaptive
 Pricing (a dashboard toggle, no code) presents the customer's local-currency
 equivalent at checkout.
@@ -16,17 +17,12 @@ load_dotenv()
 
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 
-CURRENCY = "eur"
-
-CREDIT_PACKS: dict = {
-    "starter": {"credits": 10,  "amount_cents": 500,  "label": "Starter — 10 credits"},
-    "builder": {"credits": 50,  "amount_cents": 1800, "label": "Builder — 50 credits"},
-    "studio":  {"credits": 150, "amount_cents": 4800, "label": "Studio — 150 credits"},
-}
+from pricing import CREDIT_PACKS, CURRENCY  # noqa: F401  (re-exported)
 
 
 async def create_credit_checkout(
     pack: str,
+    amount_cents: int,
     user_email: str,
     user_id: int,
     success_url: str,
@@ -46,7 +42,7 @@ async def create_credit_checkout(
         line_items=[{
             "price_data": {
                 "currency": CURRENCY,
-                "unit_amount": p["amount_cents"],
+                "unit_amount": amount_cents,
                 "product_data": {
                     "name": f"RPForge {p['label']}",
                     "description": "Prepaid virtual credits for AI generation within RPForge only. "

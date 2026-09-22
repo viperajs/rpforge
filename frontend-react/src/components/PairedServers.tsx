@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useToast } from '../lib/toast';
@@ -69,7 +70,7 @@ export default function PairedServers() {
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <a href={companionDownloadUrl()} download className="btn-ghost text-sm">
-            ⬇ Download Companion
+            <Icon name="download" /> Download Companion
           </a>
           <button onClick={openPairingModal} className="btn-primary text-sm">
             Pair New Server
@@ -91,7 +92,7 @@ export default function PairedServers() {
 
         {servers && servers.length === 0 && (
           <div className="px-3 py-8 text-center">
-            <div className="text-3xl mb-2">🖥️</div>
+            <div className="text-3xl mb-2"><Icon name="server" /></div>
             <p className="text-gray-500 text-sm">No servers paired yet.</p>
           </div>
         )}
@@ -163,7 +164,7 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
                 <div className="flex-1 min-w-0">
                   <div className="text-sm text-white font-medium mb-1.5">Download the companion resource</div>
                   <a href={companionDownloadUrl()} download className="btn-ghost text-xs py-1.5 px-3 inline-block">
-                    ⬇ rpforge_deploy.zip
+                    <Icon name="download" /> rpforge_deploy.zip
                   </a>
                 </div>
               </li>

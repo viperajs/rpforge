@@ -39,7 +39,8 @@ from ai_generator import (
     expand_script_prompt, UnusableOutputError,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
-from stripe_handler import create_credit_checkout, handle_webhook, CREDIT_PACKS, CURRENCY
+from stripe_handler import create_credit_checkout, handle_webhook
+from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
@@ -1568,16 +1569,10 @@ async def deploy_status_report(
 
 @app.get("/credits/packs", tags=["credits"])
 async def credit_packs():
-    """Public pack catalog so the frontend renders prices from one source of truth."""
-    return {
-        key: {
-            "credits":      p["credits"],
-            "amount_cents": p["amount_cents"],
-            "label":        p["label"],
-            "currency":     CURRENCY,
-        }
-        for key, p in CREDIT_PACKS.items()
-    }
+    """Public pack catalog so the frontend renders prices from one source of truth.
+    `amount_cents` is what checkout charges right now (launch or regular — the
+    server decides); `promo.ends_at` drives the page's display-only countdown."""
+    return pricing_catalog()
 
 
 @app.get("/credits/launch-bonus", tags=["credits"])
@@ -1608,11 +1603,16 @@ async def credits_purchase(
     pack = CREDIT_PACKS.get(req.pack)
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown credit pack.")
-    if req.amount != pack["amount_cents"] or req.currency != CURRENCY or req.credits != pack["credits"]:
+    # The server decides launch vs regular. A page loaded before the deadline and
+    # submitted after it sends the stale launch amount and gets a 409 here.
+    amount = current_price_cents(req.pack)
+    if req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]:
         raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
+    # Purchase.amount is the locked price: the checkout session charges it and
+    # the webhook verifies against it, even if the promo ends before payment.
     purchase = Purchase(
         id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
-        credits_purchased=pack["credits"], amount=pack["amount_cents"], currency=CURRENCY,
+        credits_purchased=pack["credits"], amount=amount, currency=CURRENCY,
         terms_accepted=True, terms_version=TERMS_VERSION,
         refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
         accepted_at=datetime.utcnow(),
@@ -1621,7 +1621,7 @@ async def credits_purchase(
     db.commit()  # Preserve consent even if Stripe times out or the client disconnects.
     try:
         session = await create_credit_checkout(
-            pack=req.pack, user_email=current_user.email, user_id=current_user.id,
+            pack=req.pack, amount_cents=amount, user_email=current_user.email, user_id=current_user.id,
             success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
         )
         # Only attach the session: a fast webhook may already have fulfilled it.
@@ -1699,21 +1699,22 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
                 or purchase.credits_purchased != credits
                 or purchase.stripe_session_id not in (None, session_id)):
             raise RuntimeError("Checkout metadata does not match purchase")
-        expected_amount, expected_currency = purchase.amount, purchase.currency
+        expected_amounts, expected_currency = (purchase.amount,), purchase.currency
     else:
-        # Sessions opened before rollout have no purchase_id or consent evidence.
+        # Sessions opened before rollout have no purchase_id or consent evidence,
+        # so no locked price either: accept the pack's regular or launch price.
         pack = CREDIT_PACKS.get(meta.get("pack"))
         if not pack or pack["credits"] != credits:
             return False
-        expected_amount, expected_currency = pack["amount_cents"], CURRENCY
-    if (session_obj.get("amount_total") != expected_amount
+        expected_amounts, expected_currency = (pack["regular_cents"], pack["launch_cents"]), CURRENCY
+    if (session_obj.get("amount_total") not in expected_amounts
             or session_obj.get("currency") != expected_currency):
         raise RuntimeError("Paid checkout amount/currency does not match purchase")
 
     if not purchase:
         purchase = Purchase(
             id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
-            credits_purchased=credits, amount=expected_amount, currency=expected_currency,
+            credits_purchased=credits, amount=session_obj["amount_total"], currency=expected_currency,
         )
         db.add(purchase)
     purchase.stripe_session_id = session_id

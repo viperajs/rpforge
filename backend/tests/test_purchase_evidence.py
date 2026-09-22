@@ -20,6 +20,7 @@ from models import Base, Purchase, User, StripeEvent, Generation, get_db
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from test_credits import make_session, make_user, checkout_event
 import main
+import pricing
 import stripe_handler
 
 
@@ -32,7 +33,11 @@ class PurchaseEvidenceTest(unittest.TestCase):
         main.app.dependency_overrides[main.get_current_user] = lambda: self.user
         self.old_limit = main.LAUNCH_BONUS_LIMIT
         main.LAUNCH_BONUS_LIMIT = 0
-        self.body = dict(pack='starter', amount=500, credits=10, currency='eur', terms_accepted=True,
+        # Pin the launch promo as ended so these run on regular prices whatever
+        # today's date is (tests/test_pricing.py covers the launch-price path).
+        self.old_promo_end = pricing.LAUNCH_PROMO_ENDS_AT
+        pricing.LAUNCH_PROMO_ENDS_AT = pricing._parse_iso('2000-01-01T00:00:00Z')
+        self.body = dict(pack='starter', amount=499, credits=10, currency='eur', terms_accepted=True,
                          terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
                          success_url='https://example.com/pricing?success=1',
                          cancel_url='https://example.com/pricing')
@@ -40,6 +45,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
     def tearDown(self):
         main.app.dependency_overrides.clear()
         main.LAUNCH_BONUS_LIMIT = self.old_limit
+        pricing.LAUNCH_PROMO_ENDS_AT = self.old_promo_end
         self.db.close()
         self.engine.dispose()
 
@@ -70,7 +76,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
         self.assertEqual(self.db.query(Purchase).count(), 0)
 
     def test_stale_policy_or_price_blocked(self):
-        for field, value in [('terms_version', 'old'), ('refund_policy_version', 'old'), ('amount', 1), ('currency', 'usd'), ('credits', 150)]:
+        for field, value in [('terms_version', 'old'), ('refund_policy_version', 'old'), ('amount', 1), ('amount', 500), ('currency', 'usd'), ('credits', 150)]:
             with patch('stripe_handler.stripe.checkout.Session.create') as create:
                 response = self.client.post('/credits/purchase', json={**self.body, field: value})
                 self.assertEqual(response.status_code, 409)
@@ -89,15 +95,15 @@ class PurchaseEvidenceTest(unittest.TestCase):
         self.assertEqual(purchase.credits_granted, 0)
         self.assertEqual(args['metadata']['purchase_id'], purchase.id)
         self.assertEqual(args['payment_intent_data']['metadata'], args['metadata'])
-        self.assertEqual(args['line_items'][0]['price_data']['unit_amount'], 500)
+        self.assertEqual(args['line_items'][0]['price_data']['unit_amount'], 499)
         self.assertEqual(args['mode'], 'payment')
         self.assertEqual(args['payment_method_types'], ['card'])
         self.assertEqual(args['idempotency_key'], 'rpforge-purchase-' + purchase.id)
         event = self.paid_event(purchase)
         self.assertTrue(main._apply_credit_purchase(self.db, event))
         self.db.refresh(purchase)
-        self.assertEqual((purchase.pack, purchase.credits_purchased, purchase.amount, purchase.currency), ('starter', 10, 500, 'eur'))
-        self.assertEqual((purchase.amount_paid, purchase.paid_currency, purchase.credits_granted), (500, 'eur', 10))
+        self.assertEqual((purchase.pack, purchase.credits_purchased, purchase.amount, purchase.currency), ('starter', 10, 499, 'eur'))
+        self.assertEqual((purchase.amount_paid, purchase.paid_currency, purchase.credits_granted), (499, 'eur', 10))
         self.assertEqual(purchase.stripe_payment_intent_id, 'pi_evt_1')
         self.assertEqual(purchase.stripe_customer_id, 'cus_1')
         self.assertEqual(purchase.payment_status, 'paid')
@@ -123,7 +129,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
         }
         self.assertTrue(main._apply_credit_purchase(self.db, event))
         self.db.refresh(purchase)
-        self.assertEqual((purchase.amount_paid, purchase.paid_currency), (500, 'eur'))
+        self.assertEqual((purchase.amount_paid, purchase.paid_currency), (499, 'eur'))
         self.assertEqual((purchase.presentment_amount, purchase.presentment_currency), (600, 'usd'))
 
     def test_unpaid_missing_status_and_no_payment_required_grant_nothing(self):
@@ -198,6 +204,17 @@ class PurchaseEvidenceTest(unittest.TestCase):
         response = self.client.get('/credits/packs')
         self.assertEqual(response.json()['starter']['currency'], 'eur')
 
+    def test_catalog_and_checkout_use_updated_prices_for_every_pack(self):
+        catalog = self.client.get('/credits/packs').json()
+        for pack, amount, credits in [('starter', 499, 10), ('builder', 1999, 50), ('studio', 5499, 150)]:
+            with self.subTest(pack=pack):
+                self.assertEqual(catalog[pack]['amount_cents'], amount)
+                with patch('stripe_handler.stripe.checkout.Session.create', return_value=SimpleNamespace(id='cs_' + pack, url='https://checkout.stripe.com/test')) as create:
+                    response = self.client.post('/credits/purchase', json={**self.body, 'pack': pack, 'amount': amount, 'credits': credits})
+                self.assertEqual(response.status_code, 200, response.text)
+                price = create.call_args.kwargs['line_items'][0]['price_data']
+                self.assertEqual((price['unit_amount'], price['currency']), (amount, 'eur'))
+
     def test_frontend_versions_and_consent_match(self):
         source = (Path(__file__).resolve().parents[2] / 'frontend-react/src/lib/legal.ts').read_text()
         self.assertIn(f"TERMS_VERSION = '{TERMS_VERSION}'", source)
@@ -219,7 +236,7 @@ class PurchaseRaceTest(unittest.TestCase):
                 user = make_user(db)
                 user_id = user.id
                 db.add(Purchase(id='race', user_id=user_id, pack='starter', credits_purchased=10,
-                                amount=500, currency='eur', stripe_session_id='cs_race'))
+                                amount=499, currency='eur', stripe_session_id='cs_race'))
                 db.commit()
             barrier = threading.Barrier(2)
             old_limit = main.LAUNCH_BONUS_LIMIT

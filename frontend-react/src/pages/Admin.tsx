@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import Icon from '../components/Icon';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -10,8 +12,8 @@ import type { AdminCosts, AdminGeneration, AdminStats, AdminUser } from '../type
 
 type Tab = 'users' | 'generations';
 
-const TYPE_ICONS: Record<string, string> = {
-  lore: '🏴', mission: '🎯', npc: '👤', business: '🏢', script: '📜', convert: '🔄', from_prompt: '✨', script_prompt: '💡',
+const TYPE_ICONS: Record<string, ReactNode> = {
+  lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />,
 };
 
 export default function Admin() {
@@ -190,7 +192,7 @@ export default function Admin() {
     return (
       <div className="min-h-[80vh] flex items-center justify-center px-4">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="text-center max-w-sm">
-          <div className="text-5xl mb-4">🚫</div>
+          <div className="text-5xl mb-4 text-red-400"><Icon name="ban" /></div>
           <h2 className="text-2xl font-bold mb-2 font-display">Access Denied</h2>
           <p className="text-gray-500 text-sm mb-6">{accessMsg}</p>
           <Link to="/dashboard" className="btn-primary">Back to Dashboard</Link>
@@ -218,7 +220,7 @@ export default function Admin() {
             <StatTile label="Total Generations" value={stats.total_generations} color="text-amber-400" />
             <StatTile label="Today" value={stats.today_generations} color="text-green-400" />
             <StatTile label="Failed" value={stats.failed_generations} color="text-red-400" />
-            <StatTile label="Credits Outstanding" value={`⚡ ${stats.credits_outstanding}`} color="text-amber-400" />
+            <StatTile label="Credits Outstanding" value={<><Icon name="credits" />{` ${stats.credits_outstanding}`}</>} color="text-amber-400" />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
@@ -374,12 +376,12 @@ export default function Admin() {
             >
               <div className="flex justify-between items-center mb-5">
                 <h2 className="text-lg font-bold font-display">Adjust Credits</h2>
-                <button onClick={() => setCreditsModal(null)} className="text-gray-500 hover:text-white text-xl">✕</button>
+                <button aria-label="Close" onClick={() => setCreditsModal(null)} className="text-gray-500 hover:text-white text-xl"><Icon name="close" /></button>
               </div>
               <p className="text-gray-400 text-sm mb-4">
                 User: <span className="text-white font-semibold">{creditsModal.email}</span>
                 <span className="mx-2 text-gray-600">·</span>
-                Balance: <span className="text-amber-400 font-semibold">⚡ {creditsModal.credits}</span>
+                Balance: <span className="text-amber-400 font-semibold"><Icon name="credits" /> {creditsModal.credits}</span>
               </p>
               <div className="space-y-2 mb-6">
                 <label className="field-label">Credits to add (negative to remove)</label>
@@ -403,7 +405,7 @@ export default function Admin() {
   );
 }
 
-function StatTile({ label, value, color }: { label: string; value: number | string; color: string }) {
+function StatTile({ label, value, color }: { label: string; value: ReactNode; color: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -441,7 +443,7 @@ function TypeBreakdown({ breakdown }: { breakdown: Record<string, number> }) {
           <div key={t}>
             <div className="flex justify-between text-xs mb-1">
               <span className="text-white font-semibold">
-                {TYPE_ICONS[t] || '⚡'} {t.charAt(0).toUpperCase() + t.slice(1)}
+                {TYPE_ICONS[t] || <Icon name="credits" />} {t.charAt(0).toUpperCase() + t.slice(1)}
               </span>
               <span className="text-gray-400">{count} · {pct}%</span>
             </div>
@@ -495,7 +497,7 @@ function TierCosts({ costs }: { costs: AdminCosts }) {
                   {t.generations}
                   <span className="text-gray-600 text-xs"> ({t.successes}/{t.failures})</span>
                 </td>
-                <td className="px-4 py-3 text-right text-amber-400 font-semibold">⚡ {t.credits_charged}</td>
+                <td className="px-4 py-3 text-right text-amber-400 font-semibold"><Icon name="credits" /> {t.credits_charged}</td>
                 <td className="px-4 py-3 text-right text-emerald-400">{eur(t.revenue_eur)}</td>
                 <td className="px-4 py-3 text-right text-gray-300">{usd(t.usd_cost)}</td>
                 <td className="px-4 py-3 text-right text-gray-400">{usd(t.usd_cost_per_generation)}</td>
@@ -538,7 +540,7 @@ function UserRow({
       </td>
       <td className="px-4 py-3">
         <span className={`font-bold text-sm ${u.credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
-          ⚡ {u.credits}
+          <Icon name="credits" /> {u.credits}
         </span>
       </td>
       <td className="px-4 py-3 text-gray-400 text-xs">{u.generations_used}</td>
@@ -580,7 +582,7 @@ function GenRow({
     (g.output as any)?.title ||
     (g.output as any)?.name ||
     (g.type === 'script' ? 'Script' : g.type === 'convert' ? 'Conversion' : 'Generation');
-  const icon = TYPE_ICONS[g.type] || '⚡';
+  const icon = TYPE_ICONS[g.type] || <Icon name="credits" />;
   const failed = !g.output;
 
   return (
@@ -604,7 +606,7 @@ function GenRow({
           {typeof g.credits_charged === 'number' && g.credits_charged > 0 && (
             <>
               <span className="mx-1">·</span>
-              <span className="text-amber-500/70">⚡{g.credits_charged}</span>
+              <span className="text-amber-500/70"><Icon name="credits" />{g.credits_charged}</span>
             </>
           )}
           <span className="mx-1">·</span>
