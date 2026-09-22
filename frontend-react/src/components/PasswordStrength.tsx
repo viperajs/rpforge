@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { useT } from '../lib/i18n';
 import { PASSWORD_RULES, passwordStrength, STRENGTH_LABEL_KEY } from '../lib/password';
 
@@ -35,7 +36,7 @@ export default function PasswordStrength({ password }: { password: string }) {
               key={rule.key}
               className={`flex items-center gap-1.5 text-xs ${done ? 'text-emerald-400' : 'text-[#71717a]'}`}
             >
-              <span aria-hidden="true">{done ? '✓' : '○'}</span>
+              <span aria-hidden="true">{done ? <Icon name="check" /> : <Icon name="circle" />}</span>
               {t(rule.key)}
             </li>
           );

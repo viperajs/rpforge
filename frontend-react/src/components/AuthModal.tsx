@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { useState, useEffect, FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
@@ -150,7 +151,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 aria-label={t('common.close')}
                 className="text-[#71717a] hover:text-[#f0f0f5] text-xl leading-none"
               >
-                ✕
+                <Icon name="close" />
               </button>
             </div>
 

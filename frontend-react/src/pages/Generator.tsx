@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -109,7 +110,7 @@ export default function Generator() {
         <div className="max-w-5xl mx-auto flex items-center justify-between flex-wrap gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-2xl">💡</span>
+              <span className="text-2xl"><Icon name="lightbulb" /></span>
               <h1 className="text-2xl sm:text-3xl font-black font-display">{t('pb.title')}</h1>
               <span className="badge badge-amber">AI</span>
             </div>
@@ -126,7 +127,7 @@ export default function Generator() {
         <div className="grid lg:grid-cols-[360px_minmax(0,1fr)] gap-6 items-start">
           <div className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-6">
             <div className="flex items-center gap-2 mb-5">
-              <span className="text-2xl">💡</span>
+              <span className="text-2xl"><Icon name="lightbulb" /></span>
               <div>
                 <h2 className="font-bold text-white">Your Idea</h2>
                 <p className="text-gray-500 text-xs">{t('pb.sub')}</p>
@@ -168,7 +169,7 @@ export default function Generator() {
                   placeholder={'e.g. "i want a drug script" or "gang garage"'}
                 />
                 {hasCyrillic(idea) && (
-                  <p className="text-amber-400/90 text-xs mt-1.5">🇧🇬 {t('pb.bg.notice')}</p>
+                  <p className="text-amber-400/90 text-xs mt-1.5"><Icon name="language" /> {t('pb.bg.notice')}</p>
                 )}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {EXAMPLE_IDEAS.map((ex) => (
@@ -188,8 +189,8 @@ export default function Generator() {
                 {busy
                   ? t('pb.btn.expanding')
                   : noCredits
-                    ? `⚡ ${t('sf.btn.insufficient')}`
-                    : `💡 ${t('pb.btn.expand')}`}
+                    ? <><Icon name="credits" />{` ${t('sf.btn.insufficient')}`}</>
+                    : <><Icon name="lightbulb" />{` ${t('pb.btn.expand')}`}</>}
               </button>
               <p className="text-gray-600 text-xs mt-2 text-center">
                 {noCredits
@@ -223,7 +224,7 @@ export default function Generator() {
                   exit={{ opacity: 0 }}
                   className="min-h-[400px] flex flex-col items-center justify-center text-center bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-8"
                 >
-                  <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4">💡</div>
+                  <div className="w-16 h-16 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center text-3xl mb-4"><Icon name="lightbulb" /></div>
                   <h3 className="text-white font-bold text-lg mb-2 font-display">{t('pb.empty.title')}</h3>
                   <p className="text-gray-500 text-sm max-w-sm">
                     ScriptForge rewards detail: exact keys, item names, reward amounts, cooldowns and
@@ -265,7 +266,7 @@ export default function Generator() {
                           onClick={onSendToScriptForge}
                           className="btn-primary text-xs py-1.5 px-3"
                         >
-                          ⚙️ {t('pb.btn.sendToForge')}
+                          <Icon name="code" /> {t('pb.btn.sendToForge')}
                         </button>
                       </div>
                     </div>

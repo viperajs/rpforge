@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -201,13 +202,13 @@ export default function Pricing() {
         </p>
         {launchBonus?.active && (
           <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
-            🎉 First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits
+            <Icon name="gift" /> First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits
             <span className="text-amber-500">— {launchBonus.remaining} left</span>
           </div>
         )}
         {typeof credits === 'number' && (
           <p className="mt-4 text-sm text-gray-400">
-            Your balance: <span className="text-amber-400 font-bold">⚡ {credits}</span>{' '}
+            Your balance: <span className="text-amber-400 font-bold"><Icon name="credits" /> {credits}</span>{' '}
             {credits === 1 ? 'credit' : 'credits'}
           </p>
         )}
@@ -232,7 +233,7 @@ export default function Pricing() {
               {p.popular && (
                 <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-10">
                   <span className="bg-amber-500 text-black text-xs font-black px-4 py-1.5 rounded-full shadow-lg">
-                    ⭐ MOST POPULAR
+                    <Icon name="star" /> MOST POPULAR
                   </span>
                 </div>
               )}
@@ -271,7 +272,7 @@ export default function Pricing() {
                           f.ok ? 'text-amber-400' : 'text-gray-700'
                         }`}
                       >
-                        {f.ok ? '✓' : '✗'}
+                        {f.ok ? <Icon name="check" /> : <Icon name="close" />}
                       </span>
                       <span>{f.text}</span>
                     </li>

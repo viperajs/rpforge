@@ -32,7 +32,7 @@ export default function EmailVerification({ compact = false }: { compact?: boole
   return (
     <section aria-label="Email verification" className="mx-auto max-w-6xl px-4 py-4">
       <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
-        <p className="font-semibold">{user.email_verified === true ? 'Email verified ✓' : user.email_verified === false ? 'Verify your email to generate content' : 'Check your email verification status'}</p>
+        <p className="font-semibold">{user.email_verified === true ? 'Email verified' : user.email_verified === false ? 'Verify your email to generate content' : 'Check your email verification status'}</p>
         {user.email_verified !== true && <p className="mt-1 text-gray-400">Use the link sent to {user.email}. After opening it, check your status below.</p>}
         <div className="mt-3 flex flex-wrap gap-3">
           {user.email_verified !== true && <button type="button" disabled={busy} className="btn-primary disabled:opacity-50" onClick={() => void act(true)}>Resend verification email</button>}

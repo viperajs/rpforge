@@ -1,3 +1,4 @@
+import Icon from '../components/Icon';
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
@@ -14,7 +15,7 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
-const ICONS: Record<ToastType, string> = { success: '✓', error: '✕', info: 'ℹ' };
+const ICONS: Record<ToastType, ReactNode> = { success: <Icon name="check" />, error: <Icon name="close" />, info: <Icon name="info" /> };
 const BG: Record<ToastType, string> = {
   success: 'bg-[#052e16] border-green-500/30 text-green-300',
   error:   'bg-[#2d0a0a] border-red-500/30 text-red-300',

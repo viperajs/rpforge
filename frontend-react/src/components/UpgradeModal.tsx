@@ -1,10 +1,12 @@
+import type { ReactNode } from 'react';
+import Icon from './Icon';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  icon?: string;
+  icon?: ReactNode;
   title?: string;
 }
 
@@ -12,7 +14,7 @@ interface Props {
 export default function UpgradeModal({
   open,
   onClose,
-  icon = '⚡',
+  icon = <Icon name="credits" />,
   title = 'Out of Credits',
 }: Props) {
   return (
