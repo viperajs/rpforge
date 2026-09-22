@@ -1844,12 +1844,34 @@ async def admin_stats(
     }
 
 
-# Blended EUR value of one spent credit, used only to estimate revenue in the
-# admin cost view. A single figure is now an approximation: per-credit price
-# ranges €0.50 (Starter) → €0.36 (Builder) → €0.32 (Studio) depending on which
-# pack was bought, and generations record credits spent, not which pack funded
-# them. 0.36 = the "most popular" Builder rate, taken as the blended proxy.
-_PRICE_PER_CREDIT_EUR = 0.36
+def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
+    """EUR actually taken per credit, for the admin revenue/margin estimate.
+
+    This was hardcoded at 0.36 ("the Builder rate"). PR #17 moved every price and
+    added a launch set, and during the promo **every** pack is below 0.36 —
+    Starter €0.349, Builder €0.320, Studio €0.307. A fixed 0.36 therefore
+    overstates revenue by up to 15%, and the whole error is optimistic, in
+    exactly the window where launch prices sit at the €0.30 cost floor.
+
+    So: prefer what was really charged. `Purchase.amount` is the locked price and
+    `credits_granted` includes the launch bonus, so their ratio is the true
+    realised rate — free bonus credits correctly dilute it. With no paid
+    purchases yet, fall back to a blend computed from the prices in force right
+    now rather than a number someone typed in.
+    """
+    from sqlalchemy import func
+
+    row = db.query(
+        func.coalesce(func.sum(Purchase.amount), 0),
+        func.coalesce(func.sum(Purchase.credits_granted), 0),
+    ).filter(Purchase.payment_status == "paid").first()
+    total_minor, total_credits = (row or (0, 0))
+    if total_credits:
+        return round(total_minor / 100 / total_credits, 4), "realised from paid purchases"
+
+    prices = [current_price_cents(k) / 100 / p["credits"] for k, p in CREDIT_PACKS.items()]
+    label = "no paid purchases yet — blended from current list prices"
+    return round(sum(prices) / len(prices), 4), label
 
 
 @app.get("/admin/costs", tags=["admin"])
@@ -1896,9 +1918,10 @@ async def admin_costs(
             b[k] += (usage or {}).get(k, 0)
         b["usd_cost"] += usage_cost_usd(g.model, usage)
 
+    price_per_credit, price_basis = _price_per_credit_eur(db)
     tiers = []
     for b in buckets.values():
-        revenue_eur = round(b["credits_charged"] * _PRICE_PER_CREDIT_EUR, 4)
+        revenue_eur = round(b["credits_charged"] * price_per_credit, 4)
         usd_cost = round(b["usd_cost"], 4)
         cost_per_gen = round(usd_cost / b["generations"], 4) if b["generations"] else 0.0
         tiers.append({
@@ -1911,11 +1934,11 @@ async def admin_costs(
         })
     tiers.sort(key=lambda t: t["label"])
     return {
-        "price_per_credit_eur": _PRICE_PER_CREDIT_EUR,
+        "price_per_credit_eur": price_per_credit,
+        "price_per_credit_basis": price_basis,
         "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
-                "revenue is credits charged × €0.36 (blended per-credit estimate; "
-                "actual €0.32–€0.50 by pack). Different currencies — adjust by your "
-                "EUR/USD rate for exact margin.",
+                f"revenue is credits charged × €{price_per_credit:.4f} ({price_basis}). "
+                "Different currencies — adjust by your EUR/USD rate for exact margin.",
         "tiers": tiers,
     }
 

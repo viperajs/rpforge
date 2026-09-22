@@ -226,11 +226,7 @@ export default function Admin() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
             <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
               <h3 className="font-bold text-sm text-white mb-4">Credit Liability</h3>
-              <p className="text-gray-400 text-sm">
-                Users hold <span className="text-amber-400 font-bold">{stats.credits_outstanding}</span> unspent
-                credits — roughly <span className="text-white font-semibold">€{((stats.credits_outstanding * 0.15)).toFixed(2)}</span> in
-                future API cost at ~€0.15/generation.
-              </p>
+              <CreditLiability outstanding={stats.credits_outstanding} costs={costs} />
             </div>
             <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5">
               <h3 className="font-bold text-sm text-white mb-4">Generations by Type</h3>
@@ -459,6 +455,35 @@ function TypeBreakdown({ breakdown }: { breakdown: Record<string, number> }) {
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Outstanding-credit liability, priced from recorded Anthropic spend.
+ *
+ * This used to read "€0.15/generation" — three problems at once: the rate was a
+ * hardcoded guess, it multiplied a *credit* count by a *per-generation* cost
+ * (a credit is not a generation — Advanced costs 4), and it labelled a USD
+ * figure with a euro sign. /admin/costs already carries real per-tier spend and
+ * credits charged, so derive cost-per-credit from that and say when we cannot.
+ */
+function CreditLiability({ outstanding, costs }: { outstanding: number; costs: AdminCosts | null }) {
+  const totals = (costs?.tiers ?? []).reduce(
+    (acc, t) => ({ usd: acc.usd + t.usd_cost, credits: acc.credits + t.credits_charged }),
+    { usd: 0, credits: 0 },
+  );
+  const perCredit = totals.credits > 0 ? totals.usd / totals.credits : null;
+  return (
+    <p className="text-gray-400 text-sm">
+      Users hold <span className="text-amber-400 font-bold">{outstanding}</span> unspent credits
+      {perCredit === null ? (
+        <> — no recorded generations yet, so there is nothing to price the liability from.</>
+      ) : (
+        <> — roughly <span className="text-white font-semibold">${(outstanding * perCredit).toFixed(2)}</span> in
+        future API cost, at ${perCredit.toFixed(4)}/credit measured from real spend
+        ({totals.credits} credits charged so far). USD, like the cost column below.</>
+      )}
+    </p>
   );
 }
 
