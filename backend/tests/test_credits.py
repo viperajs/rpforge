@@ -47,19 +47,15 @@ def make_user(db, credits=0, **kw):
 
 class CreditPacksTest(unittest.TestCase):
     def test_approved_pricing(self):
-        """EUR base; Starter €4.99; Builder €17.99; Studio €47.99 (2026-09-22)."""
+        """EUR base. Regular €4.99 / €19.99 / €54.99; launch €3.49 / €15.99 / €45.99
+        (2026-09-22). Credit amounts are fixed at 10 / 50 / 150."""
         self.assertEqual(CURRENCY, "eur")
-        self.assertEqual(CREDIT_PACKS["starter"], {"credits": 10, "amount_cents": 499, "label": "Starter — 10 credits"})
-        self.assertEqual(CREDIT_PACKS["builder"]["credits"], 50)
-        self.assertEqual(CREDIT_PACKS["builder"]["amount_cents"], 1799)
-        self.assertEqual(CREDIT_PACKS["studio"]["credits"], 150)
-        self.assertEqual(CREDIT_PACKS["studio"]["amount_cents"], 4799)
+        expected = {"starter": (10, 499, 349), "builder": (50, 1999, 1599), "studio": (150, 5499, 4599)}
+        for key, (credits, regular, launch) in expected.items():
+            p = CREDIT_PACKS[key]
+            self.assertEqual((p["credits"], p["regular_cents"], p["launch_cents"]), (credits, regular, launch), key)
 
-    def test_per_credit_discount_ladder(self):
-        per_cr = {k: p["amount_cents"] / p["credits"] for k, p in CREDIT_PACKS.items()}
-        self.assertAlmostEqual(per_cr["starter"], 49.9)
-        self.assertAlmostEqual(per_cr["builder"], 35.98)   # −28% vs Starter
-        self.assertAlmostEqual(per_cr["studio"], 4799 / 150)    # −36% vs Starter
+    # The per-credit ladder and cost-floor checks live in tests/test_pricing.py.
 
 
 # ─── Credit gate = atomic hold (reserve / refund) ─────────────────────────────
@@ -155,7 +151,7 @@ def checkout_event(user_id, credits, event_id="evt_1", customer="cus_1"):
         "data": {"object": {
             "id": "cs_" + event_id, "payment_status": "paid", "mode": "payment",
             "payment_intent": "pi_" + event_id,
-            "amount_total": next(p["amount_cents"] for p in CREDIT_PACKS.values() if p["credits"] == credits),
+            "amount_total": next(p["regular_cents"] for p in CREDIT_PACKS.values() if p["credits"] == credits),
             "currency": "eur",
             "customer": customer,
             "metadata": {"user_id": str(user_id), "pack": next(k for k, p in CREDIT_PACKS.items() if p["credits"] == credits), "credits": str(credits)},

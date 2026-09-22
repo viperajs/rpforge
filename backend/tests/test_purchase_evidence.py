@@ -20,6 +20,7 @@ from models import Base, Purchase, User, StripeEvent, Generation, get_db
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from test_credits import make_session, make_user, checkout_event
 import main
+import pricing
 import stripe_handler
 
 
@@ -32,6 +33,10 @@ class PurchaseEvidenceTest(unittest.TestCase):
         main.app.dependency_overrides[main.get_current_user] = lambda: self.user
         self.old_limit = main.LAUNCH_BONUS_LIMIT
         main.LAUNCH_BONUS_LIMIT = 0
+        # Pin the launch promo as ended so these run on regular prices whatever
+        # today's date is (tests/test_pricing.py covers the launch-price path).
+        self.old_promo_end = pricing.LAUNCH_PROMO_ENDS_AT
+        pricing.LAUNCH_PROMO_ENDS_AT = pricing._parse_iso('2000-01-01T00:00:00Z')
         self.body = dict(pack='starter', amount=499, credits=10, currency='eur', terms_accepted=True,
                          terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
                          success_url='https://example.com/pricing?success=1',
@@ -40,6 +45,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
     def tearDown(self):
         main.app.dependency_overrides.clear()
         main.LAUNCH_BONUS_LIMIT = self.old_limit
+        pricing.LAUNCH_PROMO_ENDS_AT = self.old_promo_end
         self.db.close()
         self.engine.dispose()
 
@@ -200,7 +206,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
 
     def test_catalog_and_checkout_use_updated_prices_for_every_pack(self):
         catalog = self.client.get('/credits/packs').json()
-        for pack, amount, credits in [('starter', 499, 10), ('builder', 1799, 50), ('studio', 4799, 150)]:
+        for pack, amount, credits in [('starter', 499, 10), ('builder', 1999, 50), ('studio', 5499, 150)]:
             with self.subTest(pack=pack):
                 self.assertEqual(catalog[pack]['amount_cents'], amount)
                 with patch('stripe_handler.stripe.checkout.Session.create', return_value=SimpleNamespace(id='cs_' + pack, url='https://checkout.stripe.com/test')) as create:

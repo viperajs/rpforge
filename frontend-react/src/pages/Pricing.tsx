@@ -1,5 +1,5 @@
 import Icon from '../components/Icon';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { apiFetch } from '../lib/api';
@@ -9,6 +9,7 @@ import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
+import LaunchCountdown from '../components/LaunchCountdown';
 
 import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
 
@@ -23,24 +24,19 @@ interface PackDef {
   key: PackKey;
   name: string;
   credits: number;
-  price: string;
-  perCredit: string;
-  discount?: string;
   blurb: string;
   cta: string;
   popular?: boolean;
   features: { ok: boolean; text: React.ReactNode }[];
 }
 
-// Prices mirror backend CREDIT_PACKS (EUR; Starter €0.50/credit, Builder €0.36 −28%,
-// Studio €0.32 −36%).
+// Prices are not defined here: they come from GET /credits/packs (backend
+// pricing.py), which also decides whether launch or regular pricing applies.
 const PACKS: PackDef[] = [
   {
     key: 'starter',
     name: 'Starter',
     credits: 10,
-    price: '€4.99',
-    perCredit: '€0.50 / credit',
     blurb: 'Try the full toolkit on a real project.',
     cta: 'Get 10 Credits',
     features: [
@@ -54,15 +50,11 @@ const PACKS: PackDef[] = [
     key: 'builder',
     name: 'Builder',
     credits: 50,
-    price: '€17.99',
-    perCredit: '€0.36 / credit',
-    discount: 'Save 28%',
     blurb: 'For servers that ship new scripts every week.',
     cta: 'Get 50 Credits — Most Popular',
     popular: true,
     features: [
       { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 Standard generations</> },
-      { ok: true, text: <><strong className="text-white">28% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -72,14 +64,10 @@ const PACKS: PackDef[] = [
     key: 'studio',
     name: 'Studio',
     credits: 150,
-    price: '€47.99',
-    perCredit: '€0.32 / credit',
-    discount: 'Save 36%',
     blurb: 'For networks and professional RP studios.',
     cta: 'Get 150 Credits',
     features: [
       { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 Standard generations</> },
-      { ok: true, text: <><strong className="text-white">36% cheaper</strong> per credit</> },
       { ok: true, text: 'All generators unlocked' },
       { ok: true, text: 'ScriptForge with auto-validation' },
       { ok: true, text: 'Credits never expire' },
@@ -136,10 +124,13 @@ export default function Pricing() {
       .catch(() => setLaunchBonus(null));
   }, [params]);
 
-  useEffect(() => {
-    apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data)))
+  // Also re-run when the countdown hits zero: the server has switched to regular
+  // prices, so the page re-reads them rather than guessing client-side.
+  const loadCatalog = useCallback(() => {
+    apiFetch<unknown>('/credits/packs').then((data) => { setCatalog(parseCatalog(data)); setCatalogError(false); })
       .catch(() => setCatalogError(true));
   }, []);
+  useEffect(loadCatalog, [loadCatalog]);
 
   function selectPack(pack: PackKey) {
     setSelectedPack(pack);
@@ -182,6 +173,15 @@ export default function Pricing() {
   const money = (amount: number, currency: string) => new Intl.NumberFormat('en', {
     style: 'currency', currency, currencyDisplay: 'code',
   }).format(amount / 100);
+  const euro = (amount: number, currency: string) => new Intl.NumberFormat('en', {
+    style: 'currency', currency,
+  }).format(amount / 100);
+  // Volume saving vs Starter at whatever prices currently apply.
+  const cheaperThanStarter = (key: PackKey) => {
+    if (!catalog || key === 'starter') return 0;
+    const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
+    return Math.round((1 - per(key) / per('starter')) * 100);
+  };
 
   return (
     <>
@@ -218,6 +218,9 @@ export default function Pricing() {
       </motion.section>
 
       <section className="py-12 px-4 max-w-5xl mx-auto">
+        {catalog?.promo.active && (
+          <LaunchCountdown key={catalog.promo.ends_at} promo={catalog.promo} onExpire={loadCatalog} />
+        )}
         <div className="grid sm:grid-cols-3 gap-6">
           {PACKS.map((p, i) => (
             <motion.div
@@ -245,22 +248,35 @@ export default function Pricing() {
                 >
                   {p.name}
                 </div>
+                {catalog?.[p.key].discount_pct ? (
+                  <span className="inline-block mb-2 text-green-400 text-xs font-bold bg-green-500/10 border border-green-500/20 rounded-full px-2 py-0.5">
+                    -{catalog[p.key].discount_pct}%
+                  </span>
+                ) : null}
                 <div className="flex flex-wrap items-end gap-1 mb-1">
-                  <span className="text-3xl lg:text-4xl font-black text-white">{catalog ? money(catalog[p.key].amount_cents, catalog[p.key].currency) : p.price}</span>
+                  <span className="text-3xl lg:text-4xl font-black text-white">
+                    {catalog ? euro(catalog[p.key].amount_cents, catalog[p.key].currency) : '—'}
+                  </span>
                   <span className="text-gray-500 text-sm pb-2">one-time</span>
                 </div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-gray-400 text-sm">{catalog ? `${money(catalog[p.key].amount_cents / catalog[p.key].credits, catalog[p.key].currency)} / credit` : p.perCredit}</span>
-                  {p.discount && (
-                    <span className="text-green-400 text-xs font-bold bg-green-500/10 border border-green-500/20 rounded-full px-2 py-0.5">
-                      {p.discount}
-                    </span>
-                  )}
+                {catalog?.[p.key].launch_cents != null && (
+                  <div className="text-gray-500 text-sm mb-1">
+                    {euro(catalog[p.key].regular_cents, catalog[p.key].currency)} after launch
+                  </div>
+                )}
+                <div className="text-gray-400 text-sm mb-1">
+                  {catalog ? `${money(catalog[p.key].amount_cents / catalog[p.key].credits, catalog[p.key].currency)} / credit` : '\u00a0'}
                 </div>
                 <p className="text-gray-500 text-sm mb-6">{p.blurb}</p>
                 <hr className="border-white/[0.07] mb-6" />
                 <ul className="space-y-3 mb-6">
-                  {p.features.map((f, idx) => (
+                  {[
+                    ...p.features.slice(0, 1),
+                    ...(cheaperThanStarter(p.key) > 0
+                      ? [{ ok: true, text: <><strong className="text-white">{cheaperThanStarter(p.key)}% cheaper</strong> per credit than Starter</> }]
+                      : []),
+                    ...p.features.slice(1),
+                  ].map((f, idx) => (
                     <li
                       key={idx}
                       className={`flex items-start gap-2.5 text-sm ${
