@@ -130,6 +130,32 @@ def check_deploy_readiness_claims() -> None:
                     f"\n      → {stripped[:100]}")
 
 
+def check_article_prices(t: dict) -> None:
+    """Цените в публикуваните статии (`lib/blog.ts`) също са копи.
+
+    Добавено 22.09: `content/comparison-article.md` във vault-а беше поправено,
+    а `blog.ts` — текстът, който реално се качва — остана с €5/€18/€48. Нито
+    check_claims (гледаше само Home + Pricing), нито scan_claims (гледа само
+    vault-а) покриваха статиите. Точно затова поправка на едно място оцелява
+    на друго.
+    """
+    ok = set()
+    for pk in t["packs"].values():
+        for cents in (pk["regular_cents"], pk["launch_cents"]):
+            ok.add(f"{cents / 100:.2f}")
+            ok.add(f"{cents / 100:g}")
+    src = read(FE / "lib" / "blog.ts")
+    for i, line in enumerate(src.splitlines(), 1):
+        if re.search(r"(each|a credit|per credit|/month|per month)", line, re.I):
+            continue
+        for m in re.finditer(r"€\s?(\d+(?:[.,]\d{1,2})?)", line):
+            v = m.group(1).replace(",", ".")
+            if float(v) >= 1 and v not in ok and f"{float(v):.2f}" not in ok:
+                problems.append(
+                    f"lib/blog.ts:{i}: €{v} не е цена на пакет — виж backend/pricing.py"
+                    f"\n      → {line.strip()[:90]}")
+
+
 def check_pack_prices(t: dict) -> None:
     """Всяка цена/брой кредити в копито трябва да отговаря на CREDIT_PACKS."""
     # Два ценови набора от PR #17: launch цената важи до promo_ends, регулярната
@@ -203,6 +229,7 @@ def main() -> int:
     check_free_claims(t)
     check_deploy_readiness_claims()
     check_pack_prices(t)
+    check_article_prices(t)
     check_tier_costs(t)
     check_stale_positioning()
     check_promo_deadline(t)

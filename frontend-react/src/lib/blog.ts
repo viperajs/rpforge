@@ -123,7 +123,7 @@ export const POSTS: Post[] = [
         'bldr.chat — paid. Best for chat-style iteration on a single script.',
         'Intelliscripts — per-script quota. Best for one-off scripts with no ongoing commitment.',
         'ChatGPT / Claude / Cursor — around $20 a month. Best at everything except FiveM specifically.',
-        'RP Forge (mine) — prepaid credits only, €5 / €18 / €48, no expiry. Best for whole resources, framework conversion, and pushing generations to your server.',
+        'RP Forge (mine) — prepaid credits only, €4.99 / €19.99 / €54.99, no expiry. Best for whole resources, framework conversion, and pushing generations to your server.',
       ]},
 
       { t: 'h2', text: 'First, the thing nobody selling these will tell you' },
@@ -168,8 +168,8 @@ export const POSTS: Post[] = [
       { t: 'p', text: 'One honest note on that last part: the final step is manual. You move the folder and run ensure. FiveM’s server sandbox will not let one resource write into another resource’s folder at runtime, so nobody can make that fully one-click — not me, not anyone. Everything before that step is automatic.' },
       { t: 'h3', text: 'And a billing rule I have not seen anyone else make' },
       { t: 'p', text: 'You are not charged for broken output. If a generation comes back truncated, or the manifest declares a file that never got written, the charge does not happen — the completeness check sits in the billing path, not in a support ticket. This is the thing that made me distrust credit-based tools in the first place.' },
-      { t: 'p', text: 'I only sell prepaid credits — €5 for 10, €18 for 50, €48 for 150, no expiry, no subscription option. That is a preference, not an advantage; RPForger will sell you non-expiring credits too. If a subscription suits your volume better, mine is the wrong shape for you.' },
-      { t: 'p', text: 'The thing that makes it worse than several tools here: there is no free tier. €5 for 10 generations is the cheapest way in. If that is the blocker, PixelPilot’s free prompt or SwisserAI’s free tier are better starting points, and I would rather tell you that than have you pay €5 and feel misled.' },
+      { t: 'p', text: 'I only sell prepaid credits — €4.99 for 10, €19.99 for 50, €54.99 for 150, no expiry, no subscription option. That is a preference, not an advantage; RPForger will sell you non-expiring credits too. If a subscription suits your volume better, mine is the wrong shape for you.' },
+      { t: 'p', text: 'The thing that makes it worse than several tools here: there is no free tier. €4.99 for 10 credits is the cheapest way in. If that is the blocker, PixelPilot’s free prompt or SwisserAI’s free tier are better starting points, and I would rather tell you that than have you pay €4.99 and feel misled.' },
       { t: 'p', text: 'Use it if: you want the whole resource instead of a snippet, you need framework conversion, or you are tired of paying for generations you could not use.' },
 
       { t: 'h2', text: 'How to actually choose' },
