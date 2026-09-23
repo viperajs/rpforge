@@ -57,7 +57,8 @@ export const POSTS: Post[] = [
       { t: 'p', text: 'A debounce stops an action happening quickly. It does not stop it happening often. Those are different problems and people routinely solve only the first.' },
       { t: 'p', text: 'I know this one because my own generator got it wrong, and I only found out by running the code rather than reading it.' },
       { t: 'p', text: 'The generated heist put a 300ms debounce on its loot-grab event. Reading it, it looks fine. So I loaded the resource on a FiveM runtime stub and fired the grab event 200 times, respecting the debounce the whole way.' },
-      { t: 'p', text: 'It paid out $978,400 of dirty money. The legitimate maximum for that heist was $40,000. The payout was unbounded and linear in the number of calls.' },
+      { t: 'p', text: "It paid out roughly 24x the heist's legitimate maximum. The payout was unbounded and linear in the number of calls." },
+      { t: 'p', text: "I am quoting a ratio rather than a figure on purpose. The stub accepts any money account name, and this resource pays into one QBCore does not actually have — so the dollar amount is the stub's, not a live server's. The unbounded-repetition part is real either way, and on the ESX conversion it pays for real." },
       { t: 'p', text: 'The debounce was doing exactly what it was written to do. It was never the thing that limits the total.' },
       { t: 'p', text: 'The fix is a budget granted once and spent down:' },
       { t: 'code', lang: 'lua', text: "-- Stacks each player may still claim this run. The grab debounce only limits\n-- how FAST grabLoot can be called; without this counter a modded client can\n-- keep firing the event and mint dirty money indefinitely.\nlocal grabsLeft = {}" },
@@ -65,7 +66,7 @@ export const POSTS: Post[] = [
       { t: 'p', text: 'A two-second cooldown on a loot grab feels like a limit. Left alone overnight, it is 1,800 grabs an hour.' },
       { t: 'p', text: 'Ask of every repeatable action: what is the total budget, and where is it enforced? A cooldown answers how fast. You also need an answer to how many.' },
       { t: 'p', text: "And then ask the question I did not: who hands out the budget? I shipped that counter, wrote a test that fired the loot event 200 times, watched it cap correctly, and moved on. Later I looked at the handler that grants the counter — the one that runs when the drill finishes. Its only guard was whether the player is on the crew, which stays true the whole time they still have stacks left. So a client can interleave: finish drill, grab, finish drill again, grab. Every finish-drill resets its own budget." },
-      { t: 'p', text: 'Same 200 calls. $924,640 instead of $25,290. The counter worked perfectly and guarded nothing, because I had tested the door I had just fixed instead of the room.' },
+      { t: 'p', text: 'Same 200 calls. 23x the legitimate maximum instead of comfortably under it. The counter worked perfectly and guarded nothing, because I had tested the door I had just fixed instead of the room.' },
       { t: 'p', text: 'If a value limits an exploit, the thing that assigns that value is now part of your security boundary. Guard it as one: mine is a flag set when the minigame is passed and consumed on the first line of the drill handler, so that handler is reachable exactly once per breach.' },
 
       { t: 'h2', text: '4. Trusting distance, or not checking it at all' },
