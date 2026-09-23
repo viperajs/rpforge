@@ -251,7 +251,7 @@ class EndpointChargingTest(unittest.TestCase):
         gen = self.db.query(Generation).one()
         self.assertIsNone(gen.output)
         self.assertEqual(gen.credits_charged, 0)
-        self.assertEqual(gen.model, "claude-opus-5")
+        self.assertEqual(gen.model, "claude-opus-5-5")
         import json
         self.assertEqual(json.loads(gen.token_usage), usage)
 
