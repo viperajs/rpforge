@@ -37,7 +37,7 @@ type Framework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
 const DEFAULT_TIERS: ModelTiers = {
   standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6' },
   advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8' },
-  pro: { credits: 6, label: 'RPForge 2.0', model: 'claude-opus-5' },
+  pro: { credits: 6, label: 'RPForge 2.0', model: 'claude-opus-5-5' },
 };
 
 /** Friendly tier label for a stored Anthropic model id (history/result badges). */

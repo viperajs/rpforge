@@ -21,7 +21,7 @@ legacy `plan`/`generations_limit` columns are no longer consulted.
 - ScriptForge (script generation, chat, framework conversion) → Anthropic
   Claude API. Three tiers in `backend/model_tiers.py`: Standard
   (claude-sonnet-4-6, 1 credit) · Advanced (claude-opus-4-8, 4 credits) ·
-  RPForge 2.0 (claude-opus-5, 6 credits, high effort).
+  RPForge 2.0 (claude-opus-5-5, 6 credits, high effort).
 
 **Stack:** FastAPI + SQLAlchemy (Postgres in prod, SQLite locally), JWT auth,
 Stripe. Frontend is Vite + React + TS + Tailwind + Framer Motion on Vercel;

@@ -21,9 +21,10 @@ from typing import Optional
 #               30% margin, and with low traffic the cache is cold most of the
 #               time, so worst case IS the common case. 4 credits (€1.60) gives
 #               ~1.9× on that worst case and ~2.9× on a warm-cache run.
-#   pro       → Opus 5, 6 credits ("RPForge 2.0"). Same $/token rate as Advanced
-#               (see PRICING); the premium over Advanced buys `effort: "high"`
-#               reasoning, not a cheaper model. See the `effort` note below.
+#   pro       → Opus 5.5, 6 credits ("RPForge 2.0"). Moved from Opus 5 on
+#               2026-09-23. Opus 5.5 is cheaper per token than Advanced's Opus 4.8
+#               ($4/$20 vs $5/$25, see PRICING); the premium over Advanced buys
+#               `effort: "high"` reasoning. See the `effort` note below.
 #
 # max_tokens is the per-request output ceiling for that tier's model:
 #   standard  16384 — the historical value; stays non-streaming.
@@ -40,35 +41,46 @@ from typing import Optional
 #
 # effort is the output_config.effort level sent to the model, or None to omit
 # output_config entirely. Standard/Advanced stay None so their request payload is
-# byte-identical to before this field existed. On Opus 5 thinking is on by
-# default and reasoning tokens are billed as output AND consume the same
-# max_tokens budget. Use high rather than xhigh after a production run exhausted
-# all 16k output tokens without producing a usable resource. The cap is now 32k.
+# byte-identical to before this field existed. On Opus 5.5 thinking is always
+# on (it cannot be disabled — {type: "disabled"} is a 400) and reasoning tokens
+# are billed as output AND consume the same max_tokens budget. Opus 5.5's API
+# default effort is "medium", so Pro must keep sending effort explicitly. Use
+# high rather than xhigh after a production run exhausted all 16k output tokens
+# without producing a usable resource. The cap is now 32k.
 TIERS = {
     "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
-    "pro":      {"model": "claude-opus-5",      "credits": 6, "label": "RPForge 2.0", "max_tokens": 32000, "effort": "high"},
+    "pro":      {"model": "claude-opus-5-5",    "credits": 6, "label": "RPForge 2.0", "max_tokens": 32000, "effort": "high"},
 }
 DEFAULT_TIER = "standard"
 
 # Fallback ceiling for any model not mapped to a tier (keeps callers safe).
 _DEFAULT_MAX_TOKENS = 16384
 
-# Models on the newer API surface (Opus 4.7/4.8, Sonnet 5, Fable 5) reject the
+# Models on the newer API surface (Opus 4.7/4.8/5/5.5, Sonnet 5, Fable 5) reject the
 # sampling parameters temperature/top_p/top_k with a 400. Callers must omit
 # temperature for these; Sonnet 4.6 and older still accept it.
 NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5",
-    "claude-opus-5",
+    "claude-opus-5", "claude-opus-5-5",
 })
 
+# Models that used to back a tier. Generations recorded under them keep grouping
+# under that tier in history and /admin/costs (their spend is still priced by
+# their own PRICING row, since usage_cost_usd prices by model id).
+LEGACY_MODEL_TIERS = {
+    "claude-opus-5": "pro",   # Pro ran Opus 5 until 2026-09-23
+}
+
 # USD per 1M tokens. cache_read ≈ 0.1× input, cache_write ≈ 1.25× input.
-# claude-opus-5 (Pro) shares Opus 4.8's rate — same $5/$25 in/out, cache derived
-# from the same 0.1×/1.25× pattern.
+# claude-opus-5-5 (Pro) is $4/$20; its cache reads are 0.05× input ($0.20), not
+# 0.1×; cache_write is the 5-minute 1.25× rate ($5). claude-opus-5 stays so
+# generations recorded before the switch are still priced correctly.
 PRICING = {
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-opus-4-8":   {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5":     {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-opus-5-5":   {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00},
 }
 
 
@@ -116,7 +128,7 @@ def model_max_tokens(model: Optional[str]) -> int:
 def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
     None to omit output_config entirely. Unknown models → None (default surface),
-    matching Standard/Advanced today. Only Pro (Opus 5) currently returns a value
+    matching Standard/Advanced today. Only Pro (Opus 5.5) currently returns a value
     ("high")."""
     for cfg in TIERS.values():
         if cfg["model"] == model:
@@ -129,11 +141,12 @@ def model_supports_temperature(model: str) -> bool:
 
 
 def tier_for_model(model: Optional[str]) -> Optional[str]:
-    """Reverse map an Anthropic model id → tier key (for admin grouping)."""
+    """Reverse map an Anthropic model id → tier key (for admin grouping).
+    Models a tier used to run (LEGACY_MODEL_TIERS) still map to that tier."""
     for key, cfg in TIERS.items():
         if cfg["model"] == model:
             return key
-    return None
+    return LEGACY_MODEL_TIERS.get(model or "")
 
 
 def usage_cost_usd(model: Optional[str], usage: Optional[dict]) -> float:

@@ -62,6 +62,26 @@ class TierConfigTest(unittest.TestCase):
         self.assertEqual(model_tiers.tier_credits("advanced"), 4)
         self.assertEqual(model_tiers.tier_model("advanced"), "claude-opus-4-8")
 
+    def test_pro_is_six_credit_opus_5_5_with_explicit_high_effort(self):
+        self.assertEqual(model_tiers.tier_credits("pro"), 6)
+        self.assertEqual(model_tiers.tier_model("pro"), "claude-opus-5-5")
+        # Opus 5.5's API default is "medium" — Pro must send "high" itself.
+        self.assertEqual(model_tiers.model_effort("claude-opus-5-5"), "high")
+        self.assertFalse(model_tiers.model_supports_temperature("claude-opus-5-5"))
+
+    def test_opus_5_5_pricing(self):
+        self.assertEqual(model_tiers.PRICING["claude-opus-5-5"],
+                         {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00})
+        usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000,
+                 "cache_read_input_tokens": 1_000_000, "cache_creation_input_tokens": 1_000_000}
+        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-opus-5-5", usage), 29.20)
+
+    def test_legacy_opus_5_generations_stay_pro_and_priced(self):
+        self.assertEqual(model_tiers.tier_for_model("claude-opus-5"), "pro")
+        self.assertEqual(model_tiers.tier_for_model("claude-opus-5-5"), "pro")
+        self.assertGreater(model_tiers.usage_cost_usd("claude-opus-5", {"output_tokens": 1000}), 0)
+        self.assertIsNone(model_tiers.tier_for_model("claude-unknown"))
+
     def test_resolve_unknown_defaults_standard(self):
         for bad in (None, "", "  ", "premium", "opus"):
             self.assertEqual(model_tiers.resolve_tier(bad), "standard", bad)
@@ -162,7 +182,7 @@ class TierDeductionTest(unittest.TestCase):
         user = make_user(db, credits=6)
         main._reserve_credits(db, user, 6)                    # gate → 0
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
-                              credits_cost=6, model="claude-opus-5")
+                              credits_cost=6, model="claude-opus-5-5")
         self.assertEqual(user.credits, 0)
         self.assertEqual(db.query(Generation).one().credits_charged, 6)
 
@@ -227,7 +247,7 @@ class OpusNoTemperatureTest(unittest.TestCase):
         self.assertIn("temperature", kw)
 
 
-# ─── Pro (Opus 5): effort + streaming + thinking-first response parsing ────────
+# ─── Pro (Opus 5.5): effort + streaming + thinking-first response parsing ────────
 
 class ProTierCallTest(unittest.TestCase):
     def _run(self, model, content):
@@ -265,11 +285,15 @@ class ProTierCallTest(unittest.TestCase):
 
     def test_pro_sets_effort_and_streams(self):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
-        _, cap = self._run("claude-opus-5", [block])
+        _, cap = self._run("claude-opus-5-5", [block])
         self.assertEqual(cap["used"], "stream")               # Pro remains streamed
         self.assertEqual(cap["output_config"], {"effort": "high"})
         self.assertEqual(cap["max_tokens"], 32000)
-        self.assertNotIn("temperature", cap)                  # Opus 5 400s on temperature
+        self.assertNotIn("temperature", cap)                  # Opus 5.5 400s on temperature
+        # Opus 5.5 400s on thinking {type: "disabled"} / budget_tokens, and has
+        # no forced tool_choice — so neither may ever be sent.
+        self.assertNotIn("thinking", cap)
+        self.assertNotIn("tool_choice", cap)
 
     def test_pro_live_stream_uses_32k_high_and_logs_actual_settings(self):
         captured = {}
@@ -304,7 +328,7 @@ class ProTierCallTest(unittest.TestCase):
 
         async def collect():
             return [event async for event in ai_generator._claude_stream(
-                [{"role": "user", "content": "delivery job"}], model="claude-opus-5"
+                [{"role": "user", "content": "delivery job"}], model="claude-opus-5-5"
             )]
 
         with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
@@ -319,15 +343,15 @@ class ProTierCallTest(unittest.TestCase):
         self.assertTrue(any("max_tokens=32000 effort=high" in line for line in logs.output))
 
     def test_thinking_block_first_is_skipped(self):
-        # Opus 5 has thinking on by default → a thinking block precedes the text.
+        # Opus 5.5 has thinking always on → a thinking block precedes the text.
         thinking = type("B", (), {"type": "thinking", "thinking": ""})()
         text_block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
-        text, _ = self._run("claude-opus-5", [thinking, text_block])
+        text, _ = self._run("claude-opus-5-5", [thinking, text_block])
         self.assertEqual(text, "=== fxmanifest.lua ===")      # NOT the thinking block
 
     def test_all_thinking_response_yields_empty(self):
         thinking = type("B", (), {"type": "thinking", "thinking": "..."})()
-        text, _ = self._run("claude-opus-5", [thinking])
+        text, _ = self._run("claude-opus-5-5", [thinking])
         self.assertEqual(text, "")                            # usability gate then rejects it
 
 

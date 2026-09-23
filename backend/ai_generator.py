@@ -482,8 +482,8 @@ def _usage_dict(usage) -> dict:
 
 def _first_text(resp) -> str:
     """The first text block's content from a Messages response. NOT
-    resp.content[0].text: models with thinking enabled — Pro's claude-opus-5 has
-    it on by default, and any future thinking-enabled tier — emit a thinking
+    resp.content[0].text: models with thinking enabled — Pro's claude-opus-5-5 has
+    it always on, and any future thinking-enabled tier — emit a thinking
     block first, so content[0] is a ThinkingBlock with no `.text`. Skip to the
     first block whose type is 'text'; '' if there is none (an all-thinking or
     empty response), which the usability gate then rejects as unusable."""
@@ -536,8 +536,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # 400 — only send it to models that still accept sampling params.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5) sets output_config.effort=high; Standard/Advanced leave effort
-    # None so their payload is unchanged. On Opus 5 thinking is on by default, so
+    # Pro (Opus 5.5) sets output_config.effort=high; Standard/Advanced leave effort
+    # None so their payload is unchanged. On Opus 5.5 thinking is always on, so
     # high reasoning is billed as output and eats the same max_tokens budget.
     if effort:
         kwargs["output_config"] = {"effort": effort}
@@ -608,7 +608,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5) → output_config.effort=high; Standard/Advanced stay unchanged.
+    # Pro (Opus 5.5) → output_config.effort=high; Standard/Advanced stay unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
 
