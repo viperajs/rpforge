@@ -28,11 +28,11 @@ def truth() -> dict:
     """Стойностите, които решават — от backend-а."""
     main = read(ROOT / "backend" / "main.py")
     tiers_src = read(ROOT / "backend" / "model_tiers.py")
-    stripe_src = read(ROOT / "backend" / "stripe_handler.py")
+    pricing_src = read(ROOT / "backend" / "pricing.py")
 
     ns: dict = {}
     exec(compile(re.search(r"TIERS = \{.*?\n\}", tiers_src, re.S).group(), "<t>", "exec"), ns)
-    exec(compile(re.search(r"CREDIT_PACKS: dict = \{.*?\n\}", stripe_src, re.S).group(), "<p>", "exec"), ns)
+    exec(compile(re.search(r"CREDIT_PACKS: dict = \{.*?\n\}", pricing_src, re.S).group(), "<p>", "exec"), ns)
 
     m = re.search(r"^TRIAL_CREDITS\s*=\s*(\d+)", main, re.M)
     return {
@@ -64,17 +64,20 @@ def check_free_claims(t: dict) -> None:
 
 
 def check_pack_prices(t: dict) -> None:
-    """Всяка цена/брой кредити в копито трябва да отговаря на CREDIT_PACKS."""
-    real = {p["credits"]: p["amount_cents"] / 100 for p in t["packs"].values()}
-    copy = read(FE / "pages" / "Home.tsx") + read(FE / "pages" / "Pricing.tsx")
-    for cr, eur in real.items():
-        # търсим „N credits" някъде в копито заедно с цената
-        if re.search(rf"\b{cr}\s+credits?\b", copy, re.I) and f"€{eur:g}" not in copy:
-            problems.append(f"копито споменава {cr} кредита, но €{eur:g} не се среща — виж CREDIT_PACKS")
-    for m in re.finditer(r"(\d+)\s+credits?\s*—\s*€([\d.]+)\s+each", copy, re.I):
-        cr, each = int(m.group(1)), float(m.group(2))
-        if cr in real and abs(real[cr] / cr - each) > 0.005:
-            problems.append(f"копито: {cr} кредита по €{each}, реално €{real[cr]/cr:.2f}")
+    """Цените идват от /credits/packs; всяка твърдо изписана цена в копито
+    трябва да е реална launch или regular цена от pricing.CREDIT_PACKS."""
+    prices = {c / 100 for p in t["packs"].values() for c in (p["regular_cents"], p["launch_cents"])}
+    per_credit = {cr: {p["regular_cents"] / 100 / cr, p["launch_cents"] / 100 / cr}
+                  for p in t["packs"].values() for cr in [p["credits"]]}
+    for f in (FE / "pages" / "Home.tsx", FE / "pages" / "Pricing.tsx"):
+        for i, line in enumerate(read(f).splitlines(), 1):
+            for m in re.finditer(r"€(\d+\.\d\d)(?!\s+each)", line):
+                if float(m.group(1)) not in prices:
+                    problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от pricing.CREDIT_PACKS")
+            for m in re.finditer(r"(\d+)\s+credits?\s*—\s*€([\d.]+)\s+each", line, re.I):
+                cr, each = int(m.group(1)), float(m.group(2))
+                if cr in per_credit and all(abs(v - each) > 0.005 for v in per_credit[cr]):
+                    problems.append(f"{f.relative_to(ROOT)}:{i}: {cr} кредита по €{each} — не отговаря на pricing.CREDIT_PACKS")
 
 
 def check_tier_costs(t: dict) -> None:
@@ -99,7 +102,7 @@ def main() -> int:
     t = truth()
     print(f"Истината от кода: TRIAL_CREDITS={t['trial']}  "
           f"тирове={ {k: v['credits'] for k, v in t['tiers'].items()} }  "
-          f"пакети={ {p['credits']: p['amount_cents']/100 for p in t['packs'].values()} }\n")
+          f"пакети={ {p['credits']: (p['launch_cents']/100, p['regular_cents']/100) for p in t['packs'].values()} }\n")
     check_free_claims(t)
     check_pack_prices(t)
     check_tier_costs(t)
