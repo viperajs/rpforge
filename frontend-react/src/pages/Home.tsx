@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import hljs from 'highlight.js/lib/core';
+import { apiFetch } from '../lib/api';
+import { parseCatalog, type Catalog, type PackKey } from '../lib/catalog';
 import lua from 'highlight.js/lib/languages/lua';
 
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
@@ -12,11 +14,26 @@ const FEATURES = [
   { icon: <Icon name="convert" />, title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
 ];
 
-const PLANS = [
-  { name: 'Starter', price: '€4.99',  blurb: 'Try the full toolkit on a real project.', bullets: ['10 credits — €0.50 each', 'All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
-  { name: 'Builder', price: '€17.99', blurb: 'For servers that ship every week.',       bullets: ['50 credits — €0.36 each', 'Save 28% per credit', 'All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
-  { name: 'Studio',  price: '€47.99', blurb: 'For networks and RP studios.',            bullets: ['150 credits — €0.32 each', 'Save 36% per credit', 'All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
+// Prices come from GET /credits/packs (backend pricing.py) — the same source
+// as the Pricing page, so the two can never show different numbers.
+const PLANS: { key: PackKey; name: string; blurb: string; bullets: string[]; popular: boolean; cta: string }[] = [
+  { key: 'starter', name: 'Starter', blurb: 'Try the full toolkit on a real project.', bullets: ['All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
+  { key: 'builder', name: 'Builder', blurb: 'For servers that ship every week.',       bullets: ['All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
+  { key: 'studio',  name: 'Studio',  blurb: 'For networks and RP studios.',            bullets: ['All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
 ];
+
+const euro = (cents: number, currency: string) =>
+  new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100);
+
+/** Price-derived bullets: per-credit cost and volume saving vs Starter at the prices that currently apply. */
+function priceBullets(catalog: Catalog, key: PackKey): string[] {
+  const pack = catalog[key];
+  const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
+  const out = [`${pack.credits} credits — ${euro(per(key), pack.currency)} each`];
+  const saving = Math.round((1 - per(key) / per('starter')) * 100);
+  if (key !== 'starter' && saving > 0) out.push(`${saving}% cheaper per credit than Starter`);
+  return out;
+}
 
 const fadeUp = {
   initial: { opacity: 0, y: 20 },
@@ -200,6 +217,11 @@ function ScriptPreview() {
 }
 
 export default function Home() {
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  useEffect(() => {
+    apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data))).catch(() => setCatalog(null));
+  }, []);
+
   return (
     <>
       {/* HERO */}
@@ -453,13 +475,25 @@ export default function Home() {
                 }`}>
                   {p.name}
                 </div>
+                {catalog?.[p.key].discount_pct ? (
+                  <span className="self-start mb-2 text-green-400 text-xs font-bold bg-green-500/10 border border-green-500/20 rounded-full px-2 py-0.5">
+                    -{catalog[p.key].discount_pct}%
+                  </span>
+                ) : null}
                 <div className="flex items-end gap-1 mb-2">
-                  <span className="text-5xl font-black text-[#f0f0f5] font-display">{p.price}</span>
+                  <span className="text-5xl font-black text-[#f0f0f5] font-display">
+                    {catalog ? euro(catalog[p.key].amount_cents, catalog[p.key].currency) : '—'}
+                  </span>
                   <span className="text-[#71717a] text-sm pb-2">one-time</span>
                 </div>
+                {catalog?.[p.key].launch_cents != null && (
+                  <div className="text-[#71717a] text-sm mb-1">
+                    {euro(catalog[p.key].regular_cents, catalog[p.key].currency)} after launch
+                  </div>
+                )}
                 <p className="text-[#71717a] text-sm mb-6">{p.blurb}</p>
                 <ul className="space-y-2.5 flex-1">
-                  {p.bullets.map((b) => (
+                  {[...(catalog ? priceBullets(catalog, p.key) : []), ...p.bullets].map((b) => (
                     <li key={b} className="flex items-center gap-2.5 text-sm text-[#c4c4d4]">
                       <span className="text-orange-400 text-base"><Icon name="check" /></span> {b}
                     </li>
@@ -495,7 +529,7 @@ export default function Home() {
             Ready to <span className="text-gradient">Build?</span>
           </h2>
           <p className="text-[#71717a] text-lg mb-10">
-            Join FiveM server owners using AI to build complete resources — €5 for 10, no subscription.
+            Join FiveM server owners using AI to build complete resources — {catalog ? `${euro(catalog.starter.amount_cents, catalog.starter.currency)} for ${catalog.starter.credits} credits` : 'prepaid credits'}, no subscription.
           </p>
           <Link to="/generator" className="btn-primary text-lg px-12 py-4 glow-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
