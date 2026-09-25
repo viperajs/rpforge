@@ -1,0 +1,99 @@
+import { useState } from 'react';
+import Icon from '../Icon';
+import { useT } from '../../lib/i18n';
+import { groupByDay, type ConversationSummary } from '../../lib/chat';
+
+interface Props {
+  conversations: ConversationSummary[];
+  activeId: number | null;
+  open: boolean;
+  onClose: () => void;
+  onSelect: (id: number) => void;
+  onNew: () => void;
+  onRename: (id: number, title: string) => void;
+  onDelete: (id: number) => void;
+}
+
+/** Saved chats. A drawer below md (768px); delete takes two clicks instead of a
+ * browser confirm() dialog. */
+export default function ChatSidebar({ conversations, activeId, open, onClose, onSelect, onNew, onRename, onDelete }: Props) {
+  const t = useT();
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+
+  return (
+    <>
+      {open && <div className="chat-scrim md:hidden" onClick={onClose} aria-hidden="true" />}
+      <aside className={`chat-sidebar ${open ? 'is-open' : ''}`} aria-label={t('chat.sidebar.open')}>
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn-primary flex-1 text-sm" onClick={onNew}>+ {t('chat.new')}</button>
+          <button type="button" className="chat-icon-btn md:hidden" onClick={onClose} aria-label={t('nav.closeMenu')}>
+            <Icon name="close" />
+          </button>
+        </div>
+        <nav className="mt-4 flex-1 overflow-y-auto">
+          {groupByDay(conversations).map((group) => (
+            <div key={group.key} className="mb-4">
+              <p className="chat-group-label">{t(`chat.${group.key}`)}</p>
+              <ul>
+                {group.items.map((c) => (
+                  <li key={c.id} className={`chat-conv ${c.id === activeId ? 'is-active' : ''}`}>
+                    {editing === c.id ? (
+                      <form
+                        className="flex-1 p-1"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const title = draft.trim();
+                          if (title) onRename(c.id, title);
+                          setEditing(null);
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          className="chat-rename"
+                          value={draft}
+                          maxLength={120}
+                          aria-label={t('chat.rename')}
+                          onChange={(e) => setDraft(e.target.value)}
+                          onBlur={() => setEditing(null)}
+                        />
+                      </form>
+                    ) : (
+                      <button type="button" className="chat-conv-title" onClick={() => onSelect(c.id)} title={c.title}>
+                        {c.title}
+                      </button>
+                    )}
+                    {editing !== c.id && (
+                      <div className="chat-conv-actions">
+                        <button
+                          type="button"
+                          className="chat-icon-btn"
+                          onClick={() => { setEditing(c.id); setDraft(c.title); setConfirmId(null); }}
+                        >
+                          {t('chat.rename')}
+                        </button>
+                        <button
+                          type="button"
+                          className="chat-icon-btn"
+                          aria-label={t('chat.delete')}
+                          onClick={() => {
+                            if (confirmId === c.id) { onDelete(c.id); setConfirmId(null); }
+                            else setConfirmId(c.id);
+                          }}
+                          onBlur={() => setConfirmId((id) => (id === c.id ? null : id))}
+                        >
+                          {confirmId === c.id ? t('chat.confirmDelete') : <Icon name="close" />}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </aside>
+    </>
+  );
+}
