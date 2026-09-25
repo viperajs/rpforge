@@ -546,4 +546,11 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .chat-sidebar.is-open { transform: none; }
   .chat-examples { grid-template-columns: minmax(0, 1fr); }
   .chat-bubble-user { max-width: 90%; }
+  /* Composer is ~360px tall at 375px otherwise — drop the free-plan hint and
+     shrink the select labels down to just their <select> (font-size: 0 on the
+     label zeroes its own text node; the <select> keeps its explicit 0.75rem
+     and stays screen-reader accessible via aria-label). */
+  .chat-hint { display: none; }
+  .chat-select-label { font-size: 0; }
+  .chat-select-label .chat-select { font-size: 0.75rem; }
 }

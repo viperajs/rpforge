@@ -112,7 +112,7 @@ export default function ScriptForge() {
 
   const tierCost = tiers[tier]?.credits ?? 1;
   const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
-  const hasBuild = messages.some((m) => m.kind === 'build');
+  const hasBuild = messages.some((m) => m.kind === 'build' || m.kind === 'convert');
   const buildLabel = `${hasBuild ? t('chat.rebuild') : t('chat.build')} · ${creditsText(tierCost)}`;
 
   async function run(input: RunInput, opts: { userText?: string; cost: number }) {
@@ -216,6 +216,7 @@ export default function ScriptForge() {
                 buildLabel={buildLabel}
                 canBuild={!busy}
                 onBuild={() => run({ action: 'build' }, { cost: tierCost })}
+                resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
               />
             )}
           </div>

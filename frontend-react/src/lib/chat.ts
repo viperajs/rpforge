@@ -94,7 +94,13 @@ export function groupByDay(
 // the server never receives the archive itself.
 const ZIP_ALLOWED_EXT = new Set(['lua', 'html', 'css', 'js', 'json', 'md', 'sql', 'cfg']);
 
-export async function zipToBlocks(file: File): Promise<{ code: string; count: number }> {
+// Keep a whole-resource paste well under what a single Advanced-tier Claude
+// call can usefully convert in one go — the Composer refuses to attach more
+// than this and tells the user why, rather than sending it and letting the
+// model truncate.
+export const MAX_CONVERT_CHARS = 250000;
+
+export async function zipToBlocks(file: File): Promise<{ code: string; count: number; tooLarge: boolean }> {
   const zip = await JSZip.loadAsync(file);
   const entries = Object.values(zip.files).filter((f) => {
     if (f.dir || f.name.startsWith('__MACOSX/')) return false;
@@ -103,7 +109,8 @@ export async function zipToBlocks(file: File): Promise<{ code: string; count: nu
   });
   const blocks: string[] = [];
   for (const f of entries) blocks.push(`=== ${f.name} ===\n${await f.async('string')}`);
-  return { code: blocks.join('\n\n'), count: blocks.length };
+  const code = blocks.join('\n\n');
+  return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
 }
 
 // Mirrors ai_generator._FILE_BLOCK_RE closely enough for a price preview; the

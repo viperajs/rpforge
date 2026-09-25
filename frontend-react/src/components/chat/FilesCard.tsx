@@ -37,8 +37,12 @@ export default function FilesCard({ files, title, generationId }: {
   if (!file) return null;
 
   async function copy() {
-    await navigator.clipboard.writeText(file.content);
-    show(t('chat.copied'), 'success');
+    try {
+      await navigator.clipboard.writeText(file.content);
+      show(t('chat.copied'), 'success');
+    } catch {
+      show(t('chat.copyFailed'), 'error');
+    }
   }
 
   async function downloadZip() {

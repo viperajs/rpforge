@@ -10,12 +10,13 @@ interface Props {
   buildLabel: string;
   canBuild: boolean;
   onBuild: () => void;
+  resourceTitle: string;
 }
 
 /** The thread: user bubbles on the right, assistant replies as plain text on
  * the left, the Build button under the latest plan, and a live row while a
  * stream is open. */
-export default function MessageList({ messages, stream, buildLabel, canBuild, onBuild }: Props) {
+export default function MessageList({ messages, stream, buildLabel, canBuild, onBuild, resourceTitle }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const latestPlanId = [...messages].reverse().find((m) => m.kind === 'plan')?.id ?? null;
 
@@ -33,6 +34,7 @@ export default function MessageList({ messages, stream, buildLabel, canBuild, on
           buildLabel={buildLabel}
           canBuild={canBuild}
           onBuild={onBuild}
+          resourceTitle={resourceTitle}
         />
       ))}
       {stream && <StreamingRow stream={stream} />}
@@ -41,12 +43,13 @@ export default function MessageList({ messages, stream, buildLabel, canBuild, on
   );
 }
 
-function MessageRow({ m, showBuild, buildLabel, canBuild, onBuild }: {
+function MessageRow({ m, showBuild, buildLabel, canBuild, onBuild, resourceTitle }: {
   m: ChatMessage;
   showBuild: boolean;
   buildLabel: string;
   canBuild: boolean;
   onBuild: () => void;
+  resourceTitle: string;
 }) {
   if (m.role === 'user') {
     return (
@@ -79,7 +82,7 @@ function MessageRow({ m, showBuild, buildLabel, canBuild, onBuild }: {
   return (
     <div className="chat-row">
       <div className="chat-assistant">
-        <FilesCard files={m.files || []} title={m.title || ''} generationId={m.generation_id} />
+        <FilesCard files={m.files || []} title={resourceTitle || m.title || ''} generationId={m.generation_id} />
       </div>
     </div>
   );

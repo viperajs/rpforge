@@ -2,10 +2,17 @@ import { useRef, useState } from 'react';
 import Icon from '../Icon';
 import { useT } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
-import { countFileBlocks, zipToBlocks } from '../../lib/chat';
+import { countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
 import type { ModelTiers } from '../../types';
 
 const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'];
+
+/** The first framework in the list that isn't `target` — used to auto-switch
+ * the "from" framework away from the target whenever they'd otherwise collide
+ * (see F5: when code is attached with from === framework). */
+function firstOtherFramework(target: string): string {
+  return FRAMEWORKS.find((f) => f !== target) ?? FRAMEWORKS[0];
+}
 
 interface Props {
   framework: string;
@@ -56,6 +63,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
     setPasting(true);
     setCode('');
     setCodeLabel(t('chat.pastedCode'));
+    if (from === framework) setFrom(firstOtherFramework(framework));
   }
 
   function submit() {
@@ -75,11 +83,13 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
     e.target.value = '';
     if (!file) return;
     try {
-      const { code: blocks, count } = await zipToBlocks(file);
+      const { code: blocks, count, tooLarge } = await zipToBlocks(file);
       if (!count) { show(t('chat.noCodeFiles'), 'error'); return; }
+      if (tooLarge) { show(t('chat.tooLarge'), 'error'); return; }
       setPasting(false);
       setCode(blocks);
       setCodeLabel(`${file.name} · ${count} ${t('chat.filesAttached')}`);
+      if (from === framework) setFrom(firstOtherFramework(framework));
     } catch {
       show(t('chat.noCodeFiles'), 'error');
     }
@@ -93,6 +103,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
         <textarea
           className="chat-paste"
           rows={6}
+          maxLength={MAX_CONVERT_CHARS}
           placeholder={t('chat.pastePlaceholder')}
           value={code ?? ''}
           onChange={(e) => { setCode(e.target.value); setCodeLabel(t('chat.pastedCode')); }}
@@ -138,21 +149,36 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
           {converting && (
             <label className="chat-select-label">
               {t('chat.from')}
-              <select className="chat-select" value={from} onChange={(e) => setFrom(e.target.value)}>
+              <select
+                className="chat-select"
+                value={from}
+                aria-label={t('chat.from')}
+                onChange={(e) => setFrom(e.target.value)}
+              >
                 {FRAMEWORKS.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
             </label>
           )}
           <label className="chat-select-label">
             {converting ? t('chat.convertTo') : t('chat.framework')}
-            <select className="chat-select" value={framework} onChange={(e) => onFramework(e.target.value)}>
+            <select
+              className="chat-select"
+              value={framework}
+              aria-label={converting ? t('chat.convertTo') : t('chat.framework')}
+              onChange={(e) => onFramework(e.target.value)}
+            >
               {FRAMEWORKS.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
           </label>
           {!converting && (
             <label className="chat-select-label">
               {t('chat.model')}
-              <select className="chat-select" value={tier} onChange={(e) => onTier(e.target.value)}>
+              <select
+                className="chat-select"
+                value={tier}
+                aria-label={t('chat.model')}
+                onChange={(e) => onTier(e.target.value)}
+              >
                 {Object.entries(tiers).map(([key, opt]) => (
                   <option key={key} value={key}>
                     {opt.label} · {credits(opt.credits)}{key === 'standard' ? ' ⚠' : ''}
@@ -169,6 +195,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
         </button>
       </div>
       {!converting && tier === 'standard' && <p role="alert" className="chat-warning">⚠ {t('sf.model.standard.issue')}</p>}
+      {converting && from === framework && <p role="alert" className="chat-warning">⚠ {t('chat.sameFramework')}</p>}
       {!converting && <p className="chat-hint">{t('chat.planFree')}</p>}
     </form>
   );
