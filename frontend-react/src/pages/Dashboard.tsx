@@ -21,10 +21,10 @@ import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
-  lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />,
+  lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />,
 };
 const TYPE_LABELS: Record<string, string> = {
-  lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Convert', from_prompt: 'AI Generated', script_prompt: 'Script Prompt',
+  lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Convert', from_prompt: 'AI Generated', script_prompt: 'Script Prompt', chat_plan: 'Chat plan',
 };
 
 export default function Dashboard() {
@@ -114,7 +114,7 @@ export default function Dashboard() {
         <div className="flex flex-wrap gap-2">
           <button onClick={() => exportAll('txt')} className="btn-ghost text-sm">{t('dash.export.txt')}</button>
           <button onClick={() => exportAll('json')} className="btn-ghost text-sm">{t('dash.export.json')}</button>
-          <Link to="/generator" className="btn-primary text-sm">{t('dash.newGeneration')}</Link>
+          <Link to="/scriptforge" className="btn-primary text-sm">{t('dash.newGeneration')}</Link>
         </div>
       </div>
 
@@ -159,7 +159,7 @@ export default function Dashboard() {
           <div className="px-5 py-12 text-center">
             <div className="text-4xl mb-3"><Icon name="inbox" /></div>
             <p className="text-gray-500">{t('dash.empty')}</p>
-            <Link to="/generator" className="btn-primary mt-4 inline-flex text-sm">{t('dash.empty.cta')}</Link>
+            <Link to="/scriptforge" className="btn-primary mt-4 inline-flex text-sm">{t('dash.empty.cta')}</Link>
           </div>
         )}
 

@@ -47,7 +47,6 @@ export default function Footer() {
         <nav className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[#71717a]">
           <Link to="/" className="footer-link">Home</Link>
           <Link to="/pricing" className="footer-link">Pricing</Link>
-          <Link to="/generator" className="footer-link">Generator</Link>
           <Link to="/scriptforge" className="footer-link">ScriptForge</Link>
           <Link to="/dashboard" className="footer-link">Dashboard</Link>
           <Link to="/terms" className="footer-link">Terms</Link>

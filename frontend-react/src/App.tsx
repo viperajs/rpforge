@@ -1,13 +1,11 @@
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './lib/auth';
 import { I18nProvider } from './lib/i18n';
 import { ToastProvider } from './lib/toast';
-import { GenerationProvider } from './lib/generation';
 import { RouteSeo } from './lib/seo';
 import Layout from './components/Layout';
 import Home from './pages/Home';
 import Pricing from './pages/Pricing';
-import Generator from './pages/Generator';
 import ScriptForge from './pages/ScriptForge';
 import Dashboard from './pages/Dashboard';
 import Admin from './pages/Admin';
@@ -19,13 +17,12 @@ export default function App() {
     <I18nProvider>
     <AuthProvider>
       <ToastProvider>
-        <GenerationProvider>
         <RouteSeo />
         <Layout>
           <Routes>
             <Route path="/"             element={<Home />} />
             <Route path="/pricing"      element={<Pricing />} />
-            <Route path="/generator"    element={<Generator />} />
+            <Route path="/generator"    element={<Navigate to="/scriptforge" replace />} />
             <Route path="/scriptforge"  element={<ScriptForge />} />
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
@@ -36,7 +33,6 @@ export default function App() {
             <Route path="*"             element={<Home />} />
           </Routes>
         </Layout>
-        </GenerationProvider>
       </ToastProvider>
     </AuthProvider>
     </I18nProvider>

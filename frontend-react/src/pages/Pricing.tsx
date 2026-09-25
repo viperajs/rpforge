@@ -359,7 +359,7 @@ export default function Pricing() {
         </div>
 
         <div className="mt-16 text-center">
-          <Link to="/generator" className="btn-ghost text-sm">
+          <Link to="/scriptforge" className="btn-ghost text-sm">
             Explore the generators first →
           </Link>
         </div>

@@ -2,7 +2,6 @@ import Icon from './Icon';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../lib/auth';
-import { useGeneration } from '../lib/generation';
 import { useEffect, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
@@ -12,7 +11,6 @@ import { useT } from '../lib/i18n';
 const LINKS: { to: string; key: string; end?: boolean; adminOnly?: boolean }[] = [
   { to: '/', key: 'nav.home', end: true },
   { to: '/pricing', key: 'nav.pricing' },
-  { to: '/generator', key: 'nav.promptBuilder' },
   { to: '/scriptforge', key: 'nav.scriptforge' },
   { to: '/dashboard', key: 'nav.dashboard' },
   { to: '/admin', key: 'nav.admin', adminOnly: true },
@@ -20,7 +18,6 @@ const LINKS: { to: string; key: string; end?: boolean; adminOnly?: boolean }[] =
 
 export default function Navbar() {
   const { user, logout } = useAuth();
-  const { isGenerating } = useGeneration();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
@@ -62,16 +59,6 @@ export default function Navbar() {
           </div>
 
           <div className="flex items-center gap-2 min-w-0">
-            {isGenerating && (
-              <Link
-                to="/scriptforge"
-                title="A ScriptForge generation is still running — click to view"
-                className="flex items-center gap-1.5 text-xs font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-full px-2.5 sm:px-3 py-1.5"
-              >
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse flex-shrink-0" />
-                <span className="hidden sm:inline">{t('nav.generating')}</span>
-              </Link>
-            )}
             {user ? (
               <>
                 {/* Credit balance stays visible at every width. */}

@@ -16,7 +16,7 @@ export default function Layout({
     <div className="min-h-screen flex flex-col">
       <Navbar />
       <main className="flex-1 relative z-10"><EmailVerification key={pathname} compact={pathname !== '/dashboard'} />{children}</main>
-      {!hideFooter && <Footer />}
+      {!hideFooter && pathname !== '/scriptforge' && <Footer />}
     </div>
   );
 }

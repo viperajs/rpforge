@@ -108,12 +108,6 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       'Describe a FiveM resource in plain English and get a validated multi-file Lua script, or paste an existing one and convert it between ESX, QBCore and Qbox.',
     path: '/scriptforge',
   },
-  '/generator': {
-    title: 'Prompt Builder — Turn an Idea Into a FiveM Prompt | RP Forge',
-    description:
-      'Type an idea like "a drug script" and the Prompt Builder expands it into a detailed, framework-aware FiveM generation prompt before you spend a credit.',
-    path: '/generator',
-  },
   '/pricing': {
     title: 'Pricing — Prepaid RP Forge Credits',
     description:
