@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
 import UpgradeModal from '../components/UpgradeModal';
@@ -48,6 +48,15 @@ export default function ScriptForge() {
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const busy = stream !== null;
+  // Keeps the conversation id a still-running stream is tied to, so its
+  // completion never overwrites a different conversation the user switched to
+  // in the meantime. A plain variable (not state) — read only inside run()'s
+  // finally, never rendered.
+  const activeIdRef = useRef<number | null>(null);
+  // Synchronous double-submit guard: `busy` only flips true after `await
+  // createConversation`, so a fast double-click before that await resolves
+  // isn't caught by `busy` alone.
+  const inFlight = useRef(false);
 
   useEffect(() => {
     apiFetch<ModelTiers>('/models/tiers').then(setTiers).catch(() => { /* keep fallback */ });
@@ -61,12 +70,18 @@ export default function ScriptForge() {
   useEffect(() => { refreshList(); }, [refreshList]);
 
   useEffect(() => {
-    if (!token) { setActiveId(null); setMessages([]); }
+    if (!token) { setActive(null); setMessages([]); }
   }, [token]);
 
-  async function openConversation(id: number) {
-    setSidebarOpen(false);
+  function setActive(id: number | null) {
+    activeIdRef.current = id;
     setActiveId(id);
+  }
+
+  async function openConversation(id: number) {
+    if (busy) return;
+    setSidebarOpen(false);
+    setActive(id);
     try {
       const c = await getConversation(id);
       setMessages(c.messages);
@@ -78,7 +93,8 @@ export default function ScriptForge() {
   }
 
   function newChat() {
-    setActiveId(null);
+    if (busy) return;
+    setActive(null);
     setMessages([]);
     setSidebarOpen(false);
   }
@@ -102,6 +118,8 @@ export default function ScriptForge() {
   async function run(input: RunInput, opts: { userText?: string; cost: number }) {
     if (!token) { setAuthMode('register'); return; }
     if (opts.cost > 0 && credits !== null && credits < opts.cost) { setUpgradeOpen(true); return; }
+    if (inFlight.current) return;
+    inFlight.current = true;
 
     let id: number;
     let localError: ChatMessage | null = null;
@@ -109,9 +127,10 @@ export default function ScriptForge() {
       id = activeId ?? (await createConversation(framework, tier)).id;
     } catch (e) {
       setMessages((m) => [...m, localMessage('assistant', 'error', e instanceof ApiError ? e.message : t('chat.connectionLost'))]);
+      inFlight.current = false;
       return;
     }
-    if (activeId === null) setActiveId(id);
+    if (activeId === null) setActive(id);
 
     if (opts.userText) setMessages((m) => [...m, localMessage('user', 'text', opts.userText!)]);
     setStream({ kind: input.action, text: '', files: [] });
@@ -128,13 +147,17 @@ export default function ScriptForge() {
       else localError = localMessage('assistant', 'error', e instanceof ApiError ? e.message : t('chat.connectionLost'));
     } finally {
       setStream(null);
+      inFlight.current = false;
       notifyCreditsChanged();
       refreshList();
       try {
         const c = await getConversation(id);
-        setMessages(localError ? [...c.messages, localError] : c.messages);
+        // Only apply the reload if the user is still on this conversation —
+        // otherwise this stream's completion would clobber whatever thread
+        // they've since switched to.
+        if (activeIdRef.current === id) setMessages(localError ? [...c.messages, localError] : c.messages);
       } catch {
-        if (localError) setMessages((m) => [...m, localError!]);
+        if (localError && activeIdRef.current === id) setMessages((m) => [...m, localError!]);
       }
     }
   }
@@ -149,6 +172,7 @@ export default function ScriptForge() {
             conversations={conversations}
             activeId={activeId}
             open={sidebarOpen}
+            busy={busy}
             onClose={() => setSidebarOpen(false)}
             onSelect={openConversation}
             onNew={newChat}

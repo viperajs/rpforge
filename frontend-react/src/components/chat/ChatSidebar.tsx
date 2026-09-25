@@ -7,6 +7,7 @@ interface Props {
   conversations: ConversationSummary[];
   activeId: number | null;
   open: boolean;
+  busy: boolean;
   onClose: () => void;
   onSelect: (id: number) => void;
   onNew: () => void;
@@ -15,8 +16,10 @@ interface Props {
 }
 
 /** Saved chats. A drawer below md (768px); delete takes two clicks instead of a
- * browser confirm() dialog. */
-export default function ChatSidebar({ conversations, activeId, open, onClose, onSelect, onNew, onRename, onDelete }: Props) {
+ * browser confirm() dialog. While a stream is in flight, switching/renaming/
+ * deleting conversations is disabled — the running stream is tied to the
+ * conversation that was active when it started (see ScriptForge.tsx). */
+export default function ChatSidebar({ conversations, activeId, open, busy, onClose, onSelect, onNew, onRename, onDelete }: Props) {
   const t = useT();
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
@@ -27,7 +30,7 @@ export default function ChatSidebar({ conversations, activeId, open, onClose, on
       {open && <div className="chat-scrim md:hidden" onClick={onClose} aria-hidden="true" />}
       <aside className={`chat-sidebar ${open ? 'is-open' : ''}`} aria-label={t('chat.sidebar.open')}>
         <div className="flex items-center gap-2">
-          <button type="button" className="btn-primary flex-1 text-sm" onClick={onNew}>+ {t('chat.new')}</button>
+          <button type="button" className="btn-primary flex-1 text-sm" disabled={busy} onClick={onNew}>+ {t('chat.new')}</button>
           <button type="button" className="chat-icon-btn md:hidden" onClick={onClose} aria-label={t('nav.closeMenu')}>
             <Icon name="close" />
           </button>
@@ -60,7 +63,7 @@ export default function ChatSidebar({ conversations, activeId, open, onClose, on
                         />
                       </form>
                     ) : (
-                      <button type="button" className="chat-conv-title" onClick={() => onSelect(c.id)} title={c.title}>
+                      <button type="button" className="chat-conv-title" disabled={busy} onClick={() => onSelect(c.id)} title={c.title}>
                         {c.title}
                       </button>
                     )}
@@ -69,6 +72,7 @@ export default function ChatSidebar({ conversations, activeId, open, onClose, on
                         <button
                           type="button"
                           className="chat-icon-btn"
+                          disabled={busy}
                           onClick={() => { setEditing(c.id); setDraft(c.title); setConfirmId(null); }}
                         >
                           {t('chat.rename')}
@@ -76,6 +80,7 @@ export default function ChatSidebar({ conversations, activeId, open, onClose, on
                         <button
                           type="button"
                           className="chat-icon-btn"
+                          disabled={busy}
                           aria-label={t('chat.delete')}
                           onClick={() => {
                             if (confirmId === c.id) { onDelete(c.id); setConfirmId(null); }
