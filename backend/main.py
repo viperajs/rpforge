@@ -1249,10 +1249,14 @@ def _chat_on_finish(db: Session, conversation_id: int, kind: str):
     return _finish
 
 
-async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int, input_params: dict):
-    """SSE body for a free plan message. Same shape as _sse_response but no
-    credit hold: the plan is recorded as a 0-credit `chat_plan` generation (so
-    its Sonnet spend shows in /admin/costs and it counts toward the daily cap)."""
+async def _chat_plan_sse(events, db: Session, conversation_id: int, generation_id: int):
+    """SSE body for a free plan message. The `chat_plan` Generation row (id=
+    generation_id) was already INSERTed by _chat_plan before this generator
+    started running — before the cap check's result could possibly be stale —
+    so a disconnect mid-stream (CancelledError/GeneratorExit, a BaseException
+    that bypasses `except Exception` below) still leaves that row in place and
+    counts toward the daily cap. This function only ever UPDATEs that one row;
+    it never inserts a second."""
     try:
         result = None
         async for kind, payload in events:
@@ -1262,9 +1266,20 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                 result = payload
         if not result or not (result.get("prompt") or "").strip():
             raise UnusableOutputError("the planner returned an empty plan")
-        user = db.get(User, user_id)
-        _save_generation(db, user, chat_store.PLAN_GENERATION_TYPE, input_params, result,
-                         credits_cost=0, model=result.get("model"), usage=result.get("usage"))
+        gen = db.get(Generation, generation_id)
+        usage = result.get("usage")
+        gen.output = json.dumps(result)
+        gen.model = result.get("model")
+        gen.token_usage = json.dumps(usage) if usage else None
+        db.commit()
+        u = usage or {}
+        logger.info(
+            "generation.billed type=%s tier=%s model=%s input=%s output=%s "
+            "cache_read=%s stop_reason=%s credits_charged=%s",
+            chat_store.PLAN_GENERATION_TYPE, tier_for_model(gen.model), gen.model,
+            u.get("input_tokens", 0), u.get("output_tokens", 0),
+            u.get("cache_read_input_tokens", 0), "end_turn", 0,
+        )
         msg = chat_store.add_message(db, conversation_id, "assistant", "plan", result["prompt"])
         yield _sse({"type": "done", "chat_message": chat_store.serialize_message(db, msg)})
     except Exception as e:
@@ -1273,9 +1288,14 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
         else:
             logger.exception("chat plan failed")
             text = "Planning failed. Plans are free — nothing was charged. Please try again."
-        user = db.get(User, user_id)
-        _save_generation(db, user, chat_store.PLAN_GENERATION_TYPE, input_params, None, credits_cost=0,
-                         model=getattr(e, "model", None), usage=getattr(e, "usage", None))
+        gen = db.get(Generation, generation_id)
+        model = getattr(e, "model", None)
+        usage = getattr(e, "usage", None)
+        if model:
+            gen.model = model
+        if usage:
+            gen.token_usage = json.dumps(usage)
+        db.commit()
         msg = chat_store.add_message(db, conversation_id, "assistant", "error", text)
         yield _sse({"type": "error", "message": text, "chat_message": chat_store.serialize_message(db, msg)})
 
@@ -1298,13 +1318,32 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
             "limit": limit,
         })
     previous = chat_store.latest_plan(msgs)
-    idea = chat_store.first_user_text(msgs) or text
+    # No previous plan (first message in the thread, or every earlier plan
+    # failed) means there is nothing to revise — the CURRENT message is the
+    # idea, not the thread's stale first_user_text, otherwise a fresh idea
+    # after a failed first plan (or in a thread that started with a convert)
+    # would be silently dropped in favour of the old one.
+    if previous:
+        idea = chat_store.first_user_text(msgs) or text
+        revision = text
+    else:
+        idea = text
+        revision = None
     _set_title_if_new(conv, text)
     chat_store.add_message(db, conv.id, "user", "text", text)
-    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous,
-                                         revision=text if previous else None)
     input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text}
-    return StreamingResponse(_chat_plan_sse(events, db, user.id, conv.id, input_params),
+    # INSERT the chat_plan Generation row now — before streaming starts — so a
+    # disconnect mid-stream still leaves a row that counts toward the daily
+    # cap (see _chat_plan_sse). Mirrors _save_generation's bookkeeping (one
+    # row, one generations_used bump); _chat_plan_sse only ever UPDATEs it.
+    gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE,
+                     input_params=json.dumps(input_params), output=None, credits_charged=0)
+    db.add(gen)
+    user.generations_used += 1
+    db.commit()
+    db.refresh(gen)
+    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision)
+    return StreamingResponse(_chat_plan_sse(events, db, conv.id, gen.id),
                              media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
@@ -1315,18 +1354,26 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     model = tier_model(tier)
     cost = tier_credits(tier)
     _reserve_credits(db, user, cost)
-    prior = chat_store.latest_files(db, msgs)
-    if prior:
-        events = stream_edit_script(prior, plan, req.framework, model=model)
-    else:
-        events = stream_generate_script(plan, req.framework, "", model=model)
-    input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
-                    "description": plan, "edit": bool(prior)}
-    return StreamingResponse(
-        _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
-                      on_finish=_chat_on_finish(db, conv.id, "build")),
-        media_type="text/event-stream", headers=_SSE_HEADERS,
-    )
+    # Everything from here to the StreamingResponse being built can still raise
+    # (a DB error reading `latest_files`, a bug constructing the generator) —
+    # that's after the hold was taken but before _sse_response exists to
+    # release it on completion, so an exception here must refund by hand.
+    try:
+        prior = chat_store.latest_files(db, msgs)
+        if prior:
+            events = stream_edit_script(prior, plan, req.framework, model=model)
+        else:
+            events = stream_generate_script(plan, req.framework, "", model=model)
+        input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
+                        "description": plan, "edit": bool(prior)}
+        return StreamingResponse(
+            _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
+                          on_finish=_chat_on_finish(db, conv.id, "build")),
+            media_type="text/event-stream", headers=_SSE_HEADERS,
+        )
+    except BaseException:
+        _refund_credits(db, user, cost)
+        raise
 
 
 def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest):
@@ -1342,17 +1389,25 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     model = tier_model(tier)
     cost = tier_credits(tier)
     _reserve_credits(db, user, cost)
-    label = (req.text or "").strip() or f"Convert {source} → {req.framework}"
-    _set_title_if_new(conv, label)
-    chat_store.add_message(db, conv.id, "user", "text", label)
-    events = stream_convert_script(code, source, req.framework, model=model)
-    input_params = {"conversation_id": conv.id, "from_framework": source,
-                    "to_framework": req.framework, "chars": len(code)}
-    return StreamingResponse(
-        _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
-                      on_finish=_chat_on_finish(db, conv.id, "convert")),
-        media_type="text/event-stream", headers=_SSE_HEADERS,
-    )
+    # See _chat_build's matching comment: anything raised between the reserve
+    # and the StreamingResponse existing (here, chat_store.add_message included)
+    # would otherwise leak the hold, since _sse_response isn't running yet to
+    # release it.
+    try:
+        label = (req.text or "").strip() or f"Convert {source} → {req.framework}"
+        _set_title_if_new(conv, label)
+        chat_store.add_message(db, conv.id, "user", "text", label)
+        events = stream_convert_script(code, source, req.framework, model=model)
+        input_params = {"conversation_id": conv.id, "from_framework": source,
+                        "to_framework": req.framework, "chars": len(code)}
+        return StreamingResponse(
+            _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
+                          on_finish=_chat_on_finish(db, conv.id, "convert")),
+            media_type="text/event-stream", headers=_SSE_HEADERS,
+        )
+    except BaseException:
+        _refund_credits(db, user, cost)
+        raise
 
 
 @app.post("/chat/conversations/{conversation_id}/message", tags=["chat"])

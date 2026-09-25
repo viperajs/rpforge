@@ -487,6 +487,14 @@ async def fake_plan_fail(idea, framework, previous_plan=None, revision=None):
                                            usage={"output_tokens": 4096}, model="claude-sonnet-4-6")
 
 
+async def fake_plan_disconnect(idea, framework, previous_plan=None, revision=None):
+    # Simulates a client disconnect mid-stream: CancelledError/GeneratorExit are
+    # BaseException, not Exception, so _chat_plan_sse's `except Exception` does
+    # not catch this — it propagates out of the SSE body entirely.
+    yield "chunk", "PLAN "
+    raise asyncio.CancelledError()
+
+
 def _script_result(model):
     return {"title": "Drug lab", "framework": "QBCore",
             "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},
@@ -584,6 +592,42 @@ class ChatMessageEndpointTest(ChatApiBase):
         gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
         self.assertIsNone(gen.output)
 
+    def test_successful_plan_leaves_exactly_one_row_with_output(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab with 3 stations"))
+        rows = self.db.query(Generation).filter(Generation.type == "chat_plan").all()
+        self.assertEqual(len(rows), 1)
+        self.assertIsNotNone(rows[0].output)
+        self.assertEqual(rows[0].credits_charged, 0)
+
+    def test_plan_disconnect_still_counts_against_daily_cap(self):
+        # The stream never reaches a 'done' event — it raises CancelledError,
+        # a BaseException that bypasses _chat_plan_sse's `except Exception` —
+        # simulating a client that disconnected mid-plan. The chat_plan row
+        # must already exist (inserted before streaming started) so it still
+        # counts toward PLAN_DAILY_LIMIT.
+        with mock.patch.dict(os.environ, {"PLAN_DAILY_LIMIT": "1"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_disconnect):
+            r1 = self.send(action="plan", text="drug lab")
+        self.assertEqual(r1.status_code, 200)
+        rows = self.db.query(Generation).filter(Generation.type == "chat_plan").all()
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0].output)
+        with mock.patch.dict(os.environ, {"PLAN_DAILY_LIMIT": "1"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            r2 = self.send(action="plan", text="add cooldown")
+        self.assertEqual(r2.status_code, 429)
+        # Still exactly one row — the cap blocked a second insert.
+        self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 1)
+
+    def test_new_idea_used_after_failed_first_plan(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_fail):
+            self.events(self.send(action="plan", text="bad idea"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="weed farm with 3 stations"))
+        self.assertEqual(fake_plan_ok.calls[-1],
+                         {"idea": "weed farm with 3 stations", "previous_plan": None, "revision": None})
+
     # ── build ───────────────────────────────────────────────────────────────
     def test_build_without_plan_is_400(self):
         self.assertEqual(self.send(action="build", model="advanced").status_code, 400)
@@ -630,6 +674,16 @@ class ChatMessageEndpointTest(ChatApiBase):
         self.assertEqual(r.status_code, 402)
         self.assertEqual(len(chat_store.messages_for(self.db, self.cid)), before)
 
+    def test_build_exception_after_reserve_refunds_credits(self):
+        # An error raised AFTER the credit hold but BEFORE the StreamingResponse
+        # exists (so _sse_response never runs to release it) must not leak the
+        # hold: _chat_build's try/except BaseException refunds it by hand.
+        self.seed_plan()
+        with mock.patch.object(chat_store, "latest_files", side_effect=RuntimeError("db down")):
+            with self.assertRaises(RuntimeError):
+                self.send(action="build", model="advanced")
+        self.assertEqual(self.reload_user().credits, 5)
+
     # ── convert ─────────────────────────────────────────────────────────────
     def test_convert_single_file_charges_standard(self):
         with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
@@ -652,6 +706,15 @@ class ChatMessageEndpointTest(ChatApiBase):
         self.assertEqual(self.send(action="convert", code="x", from_framework="").status_code, 400)
         self.assertEqual(self.send(action="convert", code="x", from_framework="ESX",
                                    framework="ESX").status_code, 400)
+
+    def test_convert_exception_after_reserve_refunds_credits(self):
+        # chat_store.add_message (called by _chat_convert AFTER _reserve_credits,
+        # to record the user's "Convert X -> Y" message) raising must not leak
+        # the credit hold — _chat_convert's try/except BaseException refunds it.
+        with mock.patch.object(chat_store, "add_message", side_effect=RuntimeError("db down")):
+            with self.assertRaises(RuntimeError):
+                self.send(action="convert", code="print('esx')", from_framework="ESX", framework="QBCore")
+        self.assertEqual(self.reload_user().credits, 5)
 
     # ── common ──────────────────────────────────────────────────────────────
     def test_unknown_action_is_400(self):
