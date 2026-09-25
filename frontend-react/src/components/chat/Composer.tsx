@@ -93,7 +93,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
         <textarea
           className="chat-paste"
           rows={6}
-          placeholder="-- paste your Lua here"
+          placeholder={t('chat.pastePlaceholder')}
           value={code ?? ''}
           onChange={(e) => { setCode(e.target.value); setCodeLabel(t('chat.pastedCode')); }}
           aria-label={t('chat.pasteCode')}
