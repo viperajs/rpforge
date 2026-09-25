@@ -172,6 +172,7 @@ class ChatStoreTest(unittest.TestCase):
 
 
 import ai_generator
+import main
 
 
 class _FakeUsage:
@@ -332,7 +333,6 @@ class SseOnFinishTest(unittest.TestCase):
         self.calls = []
 
     def _run(self, events, on_finish):
-        import main
         return parse_sse(collect(main._sse_response(events, self.db, self.user.id, "script", {}, 4,
                                                     fallback_model="claude-opus-4-8", on_finish=on_finish)))
 
@@ -368,6 +368,109 @@ class SseOnFinishTest(unittest.TestCase):
         events = self._run(_ok_events(), None)
         self.assertEqual(events[-1]["type"], "done")
         self.assertEqual(events[-1]["credits_charged"], 4)
+
+
+from fastapi.testclient import TestClient
+from models import get_db
+from auth import get_current_user
+
+
+class ChatApiBase(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db, credits=5)
+        self.user_id = self.user.id
+
+        def override_db():
+            try:
+                yield self.db
+            finally:
+                self.db.close()
+
+        main.app.dependency_overrides[get_db] = override_db
+        # Re-load per request: override_db closes the session after every request,
+        # and a commit inside a request expires loaded objects — reusing one User
+        # object across several requests would raise DetachedInstanceError.
+        main.app.dependency_overrides[get_current_user] = lambda: self.db.get(User, self.user_id)
+        self.client = TestClient(main.app)
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def reload_user(self):
+        return self.db.get(User, self.user_id)
+
+    def create(self, **body):
+        r = self.client.post("/chat/conversations", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+
+class ConversationCrudTest(ChatApiBase):
+    def test_create_defaults(self):
+        c = self.create()
+        self.assertEqual(c["title"], "New chat")
+        self.assertEqual(c["tier"], "standard")
+        self.assertEqual(c["framework"], "QBCore")
+
+    def test_create_with_tier_and_framework(self):
+        c = self.create(framework="ESX", model="pro")
+        self.assertEqual((c["framework"], c["tier"]), ("ESX", "pro"))
+
+    def test_create_unknown_tier_is_400(self):
+        r = self.client.post("/chat/conversations", json={"model": "ultra"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_list_only_own_newest_first(self):
+        a = self.create()
+        b = self.create()
+        other = make_user(self.db, email="other@test.io")
+        self.db.add(Conversation(user_id=other.id))
+        self.db.commit()
+        ids = [c["id"] for c in self.client.get("/chat/conversations").json()]
+        self.assertEqual(ids, [b["id"], a["id"]])
+
+    def test_get_returns_messages(self):
+        c = self.create()
+        chat_store.add_message(self.db, c["id"], "user", "text", "hello")
+        body = self.client.get(f"/chat/conversations/{c['id']}").json()
+        self.assertEqual([m["content"] for m in body["messages"]], ["hello"])
+
+    def test_other_users_conversation_is_404_everywhere(self):
+        other = make_user(self.db, email="other@test.io")
+        conv = Conversation(user_id=other.id)
+        self.db.add(conv)
+        self.db.commit()
+        cid = conv.id
+        self.assertEqual(self.client.get(f"/chat/conversations/{cid}").status_code, 404)
+        self.assertEqual(self.client.patch(f"/chat/conversations/{cid}", json={"title": "x"}).status_code, 404)
+        self.assertEqual(self.client.delete(f"/chat/conversations/{cid}").status_code, 404)
+
+    def test_rename(self):
+        c = self.create()
+        r = self.client.patch(f"/chat/conversations/{c['id']}", json={"title": "  Heist  "})
+        self.assertEqual(r.json()["title"], "Heist")
+
+    def test_rename_blank_is_400(self):
+        c = self.create()
+        r = self.client.patch(f"/chat/conversations/{c['id']}", json={"title": "   "})
+        self.assertEqual(r.status_code, 400)
+
+    def test_delete_removes_messages_but_keeps_generations(self):
+        c = self.create()
+        g = Generation(user_id=self.user_id, type="script", input_params="{}", output="{}", credits_charged=1)
+        self.db.add(g)
+        self.db.commit()
+        gid = g.id
+        chat_store.add_message(self.db, c["id"], "assistant", "build", "", generation_id=gid)
+        self.assertEqual(self.client.delete(f"/chat/conversations/{c['id']}").json(), {"deleted": True})
+        self.assertEqual(self.db.query(ChatMessage).count(), 0)
+        self.assertEqual(self.db.query(Conversation).count(), 0)
+        self.assertIsNotNone(self.db.get(Generation, gid))
 
 
 if __name__ == "__main__":

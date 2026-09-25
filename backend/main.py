@@ -19,8 +19,9 @@ logging.basicConfig(level=logging.INFO)
 
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
-    DeployServer, Deployment, get_db, create_tables,
+    DeployServer, Deployment, Conversation, ChatMessage, get_db, create_tables,
 )
+import chat_store
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
@@ -250,6 +251,13 @@ class FromPromptRequest(BaseModel):
 class ExpandPromptRequest(BaseModel):
     idea: str = Field(max_length=4000)
     framework: str = Field(default="QBCore", max_length=40)
+
+class ConversationCreateRequest(BaseModel):
+    framework: str = Field(default="QBCore", max_length=40)
+    model: str = Field(default="standard", max_length=20)   # tier key
+
+class ConversationUpdateRequest(BaseModel):
+    title: str = Field(max_length=120)
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
@@ -1148,6 +1156,77 @@ async def gen_convert_zip(
     }
     gen, output = await _run_convert(db, current_user, code, from_framework, to_framework, input_params)
     return {"generation_id": gen.id, "result": output}
+
+
+# ─── ScriptForge Chat ─────────────────────────────────────────────────────────
+#
+# The chat page (2026-09-26) replaces the ScriptForge form + Prompt Builder.
+# Persistence helpers live in chat_store; charging reuses _reserve_credits and
+# _sse_response unchanged. See docs/superpowers/specs/2026-09-25-scriptforge-chat-design.md.
+
+def _owned_conversation_or_404(db: Session, user: User, conversation_id: int) -> Conversation:
+    conv = chat_store.get_owned_conversation(db, user.id, conversation_id)
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return conv
+
+
+@app.get("/chat/conversations", tags=["chat"])
+async def chat_list(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    convs = (
+        db.query(Conversation)
+        .filter(Conversation.user_id == current_user.id)
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        .limit(100)
+        .all()
+    )
+    return [chat_store.serialize_conversation(c) for c in convs]
+
+
+@app.post("/chat/conversations", tags=["chat"])
+async def chat_create(req: ConversationCreateRequest, current_user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    tier = _resolve_tier_or_400(req.model)
+    conv = Conversation(user_id=current_user.id, framework=req.framework, tier=tier)
+    db.add(conv)
+    db.commit()
+    db.refresh(conv)
+    return chat_store.serialize_conversation(conv)
+
+
+@app.get("/chat/conversations/{conversation_id}", tags=["chat"])
+async def chat_get(conversation_id: int, current_user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    conv = _owned_conversation_or_404(db, current_user, conversation_id)
+    return {
+        **chat_store.serialize_conversation(conv),
+        "messages": [chat_store.serialize_message(db, m) for m in chat_store.messages_for(db, conv.id)],
+    }
+
+
+@app.patch("/chat/conversations/{conversation_id}", tags=["chat"])
+async def chat_rename(conversation_id: int, req: ConversationUpdateRequest,
+                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    conv = _owned_conversation_or_404(db, current_user, conversation_id)
+    title = " ".join(req.title.split())
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    conv.title = title
+    db.commit()
+    db.refresh(conv)
+    return chat_store.serialize_conversation(conv)
+
+
+@app.delete("/chat/conversations/{conversation_id}", tags=["chat"])
+async def chat_delete(conversation_id: int, current_user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Deletes the thread only. Its generations rows stay — they are the billing
+    record and still appear in Dashboard history and /admin/costs."""
+    conv = _owned_conversation_or_404(db, current_user, conversation_id)
+    db.query(ChatMessage).filter(ChatMessage.conversation_id == conv.id).delete(synchronize_session=False)
+    db.delete(conv)
+    db.commit()
+    return {"deleted": True}
 
 
 # ─── User Data ────────────────────────────────────────────────────────────────
