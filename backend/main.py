@@ -672,7 +672,7 @@ def _sse(event: dict) -> str:
 
 
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
-                        fallback_model: Optional[str] = None):
+                        fallback_model: Optional[str] = None, on_finish=None):
     """Consume a stream_generate_script/stream_convert_script generator — which
     yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
     — forwarding chunk/file_start as SSE and applying the exact same charge
@@ -692,9 +692,26 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     opens a new connection on the next query — sidesteps that, and is also
     correct for an Advanced run that takes minutes: it charges against
     whatever the balance actually is when the stream finishes, not a stale
-    snapshot from when it started."""
+    snapshot from when it started.
+
+    `on_finish(gen, error)` (optional — the ScriptForge chat uses it to persist
+    the assistant message) runs once at a handled terminal outcome: the saved
+    Generation with error=None on success, or gen=None with the user-facing
+    error text on failure. Its returned dict is merged into the final done/error
+    event. It is NOT called on a client disconnect (nobody is listening), and an
+    exception inside it is logged and never breaks the stream."""
     reconciled = False  # True once we've recorded a terminal outcome (success OR
     # handled failure) that reconciled the gate's hold — see the finally block.
+
+    def _finish(gen, error) -> dict:
+        if on_finish is None:
+            return {}
+        try:
+            return on_finish(gen, error) or {}
+        except Exception:
+            logger.exception("%s stream on_finish failed", gen_type)
+            return {}
+
     try:
         result = None
         async for kind, payload in events:
@@ -710,26 +727,30 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=cost, model=fallback_model)
             reconciled = True
-            yield _sse({"type": "error", "message": "AI generation failed. No credit was charged."})
+            message = "AI generation failed. No credit was charged."
+            yield _sse({"type": "error", "message": message, **_finish(None, message)})
         else:
             gen = _save_generation(db, user, gen_type, input_params, result,
                                    credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
             reconciled = True
             yield _sse({"type": "done", "generation_id": gen.id, "result": result,
-                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged})
+                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged,
+                        **_finish(gen, None)})
     except UnusableOutputError as e:
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
                          credits_cost=cost, model=e.model, usage=e.usage)
         reconciled = True
-        yield _sse({"type": "error", "message": f"AI generation failed: {e}. No credit was charged."})
+        message = f"AI generation failed: {e}. No credit was charged."
+        yield _sse({"type": "error", "message": message, **_finish(None, message)})
     except Exception:
         logger.exception("%s stream failed", gen_type)
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
                          credits_cost=cost, model=fallback_model)
         reconciled = True
-        yield _sse({"type": "error", "message": "AI generation failed. No credit was charged."})
+        message = "AI generation failed. No credit was charged."
+        yield _sse({"type": "error", "message": message, **_finish(None, message)})
     finally:
         if not reconciled:
             # The client disconnected (or the task was cancelled) before any terminal

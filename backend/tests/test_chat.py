@@ -305,5 +305,70 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertEqual(captured["finish"][3], "Drug lab with 3 stations")
 
 
+def parse_sse(chunks) -> "list[dict]":
+    events = []
+    for chunk in chunks:
+        for line in chunk.splitlines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[len("data: "):]))
+    return events
+
+
+async def _ok_events():
+    yield "chunk", "x"
+    yield "done", {"files": [{"name": "a.lua"}], "model": "claude-opus-4-8", "usage": {"output_tokens": 1}}
+
+
+async def _failing_events():
+    yield "chunk", "x"
+    raise ai_generator.UnusableOutputError("the response hit the model's output-token ceiling",
+                                           usage={"output_tokens": 9}, model="claude-opus-4-8")
+
+
+class SseOnFinishTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db, credits=0)   # the 4-credit hold was already taken
+        self.calls = []
+
+    def _run(self, events, on_finish):
+        import main
+        return parse_sse(collect(main._sse_response(events, self.db, self.user.id, "script", {}, 4,
+                                                    fallback_model="claude-opus-4-8", on_finish=on_finish)))
+
+    def test_success_calls_hook_with_generation_and_merges_result(self):
+        def hook(gen, error):
+            self.calls.append((gen.credits_charged, error))
+            return {"chat_message": {"id": 7}}
+        events = self._run(_ok_events(), hook)
+        self.assertEqual(self.calls, [(4, None)])
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(events[-1]["chat_message"], {"id": 7})
+        self.assertEqual(self.db.get(User, self.user.id).credits, 0)      # hold kept
+
+    def test_failure_calls_hook_with_error_and_refunds(self):
+        def hook(gen, error):
+            self.calls.append((gen, error))
+            return {"chat_message": {"id": 8}}
+        events = self._run(_failing_events(), hook)
+        self.assertIsNone(self.calls[0][0])
+        self.assertIn("No credit was charged", self.calls[0][1])
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(events[-1]["chat_message"], {"id": 8})
+        self.assertEqual(self.db.get(User, self.user.id).credits, 4)      # hold released
+
+    def test_hook_exception_does_not_break_stream(self):
+        def hook(gen, error):
+            raise RuntimeError("db down")
+        events = self._run(_ok_events(), hook)
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertNotIn("chat_message", events[-1])
+
+    def test_no_hook_is_unchanged(self):
+        events = self._run(_ok_events(), None)
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(events[-1]["credits_charged"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()
