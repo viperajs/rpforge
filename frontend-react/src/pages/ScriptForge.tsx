@@ -37,7 +37,7 @@ type Framework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
 const DEFAULT_TIERS: ModelTiers = {
   standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6' },
   advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8' },
-  pro: { credits: 6, label: 'RPForge 2.0', model: 'claude-opus-5-5' },
+  pro: { credits: 8, label: 'RPForge 2.0', model: 'claude-opus-5-5' },
 };
 
 /** Friendly tier label for a stored Anthropic model id (history/result badges). */
@@ -403,7 +403,7 @@ function GeneratorTab({
   const [tierChoice, setTier] = useState(liveTier);
   const tier = tiers[tierChoice] ? tierChoice : (tiers.standard ? 'standard' : Object.keys(tiers)[0]);
   const cost = tiers[tier]?.credits ?? 1;
-  // Each tier needs its full price up front, including RPForge 2.0 (6 credits).
+  // Each tier needs its full price up front, including RPForge 2.0 (8 credits).
   const insufficient = creds < cost;
   const [activeFileIdx, setActiveFileIdx] = useState(0);
   // Bulgarian in, English out: show the user that their Cyrillic request will
@@ -517,6 +517,7 @@ function GeneratorTab({
                         <span>{option.label}</span>
                         <span className="font-normal">· {option.credits} {option.credits === 1 ? t('common.credit') : t('common.credits')}</span>
                         {key === 'pro' && <span className="rounded border border-current/30 px-1.5 py-0.5 text-[10px] uppercase tracking-wide">{t('sf.model.new')}</span>}
+                        {key === 'standard' && <span className="rounded border border-yellow-500/50 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-yellow-400">{t('sf.model.issue')}</span>}
                       </span>
                     </label>
                   ))}
@@ -524,6 +525,11 @@ function GeneratorTab({
                 <p id="model-description" className="text-gray-500 text-xs mt-1.5" aria-live="polite">
                   {t(`sf.model.${tier}.description`, t('sf.model.unknown.description'))}
                 </p>
+                {tier === 'standard' && (
+                  <p role="alert" className="mt-2 rounded-lg border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-300">
+                    ⚠ {t('sf.model.standard.issue')}
+                  </p>
+                )}
               </fieldset>
 
               <div>

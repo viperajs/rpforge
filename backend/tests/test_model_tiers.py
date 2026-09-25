@@ -62,11 +62,11 @@ class TierConfigTest(unittest.TestCase):
         self.assertEqual(model_tiers.tier_credits("advanced"), 4)
         self.assertEqual(model_tiers.tier_model("advanced"), "claude-opus-4-8")
 
-    def test_pro_is_six_credit_opus_5_5_with_explicit_high_effort(self):
-        self.assertEqual(model_tiers.tier_credits("pro"), 6)
+    def test_pro_is_eight_credit_opus_5_5_with_explicit_medium_effort(self):
+        self.assertEqual(model_tiers.tier_credits("pro"), 8)
         self.assertEqual(model_tiers.tier_model("pro"), "claude-opus-5-5")
-        # Opus 5.5's API default is "medium" — Pro must send "high" itself.
-        self.assertEqual(model_tiers.model_effort("claude-opus-5-5"), "high")
+        # Pro sends its effort explicitly (medium since 2026-09-25).
+        self.assertEqual(model_tiers.model_effort("claude-opus-5-5"), "medium")
         self.assertFalse(model_tiers.model_supports_temperature("claude-opus-5-5"))
 
     def test_opus_5_5_pricing(self):
@@ -130,14 +130,14 @@ class TierCreditGateTest(unittest.TestCase):
         self.assertEqual(ctx.exception.detail["required"], cost)
         self.assertEqual(user.credits, 2)
 
-    def test_pro_cost_requires_six(self):
+    def test_pro_cost_requires_eight(self):
         db = make_session()
-        cost = model_tiers.tier_credits("pro")  # 6
-        self.assertEqual(cost, 6)
-        user = make_user(db, credits=5)
+        cost = model_tiers.tier_credits("pro")  # 8
+        self.assertEqual(cost, 8)
+        user = make_user(db, credits=7)
         with self.assertRaises(HTTPException):
-            main._reserve_credits(db, user, cost)   # 5 < 6
-        self.assertEqual(user.credits, 5)
+            main._reserve_credits(db, user, cost)   # 7 < 8
+        self.assertEqual(user.credits, 7)
 
     def test_exact_balance_passes_and_debits(self):
         db = make_session()
@@ -177,14 +177,14 @@ class TierDeductionTest(unittest.TestCase):
         self.assertEqual(g.model, "claude-opus-4-8")
         self.assertIsNotNone(g.token_usage)
 
-    def test_pro_success_holds_six(self):
+    def test_pro_success_holds_eight(self):
         db = make_session()
-        user = make_user(db, credits=6)
-        main._reserve_credits(db, user, 6)                    # gate → 0
+        user = make_user(db, credits=8)
+        main._reserve_credits(db, user, 8)                    # gate → 0
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
-                              credits_cost=6, model="claude-opus-5-5")
+                              credits_cost=8, model="claude-opus-5-5")
         self.assertEqual(user.credits, 0)
-        self.assertEqual(db.query(Generation).one().credits_charged, 6)
+        self.assertEqual(db.query(Generation).one().credits_charged, 8)
 
     def test_standard_still_one_credit(self):
         db = make_session()
@@ -287,19 +287,19 @@ class ProTierCallTest(unittest.TestCase):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
         _, cap = self._run("claude-opus-5-5", [block])
         self.assertEqual(cap["used"], "stream")               # Pro remains streamed
-        self.assertEqual(cap["output_config"], {"effort": "high"})
-        self.assertEqual(cap["max_tokens"], 32000)
+        self.assertEqual(cap["output_config"], {"effort": "medium"})
+        self.assertEqual(cap["max_tokens"], 64000)
         self.assertNotIn("temperature", cap)                  # Opus 5.5 400s on temperature
         # Opus 5.5 400s on thinking {type: "disabled"} / budget_tokens, and has
         # no forced tool_choice — so neither may ever be sent.
         self.assertNotIn("thinking", cap)
         self.assertNotIn("tool_choice", cap)
 
-    def test_pro_live_stream_uses_32k_high_and_logs_actual_settings(self):
+    def test_pro_live_stream_uses_64k_medium_and_logs_actual_settings(self):
         captured = {}
         response = type("Resp", (), {
             "stop_reason": "max_tokens",
-            "usage": type("Usage", (), {"output_tokens": 32000})(),
+            "usage": type("Usage", (), {"output_tokens": 64000})(),
         })()
 
         class FakeStream:
@@ -335,12 +335,12 @@ class ProTierCallTest(unittest.TestCase):
              mock.patch.object(ai_generator, "_load_system_prompt", return_value=[]), \
              self.assertLogs(ai_generator.logger, level="INFO") as logs:
             events = asyncio.get_event_loop().run_until_complete(collect())
-        self.assertEqual(captured["max_tokens"], 32000)
-        self.assertEqual(captured["output_config"], {"effort": "high"})
+        self.assertEqual(captured["max_tokens"], 64000)
+        self.assertEqual(captured["output_config"], {"effort": "medium"})
         self.assertNotIn("temperature", captured)
         self.assertTrue(events[-1][1]["truncated"])
-        self.assertEqual(events[-1][1]["usage"]["output_tokens"], 32000)
-        self.assertTrue(any("max_tokens=32000 effort=high" in line for line in logs.output))
+        self.assertEqual(events[-1][1]["usage"]["output_tokens"], 64000)
+        self.assertTrue(any("max_tokens=64000 effort=medium" in line for line in logs.output))
 
     def test_thinking_block_first_is_skipped(self):
         # Opus 5.5 has thinking always on → a thinking block precedes the text.

@@ -449,7 +449,7 @@ export default function Home() {
             <h2 className="text-3xl sm:text-4xl font-black mb-4 tracking-tight font-display">
               Pay As You Build
             </h2>
-            <p className="text-[#71717a]">No subscription — buy credits once, spend them whenever. ScriptForge: Standard 1 credit, Advanced 4 credits, RPForge 2.0 6 credits per generation.</p>
+            <p className="text-[#71717a]">No subscription — buy credits once, spend them whenever. ScriptForge: Standard 1 credit, Advanced 4 credits, RPForge 2.0 8 credits per generation.</p>
           </motion.div>
 
           <div className="grid sm:grid-cols-3 gap-5">

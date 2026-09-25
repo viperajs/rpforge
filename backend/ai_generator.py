@@ -536,9 +536,9 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # 400 — only send it to models that still accept sampling params.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5.5) sets output_config.effort=high; Standard/Advanced leave effort
+    # Pro (Opus 5.5) sets output_config.effort=medium; Standard/Advanced leave effort
     # None so their payload is unchanged. On Opus 5.5 thinking is always on, so
-    # high reasoning is billed as output and eats the same max_tokens budget.
+    # its reasoning is billed as output and eats the same max_tokens budget.
     if effort:
         kwargs["output_config"] = {"effort": effort}
     # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
@@ -608,7 +608,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5.5) → output_config.effort=high; Standard/Advanced stay unchanged.
+    # Pro (Opus 5.5) → output_config.effort=medium; Standard/Advanced stay unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
 

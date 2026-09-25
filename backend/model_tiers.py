@@ -21,10 +21,13 @@ from typing import Optional
 #               30% margin, and with low traffic the cache is cold most of the
 #               time, so worst case IS the common case. 4 credits (€1.60) gives
 #               ~1.9× on that worst case and ~2.9× on a warm-cache run.
-#   pro       → Opus 5.5, 6 credits ("RPForge 2.0"). Moved from Opus 5 on
-#               2026-09-23. Opus 5.5 is cheaper per token than Advanced's Opus 4.8
+#   pro       → Opus 5.5, 8 credits ("RPForge 2.0"). Moved from Opus 5 on
+#               2026-09-23. Raised from 6 to 8 credits on 2026-09-25 together with
+#               the 64k ceiling: a worst-case run (64k output + one validation
+#               retry) is ~$2.6 real spend, which 6 credits (~€1.80 net) no
+#               longer covered. Opus 5.5 is cheaper per token than Advanced's Opus 4.8
 #               ($4/$20 vs $5/$25, see PRICING); the premium over Advanced buys
-#               `effort: "high"` reasoning. See the `effort` note below.
+#               Opus 5.5 reasoning. See the `effort` note below.
 #
 # max_tokens is the per-request output ceiling for that tier's model:
 #   standard  16384 — the historical value; stays non-streaming.
@@ -35,9 +38,10 @@ from typing import Optional
 #             (~$1.00-1.30 real Opus spend) would lose money even at 4 credits.
 #             Above _NONSTREAMING_MAX_TOKENS (21333, ai_generator) the SDK
 #             requires streaming, so 32000 is streamed.
-#   pro       32000 — shared budget for reasoning and code. Raised from 16k
-#             after output-limit failures on multi-file resources. Uses high
-#             effort and streaming; a larger ceiling can increase API spend.
+#   pro       64000 — shared budget for reasoning and code. Raised 16k → 32k →
+#             64k: at 32k, long multi-station specs still exhausted the budget
+#             on high-effort reasoning before the files were finished (2026-09-25).
+#             Uses medium effort and streaming.
 #
 # effort is the output_config.effort level sent to the model, or None to omit
 # output_config entirely. Standard/Advanced stay None so their request payload is
@@ -46,11 +50,13 @@ from typing import Optional
 # are billed as output AND consume the same max_tokens budget. Opus 5.5's API
 # default effort is "medium", so Pro must keep sending effort explicitly. Use
 # high rather than xhigh after a production run exhausted all 16k output tokens
-# without producing a usable resource. The cap is now 32k.
+# without producing a usable resource. Lowered high → medium on 2026-09-25 (with
+# the 64k cap) so less of the budget goes to reasoning and more to code. medium
+# is also the API default, but it stays explicit so the choice is visible here.
 TIERS = {
     "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
-    "pro":      {"model": "claude-opus-5-5",    "credits": 6, "label": "RPForge 2.0", "max_tokens": 32000, "effort": "high"},
+    "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 64000, "effort": "medium"},
 }
 DEFAULT_TIER = "standard"
 
@@ -129,7 +135,7 @@ def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
     None to omit output_config entirely. Unknown models → None (default surface),
     matching Standard/Advanced today. Only Pro (Opus 5.5) currently returns a value
-    ("high")."""
+    ("medium")."""
     for cfg in TIERS.values():
         if cfg["model"] == model:
             return cfg.get("effort")

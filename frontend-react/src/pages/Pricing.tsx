@@ -78,7 +78,7 @@ const PACKS: PackDef[] = [
 const FAQS = [
   {
     q: 'How do credits work?',
-    a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 6 with RPForge 2.0. The Prompt Builder costs 1 credit per generation. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
+    a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 8 with RPForge 2.0. The Prompt Builder costs 1 credit per generation. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
   },
   {
     q: 'What if a generation fails?',
@@ -198,7 +198,7 @@ export default function Pricing() {
           Pay As You Build
         </h1>
         <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 6 with RPForge 2.0 per generation.
+          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 8 with RPForge 2.0 per generation.
         </p>
         {launchBonus?.active && (
           <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
