@@ -96,6 +96,19 @@ def latest_plan(msgs) -> Optional[str]:
     return next((m.content for m in reversed(msgs) if m.role == "assistant" and m.kind == "plan"), None)
 
 
+def plan_idea(msgs) -> Optional[str]:
+    """The idea a revision should be built from: the content of the user
+    message immediately before the FIRST assistant message with kind == "plan".
+    Anchoring on the first successful plan (not the thread's overall first user
+    message) means a failed first attempt, or an unrelated convert earlier in
+    the thread, doesn't get silently revised instead of the idea that actually
+    produced a plan. None if no plan exists yet in the thread."""
+    for i, m in enumerate(msgs):
+        if m.role == "assistant" and m.kind == "plan":
+            return next((p.content for p in reversed(msgs[:i]) if p.role == "user"), None)
+    return None
+
+
 def _generation(db: Session, generation_id: Optional[int]) -> Optional[Generation]:
     return db.get(Generation, generation_id) if generation_id else None
 

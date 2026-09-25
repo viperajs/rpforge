@@ -103,6 +103,20 @@ class ChatStoreTest(unittest.TestCase):
         self.assertIsNone(chat_store.latest_plan([]))
         self.assertIsNone(chat_store.first_user_text([]))
 
+    def test_plan_idea_is_message_before_first_plan(self):
+        c = self._conv()
+        chat_store.add_message(self.db, c.id, "user", "text", "asdf")
+        chat_store.add_message(self.db, c.id, "assistant", "error", "Planning failed")
+        chat_store.add_message(self.db, c.id, "user", "text", "drug lab")
+        chat_store.add_message(self.db, c.id, "assistant", "plan", "PLAN 1")
+        chat_store.add_message(self.db, c.id, "user", "text", "add police alert")
+        chat_store.add_message(self.db, c.id, "assistant", "plan", "PLAN 2")
+        msgs = chat_store.messages_for(self.db, c.id)
+        self.assertEqual(chat_store.plan_idea(msgs), "drug lab")
+
+    def test_plan_idea_none_when_no_plan(self):
+        self.assertIsNone(chat_store.plan_idea([]))
+
     def test_latest_files_reads_last_build_or_convert(self):
         c = self._conv()
         old = self._gen([{"name": "old.lua", "language": "lua", "content": "1"}])
@@ -628,6 +642,31 @@ class ChatMessageEndpointTest(ChatApiBase):
         self.assertEqual(fake_plan_ok.calls[-1],
                          {"idea": "weed farm with 3 stations", "previous_plan": None, "revision": None})
 
+    def test_revision_idea_survives_failed_first_attempt(self):
+        # asdf fails -> "drug lab" plans successfully -> the revision's idea
+        # must be "drug lab" (the message before the FIRST plan), not "asdf"
+        # (the thread's overall first user message).
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_fail):
+            self.events(self.send(action="plan", text="asdf"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add police alert"))
+        self.assertEqual(fake_plan_ok.calls[-1]["idea"], "drug lab")
+
+    def test_revision_idea_ignores_earlier_convert(self):
+        # A convert earlier in the thread has its own user "text" message
+        # (first_user_text would return it) but is not a plan — plan_idea must
+        # skip straight past it to the message right before the first plan.
+        with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
+            self.events(self.send(action="convert", code="print('esx')", from_framework="ESX",
+                                  framework="QBCore"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="weed farm"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add ranks"))
+        self.assertEqual(fake_plan_ok.calls[-1]["idea"], "weed farm")
+
     # ── build ───────────────────────────────────────────────────────────────
     def test_build_without_plan_is_400(self):
         self.assertEqual(self.send(action="build", model="advanced").status_code, 400)
@@ -727,6 +766,116 @@ class ChatMessageEndpointTest(ChatApiBase):
         self.db.commit()
         r = self.client.post(f"/chat/conversations/{conv.id}/message", json={"action": "plan", "text": "drug lab"})
         self.assertEqual(r.status_code, 404)
+
+
+class UserGenerationsExcludesChatPlanTest(unittest.TestCase):
+    """F4: chat_plan rows (one per free planner message) would otherwise flood
+    the Dashboard's generation history — GET /user/generations excludes them
+    unless the caller explicitly asks for type=chat_plan."""
+
+    def setUp(self):
+        self.db = make_session()
+        self.user = make_user(self.db)
+        self.db.add(Generation(user_id=self.user.id, type="chat_plan", input_params="{}", output=None,
+                               credits_charged=0))
+        self.db.add(Generation(user_id=self.user.id, type="script", input_params="{}",
+                               output=json.dumps({"files": []}), credits_charged=1))
+        self.db.commit()
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_default_excludes_chat_plan(self):
+        r = self.client.get("/user/generations")
+        self.assertEqual(r.status_code, 200, r.text)
+        types = [g["type"] for g in r.json()]
+        self.assertEqual(types, ["script"])
+
+    def test_explicit_type_chat_plan_is_included(self):
+        r = self.client.get("/user/generations", params={"type": "chat_plan"})
+        self.assertEqual(r.status_code, 200, r.text)
+        types = [g["type"] for g in r.json()]
+        self.assertEqual(types, ["chat_plan"])
+
+    def test_explicit_multi_type_including_chat_plan(self):
+        r = self.client.get("/user/generations", params={"type": "chat_plan,script"})
+        self.assertEqual(r.status_code, 200, r.text)
+        types = sorted(g["type"] for g in r.json())
+        self.assertEqual(types, ["chat_plan", "script"])
+
+
+class ChatCorsPatchTest(unittest.TestCase):
+    """F3: renaming a conversation (PATCH /chat/conversations/{id}) must
+    survive the browser's CORS preflight. RPFORGE_ENV defaults to
+    "development" when unset (see main._is_dev), which is what governs the
+    test process here, so a plain dev-origin OPTIONS preflight is the direct
+    regression check; the CORSMiddleware options assertion is a belt-and-braces
+    check that doesn't depend on that default."""
+
+    def test_patch_preflight_from_dev_origin_is_allowed(self):
+        client = TestClient(main.app)
+        r = client.options(
+            "/chat/conversations/1",
+            headers={
+                "Origin": "http://localhost:5500",
+                "Access-Control-Request-Method": "PATCH",
+            },
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("PATCH", r.headers.get("access-control-allow-methods", ""))
+
+    def test_patch_is_in_configured_cors_methods(self):
+        from starlette.middleware.cors import CORSMiddleware
+        cors = next(m for m in main.app.user_middleware if m.cls is CORSMiddleware)
+        self.assertIn("PATCH", cors.kwargs["allow_methods"])
+
+
+class AdminDeleteUserChatCleanupTest(unittest.TestCase):
+    """F2: admin_delete_user must also delete the target user's conversations
+    and chat messages, in the same transaction as the existing Generation/User
+    deletes — otherwise on SQLite a later signup reusing that id inherits
+    someone else's chat history."""
+
+    def setUp(self):
+        self.db = make_session()
+        self.admin = User(email="admin@test.io", password_hash="x", credits=0,
+                          is_admin=True, email_verified=True)
+        self.target = make_user(self.db, email="doomed@test.io")
+        self.db.add(self.admin)
+        self.db.commit()
+        self.db.refresh(self.admin)
+        self.db.refresh(self.target)
+
+        def override_db():
+            yield self.db
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.admin
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_delete_user_removes_conversations_and_messages(self):
+        conv = Conversation(user_id=self.target.id)
+        self.db.add(conv)
+        self.db.commit()
+        self.db.refresh(conv)
+        conv_id = conv.id
+        chat_store.add_message(self.db, conv_id, "user", "text", "drug lab")
+
+        r = self.client.delete(f"/admin/users/{self.target.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.db.query(Conversation).filter(Conversation.user_id == self.target.id).count(), 0)
+        self.assertEqual(self.db.query(ChatMessage).filter(ChatMessage.conversation_id == conv_id).count(), 0)
+        self.assertIsNone(self.db.query(User).filter(User.id == self.target.id).first())
 
 
 if __name__ == "__main__":

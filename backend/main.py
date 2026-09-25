@@ -105,7 +105,7 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_origin_regex=_origin_regex,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Stripe-Signature"],
 )
 
@@ -1320,11 +1320,13 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     previous = chat_store.latest_plan(msgs)
     # No previous plan (first message in the thread, or every earlier plan
     # failed) means there is nothing to revise — the CURRENT message is the
-    # idea, not the thread's stale first_user_text, otherwise a fresh idea
-    # after a failed first plan (or in a thread that started with a convert)
-    # would be silently dropped in favour of the old one.
+    # idea. When a previous plan exists, anchor the idea on the message right
+    # before the FIRST successful plan (chat_store.plan_idea), not the
+    # thread's stale first_user_text — otherwise a failed first attempt, or a
+    # convert earlier in the thread, gets used as "the idea" instead of what
+    # actually produced the plan being revised.
     if previous:
-        idea = chat_store.first_user_text(msgs) or text
+        idea = chat_store.plan_idea(msgs) or text
         revision = text
     else:
         idea = text
@@ -1446,6 +1448,11 @@ async def get_generations(
         types = [t.strip() for t in type.split(",") if t.strip()]
         if types:
             q = q.filter(Generation.type.in_(types))
+    else:
+        # Free chat_plan messages (one Generation row per planner turn) aren't
+        # "generations" to the user — they'd flood the Dashboard history.
+        # Only included when explicitly asked for via type=chat_plan.
+        q = q.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE)
     gens = q.order_by(Generation.created_at.desc()).limit(limit).all()
     return [
         {
@@ -2282,6 +2289,10 @@ async def admin_delete_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    conv_ids = [c.id for c in db.query(Conversation.id).filter(Conversation.user_id == user_id).all()]
+    if conv_ids:
+        db.query(ChatMessage).filter(ChatMessage.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
+        db.query(Conversation).filter(Conversation.id.in_(conv_ids)).delete(synchronize_session=False)
     db.query(Generation).filter(Generation.user_id == user_id).delete()
     db.delete(user)
     _log_admin_action(
