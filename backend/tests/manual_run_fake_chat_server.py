@@ -1,0 +1,104 @@
+"""Run the real backend with the AI calls faked — for clicking through the
+ScriptForge chat in a browser without an ANTHROPIC_API_KEY or spending money.
+
+Not part of the automated suite (the test_*.py loop skips manual_* files).
+
+    cd backend && python3 tests/manual_run_fake_chat_server.py
+
+Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
+100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
+to run against Postgres so it can never touch production).
+"""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+import uvicorn
+
+import main
+from auth import hash_password
+from models import SessionLocal, User, DATABASE_URL, create_tables
+
+EMAIL = "chat-demo@rpforge.local"
+PASSWORD = "ChatDemo!2026"
+
+FILES = [
+    ("fxmanifest.lua", "fx_version 'cerulean'\ngame 'gta5'\n\nclient_script 'client.lua'\nserver_script 'server.lua'\n"),
+    ("client.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\nRegisterCommand('lab', function()\n    TriggerServerEvent('lab:process')\nend)\n"),
+    ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\nRegisterNetEvent('lab:process', function()\n    local src = source\n    print(('processing for %s'):format(src))\nend)\n"),
+]
+
+
+async def _type(text, delay=0.03):
+    for word in text.split(" "):
+        await asyncio.sleep(delay)
+        yield word + " "
+
+
+async def fake_plan(idea, framework, previous_plan=None, revision=None):
+    body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
+            + (f"Change requested: {revision}\n\n" if revision else "")
+            + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
+              "- Police alert on processing\n- All values in config.lua")
+    async for chunk in _type(body):
+        yield "chunk", chunk
+    yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+
+
+async def _fake_files(model, title):
+    for i, (name, content) in enumerate(FILES, start=1):
+        yield "chunk", f"=== {name} ===\n"
+        yield "file_start", {"name": name, "index": i, "total": len(FILES)}
+        async for chunk in _type(content, 0.02):
+            yield "chunk", chunk
+    yield "done", {"title": title, "framework": "QBCore",
+                   "files": [{"name": n, "language": "lua", "content": c} for n, c in FILES],
+                   "truncated": False, "validated": True, "validation_errors": [],
+                   "model": model, "usage": {"output_tokens": 900}}
+
+
+async def fake_build(description, framework, features="", model=None):
+    async for event in _fake_files(model, description[:80]):
+        yield event
+
+
+async def fake_edit(files, plan, framework, model=None):
+    async for event in _fake_files(model, "Updated: " + plan[:70]):
+        yield event
+
+
+async def fake_convert(code, from_framework, to_framework, model=None):
+    async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
+        yield event
+
+
+def seed_account():
+    if not DATABASE_URL.startswith("sqlite"):
+        sys.exit("Refusing to run: DATABASE_URL is not SQLite (never point this at production).")
+    create_tables()
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.email == EMAIL).first()
+        if user is None:
+            user = User(email=EMAIL, password_hash=hash_password(PASSWORD), credits=100,
+                        generations_used=0, email_verified=True)
+            db.add(user)
+        else:
+            user.password_hash = hash_password(PASSWORD)
+            user.credits = 100
+            user.email_verified = True
+        db.commit()
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    seed_account()
+    main.stream_expand_script_prompt = fake_plan
+    main.stream_generate_script = fake_build
+    main.stream_edit_script = fake_edit
+    main.stream_convert_script = fake_convert
+    print(f"Fake-AI backend on http://localhost:8000 — log in as {EMAIL} / {PASSWORD}")
+    uvicorn.run(main.app, host="127.0.0.1", port=8000)

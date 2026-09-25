@@ -566,7 +566,7 @@ def _reserve_credits(db: Session, user: User, cost: int = 1):
     — and 402s if it matched no row. Gate and debit are one step on purpose: the
     old read-then-charge-on-success gate let two parallel requests both pass the
     balance check and each receive a generation for one tier price (an N-for-1
-    exploit, worst on the 6-credit Pro tier). The hold is RELEASED (_refund_credits)
+    exploit, worst on the 8-credit Pro tier). The hold is RELEASED (_refund_credits)
     on any non-charge outcome — failure, timeout, unusable output, an unanswered
     chat question, or a client disconnect mid-stream — and simply stays debited on
     success; nothing decrements a second time (see _save_generation)."""
