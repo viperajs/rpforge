@@ -171,5 +171,90 @@ class ChatStoreTest(unittest.TestCase):
         self.assertEqual(set(d), {"id", "title", "framework", "tier", "updated_at"})
 
 
+import ai_generator
+
+
+class _FakeUsage:
+    input_tokens = 10
+    output_tokens = 20
+    cache_read_input_tokens = 0
+    cache_creation_input_tokens = 0
+
+
+class _FakeStream:
+    def __init__(self, chunks, stop_reason):
+        self._chunks = chunks
+        self._stop = stop_reason
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def text_stream(self):
+        async def gen():
+            for c in self._chunks:
+                yield c
+        return gen()
+
+    async def get_final_message(self):
+        return type("Resp", (), {"stop_reason": self._stop, "usage": _FakeUsage()})()
+
+
+def fake_anthropic(chunks, stop_reason="end_turn", captured=None):
+    client = type("Client", (), {})()
+    client.messages = type("Messages", (), {})()
+
+    def stream(**kwargs):
+        if captured is not None:
+            captured.update(kwargs)
+        return _FakeStream(chunks, stop_reason)
+
+    client.messages.stream = stream
+    return client
+
+
+class StreamPlannerTest(unittest.TestCase):
+    def _run(self, chunks, stop_reason="end_turn", **kw):
+        captured = {}
+        with mock.patch.object(ai_generator, "_get_anthropic_client",
+                               return_value=fake_anthropic(chunks, stop_reason, captured)):
+            events = collect(ai_generator.stream_expand_script_prompt("drug lab", "QBCore", **kw))
+        return events, captured
+
+    def test_streams_chunks_then_done(self):
+        events, captured = self._run(["PLAN ", "TEXT"])
+        self.assertEqual([e for e in events if e[0] == "chunk"], [("chunk", "PLAN "), ("chunk", "TEXT")])
+        kind, result = events[-1]
+        self.assertEqual(kind, "done")
+        self.assertTrue(result["prompt"].startswith("PLAN TEXT"))
+        self.assertEqual(result["model"], ai_generator._SCRIPTFORGE_MODEL)
+        self.assertEqual(result["usage"]["output_tokens"], 20)
+        self.assertEqual(captured["model"], ai_generator._SCRIPTFORGE_MODEL)
+
+    def test_first_plan_has_no_revision_block(self):
+        _, captured = self._run(["PLAN"])
+        content = captured["messages"][0]["content"]
+        self.assertIn("drug lab", content)
+        self.assertNotIn("Current ScriptForge prompt", content)
+
+    def test_revision_includes_previous_plan_and_change(self):
+        _, captured = self._run(["PLAN 2"], previous_plan="OLD PLAN BODY", revision="add a 10 min cooldown")
+        content = captured["messages"][0]["content"]
+        self.assertIn("OLD PLAN BODY", content)
+        self.assertIn("add a 10 min cooldown", content)
+        self.assertIn("COMPLETE revised prompt", content)
+
+    def test_truncated_plan_raises(self):
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            self._run(["PLAN"], stop_reason="max_tokens")
+
+    def test_empty_plan_raises(self):
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            self._run(["   "])
+
+
 if __name__ == "__main__":
     unittest.main()

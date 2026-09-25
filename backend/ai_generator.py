@@ -137,21 +137,42 @@ def _prompt_builder_spec():
     return module
 
 
-async def expand_script_prompt(idea: str, framework: str) -> dict:
-    """Expand via the configured Anthropic client; no local Ollama required."""
+_PLAN_REVISION_TEMPLATE = (
+    "Current ScriptForge prompt:\n\n{previous_plan}\n\n"
+    "Revise it with this change from the user: {revision}\n\n"
+    "Return the COMPLETE revised prompt, not just the change."
+)
+
+
+def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
+                  revision: Optional[str] = None) -> "tuple[dict, dict, str]":
+    """Anthropic kwargs for one Prompt Builder call. The resource type is always
+    classified from the ORIGINAL idea, so a revision like "add a HUD" can't flip
+    an economic script to display-only. A revision appends the current plan plus
+    the requested change to the user turn."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     resource_type = spec.classify_resource_type(bg["text"])
-    response = await _get_anthropic_client().messages.create(
+    user = spec.build_user_message(bg["text"], framework, resource_type)
+    if previous_plan and revision:
+        user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
+            previous_plan=previous_plan, revision=to_english(revision)["text"])
+    kwargs = dict(
         model=_SCRIPTFORGE_MODEL,
         max_tokens=4096,
         system=spec.build_system_prompt(resource_type, framework),
-        messages=[{"role": "user", "content": spec.build_user_message(bg["text"], framework, resource_type)}],
+        messages=[{"role": "user", "content": user}],
     )
-    usage = _usage_dict(response.usage)
-    raw = _first_text(response).strip()
-    if not raw or response.stop_reason == "max_tokens":
-        raise UnusableOutputError("Prompt Builder returned empty or incomplete output", usage=usage, model=_SCRIPTFORGE_MODEL)
+    return kwargs, bg, resource_type
+
+
+def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
+                 bg: dict, resource_type: str) -> dict:
+    spec = _prompt_builder_spec()
+    raw = (raw or "").strip()
+    if not raw or stop_reason == "max_tokens":
+        raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
+                                  usage=usage, model=_SCRIPTFORGE_MODEL)
     result = {
         "prompt": spec.ensure_output_format(raw), "framework": framework,
         "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
@@ -161,6 +182,32 @@ async def expand_script_prompt(idea: str, framework: str) -> dict:
         result["original_idea"] = bg["original"]
         result["translated_from"] = "bg"
     return result
+
+
+async def expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
+                               revision: Optional[str] = None) -> dict:
+    """Expand via the configured Anthropic client; no local Ollama required."""
+    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
+    response = await _get_anthropic_client().messages.create(**kwargs)
+    return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
+                        framework, bg, resource_type)
+
+
+async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
+                                      revision: Optional[str] = None):
+    """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
+    as the plan is written, then one ('done', result). The final result's
+    `prompt` is the authoritative text (ensure_output_format appends rules the
+    streamed chunks don't contain)."""
+    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
+    buffer = ""
+    async with _get_anthropic_client().messages.stream(**kwargs) as stream:
+        async for delta in stream.text_stream:
+            buffer += delta
+            yield "chunk", delta
+        resp = await stream.get_final_message()
+    yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
+                               framework, bg, resource_type)
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
