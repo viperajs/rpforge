@@ -473,5 +473,198 @@ class ConversationCrudTest(ChatApiBase):
         self.assertIsNotNone(self.db.get(Generation, gid))
 
 
+async def fake_plan_ok(idea, framework, previous_plan=None, revision=None):
+    fake_plan_ok.calls.append({"idea": idea, "previous_plan": previous_plan, "revision": revision})
+    yield "chunk", "PLAN "
+    yield "done", {"prompt": f"PLAN for {revision or idea}", "model": "claude-sonnet-4-6",
+                   "usage": {"output_tokens": 50}}
+fake_plan_ok.calls = []
+
+
+async def fake_plan_fail(idea, framework, previous_plan=None, revision=None):
+    yield "chunk", "PL"
+    raise ai_generator.UnusableOutputError("Prompt Builder returned empty or incomplete output",
+                                           usage={"output_tokens": 4096}, model="claude-sonnet-4-6")
+
+
+def _script_result(model):
+    return {"title": "Drug lab", "framework": "QBCore",
+            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},
+                      {"name": "client.lua", "language": "lua", "content": "print(1)"}],
+            "truncated": False, "validated": True, "validation_errors": [],
+            "model": model, "usage": {"output_tokens": 300}}
+
+
+async def fake_build_ok(description, framework, features="", model=None):
+    fake_build_ok.calls.append(description)
+    yield "chunk", "=== fxmanifest.lua ===\n"
+    yield "file_start", {"name": "fxmanifest.lua", "index": 1, "total": None}
+    yield "done", _script_result(model)
+fake_build_ok.calls = []
+
+
+async def fake_build_fail(description, framework, features="", model=None):
+    yield "chunk", "=== fxmanifest.lua ===\n"
+    raise ai_generator.UnusableOutputError("the model reached its output token limit",
+                                           usage={"output_tokens": 32000}, model=model)
+
+
+async def fake_edit_ok(files, plan, framework, model=None):
+    fake_edit_ok.calls.append({"files": files, "plan": plan})
+    yield "done", _script_result(model)
+fake_edit_ok.calls = []
+
+
+async def fake_convert_ok(code, from_framework, to_framework, model=None):
+    yield "chunk", "=== server.lua ===\n"
+    yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,
+                   "files": [{"name": "server.lua", "language": "lua", "content": "print(2)"}],
+                   "truncated": False, "validated": True, "validation_errors": [],
+                   "model": model, "usage": {"output_tokens": 100}}
+
+
+class ChatMessageEndpointTest(ChatApiBase):
+    def setUp(self):
+        super().setUp()
+        fake_plan_ok.calls.clear()
+        fake_build_ok.calls.clear()
+        fake_edit_ok.calls.clear()
+        self.conv = self.create()
+        self.cid = self.conv["id"]
+
+    def send(self, **body):
+        return self.client.post(f"/chat/conversations/{self.cid}/message", json=body)
+
+    def events(self, r):
+        self.assertEqual(r.status_code, 200, r.text)
+        return parse_sse([r.text])
+
+    def seed_plan(self, text="PLAN v1"):
+        chat_store.add_message(self.db, self.cid, "user", "text", "drug lab")
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", text)
+
+    # ── plan ────────────────────────────────────────────────────────────────
+    def test_plan_is_free_streams_and_persists(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="drug lab with 3 stations"))
+        self.assertEqual(ev[0], {"type": "chunk", "text": "PLAN "})
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(ev[-1]["chat_message"]["kind"], "plan")
+        self.assertEqual(self.reload_user().credits, 5)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual([(m.role, m.kind) for m in msgs], [("user", "text"), ("assistant", "plan")])
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertEqual(self.db.get(Conversation, self.cid).title, "drug lab with 3 stations")
+
+    def test_second_plan_revises_previous(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add a 10 min cooldown"))
+        self.assertEqual(fake_plan_ok.calls[-1],
+                         {"idea": "drug lab", "previous_plan": "PLAN v1", "revision": "add a 10 min cooldown"})
+
+    def test_plan_too_short_is_400(self):
+        self.assertEqual(self.send(action="plan", text="hi").status_code, 400)
+
+    def test_plan_cap_is_429(self):
+        with mock.patch.dict(os.environ, {"PLAN_DAILY_LIMIT": "1"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))
+            r = self.send(action="plan", text="add cooldown")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()["detail"]["error"], "plan_limit")
+
+    def test_plan_failure_persists_error_and_charges_nothing(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_fail):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(ev[-1]["chat_message"]["kind"], "error")
+        self.assertEqual(self.reload_user().credits, 5)
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        self.assertIsNone(gen.output)
+
+    # ── build ───────────────────────────────────────────────────────────────
+    def test_build_without_plan_is_400(self):
+        self.assertEqual(self.send(action="build", model="advanced").status_code, 400)
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_build_charges_tier_and_persists_files(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="advanced"))
+        self.assertEqual(fake_build_ok.calls, ["PLAN v1"])
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(ev[-1]["credits_charged"], 4)
+        self.assertEqual(ev[-1]["chat_message"]["kind"], "build")
+        self.assertEqual(ev[-1]["chat_message"]["files"][1]["name"], "client.lua")
+        self.assertEqual(self.reload_user().credits, 1)
+        self.assertEqual(self.db.get(Conversation, self.cid).tier, "advanced")
+
+    def test_build_after_build_edits_previous_files(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard"))
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", "PLAN v2")
+        with mock.patch.object(main, "stream_generate_script", fake_build_fail), \
+             mock.patch.object(main, "stream_edit_script", fake_edit_ok):
+            ev = self.events(self.send(action="build", model="standard"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_edit_ok.calls[0]["plan"], "PLAN v2")
+        self.assertEqual(fake_edit_ok.calls[0]["files"][1]["name"], "client.lua")
+        self.assertEqual(self.reload_user().credits, 3)
+
+    def test_build_failure_refunds_and_persists_error(self):
+        self.seed_plan()
+        with mock.patch.object(main, "stream_generate_script", fake_build_fail):
+            ev = self.events(self.send(action="build", model="advanced"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(ev[-1]["chat_message"]["kind"], "error")
+        self.assertIn("No credit was charged", ev[-1]["chat_message"]["content"])
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_build_insufficient_credits_is_402_and_adds_nothing(self):
+        self.seed_plan()
+        before = len(chat_store.messages_for(self.db, self.cid))
+        r = self.send(action="build", model="pro")          # 8 > 5
+        self.assertEqual(r.status_code, 402)
+        self.assertEqual(len(chat_store.messages_for(self.db, self.cid)), before)
+
+    # ── convert ─────────────────────────────────────────────────────────────
+    def test_convert_single_file_charges_standard(self):
+        with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
+            ev = self.events(self.send(action="convert", code="print('esx')", from_framework="ESX",
+                                       framework="QBCore"))
+        self.assertEqual(ev[-1]["chat_message"]["kind"], "convert")
+        self.assertEqual(self.reload_user().credits, 4)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual(msgs[0].content, "Convert ESX → QBCore")
+        self.assertEqual(self.db.get(Conversation, self.cid).title, "Convert ESX → QBCore")
+
+    def test_convert_multi_file_charges_advanced(self):
+        code = "=== client.lua ===\nprint(1)\n\n=== server.lua ===\nprint(2)"
+        with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
+            self.events(self.send(action="convert", code=code, from_framework="ESX", framework="Qbox"))
+        self.assertEqual(self.reload_user().credits, 1)
+
+    def test_convert_requires_code_and_source_framework(self):
+        self.assertEqual(self.send(action="convert", code="", from_framework="ESX").status_code, 400)
+        self.assertEqual(self.send(action="convert", code="x", from_framework="").status_code, 400)
+        self.assertEqual(self.send(action="convert", code="x", from_framework="ESX",
+                                   framework="ESX").status_code, 400)
+
+    # ── common ──────────────────────────────────────────────────────────────
+    def test_unknown_action_is_400(self):
+        self.assertEqual(self.send(action="delete").status_code, 400)
+
+    def test_other_users_conversation_is_404(self):
+        other = make_user(self.db, email="other@test.io")
+        conv = Conversation(user_id=other.id)
+        self.db.add(conv)
+        self.db.commit()
+        r = self.client.post(f"/chat/conversations/{conv.id}/message", json={"action": "plan", "text": "drug lab"})
+        self.assertEqual(r.status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

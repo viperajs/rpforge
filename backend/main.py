@@ -35,7 +35,7 @@ from deploy import (
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
-    stream_generate_script, stream_convert_script,
+    stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     classify_description, build_optimized_prompt, generate_from_prompt,
     expand_script_prompt, UnusableOutputError,
 )
@@ -258,6 +258,14 @@ class ConversationCreateRequest(BaseModel):
 
 class ConversationUpdateRequest(BaseModel):
     title: str = Field(max_length=120)
+
+class ChatSendRequest(BaseModel):
+    action: str = Field(max_length=10)                              # plan | build | convert
+    text: Optional[str] = Field(default="", max_length=6000)
+    code: Optional[str] = Field(default="", max_length=250000)      # convert only (paste or unzipped)
+    from_framework: Optional[str] = Field(default="", max_length=40)  # convert only
+    framework: str = Field(default="QBCore", max_length=40)         # target framework
+    model: str = Field(default="standard", max_length=20)           # tier key
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
@@ -1227,6 +1235,145 @@ async def chat_delete(conversation_id: int, current_user: User = Depends(get_cur
     db.delete(conv)
     db.commit()
     return {"deleted": True}
+
+
+def _chat_on_finish(db: Session, conversation_id: int, kind: str):
+    """on_finish hook for _sse_response: persist the assistant's build/convert
+    result (or the failure text) and hand the serialized message to the client."""
+    def _finish(gen, error):
+        if error is None:
+            msg = chat_store.add_message(db, conversation_id, "assistant", kind, "", generation_id=gen.id)
+        else:
+            msg = chat_store.add_message(db, conversation_id, "assistant", "error", error)
+        return {"chat_message": chat_store.serialize_message(db, msg)}
+    return _finish
+
+
+async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int, input_params: dict):
+    """SSE body for a free plan message. Same shape as _sse_response but no
+    credit hold: the plan is recorded as a 0-credit `chat_plan` generation (so
+    its Sonnet spend shows in /admin/costs and it counts toward the daily cap)."""
+    try:
+        result = None
+        async for kind, payload in events:
+            if kind == "chunk":
+                yield _sse({"type": "chunk", "text": payload})
+            elif kind == "done":
+                result = payload
+        if not result or not (result.get("prompt") or "").strip():
+            raise UnusableOutputError("the planner returned an empty plan")
+        user = db.get(User, user_id)
+        _save_generation(db, user, chat_store.PLAN_GENERATION_TYPE, input_params, result,
+                         credits_cost=0, model=result.get("model"), usage=result.get("usage"))
+        msg = chat_store.add_message(db, conversation_id, "assistant", "plan", result["prompt"])
+        yield _sse({"type": "done", "chat_message": chat_store.serialize_message(db, msg)})
+    except Exception as e:
+        if isinstance(e, UnusableOutputError):
+            text = f"Planning failed: {e}. Plans are free — nothing was charged."
+        else:
+            logger.exception("chat plan failed")
+            text = "Planning failed. Plans are free — nothing was charged. Please try again."
+        user = db.get(User, user_id)
+        _save_generation(db, user, chat_store.PLAN_GENERATION_TYPE, input_params, None, credits_cost=0,
+                         model=getattr(e, "model", None), usage=getattr(e, "usage", None))
+        msg = chat_store.add_message(db, conversation_id, "assistant", "error", text)
+        yield _sse({"type": "error", "message": text, "chat_message": chat_store.serialize_message(db, msg)})
+
+
+def _set_title_if_new(conv: Conversation, text: str) -> None:
+    if conv.title == chat_store.DEFAULT_TITLE:
+        conv.title = chat_store.conversation_title(text)
+
+
+def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest):
+    text = (req.text or "").strip()
+    if len(text) < 3:
+        raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    limit = chat_store.plan_daily_limit()
+    if chat_store.plans_used_today(db, user.id) >= limit:
+        raise HTTPException(status_code=429, detail={
+            "error": "plan_limit",
+            "message": (f"You've used today's {limit} free plan messages. Building and converting "
+                        "still work — free plans unlock again within 24 hours."),
+            "limit": limit,
+        })
+    previous = chat_store.latest_plan(msgs)
+    idea = chat_store.first_user_text(msgs) or text
+    _set_title_if_new(conv, text)
+    chat_store.add_message(db, conv.id, "user", "text", text)
+    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous,
+                                         revision=text if previous else None)
+    input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text}
+    return StreamingResponse(_chat_plan_sse(events, db, user.id, conv.id, input_params),
+                             media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str):
+    plan = chat_store.latest_plan(msgs)
+    if not plan:
+        raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _reserve_credits(db, user, cost)
+    prior = chat_store.latest_files(db, msgs)
+    if prior:
+        events = stream_edit_script(prior, plan, req.framework, model=model)
+    else:
+        events = stream_generate_script(plan, req.framework, "", model=model)
+    input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
+                    "description": plan, "edit": bool(prior)}
+    return StreamingResponse(
+        _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
+                      on_finish=_chat_on_finish(db, conv.id, "build")),
+        media_type="text/event-stream", headers=_SSE_HEADERS,
+    )
+
+
+def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest):
+    code = (req.code or "").strip()
+    source = (req.from_framework or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="Paste or attach the code to convert.")
+    if not source:
+        raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
+    if source == req.framework:
+        raise HTTPException(status_code=400, detail="Pick a different target framework.")
+    tier = "advanced" if is_multi_file_convert(code) else "standard"
+    model = tier_model(tier)
+    cost = tier_credits(tier)
+    _reserve_credits(db, user, cost)
+    label = (req.text or "").strip() or f"Convert {source} → {req.framework}"
+    _set_title_if_new(conv, label)
+    chat_store.add_message(db, conv.id, "user", "text", label)
+    events = stream_convert_script(code, source, req.framework, model=model)
+    input_params = {"conversation_id": conv.id, "from_framework": source,
+                    "to_framework": req.framework, "chars": len(code)}
+    return StreamingResponse(
+        _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
+                      on_finish=_chat_on_finish(db, conv.id, "convert")),
+        media_type="text/event-stream", headers=_SSE_HEADERS,
+    )
+
+
+@app.post("/chat/conversations/{conversation_id}/message", tags=["chat"])
+async def chat_send(conversation_id: int, req: ChatSendRequest,
+                    current_user: User = Depends(require_verified), db: Session = Depends(get_db)):
+    """One chat turn. The client's explicit `action` decides what happens — and
+    therefore what it costs: plan (free, daily-capped), build (tier price) or
+    convert (Standard single-file / Advanced whole-resource). Charging reuses
+    _reserve_credits + _sse_response, so failures are never charged."""
+    conv = _owned_conversation_or_404(db, current_user, conversation_id)
+    if req.action not in ("plan", "build", "convert"):
+        raise HTTPException(status_code=400, detail="action must be 'plan', 'build' or 'convert'")
+    tier = _resolve_tier_or_400(req.model)
+    conv.framework = req.framework
+    conv.tier = tier
+    msgs = chat_store.messages_for(db, conv.id)
+    if req.action == "plan":
+        return _chat_plan(db, current_user, conv, msgs, req)
+    if req.action == "build":
+        return _chat_build(db, current_user, conv, msgs, req, tier)
+    return _chat_convert(db, current_user, conv, req)
 
 
 # ─── User Data ────────────────────────────────────────────────────────────────
