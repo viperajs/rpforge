@@ -1,7 +1,7 @@
 # ScriptForge Chat — design
 
 Date: 2026-09-25
-Status: approved in brainstorming, awaiting spec review
+Status: approved 2026-09-26 (amended during planning — see "Amendments" at the end)
 
 ## Goal
 
@@ -129,3 +129,26 @@ Old endpoints (`/generate/script*`, `/generate/expand-prompt`,
 ## Out of scope
 
 Home/Pricing/Dashboard redesign (project 2), sharing chats, chat search.
+
+## Amendments (2026-09-26, from planning research)
+
+- **Endpoints live in `main.py`**, like every other endpoint; DB helpers live in
+  `backend/chat_store.py` (a router module would need `main`'s credit helpers,
+  which is a circular import).
+- **Daily plan cap counts `generations` rows** of type `chat_plan` in the last 24h
+  instead of an in-memory `RateLimiter` — the in-memory limiter resets on every
+  Render restart/deploy, which would silently reset the cap.
+- **No `convert-zip` endpoint.** The browser unpacks the zip (JSZip, same
+  extension whitelist as `zip_extract.ALLOWED_EXTENSIONS`) into the
+  `=== filename ===` paste format and sends it through the normal streaming
+  convert. The server only ever receives text (capped at 250k chars, like
+  `/convert/stream`), so nothing new touches the filesystem.
+- **Plans stream** (`stream_expand_script_prompt`) so the chat types live.
+- **Plan generations are recorded as type `chat_plan`** (0 credits), separate
+  from the old paid `script_prompt`, so the cap counts only chat plans.
+- **Every typed message is a (free) plan revision; the plan is the source of
+  truth.** "Build" after an earlier build sends the previous files + the latest
+  plan ("update it to match this spec"), so edits are plan → Update script.
+- `PlanMessage` is rendered inside `MessageList` rather than its own file.
+- The navbar "Generating…" pill and `lib/generation.tsx` are removed with the old
+  pages (the chat shows its own progress; leaving the page cancels uncharged).
