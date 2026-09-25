@@ -142,6 +142,36 @@ class Generation(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class Conversation(Base):
+    """ScriptForge chat thread (2026-09-26). Brand-new table — created by
+    create_all, no migration. `framework`/`tier` remember the composer's last
+    selection so reopening a chat restores it."""
+    __tablename__ = "conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    title = Column(String, nullable=False, default="New chat")
+    framework = Column(String, nullable=False, default="QBCore")
+    tier = Column(String, nullable=False, default="standard")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ChatMessage(Base):
+    """One message in a Conversation. `kind` is text|plan|build|convert|error.
+    Build/convert messages point at their `generations` row (which holds the
+    files and the billing record) instead of duplicating the output here."""
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, nullable=False, index=True)
+    role = Column(String, nullable=False)          # user | assistant
+    kind = Column(String, nullable=False)          # text | plan | build | convert | error
+    content = Column(Text, nullable=False, default="")
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class DeployServer(Base):
     """A FiveM server the companion resource (rpforge_deploy) has paired to a
     user's account. Authenticated on deploy endpoints by a long-lived opaque
