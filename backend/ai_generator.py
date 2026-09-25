@@ -835,18 +835,12 @@ async def generate_script(description: str, framework: str, features: str = "",
         _generation_framework.reset(prompt_context)
 
 
-async def stream_generate_script(description: str, framework: str, features: str = "",
-                                 model: str = _SCRIPTFORGE_MODEL):
-    """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
-    ('file_start', {name, index, total}) as the model writes, then exactly one
-    ('done', result) — result has the same shape generate_script returns. Raises
-    UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
-    charged for). The validation-retry pass, if the first output fails static
-    checks, runs silently via _finish_script — not streamed live."""
-    user, resolved_framework = _build_user_prompt(description, framework, features)
+async def _stream_script(messages: list, resolved_framework: str, description: str, model: str):
+    """Shared body of the streaming script generators: stream the model call,
+    forward chunk/file_start, then run the same parse/validate/completeness gate
+    as the non-streaming path and yield one ('done', result)."""
     prompt_context = _generation_framework.set(resolved_framework)
     try:
-        messages = [{"role": "user", "content": user}]
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
             if kind == "final":
@@ -857,6 +851,45 @@ async def stream_generate_script(description: str, framework: str, features: str
         yield "done", result
     finally:
         _generation_framework.reset(prompt_context)
+
+
+async def stream_generate_script(description: str, framework: str, features: str = "",
+                                 model: str = _SCRIPTFORGE_MODEL):
+    """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
+    ('file_start', {name, index, total}) as the model writes, then exactly one
+    ('done', result) — result has the same shape generate_script returns. Raises
+    UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
+    charged for). The validation-retry pass, if the first output fails static
+    checks, runs silently via _finish_script — not streamed live."""
+    user, resolved_framework = _build_user_prompt(description, framework, features)
+    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description, model):
+        yield event
+
+
+_EDIT_INSTRUCTIONS = """Here is the current version of this FiveM resource:
+
+{file_blocks}
+
+Update it so it matches the revised specification below. Keep everything the specification does not change. Output EVERY file of the resource in full using the same '=== filename ===' delimiters — no diffs, no "unchanged" placeholders, nothing omitted.
+
+Revised specification:
+{spec}"""
+
+
+async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
+                             model: str = _SCRIPTFORGE_MODEL):
+    """Chat "Update script": regenerate an existing resource against the latest
+    plan, with its current files as context. Same event contract and the same
+    validation/completeness gate as stream_generate_script. The auto-generated
+    README.md is left out of the context (it is rebuilt after validation)."""
+    spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
+    blocks = "\n\n".join(
+        f"=== {f['name']} ===\n{f.get('content', '')}"
+        for f in files if f.get("name") != "README.md"
+    )
+    content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
+    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model):
+        yield event
 
 
 # A paste needs at least this many delimited blocks to count as a whole-resource

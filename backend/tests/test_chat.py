@@ -256,5 +256,54 @@ class StreamPlannerTest(unittest.TestCase):
             self._run(["   "])
 
 
+class StreamEditScriptTest(unittest.TestCase):
+    FILES = [
+        {"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},
+        {"name": "client.lua", "language": "lua", "content": "print('old client')"},
+        {"name": "README.md", "language": "markdown", "content": "# auto readme"},
+    ]
+
+    def _run(self, agen_factory):
+        captured = {}
+
+        async def fake_claude_stream(messages, model=None, total_files=None):
+            captured["messages"] = messages
+            captured["model"] = model
+            yield "chunk", "=== client.lua ===\n"
+            yield "file_start", {"name": "client.lua", "index": 1, "total": None}
+            yield "final", {"raw": "RAW", "truncated": False, "usage": {"output_tokens": 5}}
+
+        async def fake_finish(messages, raw, truncated, usage, resolved_framework, description, model):
+            captured["finish"] = (raw, truncated, resolved_framework, description, model)
+            return {"files": [{"name": "client.lua"}], "model": model}
+
+        with mock.patch.object(ai_generator, "_claude_stream", fake_claude_stream), \
+             mock.patch.object(ai_generator, "_finish_script", fake_finish):
+            events = collect(agen_factory())
+        return events, captured
+
+    def test_edit_sends_current_files_and_plan(self):
+        events, captured = self._run(lambda: ai_generator.stream_edit_script(
+            self.FILES, "Drug lab. Cooldown is 10 minutes.", "QBCore", model="claude-opus-4-8"))
+        content = captured["messages"][0]["content"]
+        self.assertIn("=== client.lua ===\nprint('old client')", content)
+        self.assertIn("=== fxmanifest.lua ===", content)
+        self.assertNotIn("auto readme", content)            # generated README is not fed back
+        self.assertIn("Revised specification", content)
+        self.assertIn("Cooldown is 10 minutes", content)
+        self.assertEqual(captured["model"], "claude-opus-4-8")
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual(events[-1][1]["model"], "claude-opus-4-8")
+        self.assertEqual(captured["finish"][3], "Drug lab. Cooldown is 10 minutes.")
+
+    def test_generate_script_still_streams_through_shared_path(self):
+        events, captured = self._run(lambda: ai_generator.stream_generate_script(
+            "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-4-6"))
+        self.assertIn("Drug lab with 3 stations", captured["messages"][0]["content"])
+        self.assertNotIn("Revised specification", captured["messages"][0]["content"])
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual(captured["finish"][3], "Drug lab with 3 stations")
+
+
 if __name__ == "__main__":
     unittest.main()
