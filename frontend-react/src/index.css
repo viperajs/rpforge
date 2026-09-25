@@ -446,7 +446,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .btn-primary, .btn-outline, .btn-ghost, .tab-btn, .nav-link, .mobile-nav-link,
   .segmented-opt, .file-tab, .code-copy-btn, .btn-download, .icon-btn,
   .input-dark, select.input-dark, .history-item, .chip, .footer-link,
-  .brand-link, .usage-badge, .radio-card {
+  .brand-link, .usage-badge, .radio-card, .chat-icon-btn, .chat-select,
+  .chat-file-tab, .chat-conv-title, .chat-example {
     min-height: 44px;
   }
   /* `:not(.hidden)` matters: these rules are outside @layer and would otherwise
@@ -455,7 +456,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .usage-badge:not(.hidden), .nav-link:not(.hidden) {
     display: inline-flex; align-items: center;
   }
-  .file-tab:not(.hidden), .code-copy-btn:not(.hidden), .btn-download:not(.hidden) {
+  .file-tab:not(.hidden), .code-copy-btn:not(.hidden), .btn-download:not(.hidden),
+  .chat-icon-btn:not(.hidden), .chat-file-tab:not(.hidden) {
     display: inline-flex; align-items: center; justify-content: center;
   }
 }
