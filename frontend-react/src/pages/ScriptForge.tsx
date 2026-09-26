@@ -166,7 +166,7 @@ export default function ScriptForge() {
 
   return (
     <>
-      <div className="chat-shell">
+      <div className={`chat-shell ${token ? '' : 'no-sidebar'}`}>
         {token && (
           <ChatSidebar
             conversations={conversations}

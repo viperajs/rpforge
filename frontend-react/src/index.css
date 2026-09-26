@@ -487,6 +487,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
    Calmer take on the brand: dark surfaces, few borders, orange only on
    actions. Project 2 (site redesign) reuses these tokens. */
 .chat-shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: calc(100dvh - 64px); }
+/* Logged out: no sidebar is rendered, so the thread takes the full width. */
+.chat-shell.no-sidebar { grid-template-columns: minmax(0, 1fr); }
 .chat-sidebar { display: flex; flex-direction: column; min-height: 0; padding: 16px 12px; background: #0a0a0f; border-right: 1px solid rgba(255, 255, 255, 0.06); }
 .chat-group-label { padding: 0 8px 6px; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: #6b7280; }
 .chat-conv { display: flex; align-items: center; gap: 2px; border-radius: 10px; }
