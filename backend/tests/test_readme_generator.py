@@ -231,7 +231,7 @@ class BuildReadmeTest(unittest.TestCase):
         self.assertIn("## Configuration", md)
         self.assertIn("Config.RequiredJob", md)
         self.assertIn("## Installation", md)
-        self.assertIn("ensure drug_lab_script", md)
+        self.assertIn("ensure drug-lab-script", md)
 
     def test_esx_items_as_sql(self):
         files = [{
@@ -272,14 +272,25 @@ class BuildReadmeFileTest(unittest.TestCase):
 
 
 class ReadmeAuditRegressionTest(unittest.TestCase):
-    def test_installation_name_matches_zip_filename_rules(self):
-        for title, folder in (("police-hud", "police-hud"), ("Police  HUD", "police__hud"),
-                              ("HUD!", "hud_"), ("a" * 50, "a" * 40),
-                              ("", "rpforge_script"), ("KHUD", "_hud")):
+    def test_installation_name_is_the_shared_resource_name(self):
+        # The chat zip folder and Deploy to Server use resource_name() too, so
+        # the README's `ensure` always names the folder the user actually has.
+        from resource_name import resource_name
+        for title, folder in (("police-hud", "police-hud"), ("Police  HUD", "police-hud"),
+                              ("HUD!", "hud"), ("a" * 50, "a" * 24), ("", "resource")):
             with self.subTest(title=title):
+                self.assertEqual(resource_name(title), folder)
                 readme = build_readme([], "Standalone", title)
                 self.assertIn(f"resources/{folder}/", readme)
                 self.assertIn(f"ensure {folder}`", readme)
+
+    def test_declared_manifest_name_wins_when_it_is_a_safe_folder_name(self):
+        from resource_name import resource_name
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\nname 'qb-drug-lab'"}]
+        self.assertEqual(resource_name("Drug lab with stations", files), "qb-drug-lab")
+        self.assertIn("ensure qb-drug-lab`", build_readme(files, "QBCore", "Drug lab with stations"))
+        unsafe = [{"name": "fxmanifest.lua", "content": "name 'Drug Lab Resource With A Long Name'"}]
+        self.assertEqual(resource_name("Drug lab", unsafe), "drug-lab")
 
     def test_inline_sql_preserves_nested_types_quotes_and_options(self):
         sql = ("CREATE TABLE IF NOT EXISTS balances (id INT PRIMARY KEY, "

@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from resource_name import resource_name
+
 # ─── File helpers ─────────────────────────────────────────────────────────────
 
 def _find_file(files: "list[dict]", name: str) -> Optional[dict]:
@@ -317,12 +319,6 @@ def extract_config_entries(files: "list[dict]") -> "list[tuple[str, str, str]]":
 
 # ─── README assembly ──────────────────────────────────────────────────────────
 
-def _resource_slug(title: str) -> str:
-    # Match ScriptForge downloadZip + frontend src/lib/format.ts safeFilename.
-    slug = re.sub(r"[^a-zA-Z0-9_\-]", "_", title or "rpforge_script").lower()
-    return slug[:40] or "rpforge"
-
-
 def build_readme(
     files: "list[dict]",
     framework: str,
@@ -336,12 +332,10 @@ def build_readme(
     accounts = extract_money_accounts(files)
     db = extract_database_info(files, deps)
     config_entries = extract_config_entries(files)
-    # Honor the generated resource identity instead of inventing a title slug.
-    declared_name = re.search(
-        r"^\s*name\s+['\"]([A-Za-z0-9_-]+)['\"]",
-        manifest.get("content", "") if manifest else "", re.MULTILINE,
-    )
-    slug = declared_name.group(1) if declared_name else _resource_slug(title)
+    # The same name the chat zip folder and Deploy to Server use (the
+    # manifest's own declared name when it is a safe one), so `ensure` names
+    # the folder the user actually has.
+    slug = resource_name(title, files)
     standard = _STANDARD_ACCOUNTS.get(framework, _STANDARD_ACCOUNTS["QBCore"])
 
     lines: "list[str]" = [

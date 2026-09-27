@@ -30,6 +30,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from models import get_db, DeployServer, DeployPairCode
+from resource_name import SLUG_MAX_LEN, slugify_resource, truncate_at_word_boundary
 
 # Pairing codes are short and human-typable (entered in a FiveM server console),
 # so they lean on being single-use + short-lived + rate-limited rather than on
@@ -49,13 +50,10 @@ _DEPLOY_TOKEN_BYTES = 32
 _RESOURCE_HARD_MAX_LEN = 64
 _RESOURCE_RE = re.compile(r"^[a-z0-9_-]+$")
 
-# A real deployment failed with "SaveResourceFile refused" because the old
-# rpforge_<48-char-title> scheme produced a 55+ char slug; the full write path
-# (resources/rpforge_deploy/deployed/<slug>/fxmanifest.lua) pushed past
-# Windows' ~260-char MAX_PATH. Keep slugs short and readable instead — the
-# generated name should look like one a human would pick ("esx-custom-chat"),
-# not a truncated title fragment.
-_SLUG_MAX_LEN = 24
+# Slugs stay short because the full write path
+# (resources/rpforge_deploy/deployed/<slug>/fxmanifest.lua) must fit Windows'
+# MAX_PATH — see resource_name.SLUG_MAX_LEN, which owns the naming rules now.
+_SLUG_MAX_LEN = SLUG_MAX_LEN
 
 _deploy_bearer = HTTPBearer(auto_error=True)
 
@@ -119,34 +117,7 @@ def generate_deploy_token() -> str:
 
 # ─── resource-name slugging ─────────────────────────────────────────────────
 
-def _truncate_at_word_boundary(s: str, max_len: int) -> str:
-    """Cut `s` to max_len, preferring the last '-' so a slug reads like
-    "esx-custom-chat" rather than stopping mid-word. Falls back to a hard cut
-    when the nearest boundary would throw away more than half the budget
-    (e.g. one very long first word, where a boundary cut would leave almost
-    nothing)."""
-    if len(s) <= max_len:
-        return s
-    cut = s[:max_len]
-    boundary = cut.rfind("-")
-    if boundary >= max_len // 2:
-        return cut[:boundary]
-    return cut
-
-
-def slugify_resource(title: str) -> str:
-    """Turn a generation title into a safe FiveM resource folder name: a
-    single path segment of [a-z0-9_-], short, non-empty. No "rpforge_"
-    prefix — the resource already lives under
-    resources/rpforge_deploy/deployed/<slug>/, so a prefix here would only
-    burn more of the same path-length budget for no benefit. See
-    _SLUG_MAX_LEN for why the length matters. `unique_slug` layers collision
-    suffixes (-2, -3, ...) on top of this when two different generations
-    truncate to the same slug."""
-    s = re.sub(r"[^a-z0-9]+", "-", (title or "").lower())
-    s = re.sub(r"-{2,}", "-", s).strip("-_")
-    s = _truncate_at_word_boundary(s, _SLUG_MAX_LEN).strip("-_")
-    return s or "resource"
+_truncate_at_word_boundary = truncate_at_word_boundary
 
 
 def unique_slug(title: str, taken: "set[str]") -> str:
@@ -157,7 +128,12 @@ def unique_slug(title: str, taken: "set[str]") -> str:
     without this the second deployment would silently overwrite the first's
     staged files under deployed/<slug>/. Trims the base (never the counter)
     so the result always still fits within _SLUG_MAX_LEN."""
-    base = slugify_resource(title)
+    return unique_resource_name(slugify_resource(title), taken)
+
+
+def unique_resource_name(base: str, taken: "set[str]") -> str:
+    """`base` (a resource_name()) with unique_slug's -2, -3, ... collision
+    suffixes."""
     if base not in taken:
         return base
     n = 2

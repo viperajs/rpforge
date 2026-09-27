@@ -143,6 +143,7 @@ class EndpointChargingTest(unittest.TestCase):
         self.db.add(self.user)
         self.db.commit()
         self.db.refresh(self.user)
+        self.user_id = self.user.id
 
         def override_db():
             yield self.db
@@ -153,6 +154,9 @@ class EndpointChargingTest(unittest.TestCase):
     def tearDown(self):
         main.app.dependency_overrides.pop(get_db, None)
         main.app.dependency_overrides.pop(get_current_user, None)
+
+    def _credits(self):
+        return self.db.query(User.credits).filter(User.id == self.user_id).scalar()
 
     def _post_script(self):
         return self.client.post("/generate/script", json={
@@ -222,8 +226,8 @@ class EndpointChargingTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200)  # SSE headers precede model completion.
         self.assertIn('"error"', res.text)
         self.assertNotIn('"done"', res.text)
-        self.db.refresh(self.user)
-        self.assertEqual(self.user.credits, 5)
+        # The stream closes its session when it ends, detaching self.user.
+        self.assertEqual(self._credits(), 5)
         self.assertIsNone(self.db.query(Generation).one().output)
 
     def test_pro_output_limit_reports_cause_refunds_and_records_api_usage(self):
@@ -246,8 +250,7 @@ class EndpointChargingTest(unittest.TestCase):
         self.assertNotIn("missing fxmanifest", res.text)
         self.assertNotIn('"done"', res.text)
         retry.assert_not_awaited()
-        self.db.refresh(self.user)
-        self.assertEqual(self.user.credits, 10)
+        self.assertEqual(self._credits(), 10)
         gen = self.db.query(Generation).one()
         self.assertIsNone(gen.output)
         self.assertEqual(gen.credits_charged, 0)

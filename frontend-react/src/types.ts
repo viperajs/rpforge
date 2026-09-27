@@ -42,6 +42,7 @@ export interface Generation<T = any> {
   model?: string | null;   // Anthropic model id (script/convert); null for local-model gens
   tier?: string | null;    // "standard" | "advanced" | "pro" | null
   created_at: string;
+  resource_name?: string;  // outputs with files: the zip/README/Deploy folder name
 }
 
 export interface AdminStats {

@@ -13,12 +13,29 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from bg_translate import to_english
 from models import ChatMessage, Conversation, Generation
+from resource_name import resource_name
+from script_preprocess import detect_framework
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_LEN = 60
 _DEFAULT_PLAN_DAILY_LIMIT = 20
 PLAN_GENERATION_TYPE = "chat_plan"
+
+# A paid build/convert is represented by an assistant placeholder with this
+# kind from the moment its credits are held until the stream ends, when
+# resolve_pending turns it into the build/convert/error message. It is what
+# stops a second paid build of the same thread (another tab, or the page
+# remounted after navigating away mid-stream) and lets a reopened thread show
+# the build as still running.
+PENDING_KIND = "pending"
+# A placeholder this old belongs to a stream the server never finished (a
+# restart mid-build), not one still running. Generous on purpose: a Pro build
+# plus its validation retry can take around half an hour.
+PENDING_STALE_AFTER = timedelta(minutes=60)
+STALE_PENDING_TEXT = ("This build never finished — the server restarted while it was running, so "
+                      "nothing was saved. If your credits were not returned, contact support.")
 
 
 def conversation_title(text: str) -> str:
@@ -43,7 +60,9 @@ def plan_daily_limit() -> int:
 def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
     """Free plan messages in the rolling last 24h. Counted from the generations
     table (not an in-memory limiter) so a server restart cannot reset the cap.
-    Failed plans count too — they still cost Anthropic spend."""
+    Plans that failed after the model started writing count too — they still
+    cost Anthropic spend. A plan the provider never started (an outage) leaves
+    no row: main._chat_plan_sse deletes it."""
     now = now or datetime.utcnow()
     return (
         db.query(Generation)
@@ -88,6 +107,53 @@ def add_message(db: Session, conversation_id: int, role: str, kind: str, content
     return msg
 
 
+def add_owned_message(db: Session, user_id: int, conversation_id: int, role: str, kind: str,
+                      content: str, generation_id: Optional[int] = None) -> Optional[ChatMessage]:
+    """add_message for a stream tail, which runs long after the request that
+    checked ownership: the conversation may have been deleted meanwhile, and
+    SQLite reuses rowids, so its id can already belong to someone else's new
+    chat. Returns None (and writes nothing) unless `user_id` still owns it."""
+    if get_owned_conversation(db, user_id, conversation_id) is None:
+        return None
+    return add_message(db, conversation_id, role, kind, content, generation_id=generation_id)
+
+
+def add_pending(db: Session, conversation_id: int, action: str) -> ChatMessage:
+    """Placeholder for a paid build/convert that is about to stream."""
+    return add_message(db, conversation_id, "assistant", PENDING_KIND, action)
+
+
+def _is_stale(m: ChatMessage, now: Optional[datetime] = None) -> bool:
+    return m.created_at is None or (now or datetime.utcnow()) - m.created_at >= PENDING_STALE_AFTER
+
+
+def running_message(msgs, now: Optional[datetime] = None) -> Optional[ChatMessage]:
+    """The placeholder of a paid build/convert still streaming in this thread."""
+    return next((m for m in reversed(msgs) if m.kind == PENDING_KIND and not _is_stale(m, now)), None)
+
+
+def resolve_pending(db: Session, message_id: int, kind: str, content: str = "",
+                    generation_id: Optional[int] = None) -> Optional[ChatMessage]:
+    """Turn a placeholder into its outcome (kind build/convert/error). Returns
+    None when the placeholder is gone because its conversation was deleted
+    mid-stream — the late result is then written nowhere, instead of into a
+    conversation id SQLite may already have handed to another user."""
+    msg = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.id == message_id, ChatMessage.kind == PENDING_KIND)
+        .first()
+    )
+    if msg is None:
+        return None
+    msg.kind = kind
+    msg.content = content or ""
+    msg.generation_id = generation_id
+    db.query(Conversation).filter(Conversation.id == msg.conversation_id).update(
+        {Conversation.updated_at: datetime.utcnow()}, synchronize_session=False)
+    db.commit()
+    return msg
+
+
 def first_user_text(msgs) -> Optional[str]:
     return next((m.content for m in msgs if m.role == "user"), None)
 
@@ -109,8 +175,32 @@ def plan_idea(msgs) -> Optional[str]:
     return None
 
 
+def plan_requests(msgs) -> "list[str]":
+    """The user messages that produced each successful plan, oldest first: the
+    idea, then every revision that went through."""
+    return [msgs[i - 1].content for i, m in enumerate(msgs)
+            if i and m.role == "assistant" and m.kind == "plan" and msgs[i - 1].role == "user"]
+
+
+def plan_framework(plan: str) -> Optional[str]:
+    """The framework a plan's text commits to — the same detection
+    _build_user_prompt applies to it, so this is what a build of the plan
+    would actually target (None = whatever the dropdown says)."""
+    return detect_framework(to_english(plan or "")["text"])
+
+
 def _generation(db: Session, generation_id: Optional[int]) -> Optional[Generation]:
     return db.get(Generation, generation_id) if generation_id else None
+
+
+def generations_for(db: Session, msgs, user_id: int) -> "dict[int, Generation]":
+    """One query for every generation a thread's messages point at — only the
+    ones `user_id` owns, so a message can never surface another user's files."""
+    ids = {m.generation_id for m in msgs if m.generation_id}
+    if not ids:
+        return {}
+    rows = db.query(Generation).filter(Generation.id.in_(ids), Generation.user_id == user_id).all()
+    return {g.id: g for g in rows}
 
 
 def _output(gen: Optional[Generation]) -> Optional[dict]:
@@ -123,10 +213,13 @@ def _output(gen: Optional[Generation]) -> Optional[dict]:
 
 
 def latest_files(db: Session, msgs) -> "Optional[list[dict]]":
-    """Files of the most recent successful build/convert in the thread — the
-    resource an "Update script" build edits. None when nothing was built yet."""
+    """Files of the most recent successful BUILD in the thread — the resource
+    an "Update script" build edits. None when nothing was built yet. Converts
+    are never the base: the planner never sees their files (and plan_idea
+    treats them as unrelated), so editing one would rewrite it toward a spec
+    written for a different resource."""
     for m in reversed(msgs):
-        if m.role == "assistant" and m.kind in ("build", "convert") and m.generation_id:
+        if m.role == "assistant" and m.kind == "build" and m.generation_id:
             out = _output(_generation(db, m.generation_id))
             if out and out.get("files"):
                 return out["files"]
@@ -138,16 +231,31 @@ def _iso(dt: Optional[datetime]) -> Optional[str]:
     return dt.isoformat() + "Z" if dt else None
 
 
-def serialize_message(db: Session, m: ChatMessage) -> dict:
+def serialize_message(db: Session, m: ChatMessage, user_id: int,
+                      generations: "Optional[dict[int, Generation]]" = None) -> dict:
+    """`generations` is generations_for()'s prefetch; without it the one
+    generation is loaded on its own. Either way it is only shown to its owner."""
+    kind, content = m.kind, m.content or ""
+    if kind == PENDING_KIND and _is_stale(m):
+        kind, content = "error", STALE_PENDING_TEXT
     d = {
-        "id": m.id, "role": m.role, "kind": m.kind, "content": m.content or "",
+        "id": m.id, "role": m.role, "kind": kind, "content": content,
         "generation_id": m.generation_id, "created_at": _iso(m.created_at),
     }
-    gen = _generation(db, m.generation_id)
+    if kind == "plan":
+        d["framework"] = plan_framework(content)
+    if generations is not None:
+        gen = generations.get(m.generation_id)
+    else:
+        gen = _generation(db, m.generation_id)
+        if gen is not None and gen.user_id != user_id:
+            gen = None
     out = _output(gen)
     if out is not None:
         d["files"] = out.get("files") or []
         d["title"] = out.get("title")
+        d["framework"] = out.get("to_framework") or out.get("framework")
+        d["resource_name"] = resource_name(out.get("title") or "", d["files"])
         d["credits_charged"] = gen.credits_charged
     return d
 

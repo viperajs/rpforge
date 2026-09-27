@@ -117,15 +117,29 @@ class ChatStoreTest(unittest.TestCase):
     def test_plan_idea_none_when_no_plan(self):
         self.assertIsNone(chat_store.plan_idea([]))
 
-    def test_latest_files_reads_last_build_or_convert(self):
+    def test_latest_files_reads_last_build(self):
         c = self._conv()
         old = self._gen([{"name": "old.lua", "language": "lua", "content": "1"}])
         new = self._gen([{"name": "new.lua", "language": "lua", "content": "2"}])
         chat_store.add_message(self.db, c.id, "assistant", "build", "", generation_id=old.id)
-        chat_store.add_message(self.db, c.id, "assistant", "convert", "", generation_id=new.id)
+        chat_store.add_message(self.db, c.id, "assistant", "build", "", generation_id=new.id)
         chat_store.add_message(self.db, c.id, "assistant", "error", "boom")
         files = chat_store.latest_files(self.db, chat_store.messages_for(self.db, c.id))
         self.assertEqual(files[0]["name"], "new.lua")
+
+    def test_latest_files_never_edits_a_convert(self):
+        # plan 'drug lab' -> build -> convert a garage -> revise -> Update script
+        # must edit the drug lab, not the garage the planner never saw.
+        c = self._conv()
+        lab = self._gen([{"name": "lab.lua", "language": "lua", "content": "1"}])
+        garage = self._gen([{"name": "garage.lua", "language": "lua", "content": "2"}])
+        chat_store.add_message(self.db, c.id, "assistant", "build", "", generation_id=lab.id)
+        chat_store.add_message(self.db, c.id, "assistant", "convert", "", generation_id=garage.id)
+        files = chat_store.latest_files(self.db, chat_store.messages_for(self.db, c.id))
+        self.assertEqual(files[0]["name"], "lab.lua")
+        only_convert = self._conv()
+        chat_store.add_message(self.db, only_convert.id, "assistant", "convert", "", generation_id=garage.id)
+        self.assertIsNone(chat_store.latest_files(self.db, chat_store.messages_for(self.db, only_convert.id)))
 
     def test_latest_files_none_without_build(self):
         c = self._conv()
@@ -164,7 +178,7 @@ class ChatStoreTest(unittest.TestCase):
         c = self._conv()
         g = self._gen([{"name": "client.lua", "language": "lua", "content": "print(1)"}])
         m = chat_store.add_message(self.db, c.id, "assistant", "build", "", generation_id=g.id)
-        d = chat_store.serialize_message(self.db, m)
+        d = chat_store.serialize_message(self.db, m, self.user.id)
         self.assertEqual(d["kind"], "build")
         self.assertEqual(d["generation_id"], g.id)
         self.assertEqual(d["files"][0]["name"], "client.lua")
@@ -175,9 +189,54 @@ class ChatStoreTest(unittest.TestCase):
     def test_serialize_plain_message_has_no_files(self):
         c = self._conv()
         m = chat_store.add_message(self.db, c.id, "user", "text", "hi")
-        d = chat_store.serialize_message(self.db, m)
+        d = chat_store.serialize_message(self.db, m, self.user.id)
         self.assertNotIn("files", d)
         self.assertEqual(d["content"], "hi")
+
+    def test_serialize_never_shows_another_users_generation(self):
+        # SQLite reuses rowids: a stray message pointing at someone else's
+        # generation must not leak its files, with or without the prefetch.
+        other = make_user(self.db, email="other@test.io")
+        g = self._gen([{"name": "secret.lua", "language": "lua", "content": "x"}])
+        c = self._conv(other.id)
+        m = chat_store.add_message(self.db, c.id, "assistant", "build", "", generation_id=g.id)
+        self.assertNotIn("files", chat_store.serialize_message(self.db, m, other.id))
+        gens = chat_store.generations_for(self.db, [m], other.id)
+        self.assertNotIn("files", chat_store.serialize_message(self.db, m, other.id, gens))
+        self.assertIn("files", chat_store.serialize_message(self.db, m, self.user.id))
+
+    def test_resolve_pending_writes_nothing_once_the_conversation_is_gone(self):
+        c = self._conv()
+        pending = chat_store.add_pending(self.db, c.id, "build")
+        self.db.query(ChatMessage).filter(ChatMessage.conversation_id == c.id).delete()
+        self.db.delete(c)
+        self.db.commit()
+        self.assertIsNone(chat_store.resolve_pending(self.db, pending.id, "build", generation_id=1))
+        self.assertEqual(self.db.query(ChatMessage).count(), 0)
+
+    def test_add_owned_message_skips_a_conversation_the_user_no_longer_owns(self):
+        other = make_user(self.db, email="other@test.io")
+        reused = self._conv(other.id)          # e.g. SQLite handed the deleted id to someone else
+        self.assertIsNone(chat_store.add_owned_message(self.db, self.user.id, reused.id,
+                                                       "assistant", "plan", "PLAN"))
+        self.assertEqual(self.db.query(ChatMessage).count(), 0)
+
+    def test_running_message_ignores_stale_placeholders(self):
+        c = self._conv()
+        p = chat_store.add_pending(self.db, c.id, "build")
+        msgs = chat_store.messages_for(self.db, c.id)
+        self.assertEqual(chat_store.running_message(msgs).id, p.id)
+        later = datetime.utcnow() + chat_store.PENDING_STALE_AFTER
+        self.assertIsNone(chat_store.running_message(msgs, now=later))
+
+    def test_plan_requests_are_the_messages_that_produced_plans(self):
+        c = self._conv()
+        for role, kind, text in (("user", "text", "hud"), ("assistant", "plan", "P1"),
+                                 ("user", "text", "zzz"), ("assistant", "error", "failed"),
+                                 ("user", "text", "add payments"), ("assistant", "plan", "P2")):
+            chat_store.add_message(self.db, c.id, role, kind, text)
+        self.assertEqual(chat_store.plan_requests(chat_store.messages_for(self.db, c.id)),
+                         ["hud", "add payments"])
 
     def test_serialize_conversation(self):
         c = self._conv()
@@ -275,7 +334,8 @@ class StreamEditScriptTest(unittest.TestCase):
     FILES = [
         {"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},
         {"name": "client.lua", "language": "lua", "content": "print('old client')"},
-        {"name": "README.md", "language": "markdown", "content": "# auto readme"},
+        {"name": "README.md", "language": "markdown",
+         "content": "# Drug lab\n\nA QBCore FiveM resource generated by RP Forge ScriptForge.\n\nauto readme"},
     ]
 
     def _run(self, agen_factory):
@@ -311,6 +371,19 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertEqual(events[-1][1]["model"], "claude-opus-4-8")
         self.assertEqual(captured["finish"][3], "Drug lab. Cooldown is 10 minutes.")
 
+    def test_edit_keeps_a_readme_rp_forge_did_not_generate(self):
+        files = self.FILES[:2] + [{"name": "README.md", "language": "markdown",
+                                   "content": "# My lab\nPut the MLO in stream/ first."}]
+        _, captured = self._run(lambda: ai_generator.stream_edit_script(files, "Drug lab.", "QBCore"))
+        self.assertIn("Put the MLO in stream/ first.", captured["messages"][0]["content"])
+
+    def test_edit_budget_flags_resources_too_large_for_the_tier(self):
+        big = [{"name": "client.lua", "content": "x" * 120_000}]
+        needed, allowed = ai_generator.edit_budget(big, "claude-sonnet-4-6")
+        self.assertGreater(needed, allowed)
+        needed, allowed = ai_generator.edit_budget(self.FILES, "claude-sonnet-4-6")
+        self.assertLess(needed, allowed)
+
     def test_generate_script_still_streams_through_shared_path(self):
         events, captured = self._run(lambda: ai_generator.stream_generate_script(
             "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-4-6"))
@@ -343,11 +416,13 @@ async def _failing_events():
 class SseOnFinishTest(unittest.TestCase):
     def setUp(self):
         self.db = make_session()
-        self.user = make_user(self.db, credits=0)   # the 4-credit hold was already taken
+        # The stream closes the session when it ends, detaching loaded objects —
+        # keep the id, not the User.
+        self.user_id = make_user(self.db, credits=0).id   # the 4-credit hold was already taken
         self.calls = []
 
     def _run(self, events, on_finish):
-        return parse_sse(collect(main._sse_response(events, self.db, self.user.id, "script", {}, 4,
+        return parse_sse(collect(main._sse_response(events, self.db, self.user_id, "script", {}, 4,
                                                     fallback_model="claude-opus-4-8", on_finish=on_finish)))
 
     def test_success_calls_hook_with_generation_and_merges_result(self):
@@ -358,7 +433,7 @@ class SseOnFinishTest(unittest.TestCase):
         self.assertEqual(self.calls, [(4, None)])
         self.assertEqual(events[-1]["type"], "done")
         self.assertEqual(events[-1]["chat_message"], {"id": 7})
-        self.assertEqual(self.db.get(User, self.user.id).credits, 0)      # hold kept
+        self.assertEqual(self.db.get(User, self.user_id).credits, 0)      # hold kept
 
     def test_failure_calls_hook_with_error_and_refunds(self):
         def hook(gen, error):
@@ -369,7 +444,7 @@ class SseOnFinishTest(unittest.TestCase):
         self.assertIn("No credit was charged", self.calls[0][1])
         self.assertEqual(events[-1]["type"], "error")
         self.assertEqual(events[-1]["chat_message"], {"id": 8})
-        self.assertEqual(self.db.get(User, self.user.id).credits, 4)      # hold released
+        self.assertEqual(self.db.get(User, self.user_id).credits, 4)      # hold released
 
     def test_hook_exception_does_not_break_stream(self):
         def hook(gen, error):
@@ -487,21 +562,23 @@ class ConversationCrudTest(ChatApiBase):
         self.assertIsNotNone(self.db.get(Generation, gid))
 
 
-async def fake_plan_ok(idea, framework, previous_plan=None, revision=None):
+async def fake_plan_ok(idea, framework, previous_plan=None, revision=None, classify_from=None):
     fake_plan_ok.calls.append({"idea": idea, "previous_plan": previous_plan, "revision": revision})
+    fake_plan_ok.classify.append(classify_from)
     yield "chunk", "PLAN "
     yield "done", {"prompt": f"PLAN for {revision or idea}", "model": "claude-sonnet-4-6",
                    "usage": {"output_tokens": 50}}
 fake_plan_ok.calls = []
+fake_plan_ok.classify = []
 
 
-async def fake_plan_fail(idea, framework, previous_plan=None, revision=None):
+async def fake_plan_fail(idea, framework, previous_plan=None, revision=None, classify_from=None):
     yield "chunk", "PL"
     raise ai_generator.UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                            usage={"output_tokens": 4096}, model="claude-sonnet-4-6")
 
 
-async def fake_plan_disconnect(idea, framework, previous_plan=None, revision=None):
+async def fake_plan_disconnect(idea, framework, previous_plan=None, revision=None, classify_from=None):
     # Simulates a client disconnect mid-stream: CancelledError/GeneratorExit are
     # BaseException, not Exception, so _chat_plan_sse's `except Exception` does
     # not catch this — it propagates out of the SSE body entirely.
@@ -537,7 +614,8 @@ async def fake_edit_ok(files, plan, framework, model=None):
 fake_edit_ok.calls = []
 
 
-async def fake_convert_ok(code, from_framework, to_framework, model=None):
+async def fake_convert_ok(code, from_framework, to_framework, model=None, note=""):
+    fake_convert_ok.notes.append(note)
     yield "chunk", "=== server.lua ===\n"
     yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,
                    "files": [{"name": "server.lua", "language": "lua", "content": "print(2)"}],
@@ -545,10 +623,15 @@ async def fake_convert_ok(code, from_framework, to_framework, model=None):
                    "model": model, "usage": {"output_tokens": 100}}
 
 
-class ChatMessageEndpointTest(ChatApiBase):
+fake_convert_ok.notes = []
+
+
+class ChatEndpointBase(ChatApiBase):
     def setUp(self):
         super().setUp()
         fake_plan_ok.calls.clear()
+        fake_plan_ok.classify.clear()
+        fake_convert_ok.notes.clear()
         fake_build_ok.calls.clear()
         fake_edit_ok.calls.clear()
         self.conv = self.create()
@@ -564,6 +647,9 @@ class ChatMessageEndpointTest(ChatApiBase):
     def seed_plan(self, text="PLAN v1"):
         chat_store.add_message(self.db, self.cid, "user", "text", "drug lab")
         chat_store.add_message(self.db, self.cid, "assistant", "plan", text)
+
+
+class ChatMessageEndpointTest(ChatEndpointBase):
 
     # ── plan ────────────────────────────────────────────────────────────────
     def test_plan_is_free_streams_and_persists(self):
@@ -768,6 +854,244 @@ class ChatMessageEndpointTest(ChatApiBase):
         self.assertEqual(r.status_code, 404)
 
 
+async def fake_plan_outage(idea, framework, previous_plan=None, revision=None, classify_from=None):
+    # The provider failed before writing anything (e.g. a 529 Overloaded).
+    raise RuntimeError("529 overloaded")
+    yield  # pragma: no cover — makes this an async generator
+
+
+async def fake_build_disconnect(description, framework, features="", model=None):
+    yield "chunk", "=== fxmanifest.lua ===\n"
+    raise asyncio.CancelledError()
+
+
+class ChatReviewFixesTest(ChatEndpointBase):
+    """Regressions for the 2026-09-26 chat review: in-flight builds, price and
+    framework guards, rollback-before-refund, late messages, and plan cap
+    accounting."""
+
+    def kinds(self):
+        return [(m.role, m.kind) for m in chat_store.messages_for(self.db, self.cid)]
+
+    # ── a paid build in flight ──────────────────────────────────────────────
+    def test_build_turns_its_placeholder_into_the_build_message(self):
+        self.seed_plan()
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard"))
+        self.assertEqual(self.kinds(), [("user", "text"), ("assistant", "plan"), ("assistant", "build")])
+        self.assertNotIn("result", ev[-1])                    # files travel once, in chat_message
+        self.assertEqual(ev[-1]["chat_message"]["resource_name"], "drug-lab")
+
+    def test_second_build_while_one_is_running_is_refused_uncharged(self):
+        self.seed_plan()
+        chat_store.add_pending(self.db, self.cid, "build")     # a build from another tab / before navigating
+        r = self.send(action="build", model="standard")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "busy")
+        r = self.send(action="convert", code="print(1)", from_framework="ESX", framework="QBCore")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_disconnect_mid_build_refunds_and_clears_the_placeholder(self):
+        self.seed_plan()
+        with mock.patch.object(main, "stream_generate_script", fake_build_disconnect):
+            self.send(action="build", model="advanced")
+        self.assertEqual(self.reload_user().credits, 5)
+        last = chat_store.messages_for(self.db, self.cid)[-1]
+        self.assertEqual(last.kind, "error")
+        self.assertIn("cancelled", last.content)
+        self.assertIsNone(chat_store.running_message(chat_store.messages_for(self.db, self.cid)))
+
+    def test_build_finishing_after_its_chat_was_deleted_writes_nowhere(self):
+        self.seed_plan()
+
+        async def build_then_delete(description, framework, features="", model=None):
+            # The user deletes the chat from another tab mid-build.
+            self.db.query(ChatMessage).filter(ChatMessage.conversation_id == self.cid).delete()
+            self.db.query(Conversation).filter(Conversation.id == self.cid).delete()
+            self.db.commit()
+            yield "done", _script_result(model)
+
+        with mock.patch.object(main, "stream_generate_script", build_then_delete):
+            ev = self.events(self.send(action="build", model="standard"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertIn("result", ev[-1])                        # no chat message: the files come in the event
+        self.assertEqual(self.db.query(ChatMessage).count(), 0)
+        self.assertEqual(self.reload_user().credits, 4)        # the build itself was delivered and charged
+
+    def test_plan_finishing_after_its_chat_was_deleted_writes_nowhere(self):
+        async def plan_then_delete(idea, framework, previous_plan=None, revision=None, classify_from=None):
+            self.db.query(ChatMessage).filter(ChatMessage.conversation_id == self.cid).delete()
+            self.db.query(Conversation).filter(Conversation.id == self.cid).delete()
+            self.db.commit()
+            yield "done", {"prompt": "PLAN", "model": "claude-sonnet-4-6", "usage": {}}
+
+        with mock.patch.object(main, "stream_expand_script_prompt", plan_then_delete):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1], {"type": "done"})
+        self.assertEqual(self.db.query(ChatMessage).count(), 0)
+
+    # ── what gets built, and for how much ───────────────────────────────────
+    def test_build_refuses_a_framework_the_plan_does_not_target(self):
+        self.seed_plan("Create a QBCore drug lab. Use qb-target for the stations and QBCore.Functions.")
+        r = self.send(action="build", model="standard", framework="ESX")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["plan_framework"], "QBCore")
+        self.assertEqual(self.reload_user().credits, 5)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", framework="QBCore"))
+        self.assertEqual(self.reload_user().credits, 4)
+
+    def test_plan_messages_report_their_framework(self):
+        self.seed_plan("Create a QBCore drug lab using qb-target.")
+        plan = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][-1]
+        self.assertEqual(plan["framework"], "QBCore")
+
+    def test_price_that_differs_from_the_button_is_refused_uncharged(self):
+        self.seed_plan()
+        r = self.send(action="build", model="advanced", expected_credits=1)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["credits"], 4)
+        code = "=== client.lua ===\nprint(1)\n\n=== server.lua ===\nprint(2)"
+        r = self.send(action="convert", code=code, from_framework="ESX", framework="Qbox", expected_credits=1)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.reload_user().credits, 5)
+        with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
+            self.events(self.send(action="convert", code=code, from_framework="ESX", framework="Qbox",
+                                  expected_credits=4))
+        self.assertEqual(self.reload_user().credits, 1)
+
+    def test_update_too_large_for_the_tier_is_refused_and_fresh_build_still_works(self):
+        self.seed_plan()
+        g = Generation(user_id=self.user_id, type="script", input_params="{}", credits_charged=1,
+                       output=json.dumps({"title": "Big", "files": [
+                           {"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"},
+                           {"name": "client.lua", "content": "x" * 150_000}]}))
+        self.db.add(g)
+        self.db.commit()
+        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=g.id)
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", "PLAN v2")
+        r = self.send(action="build", model="standard")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "too_large_to_update")
+        self.assertEqual(self.reload_user().credits, 5)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", fresh=True))
+        self.assertEqual(fake_build_ok.calls, ["PLAN v2"])     # a fresh build, not an edit
+
+    def test_convert_note_reaches_the_model_and_the_thread(self):
+        with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
+            self.events(self.send(action="convert", code="print('esx')", from_framework="ESX",
+                                  framework="QBCore", text="keep ox_inventory\u0000"))
+        self.assertEqual(fake_convert_ok.notes, ["keep ox_inventory"])
+        self.assertEqual(chat_store.messages_for(self.db, self.cid)[0].content,
+                         "Convert ESX → QBCore: keep ox_inventory")
+
+    # ── failures after the hold ─────────────────────────────────────────────
+    def test_database_error_after_the_hold_still_refunds(self):
+        # A failed flush leaves the session refusing every statement until a
+        # rollback — the refund used to raise PendingRollbackError and the hold
+        # stayed taken.
+        self.seed_plan()
+
+        def broken_pending(db, conversation_id, action):
+            db.add(ChatMessage(conversation_id=conversation_id, role=None, kind="pending"))
+            db.flush()                                          # IntegrityError: role is NOT NULL
+
+        with mock.patch.object(chat_store, "add_pending", side_effect=broken_pending):
+            with self.assertRaises(Exception):
+                self.send(action="build", model="advanced")
+        self.assertEqual(self.reload_user().credits, 5)
+
+    # ── plan accounting ─────────────────────────────────────────────────────
+    def test_provider_outage_before_any_output_does_not_use_up_a_free_plan(self):
+        with mock.patch.dict(os.environ, {"PLAN_DAILY_LIMIT": "1"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertIn("doesn't count", ev[-1]["message"])
+        self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 0)
+        with mock.patch.dict(os.environ, {"PLAN_DAILY_LIMIT": "1"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))   # not 429
+
+    def test_failed_plan_after_output_still_counts_and_records_the_model(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_fail):
+            self.events(self.send(action="plan", text="drug lab"))
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        self.assertEqual(gen.model, "claude-sonnet-4-6")
+        self.assertEqual(self.reload_user().generations_used, 0)    # plans aren't generations
+
+    def test_revision_is_classified_with_the_idea_and_every_earlier_revision(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="speedometer hud"))
+            self.events(self.send(action="plan", text="make it green"))
+            self.events(self.send(action="plan", text="charge $50 to unlock it"))
+        self.assertEqual(fake_plan_ok.classify,
+                         [None, ["speedometer hud", "make it green"],
+                          ["speedometer hud", "make it green", "charge $50 to unlock it"]])
+
+
+class ChatSessionReleaseTest(unittest.TestCase):
+    """Every chat stream must hand its connection back to the pool. FastAPI
+    0.111 closes get_db's session before the streamed body runs; the body's
+    queries silently opened a new connection that was only returned by a full
+    GC, and about 40 streams exhausted the pool (5 + 10 overflow)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}/pool.db",
+                                    connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        with self.Session() as s:
+            user = User(email="pool@test.io", password_hash="x", credits=50, generations_used=0,
+                        email_verified=True)
+            s.add(user)
+            s.commit()
+            self.user_id = user.id
+
+        def real_get_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        self.user_session = self.Session()
+        main.app.dependency_overrides[get_db] = real_get_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user_session.get(User, self.user_id)
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.user_session.close()
+        self.engine.dispose()
+        self.tmp.cleanup()
+
+    def test_plan_and_build_streams_return_their_connection(self):
+        import gc
+        cid = self.client.post("/chat/conversations", json={}).json()["id"]
+        self.user_session.close()
+        gc.collect()
+        gc.disable()
+        try:
+            with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok), \
+                 mock.patch.object(main, "stream_generate_script", fake_build_ok):
+                for body in ({"action": "plan", "text": "drug lab"}, {"action": "build", "model": "standard"}):
+                    r = self.client.post(f"/chat/conversations/{cid}/message", json=body)
+                    self.assertEqual(r.status_code, 200, r.text)
+                    self.user_session.close()              # the test's own user lookup
+                    self.assertEqual(self.engine.pool.checkedout(), 0, body["action"])
+        finally:
+            gc.enable()
+
+
 class UserGenerationsExcludesChatPlanTest(unittest.TestCase):
     """F4: chat_plan rows (one per free planner message) would otherwise flood
     the Dashboard's generation history — GET /user/generations excludes them
@@ -803,6 +1127,17 @@ class UserGenerationsExcludesChatPlanTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         types = [g["type"] for g in r.json()]
         self.assertEqual(types, ["chat_plan"])
+
+    def test_script_outputs_carry_their_resource_name_and_page(self):
+        self.db.add(Generation(user_id=self.user.id, type="script", input_params="{}", credits_charged=4,
+                               output=json.dumps({"title": "Drug lab with stations", "files": [
+                                   {"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"}]})))
+        self.db.commit()
+        page = self.client.get("/user/generations", params={"type": "script", "limit": 1}).json()
+        self.assertEqual(page[0]["resource_name"], "drug-lab-with-stations")
+        rest = self.client.get("/user/generations", params={"type": "script", "limit": 1, "offset": 1}).json()
+        self.assertEqual(len(rest), 1)
+        self.assertNotEqual(rest[0]["id"], page[0]["id"])
 
     def test_explicit_multi_type_including_chat_plan(self):
         r = self.client.get("/user/generations", params={"type": "chat_plan,script"})
@@ -876,6 +1211,36 @@ class AdminDeleteUserChatCleanupTest(unittest.TestCase):
         self.assertEqual(self.db.query(Conversation).filter(Conversation.user_id == self.target.id).count(), 0)
         self.assertEqual(self.db.query(ChatMessage).filter(ChatMessage.conversation_id == conv_id).count(), 0)
         self.assertIsNone(self.db.query(User).filter(User.id == self.target.id).first())
+
+    def test_delete_user_removes_paired_servers_and_deploy_history(self):
+        from models import DeployServer, DeployPairCode, Deployment
+        target_id = self.target.id
+        self.db.add(DeployServer(user_id=target_id, server_id="srv-00000001", token_hash="h"))
+        self.db.add(DeployPairCode(user_id=target_id, code_hash="c", expires_at=datetime.utcnow()))
+        self.db.add(Deployment(user_id=target_id, server_id="srv-00000001", generation_id=1))
+        self.db.commit()
+        r = self.client.delete(f"/admin/users/{target_id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        for model in (DeployServer, DeployPairCode, Deployment):
+            self.assertEqual(self.db.query(model).filter(model.user_id == target_id).count(), 0)
+
+    def test_chat_plans_are_their_own_cost_row_and_not_counted_as_generations(self):
+        uid = self.target.id
+        self.db.add(Generation(user_id=uid, type="chat_plan", model="claude-sonnet-4-6", input_params="{}",
+                               output="{}", credits_charged=0,
+                               token_usage=json.dumps({"input_tokens": 3000, "output_tokens": 1500})))
+        self.db.add(Generation(user_id=uid, type="script", model="claude-sonnet-4-6", input_params="{}",
+                               output="{}", credits_charged=1,
+                               token_usage=json.dumps({"input_tokens": 9000, "output_tokens": 8000})))
+        self.db.commit()
+        tiers = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}
+        self.assertEqual(tiers["standard"]["generations"], 1)
+        self.assertEqual(tiers["standard"]["credits_charged"], 1)
+        self.assertEqual(tiers["chat_plan"]["generations"], 1)
+        self.assertEqual(tiers["chat_plan"]["credits_charged"], 0)
+        stats = self.client.get("/admin/stats").json()
+        self.assertEqual(stats["total_generations"], 1)
+        self.assertEqual(stats["type_breakdown"]["chat_plan"], 1)
 
 
 if __name__ == "__main__":

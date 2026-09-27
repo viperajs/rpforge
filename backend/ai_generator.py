@@ -25,6 +25,7 @@ from script_validator import (
     find_incomplete_files, find_missing_manifest_files,
 )
 from readme_generator import build_readme_file
+from zip_extract import resource_root_prefix
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort
 from script_prompt import generation_system_prompt
 
@@ -145,14 +146,21 @@ _PLAN_REVISION_TEMPLATE = (
 
 
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
-                  revision: Optional[str] = None) -> "tuple[dict, dict, str]":
-    """Anthropic kwargs for one Prompt Builder call. The resource type is always
-    classified from the ORIGINAL idea, so a revision like "add a HUD" can't flip
-    an economic script to display-only. A revision appends the current plan plus
-    the requested change to the user turn."""
+                  revision: Optional[str] = None,
+                  classify_from: "Optional[list[str]]" = None) -> "tuple[dict, dict, str]":
+    """Anthropic kwargs for one Prompt Builder call. A revision appends the
+    current plan plus the requested change to the user turn.
+
+    The resource type is classified from the idea plus every revision the user
+    has asked for (`classify_from`, oldest first — the idea alone when absent),
+    never from the planner's own prose. Read together, "add a HUD" can't turn an
+    economic script display-only (its money words are still there), while "add
+    payments" does lift a display-only HUD to the economic template — which,
+    unlike DISPLAY-ONLY, requires server-side validation."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
-    resource_type = spec.classify_resource_type(bg["text"])
+    texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
+    resource_type = spec.classify_resource_type("\n".join(texts))
     user = spec.build_user_message(bg["text"], framework, resource_type)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
@@ -194,12 +202,13 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
-                                      revision: Optional[str] = None):
+                                      revision: Optional[str] = None,
+                                      classify_from: "Optional[list[str]]" = None):
     """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
     streamed chunks don't contain)."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
+    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
         async for delta in stream.text_stream:
@@ -214,6 +223,8 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_system.md"
 _SCRIPTFORGE_MODEL = "claude-sonnet-4-6"
+# The chat's free planner runs on this model (see _plan_request).
+PLAN_MODEL = _SCRIPTFORGE_MODEL
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a
@@ -279,7 +290,7 @@ def _strip_markdown_markers(content: str) -> str:
     '-- === Database Setup ===') are preserved.
     """
     content = re.sub(
-        r'^.*===\s*[^\n=]+\.[a-z]{2,5}\s*===.*$\n?',
+        rf'^[^\n]*==={_HWS}[^\s=][^\n=]*\.[a-z]{{2,5}}{_HWS}===[^\n]*$\n?',
         '',
         content,
         flags=re.MULTILINE,
@@ -303,11 +314,20 @@ def _strip_markdown_markers(content: str) -> str:
 #   // === html/script.js ===         (JS)
 # The optional prefix is consumed; the trailing comment close (--> or */) is
 # eaten by [^\n]*$.
-_DELIM_PREFIX = r"(?:--|<!--|/\*|//)?\s*"
+#
+# Whitespace here is horizontal only, and a name starts and ends on a
+# non-space character. With `\s*` around a `[^\n=]+?` name, a '===' line
+# followed by a long run of spaces can be split between the three quantifiers
+# in O(n^3) ways — a 20k-char convert paste then pins the single API worker for
+# an hour before the credit gate even runs. These patterns are linear.
+_HWS = r"[ \t]*"
+_DELIM_PREFIX = rf"(?:--|<!--|/\*|//)?{_HWS}"
+_HEADER_NAME = r"[^\s=](?:[^\n=]*[^\s=])?"
+_HEADER = rf"^{_DELIM_PREFIX}==={_HWS}({_HEADER_NAME}){_HWS}==="
 
 _FILE_BLOCK_RE = re.compile(
-    rf"^{_DELIM_PREFIX}===\s*([^\n=]+?)\s*===[^\n]*\n(.*?)"
-    rf"(?=^{_DELIM_PREFIX}===\s*[^\n=]+\s*===|\Z)",
+    rf"{_HEADER}[^\n]*\n(.*?)"
+    rf"(?=^{_DELIM_PREFIX}==={_HWS}{_HEADER_NAME}{_HWS}===|\Z)",
     re.DOTALL | re.MULTILINE,
 )
 
@@ -614,7 +634,7 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
 # scanning newly-completed lines of a growing stream buffer (matched with
 # .match against one line at a time, not re.MULTILINE over the whole buffer —
 # keeps each scan O(new text) instead of O(total text so far)).
-_FILE_HEADER_LINE_RE = re.compile(rf"^{_DELIM_PREFIX}===\s*([^\n=]+?)\s*===[^\n]*$")
+_FILE_HEADER_LINE_RE = re.compile(rf"{_HEADER}[^\n]*$")
 
 
 def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]":
@@ -876,6 +896,40 @@ Revised specification:
 {spec}"""
 
 
+# Every generated README opens with this line (readme_generator.build_readme).
+_AUTO_README_MARKER = "FiveM resource generated by RP Forge ScriptForge."
+
+
+def _is_auto_readme(f: dict) -> bool:
+    return (f.get("name") or "").lower() == "readme.md" and _AUTO_README_MARKER in (f.get("content") or "")[:500]
+
+
+def _edit_context_files(files: "list[dict]") -> "list[dict]":
+    """The files an edit sends back to the model: everything except the README
+    RP Forge generated itself (rebuilt after validation from the new files). A
+    README the model or the user wrote is part of the resource and is kept."""
+    return [f for f in files if not _is_auto_readme(f)]
+
+
+# Rough output tokens per character of Lua/HTML/JS source (code tokenizes at
+# about 3-4 characters per token; the low end keeps the estimate cautious).
+_CHARS_PER_TOKEN = 3.0
+# An edit re-emits every file in full, so the resource must fit in this share of
+# the tier's output ceiling — the rest is headroom for the change itself (and,
+# on Pro, for its reasoning, which shares the same budget).
+_EDIT_BUDGET_SHARE = 0.7
+
+
+def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
+    """(estimated output tokens to re-emit the resource, tokens it may use on
+    `model`). When the first exceeds the second an "Update script" on that tier
+    would almost certainly be cut off at the ceiling — main._chat_build refuses
+    it up front instead of spending a full-ceiling call that can't be charged."""
+    chars = sum(len(f.get("content") or "") + len(f.get("name") or "") + 10
+                for f in _edit_context_files(files))
+    return int(chars / _CHARS_PER_TOKEN), int(model_max_tokens(model) * _EDIT_BUDGET_SHARE)
+
+
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL):
     """Chat "Update script": regenerate an existing resource against the latest
@@ -885,7 +939,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
     blocks = "\n\n".join(
         f"=== {f['name']} ===\n{f.get('content', '')}"
-        for f in files if f.get("name") != "README.md"
+        for f in _edit_context_files(files)
     )
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model):
@@ -904,7 +958,16 @@ def _detect_convert_files(code: str) -> "list[dict]":
     that's single-file conversion, handled by the legacy code path unchanged."""
     if len(_FILE_BLOCK_RE.findall(code)) < _MULTI_FILE_MIN_BLOCKS:
         return []
-    return parse_script_output(code)[0]
+    files = parse_script_output(code)[0]
+    # A zip wrapped in a folder ('qb-lab/fxmanifest.lua', ...) must reach the
+    # model — and the fxmanifest-keyed completeness checks on its output — as
+    # a root-level resource. Otherwise _incomplete_reasons finds no
+    # 'fxmanifest.lua', skips the manifest checks and charges for a
+    # conversion that dropped a declared file.
+    prefix = resource_root_prefix([f["name"] for f in files])
+    if prefix:
+        files = [{**f, "name": f["name"][len(prefix):]} for f in files]
+    return files
 
 
 def is_multi_file_convert(code: str) -> bool:
@@ -927,16 +990,33 @@ Files:
 {file_blocks}"""
 
 
-def _single_convert_prompt(code: str, from_framework: str, to_framework: str) -> str:
-    return f"Convert this {from_framework} script to {to_framework}.\n\n```lua\n{code}\n```"
+def _note_block(note: str) -> str:
+    """The user's own instructions for a conversion (the chat's optional note),
+    in English like every other prompt input."""
+    note = to_english((note or "").strip())["text"].strip()
+    if not note:
+        return ""
+    return ("\n\nThe user added this note about the conversion. Follow it wherever it does not "
+            f"conflict with the rules above:\n{note}")
 
 
-def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framework: str) -> str:
+def _single_convert_prompt(code: str, from_framework: str, to_framework: str, note: str = "") -> str:
+    return (f"Convert this {from_framework} script to {to_framework}.{_note_block(note)}"
+            f"\n\n```lua\n{code}\n```")
+
+
+def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framework: str,
+                          note: str = "") -> str:
     file_blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
-    return _CONVERT_MULTI_INSTRUCTIONS.format(
+    prompt = _CONVERT_MULTI_INSTRUCTIONS.format(
         from_framework=from_framework, to_framework=to_framework,
         n=len(files_in), file_blocks=file_blocks,
     )
+    note_block = _note_block(note)
+    if note_block:
+        # Before the file blocks, so the note isn't read as part of the last file.
+        prompt = prompt.replace("\n\nFiles:\n", note_block + "\n\nFiles:\n", 1)
+    return prompt
 
 
 async def _finish_convert_single(messages: list, raw: str, truncated: bool, usage: dict,
@@ -1042,17 +1122,18 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
 
 
 async def stream_convert_script(code: str, from_framework: str, to_framework: str,
-                                model: str = _SCRIPTFORGE_MODEL):
+                                model: str = _SCRIPTFORGE_MODEL, note: str = ""):
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
     input file count — single-file mode doesn't set it), then exactly one
-    ('done', result)."""
+    ('done', result). `note` is the chat's optional instruction for the
+    conversion."""
     files_in = _detect_convert_files(code)
     multi = bool(files_in)
     prompt = (
-        _multi_convert_prompt(files_in, from_framework, to_framework) if multi
-        else _single_convert_prompt(code, from_framework, to_framework)
+        _multi_convert_prompt(files_in, from_framework, to_framework, note) if multi
+        else _single_convert_prompt(code, from_framework, to_framework, note)
     )
     messages = [{"role": "user", "content": prompt}]
     total = len(files_in) if multi else 1

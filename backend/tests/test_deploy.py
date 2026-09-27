@@ -353,6 +353,19 @@ class DeployTokenFlowTest(unittest.TestCase):
         self.assertEqual(pending[0]["deployment_id"], self.dep.id)
         self.assertEqual(pending[0]["resource"], "police-job")
 
+    def test_deploy_folder_is_the_readme_and_zip_name(self):
+        # The README's `ensure` line and the chat zip folder come from
+        # resource_name() too — a declared manifest name wins for all three.
+        import json
+        from readme_generator import build_readme
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\nname 'pd-job'"},
+                 {"name": "server.lua", "content": "print('x')"}]
+        self.gen.output = json.dumps({"title": "Police Job", "files": files})
+        self.db.commit()
+        pending = self.client.get("/deploy/pending", headers=self._auth(self.token)).json()["pending"]
+        self.assertEqual(pending[0]["resource"], "pd-job")
+        self.assertIn("ensure pd-job`", build_readme(files, "QBCore", "Police Job"))
+
     def test_pending_updates_last_seen(self):
         self.assertIsNone(self.db.query(DeployServer).one().last_seen)
         self.client.get("/deploy/pending", headers=self._auth(self.token))

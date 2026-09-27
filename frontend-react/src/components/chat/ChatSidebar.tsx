@@ -8,6 +8,9 @@ interface Props {
   activeId: number | null;
   open: boolean;
   busy: boolean;
+  /** More (older) conversations exist than are loaded. */
+  hasMore: boolean;
+  onLoadMore: () => void;
   onClose: () => void;
   onSelect: (id: number) => void;
   onNew: () => void;
@@ -19,7 +22,9 @@ interface Props {
  * browser confirm() dialog. While a stream is in flight, switching/renaming/
  * deleting conversations is disabled — the running stream is tied to the
  * conversation that was active when it started (see ScriptForge.tsx). */
-export default function ChatSidebar({ conversations, activeId, open, busy, onClose, onSelect, onNew, onRename, onDelete }: Props) {
+export default function ChatSidebar({
+  conversations, activeId, open, busy, hasMore, onLoadMore, onClose, onSelect, onNew, onRename, onDelete,
+}: Props) {
   const t = useT();
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
@@ -31,9 +36,13 @@ export default function ChatSidebar({ conversations, activeId, open, busy, onClo
       <aside className={`chat-sidebar ${open ? 'is-open' : ''}`} aria-label={t('chat.sidebar.open')}>
         <div className="flex items-center gap-2">
           <button type="button" className="btn-primary flex-1 text-sm" disabled={busy} onClick={onNew}>+ {t('chat.new')}</button>
-          <button type="button" className="chat-icon-btn md:hidden" onClick={onClose} aria-label={t('nav.closeMenu')}>
-            <Icon name="close" />
-          </button>
+          {/* md:hidden on a wrapper: .chat-icon-btn's own display rule sits
+              after Tailwind's utilities and would win over it on the button. */}
+          <div className="md:hidden">
+            <button type="button" className="chat-icon-btn" onClick={onClose} aria-label={t('nav.closeMenu')}>
+              <Icon name="close" />
+            </button>
+          </div>
         </div>
         <nav className="mt-4 flex-1 overflow-y-auto">
           {groupByDay(conversations).map((group) => (
@@ -97,6 +106,11 @@ export default function ChatSidebar({ conversations, activeId, open, busy, onClo
               </ul>
             </div>
           ))}
+          {hasMore && (
+            <button type="button" className="chat-icon-btn w-full justify-center" onClick={onLoadMore}>
+              {t('common.showMore')}
+            </button>
+          )}
         </nav>
       </aside>
     </>

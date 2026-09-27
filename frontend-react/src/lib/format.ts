@@ -39,17 +39,6 @@ export function safeFilename(title: string): string {
   return title.replace(/[^a-z0-9_\-]/gi, '_').toLowerCase().slice(0, 40) || 'rpforge';
 }
 
-export function stripMarkdownMarkers(content: string): string {
-  if (!content) return content;
-  let c = content;
-  c = c.replace(/^.*===\s*[^\n]+\.[a-z]{2,5}\s*===.*\n/gm, '');
-  c = c.replace(/^---\s*$/gm, '');
-  c = c.trim();
-  c = c.replace(/^```(?:lua|html|css|javascript|js|sql|text)?\s*\n/, '');
-  c = c.replace(/\n```\s*$/, '');
-  return c.trim();
-}
-
 export async function copyToClipboard(text: string): Promise<void> {
   if (
     navigator.clipboard &&
@@ -72,7 +61,7 @@ export async function copyToClipboard(text: string): Promise<void> {
   ta.focus();
   ta.select();
   try {
-    document.execCommand('copy');
+    if (!document.execCommand('copy')) throw new Error('copy was blocked');
   } finally {
     document.body.removeChild(ta);
   }

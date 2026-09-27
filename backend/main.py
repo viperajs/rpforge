@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, Up
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO)
 
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
-    DeployServer, Deployment, Conversation, ChatMessage, get_db, create_tables,
+    DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, get_db, create_tables,
 )
 import chat_store
 from auth import (
@@ -30,16 +30,17 @@ from auth import (
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
-    get_deploy_server, slugify_resource, unique_slug, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
+    get_deploy_server, unique_resource_name, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
 )
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     classify_description, build_optimized_prompt, generate_from_prompt,
-    expand_script_prompt, UnusableOutputError,
+    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
+from resource_name import resource_name
 from stripe_handler import create_credit_checkout, handle_webhook
 from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
@@ -217,10 +218,13 @@ class ScriptRequest(BaseModel):
     features: Optional[str] = Field(default="", max_length=2000)  # comma-separated hints
     model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
 
+# 250k chars comfortably fits a whole-resource paste (largest real resource on
+# file is ~140k chars) with headroom; a single-file paste is far smaller. The
+# chat Composer (frontend lib/chat.ts MAX_CONVERT_CHARS) refuses more up front.
+MAX_CONVERT_CHARS = 250000
+
 class ConvertRequest(BaseModel):
-    # 250k chars comfortably fits a whole-resource paste (largest real resource
-    # on file is ~140k chars) with headroom; a single-file paste is far smaller.
-    code: str = Field(max_length=250000)
+    code: str = Field(max_length=MAX_CONVERT_CHARS)
     from_framework: str = Field(max_length=40)
     to_framework: str = Field(max_length=40)
 
@@ -262,10 +266,21 @@ class ConversationUpdateRequest(BaseModel):
 class ChatSendRequest(BaseModel):
     action: str = Field(max_length=10)                              # plan | build | convert
     text: Optional[str] = Field(default="", max_length=6000)
-    code: Optional[str] = Field(default="", max_length=250000)      # convert only (paste or unzipped)
+    code: Optional[str] = Field(default="", max_length=MAX_CONVERT_CHARS)  # convert only (paste or unzipped)
     from_framework: Optional[str] = Field(default="", max_length=40)  # convert only
     framework: str = Field(default="QBCore", max_length=40)         # target framework
     model: str = Field(default="standard", max_length=20)           # tier key
+    # The price the button showed. A build/convert whose real price differs is
+    # refused before any credits are held — never charge more than was shown.
+    expected_credits: Optional[int] = Field(default=None, ge=0)
+    fresh: bool = False                                             # build: ignore the thread's last build
+
+    @field_validator("text", "code", "from_framework", "framework")
+    @classmethod
+    def _strip_nul(cls, v):
+        # Postgres text can't hold NUL; one in a note used to fail the flush
+        # after the credit hold was taken.
+        return v.replace("\x00", "") if isinstance(v, str) else v
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
@@ -688,7 +703,7 @@ def _sse(event: dict) -> str:
 
 
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
-                        fallback_model: Optional[str] = None, on_finish=None):
+                        fallback_model: Optional[str] = None, on_finish=None, on_abort=None):
     """Consume a stream_generate_script/stream_convert_script generator — which
     yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
     — forwarding chunk/file_start as SSE and applying the exact same charge
@@ -714,8 +729,17 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     the assistant message) runs once at a handled terminal outcome: the saved
     Generation with error=None on success, or gen=None with the user-facing
     error text on failure. Its returned dict is merged into the final done/error
-    event. It is NOT called on a client disconnect (nobody is listening), and an
-    exception inside it is logged and never breaks the stream."""
+    event; when it delivers a `chat_message`, the done event leaves `result`
+    out (the message already carries the files). It is NOT called on a client
+    disconnect (nobody is listening) — `on_abort()` runs then instead. An
+    exception inside either hook is logged and never breaks the stream.
+
+    Every failure path rolls the session back before touching it: a DB error
+    mid-stream leaves it unusable (PendingRollbackError), and the refund must
+    still go through. The session is closed when the stream ends — get_db
+    already closed it once, before this body ran, and the queries here quietly
+    opened a new connection that nothing else would return to the pool (about
+    40 finished chat streams exhausted it)."""
     reconciled = False  # True once we've recorded a terminal outcome (success OR
     # handled failure) that reconciled the gate's hold — see the finally block.
 
@@ -726,6 +750,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             return on_finish(gen, error) or {}
         except Exception:
             logger.exception("%s stream on_finish failed", gen_type)
+            db.rollback()
             return {}
 
     try:
@@ -749,10 +774,14 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             gen = _save_generation(db, user, gen_type, input_params, result,
                                    credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
             reconciled = True
-            yield _sse({"type": "done", "generation_id": gen.id, "result": result,
-                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged,
-                        **_finish(gen, None)})
+            extra = _finish(gen, None)
+            done = {"type": "done", "generation_id": gen.id,
+                    "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged}
+            if "chat_message" not in extra:
+                done["result"] = result
+            yield _sse({**done, **extra})
     except UnusableOutputError as e:
+        db.rollback()
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
                          credits_cost=cost, model=e.model, usage=e.usage)
@@ -761,6 +790,12 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         yield _sse({"type": "error", "message": message, **_finish(None, message)})
     except Exception:
         logger.exception("%s stream failed", gen_type)
+        db.rollback()
+        if reconciled:
+            # Failed while sending the final event, after the outcome was
+            # already recorded (and charged) — recording a second, failed
+            # generation would refund a build the user received.
+            return
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
                          credits_cost=cost, model=fallback_model)
@@ -774,12 +809,20 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             # the `except Exception` handlers above — so without this the gate's hold
             # would leak. Release it and record the aborted run for stats.
             try:
+                db.rollback()
                 user = db.get(User, user_id)
                 _refund_credits(db, user, cost)
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=0, model=fallback_model)
             except Exception:
                 logger.exception("%s stream cleanup refund failed", gen_type)
+            if on_abort is not None:
+                try:
+                    on_abort()
+                except Exception:
+                    logger.exception("%s stream on_abort failed", gen_type)
+                    db.rollback()
+        db.close()
 
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
@@ -1078,6 +1121,13 @@ async def gen_expand_prompt(
     return {"generation_id": gen.id, "result": output}
 
 
+def _convert_tier(code: str) -> str:
+    """Every converter's price rule: a whole resource (2+ '=== file ===' blocks)
+    is Advanced, a single file Standard — one charge regardless of file count.
+    The chat's price preview (frontend lib/chat.ts convertTier) mirrors this."""
+    return "advanced" if is_multi_file_convert(code) else "standard"
+
+
 async def _run_convert(
     db: Session, current_user: User, code: str, from_framework: str, to_framework: str,
     input_params: dict,
@@ -1086,8 +1136,7 @@ async def _run_convert(
     whether `code` is single- or whole-resource, gate credits at that tier's
     price (one charge regardless of file count — never a per-file cost), run
     the conversion, and record the generation. Never charges on failure."""
-    multi = is_multi_file_convert(code)
-    tier = "advanced" if multi else "standard"
+    tier = _convert_tier(code)
     model = tier_model(tier)
     cost = tier_credits(tier)
     _reserve_credits(db, current_user, cost)
@@ -1127,8 +1176,7 @@ async def gen_convert_stream(
     """SSE twin of /generate/convert (paste mode only — zip upload stays on the
     non-streaming /generate/convert/zip). Same tier auto-detection and credit
     gate as the non-streaming endpoint, checked before the stream opens."""
-    multi = is_multi_file_convert(req.code)
-    tier = "advanced" if multi else "standard"
+    tier = _convert_tier(req.code)
     model = tier_model(tier)
     cost = tier_credits(tier)
     _reserve_credits(db, current_user, cost)
@@ -1180,12 +1228,15 @@ def _owned_conversation_or_404(db: Session, user: User, conversation_id: int) ->
 
 
 @app.get("/chat/conversations", tags=["chat"])
-async def chat_list(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def chat_list(limit: int = 100, offset: int = 0,
+                    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Newest first, a page at a time (the sidebar asks for more at the end)."""
     convs = (
         db.query(Conversation)
         .filter(Conversation.user_id == current_user.id)
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
-        .limit(100)
+        .offset(max(0, offset))
+        .limit(max(1, min(limit, 100)))
         .all()
     )
     return [chat_store.serialize_conversation(c) for c in convs]
@@ -1206,9 +1257,11 @@ async def chat_create(req: ConversationCreateRequest, current_user: User = Depen
 async def chat_get(conversation_id: int, current_user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
+    msgs = chat_store.messages_for(db, conv.id)
+    gens = chat_store.generations_for(db, msgs, current_user.id)
     return {
         **chat_store.serialize_conversation(conv),
-        "messages": [chat_store.serialize_message(db, m) for m in chat_store.messages_for(db, conv.id)],
+        "messages": [chat_store.serialize_message(db, m, current_user.id, gens) for m in msgs],
     }
 
 
@@ -1229,7 +1282,9 @@ async def chat_rename(conversation_id: int, req: ConversationUpdateRequest,
 async def chat_delete(conversation_id: int, current_user: User = Depends(get_current_user),
                       db: Session = Depends(get_db)):
     """Deletes the thread only. Its generations rows stay — they are the billing
-    record and still appear in Dashboard history and /admin/costs."""
+    record and still appear in the Dashboard's script history and /admin/costs.
+    A build still streaming into it finishes and is saved to that history; its
+    message is written nowhere (see chat_store.resolve_pending)."""
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     db.query(ChatMessage).filter(ChatMessage.conversation_id == conv.id).delete(synchronize_session=False)
     db.delete(conv)
@@ -1237,72 +1292,133 @@ async def chat_delete(conversation_id: int, current_user: User = Depends(get_cur
     return {"deleted": True}
 
 
-def _chat_on_finish(db: Session, conversation_id: int, kind: str):
-    """on_finish hook for _sse_response: persist the assistant's build/convert
-    result (or the failure text) and hand the serialized message to the client."""
+_CANCELLED_TEXT = ("The connection closed before this finished, so it was cancelled. "
+                   "No credits were charged.")
+
+
+def _chat_on_finish(db: Session, user_id: int, pending_id: int, kind: str):
+    """on_finish hook for _sse_response: turn the thread's placeholder into the
+    build/convert result (or the failure text) and hand the serialized message
+    to the client. Retried once after a rollback — a charged build whose message
+    never lands would leave the thread showing it as still running."""
     def _finish(gen, error):
-        if error is None:
-            msg = chat_store.add_message(db, conversation_id, "assistant", kind, "", generation_id=gen.id)
-        else:
-            msg = chat_store.add_message(db, conversation_id, "assistant", "error", error)
-        return {"chat_message": chat_store.serialize_message(db, msg)}
+        for attempt in (1, 2):
+            try:
+                if error is None:
+                    msg = chat_store.resolve_pending(db, pending_id, kind, generation_id=gen.id)
+                else:
+                    msg = chat_store.resolve_pending(db, pending_id, "error", error)
+                break
+            except Exception:
+                db.rollback()
+                if attempt == 2:
+                    raise
+        return {"chat_message": chat_store.serialize_message(db, msg, user_id)} if msg else {}
     return _finish
 
 
-async def _chat_plan_sse(events, db: Session, conversation_id: int, generation_id: int):
+def _chat_on_abort(db: Session, pending_id: int):
+    """on_abort hook: the client left mid-stream, the hold was refunded — the
+    placeholder must not keep the thread looking busy."""
+    return lambda: chat_store.resolve_pending(db, pending_id, "error", _CANCELLED_TEXT)
+
+
+def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: str) -> None:
+    u = usage or {}
+    logger.info(
+        "generation.billed type=%s tier=%s model=%s input=%s output=%s "
+        "cache_read=%s stop_reason=%s credits_charged=%s",
+        chat_store.PLAN_GENERATION_TYPE, tier_for_model(gen.model), gen.model,
+        u.get("input_tokens", 0), u.get("output_tokens", 0),
+        u.get("cache_read_input_tokens", 0), stop_reason, 0,
+    )
+
+
+async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int, generation_id: int):
     """SSE body for a free plan message. The `chat_plan` Generation row (id=
     generation_id) was already INSERTed by _chat_plan before this generator
     started running — before the cap check's result could possibly be stale —
     so a disconnect mid-stream (CancelledError/GeneratorExit, a BaseException
     that bypasses `except Exception` below) still leaves that row in place and
-    counts toward the daily cap. This function only ever UPDATEs that one row;
-    it never inserts a second."""
+    counts toward the daily cap. This function only ever UPDATEs that row, or
+    DELETEs it when the provider failed before writing a single chunk (an
+    outage costs nothing, so it must not use up the user's free plans)."""
+    started = False
     try:
-        result = None
-        async for kind, payload in events:
-            if kind == "chunk":
-                yield _sse({"type": "chunk", "text": payload})
-            elif kind == "done":
-                result = payload
-        if not result or not (result.get("prompt") or "").strip():
-            raise UnusableOutputError("the planner returned an empty plan")
-        gen = db.get(Generation, generation_id)
-        usage = result.get("usage")
-        gen.output = json.dumps(result)
-        gen.model = result.get("model")
-        gen.token_usage = json.dumps(usage) if usage else None
-        db.commit()
-        u = usage or {}
-        logger.info(
-            "generation.billed type=%s tier=%s model=%s input=%s output=%s "
-            "cache_read=%s stop_reason=%s credits_charged=%s",
-            chat_store.PLAN_GENERATION_TYPE, tier_for_model(gen.model), gen.model,
-            u.get("input_tokens", 0), u.get("output_tokens", 0),
-            u.get("cache_read_input_tokens", 0), "end_turn", 0,
-        )
-        msg = chat_store.add_message(db, conversation_id, "assistant", "plan", result["prompt"])
-        yield _sse({"type": "done", "chat_message": chat_store.serialize_message(db, msg)})
-    except Exception as e:
-        if isinstance(e, UnusableOutputError):
-            text = f"Planning failed: {e}. Plans are free — nothing was charged."
-        else:
-            logger.exception("chat plan failed")
-            text = "Planning failed. Plans are free — nothing was charged. Please try again."
-        gen = db.get(Generation, generation_id)
-        model = getattr(e, "model", None)
-        usage = getattr(e, "usage", None)
-        if model:
-            gen.model = model
-        if usage:
-            gen.token_usage = json.dumps(usage)
-        db.commit()
-        msg = chat_store.add_message(db, conversation_id, "assistant", "error", text)
-        yield _sse({"type": "error", "message": text, "chat_message": chat_store.serialize_message(db, msg)})
+        try:
+            result = None
+            async for kind, payload in events:
+                if kind == "chunk":
+                    started = True
+                    yield _sse({"type": "chunk", "text": payload})
+                elif kind == "done":
+                    result = payload
+            if not result or not (result.get("prompt") or "").strip():
+                raise UnusableOutputError("the planner returned an empty plan", model=PLAN_MODEL)
+            gen = db.get(Generation, generation_id)
+            usage = result.get("usage")
+            gen.output = json.dumps(result)
+            gen.model = result.get("model") or PLAN_MODEL
+            gen.token_usage = json.dumps(usage) if usage else None
+            db.commit()
+            _log_plan_billing(gen, usage, "end_turn")
+            msg = chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "plan",
+                                               result["prompt"])
+            done = {"type": "done"}
+            if msg is not None:
+                done["chat_message"] = chat_store.serialize_message(db, msg, user_id)
+            yield _sse(done)
+        except Exception as e:
+            db.rollback()
+            unstarted_outage = not started and not isinstance(e, UnusableOutputError)
+            if isinstance(e, UnusableOutputError):
+                text = f"Planning failed: {e}. Plans are free — nothing was charged."
+            else:
+                logger.exception("chat plan failed")
+                text = "Planning failed. Plans are free — nothing was charged. Please try again."
+            gen = db.get(Generation, generation_id)
+            if gen is not None:
+                if unstarted_outage:
+                    db.delete(gen)
+                    text += " This attempt doesn't count toward today's free plans."
+                else:
+                    gen.model = getattr(e, "model", None) or PLAN_MODEL
+                    usage = getattr(e, "usage", None)
+                    if usage:
+                        gen.token_usage = json.dumps(usage)
+                    _log_plan_billing(gen, usage, "n/a")
+                db.commit()
+            msg = None
+            try:
+                msg = chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "error", text)
+            except Exception:
+                # The client still gets the error event; only the thread misses it.
+                logger.exception("chat plan error message failed")
+                db.rollback()
+            event = {"type": "error", "message": text}
+            if msg is not None:
+                event["chat_message"] = chat_store.serialize_message(db, msg, user_id)
+            yield _sse(event)
+    finally:
+        db.close()
 
 
 def _set_title_if_new(conv: Conversation, text: str) -> None:
     if conv.title == chat_store.DEFAULT_TITLE:
         conv.title = chat_store.conversation_title(text)
+
+
+def _check_expected_cost(req: ChatSendRequest, cost: int, what: str) -> None:
+    """Refuse — before any hold — a build/convert whose real price isn't the one
+    the button showed (a stale tier catalog, or a client/server disagreement on
+    whether a paste is one file or a whole resource)."""
+    if req.expected_credits is not None and req.expected_credits != cost:
+        raise HTTPException(status_code=409, detail={
+            "error": "price_changed",
+            "message": (f"This {what} costs {cost} credit{'s' if cost != 1 else ''}, not "
+                        f"{req.expected_credits}. Nothing was charged — check the price and try again."),
+            "credits": cost,
+        })
 
 
 def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest):
@@ -1324,28 +1440,32 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     # before the FIRST successful plan (chat_store.plan_idea), not the
     # thread's stale first_user_text — otherwise a failed first attempt, or a
     # convert earlier in the thread, gets used as "the idea" instead of what
-    # actually produced the plan being revised.
+    # actually produced the plan being revised. The resource type is then
+    # classified from the idea plus every revision so far (plan_requests).
     if previous:
         idea = chat_store.plan_idea(msgs) or text
         revision = text
+        classify_from = chat_store.plan_requests(msgs) + [text]
     else:
         idea = text
         revision = None
+        classify_from = None
     _set_title_if_new(conv, text)
     chat_store.add_message(db, conv.id, "user", "text", text)
     input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text}
     # INSERT the chat_plan Generation row now — before streaming starts — so a
     # disconnect mid-stream still leaves a row that counts toward the daily
-    # cap (see _chat_plan_sse). Mirrors _save_generation's bookkeeping (one
-    # row, one generations_used bump); _chat_plan_sse only ever UPDATEs it.
-    gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE,
+    # cap (see _chat_plan_sse). A plan is not a generation for the lifetime
+    # generations_used counter; _chat_plan_sse only ever UPDATEs this row (or
+    # deletes it after an outage).
+    gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE, model=PLAN_MODEL,
                      input_params=json.dumps(input_params), output=None, credits_charged=0)
     db.add(gen)
-    user.generations_used += 1
     db.commit()
     db.refresh(gen)
-    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision)
-    return StreamingResponse(_chat_plan_sse(events, db, conv.id, gen.id),
+    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision,
+                                         classify_from=classify_from)
+    return StreamingResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id),
                              media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
@@ -1353,15 +1473,39 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     plan = chat_store.latest_plan(msgs)
     if not plan:
         raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
+    # _build_user_prompt lets a framework the plan's text commits to override
+    # the dropdown — building would charge for a resource in a framework the
+    # user didn't pick. Refuse instead, before any hold.
+    plan_fw = chat_store.plan_framework(plan)
+    if plan_fw and plan_fw != req.framework:
+        raise HTTPException(status_code=409, detail={
+            "error": "framework_mismatch",
+            "message": (f"This plan is written for {plan_fw}. Switch the framework back to {plan_fw} to "
+                        f"build it, or ask for the change (for example \"make it {req.framework}\") to "
+                        "update the plan — plans are free. Nothing was charged."),
+            "plan_framework": plan_fw,
+        })
     model = tier_model(tier)
     cost = tier_credits(tier)
+    _check_expected_cost(req, cost, "build")
+    prior = None if req.fresh else chat_store.latest_files(db, msgs)
+    if prior:
+        needed, allowed = edit_budget(prior, model)
+        if needed > allowed:
+            raise HTTPException(status_code=409, detail={
+                "error": "too_large_to_update",
+                "message": (f"This resource is too large for {TIERS[tier]['label']} to rewrite in one "
+                            f"response (about {needed:,} tokens; this tier fits about {allowed:,}). Pick a "
+                            "larger tier, or build it from scratch from the latest plan. Nothing was charged."),
+            })
     _reserve_credits(db, user, cost)
     # Everything from here to the StreamingResponse being built can still raise
-    # (a DB error reading `latest_files`, a bug constructing the generator) —
+    # (a DB error writing the placeholder, a bug constructing the generator) —
     # that's after the hold was taken but before _sse_response exists to
     # release it on completion, so an exception here must refund by hand.
+    pending_id = None
     try:
-        prior = chat_store.latest_files(db, msgs)
+        pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model)
         else:
@@ -1370,11 +1514,12 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         "description": plan, "edit": bool(prior)}
         return StreamingResponse(
             _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(db, conv.id, "build")),
+                          on_finish=_chat_on_finish(db, user.id, pending_id, "build"),
+                          on_abort=_chat_on_abort(db, pending_id)),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
-        _refund_credits(db, user, cost)
+        _release_chat_hold(db, user, cost, pending_id)
         raise
 
 
@@ -1387,29 +1532,45 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
     if source == req.framework:
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
-    tier = "advanced" if is_multi_file_convert(code) else "standard"
+    tier = _convert_tier(code)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    _check_expected_cost(req, cost, "conversion")
     _reserve_credits(db, user, cost)
     # See _chat_build's matching comment: anything raised between the reserve
     # and the StreamingResponse existing (here, chat_store.add_message included)
     # would otherwise leak the hold, since _sse_response isn't running yet to
     # release it.
+    pending_id = None
     try:
-        label = (req.text or "").strip() or f"Convert {source} → {req.framework}"
+        note = (req.text or "").strip()
+        label = f"Convert {source} → {req.framework}" + (f": {note}" if note else "")
         _set_title_if_new(conv, label)
         chat_store.add_message(db, conv.id, "user", "text", label)
-        events = stream_convert_script(code, source, req.framework, model=model)
+        pending_id = chat_store.add_pending(db, conv.id, "convert").id
+        events = stream_convert_script(code, source, req.framework, model=model, note=note)
         input_params = {"conversation_id": conv.id, "from_framework": source,
-                        "to_framework": req.framework, "chars": len(code)}
+                        "to_framework": req.framework, "chars": len(code), "note": note}
         return StreamingResponse(
             _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(db, conv.id, "convert")),
+                          on_finish=_chat_on_finish(db, user.id, pending_id, "convert"),
+                          on_abort=_chat_on_abort(db, pending_id)),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
-        _refund_credits(db, user, cost)
+        _release_chat_hold(db, user, cost, pending_id)
         raise
+
+
+def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int]) -> None:
+    """Undo a build/convert that failed after its hold but before streaming.
+    Rolls back first: when the failure was the database itself (a failed flush),
+    the session refuses every statement until then — the refund included."""
+    db.rollback()
+    _refund_credits(db, user, cost)
+    if pending_id is not None:
+        chat_store.resolve_pending(db, pending_id, "error",
+                                   "This could not start, so nothing ran. No credits were charged.")
 
 
 @app.post("/chat/conversations/{conversation_id}/message", tags=["chat"])
@@ -1423,9 +1584,15 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     if req.action not in ("plan", "build", "convert"):
         raise HTTPException(status_code=400, detail="action must be 'plan', 'build' or 'convert'")
     tier = _resolve_tier_or_400(req.model)
+    msgs = chat_store.messages_for(db, conv.id)
+    if req.action in ("build", "convert") and chat_store.running_message(msgs) is not None:
+        raise HTTPException(status_code=409, detail={
+            "error": "busy",
+            "message": ("A build is still running in this chat — it will appear here when it "
+                        "finishes. Nothing was charged."),
+        })
     conv.framework = req.framework
     conv.tier = tier
-    msgs = chat_store.messages_for(db, conv.id)
     if req.action == "plan":
         return _chat_plan(db, current_user, conv, msgs, req)
     if req.action == "build":
@@ -1439,6 +1606,7 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
 async def get_generations(
     type: Optional[str] = None,
     limit: int = 10,
+    offset: int = 0,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1453,19 +1621,24 @@ async def get_generations(
         # "generations" to the user — they'd flood the Dashboard history.
         # Only included when explicitly asked for via type=chat_plan.
         q = q.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE)
-    gens = q.order_by(Generation.created_at.desc()).limit(limit).all()
-    return [
-        {
+    gens = q.order_by(Generation.created_at.desc()).offset(max(0, offset)).limit(limit).all()
+    out = []
+    for g in gens:
+        output = json.loads(g.output) if g.output else None
+        item = {
             "id": g.id,
             "type": g.type,
             "input_params": json.loads(g.input_params),
-            "output": json.loads(g.output) if g.output else None,
+            "output": output,
             "model": g.model,
             "tier": tier_for_model(g.model),
             "created_at": g.created_at.isoformat(),
         }
-        for g in gens
-    ]
+        if output and output.get("files"):
+            # The folder name the README's `ensure` line and Deploy use.
+            item["resource_name"] = resource_name(output.get("title") or "", output["files"])
+        out.append(item)
+    return out
 
 
 @app.get("/user/credits", tags=["user"])
@@ -1517,7 +1690,7 @@ def _deployable_files(gen: Generation) -> "Optional[tuple[str, list[dict]]]":
 
 def _taken_slugs(db: Session, server_id: str, exclude_deployment_id: int, exclude_generation_id: int) -> set:
     """Slugs already resolved for OTHER deployments on this server, so
-    unique_slug() can dodge them. Only looks at deployments queued BEFORE this
+    unique_resource_name() can dodge them. Only looks at deployments queued BEFORE this
     one (lower id — deployment ids are assigned in creation order): both sides
     of a colliding pair recompute the same base slug from their title, so
     without a deterministic tie-break, whichever one happened to be queried
@@ -1544,7 +1717,7 @@ def _taken_slugs(db: Session, server_id: str, exclude_deployment_id: int, exclud
         gen = db.query(Generation).filter(Generation.id == other.generation_id).first()
         payload = _deployable_files(gen) if gen else None
         if payload:
-            taken.add(slugify_resource(payload[0]))
+            taken.add(resource_name(*payload))
     return taken
 
 
@@ -1769,12 +1942,12 @@ async def deploy_pending(
         payload = _deployable_files(gen) if gen else None
         if payload is None:
             continue
-        title, _files = payload
+        title, files = payload
         taken = _taken_slugs(db, server.server_id, d.id, d.generation_id)
         out.append({
             "deployment_id": d.id,
             "generation_id": d.generation_id,
-            "resource": unique_slug(title, taken),
+            "resource": unique_resource_name(resource_name(title, files), taken),
             "title": title,
         })
     return {"server_id": server.server_id, "pending": out}
@@ -1807,7 +1980,7 @@ async def deploy_files(
     taken = _taken_slugs(db, dep.server_id, dep.id, dep.generation_id)
     return {
         "deployment_id": dep.id,
-        "resource": unique_slug(title, taken),
+        "resource": unique_resource_name(resource_name(title, files), taken),
         "files": files,
     }
 
@@ -2094,10 +2267,14 @@ async def admin_stats(
     from datetime import datetime, timedelta
 
     total_users = db.query(func.count(User.id)).scalar() or 0
-    total_gens = db.query(func.count(Generation.id)).scalar() or 0
+    # Free chat plan messages are not generations — one row per planner turn
+    # would swamp these counts. They still show in type_breakdown (chat_plan).
+    gens = db.query(func.count(Generation.id)).filter(
+        Generation.type != chat_store.PLAN_GENERATION_TYPE)
+    total_gens = gens.scalar() or 0
     today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    today_gens = db.query(func.count(Generation.id)).filter(Generation.created_at >= today).scalar() or 0
-    failed_gens = db.query(func.count(Generation.id)).filter(Generation.output == None).scalar() or 0
+    today_gens = gens.filter(Generation.created_at >= today).scalar() or 0
+    failed_gens = gens.filter(Generation.output == None).scalar() or 0
 
     type_counts = db.query(Generation.type, func.count(Generation.id)).group_by(Generation.type).all()
     credits_outstanding = db.query(func.coalesce(func.sum(User.credits), 0)).scalar() or 0
@@ -2138,11 +2315,18 @@ async def admin_costs(
 
     buckets: dict = {}
     for g in rows:
-        tier = tier_for_model(g.model) or g.model  # fall back to raw id for off-catalog models
+        if g.type == chat_store.PLAN_GENERATION_TYPE:
+            # Free planner turns run on the Standard model but earn nothing;
+            # inside the Standard row they cut its cost per generation to a
+            # third and turned its margin negative. Shown as their own overhead row.
+            tier, label = chat_store.PLAN_GENERATION_TYPE, "Free chat plans (overhead)"
+        else:
+            tier = tier_for_model(g.model) or g.model  # fall back to raw id for off-catalog models
+            label = TIERS.get(tier, {}).get("label", g.model)
         b = buckets.setdefault(tier, {
             "tier": tier,
             "model": g.model,
-            "label": TIERS.get(tier, {}).get("label", g.model),
+            "label": label,
             "generations": 0,
             "successes": 0,
             "failures": 0,
@@ -2293,6 +2477,12 @@ async def admin_delete_user(
     if conv_ids:
         db.query(ChatMessage).filter(ChatMessage.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
         db.query(Conversation).filter(Conversation.id.in_(conv_ids)).delete(synchronize_session=False)
+    # Paired servers, their tokens and deploy history go too: SQLite reuses the
+    # id, and a new account must not inherit someone's servers. Purchase and
+    # LaunchBonus rows are the payment record and deliberately stay.
+    db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)
+    db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
+    db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)
     db.query(Generation).filter(Generation.user_id == user_id).delete()
     db.delete(user)
     _log_admin_action(

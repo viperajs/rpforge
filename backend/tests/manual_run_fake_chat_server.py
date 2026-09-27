@@ -3,7 +3,10 @@ ScriptForge chat in a browser without an ANTHROPIC_API_KEY or spending money.
 
 Not part of the automated suite (the test_*.py loop skips manual_* files).
 
-    cd backend && python3 tests/manual_run_fake_chat_server.py
+    cd backend && python3 tests/manual_run_fake_chat_server.py [--port 8000]
+
+FAKE_BUILD_SECONDS=30 stretches every build/convert to about that long — enough
+to leave the page mid-build and come back to the "still building" state.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -37,7 +40,7 @@ async def _type(text, delay=0.03):
         yield word + " "
 
 
-async def fake_plan(idea, framework, previous_plan=None, revision=None):
+async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
@@ -47,11 +50,16 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None):
     yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
+BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
+
+
 async def _fake_files(model, title):
+    words = sum(len(c.split(" ")) for _, c in FILES)
+    delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
     for i, (name, content) in enumerate(FILES, start=1):
         yield "chunk", f"=== {name} ===\n"
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
-        async for chunk in _type(content, 0.02):
+        async for chunk in _type(content, delay):
             yield "chunk", chunk
     yield "done", {"title": title, "framework": "QBCore",
                    "files": [{"name": n, "language": "lua", "content": c} for n, c in FILES],
@@ -69,7 +77,7 @@ async def fake_edit(files, plan, framework, model=None):
         yield event
 
 
-async def fake_convert(code, from_framework, to_framework, model=None):
+async def fake_convert(code, from_framework, to_framework, model=None, note=""):
     async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
         yield event
 
@@ -95,10 +103,11 @@ def seed_account():
 
 
 if __name__ == "__main__":
+    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8000
     seed_account()
     main.stream_expand_script_prompt = fake_plan
     main.stream_generate_script = fake_build
     main.stream_edit_script = fake_edit
     main.stream_convert_script = fake_convert
-    print(f"Fake-AI backend on http://localhost:8000 — log in as {EMAIL} / {PASSWORD}")
-    uvicorn.run(main.app, host="127.0.0.1", port=8000)
+    print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
+    uvicorn.run(main.app, host="127.0.0.1", port=port)

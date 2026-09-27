@@ -24,7 +24,7 @@ serves the creative generators only.
 - **ScriptForge** — describe a resource in plain English, get the whole thing:
   `fxmanifest.lua`, `config.lua`, `client.lua`, `server.lua`, `sql/install.sql`,
   a working `html/css/js` NUI, and a README. Usually nine files.
-  Three model tiers: Standard (1 credit), Advanced (4), RPForge 2.0 (6).
+  Three model tiers: Standard (1 credit), Advanced (4), RPForge 2.0 (8).
 - **Framework Converter** — paste a whole resource, get ESX / QBCore / Qbox
   back. One charge for the resource, regardless of file count.
 - **Deploy to Server** — pair a FiveM server once, then push any generation

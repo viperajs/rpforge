@@ -7,7 +7,7 @@ import Icon from '../Icon';
 import DeployButton from '../DeployButton';
 import { useToast } from '../../lib/toast';
 import { useT } from '../../lib/i18n';
-import { safeFilename } from '../../lib/format';
+import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
 import type { ChatFile } from '../../lib/chat';
 
 hljs.registerLanguage('lua', lua);
@@ -18,16 +18,23 @@ function saveBlob(name: string, blob: Blob) {
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  // Revoking in the same tick can cancel the download in Firefox and Safari.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A built or converted resource inside the chat: file tabs, highlighted code,
- * copy/download, whole-resource zip, and Deploy to Server. */
-export default function FilesCard({ files, title, generationId }: {
+/** A built or converted resource: file tabs, highlighted code, copy/download,
+ * whole-resource zip, and Deploy to Server. Used by the chat and the
+ * Dashboard's history. */
+export default function FilesCard({ files, title, generationId, framework, resourceName }: {
   files: ChatFile[];
   title: string;
   generationId: number | null;
+  framework?: string | null;
+  /** The zip's folder — the name the README's `ensure` line and Deploy use. */
+  resourceName?: string;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -38,7 +45,7 @@ export default function FilesCard({ files, title, generationId }: {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(file.content);
+      await copyToClipboard(file.content);
       show(t('chat.copied'), 'success');
     } catch {
       show(t('chat.copyFailed'), 'error');
@@ -46,7 +53,7 @@ export default function FilesCard({ files, title, generationId }: {
   }
 
   async function downloadZip() {
-    const folder = safeFilename(title || 'rpforge_script');
+    const folder = resourceName || safeFilename(title || 'rpforge_script');
     const zip = new JSZip();
     const dir = zip.folder(folder)!;
     files.forEach((f) => dir.file(f.name, f.content));
@@ -56,7 +63,10 @@ export default function FilesCard({ files, title, generationId }: {
   return (
     <div className="chat-files">
       <div className="chat-files-head">
-        <span className="chat-files-title"><Icon name="code" /> <span className="truncate">{title || t('chat.filesTitle')}</span></span>
+        <span className="chat-files-title">
+          <Icon name="code" /> <span className="truncate">{title || t('chat.filesTitle')}</span>
+          {framework && <span className={`fw-badge ${fwClass(framework)}`}>{framework}</span>}
+        </span>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="chat-icon-btn" onClick={downloadZip}>
             <Icon name="download" /> {t('chat.downloadZip')}

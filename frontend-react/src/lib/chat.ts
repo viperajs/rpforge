@@ -11,12 +11,19 @@ export interface ChatFile { name: string; language: string; content: string }
 export interface ChatMessage {
   id: number;
   role: 'user' | 'assistant';
-  kind: 'text' | 'plan' | 'build' | 'convert' | 'error';
+  /** `pending` = a paid build/convert still streaming (possibly started in
+   * another tab, or before the page was left). */
+  kind: 'text' | 'plan' | 'build' | 'convert' | 'error' | 'pending';
   content: string;
   generation_id: number | null;
   created_at: string;
   files?: ChatFile[];
   title?: string | null;
+  /** plan: the framework its text commits to (building it in another one is
+   * refused). build/convert: the framework the resource targets. */
+  framework?: string | null;
+  /** The folder name the README's `ensure` line and Deploy to Server use. */
+  resource_name?: string;
   credits_charged?: number;
 }
 
@@ -39,6 +46,10 @@ export interface SendBody {
   from_framework?: string;
   framework: string;
   model: string;
+  /** The price the button showed — the server refuses a different one. */
+  expected_credits?: number;
+  /** build: start over from the plan instead of editing the last build. */
+  fresh?: boolean;
 }
 
 /** What the page shows while a stream is open. */
@@ -48,7 +59,11 @@ export interface StreamState {
   files: string[];
 }
 
-export const listConversations = () => apiFetch<ConversationSummary[]>('/chat/conversations');
+/** The server returns at most this many per page. */
+export const CONVERSATIONS_PAGE = 100;
+
+export const listConversations = (offset = 0) =>
+  apiFetch<ConversationSummary[]>(`/chat/conversations?limit=${CONVERSATIONS_PAGE}&offset=${offset}`);
 
 export const createConversation = (framework: string, model: string) =>
   apiFetch<ConversationSummary>('/chat/conversations', {
@@ -89,36 +104,86 @@ export function groupByDay(
     .map((k) => ({ key: k, items: buckets[k] }));
 }
 
-// Same whitelist as backend zip_extract.ALLOWED_EXTENSIONS. The zip is unpacked
-// here and sent as '=== filename ===' text through the normal convert stream —
-// the server never receives the archive itself.
+// Same rules as backend zip_extract.extract_zip_files: skip OS/VCS junk,
+// whitelist extensions, drop unsafe paths. The zip is unpacked here and sent
+// as '=== filename ===' text through the normal convert stream — the server
+// never receives the archive itself.
 const ZIP_ALLOWED_EXT = new Set(['lua', 'html', 'css', 'js', 'json', 'md', 'sql', 'cfg']);
+const ZIP_SKIP_PREFIXES = ['__MACOSX/', '.git/'];
+const ZIP_SKIP_NAMES = new Set(['.DS_Store']);
+const MANIFEST_NAMES = new Set(['fxmanifest.lua', '__resource.lua']);
 
 // Keep a whole-resource paste well under what a single Advanced-tier Claude
 // call can usefully convert in one go — the Composer refuses to attach more
 // than this and tells the user why, rather than sending it and letting the
-// model truncate.
+// model truncate. Same cap as backend main.MAX_CONVERT_CHARS.
 export const MAX_CONVERT_CHARS = 250000;
+
+const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
+const extension = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
+
+function isSafePath(name: string): boolean {
+  if (!name || name.startsWith('/') || name.includes('\\') || name.includes(':')) return false;
+  return name.split('/').every((seg) => seg !== '.' && seg !== '..');
+}
+
+/** The folder wrapping the resource inside a zip — a mirror of backend
+ * zip_extract.resource_root_prefix. Finder, Explorer and GitHub all wrap a
+ * resource in its own folder; unstripped, 'qb-lab/fxmanifest.lua' hides the
+ * manifest from every check that looks for 'fxmanifest.lua', and the download
+ * and deploy end up one folder too deep. The manifest's folder is the root;
+ * without one, a single top-level folder is stripped only when every file is
+ * inside it (a root resource's own html/ folder must survive). */
+export function resourceRootPrefix(names: string[]): string {
+  const manifests = names.filter((n) => MANIFEST_NAMES.has(baseName(n).toLowerCase()));
+  if (manifests.length === 1 && manifests[0].includes('/')) {
+    const prefix = manifests[0].slice(0, manifests[0].lastIndexOf('/') + 1);
+    return names.every((n) => n.startsWith(prefix)) ? prefix : '';
+  }
+  if (manifests.length) return '';
+  const firsts = new Set(names.map((n) => n.split('/')[0]));
+  return names.length > 0 && names.every((n) => n.includes('/')) && firsts.size === 1
+    ? `${[...firsts][0]}/`
+    : '';
+}
 
 export async function zipToBlocks(file: File): Promise<{ code: string; count: number; tooLarge: boolean }> {
   const zip = await JSZip.loadAsync(file);
-  const entries = Object.values(zip.files).filter((f) => {
-    if (f.dir || f.name.startsWith('__MACOSX/')) return false;
-    const ext = (f.name.split('.').pop() || '').toLowerCase();
-    return ZIP_ALLOWED_EXT.has(ext);
-  });
+  const entries = Object.values(zip.files).filter((f) => !f.dir
+    && !ZIP_SKIP_PREFIXES.some((p) => f.name.startsWith(p))
+    && !ZIP_SKIP_NAMES.has(baseName(f.name)));
+  const prefix = resourceRootPrefix(entries.map((f) => f.name));
+  const files = entries
+    .filter((f) => isSafePath(f.name) && ZIP_ALLOWED_EXT.has(extension(f.name)))
+    .map((f) => ({ entry: f, name: f.name.slice(prefix.length) }))
+    .sort((a, b) => {
+      const am = a.name.toLowerCase() === 'fxmanifest.lua' ? 0 : 1;
+      const bm = b.name.toLowerCase() === 'fxmanifest.lua' ? 0 : 1;
+      return am - bm || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
   const blocks: string[] = [];
-  for (const f of entries) blocks.push(`=== ${f.name} ===\n${await f.async('string')}`);
+  for (const { entry, name } of files) blocks.push(`=== ${name} ===\n${await entry.async('string')}`);
   const code = blocks.join('\n\n');
   return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
 }
 
-// Mirrors ai_generator._FILE_BLOCK_RE closely enough for a price preview; the
-// backend decides the real tier.
-const FILE_HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?\s*===\s*[^\n=]+\s*===/gm;
+// A '=== name ===' header line (optionally inside a comment) followed by a
+// newline starts a file block — backend ai_generator._FILE_BLOCK_RE, which the
+// server runs on the TRIMMED code. Horizontal whitespace only and a name that
+// starts and ends on a non-space keep it linear: the old `\s*[^\n=]+\s*` form
+// took seconds per keystroke on a '===' line followed by a long run of spaces.
+const FILE_HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?[ \t]*===[ \t]*[^\s=](?:[^\n=]*[^\s=])?[ \t]*===[^\n]*\n/gm;
 
 export function countFileBlocks(text: string): number {
-  return (text.match(FILE_HEADER_RE) || []).length;
+  return (text.trim().match(FILE_HEADER_RE) || []).length;
+}
+
+/** The converter's price tier for `code` — backend main._convert_tier: a whole
+ * resource (2+ file blocks) is Advanced, a single file Standard. The button
+ * shows this price and sends it as expected_credits, so a disagreement is
+ * refused by the server instead of charged. */
+export function convertTier(code: string): 'standard' | 'advanced' {
+  return countFileBlocks(code) >= 2 ? 'advanced' : 'standard';
 }
 
 /** A message that exists only in the browser (optimistic user text, or an

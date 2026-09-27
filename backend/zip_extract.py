@@ -42,19 +42,39 @@ def _is_safe_member_name(name: str) -> bool:
     return True
 
 
+_MANIFEST_NAMES = frozenset({"fxmanifest.lua", "__resource.lua"})
+
+
+def resource_root_prefix(names: "list[str]") -> str:
+    """The folder prefix ('qb-lab/', 'repo-main/[qb]/qb-lab/', or '') that wraps
+    the resource inside a zip or a pasted '=== path ===' resource.
+
+    The resource root is wherever its manifest sits, so with exactly one
+    manifest that folder is stripped (when every file lives under it). Without
+    one, a single top-level folder is stripped only when EVERY name is inside
+    it — a root-level resource's own html/ folder must survive, or the
+    manifest's ui_page 'html/index.html' would point at a file that no longer
+    exists."""
+    manifests = [n for n in names if n.rsplit("/", 1)[-1].lower() in _MANIFEST_NAMES]
+    if len(manifests) == 1 and "/" in manifests[0]:
+        prefix = manifests[0].rsplit("/", 1)[0] + "/"
+        if all(n.startswith(prefix) for n in names):
+            return prefix
+        return ""
+    if manifests:
+        return ""
+    firsts = {n.split("/", 1)[0] for n in names}
+    if names and all("/" in n for n in names) and len(firsts) == 1:
+        return firsts.pop() + "/"
+    return ""
+
+
 def _strip_common_prefix(names: "list[str]") -> "dict[str, str]":
-    """Zips of a resource folder often wrap everything in one top-level
-    directory (GitHub-style 'my-resource-main/...'). Strip that single shared
-    prefix so the delimited file names read like the resource root, not the
-    zip's own layout. Returns {original_name: display_name}."""
-    parts = [n.split("/") for n in names if "/" in n]
-    if not parts:
-        return {n: n for n in names}
-    first = parts[0][0]
-    if first and all(p[0] == first for p in parts):
-        prefix = first + "/"
-        return {n: (n[len(prefix):] if n.startswith(prefix) else n) for n in names}
-    return {n: n for n in names}
+    """Map each name to its path relative to resource_root_prefix(names), so
+    the delimited file names read like the resource root, not the zip's own
+    layout. Returns {original_name: display_name}."""
+    prefix = resource_root_prefix(names)
+    return {n: n[len(prefix):] if prefix and n.startswith(prefix) else n for n in names}
 
 
 def extract_zip_files(data: bytes) -> "list[dict]":

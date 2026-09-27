@@ -2,17 +2,10 @@ import { useRef, useState } from 'react';
 import Icon from '../Icon';
 import { useT } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
-import { countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
+import { convertTier, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
 import type { ModelTiers } from '../../types';
 
 const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'];
-
-/** The first framework in the list that isn't `target` — used to auto-switch
- * the "from" framework away from the target whenever they'd otherwise collide
- * (see F5: when code is attached with from === framework). */
-function firstOtherFramework(target: string): string {
-  return FRAMEWORKS.find((f) => f !== target) ?? FRAMEWORKS[0];
-}
 
 interface Props {
   framework: string;
@@ -21,29 +14,41 @@ interface Props {
   onTier: (t: string) => void;
   tiers: ModelTiers;
   busy: boolean;
-  onPlan: (text: string) => void;
-  onConvert: (code: string, fromFramework: string, note: string, cost: number) => void;
+  /** A paid build/convert is still running in this thread elsewhere. */
+  paidLocked: boolean;
+  credits: number | null;
+  /** Both resolve true once the server accepted the turn; false gives the
+   * user their input back (sign-in needed, too few credits, plan limit…). */
+  onPlan: (text: string) => Promise<boolean>;
+  onConvert: (code: string, fromFramework: string, note: string, cost: number) => Promise<boolean>;
 }
 
 /** Bottom input. Text alone = a free plan message. With code attached (zip or
  * paste) the send button becomes an explicit priced "Convert to X". */
-export default function Composer({ framework, onFramework, tier, onTier, tiers, busy, onPlan, onConvert }: Props) {
+export default function Composer({
+  framework, onFramework, tier, onTier, tiers, busy, paidLocked, credits, onPlan, onConvert,
+}: Props) {
   const t = useT();
   const { show } = useToast();
   const [text, setText] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [codeLabel, setCodeLabel] = useState('');
   const [pasting, setPasting] = useState(false);
-  const [from, setFrom] = useState(framework === 'ESX' ? 'QBCore' : 'ESX');
+  // No default: converting from the wrong framework is charged all the same,
+  // so the source is always the user's explicit pick.
+  const [from, setFrom] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Read after an await, to see whether the user typed/attached again since.
+  const textRef = useRef(text);
+  textRef.current = text;
+  const codeRef = useRef(code);
+  codeRef.current = code;
 
   const converting = code !== null;
-  const convertCost = converting
-    ? (countFileBlocks(code) >= 2 ? tiers.advanced?.credits ?? 4 : tiers.standard?.credits ?? 1)
-    : 0;
+  const convertCost = converting ? tiers[convertTier(code)]?.credits ?? 1 : 0;
   const canSend = !busy && (converting
-    ? code.trim().length > 0 && from !== framework
+    ? code.trim().length > 0 && from !== '' && from !== framework && !paidLocked
     : text.trim().length >= 3);
 
   function autoGrow() {
@@ -63,19 +68,33 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
     setPasting(true);
     setCode('');
     setCodeLabel(t('chat.pastedCode'));
-    if (from === framework) setFrom(firstOtherFramework(framework));
   }
 
-  function submit() {
+  async function submit() {
     if (!canSend) return;
-    if (converting) {
-      onConvert(code!, from, text.trim(), convertCost);
-      clearCode();
-    } else {
-      onPlan(text.trim());
-    }
+    const snapshot = { text, code, codeLabel, pasting };
+    const note = text.trim();
     setText('');
     requestAnimationFrame(autoGrow);
+    let accepted: boolean;
+    if (converting) {
+      clearCode();
+      accepted = await onConvert(snapshot.code!, from, note, convertCost);
+    } else {
+      accepted = await onPlan(note);
+    }
+    if (accepted) return;
+    // Nothing was sent — hand the input back, unless they've typed or
+    // attached something new in the meantime.
+    if (!textRef.current) {
+      setText(snapshot.text);
+      requestAnimationFrame(autoGrow);
+    }
+    if (snapshot.code !== null && codeRef.current === null) {
+      setCode(snapshot.code);
+      setCodeLabel(snapshot.codeLabel);
+      setPasting(snapshot.pasting);
+    }
   }
 
   async function onZip(e: React.ChangeEvent<HTMLInputElement>) {
@@ -89,16 +108,16 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
       setPasting(false);
       setCode(blocks);
       setCodeLabel(`${file.name} · ${count} ${t('chat.filesAttached')}`);
-      if (from === framework) setFrom(firstOtherFramework(framework));
     } catch {
       show(t('chat.noCodeFiles'), 'error');
     }
   }
 
-  const credits = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
+  const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
+  const shortForConvert = converting && credits !== null && credits < convertCost;
 
   return (
-    <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       {pasting && (
         <textarea
           className="chat-paste"
@@ -128,7 +147,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            submit();
+            void submit();
           }
         }}
       />
@@ -147,19 +166,21 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
             {pasting ? t('chat.removeCode') : t('chat.pasteCode')}
           </button>
           {converting && (
-            <label className="chat-select-label">
+            <label className="chat-select-label is-labeled">
               {t('chat.from')}
               <select
                 className="chat-select"
                 value={from}
                 aria-label={t('chat.from')}
+                required
                 onChange={(e) => setFrom(e.target.value)}
               >
+                <option value="" disabled>{t('chat.fromPick')}</option>
                 {FRAMEWORKS.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
             </label>
           )}
-          <label className="chat-select-label">
+          <label className={`chat-select-label ${converting ? 'is-labeled' : ''}`}>
             {converting ? t('chat.convertTo') : t('chat.framework')}
             <select
               className="chat-select"
@@ -181,7 +202,7 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
               >
                 {Object.entries(tiers).map(([key, opt]) => (
                   <option key={key} value={key}>
-                    {opt.label} · {credits(opt.credits)}{key === 'standard' ? ' ⚠' : ''}
+                    {opt.label} · {creditsText(opt.credits)}{key === 'standard' ? ' ⚠' : ''}
                   </option>
                 ))}
               </select>
@@ -190,12 +211,19 @@ export default function Composer({ framework, onFramework, tier, onTier, tiers, 
         </div>
         <button type="submit" className="btn-primary text-sm" disabled={!canSend}>
           {converting
-            ? `${t('chat.convertTo')} ${framework} · ${credits(convertCost)}`
+            ? `${t('chat.convertTo')} ${framework} · ${creditsText(convertCost)}`
             : <><Icon name="sparkles" /> {t('chat.send')}</>}
         </button>
       </div>
       {!converting && tier === 'standard' && <p role="alert" className="chat-warning">⚠ {t('sf.model.standard.issue')}</p>}
-      {converting && from === framework && <p role="alert" className="chat-warning">⚠ {t('chat.sameFramework')}</p>}
+      {converting && from === '' && <p className="chat-warning">⚠ {t('chat.pickFrom')}</p>}
+      {converting && from !== '' && from === framework && <p role="alert" className="chat-warning">⚠ {t('chat.sameFramework')}</p>}
+      {converting && paidLocked && <p className="chat-warning">⚠ {t('chat.stillRunning')}</p>}
+      {shortForConvert && (
+        <p className="chat-warning">
+          {t('chat.needsCredits').replace('{required}', String(convertCost)).replace('{balance}', String(credits))}
+        </p>
+      )}
       {!converting && <p className="chat-hint">{t('chat.planFree')}</p>}
     </form>
   );

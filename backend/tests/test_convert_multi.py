@@ -77,6 +77,26 @@ class ZipExtractTest(unittest.TestCase):
         names = sorted(f["name"] for f in files)
         self.assertEqual(names, ["fxmanifest.lua", "server.lua"])
 
+    def test_root_level_resource_keeps_its_own_subfolder(self):
+        # Only html/ has a slash — that is the resource's own NUI folder, not a
+        # wrapper; stripping it would orphan the manifest's ui_page.
+        data = make_zip({
+            "fxmanifest.lua": "ui_page 'html/index.html'",
+            "client.lua": "c",
+            "html/index.html": "<p>",
+            "html/style.css": "p{}",
+        })
+        names = sorted(f["name"] for f in extract_zip_files(data))
+        self.assertEqual(names, ["client.lua", "fxmanifest.lua", "html/index.html", "html/style.css"])
+
+    def test_nested_wrapper_stripped_to_the_manifest_folder(self):
+        data = make_zip({
+            "repo-main/[qb]/qb-lab/fxmanifest.lua": "fx",
+            "repo-main/[qb]/qb-lab/html/index.html": "<p>",
+        })
+        names = sorted(f["name"] for f in extract_zip_files(data))
+        self.assertEqual(names, ["fxmanifest.lua", "html/index.html"])
+
     def test_skips_disallowed_extensions_silently(self):
         data = make_zip({
             "fxmanifest.lua": "fx",
@@ -167,6 +187,25 @@ class MultiFileDetectionTest(unittest.TestCase):
         self.assertTrue(ai_generator.is_multi_file_convert(code))
         files = ai_generator._detect_convert_files(code)
         self.assertEqual(len(files), 2)
+
+    def test_folder_wrapped_paste_reaches_the_model_at_resource_root(self):
+        # A zip made by Finder/Explorer/GitHub arrives as 'qb-lab/...' names.
+        code = ("=== qb-lab/fxmanifest.lua ===\nclient_script 'client.lua'\n\n"
+                "=== qb-lab/client.lua ===\nprint(1)\n\n=== qb-lab/html/index.html ===\n<p>")
+        names = [f["name"] for f in ai_generator._detect_convert_files(code)]
+        self.assertEqual(names, ["fxmanifest.lua", "client.lua", "html/index.html"])
+
+    def test_header_detection_is_linear_on_long_whitespace_runs(self):
+        # Was cubic: 2000 chars took 3.6s, 20k about an hour — on the single
+        # API worker, before the credit gate.
+        import time
+        for code in ("=== " + " " * 20000 + "x",
+                     "=== a.lua ===\n1\n=== b.lua ===\n=== " + " " * 20000 + "x.lua",
+                     "=== " + "a " * 10000):
+            start = time.perf_counter()
+            ai_generator.is_multi_file_convert(code)
+            ai_generator.parse_script_output(code)
+            self.assertLess(time.perf_counter() - start, 0.5)
 
 
 # ─── /generate/convert (paste) — tier + credit rules ───────────────────────

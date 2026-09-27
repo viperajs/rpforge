@@ -10,7 +10,7 @@ import { useToast } from '../lib/toast';
 import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
-import DeployButton from '../components/DeployButton';
+import FilesCard from '../components/chat/FilesCard';
 import {
   downloadFile,
   formatContent,
@@ -23,6 +23,9 @@ import type { Generation } from '../types';
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />,
 };
+// Older generations load a page at a time ("Show more").
+const HISTORY_PAGE = 20;
+
 const TYPE_LABELS: Record<string, string> = {
   lore: 'Gang Lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Convert', from_prompt: 'AI Generated', script_prompt: 'Script Prompt', chat_plan: 'Chat plan',
 };
@@ -35,17 +38,31 @@ export default function Dashboard() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const { credits } = useCredits();
   const [history, setHistory] = useState<Generation[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<Generation | null>(null);
 
+  // The whole history, a page at a time — including scripts built before the
+  // ScriptForge chat (or in a chat since deleted), which are reachable nowhere else.
   useEffect(() => {
     if (!token) { setLoading(false); return; }
     setLoading(true);
-    apiFetch<Generation[]>('/user/generations')
-      .then(setHistory)
+    apiFetch<Generation[]>(`/user/generations?limit=${HISTORY_PAGE}`)
+      .then((page) => { setHistory(page); setHasMore(page.length === HISTORY_PAGE); })
       .catch(() => setHistory([]))
       .finally(() => setLoading(false));
   }, [token]);
+
+  async function loadMore() {
+    try {
+      const page = await apiFetch<Generation[]>(
+        `/user/generations?limit=${HISTORY_PAGE}&offset=${(history || []).length}`);
+      setHistory((h) => [...(h || []), ...page.filter((g) => !(h || []).some((x) => x.id === g.id))]);
+      setHasMore(page.length === HISTORY_PAGE);
+    } catch {
+      show(t('dash.loadFailed'), 'error');
+    }
+  }
 
   useEffect(() => {
     if (params.get('success') === '1') {
@@ -93,12 +110,7 @@ export default function Dashboard() {
       downloadFile(JSON.stringify(gens.map((g) => g.output), null, 2), 'rpforge_all.json', 'application/json');
     } else {
       let text = 'RP FORGE — All Generations\n' + '='.repeat(30) + '\n\n';
-      gens.forEach((g) => {
-        const r: any = g.output!;
-        text += `${r.title || '(untitled)'}\n${'-'.repeat((r.title || '').length)}\n`;
-        (r.sections || []).forEach((s: any) => { text += `\n${s.heading.toUpperCase()}\n${s.content}\n`; });
-        text += '\n\n';
-      });
+      gens.forEach((g) => { text += `${generationText(g.output)}\n\n`; });
       downloadFile(text, 'rpforge_all.txt', 'text/plain');
     }
     show('Downloaded!', 'success');
@@ -145,7 +157,6 @@ export default function Dashboard() {
       <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
           <h2 className="font-bold text-white">{t('dash.recent')}</h2>
-          <span className="text-gray-600 text-xs">{t('dash.recent.last10')}</span>
         </div>
 
         {loading && (
@@ -172,6 +183,11 @@ export default function Dashboard() {
                 onOpen={() => gen.output && setDetail(gen)}
               />
             ))}
+            {hasMore && (
+              <div className="px-5 py-4 text-center">
+                <button type="button" className="btn-ghost text-sm" onClick={loadMore}>{t('common.showMore')}</button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -233,14 +249,22 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   );
 }
 
+/** Plain-text export of any generation: prose sections, or a script's files. */
+function generationText(result: any): string {
+  const title = result?.title || '(untitled)';
+  let text = `${title}\n${'='.repeat(title.length)}\n\n`;
+  (result?.sections || []).forEach((s: any) => { text += `${s.heading.toUpperCase()}\n${s.content}\n\n`; });
+  (result?.files || []).forEach((f: any) => { text += `=== ${f.name} ===\n${f.content}\n\n`; });
+  return text;
+}
+
 function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => void }) {
   if (!gen || !gen.output) return null;
   const result: any = gen.output;
+  const files = Array.isArray(result.files) ? result.files : [];
 
   function exportTXT() {
-    let text = `${result.title}\n${'='.repeat((result.title || '').length)}\n\n`;
-    (result.sections || []).forEach((s: any) => { text += `${s.heading.toUpperCase()}\n${s.content}\n\n`; });
-    downloadFile(text, `${safeFilename(result.title)}.txt`, 'text/plain');
+    downloadFile(generationText(result), `${safeFilename(result.title || 'generation')}.txt`, 'text/plain');
   }
 
   function exportJSON() {
@@ -282,6 +306,16 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
           <button onClick={onClose} aria-label="Close" className="icon-btn text-xl ml-2 flex-shrink-0"><Icon name="close" /></button>
         </div>
 
+        {files.length > 0 && (
+          <FilesCard
+            files={files}
+            title={result.title || ''}
+            generationId={gen.id}
+            framework={result.to_framework || result.framework}
+            resourceName={gen.resource_name}
+          />
+        )}
+
         <div className="space-y-3">
           {(result.sections || []).map((s: any, i: number) => (
             <div key={i} className="output-section visible">
@@ -297,9 +331,6 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
         <div className="flex gap-2 mt-5 pt-4 border-t border-[#222] items-center flex-wrap">
           <button onClick={exportTXT} className="btn-ghost text-sm">Export TXT</button>
           <button onClick={exportJSON} className="btn-ghost text-sm">Export JSON</button>
-          {Array.isArray(result.files) && result.files.length > 0 && (
-            <div className="ml-auto"><DeployButton generationId={gen.id} compact /></div>
-          )}
         </div>
       </motion.div>
     </motion.div>
