@@ -8,7 +8,8 @@
  */
 'use strict';
 
-const W = 1920, H = 1080;
+// Размерът на кадъра се задава от страницата (short.html е вертикален), иначе 16:9.
+const [W, H] = window.FILM_SIZE || [1920, 1080];
 
 const E = {
   linear: x => x,

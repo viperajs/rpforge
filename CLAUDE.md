@@ -101,7 +101,10 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   screenshots each frame through CDP into ffmpeg across parallel Chromiums;
   `score.js` synthesizes the music and places SFX on the cues the scenes register.
   Prices, tier costs and UI copy in it are copied from the backend/i18n — update
-  them there too when those change. See `tools/video/README.md`.
+  them there too when those change. `render.js --film short` renders the 15 s
+  vertical cut (`short.html`/`short.js` → `promo/shorts/rpforge-15s-short.mp4`)
+  on the same engine; `fx.js` holds the effects both share. See
+  `tools/video/README.md`.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

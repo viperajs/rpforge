@@ -18,7 +18,17 @@ const fs = require('fs');
 const SR = 48000;
 const [cuesPath, outPath, fromArg = '0', toArg] = process.argv.slice(2);
 if (!cuesPath || !outPath) { console.error('употреба: score.js cues.json out.wav [от] [до]'); process.exit(1); }
-const { duration, cues } = JSON.parse(fs.readFileSync(cuesPath, 'utf8'));
+const { duration, cues, music } = JSON.parse(fs.readFileSync(cuesPath, 'utf8'));
+// Музикалната структура идва от филма (FILM.music). Без нея — тази на дългия филм.
+const MUSIC = Object.assign({
+  start: 1.0,            // кога влиза подложката (обикновено с първия удар)
+  drumsFrom: 10, drumsTo: 93.5,
+  full: [[22, 46], [54, 76], [86, 93.5]],   // пълни барабани + арпеджио
+  light: [[10, 22], [46, 54], [76, 86]],    // по-леко
+  gaps: [[93.5, 94.3]],  // тишина за засилването преди финалния удар
+  arpFrom: 12,           // в леките секции арпеджиото влиза оттук нататък
+  fills: true,           // пълнеж на барабаните преди всяка пълна секция
+}, music || {});
 const N = Math.ceil(duration * SR) + SR;
 const BEAT = 0.5, BAR = 2;
 
@@ -84,23 +94,23 @@ const CHORDS = [ // Am F C G — тризвучие + бас
 const chordAt = t => CHORDS[Math.floor(t / BAR) % 4];
 
 // кога какво свири
-const FULL = [[22, 46], [54, 76], [86, 93.5]];
-const LIGHT = [[10, 22], [46, 54], [76, 86]];
+const FULL = MUSIC.full;
+const LIGHT = MUSIC.light;
 const inAny = (t, rs) => rs.some(([a, b]) => t >= a && t < b);
 const MUSIC_END = duration - 0.2;
 // тишина за "засилването" преди финалния удар — музиката се връща с него
-const GAPS = [[93.5, 94.3]];
+const GAPS = MUSIC.gaps;
 
 function pad() {
   // всеки такт — един акорд, с дълга атака и отзвук, които се застъпват
   for (let bar = 0; bar * BAR < MUSIC_END; bar++) {
     const t0 = bar * BAR;
-    let start = Math.max(t0, 1.0), end = t0 + BAR;
+    let start = Math.max(t0, MUSIC.start), end = t0 + BAR;
     for (const [a, b] of GAPS) if (start < b && end > a) { if (start >= a) start = b; else end = a; }
     const dur = end - start;
     if (dur <= 0) continue;
     const ch = chordAt(t0), L = len(dur + 1.6);
-    const lvl = t0 < 10 ? 0.75 : inAny(t0, FULL) ? 0.9 : 1;
+    const lvl = t0 < MUSIC.drumsFrom ? 0.75 : inAny(t0, FULL) ? 0.9 : 1;
     ch.pad.forEach((m, vi) => {
       [-1, 1].forEach((side, si) => {
         const o1 = Saw(mtof(m) * Math.pow(2, side * 7 / 1200), vi * 0.13 + si * 0.37);
@@ -109,7 +119,7 @@ function pad() {
         const sig = new Float32Array(L);
         for (let k = 0; k < L; k++) {
           const tt = k / SR;
-          if (k % 64 === 0) lp.set(700 + 500 * Math.sin((start + tt) * 0.9 + vi) + (t0 >= 10 ? 350 : 0));
+          if (k % 64 === 0) lp.set(700 + 500 * Math.sin((start + tt) * 0.9 + vi) + (t0 >= MUSIC.drumsFrom ? 350 : 0));
           const env = Math.min(1, tt / 0.45) * (tt > dur ? Math.exp(-(tt - dur) * 3.2) : 1);
           sig[k] = lp.run(o1() * 0.6 + o2() * 0.4) * env;
         }
@@ -121,8 +131,8 @@ function pad() {
 
 function bass() {
   // осмини на основния тон; извън барабаните — дълги ноти
-  for (let t = 1.0; t < MUSIC_END; t += BEAT / 2) {
-    if (inAny(t, GAPS) || (t >= GAPS[0][1] - 0.3 && t < GAPS[0][1] + 1)) continue;
+  for (let t = MUSIC.start; t < MUSIC_END; t += BEAT / 2) {
+    if (inAny(t, GAPS) || GAPS.some(([, b]) => t >= b - 0.3 && t < b + 1)) continue;
     const drums = inAny(t, FULL) || inAny(t, LIGHT);
     const onBeat = Math.abs(t / BEAT - Math.round(t / BEAT)) < 1e-6;
     if (!drums && !(onBeat && Math.abs(t / BAR - Math.round(t / BAR)) < 1e-6)) continue;
@@ -136,7 +146,7 @@ function bass() {
       const env = Math.min(1, tt / 0.008) * (tt > dur ? Math.exp(-(tt - dur) * 60) : drums ? Math.exp(-tt * 3) : 1 - tt / (dur + 0.1));
       sig[k] = (Math.sin(2 * Math.PI * ph) * 0.8 + lp.run(o()) * 0.5) * env;
     }
-    const lvl = t < 10 ? 0.55 : inAny(t, FULL) ? 1 : 0.8;
+    const lvl = t < MUSIC.drumsFrom ? 0.55 : inAny(t, FULL) ? 1 : 0.8;
     put(mus, at(t), sig, 0.16 * lvl, 0, 0);
   }
 }
@@ -168,7 +178,7 @@ function hat(t, gain, open = false) {
   put(mus, at(t), sig, gain, 0.25, 0.05);
 }
 function drums() {
-  for (let t = 10; t < 93.5 - 1e-6; t += BEAT / 2) {
+  for (let t = MUSIC.drumsFrom; t < MUSIC.drumsTo - 1e-6; t += BEAT / 2) {
     const full = inAny(t, FULL), light = inAny(t, LIGHT);
     if (!full && !light) continue;
     const beat = Math.round(t / BEAT), eighth = Math.abs(t / BEAT - beat) > 1e-6;
@@ -179,15 +189,15 @@ function drums() {
     } else hat(t, full ? 0.07 : 0.05);
   }
   // пълнеж на барабаните преди всеки вход в "пълна" секция
-  for (const [a] of FULL) for (let k = 0; k < 4; k++) clap(a - 0.5 + k * 0.125, 0.06 + k * 0.03);
+  if (MUSIC.fills) for (const [a] of FULL) for (let k = 0; k < 4; k++) clap(a - 0.5 + k * 0.125, 0.06 + k * 0.03);
 }
 
 function arp() {
   // шестнайсетини от акорда, октава нагоре, с пинг-понг ехо
   const dl = [new Float32Array(N), new Float32Array(N)];
   const pat = [0, 1, 2, 3, 2, 1, 0, 2];
-  for (let t = 10; t < 93.5 - 1e-6; t += BEAT / 4) {
-    if (!inAny(t, FULL) && !(inAny(t, LIGHT) && t >= 12)) continue;
+  for (let t = MUSIC.drumsFrom; t < MUSIC.drumsTo - 1e-6; t += BEAT / 4) {
+    if (!inAny(t, FULL) && !(inAny(t, LIGHT) && t >= MUSIC.arpFrom)) continue;
     const i = Math.round(t / (BEAT / 4)), ch = chordAt(t);
     const notes = [...ch.pad.map(m => m + 12), ch.pad[0] + 24];
     const f = mtof(notes[pat[i % 8]]);

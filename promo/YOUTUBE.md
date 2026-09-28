@@ -179,6 +179,29 @@ The UI in this video is an animated recreation of the app — same flow, same co
 
 ---
 
+# Description — 15-second Short (`shorts/rpforge-15s-short.mp4`)
+
+1080x1920, 60 fps, 15 s, **with sound** (the same synthesized score, cut for
+the Short). Built to stop the scroll: the first second is a word-per-beat hook,
+"STOP / WRITING / FIVEM / SCRIPTS / BY HAND.", then one sentence typed, the
+whole resource appearing file by file with a VALIDATED stamp, five feature
+cards on the beat, and the logo strike into rpforge.co. Like the long film it
+is motion graphics, not screen capture.
+
+The ending fades to black and the hook starts from a bold word on frame 0, so
+it loops cleanly — loops count toward Shorts retention.
+
+**Title**
+> Stop writing FiveM scripts by hand
+
+**Description**
+```
+One sentence in, a whole FiveM resource out — manifest, config, client, server, NUI and a README. Checked before you pay: broken builds cost nothing. QBCore, ESX, Qbox. Plans are free. https://www.rpforge.co
+#FiveM #QBCore #ESX #GTARP #FiveMScripts #AI
+```
+
+---
+
 # Description — Deploy to Server
 
 | File | Ratio | Length | Cover |

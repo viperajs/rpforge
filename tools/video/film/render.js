@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Рендерира film.html кадър по кадър → H.264 mp4 (+ синтезиран звук).
+ * Рендерира филм (film.html или short.html) кадър по кадър → H.264 mp4 (+ синтезиран звук).
  *
  * За всеки кадър i: seek(i / fps) в страницата, после снимка през CDP, после
  * JPEG-ът отива направо в stdin на ffmpeg. Нищо не зависи от реалното време,
  * затова резултатът е гладък при всякаква скорост на рендера и се повтаря
  * бит по бит.
  *
- *   node film/render.js [--out file.mp4] [--fps 60] [--from s] [--to s]
+ *   node film/render.js [--film film|short] [--out file.mp4] [--fps 60] [--from s] [--to s]
  *                       [--workers 3] [--silent] [--stills 1.2,14,30 --dir out/]
  *
+ * --film     кой филм: film (по подразбиране, 16:9) или short (15 s, 9:16)
  * --stills   само PNG-та на дадените секунди (бърз преглед, без видео)
  * --silent   без звук (иначе score.js синтезира саундтрак по сигналите на сцените)
  * --workers  паралелни Chromium-и, всеки рендерира свой отрязък
@@ -38,7 +39,10 @@ function args() {
 }
 const A = args();
 const FPS = +(A.fps || 60);
-const OUT = path.resolve(A.out || path.join(DIR, '..', '..', '..', 'promo', 'rpforge-everything.mp4'));
+const FILM = String(A.film || 'film');
+const ROOT = path.join(DIR, '..', '..', '..');
+// изходът по подразбиране се декларира от самия филм (FILM.out, спрямо корена на репото)
+const outPath = meta => path.resolve(A.out || path.join(ROOT, meta.out));
 
 async function openFilm() {
   const browser = await chromium.launch({
@@ -48,8 +52,16 @@ async function openFilm() {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('pageerror', e => { console.error('грешка в страницата:', e.message); process.exit(1); });
   page.on('console', m => { if (m.type() === 'error') console.error('console:', m.text()); });
-  await page.goto('file://' + path.join(DIR, 'film.html'));
-  await page.waitForFunction(() => window.FILM && window.FILM.ready === true, null, { timeout: 60000 });
+  const ready = () => page.waitForFunction(() => window.FILM && window.FILM.ready === true, null, { timeout: 60000 });
+  await page.goto('file://' + path.join(DIR, FILM + '.html'));
+  await ready();
+  // вертикалният филм иска вертикален прозорец — и презареждане, за да се замери наново
+  const [w, h] = await page.evaluate(() => [window.FILM.W, window.FILM.H]);
+  if (w !== 1920 || h !== 1080) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.reload();
+    await ready();
+  }
   const cdp = await page.context().newCDPSession(page);
   return { browser, page, cdp };
 }
@@ -96,8 +108,9 @@ async function worker(id, f0, f1, file, progress) {
 async function film() {
   // продължителността и сигналите идват от самия филм
   const probe = await openFilm();
-  const meta = await probe.page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues }));
+  const meta = await probe.page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues, music: window.FILM.music, out: window.FILM.out }));
   await probe.browser.close();
+  const OUT = outPath(meta);
 
   const from = +(A.from || 0), to = Math.min(+(A.to || meta.duration), meta.duration);
   const F0 = Math.round(from * FPS), F1 = Math.round(to * FPS), N = F1 - F0;
@@ -134,7 +147,7 @@ async function film() {
     run(['-y', '-i', video, '-c', 'copy', '-movflags', '+faststart', OUT]);
   } else {
     const cues = path.join(tmp, 'cues.json'), wav = path.join(tmp, 'score.wav');
-    fs.writeFileSync(cues, JSON.stringify({ duration: meta.duration, cues: meta.cues }));
+    fs.writeFileSync(cues, JSON.stringify({ duration: meta.duration, cues: meta.cues, music: meta.music }));
     const s = spawnSync('node', [path.join(DIR, 'score.js'), cues, wav, String(from), String(to)], { stdio: 'inherit' });
     if (s.status !== 0) throw new Error('score.js се провали');
     // -14 LUFS е нивото, до което YouTube нормализира така или иначе
@@ -154,7 +167,7 @@ function run(a) {
 
 async function dumpCues() {
   const { browser, page } = await openFilm();
-  const meta = await page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues }));
+  const meta = await page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues, music: window.FILM.music }));
   await browser.close();
   fs.writeFileSync(path.resolve(A.cues), JSON.stringify(meta));
   console.log(`сигнали: ${A.cues} (${meta.cues.length})`);

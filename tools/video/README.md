@@ -77,6 +77,23 @@ node film/render.js --from 54 --to 64 --out /tmp/conv.mp4  # само отряз
 node film/render.js --silent              # без звук
 ```
 
+### 15-секундният вертикален клип
+
+`promo/shorts/rpforge-15s-short.mp4` — 1080x1920, 60 fps, със звук, за Shorts /
+Reels / TikTok. Същият двигател, друг сценарий (`short.html` + `short.css` +
+`short.js`):
+
+```bash
+node film/render.js --film short          # → promo/shorts/rpforge-15s-short.mp4 (~2 мин)
+node film/render.js --film short --stills 0,1.3,6.8,13.9 --dir /tmp/st
+```
+
+Построен е да спре палеца: кука на всяка осмина в първата секунда ("STOP /
+WRITING / FIVEM / SCRIPTS / BY HAND." и зачеркване), барабаните влизат с
+първата стъпка, после ресурсът файл по файл с печат VALIDATED, пет карти в
+ритъм и удар по логото преди rpforge.co. Важното стои извън долните ~400 px и
+дясната колона — там Shorts слага заглавието и бутоните.
+
 ## Как е устроено
 
 - `film.html` + `film.css` — сцените като HTML/CSS в стила на сайта (Outfit,
@@ -86,6 +103,8 @@ node film/render.js --silent              # без звук
   `requestAnimationFrame`, няма `Math.random()` (има детерминиран PRNG).
 - `lib.js` — двигателят: easing, курсор с кликове, "човешко" писане, LLM-стрийм
   на парчета, оцветяване на Lua, прозорец с код с плавно превъртане.
+- `fx.js` — общото за двата филма: фон с жарава, искри от удара, зърно,
+  светкавица и разклащане.
 - `render.js` — за всеки кадър `seek(i/60)` → снимка през CDP → JPEG направо в
   stdin на ffmpeg. Работи с няколко Chromium-а паралелно (`--workers`), всеки
   рендерира свой отрязък, после `concat -c copy`. Понеже нищо не зависи от
@@ -94,7 +113,8 @@ node film/render.js --silent              # без звук
   бас, барабани, арпеджио, реверб. Сцените записват сигнали (`cue(t, 'click')`,
   `'whoosh'`, `'impact'`…) и ефектите падат точно на кадъра. Нула Content ID
   риск — всичко е наше. `render.js` го нормализира до -14 LUFS (нивото на
-  YouTube).
+  YouTube). Музикалната структура (кога влизат барабаните, тишината преди удара)
+  се декларира от всеки филм в `FILM.music`.
 
 ## Фактите на екрана
 
