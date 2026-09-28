@@ -108,6 +108,77 @@ Built by `build_script_video.sh <slug> <recDir> <nuiFile> <submit> <complete>
 
 ---
 
+# Description — Everything in RP Forge (frame-by-frame film)
+
+| File | Ratio | Length | Sound |
+|---|---|---|---|
+| `rpforge-everything.mp4` | 16:9, 1920x1080, **60 fps** | 1:42 | Yes — synthesized soundtrack + SFX |
+
+The whole product in one video: describe → free plan → build every file →
+validation → the three models → change it by chatting → framework converter →
+deploy to server → history and zip download → English/Bulgarian → pricing.
+
+**This one is motion graphics, not screen capture.** The app UI is recreated in
+HTML to match the real thing (same copy, same prices, same flow) and animated
+frame by frame (`tools/video/film/`). Don't describe it as real screen capture —
+the walkthrough videos below are the ones that are.
+
+**The soundtrack is ours** — synthesized by `tools/video/film/score.js`, not a
+library track — so it can't draw a Content ID claim. Swap it for music from
+YouTube's Audio Library if you prefer; `node film/render.js --silent` gives a
+silent cut.
+
+**Prices on screen are the regular ones** (€4.99 / €19.99 / €54.99). While the
+launch promo runs the site shows lower prices, which only ever surprises a
+viewer in their favour.
+
+**Title**
+> Everything RP Forge does, in 100 seconds — AI-built FiveM resources
+
+Alternates:
+- From one sentence to a running FiveM resource — the whole RP Forge tour
+- Describe it, plan it, build it, ship it: RP Forge in 100 seconds
+
+**Description**
+```
+RP Forge writes complete FiveM resources from a plain-English description — and this is everything it does, in about a hundred seconds.
+
+Describe the script you want. You get a plan first, and plans are always free. When it looks right, build it: the manifest, config, client, server, NUI and a README, streamed in live.
+
+Every build is checked before you pay. If it comes back cut off or broken, it's retried — and if it still isn't usable, you're not charged.
+
+Three models, one price each: Standard (1 credit), Advanced (4) and RPForge 2.0 (8).
+
+Change anything by chatting. Convert whole resources between QBCore, ESX and Qbox in one pass. Pair your server once and deploy any build from the browser — deploying is free. Every build is kept, with a zip and a README. The site speaks English and Bulgarian.
+
+No subscription. Credit packs, and credits never expire.
+
+Try it: https://www.rpforge.co
+
+0:00 RP Forge in ten seconds
+0:10 Describe it — get a free plan
+0:22 Build every file
+0:34 Validation and the three models
+0:46 Change it by chatting, convert frameworks
+1:04 Deploy to your server
+1:16 History, Bulgarian, pricing
+
+#FiveM #QBCore #ESX #Qbox #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+Chapters are checked against YouTube's rules: first at 0:00, all at least 10
+seconds.
+
+**Tags**
+`fivem, fivem scripts, fivem ai, ai script generator, qbcore, esx, qbox, qbcore scripts, esx scripts, framework converter, fivem deploy, gta rp, fivem development, ai code generation, fivem server, roleplay server, rp forge`
+
+**Pinned comment**
+```
+The UI in this video is an animated recreation of the app — same flow, same copy, same prices. Want to see the real thing? The walkthrough videos on the channel are straight screen capture.
+```
+
+---
+
 # Description — Deploy to Server
 
 | File | Ratio | Length | Cover |
