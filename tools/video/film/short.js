@@ -21,33 +21,21 @@ FILM.music = { start: 1.5, drumsFrom: 1.5, drumsTo: 11.3, full: [[1.5, 11.3]], l
 function buildFilm() {
 
 const stage = $('#stage');
-function rel(el, root) {
-  const a = el.getBoundingClientRect(), b = root.getBoundingClientRect();
-  return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height,
-           cx: a.left - b.left + a.width / 2, cy: a.top - b.top + a.height / 2 };
-}
 
 const HOOK = [-0.06, 0.25, 0.5, 0.75, 1.0];
 const SLASH = 1.16;
 const CARDS = [8.5, 9.0, 9.5, 10.0, 10.5];
 const STAMP = 6.5, STRIKE = 11.8;
 
-fxBackground([
-  [t => [540 + 280 * Math.sin(t * 0.4), 380 + 160 * Math.cos(t * 0.33)], 1500, 1100],
-  [t => [700 + 200 * Math.cos(t * 0.3), 1550 + 140 * Math.sin(t * 0.37)], 1200, 1000],
-  [t => [300 + 250 * Math.sin(t * 0.25 + 1), 1000 + 260 * Math.cos(t * 0.29)], 900, 900],
-]);
-fxSparks();
-fxGrade({
+shortBase({
   strikes: [
     ...HOOK.map((a, i) => [Math.max(0, a), 0.26 + i * 0.06, 0.18]),
     [1.5, 0.3, 0.12], [STAMP, 0.45, 0.25],
     ...CARDS.map(a => [a, 0.18, 0.08]),
     [STRIKE, 0.85, 1],
   ],
-  duration: DURATION, fadeIn: 0, fadeOut: [0.5, 0.45],
+  duration: DURATION,
 });
-always(t => css($('#progress i'), { transform: `scaleX(${clamp(t / DURATION).toFixed(4)})` }));
 
 // ── 0.0 · куката ─────────────────────────────────────────────────────────
 (function hook() {
@@ -157,65 +145,11 @@ end)
 })();
 
 // ── 8.5 · бърза серия ────────────────────────────────────────────────────
-(function rapid() {
-  const S = $('#h-burst'), cards = $$('#h-burst .bcard'), band = $('#bs-band');
-  CARDS.forEach(a => { cue(a, 'whoosh', { d: 0.22, v: 0.55 }); cue(a + 0.02, 'pop', { v: 0.9 }); });
-  scene('h-burst', 8.35, 11.4, t => {
-    sceneFade(S, t, 8.35, 11.4, { fin: 0.15, fout: 0.28, zin: 0.02, zout: 0.15 });
-    cards.forEach((el, i) => {
-      const a = CARDS[i], b = i < 4 ? CARDS[i + 1] : 99;
-      const on = t >= a && t < b;
-      show(el, on);
-      if (!on) return;
-      const k = p(t, a, 0.24, E.outExpo);
-      const big = el.lastChild, kick = el.firstChild;
-      css(big, { transform: `scale(${(lerp(1.4, 1, k) * (1 + (t - a) * 0.05)).toFixed(4)})`, opacity: clamp(k * 2).toFixed(3),
-                 filter: k >= 1 ? 'none' : `blur(${((1 - k) * 14).toFixed(2)}px)` });
-      rise(kick, p(t, a + 0.04, 0.25, E.outQuint), { y: 20, blur: 4 });
-    });
-    // оранжева лента мете кадъра на всеки разрез
-    let bx = -2000;
-    for (const a of CARDS) if (t >= a - 0.13 && t < a + 0.13) bx = lerp(-700, W + 180, (t - a + 0.13) / 0.26);
-    css(band, { transform: `translate3d(${bx.toFixed(1)}px, 0, 0) skewX(-18deg)` });
-  });
-})();
+rapidCards('h-burst', CARDS, 8.35, 11.4);
 
 // ── 11.8 · удар по наковалнята → rpforge.co ──────────────────────────────
-(function cta() {
-  const S = $('#h-cta'), mark = $('#ct-mark'), letters = $$('#ct-word span'), tag = $('#ct-tag'), url = $('#ct-url'), sub = $('#ct-sub');
-  cue(11.2, 'riser', { d: STRIKE - 11.2 });
-  cue(STRIKE, 'impact');
-  cue(12.95, 'pop');
-  const mk = rel(mark, stage);
-  burst(STRIKE, 540, mk.cy, 240, { seed: 7, power: 1.0 });
-  scene('h-cta', 11.3, DURATION, t => {
-    sceneFade(S, t, 11.3, DURATION + 1, { fin: 0.01 });
-    const k = p(t, STRIKE, 0.5, E.outExpo), cool = p(t, STRIKE, 1.5, E.outCubic);
-    css(mark, {
-      opacity: t < STRIKE ? 0 : 1,
-      transform: `translate3d(0, ${(Math.sin((t - STRIKE) * 1.6) * 5).toFixed(2)}px, 0) scale(${lerp(1.35, 1, k).toFixed(4)})`,
-      filter: `brightness(${lerp(3.4, 1, cool).toFixed(3)}) saturate(${lerp(0.35, 1, cool).toFixed(3)}) drop-shadow(0 0 ${lerp(80, 30, cool).toFixed(1)}px rgba(249,115,22,${lerp(0.95, 0.5, cool).toFixed(3)}))`,
-    });
-    letters.forEach((el, i) => {
-      const kk = p(t, 12.15 + i * 0.045, 0.6, E.outQuint);
-      css(el, { opacity: kk, transform: `translate3d(0, ${((1 - kk) * 80).toFixed(1)}px, 0)`, filter: kk >= 1 ? 'none' : `blur(${((1 - kk) * 10).toFixed(2)}px)` });
-    });
-    rise(tag, p(t, 12.6, 0.6, E.outQuint), { y: 24, blur: 8 });
-    const u = p(t, 12.95, 0.6, E.outBack), pulse = 0.5 + 0.5 * Math.sin((t - 12.95) * 5);
-    css(url, { opacity: clamp(u * 1.5), transform: `translateX(-50%) scale(${lerp(0.75, 1, u).toFixed(4)})` });
-    css(url.firstChild, { boxShadow: `0 16px 70px rgba(249,115,22,${(0.35 + pulse * 0.35).toFixed(3)}), 0 0 0 ${(pulse * 12).toFixed(1)}px rgba(249,115,22,${(0.14 * (1 - pulse)).toFixed(3)})` });
-    rise(sub, p(t, 13.35, 0.6, E.outQuint), { y: 20, blur: 6 });
-  });
-})();
+ctaScene({ strike: STRIKE, duration: DURATION });
 
 }
 
-Promise.all([...document.fonts].map(f => f.load().catch(() => {})))
-  .then(() => document.fonts.ready)
-  .then(() => Promise.all($$('img').map(i => i.decode().catch(() => {}))))
-  .then(() => {
-    buildFilm();
-    CUES.sort((a, b) => a.t - b.t);
-    seek(0);
-    FILM.ready = true;
-  });
+bootFilm(buildFilm);

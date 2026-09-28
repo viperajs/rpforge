@@ -103,8 +103,11 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   Prices, tier costs and UI copy in it are copied from the backend/i18n — update
   them there too when those change. `render.js --film short` renders the 15 s
   vertical cut (`short.html`/`short.js` → `promo/shorts/rpforge-15s-short.mp4`)
-  on the same engine; `fx.js` holds the effects both share. See
-  `tools/video/README.md`.
+  on the same engine; `fx.js` holds the effects every film shares. Three more
+  15 s verticals (`short-convert`, `short-deploy`, `short-fair` → `promo/shorts/`)
+  share their skeleton through `shortkit.js`. The deploy short's hook says
+  "uploading", not "FTP": the final move + `ensure` still needs server file
+  access. See `tools/video/README.md`.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

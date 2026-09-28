@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RP Forge — deploy short</title>
+<link rel="stylesheet" href="short.css">
+<style>
+  .dp-hook { top: 610px; }
+  .hk-line.md { font-size: 150px; }
+  .xmark { position: absolute; left: 90px; top: 560px; width: 900px; height: 760px; overflow: visible; }
+  .swap { position: relative; height: 240px; }
+  .swap > span { position: absolute; left: 0; right: 0; top: 0; }
+  .wcard { position: absolute; left: 60px; right: 60px; top: 560px; padding: 34px 36px; border-radius: 32px; background: linear-gradient(180deg, #111118, #0b0b10); border: 2px solid rgba(255,255,255,0.1); box-shadow: 0 60px 140px -30px rgba(0,0,0,0.95), 0 40px 160px -60px rgba(249,115,22,0.5); }
+  .wtop { display: flex; align-items: center; gap: 20px; }
+  .wtop .t { font: 800 50px Outfit; color: #fff; }
+  .wtop .t small { display: block; margin-top: 4px; font: 500 30px Inter; color: #8b8b96; }
+  .wact { position: relative; height: 100px; margin-top: 28px; }
+  .wact > * { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; border-radius: 24px; font: 700 36px Inter; }
+  .wact .dbtn { font: 800 42px Outfit; color: #fff; background: linear-gradient(135deg, #f97316, #ea580c); }
+  .wact .q { background: rgba(255,255,255,0.06); color: #d4d4d8; }
+  .wact .i { background: rgba(234,179,8,0.12); color: #fde68a; }
+  .wact .s { background: rgba(249,115,22,0.14); color: #fdba74; border: 2px solid rgba(249,115,22,0.45); font-size: 33px; }
+  .chipfly { position: absolute; left: 0; top: 0; height: 58px; display: inline-flex; align-items: center; padding: 0 20px; border-radius: 99px; background: #1b1206; border: 2px solid rgba(249,115,22,0.6); font: 600 30px Mono; color: #fdba74; box-shadow: 0 0 24px rgba(249,115,22,0.5); white-space: nowrap; }
+  .wire { position: absolute; left: 538px; top: 880px; width: 4px; height: 170px; background: repeating-linear-gradient(180deg, rgba(249,115,22,0.8) 0 14px, transparent 14px 28px); }
+  .term2 { position: absolute; left: 50px; right: 50px; top: 1050px; height: 480px; border-radius: 28px; overflow: hidden; background: #050507; border: 2px solid rgba(255,255,255,0.12); box-shadow: 0 60px 140px -30px rgba(0,0,0,0.95); }
+  .term2 .bar { height: 62px; display: flex; align-items: center; gap: 12px; padding: 0 24px; background: #0c0c10; border-bottom: 2px solid rgba(255,255,255,0.06); font: 500 24px Mono; color: #8b8b96; }
+  .term2 .bar i { width: 16px; height: 16px; border-radius: 50%; background: #3f3f46; }
+  .term2 .body { padding: 18px 24px; font: 400 29px/42px Mono; color: #d4d4d8; white-space: pre-wrap; word-break: break-word; }
+  .term2 .g { color: #4ade80; text-shadow: 0 0 18px rgba(74,222,128,0.6); font-weight: 700; }
+  .term2 .y { color: #fcd34d; } .term2 .m { color: #71717a; } .term2 .p { color: #fb923c; } .term2 .c { color: #7dd3fc; }
+</style>
+<script>window.FILM_SIZE = [1080, 1920];</script>
+</head>
+<body>
+<div id="stage">
+ <div id="world">
+  <div id="bg"><div class="grid"></div><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><canvas id="embers" width="1080" height="1920"></canvas></div>
+
+  <section class="scene" id="h-hook">
+   <div class="hook dp-hook">
+    <div class="hk-line">STILL</div>
+    <div class="hk-line hot md">UPLOADING</div>
+    <div class="hk-line">EVERY</div>
+    <div class="hk-line md">SCRIPT?</div>
+   </div>
+   <svg class="xmark" id="hk-x" viewBox="0 0 900 760"><path d="M90 80 L810 680" stroke="#ef4444" stroke-width="44" stroke-linecap="round" fill="none" pathLength="1" stroke-dasharray="1" style="filter:drop-shadow(0 0 22px rgba(239,68,68,0.9))"/><path d="M810 80 L90 680" stroke="#ef4444" stroke-width="44" stroke-linecap="round" fill="none" pathLength="1" stroke-dasharray="1" style="filter:drop-shadow(0 0 22px rgba(239,68,68,0.9))"/></svg>
+  </section>
+
+  <section class="scene" id="h-dep">
+   <div class="cap"><div class="kick">DEPLOY TO SERVER</div><h2 class="swap"><span id="dp-h1">Push it <em>from the browser.</em></span><span id="dp-h2">It's live. <em>Deploying is free.</em></span></h2></div>
+   <div class="wcard" id="dp-card">
+    <div class="wtop"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg><div class="t">Drug Lab<small>QBCore · Advanced · 8 files</small></div></div>
+    <div class="wact"><span class="dbtn" id="dp-btn">Deploy to server ▸</span><span class="q" id="dp-q">⏳ Queued…</span><span class="i" id="dp-i">⟳ Installing on the server…</span><span class="s" id="dp-s">✓ Files staged — one manual step left</span></div>
+   </div>
+   <div class="wire" id="dp-wire"></div>
+   <div id="dp-chips"></div>
+   <div class="term2" id="dp-term"><div class="bar"><i></i><i></i><i></i><span style="margin-left:10px">FXServer — My RP Server</span></div><div class="body" id="dp-body"></div></div>
+   <div class="tap" id="dp-tap"></div>
+  </section>
+
+  <section class="scene" id="h-burst">
+   <div class="bcard"><div class="kick">SETUP</div><div class="big">PAIR
+<em>ONCE</em></div></div>
+   <div class="bcard"><div class="kick">THEN PUSH</div><div class="big">ANY
+<em>BUILD</em></div></div>
+   <div class="bcard"><div class="kick">STRAIGHT TO</div><div class="big">YOUR
+<em>SERVER</em></div></div>
+   <div class="bcard"><div class="kick">DEPLOYING</div><div class="big"><em>FREE</em></div></div>
+   <div class="bcard"><div class="kick">UPLOADS BY YOU</div><div class="big"><em>ZERO</em></div></div>
+   <div class="band"></div>
+  </section>
+
+  <section class="scene" id="h-cta">
+   <img class="cmark" id="ct-mark" src="../../../promo/logo/mark.png" alt="">
+   <div class="cword" id="ct-word"><span class="w">R</span><span class="w">P</span><span class="w">&nbsp;</span><span class="o">F</span><span class="o">O</span><span class="o">R</span><span class="o">G</span><span class="o">E</span></div>
+   <div class="ctag" id="ct-tag">AI-built FiveM resources, <b>straight to your server.</b></div>
+   <div class="curl" id="ct-url"><span class="cta">rpforge.co</span></div>
+   <div class="csub" id="ct-sub">Pair once · Deploying is free</div>
+  </section>
+ </div>
+
+ <canvas id="fx" width="1080" height="1920"></canvas>
+ <div id="progress"><i></i></div>
+ <div id="grain"></div>
+ <div id="vignette"></div>
+ <div id="flash"></div>
+ <div id="black"></div>
+</div>
+
+<script src="lib.js"></script>
+<script src="fx.js"></script>
+<script src="shortkit.js"></script>
+<script src="short-deploy.js"></script>
+</body>
+</html>

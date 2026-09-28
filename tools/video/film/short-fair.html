@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RP Forge — not charged short</title>
+<link rel="stylesheet" href="short.css">
+<style>
+  .fr-hook { top: 440px; }
+  .hk-line.w1 { font-size: 150px; }
+  .hk-line.red { color: #ef4444; }
+  .hk-line.sm { font-size: 108px; color: #a1a1aa; margin-top: 18px; }
+  .hk-line.zero { font-size: 400px; line-height: 0.86; background: linear-gradient(160deg, #bbf7d0, #4ade80 45%, #16a34a); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 40px rgba(74,222,128,0.55)); }
+  .swap { position: relative; height: 240px; }
+  .swap > span { position: absolute; left: 0; right: 0; top: 0; }
+  .bal { position: absolute; left: 60px; right: 60px; top: 560px; height: 180px; display: flex; align-items: center; justify-content: space-between; padding: 0 40px; border-radius: 32px; background: linear-gradient(180deg, #111118, #0b0b10); border: 2px solid rgba(255,255,255,0.1); box-shadow: 0 50px 120px -30px rgba(0,0,0,0.9); }
+  .bal .lb { font: 700 28px Outfit; letter-spacing: 0.22em; color: #8b8b96; }
+  .bal .num { font: 900 124px/1 Outfit; color: #fff; letter-spacing: -0.03em; }
+  .bal .num small { font: 700 36px Outfit; color: #8b8b96; letter-spacing: 0; margin-left: 12px; }
+  .dchip { position: relative; width: 330px; height: 76px; }
+  .dchip > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 99px; font: 800 32px Outfit; white-space: nowrap; }
+  .dchip .hold { color: #fde68a; background: rgba(234,179,8,0.12); border: 2px solid rgba(234,179,8,0.45); }
+  .dchip .back { color: #86efac; background: rgba(74,222,128,0.12); border: 2px solid rgba(74,222,128,0.5); }
+  .dchip .paid { color: #fdba74; background: rgba(249,115,22,0.14); border: 2px solid rgba(249,115,22,0.55); }
+  .bk { position: absolute; left: 60px; right: 60px; top: 780px; border-radius: 32px; overflow: hidden; background: linear-gradient(180deg, #111118, #0b0b10); border: 2px solid rgba(255,255,255,0.1); box-shadow: 0 60px 140px -30px rgba(0,0,0,0.95); }
+  .bk-head { display: flex; align-items: center; justify-content: space-between; height: 96px; padding: 0 36px; border-bottom: 2px solid rgba(255,255,255,0.06); font: 800 38px Outfit; color: #fff; }
+  .bk-head b { position: relative; width: 300px; height: 40px; font: 700 26px Outfit; letter-spacing: 0.18em; color: #fb923c; text-align: right; }
+  .bk-head b span { position: absolute; right: 0; top: 0; }
+  .bk-body { padding: 34px 36px 38px; }
+  .prow { display: flex; justify-content: space-between; font: 500 32px Mono; color: #d4d4d8; }
+  .pbar { position: relative; height: 28px; margin-top: 18px; border-radius: 14px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .pbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform-origin: 0 50%; border-radius: 14px; background: linear-gradient(90deg, #f97316, #fdba74); }
+  .res { position: relative; height: 176px; margin-top: 30px; }
+  .res > div { position: absolute; inset: 0; padding: 0 30px; border-radius: 22px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .res .bad { background: rgba(239,68,68,0.1); border: 2px solid rgba(239,68,68,0.5); }
+  .res .bad b { font: 800 38px Outfit; color: #fca5a5; }
+  .res .bad span { font: 500 29px Mono; color: #fda4af; }
+  .res .good { background: rgba(74,222,128,0.1); border: 2px solid rgba(74,222,128,0.55); }
+  .res .good b { font: 900 46px Outfit; letter-spacing: 0.08em; color: #86efac; }
+  .res .good span { font: 500 30px Inter; color: #bbf7d0; }
+</style>
+<script>window.FILM_SIZE = [1080, 1920];</script>
+</head>
+<body>
+<div id="stage">
+ <div id="world">
+  <div id="bg"><div class="grid"></div><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><canvas id="embers" width="1080" height="1920"></canvas></div>
+
+  <section class="scene" id="h-hook">
+   <div class="hook fr-hook">
+    <div class="hk-line w1">AI WROTE</div>
+    <div class="hk-line red" id="hk-bad">BROKEN</div>
+    <div class="hk-line">CODE?</div>
+    <div class="hk-line sm">YOU PAY</div>
+    <div class="hk-line zero">0</div>
+   </div>
+  </section>
+
+  <section class="scene" id="h-fair">
+   <div class="cap"><div class="kick">FAIR BY DESIGN</div><h2 class="swap"><span id="fr-h1">Cut off? <em>Not charged.</em></span><span id="fr-h2">Validated? <em>Now it counts.</em></span></h2></div>
+   <div class="bal" id="fr-bal">
+    <div><div class="lb">YOUR CREDITS</div><div class="num"><span id="fr-num">46</span><small>credits</small></div></div>
+    <div class="dchip"><span class="hold" id="fr-hold">−4 on hold</span><span class="back" id="fr-back">+4 returned</span><span class="paid" id="fr-paid">−4 · charged ✓</span></div>
+   </div>
+   <div class="bk" id="fr-bk">
+    <div class="bk-head">Build · Advanced <b><span id="fr-a1">ATTEMPT 1</span><span id="fr-a2">BUILD AGAIN</span></b></div>
+    <div class="bk-body">
+     <div class="prow"><span id="fr-file">Writing server.lua…</span><span id="fr-pct">0%</span></div>
+     <div class="pbar"><i id="fr-fill"></i></div>
+     <div class="res"><div class="bad" id="fr-bad"><b>✕ Cut off — not usable</b><span>server.lua ends mid-function</span></div><div class="good" id="fr-good"><b>✓ VALIDATED</b><span>8 files · complete · checked</span></div></div>
+    </div>
+   </div>
+  </section>
+
+  <section class="scene" id="h-burst">
+   <div class="bcard"><div class="kick">PLANS</div><div class="big"><em>FREE</em></div></div>
+   <div class="bcard"><div class="kick">FAILED BUILDS</div><div class="big"><em>FREE</em></div></div>
+   <div class="bcard"><div class="kick">DEPLOYING</div><div class="big"><em>FREE</em></div></div>
+   <div class="bcard"><div class="kick">CREDITS</div><div class="big">NEVER
+<em>EXPIRE</em></div></div>
+   <div class="bcard"><div class="kick">SUBSCRIPTION</div><div class="big"><em>NONE</em></div></div>
+   <div class="band"></div>
+  </section>
+
+  <section class="scene" id="h-cta">
+   <img class="cmark" id="ct-mark" src="../../../promo/logo/mark.png" alt="">
+   <div class="cword" id="ct-word"><span class="w">R</span><span class="w">P</span><span class="w">&nbsp;</span><span class="o">F</span><span class="o">O</span><span class="o">R</span><span class="o">G</span><span class="o">E</span></div>
+   <div class="ctag" id="ct-tag">You only pay for <b>complete, validated builds.</b></div>
+   <div class="curl" id="ct-url"><span class="cta">rpforge.co</span></div>
+   <div class="csub" id="ct-sub">Plans are free · Credits never expire</div>
+  </section>
+ </div>
+
+ <canvas id="fx" width="1080" height="1920"></canvas>
+ <div id="progress"><i></i></div>
+ <div id="grain"></div>
+ <div id="vignette"></div>
+ <div id="flash"></div>
+ <div id="black"></div>
+</div>
+
+<script src="lib.js"></script>
+<script src="fx.js"></script>
+<script src="shortkit.js"></script>
+<script src="short-fair.js"></script>
+</body>
+</html>

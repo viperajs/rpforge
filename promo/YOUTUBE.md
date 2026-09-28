@@ -202,6 +202,28 @@ One sentence in, a whole FiveM resource out — manifest, config, client, server
 
 ---
 
+# Descriptions — three more 15-second Shorts
+
+All 1080x1920, 60 fps, with sound, motion graphics (not screen capture). Every
+caption below is under 100 characters, so it fits a Shorts title or a TikTok
+caption as-is.
+
+| File | Hook | Caption (≤100 chars) |
+|---|---|---|
+| `shorts/rpforge-convert-15s.mp4` | Got a QBCore script on an ESX server? | `Got a QBCore script on an ESX server? Convert it in one pass. rpforge.co #FiveM #QBCore #ESX` |
+| `shorts/rpforge-deploy-15s.mp4` | Still uploading every script? | `Still uploading every FiveM script by hand? Push it from the browser. rpforge.co #FiveM #GTARP` |
+| `shorts/rpforge-not-charged-15s.mp4` | AI wrote broken code? You pay 0. | `AI wrote broken code? You pay 0. Only complete, validated builds count. rpforge.co #FiveM #GTARP` |
+
+Alternates:
+- Convert — `QBCore → ESX in one pass. Whole resource, one charge. rpforge.co #FiveM #QBCore #ESX #Shorts`
+- Deploy — `Pair once, deploy any FiveM build from the browser. Deploying is free. rpforge.co #FiveM #Shorts`
+- Not charged — `Cut-off build? Credits back. Validated build? Then it counts. rpforge.co #FiveM #FiveMScripts`
+
+The deploy Short shows the one manual step (move the folder, run `ensure`) in
+its console — don't reply to comments saying it's fully one-click.
+
+---
+
 # Description — Deploy to Server
 
 | File | Ratio | Length | Cover |

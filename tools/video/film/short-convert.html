@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RP Forge — converter short</title>
+<link rel="stylesheet" href="short.css">
+<style>
+  .cv-hook { top: 560px; }
+  .hk-line.sm { font-size: 104px; color: #a1a1aa; }
+  .hk-line.qb { color: #60a5fa; }
+  .hk-line.gl { font-size: 134px; color: #fff; }
+  .swap { position: relative; height: 240px; }
+  .swap > span { position: absolute; left: 0; right: 0; top: 0; }
+  .ccard { position: absolute; left: 50px; right: 50px; top: 600px; border-radius: 32px; overflow: hidden; background: #0e1320; border: 2px solid rgba(255,255,255,0.1); box-shadow: 0 60px 140px -30px rgba(0,0,0,0.95), 0 40px 160px -60px rgba(96,165,250,0.45); }
+  .chead { display: flex; align-items: center; justify-content: space-between; height: 100px; padding: 0 30px; background: #0b1020; border-bottom: 2px solid rgba(255,255,255,0.06); font: 500 32px Mono; color: #94a3b8; }
+  .fwchip { position: relative; width: 210px; height: 58px; border-radius: 99px; overflow: hidden; }
+  .fwchip b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 900 28px Outfit; letter-spacing: 0.12em; border-radius: 99px; }
+  .fwchip .qb { color: #93c5fd; background: rgba(59,130,246,0.18); border: 2px solid rgba(59,130,246,0.5); }
+  .fwchip .esx { color: #fdba74; background: rgba(249,115,22,0.18); border: 2px solid rgba(249,115,22,0.6); }
+  .cbody { position: relative; padding: 26px 30px; }
+  .cl { position: relative; height: 58px; font: 400 29px/58px Mono; color: #e5e7eb; white-space: pre; }
+  .cl .mk { position: absolute; left: -30px; right: -30px; top: 3px; bottom: 3px; background: rgba(74,222,128,0.14); border-left: 5px solid #4ade80; transform-origin: 0 50%; }
+  .cl .t { position: relative; }
+  .beam { position: absolute; left: 0; right: 0; height: 120px; margin-top: -114px; pointer-events: none; background: linear-gradient(180deg, rgba(249,115,22,0), rgba(249,115,22,0.22) 85%, rgba(253,186,116,0.9) 96%, #fff7ed 100%); box-shadow: 0 8px 30px rgba(249,115,22,0.9); }
+  .cvbtn { position: absolute; left: 50%; top: 1372px; }
+  .cvbtn .btn { height: 96px; padding: 0 44px; border-radius: 24px; font: 800 40px Outfit; gap: 14px; }
+  #cv-done { top: 1374px; }
+</style>
+<script>window.FILM_SIZE = [1080, 1920];</script>
+</head>
+<body>
+<div id="stage">
+ <div id="world">
+  <div id="bg"><div class="grid"></div><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><canvas id="embers" width="1080" height="1920"></canvas></div>
+
+  <section class="scene" id="h-hook">
+   <div class="hook cv-hook">
+    <div class="hk-line sm">GOT A</div>
+    <div class="hk-line qb">QBCORE</div>
+    <div class="hk-line">SCRIPT</div>
+    <div class="hk-line sm">ON AN</div>
+    <div class="hk-line gl" id="hk-glitch">ESX SERVER?</div>
+   </div>
+  </section>
+
+  <section class="scene" id="h-conv">
+   <div class="cap"><div class="kick">FRAMEWORK CONVERTER</div><h2 class="swap"><span id="cv-h1">Paste it. <em>Pick ESX.</em></span><span id="cv-h2">Converted. <em>One pass.</em></span></h2></div>
+   <div class="ccard" id="cv-card">
+    <div class="chead"><span>server.lua</span><span class="fwchip" id="cv-chip"><b class="qb">QBCORE</b><b class="esx">ESX</b></span></div>
+    <div class="cbody" id="cv-body"></div>
+    <div class="beam" id="cv-beam"></div>
+   </div>
+   <div class="cvbtn" id="cv-btn"><span class="btn">⇄ Convert to ESX <span class="c">· 1 credit</span></span></div>
+   <div class="tap" id="cv-tap"></div>
+   <div class="planpill" id="cv-done"><div><span class="tag ok">✓ ESX</span>6 lines rewritten · logic kept</div></div>
+  </section>
+
+  <section class="scene" id="h-burst">
+   <div class="bcard"><div class="kick">WHOLE RESOURCE?</div><div class="big">DROP
+THE <em>.ZIP</em></div></div>
+   <div class="bcard"><div class="kick">EVERY FILE</div><div class="big">ONE
+<em>PASS</em></div></div>
+   <div class="bcard"><div class="kick">ANY NUMBER OF FILES</div><div class="big">ONE
+<em>CHARGE</em></div></div>
+   <div class="bcard"><div class="kick">EVERY DIRECTION</div><div class="big">QBCORE
+<em>ESX</em>
+QBOX</div></div>
+   <div class="bcard"><div class="kick">YOUR CODE</div><div class="big">LOGIC
+<em>KEPT</em></div></div>
+   <div class="band"></div>
+  </section>
+
+  <section class="scene" id="h-cta">
+   <img class="cmark" id="ct-mark" src="../../../promo/logo/mark.png" alt="">
+   <div class="cword" id="ct-word"><span class="w">R</span><span class="w">P</span><span class="w">&nbsp;</span><span class="o">F</span><span class="o">O</span><span class="o">R</span><span class="o">G</span><span class="o">E</span></div>
+   <div class="ctag" id="ct-tag">Convert FiveM scripts between <b>QBCore, ESX and Qbox.</b></div>
+   <div class="curl" id="ct-url"><span class="cta">rpforge.co</span></div>
+   <div class="csub" id="ct-sub">Single file 1 credit · Whole resource 4 credits</div>
+  </section>
+ </div>
+
+ <canvas id="fx" width="1080" height="1920"></canvas>
+ <div id="progress"><i></i></div>
+ <div id="grain"></div>
+ <div id="vignette"></div>
+ <div id="flash"></div>
+ <div id="black"></div>
+</div>
+
+<script src="lib.js"></script>
+<script src="fx.js"></script>
+<script src="shortkit.js"></script>
+<script src="short-convert.js"></script>
+</body>
+</html>

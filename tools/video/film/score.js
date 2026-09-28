@@ -28,6 +28,8 @@ const MUSIC = Object.assign({
   gaps: [[93.5, 94.3]],  // тишина за засилването преди финалния удар
   arpFrom: 12,           // в леките секции арпеджиото влиза оттук нататък
   fills: true,           // пълнеж на барабаните преди всяка пълна секция
+  transpose: 0,          // полутонове спрямо ла минор — различните клипове звучат различно
+  prog: [0, 1, 2, 3],    // редът на акордите Am F C G
 }, music || {});
 const N = Math.ceil(duration * SR) + SR;
 const BEAT = 0.5, BAR = 2;
@@ -91,7 +93,8 @@ const CHORDS = [ // Am F C G — тризвучие + бас
   { pad: [55, 60, 64], bass: 36 },
   { pad: [55, 59, 62], bass: 31 },
 ];
-const chordAt = t => CHORDS[Math.floor(t / BAR) % 4];
+const KEYED = CHORDS.map(c => ({ pad: c.pad.map(m => m + MUSIC.transpose), bass: c.bass + MUSIC.transpose }));
+const chordAt = t => KEYED[MUSIC.prog[Math.floor(t / BAR) % MUSIC.prog.length]];
 
 // кога какво свири
 const FULL = MUSIC.full;
