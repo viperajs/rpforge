@@ -18,9 +18,10 @@ they were never charged, but Anthropic still billed the tokens.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timedelta
 from statistics import median
-from typing import Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from model_tiers import TIERS, tier_for_model, usage_cost_usd
 from pricing import STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
@@ -32,6 +33,11 @@ HEARTBEAT_INTERVAL = 30
 MAX_GAP_SECONDS = 90
 # One tab left open and active all day should not dominate the average.
 MAX_SESSION_SECONDS = 8 * 3600
+# Journey steps kept per visit — bounds what one tab can write.
+MAX_EVENTS_PER_SESSION = 300
+EVENT_KINDS = ("action", "error")
+
+_PATH_RE = re.compile(r"^/[A-Za-z0-9/_.\-]*$")
 
 
 def _float_env(name: str, default: float) -> float:
@@ -52,6 +58,26 @@ def credit_heartbeat(active_seconds: int, last_seen: datetime, now: datetime) ->
     if 0 < gap <= MAX_GAP_SECONDS:
         active_seconds += int(round(gap))
     return min(active_seconds, MAX_SESSION_SECONDS)
+
+
+def clean_path(path: Optional[str]) -> Optional[str]:
+    """A page path fit to store: no query string or fragment (a reset link's
+    token lives there), no trailing slash, ≤120 chars, plain URL characters.
+    Anything else → None (the step is skipped, the heartbeat still counts)."""
+    if not path:
+        return None
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    if len(path) > 1:
+        path = path.rstrip("/")
+    if len(path) > 120 or not _PATH_RE.match(path):
+        return None
+    return path
+
+
+def clean_label(text: Optional[str]) -> Optional[str]:
+    """An action/error label: one line, ≤160 chars."""
+    text = " ".join((text or "").split())
+    return text[:160] or None
 
 
 def _periods(now: datetime) -> List[Tuple[str, str, Optional[datetime]]]:
@@ -184,4 +210,75 @@ def profit_summary(
         "net_per_credit_eur": round(net_per_credit, 4),
         "periods": periods,
         "tiers": tier_rows,
+    }
+
+
+# ─── Journeys: which pages a visit went through, and how it ended ────────────
+
+def _is_online(last_seen: datetime, now: datetime) -> bool:
+    return (now - last_seen).total_seconds() <= MAX_GAP_SECONDS
+
+
+def page_summary(
+    sessions: Iterable[Tuple[str, datetime]],
+    page_events: Iterable[Tuple[str, str, int]],
+    now: datetime,
+) -> List[dict]:
+    """Per page: views, visits that saw it, average time per view, and exits —
+    finished visits whose last page it was. `sessions` are (id, last_seen_at),
+    `page_events` are (session_id, path, seconds) in the order they happened."""
+    last_seen = dict(sessions)
+    pages: Dict[str, dict] = {}
+    last_page: Dict[str, str] = {}
+    for sid, path, secs in page_events:
+        if sid not in last_seen:
+            continue
+        p = pages.setdefault(path, {"path": path, "views": 0, "sessions": set(), "total_seconds": 0, "exits": 0})
+        p["views"] += 1
+        p["sessions"].add(sid)
+        p["total_seconds"] += secs
+        last_page[sid] = path
+    for sid, path in last_page.items():
+        if not _is_online(last_seen[sid], now):
+            pages[path]["exits"] += 1
+    out = []
+    for p in pages.values():
+        visits = len(p.pop("sessions"))
+        out.append({
+            **p,
+            "visits": visits,
+            "avg_seconds": int(round(p["total_seconds"] / p["views"])) if p["views"] else 0,
+            "exit_rate": round(p["exits"] / visits, 3) if visits else 0.0,
+        })
+    out.sort(key=lambda p: (-p["views"], p["path"]))
+    return out
+
+
+def visit_journey(
+    session: dict,
+    events: List[Tuple[str, str, int, datetime]],
+    now: datetime,
+    max_steps: int = 60,
+) -> dict:
+    """One visit for the admin list. `session` has id/user_email/started_at/
+    last_seen_at/active_seconds; `events` are its (kind, label, seconds,
+    created_at) rows in order. `exit_page` and `last_event` (the last action or
+    error) are only filled once the visit has ended."""
+    online = _is_online(session["last_seen_at"], now)
+    pages = [e for e in events if e[0] == "page"]
+    others = [e for e in events if e[0] != "page"]
+    steps = [{"kind": k, "label": l, "seconds": s, "at": t.isoformat()} for k, l, s, t in events]
+    ended = not online
+    last_event = others[-1] if others else None
+    return {
+        **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in session.items()},
+        "online": online,
+        "page_count": len(pages),
+        "steps": steps[-max_steps:],
+        "steps_truncated": max(0, len(steps) - max_steps),
+        "exit_page": pages[-1][1] if ended and pages else None,
+        "exit_page_seconds": pages[-1][2] if ended and pages else None,
+        "last_event": ({"kind": last_event[0], "label": last_event[1]} if ended and last_event else None),
+        # The visit ended right after an error: the most likely reason it did.
+        "left_after_error": bool(ended and events and events[-1][0] == "error"),
     }

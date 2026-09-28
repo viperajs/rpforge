@@ -1,4 +1,6 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { trackPage } from './lib/presence';
 import { AuthProvider } from './lib/auth';
 import { I18nProvider } from './lib/i18n';
 import { ToastProvider } from './lib/toast';
@@ -12,12 +14,25 @@ import Admin from './pages/Admin';
 import Legal from './pages/Legal';
 import ResetPassword from './pages/ResetPassword';
 
+/** Starts a new journey step on every page change (lib/presence.ts). The first
+ * page is already covered by startPresence's opening heartbeat. */
+function PageTracker() {
+  const { pathname } = useLocation();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    trackPage();
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
     <I18nProvider>
     <AuthProvider>
       <ToastProvider>
         <RouteSeo />
+        <PageTracker />
         <Layout>
           <Routes>
             <Route path="/"             element={<Home />} />

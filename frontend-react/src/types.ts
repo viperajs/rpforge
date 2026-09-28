@@ -106,10 +106,44 @@ export interface EngagementPeriod {
   avg_seconds_visitors: number;
 }
 
+export interface PageStat {
+  path: string;
+  views: number;
+  visits: number;
+  total_seconds: number;
+  avg_seconds: number;
+  exits: number;
+  exit_rate: number;
+}
+
 export interface AdminEngagement {
   online_now: number;
   heartbeat_interval: number;
   periods: EngagementPeriod[];
+  pages: PageStat[];
+}
+
+export interface VisitStep {
+  kind: 'page' | 'action' | 'error';
+  label: string;
+  seconds: number;
+  at: string;
+}
+
+export interface AdminVisit {
+  id: string;
+  user_email: string | null;
+  started_at: string;
+  last_seen_at: string;
+  active_seconds: number;
+  online: boolean;
+  page_count: number;
+  steps: VisitStep[];
+  steps_truncated: number;
+  exit_page: string | null;
+  exit_page_seconds: number | null;
+  last_event: { kind: 'action' | 'error'; label: string } | null;
+  left_after_error: boolean;
 }
 
 export interface ProfitPeriod {

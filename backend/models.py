@@ -247,6 +247,23 @@ class SiteSession(Base):
     active_seconds = Column(Integer, default=0, nullable=False)
 
 
+class SiteEvent(Base):
+    """One step of a visit, for the admin panel's visit journeys: a page the tab
+    was on (`kind` "page", `label` = the path without query string, `seconds` =
+    active time spent there, grown by heartbeats), or something that happened on
+    it ("action" like "Build · RPForge 2.0" / "Opened checkout", "error" with the
+    message shown). The last events before a visit went quiet are the best
+    available answer to "why did they leave"."""
+    __tablename__ = "site_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String, nullable=False, index=True)
+    kind = Column(String, nullable=False)          # page | action | error
+    label = Column(String, nullable=False)
+    seconds = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 def _migrate_google(target_engine):
     """One-time additive migration: add `google_sub` to a pre-existing users
     table. Idempotent — added only if absent. Note: SQLite cannot DROP the

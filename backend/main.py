@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from dotenv import load_dotenv
 
 logger = logging.getLogger("rpforge")
@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO)
 
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
-    DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession,
+    DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     get_db, create_tables,
 )
 import admin_metrics
@@ -2232,6 +2232,18 @@ class HeartbeatRequest(BaseModel):
     # True when the tab was hidden or idle until now: restart the clock without
     # counting the gap (it may be under MAX_GAP_SECONDS and look like activity).
     resume: bool = False
+    # The page the tab is on (location.pathname). A change starts a new journey step.
+    path: Optional[str] = Field(default=None, max_length=512)
+
+
+class SiteEventRequest(BaseModel):
+    session_id: str = Field(min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    kind: str = Field(pattern=r"^(action|error)$")
+    label: str = Field(min_length=1, max_length=500)
+
+
+def _session_event_count(db: Session, session_id: str) -> int:
+    return db.query(SiteEvent).filter(SiteEvent.session_id == session_id).count()
 
 
 @app.post("/analytics/heartbeat", status_code=204, tags=["analytics"])
@@ -2246,21 +2258,53 @@ async def analytics_heartbeat(
     visit to the account. Stores no IP or user agent."""
     now = datetime.utcnow()
     user_id = optional_user_id(authorization)
+    path = admin_metrics.clean_path(req.path)
     row = db.query(SiteSession).filter(SiteSession.id == req.session_id).first()
+    last_page = None
     if row is None:
         db.add(SiteSession(id=req.session_id, user_id=user_id,
                            started_at=now, last_seen_at=now, active_seconds=0))
     else:
+        last_page = (db.query(SiteEvent)
+                     .filter(SiteEvent.session_id == row.id, SiteEvent.kind == "page")
+                     .order_by(SiteEvent.id.desc()).first())
         if not req.resume:
+            before = row.active_seconds
             row.active_seconds = admin_metrics.credit_heartbeat(row.active_seconds, row.last_seen_at, now)
+            # The time since the last beat was spent on the page the tab was on then.
+            if last_page is not None:
+                last_page.seconds += row.active_seconds - before
         row.last_seen_at = now
         if user_id is not None and row.user_id is None:
             row.user_id = user_id
+    if path and (last_page is None or last_page.label != path) and (
+            row is None or _session_event_count(db, row.id) < admin_metrics.MAX_EVENTS_PER_SESSION):
+        db.add(SiteEvent(session_id=req.session_id, kind="page", label=path, seconds=0, created_at=now))
     try:
         db.commit()
     except IntegrityError:
         # Two tabs' first beats raced on the same id — the other one recorded it.
         db.rollback()
+    return None
+
+
+@app.post("/analytics/event", status_code=204, tags=["analytics"])
+async def analytics_event(
+    req: SiteEventRequest,
+    db: Session = Depends(get_db),
+    _: None = Depends(limit_heartbeat),
+):
+    """Records something that happened during a visit (an action like starting
+    a build or opening checkout, or an error shown to the visitor), for the admin
+    panel's visit journeys. Ignored for a visit the server hasn't seen a
+    heartbeat from, or one that already hit the per-visit cap."""
+    label = admin_metrics.clean_label(req.label)
+    if not label or db.query(SiteSession.id).filter(SiteSession.id == req.session_id).first() is None:
+        return None
+    if _session_event_count(db, req.session_id) >= admin_metrics.MAX_EVENTS_PER_SESSION:
+        return None
+    db.add(SiteEvent(session_id=req.session_id, kind=req.kind, label=label, seconds=0))
+    db.commit()
     return None
 
 
@@ -2421,11 +2465,64 @@ async def admin_engagement(
 ):
     """How long people stay on the site: visits and active time per period.
     Admins' own visits are left out so testing the site doesn't skew it."""
+    now = datetime.utcnow()
+    rows = _non_admin_visits(db).all()
+    summary = admin_metrics.engagement_summary(
+        [(r.user_id, r.last_seen_at, r.active_seconds) for r in rows], now)
+    # Pages: last 30 days, so the exit table reflects the site as it is now.
+    since = now - timedelta(days=30)
+    recent = [(r.id, r.last_seen_at) for r in rows if r.last_seen_at >= since]
+    ids = [sid for sid, _ in recent]
+    page_events = []
+    for chunk in range(0, len(ids), 500):
+        page_events += (db.query(SiteEvent.session_id, SiteEvent.label, SiteEvent.seconds)
+                        .filter(SiteEvent.kind == "page", SiteEvent.session_id.in_(ids[chunk:chunk + 500]))
+                        .order_by(SiteEvent.id).all())
+    summary["pages"] = admin_metrics.page_summary(recent, page_events, now)
+    return summary
+
+
+def _non_admin_visits(db: Session):
     admin_ids = [u.id for u in db.query(User.id).filter(User.is_admin == True).all()]  # noqa: E712
-    q = db.query(SiteSession.user_id, SiteSession.last_seen_at, SiteSession.active_seconds)
+    q = db.query(SiteSession)
     if admin_ids:
         q = q.filter((SiteSession.user_id == None) | (SiteSession.user_id.notin_(admin_ids)))  # noqa: E711
-    return admin_metrics.engagement_summary(q.all(), datetime.utcnow())
+    return q
+
+
+@app.get("/admin/visits", tags=["admin"])
+async def admin_visits(
+    limit: int = 30,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Recent visits, newest activity first, each with its journey: the pages
+    it went through (time on each), the actions and errors along the way, and —
+    once it ended — the exit page and the last thing that happened."""
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    now = datetime.utcnow()
+    visits = (_non_admin_visits(db).order_by(SiteSession.last_seen_at.desc())
+              .offset(offset).limit(limit).all())
+    ids = [v.id for v in visits]
+    events: dict = {sid: [] for sid in ids}
+    if ids:
+        for e in (db.query(SiteEvent).filter(SiteEvent.session_id.in_(ids))
+                  .order_by(SiteEvent.id).all()):
+            events[e.session_id].append((e.kind, e.label, e.seconds, e.created_at))
+    user_ids = {v.user_id for v in visits if v.user_id is not None}
+    emails = dict(db.query(User.id, User.email).filter(User.id.in_(user_ids)).all()) if user_ids else {}
+    return [
+        admin_metrics.visit_journey({
+            "id": v.id,
+            "user_email": emails.get(v.user_id),
+            "started_at": v.started_at,
+            "last_seen_at": v.last_seen_at,
+            "active_seconds": v.active_seconds,
+        }, events[v.id], now)
+        for v in visits
+    ]
 
 
 @app.get("/admin/profit", tags=["admin"])
@@ -2563,6 +2660,9 @@ async def admin_delete_user(
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)
     db.query(Generation).filter(Generation.user_id == user_id).delete()
+    visit_ids = [r.id for r in db.query(SiteSession.id).filter(SiteSession.user_id == user_id).all()]
+    if visit_ids:
+        db.query(SiteEvent).filter(SiteEvent.session_id.in_(visit_ids)).delete(synchronize_session=False)
     db.query(SiteSession).filter(SiteSession.user_id == user_id).delete(synchronize_session=False)
     db.delete(user)
     _log_admin_action(

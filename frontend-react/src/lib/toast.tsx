@@ -1,6 +1,7 @@
 import Icon from '../components/Icon';
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { trackEvent } from './presence';
 
 type ToastType = 'success' | 'error' | 'info';
 interface Toast {
@@ -26,6 +27,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const show = useCallback((message: string, type: ToastType = 'info') => {
+    // Errors the visitor saw feed the admin panel's visit journeys.
+    if (type === 'error') trackEvent('error', message);
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, message, type }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);

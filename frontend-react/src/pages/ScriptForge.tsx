@@ -11,6 +11,7 @@ import { useAuth } from '../lib/auth';
 import { useCredits, notifyCreditsChanged } from '../lib/credits';
 import { useT } from '../lib/i18n';
 import { ApiError, apiFetch, type SSEEvent } from '../lib/api';
+import { trackEvent } from '../lib/presence';
 import {
   CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
   localMessage, renameConversation, sendMessage,
@@ -205,13 +206,18 @@ export default function ScriptForge() {
   /** Runs one turn. Resolves true once the server accepted it (the stream
    * opened) — false tells the Composer to give the user their input back. */
   async function run(input: RunInput, opts: { userText?: string; cost: number }): Promise<boolean> {
-    if (!token) { setAuthMode('register'); return false; }
+    // Journey label for the admin panel — fixed words, never the user's text.
+    const what = input.action === 'build' ? `Build · ${tiers[tier]?.label ?? tier}`
+      : input.action === 'convert' ? 'Convert' : 'Plan';
+    if (!token) { trackEvent('action', `${what}: asked to sign up`); setAuthMode('register'); return false; }
     if (opts.cost > 0 && credits !== null && credits < opts.cost) {
+      trackEvent('error', `${what}: out of credits (needs ${opts.cost}, has ${credits})`);
       setShortfall({ required: opts.cost, balance: credits });
       return false;
     }
     if (inFlight.current) return false;
     inFlight.current = true;
+    trackEvent('action', what);
     // Busy from the first moment: the sidebar and composer lock before the
     // conversation even exists, so a click elsewhere can't race this turn.
     setStream({ kind: input.action, text: '', files: [] });
@@ -238,18 +244,23 @@ export default function ScriptForge() {
         accepted = true;
         if (evt.type === 'chunk') queueChunk(evt.text);
         else if (evt.type === 'file_start') queueChunk('', evt.name);
-        else if (evt.type === 'done') { sawTerminal = true; done = evt; }
-        else if (evt.type === 'error') sawTerminal = true;
+        else if (evt.type === 'done') { sawTerminal = true; done = evt; trackEvent('action', `${what} finished`); }
+        else if (evt.type === 'error') {
+          sawTerminal = true;
+          trackEvent('error', `${what} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
+        }
       }
       if (!sawTerminal) localError = localMessage('assistant', 'error', t('chat.connectionLost'));
     } catch (e) {
       if (e instanceof ApiError && e.status === 402) {
+        trackEvent('error', `${what}: out of credits`);
         const detail = e.body?.detail ?? {};
         setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0 });
       } else {
         localError = localMessage('assistant', 'error', errorText(e));
       }
     } finally {
+      if (localError) trackEvent('error', `${what} failed: ${localError.content}`);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
       pendingChunk.current = { text: '', files: [] };

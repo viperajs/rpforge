@@ -12,6 +12,7 @@ import AuthModal from '../components/AuthModal';
 import LaunchCountdown from '../components/LaunchCountdown';
 
 import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
+import { trackEvent } from '../lib/presence';
 
 interface LaunchBonusStatus {
   active: boolean;
@@ -109,6 +110,7 @@ export default function Pricing() {
 
   useEffect(() => {
     if (params.get('success') === '1') {
+      trackEvent('action', 'Returned from checkout');
       show('Returned from checkout. Your balance updates after payment confirmation.', 'info');
       notifyCreditsChanged();
       params.delete('success');
@@ -141,10 +143,12 @@ export default function Pricing() {
   async function checkout() {
     if (!selectedPack || !accepted || !catalog || busy) return;
     if (!token) {
+      trackEvent('action', 'Checkout: asked to sign in');
       setModalMode('register');
       return;
     }
     const pack = selectedPack;
+    trackEvent('action', `Opened checkout · ${pack}`);
     setBusy(pack);
     try {
       const data = await apiFetch<{ checkout_url: string }>('/credits/purchase', {

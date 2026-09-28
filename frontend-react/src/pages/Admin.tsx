@@ -8,9 +8,11 @@ import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import Spinner from '../components/Spinner';
 import { formatShortDate } from '../lib/format';
-import type { AdminCosts, AdminEngagement, AdminGeneration, AdminProfit, AdminStats, AdminUser } from '../types';
+import type { AdminCosts, AdminEngagement, AdminGeneration, AdminProfit, AdminStats, AdminUser, AdminVisit, PageStat } from '../types';
 
 type Tab = 'users' | 'generations';
+
+const VISITS_PAGE = 30;
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />,
@@ -26,6 +28,9 @@ export default function Admin() {
   const [costs, setCosts] = useState<AdminCosts | null>(null);
   const [engagement, setEngagement] = useState<AdminEngagement | null>(null);
   const [profit, setProfit] = useState<AdminProfit | null>(null);
+  const [visits, setVisits] = useState<AdminVisit[]>([]);
+  const [visitsHasMore, setVisitsHasMore] = useState(false);
+  const [visitsLoading, setVisitsLoading] = useState(false);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [userQuery, setUserQuery] = useState('');
@@ -76,7 +81,22 @@ export default function Admin() {
       apiFetch<AdminCosts>('/admin/costs').then(setCosts).catch(() => {}),
       apiFetch<AdminProfit>('/admin/profit').then(setProfit).catch(() => {}),
       apiFetch<AdminEngagement>('/admin/engagement').then(setEngagement).catch(() => {}),
+      loadVisits(true),
     ]);
+  }
+
+  async function loadVisits(reset: boolean) {
+    setVisitsLoading(true);
+    const offset = reset ? 0 : visits.length;
+    try {
+      const list = await apiFetch<AdminVisit[]>(`/admin/visits?limit=${VISITS_PAGE}&offset=${offset}`);
+      setVisits((prev) => (reset ? list : [...prev, ...list]));
+      setVisitsHasMore(list.length === VISITS_PAGE);
+    } catch {
+      /* non-fatal — the visits panel just stays empty */
+    } finally {
+      setVisitsLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -246,6 +266,17 @@ export default function Admin() {
       {profit && <ProfitPanel profit={profit} />}
 
       {engagement && <EngagementPanel engagement={engagement} />}
+
+      {engagement && engagement.pages.length > 0 && <PagesPanel pages={engagement.pages} />}
+
+      {visits.length > 0 && (
+        <VisitsPanel
+          visits={visits}
+          hasMore={visitsHasMore}
+          loading={visitsLoading}
+          onMore={() => loadVisits(false)}
+        />
+      )}
 
       {costs && costs.tiers.length > 0 && <TierCosts costs={costs} />}
 
@@ -624,6 +655,166 @@ function EngagementPanel({ engagement }: { engagement: AdminEngagement }) {
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+const PAGE_NAMES: Record<string, string> = {
+  '/': 'Home',
+  '/pricing': 'Pricing',
+  '/scriptforge': 'ScriptForge',
+  '/generator': 'ScriptForge',
+  '/dashboard': 'Dashboard',
+  '/admin': 'Admin',
+  '/reset-password': 'Reset password',
+  '/terms': 'Terms',
+  '/refund-policy': 'Refund policy',
+  '/privacy': 'Privacy',
+};
+const pageName = (path: string) => PAGE_NAMES[path] ?? path;
+
+function PagesPanel({ pages }: { pages: PageStat[] }) {
+  return (
+    <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden mb-8">
+      <div className="px-5 py-4 border-b border-[#1e1e1e]">
+        <h3 className="font-bold text-sm text-white">Pages &amp; Exits · last 30 days</h3>
+        <p className="text-gray-600 text-xs mt-1">
+          Exits = finished visits whose last page this was. A high exit rate on a page is where people give up.
+        </p>
+      </div>
+      <div className="table-scroll">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
+              <th className="text-left px-5 py-3">Page</th>
+              <th className="text-right px-4 py-3">Views</th>
+              <th className="text-right px-4 py-3">Visits</th>
+              <th className="text-right px-4 py-3">Avg time</th>
+              <th className="text-right px-4 py-3">Exits</th>
+              <th className="text-right px-5 py-3">Exit rate</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#1a1a1a]">
+            {pages.map((p) => (
+              <tr key={p.path} className="hover:bg-[#161616] transition-colors">
+                <td className="px-5 py-3">
+                  <div className="font-semibold text-white">{pageName(p.path)}</div>
+                  <div className="text-gray-600 text-xs font-mono">{p.path}</div>
+                </td>
+                <td className="px-4 py-3 text-right text-gray-300">{p.views}</td>
+                <td className="px-4 py-3 text-right text-gray-300">{p.visits}</td>
+                <td className="px-4 py-3 text-right text-amber-400 whitespace-nowrap">{formatDuration(p.avg_seconds)}</td>
+                <td className="px-4 py-3 text-right text-gray-300">{p.exits}</td>
+                <td className="px-5 py-3 text-right whitespace-nowrap">
+                  <span className={p.exit_rate >= 0.5 ? 'text-red-400 font-semibold' : 'text-gray-400'}>
+                    {Math.round(p.exit_rate * 100)}%
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function VisitsPanel({
+  visits, hasMore, loading, onMore,
+}: { visits: AdminVisit[]; hasMore: boolean; loading: boolean; onMore: () => void }) {
+  return (
+    <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden mb-8">
+      <div className="px-5 py-4 border-b border-[#1e1e1e]">
+        <h3 className="font-bold text-sm text-white">Recent Visits</h3>
+        <p className="text-gray-600 text-xs mt-1">
+          The pages each visit went through and what happened on the way. Nobody says why they leave — the exit page and
+          the last action or error before it are the best clue. Click a visit to see every step.
+        </p>
+      </div>
+      <div className="divide-y divide-[#1a1a1a]">
+        {visits.map((v) => <VisitRow key={v.id} v={v} />)}
+      </div>
+      {hasMore && (
+        <div className="px-5 py-4 border-t border-[#1e1e1e] text-center">
+          <button onClick={onMore} disabled={loading} className="btn-ghost text-sm">
+            {loading ? 'Loading…' : `Load ${VISITS_PAGE} more`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VisitRow({ v }: { v: AdminVisit }) {
+  const [open, setOpen] = useState(false);
+  const pages = v.steps.filter((s) => s.kind === 'page');
+  const shown = pages.slice(-6);
+  const outcome = v.online ? (
+    <span className="badge text-xs bg-green-500/10 text-green-400 border border-green-500/20">Online now</span>
+  ) : v.left_after_error ? (
+    <span className="badge badge-red text-xs">Left after an error</span>
+  ) : v.exit_page ? (
+    <span className="text-gray-500 text-xs">Left from <span className="text-gray-300">{pageName(v.exit_page)}</span></span>
+  ) : null;
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="w-full text-left px-5 py-3 hover:bg-[#161616] transition-colors"
+      >
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="min-w-0">
+            <span className="font-semibold text-sm text-white">{v.user_email ?? 'Visitor'}</span>
+            <span className="text-gray-600 text-xs ml-2">{formatShortDate(v.started_at)}</span>
+          </div>
+          <div className="flex items-center gap-3 text-xs">
+            {outcome}
+            <span className="text-amber-400 font-semibold whitespace-nowrap">{formatDuration(v.active_seconds)}</span>
+            <span className="text-gray-600">{open ? '▾' : '▸'}</span>
+          </div>
+        </div>
+        <div className="text-xs text-gray-400 mt-1 break-words">
+          {pages.length > shown.length && <span className="text-gray-600">… → </span>}
+          {shown.map((p, i) => (
+            <span key={i}>
+              {i > 0 && <span className="text-gray-600"> → </span>}
+              {pageName(p.label)}
+            </span>
+          ))}
+          {v.last_event && !v.online && (
+            <span className={v.last_event.kind === 'error' ? 'text-red-400' : 'text-gray-500'}>
+              {'  ·  last: '}{v.last_event.label}
+            </span>
+          )}
+        </div>
+      </button>
+      {open && (
+        <ol className="px-5 pb-4 pt-1 space-y-1.5 border-l-2 border-white/[0.07] ml-7">
+          {v.steps_truncated > 0 && (
+            <li className="text-gray-600 text-xs">{v.steps_truncated} earlier steps not shown</li>
+          )}
+          {v.steps.map((s, i) => (
+            <li key={i} className="text-xs flex items-baseline gap-2">
+              <span className="text-gray-600 w-16 flex-shrink-0 whitespace-nowrap">
+                {new Date(s.at.endsWith('Z') ? s.at : `${s.at}Z`).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+              </span>
+              {s.kind === 'page' ? (
+                <span className="text-white">
+                  <Icon name="flag" /> {pageName(s.label)}
+                  <span className="text-gray-500"> · {formatDuration(s.seconds)}</span>
+                </span>
+              ) : s.kind === 'error' ? (
+                <span className="text-red-400"><Icon name="close" /> {s.label}</span>
+              ) : (
+                <span className="text-gray-300"><Icon name="check" /> {s.label}</span>
+              )}
+            </li>
+          ))}
+          {!v.online && <li className="text-xs text-gray-500 pl-[4.5rem]">Left the site</li>}
+        </ol>
+      )}
     </div>
   );
 }

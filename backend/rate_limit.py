@@ -73,10 +73,11 @@ deploy_exchange_limiter = RateLimiter(_int_env("RL_DEPLOY_EXCHANGE_MAX", 10), _i
 # downloading a few times; the response is cache-backed so this is about
 # capping request volume, not disk/CPU cost.
 deploy_companion_limiter = RateLimiter(_int_env("RL_DEPLOY_COMPANION_MAX", 10), _int_env("RL_DEPLOY_COMPANION_WINDOW", 3600), "deploy-companion")
-# Time-on-site heartbeat: unauthenticated, one every 30s per open tab, so 30/min
+# Time-on-site heartbeats + journey events: unauthenticated; one beat every 30s
+# per open tab plus one per page change and per action, so 60/min
 # per IP covers a household or office with several tabs open. It also bounds how
 # fast one IP can create site_sessions rows.
-heartbeat_limiter = RateLimiter(_int_env("RL_HEARTBEAT_MAX", 30), _int_env("RL_HEARTBEAT_WINDOW", 60), "heartbeat")
+heartbeat_limiter = RateLimiter(_int_env("RL_HEARTBEAT_MAX", 60), _int_env("RL_HEARTBEAT_WINDOW", 60), "heartbeat")
 
 
 def _deny(retry_after: int, scope: str):

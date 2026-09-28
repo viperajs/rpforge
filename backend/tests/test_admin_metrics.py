@@ -5,6 +5,8 @@ Covers:
   - POST /analytics/heartbeat (signed out, linking a signed-in visit, bad ids)
   - GET /admin/engagement (periods, averages, admins excluded, admin only)
   - admin_metrics.profit_summary + GET /admin/profit (revenue − Stripe − AI cost)
+  - visit journeys: page steps from heartbeats, /analytics/event, GET /admin/visits,
+    the exit-page table in /admin/engagement
 
 Run directly:  python3 tests/test_admin_metrics.py
 """
@@ -20,7 +22,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, Purchase, SiteSession, get_db
+from models import Base, User, Generation, Purchase, SiteSession, SiteEvent, get_db
 from auth import get_current_user, create_access_token, create_email_token
 import admin_metrics
 import rate_limit
@@ -134,6 +136,93 @@ class HeartbeatEndpointTest(ApiTestCase):
         self.as_admin()
         self.assertEqual(self.client.delete(f"/admin/users/{self.user.id}").status_code, 200)
         self.assertEqual(self.db.query(SiteSession).count(), 0)
+
+
+class JourneyTest(ApiTestCase):
+    def beat(self, path, resume=False, sid=SID):
+        return self.client.post("/analytics/heartbeat",
+                                json={"session_id": sid, "path": path, "resume": resume})
+
+    def age(self, seconds, sid=SID):
+        # Pretend `seconds` passed since the last heartbeat.
+        row = self.db.get(SiteSession, sid)
+        row.last_seen_at -= timedelta(seconds=seconds)
+        self.db.commit()
+
+    def steps(self, sid=SID):
+        return [(e.kind, e.label, e.seconds) for e in
+                self.db.query(SiteEvent).filter_by(session_id=sid).order_by(SiteEvent.id)]
+
+    def test_time_goes_to_the_page_the_tab_was_on(self):
+        self.beat("/")
+        self.age(30)
+        self.beat("/")                 # same page: no new step
+        self.age(20)
+        self.beat("/pricing")          # the 20s belong to "/"
+        self.age(30)
+        self.beat("/pricing")
+        got = self.steps()
+        self.assertEqual([(k, l) for k, l, _ in got], [("page", "/"), ("page", "/pricing")])
+        self.assertAlmostEqual(got[0][2], 50, delta=2)
+        self.assertAlmostEqual(got[1][2], 30, delta=2)
+
+    def test_query_string_is_never_stored(self):
+        self.beat("/reset-password?token=secret")
+        self.assertEqual(self.steps(), [("page", "/reset-password", 0)])
+
+    def test_events_are_recorded_for_known_visits_only(self):
+        ev = {"session_id": SID, "kind": "error", "label": "  Not enough\n credits "}
+        self.assertEqual(self.client.post("/analytics/event", json=ev).status_code, 204)
+        self.assertEqual(self.db.query(SiteEvent).count(), 0)          # no heartbeat yet
+        self.beat("/scriptforge")
+        self.client.post("/analytics/event", json=ev)
+        self.assertEqual(self.steps()[-1], ("error", "Not enough credits", 0))
+        bad = {**ev, "kind": "page"}
+        self.assertEqual(self.client.post("/analytics/event", json=bad).status_code, 422)
+
+    def test_visit_list_shows_exit_page_and_last_event(self):
+        self.beat("/")
+        self.age(10)
+        self.beat("/scriptforge")
+        self.client.post("/analytics/event", json={"session_id": SID, "kind": "action", "label": "Build · RPForge 2.0"})
+        self.client.post("/analytics/event", json={"session_id": SID, "kind": "error", "label": "Out of credits"})
+        self.age(600)                  # the visitor is gone
+        self.as_admin()
+        v = self.client.get("/admin/visits").json()[0]
+        self.assertFalse(v["online"])
+        self.assertEqual(v["exit_page"], "/scriptforge")
+        self.assertEqual(v["last_event"], {"kind": "error", "label": "Out of credits"})
+        self.assertTrue(v["left_after_error"])
+        self.assertEqual(v["page_count"], 2)
+
+        pages = {p["path"]: p for p in self.client.get("/admin/engagement").json()["pages"]}
+        self.assertEqual(pages["/scriptforge"]["exits"], 1)
+        self.assertEqual(pages["/"]["exits"], 0)
+        self.assertEqual(pages["/"]["exit_rate"], 0.0)
+
+    def test_online_visit_has_no_exit_yet(self):
+        self.beat("/pricing")
+        self.as_admin()
+        v = self.client.get("/admin/visits").json()[0]
+        self.assertTrue(v["online"])
+        self.assertIsNone(v["exit_page"])
+
+    def test_per_visit_cap(self):
+        self.beat("/")
+        for i in range(admin_metrics.MAX_EVENTS_PER_SESSION + 5):
+            self.db.add(SiteEvent(session_id=SID, kind="action", label=f"a{i}"))
+        self.db.commit()
+        n = self.db.query(SiteEvent).count()
+        self.beat("/pricing")
+        self.client.post("/analytics/event", json={"session_id": SID, "kind": "action", "label": "x"})
+        self.assertEqual(self.db.query(SiteEvent).count(), n)
+
+    def test_deleting_a_user_deletes_their_journey(self):
+        self.client.post("/analytics/heartbeat", json={"session_id": SID, "path": "/"},
+                         headers={"Authorization": f"Bearer {create_access_token({'sub': self.user.id})}"})
+        self.as_admin()
+        self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(self.db.query(SiteEvent).count(), 0)
 
 
 class EngagementEndpointTest(ApiTestCase):

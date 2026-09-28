@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
 import { apiFetch } from './api';
+import { trackEvent } from './presence';
 
 export interface User {
   id: number;
@@ -45,6 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     persist(data.access_token, data.user);
+    trackEvent('action', 'Logged in');
     return data.user;
   }, []);
 
@@ -54,6 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     persist(data.access_token, data.user);
+    trackEvent('action', 'Signed up');
     return data.user;
   }, []);
 
@@ -63,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ credential }),
     });
     persist(data.access_token, data.user);
+    trackEvent('action', 'Signed in with Google');
     return data.user;
   }, []);
 
