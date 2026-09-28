@@ -19,14 +19,16 @@ logging.basicConfig(level=logging.INFO)
 
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
-    DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, get_db, create_tables,
+    DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession,
+    get_db, create_tables,
 )
+import admin_metrics
 import chat_store
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
     create_password_reset_token, verify_password_reset_token,
-    verify_google_id_token, password_problem, password_message,
+    verify_google_id_token, password_problem, password_message, optional_user_id,
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
@@ -47,7 +49,7 @@ from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
-    limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter,
+    limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat,
 )
 from email_sender import send_verification_email, send_password_reset_email
 from model_tiers import (
@@ -2222,6 +2224,46 @@ async def stripe_webhook(
     return {"status": "ok"}
 
 
+# ─── Time on site ─────────────────────────────────────────────────────────────
+
+class HeartbeatRequest(BaseModel):
+    # A random id the tab makes for itself (lib/presence.ts); not a cookie.
+    session_id: str = Field(min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # True when the tab was hidden or idle until now: restart the clock without
+    # counting the gap (it may be under MAX_GAP_SECONDS and look like activity).
+    resume: bool = False
+
+
+@app.post("/analytics/heartbeat", status_code=204, tags=["analytics"])
+async def analytics_heartbeat(
+    req: HeartbeatRequest,
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+    _: None = Depends(limit_heartbeat),
+):
+    """Records that a tab is open, visible and in use, for the admin panel's
+    time-on-site figures. Works signed out; a valid access token only links the
+    visit to the account. Stores no IP or user agent."""
+    now = datetime.utcnow()
+    user_id = optional_user_id(authorization)
+    row = db.query(SiteSession).filter(SiteSession.id == req.session_id).first()
+    if row is None:
+        db.add(SiteSession(id=req.session_id, user_id=user_id,
+                           started_at=now, last_seen_at=now, active_seconds=0))
+    else:
+        if not req.resume:
+            row.active_seconds = admin_metrics.credit_heartbeat(row.active_seconds, row.last_seen_at, now)
+        row.last_seen_at = now
+        if user_id is not None and row.user_id is None:
+            row.user_id = user_id
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two tabs' first beats raced on the same id — the other one recorded it.
+        db.rollback()
+    return None
+
+
 # ─── Admin ────────────────────────────────────────────────────────────────────
 
 def _require_admin(current_user: User = Depends(get_current_user)):
@@ -2372,6 +2414,43 @@ async def admin_costs(
     }
 
 
+@app.get("/admin/engagement", tags=["admin"])
+async def admin_engagement(
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """How long people stay on the site: visits and active time per period.
+    Admins' own visits are left out so testing the site doesn't skew it."""
+    admin_ids = [u.id for u in db.query(User.id).filter(User.is_admin == True).all()]  # noqa: E712
+    q = db.query(SiteSession.user_id, SiteSession.last_seen_at, SiteSession.active_seconds)
+    if admin_ids:
+        q = q.filter((SiteSession.user_id == None) | (SiteSession.user_id.notin_(admin_ids)))  # noqa: E711
+    return admin_metrics.engagement_summary(q.all(), datetime.utcnow())
+
+
+@app.get("/admin/profit", tags=["admin"])
+async def admin_profit(
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Real profit: paid purchases (EUR, as charged) minus estimated Stripe fees
+    minus real Anthropic spend from recorded token usage, per period and per tier."""
+    purchases = [
+        (p.purchased_at or p.granted_at or p.created_at,
+         p.amount_paid if p.amount_paid is not None else p.amount,
+         p.credits_granted or p.credits_purchased)
+        for p in db.query(Purchase).filter(Purchase.payment_status == "paid").all()
+    ]
+    gens = [
+        (g.created_at, g.model, json.loads(g.token_usage) if g.token_usage else None,
+         g.credits_charged or 0, g.type)
+        for g in db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
+    ]
+    return admin_metrics.profit_summary(
+        purchases, gens, datetime.utcnow(), plan_type=chat_store.PLAN_GENERATION_TYPE,
+    )
+
+
 @app.get("/admin/users", tags=["admin"])
 async def admin_list_users(
     db: Session = Depends(get_db),
@@ -2484,6 +2563,7 @@ async def admin_delete_user(
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)
     db.query(Generation).filter(Generation.user_id == user_id).delete()
+    db.query(SiteSession).filter(SiteSession.user_id == user_id).delete(synchronize_session=False)
     db.delete(user)
     _log_admin_action(
         db, actor_id=current_admin.id, action="delete_user",

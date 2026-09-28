@@ -8,7 +8,7 @@ import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import Spinner from '../components/Spinner';
 import { formatShortDate } from '../lib/format';
-import type { AdminCosts, AdminGeneration, AdminStats, AdminUser } from '../types';
+import type { AdminCosts, AdminEngagement, AdminGeneration, AdminProfit, AdminStats, AdminUser } from '../types';
 
 type Tab = 'users' | 'generations';
 
@@ -24,6 +24,8 @@ export default function Admin() {
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [costs, setCosts] = useState<AdminCosts | null>(null);
+  const [engagement, setEngagement] = useState<AdminEngagement | null>(null);
+  const [profit, setProfit] = useState<AdminProfit | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [userQuery, setUserQuery] = useState('');
@@ -69,11 +71,12 @@ export default function Admin() {
   }, [access]);
 
   async function loadCosts() {
-    try {
-      setCosts(await apiFetch<AdminCosts>('/admin/costs'));
-    } catch {
-      /* non-fatal — the cost panel just won't render */
-    }
+    // Each panel is optional — one failing must not hide the others.
+    await Promise.all([
+      apiFetch<AdminCosts>('/admin/costs').then(setCosts).catch(() => {}),
+      apiFetch<AdminProfit>('/admin/profit').then(setProfit).catch(() => {}),
+      apiFetch<AdminEngagement>('/admin/engagement').then(setEngagement).catch(() => {}),
+    ]);
   }
 
   useEffect(() => {
@@ -239,6 +242,10 @@ export default function Admin() {
           </div>
         </>
       )}
+
+      {profit && <ProfitPanel profit={profit} />}
+
+      {engagement && <EngagementPanel engagement={engagement} />}
 
       {costs && costs.tiers.length > 0 && <TierCosts costs={costs} />}
 
@@ -458,6 +465,165 @@ function TypeBreakdown({ breakdown }: { breakdown: Record<string, number> }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds <= 0) return '0s';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+const eurSigned = (n: number) => `${n < 0 ? '−' : ''}€${Math.abs(n).toFixed(2)}`;
+
+function ProfitPanel({ profit }: { profit: AdminProfit }) {
+  const rows: { label: string; value: (p: AdminProfit['periods'][number]) => ReactNode; strong?: boolean; hint?: string }[] = [
+    { label: 'Purchases', value: (p) => p.purchases },
+    { label: 'Revenue', value: (p) => <span className="text-emerald-400">€{p.revenue_eur.toFixed(2)}</span> },
+    { label: 'Stripe fees', value: (p) => <span className="text-gray-400">−€{p.stripe_fees_eur.toFixed(2)}</span>, hint: 'Estimated at 1.4% + €0.25 per purchase' },
+    { label: 'AI cost', value: (p) => <span className="text-gray-400">−€{p.ai_cost_eur.toFixed(2)}</span>, hint: 'Real Anthropic spend, including failed generations and free chat plans' },
+    {
+      label: 'Profit',
+      strong: true,
+      value: (p) => <span className={p.profit_eur >= 0 ? 'text-emerald-400' : 'text-red-400'}>{eurSigned(p.profit_eur)}</span>,
+      hint: 'Revenue − Stripe fees − AI cost',
+    },
+    { label: 'Credits sold / spent', value: (p) => <span className="text-amber-400">{p.credits_sold} / {p.credits_spent}</span> },
+    { label: 'Generations', value: (p) => p.generations },
+    {
+      label: 'Profit on generations',
+      value: (p) => <span className={p.generation_profit_eur >= 0 ? 'text-emerald-400' : 'text-red-400'}>{eurSigned(p.generation_profit_eur)}</span>,
+      hint: 'Credits spent × what a credit really brought in, minus AI cost',
+    },
+  ];
+  return (
+    <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden mb-8">
+      <div className="px-5 py-4 border-b border-[#1e1e1e]">
+        <h3 className="font-bold text-sm text-white">Profit</h3>
+        <p className="text-gray-600 text-xs mt-1">
+          Paid purchases in EUR as charged, minus Stripe fees and real AI spend ($1 = €{profit.usd_to_eur}, set with
+          USD_TO_EUR). After Stripe, one credit has brought in €{profit.net_per_credit_eur.toFixed(3)} on average.
+        </p>
+      </div>
+      <div className="table-scroll">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
+              <th className="text-left px-5 py-3" />
+              {profit.periods.map((p) => (
+                <th key={p.key} className="text-right px-4 py-3 whitespace-nowrap">{p.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#1a1a1a]">
+            {rows.map((r) => (
+              <tr key={r.label} className={r.strong ? 'bg-white/[0.02]' : undefined}>
+                <td className={`px-5 py-3 whitespace-nowrap ${r.strong ? 'font-bold text-white' : 'text-gray-400'}`} title={r.hint}>
+                  {r.label}
+                </td>
+                {profit.periods.map((p) => (
+                  <td key={p.key} className={`px-4 py-3 text-right text-gray-300 whitespace-nowrap ${r.strong ? 'font-bold' : ''}`}>
+                    {r.value(p)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {profit.tiers.length > 0 && (
+        <div className="table-scroll border-t border-[#1e1e1e]">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
+                <th className="text-left px-5 py-3">By tier (all time)</th>
+                <th className="text-right px-4 py-3">Gens</th>
+                <th className="text-right px-4 py-3">Credits</th>
+                <th className="text-right px-4 py-3">Earned</th>
+                <th className="text-right px-4 py-3">AI cost</th>
+                <th className="text-right px-4 py-3">Avg cost / gen</th>
+                <th className="text-right px-5 py-3">Profit</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1a1a1a]">
+              {profit.tiers.map((t) => (
+                <tr key={t.tier} className="hover:bg-[#161616] transition-colors">
+                  <td className="px-5 py-3 font-semibold text-white">{t.label}</td>
+                  <td className="px-4 py-3 text-right text-gray-300">{t.generations}</td>
+                  <td className="px-4 py-3 text-right text-amber-400"><Icon name="credits" /> {t.credits_spent}</td>
+                  <td className="px-4 py-3 text-right text-emerald-400">€{t.earned_eur.toFixed(2)}</td>
+                  <td className="px-4 py-3 text-right text-gray-300">€{t.ai_cost_eur.toFixed(2)}</td>
+                  <td className="px-4 py-3 text-right text-gray-400">€{t.avg_cost_eur.toFixed(3)}</td>
+                  <td className={`px-5 py-3 text-right font-semibold ${t.profit_eur >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {eurSigned(t.profit_eur)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EngagementPanel({ engagement }: { engagement: AdminEngagement }) {
+  const byKey = Object.fromEntries(engagement.periods.map((p) => [p.key, p]));
+  const week = byKey['7d'];
+  const month = byKey['30d'];
+  return (
+    <div className="mb-8">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+        <StatTile label="Online Now" value={engagement.online_now} color="text-green-400" />
+        <StatTile label="Visits · 7 days" value={week?.visits ?? 0} color="text-white" />
+        <StatTile label="Avg Stay · 7 days" value={formatDuration(week?.avg_seconds ?? 0)} color="text-amber-400" />
+        <StatTile label="Total Time · 30 days" value={formatDuration(month?.total_seconds ?? 0)} color="text-white" />
+      </div>
+      <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#1e1e1e]">
+          <h3 className="font-bold text-sm text-white">Time on Site</h3>
+          <p className="text-gray-600 text-xs mt-1">
+            Active time only — a tab counts while it is visible and in use (5 minutes without input stops the clock).
+            One visit = one browser tab. Admin visits are left out.
+          </p>
+        </div>
+        <div className="table-scroll">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-[#1e1e1e] text-gray-500 text-xs uppercase tracking-wider">
+                <th className="text-left px-5 py-3">Period</th>
+                <th className="text-right px-4 py-3">Visits</th>
+                <th className="text-right px-4 py-3">Avg stay</th>
+                <th className="text-right px-4 py-3">Median</th>
+                <th className="text-right px-4 py-3">Signed in</th>
+                <th className="text-right px-4 py-3">Visitors</th>
+                <th className="text-right px-5 py-3">Total time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1a1a1a]">
+              {engagement.periods.map((p) => (
+                <tr key={p.key} className="hover:bg-[#161616] transition-colors">
+                  <td className="px-5 py-3 font-semibold text-white whitespace-nowrap">{p.label}</td>
+                  <td className="px-4 py-3 text-right text-gray-300">{p.visits}</td>
+                  <td className="px-4 py-3 text-right text-amber-400 font-semibold">{formatDuration(p.avg_seconds)}</td>
+                  <td className="px-4 py-3 text-right text-gray-400">{formatDuration(p.median_seconds)}</td>
+                  <td className="px-4 py-3 text-right text-gray-300" title={`${p.signed_in_visits} visits by ${p.unique_signed_in_users} users`}>
+                    {formatDuration(p.avg_seconds_signed_in)}
+                    <span className="text-gray-600 text-xs"> ({p.unique_signed_in_users})</span>
+                  </td>
+                  <td className="px-4 py-3 text-right text-gray-300">{formatDuration(p.avg_seconds_visitors)}</td>
+                  <td className="px-5 py-3 text-right text-gray-400">{formatDuration(p.total_seconds)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

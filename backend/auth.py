@@ -182,6 +182,24 @@ async def get_current_user(
     return user
 
 
+def optional_user_id(authorization: Optional[str]) -> Optional[int]:
+    """User id from an `Authorization: Bearer …` header if it holds a valid
+    access token, else None — for endpoints that also serve signed-out
+    visitors. Never raises. Single-purpose tokens (email/reset links) don't count."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    try:
+        payload = jwt.decode(authorization[7:].strip(), JWT_SECRET, algorithms=[ALGORITHM])
+    except JWTError:
+        return None
+    if payload.get("purpose"):
+        return None
+    try:
+        return int(payload.get("sub"))
+    except (TypeError, ValueError):
+        return None
+
+
 def verify_google_id_token(credential: str) -> Optional[dict]:
     """Verify a Google Identity Services ID token offline against Google's
     public keys. Returns the token's claims dict on success, else None.

@@ -231,6 +231,22 @@ class Deployment(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
 
 
+class SiteSession(Base):
+    """One visit (one browser tab) — how long people stay on the site, for the
+    admin panel. `id` is a random id the tab makes for itself and keeps in
+    sessionStorage; no IP, user agent or cookie is stored. The tab sends a
+    heartbeat while it is visible and the visitor is active, and each heartbeat
+    adds the time since the previous one to `active_seconds` (see
+    site_analytics.credit_heartbeat), so an idle or background tab stops counting."""
+    __tablename__ = "site_sessions"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, nullable=True, index=True)   # set once the visitor is signed in
+    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    active_seconds = Column(Integer, default=0, nullable=False)
+
+
 def _migrate_google(target_engine):
     """One-time additive migration: add `google_sub` to a pre-existing users
     table. Idempotent — added only if absent. Note: SQLite cannot DROP the

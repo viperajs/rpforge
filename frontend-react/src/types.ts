@@ -93,6 +93,58 @@ export interface AdminCosts {
   tiers: AdminTierCost[];
 }
 
+export interface EngagementPeriod {
+  key: string;
+  label: string;
+  visits: number;
+  signed_in_visits: number;
+  unique_signed_in_users: number;
+  total_seconds: number;
+  avg_seconds: number;
+  median_seconds: number;
+  avg_seconds_signed_in: number;
+  avg_seconds_visitors: number;
+}
+
+export interface AdminEngagement {
+  online_now: number;
+  heartbeat_interval: number;
+  periods: EngagementPeriod[];
+}
+
+export interface ProfitPeriod {
+  key: string;
+  label: string;
+  purchases: number;
+  revenue_eur: number;
+  stripe_fees_eur: number;
+  ai_cost_eur: number;
+  profit_eur: number;
+  generations: number;
+  credits_sold: number;
+  credits_spent: number;
+  generation_earned_eur: number;
+  generation_profit_eur: number;
+}
+
+export interface ProfitTier {
+  tier: string;
+  label: string;
+  generations: number;
+  credits_spent: number;
+  ai_cost_eur: number;
+  avg_cost_eur: number;
+  earned_eur: number;
+  profit_eur: number;
+}
+
+export interface AdminProfit {
+  usd_to_eur: number;
+  net_per_credit_eur: number;
+  periods: ProfitPeriod[];
+  tiers: ProfitTier[];
+}
+
 export interface CreditPack {
   credits: number;
   amount_cents: number;
