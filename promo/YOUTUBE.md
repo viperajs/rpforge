@@ -214,10 +214,16 @@ caption as-is.
 | `shorts/rpforge-deploy-15s.mp4` | Still uploading every script? | `Still uploading every FiveM script by hand? Push it from the browser. rpforge.co #FiveM #GTARP` |
 | `shorts/rpforge-not-charged-15s.mp4` | AI wrote broken code? You pay 0. | `AI wrote broken code? You pay 0. Only complete, validated builds count. rpforge.co #FiveM #GTARP` |
 
+| `shorts/rpforge-price-4s.mp4` (4 s) | Six store prices → £270 | `Premium FiveM scripts: £30–£72 each. Or build your own for ≈€1.47. rpforge.co #FiveM #GTARP` |
+
 Alternates:
 - Convert — `QBCore → ESX in one pass. Whole resource, one charge. rpforge.co #FiveM #QBCore #ESX #Shorts`
 - Deploy — `Pair once, deploy any FiveM build from the browser. Deploying is free. rpforge.co #FiveM #Shorts`
 - Not charged — `Cut-off build? Credits back. Validated build? Then it counts. rpforge.co #FiveM #FiveMScripts`
+
+The price bumper never names the store or shows its logo, and says "or build
+your own", not "the same scripts for less" — keep replies to comments in that
+line too.
 
 The deploy Short shows the one manual step (move the folder, run `ensure`) in
 its console — don't reply to comments saying it's fully one-click.

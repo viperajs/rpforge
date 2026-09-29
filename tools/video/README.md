@@ -101,11 +101,18 @@ WRITING / FIVEM / SCRIPTS / BY HAND." и зачеркване), барабани
 | `promo/shorts/rpforge-convert-15s.mp4` | `short-convert` | "GOT A QBCORE SCRIPT ON AN ESX SERVER?" с glitch | лъч сканира кода и го пренаписва QBCore → ESX ред по ред |
 | `promo/shorts/rpforge-deploy-15s.mp4` | `short-deploy` | "STILL UPLOADING EVERY SCRIPT?" + червен X | файловете летят от браузъра в конзолата → `Started resource` |
 | `promo/shorts/rpforge-not-charged-15s.mp4` | `short-fair` | "AI WROTE BROKEN CODE? YOU PAY 0" | задръжка −4 → отрязан билд → +4 обратно → валидиран → таксуван |
+| `promo/shorts/rpforge-price-4s.mp4` | `short-price` | 4 s бумпер: шест цени от голям магазин → £270 | Studio €54.99 → 37 билда (≈ €1.47 всеки) → rpforge.co |
 
 Скелетът им е в `shortkit.js` (фон, лента за напредък, бърза серия карти,
 удар по логото, glitch, докосване) — клипът подава само куката, средата и
 времената. Всеки има своя тоналност и ред на акордите (`FILM.music.transpose`,
 `prog`), за да не звучат еднакво.
+
+**Честно за цените (`short-price`):** магазинът не е назован и логото му го
+няма — цените са от публичната му страница (Sep 2026) и клипът го казва. И не
+твърди "същите скриптове по-евтино": платеният скрипт и билдът ти не са едно и
+също, затова е "OR BUILD YOUR OWN". Показана е редовната цена на Studio, не
+промоционалната.
 
 **Честно за деплоя:** куката е "UPLOADING", не "FTP". Качването наистина го
 няма (companion-ът тегли файловете сам), но последната стъпка — да преместиш

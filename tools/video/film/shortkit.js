@@ -14,14 +14,14 @@ function rel(el, root = $('#stage')) {
 }
 
 /** Фон, искри, зърно, светкавици и лентата за напредък — за вертикален кадър. */
-function shortBase({ strikes, duration }) {
+function shortBase({ strikes, duration, fadeOut = [0.5, 0.45] }) {
   fxBackground([
     [t => [540 + 280 * Math.sin(t * 0.4), 380 + 160 * Math.cos(t * 0.33)], 1500, 1100],
     [t => [700 + 200 * Math.cos(t * 0.3), 1550 + 140 * Math.sin(t * 0.37)], 1200, 1000],
     [t => [300 + 250 * Math.sin(t * 0.25 + 1), 1000 + 260 * Math.cos(t * 0.29)], 900, 900],
   ]);
   fxSparks();
-  fxGrade({ strikes, duration, fadeIn: 0, fadeOut: [0.5, 0.45] });
+  fxGrade({ strikes, duration, fadeIn: 0, fadeOut });
   always(t => css($('#progress i'), { transform: `scaleX(${clamp(t / duration).toFixed(4)})` }));
 }
 

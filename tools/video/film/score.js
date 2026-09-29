@@ -30,6 +30,7 @@ const MUSIC = Object.assign({
   fills: true,           // пълнеж на барабаните преди всяка пълна секция
   transpose: 0,          // полутонове спрямо ла минор — различните клипове звучат различно
   prog: [0, 1, 2, 3],    // редът на акордите Am F C G
+  fadeOut: 1.4,          // секунди затихване в края (4-секундният клип иска по-малко)
 }, music || {});
 const N = Math.ceil(duration * SR) + SR;
 const BEAT = 0.5, BAR = 2;
@@ -340,7 +341,7 @@ const outL = new Float32Array(M), outR = new Float32Array(M);
 let peak = 0;
 for (let k = 0; k < M; k++) {
   const i = from + k, t = i / SR;
-  const fadeIn = clamp(t / 0.05, 0, 1), fadeOut = clamp((duration - t) / 1.4, 0, 1);
+  const fadeIn = clamp(t / 0.05, 0, 1), fadeOut = clamp((duration - t) / MUSIC.fadeOut, 0, 1);
   const d = duck[i];
   let l = mus[0][i] * d + sfx[0][i] + wet[0][i] * 1.1;
   let r = mus[1][i] * d + sfx[1][i] + wet[1][i] * 1.1;

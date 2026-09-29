@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RP Forge — price bumper</title>
+<link rel="stylesheet" href="short.css">
+<style>
+  .pk { position: absolute; left: 0; right: 0; text-align: center; font: 800 40px/1 Outfit; letter-spacing: 0.3em; }
+  .pk.bad { top: 250px; color: #f87171; }
+  .pk.good { top: 250px; color: #fb923c; }
+  .tags { position: absolute; left: 60px; right: 60px; top: 360px; display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+  .ptag { height: 200px; padding: 28px 32px; border-radius: 28px; background: linear-gradient(180deg, #16111a, #0e0b10); border: 2px solid rgba(248,113,113,0.28); box-shadow: 0 40px 100px -30px rgba(0,0,0,0.9); }
+  .ptag .n { font: 600 34px Inter; color: #a1a1aa; white-space: nowrap; }
+  .ptag .v { margin-top: 12px; font: 900 100px/1 Outfit; letter-spacing: -0.02em; color: #fff; }
+  .total { position: absolute; left: 0; right: 0; top: 1085px; text-align: center; }
+  .total .l { font: 700 44px Inter; color: #d4d4d8; }
+  .total .v { margin-top: 6px; font: 900 250px/0.9 Outfit; letter-spacing: -0.04em; background: linear-gradient(160deg, #fecaca, #ef4444 55%, #b91c1c); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 40px rgba(239,68,68,0.45)); }
+  .note { position: absolute; left: 60px; right: 60px; top: 1440px; text-align: center; font: 500 26px Inter; color: #52525b; }
+  .pack { position: absolute; left: 0; right: 0; top: 360px; text-align: center; }
+  .pack .price { font: 900 150px/1 Outfit; letter-spacing: -0.03em; color: #fff; }
+  .pack .price small { font: 700 44px Inter; color: #a1a1aa; letter-spacing: 0; margin-left: 14px; }
+  .arrow { position: absolute; left: 50%; top: 560px; width: 90px; height: 110px; margin-left: -45px; }
+  .big37 { position: absolute; left: 0; right: 0; top: 660px; text-align: center; font: 900 460px/0.86 Outfit; letter-spacing: -0.05em; background: linear-gradient(160deg, #bbf7d0, #4ade80 45%, #16a34a); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 50px rgba(74,222,128,0.5)); }
+  .lbl { position: absolute; left: 0; right: 0; top: 1085px; text-align: center; font: 900 84px Outfit; letter-spacing: -0.02em; color: #fff; }
+  .each { position: absolute; left: 0; right: 0; top: 1200px; text-align: center; }
+  .each span { display: inline-flex; align-items: center; height: 96px; padding: 0 40px; border-radius: 99px; background: rgba(74,222,128,0.1); border: 2px solid rgba(74,222,128,0.5); font: 800 50px Outfit; color: #bbf7d0; }
+  .fin-mark { position: absolute; left: 50%; top: 560px; width: 460px; margin-left: -230px; }
+  .fin-word { position: absolute; left: 0; right: 0; top: 850px; text-align: center; font: 900 150px/1 Outfit; letter-spacing: 0.04em; white-space: nowrap; }
+  .fin-word .w { color: #f7f7fa; }
+  .fin-word .o { background: linear-gradient(135deg, #fdba74, #f97316 50%, #ea580c); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .fin-url { position: absolute; left: 50%; top: 1060px; }
+  .fin-url .cta { height: 150px; padding: 0 64px; border-radius: 36px; font: 900 84px Outfit; }
+</style>
+<script>window.FILM_SIZE = [1080, 1920];</script>
+</head>
+<body>
+<div id="stage">
+ <div id="world">
+  <div id="bg"><div class="grid"></div><div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><canvas id="embers" width="1080" height="1920"></canvas></div>
+
+  <!-- 0.0 · проблемът: цените в големите магазини -->
+  <section class="scene" id="p-stores">
+   <div class="pk bad">BIG SCRIPT STORES</div>
+   <div class="tags">
+    <div class="ptag"><div class="n">Used vehicles</div><div class="v">£48</div></div>
+    <div class="ptag"><div class="n">Mechanic job</div><div class="v">£72</div></div>
+    <div class="ptag"><div class="n">Dealerships</div><div class="v">£48</div></div>
+    <div class="ptag"><div class="n">Garages</div><div class="v">£36</div></div>
+    <div class="ptag"><div class="n">HUD</div><div class="v">£36</div></div>
+    <div class="ptag"><div class="n">Handling</div><div class="v">£30</div></div>
+   </div>
+   <div class="total"><div class="l">6 scripts =</div><div class="v" id="p-total">£270</div></div>
+   <div class="note">Prices from a popular FiveM script store, Sep 2026</div>
+   <div class="band" id="p-band"></div>
+  </section>
+
+  <!-- 1.75 · решението: RP Forge -->
+  <section class="scene" id="p-forge">
+   <div class="pk good">OR BUILD YOUR OWN · RP FORGE</div>
+   <div class="pack"><div class="price">€54.99<small>150 credits</small></div></div>
+   <svg class="arrow" viewBox="0 0 90 110"><path d="M45 8v82M14 62l31 32 31-32" fill="none" stroke="#fb923c" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/></svg>
+   <div class="big37" id="p-37">37</div>
+   <div class="lbl">script builds</div>
+   <div class="each"><span>≈ €1.47 each</span></div>
+   <div class="note">Studio pack, regular price · Advanced build = 4 credits · failed builds are free</div>
+  </section>
+
+  <!-- 3.1 · rpforge.co -->
+  <section class="scene" id="p-fin">
+   <img class="fin-mark" id="f-mark" src="../../../promo/logo/mark.png" alt="">
+   <div class="fin-word" id="f-word"><span class="w">RP </span><span class="o">FORGE</span></div>
+   <div class="fin-url" id="f-url"><span class="cta">rpforge.co</span></div>
+  </section>
+ </div>
+
+ <canvas id="fx" width="1080" height="1920"></canvas>
+ <div id="progress"><i></i></div>
+ <div id="grain"></div>
+ <div id="vignette"></div>
+ <div id="flash"></div>
+ <div id="black"></div>
+</div>
+
+<script src="lib.js"></script>
+<script src="fx.js"></script>
+<script src="shortkit.js"></script>
+<script src="short-price.js"></script>
+</body>
+</html>

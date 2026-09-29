@@ -105,7 +105,8 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   vertical cut (`short.html`/`short.js` → `promo/shorts/rpforge-15s-short.mp4`)
   on the same engine; `fx.js` holds the effects every film shares. Three more
   15 s verticals (`short-convert`, `short-deploy`, `short-fair` → `promo/shorts/`)
-  share their skeleton through `shortkit.js`. The deploy short's hook says
+  share their skeleton through `shortkit.js`, as does the 4 s price bumper
+  (`short-price`: store prices vs Studio pack builds; the store is unnamed). The deploy short's hook says
   "uploading", not "FTP": the final move + `ensure` still needs server file
   access. See `tools/video/README.md`.
 
