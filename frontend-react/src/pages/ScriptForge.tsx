@@ -8,12 +8,12 @@ import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
 import Composer from '../components/chat/Composer';
 import { useAuth } from '../lib/auth';
-import { useCredits, notifyCreditsChanged } from '../lib/credits';
+import { covers, useCredits, notifyCreditsChanged } from '../lib/credits';
 import { useT } from '../lib/i18n';
 import { ApiError, apiFetch, type SSEEvent } from '../lib/api';
 import { trackEvent } from '../lib/presence';
 import {
-  CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
+  CONVERSATIONS_PAGE, convertTier, createConversation, deleteConversation, getConversation, listConversations,
   localMessage, renameConversation, sendMessage,
   type ChatAction, type ChatMessage, type ConversationSummary, type StreamState,
 } from '../lib/chat';
@@ -21,9 +21,9 @@ import type { ModelTiers } from '../types';
 
 // Shown until /models/tiers answers; the backend (model_tiers.py) is the truth.
 const FALLBACK_TIERS: ModelTiers = {
-  standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6' },
-  advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8' },
-  pro: { credits: 8, label: 'RPForge 2.0', model: 'claude-opus-5-5' },
+  standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6', trial: true },
+  advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8', trial: false },
+  pro: { credits: 8, label: 'RPForge 2.0', model: 'claude-opus-5-5', trial: false },
 };
 const EXAMPLES = ['chat.example.1', 'chat.example.2', 'chat.example.3', 'chat.example.4'];
 // How often a thread with a build still running elsewhere (another tab, or
@@ -38,7 +38,8 @@ interface RunInput {
   fresh?: boolean;
 }
 
-interface Shortfall { required: number; balance: number }
+/** `trialOnly`: the user has trial credits, but this tier can't take them. */
+interface Shortfall { required: number; balance: number; trialOnly: boolean }
 
 /** A build whose chat message couldn't be saved still reaches the user: the
  * done event then carries the result, and this renders it until a reload. */
@@ -59,7 +60,7 @@ function messageFromDone(evt: SSEEvent): ChatMessage | null {
 export default function ScriptForge() {
   const t = useT();
   const { token } = useAuth();
-  const { credits } = useCredits();
+  const { credits, trial } = useCredits();
   const [tiers, setTiers] = useState<ModelTiers>(FALLBACK_TIERS);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -180,6 +181,7 @@ export default function ScriptForge() {
   }
 
   const tierCost = tiers[tier]?.credits ?? 1;
+  const tierTrialOk = !!tiers[tier]?.trial;
   const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
   // Only a build is ever edited — a convert is never an "Update script" base.
   const hasBuild = messages.some((m) => m.kind === 'build');
@@ -205,14 +207,16 @@ export default function ScriptForge() {
 
   /** Runs one turn. Resolves true once the server accepted it (the stream
    * opened) — false tells the Composer to give the user their input back. */
-  async function run(input: RunInput, opts: { userText?: string; cost: number }): Promise<boolean> {
+  async function run(input: RunInput, opts: { userText?: string; cost: number; trialOk?: boolean }): Promise<boolean> {
     // Journey label for the admin panel — fixed words, never the user's text.
     const what = input.action === 'build' ? `Build · ${tiers[tier]?.label ?? tier}`
       : input.action === 'convert' ? 'Convert' : 'Plan';
     if (!token) { trackEvent('action', `${what}: asked to sign up`); setAuthMode('register'); return false; }
-    if (opts.cost > 0 && credits !== null && credits < opts.cost) {
-      trackEvent('error', `${what}: out of credits (needs ${opts.cost}, has ${credits})`);
-      setShortfall({ required: opts.cost, balance: credits });
+    if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, !!opts.trialOk)) {
+      const trialOnly = !opts.trialOk && trial !== null;
+      trackEvent('error', `${what}: ${trialOnly ? 'trial credits are Standard only' : 'out of credits'} `
+        + `(needs ${opts.cost}, has ${credits})`);
+      setShortfall({ required: opts.cost, balance: credits, trialOnly });
       return false;
     }
     if (inFlight.current) return false;
@@ -253,9 +257,10 @@ export default function ScriptForge() {
       if (!sawTerminal) localError = localMessage('assistant', 'error', t('chat.connectionLost'));
     } catch (e) {
       if (e instanceof ApiError && e.status === 402) {
-        trackEvent('error', `${what}: out of credits`);
         const detail = e.body?.detail ?? {};
-        setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0 });
+        const trialOnly = detail.error === 'trial_standard_only';
+        trackEvent('error', `${what}: ${trialOnly ? 'trial credits are Standard only' : 'out of credits'}`);
+        setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
       } else {
         localError = localMessage('assistant', 'error', errorText(e));
       }
@@ -291,7 +296,7 @@ export default function ScriptForge() {
 
   // Stable across renders so memoized message rows don't re-render per chunk.
   const buildRef = useRef<(fresh: boolean) => void>(() => {});
-  buildRef.current = (fresh) => { void run({ action: 'build', fresh }, { cost: tierCost }); };
+  buildRef.current = (fresh) => { void run({ action: 'build', fresh }, { cost: tierCost, trialOk: tierTrialOk }); };
   const onBuild = useCallback((fresh: boolean) => buildRef.current(fresh), []);
 
   return (
@@ -355,7 +360,9 @@ export default function ScriptForge() {
                 buildLabel={buildLabel}
                 hasBuild={hasBuild}
                 canBuild={!busy && !running}
-                shortBy={credits !== null && credits < tierCost ? { required: tierCost, balance: credits } : null}
+                shortBy={credits !== null && !covers(credits, trial, tierCost, tierTrialOk)
+                  ? { required: tierCost, balance: credits, trialOnly: !tierTrialOk && trial !== null }
+                  : null}
                 onBuild={onBuild}
                 resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
               />
@@ -373,10 +380,12 @@ export default function ScriptForge() {
                 busy={busy || loadingThread}
                 paidLocked={running}
                 credits={credits}
+                trial={trial}
                 onPlan={plan}
                 onConvert={(code, from, note, cost) => run(
                   { action: 'convert', code, from_framework: from, text: note },
-                  { userText: `${t('chat.convertTo')} ${framework}${note ? `: ${note}` : ''}`, cost },
+                  { userText: `${t('chat.convertTo')} ${framework}${note ? `: ${note}` : ''}`, cost,
+                    trialOk: !!tiers[convertTier(code)]?.trial },
                 )}
               />
             </div>
@@ -393,6 +402,7 @@ export default function ScriptForge() {
         open={shortfall !== null}
         required={shortfall?.required}
         balance={shortfall?.balance}
+        trialOnly={shortfall?.trialOnly}
         onClose={() => setShortfall(null)}
       />
     </>

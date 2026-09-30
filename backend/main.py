@@ -54,12 +54,21 @@ from rate_limit import (
 from email_sender import send_verification_email, send_password_reset_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
-    usage_cost_usd,
+    tier_accepts_trial, usage_cost_usd,
 )
 
 # Credits granted on signup. Set to 0: new accounts start with nothing and must
 # buy a pack. (The email-verification gate remains the anti-farming control.)
+# Not related to the tester-trial bucket below (User.trial_credits).
 TRIAL_CREDITS = 0
+
+# Tester trial (POST /admin/grant-trial): an admin gives one user, once, a
+# separate bucket of Standard-only credits that expires. Defaults and the caps
+# the admin action enforces.
+TRIAL_GRANT_DEFAULT_CREDITS = 5
+TRIAL_GRANT_MAX_CREDITS = 10
+TRIAL_GRANT_DEFAULT_DAYS = 7
+TRIAL_GRANT_MAX_DAYS = 30
 
 # Launch promo: the first LAUNCH_BONUS_LIMIT *distinct* paying customers each get
 # LAUNCH_BONUS_CREDITS extra credits, once per user, counted globally across all
@@ -534,11 +543,33 @@ async def get_me(current_user: User = Depends(get_current_user)):
 
 # ─── Generation Helper ────────────────────────────────────────────────────────
 
+def _trial_is_active(user: User, now: Optional[datetime] = None) -> bool:
+    """True while the user's tester trial hasn't expired. Expiry is checked here,
+    at read time — there is no job that zeroes expired buckets."""
+    return user.trial_expires_at is not None and user.trial_expires_at > (now or datetime.utcnow())
+
+
+def _active_trial_credits(user: User, now: Optional[datetime] = None) -> int:
+    """Spendable trial credits: the bucket while it's active, 0 once it expired."""
+    return (user.trial_credits or 0) if _trial_is_active(user, now) else 0
+
+
+def _trial_balance(user: User) -> dict:
+    """The trial half of every balance the API shows. An expired bucket reads as
+    no trial at all (0 credits, no expiry date)."""
+    active = _trial_is_active(user)
+    return {
+        "trial_credits": (user.trial_credits or 0) if active else 0,
+        "trial_expires_at": user.trial_expires_at.isoformat() if active else None,
+    }
+
+
 def _user_dict(user: User) -> dict:
     return {
         "id": user.id,
         "email": user.email,
         "credits": user.credits or 0,
+        **_trial_balance(user),
         "generations_used": user.generations_used,
         "is_admin": user.is_admin,
         "email_verified": bool(user.email_verified),
@@ -564,17 +595,20 @@ def _resolve_tier_or_400(name: Optional[str]) -> str:
 
 
 def _sync_balance(db: Session, user: User):
-    """Reflect the authoritative `credits` value from the DB onto the passed-in
-    `user` object (for the response body / error message). A plain re-read plus
-    attribute set — deliberately NOT db.refresh(user), which raises
-    "not persistent within this Session" when `user` was loaded by a different
-    Session: the SSE path re-fetches its own User via db.get(), and tests inject a
-    detached one."""
-    bal = db.query(User.credits).filter(User.id == user.id).scalar()
-    user.credits = bal if bal is not None else 0
+    """Reflect the authoritative balance — `credits` and the trial bucket — from
+    the DB onto the passed-in `user` object (for the response body / error
+    message). A plain re-read plus attribute set — deliberately NOT
+    db.refresh(user), which raises "not persistent within this Session" when
+    `user` was loaded by a different Session: the SSE path re-fetches its own
+    User via db.get(), and tests inject a detached one."""
+    row = (db.query(User.credits, User.trial_credits, User.trial_expires_at)
+           .filter(User.id == user.id).first())
+    user.credits = (row.credits if row else None) or 0
+    user.trial_credits = (row.trial_credits if row else None) or 0
+    user.trial_expires_at = row.trial_expires_at if row else None
 
 
-def _reserve_credits(db: Session, user: User, cost: int = 1):
+def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> bool:
     """Atomic credit HOLD taken up front (the gate). Debits `cost` in a single
     conditional statement —
 
@@ -586,7 +620,27 @@ def _reserve_credits(db: Session, user: User, cost: int = 1):
     exploit, worst on the 8-credit Pro tier). The hold is RELEASED (_refund_credits)
     on any non-charge outcome — failure, timeout, unusable output, an unanswered
     chat question, or a client disconnect mid-stream — and simply stays debited on
-    success; nothing decrements a second time (see _save_generation)."""
+    success; nothing decrements a second time (see _save_generation).
+
+    Tester trial: when `tier` accepts trial credits (Standard only —
+    model_tiers.TRIAL_TIERS), an unexpired trial bucket pays first, with the same
+    one-statement conditional debit (`... AND trial_credits >= cost AND
+    trial_expires_at > now`); paid `credits` pay only if it can't. Untiered
+    callers (the legacy lore/mission/npc/business/prompt generators) never touch
+    the trial bucket. Returns True when the trial bucket paid — callers pass it
+    back as `trial=` to every release of this hold so a refund lands in the bucket
+    it came from, never turning a trial credit into a paid one."""
+    if tier_accepts_trial(tier):
+        matched = (
+            db.query(User)
+            .filter(User.id == user.id, User.trial_credits >= cost,
+                    User.trial_expires_at > datetime.utcnow())
+            .update({User.trial_credits: User.trial_credits - cost}, synchronize_session=False)
+        )
+        db.commit()
+        if matched:
+            _sync_balance(db, user)
+            return True
     matched = (
         db.query(User)
         .filter(User.id == user.id, User.credits >= cost)
@@ -594,37 +648,61 @@ def _reserve_credits(db: Session, user: User, cost: int = 1):
     )
     db.commit()
     _sync_balance(db, user)  # reflect the (un)changed row on the passed-in object
-    if not matched:
+    if matched:
+        return False
+    trial = _active_trial_credits(user)
+    if trial and not tier_accepts_trial(tier):
         raise HTTPException(
             status_code=402,
             detail={
-                "error": "insufficient_credits",
+                "error": "trial_standard_only",
                 "message": (
-                    f"This generation costs {cost} credit{'s' if cost != 1 else ''} and you have "
-                    f"{user.credits or 0}. Buy a credit pack or pick the Standard tier."
-                    if cost > 1 else
-                    "You're out of credits. Buy a credit pack to keep generating."
+                    f"Trial credits work for Standard only. This costs {cost} "
+                    f"credit{'s' if cost != 1 else ''} and you have {user.credits or 0} paid "
+                    f"credit{'s' if (user.credits or 0) != 1 else ''}. Pick Standard, or buy a credit pack."
                 ),
                 "credits": user.credits or 0,
+                "trial_credits": trial,
                 "required": cost,
             },
         )
+    raise HTTPException(
+        status_code=402,
+        detail={
+            "error": "insufficient_credits",
+            "message": (
+                f"This generation costs {cost} credit{'s' if cost != 1 else ''} and you have "
+                f"{user.credits or 0}. Buy a credit pack or pick the Standard tier."
+                if cost > 1 else
+                "You're out of credits. Buy a credit pack to keep generating."
+            ),
+            "credits": user.credits or 0,
+            "trial_credits": trial,
+            "required": cost,
+        },
+    )
 
 
-def _refund_credits(db: Session, user: User, cost: int = 1):
+def _refund_credits(db: Session, user: User, cost: int = 1, trial: bool = False):
     """Release a hold taken by _reserve_credits (credits = credits + cost, atomic).
     Called on every reserved-but-not-charged outcome so credits are never silently
-    kept for a generation the user didn't receive. No-op for cost <= 0."""
+    kept for a generation the user didn't receive. No-op for cost <= 0.
+
+    `trial=True` (what _reserve_credits returned) returns the hold to the trial
+    bucket instead — even if the trial expired meanwhile, where it is then simply
+    ignored like the rest of that bucket."""
     if cost <= 0:
         return
+    column = User.trial_credits if trial else User.credits
     db.query(User).filter(User.id == user.id).update(
-        {User.credits: User.credits + cost}, synchronize_session=False)
+        {column: column + cost}, synchronize_session=False)
     db.commit()
     _sync_balance(db, user)
 
 
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
-                    model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1):
+                    model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1,
+                    trial: bool = False):
     """Record a failed generation (never charged — output is None) and surface
     an explicit no-credit-charged error to the user. Covers every non-streaming
     failure path: exceptions, timeouts, model errors, and unusable/empty output.
@@ -632,8 +710,10 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
     _save_generation release the exact hold (a 4-credit Advanced failure must
     refund 4, not the default 1). When the failing call still hit Anthropic (e.g.
     unusable output), `model`/`usage` are recorded so the admin cost view sees the
-    real spend even though 0 credits were charged."""
-    _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage)
+    real spend even though 0 credits were charged. `trial` is what the gate
+    returned, so the refund goes back to the bucket the hold came from."""
+    _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage,
+                     trial=trial)
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
 
 
@@ -648,12 +728,14 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
-                     usage: Optional[dict] = None) -> Generation:
+                     usage: Optional[dict] = None, trial: bool = False) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
     RELEASES the hold by refunding `credits_cost`. `credits_charged` on the row
     records what actually stuck: `credits_cost` on success, 0 on failure.
+    `trial` (what _reserve_credits returned) sends that refund back to the trial
+    bucket when the trial paid for the hold.
 
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
@@ -680,7 +762,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     # releases it. There is no second decrement on success — that was the whole
     # point of moving the debit to the atomic gate.
     if output is None:
-        _refund_credits(db, user, credits_cost)
+        _refund_credits(db, user, credits_cost, trial=trial)
     # Per-generation billing line for post-hoc cost-per-tier analysis. stop_reason
     # is only known for successful output (which carries `truncated`); truncated-
     # and-rejected runs (output=None) show stop_reason=n/a here but are logged at
@@ -705,7 +787,8 @@ def _sse(event: dict) -> str:
 
 
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
-                        fallback_model: Optional[str] = None, on_finish=None, on_abort=None):
+                        fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
+                        trial: bool = False):
     """Consume a stream_generate_script/stream_convert_script generator — which
     yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
     — forwarding chunk/file_start as SSE and applying the exact same charge
@@ -735,6 +818,9 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     out (the message already carries the files). It is NOT called on a client
     disconnect (nobody is listening) — `on_abort()` runs then instead. An
     exception inside either hook is logged and never breaks the stream.
+
+    `trial` is what _reserve_credits returned for this hold; every release below
+    refunds into that same bucket.
 
     Every failure path rolls the session back before touching it: a DB error
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
@@ -768,13 +854,14 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         if result is None:
             # Stream ended without a usable result — treat as failure, release hold.
             _save_generation(db, user, gen_type, input_params, None,
-                             credits_cost=cost, model=fallback_model)
+                             credits_cost=cost, model=fallback_model, trial=trial)
             reconciled = True
             message = "AI generation failed. No credit was charged."
             yield _sse({"type": "error", "message": message, **_finish(None, message)})
         else:
             gen = _save_generation(db, user, gen_type, input_params, result,
-                                   credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
+                                   credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
+                                   trial=trial)
             reconciled = True
             extra = _finish(gen, None)
             done = {"type": "done", "generation_id": gen.id,
@@ -786,7 +873,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         db.rollback()
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=e.model, usage=e.usage)
+                         credits_cost=cost, model=e.model, usage=e.usage, trial=trial)
         reconciled = True
         message = f"AI generation failed: {e}. No credit was charged."
         yield _sse({"type": "error", "message": message, **_finish(None, message)})
@@ -800,7 +887,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             return
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=fallback_model)
+                         credits_cost=cost, model=fallback_model, trial=trial)
         reconciled = True
         message = "AI generation failed. No credit was charged."
         yield _sse({"type": "error", "message": message, **_finish(None, message)})
@@ -813,7 +900,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             try:
                 db.rollback()
                 user = db.get(User, user_id)
-                _refund_credits(db, user, cost)
+                _refund_credits(db, user, cost, trial=trial)
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=0, model=fallback_model)
             except Exception:
@@ -934,21 +1021,22 @@ async def gen_script(
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _reserve_credits(db, current_user, cost)
+    trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
     try:
         output = await generate_script(req.description, req.framework, req.features or "", model=model)
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost)
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost, trial=trial)
     except Exception:
         logger.exception("script generation failed")
         _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.",
-                        model=model, cost=cost)
+                        model=model, cost=cost, trial=trial)
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
-                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
+                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"),
+                           trial=trial)
     return {"generation_id": gen.id, "result": output,
             "tier": tier, "credits_charged": gen.credits_charged}
 
@@ -965,10 +1053,11 @@ async def gen_script_stream(
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _reserve_credits(db, current_user, cost)
+    trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
     return StreamingResponse(
-        _sse_response(events, db, current_user.id, "script", req.model_dump(), cost, fallback_model=model),
+        _sse_response(events, db, current_user.id, "script", req.model_dump(), cost, fallback_model=model,
+                      trial=trial),
         media_type="text/event-stream", headers=_SSE_HEADERS,
     )
 
@@ -987,7 +1076,7 @@ async def gen_script_chat(
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _reserve_credits(db, current_user, cost)
+    trial = _reserve_credits(db, current_user, cost, tier=tier)
 
     try:
         output = await chat_script(
@@ -1002,7 +1091,7 @@ async def gen_script_chat(
             db, current_user, "script",
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
-            None, credits_cost=cost, model=e.model, usage=e.usage,
+            None, credits_cost=cost, model=e.model, usage=e.usage, trial=trial,
         )
         raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
     except Exception:
@@ -1011,7 +1100,7 @@ async def gen_script_chat(
             db, current_user, "script",
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
-            "AI generation failed.", cost=cost,
+            "AI generation failed.", cost=cost, trial=trial,
         )
 
     if output.get("type") == "script":
@@ -1023,7 +1112,8 @@ async def gen_script_chat(
             "model":     tier,
         }
         gen = _save_generation(db, current_user, "script", input_params, result,
-                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"))
+                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
+                               trial=trial)
         return {
             "generation_id":   gen.id,
             "type":            "script",
@@ -1033,7 +1123,7 @@ async def gen_script_chat(
         }
 
     # Question — not a chargeable generation, so release the hold taken at the gate.
-    _refund_credits(db, current_user, cost)
+    _refund_credits(db, current_user, cost, trial=trial)
     return {
         "type": "question",
         "text": output.get("text", ""),
@@ -1141,20 +1231,21 @@ async def _run_convert(
     tier = _convert_tier(code)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _reserve_credits(db, current_user, cost)
+    trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
     try:
         output = await convert_script(code, from_framework, to_framework, model=model)
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost)
+                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost, trial=trial)
     except Exception:
         logger.exception("convert generation failed")
         _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.",
-                        model=model, cost=cost)
+                        model=model, cost=cost, trial=trial)
 
     gen = _save_generation(db, current_user, "convert", input_params, output,
-                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"))
+                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"),
+                           trial=trial)
     return gen, output
 
 
@@ -1181,10 +1272,11 @@ async def gen_convert_stream(
     tier = _convert_tier(req.code)
     model = tier_model(tier)
     cost = tier_credits(tier)
-    _reserve_credits(db, current_user, cost)
+    trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
     return StreamingResponse(
-        _sse_response(events, db, current_user.id, "convert", req.model_dump(), cost, fallback_model=model),
+        _sse_response(events, db, current_user.id, "convert", req.model_dump(), cost, fallback_model=model,
+                      trial=trial),
         media_type="text/event-stream", headers=_SSE_HEADERS,
     )
 
@@ -1500,7 +1592,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                             f"response (about {needed:,} tokens; this tier fits about {allowed:,}). Pick a "
                             "larger tier, or build it from scratch from the latest plan. Nothing was charged."),
             })
-    _reserve_credits(db, user, cost)
+    trial = _reserve_credits(db, user, cost, tier=tier)
     # Everything from here to the StreamingResponse being built can still raise
     # (a DB error writing the placeholder, a bug constructing the generator) —
     # that's after the hold was taken but before _sse_response exists to
@@ -1517,11 +1609,11 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         return StreamingResponse(
             _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(db, user.id, pending_id, "build"),
-                          on_abort=_chat_on_abort(db, pending_id)),
+                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
-        _release_chat_hold(db, user, cost, pending_id)
+        _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
 
 
@@ -1538,7 +1630,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     model = tier_model(tier)
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "conversion")
-    _reserve_credits(db, user, cost)
+    trial = _reserve_credits(db, user, cost, tier=tier)
     # See _chat_build's matching comment: anything raised between the reserve
     # and the StreamingResponse existing (here, chat_store.add_message included)
     # would otherwise leak the hold, since _sse_response isn't running yet to
@@ -1556,20 +1648,22 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         return StreamingResponse(
             _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(db, pending_id)),
+                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
-        _release_chat_hold(db, user, cost, pending_id)
+        _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
 
 
-def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int]) -> None:
+def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int],
+                       trial: bool = False) -> None:
     """Undo a build/convert that failed after its hold but before streaming.
     Rolls back first: when the failure was the database itself (a failed flush),
-    the session refuses every statement until then — the refund included."""
+    the session refuses every statement until then — the refund included.
+    `trial` returns the hold to the bucket _reserve_credits took it from."""
     db.rollback()
-    _refund_credits(db, user, cost)
+    _refund_credits(db, user, cost, trial=trial)
     if pending_id is not None:
         chat_store.resolve_pending(db, pending_id, "error",
                                    "This could not start, so nothing ran. No credits were charged.")
@@ -1645,16 +1739,19 @@ async def get_generations(
 
 @app.get("/user/credits", tags=["user"])
 async def get_credits(current_user: User = Depends(get_current_user)):
-    return {"credits": current_user.credits or 0}
+    """Paid credits and the tester-trial bucket, kept apart (an expired trial
+    reads as 0 with no expiry date)."""
+    return {"credits": current_user.credits or 0, **_trial_balance(current_user)}
 
 
 @app.get("/models/tiers", tags=["generate"])
 async def model_tiers():
     """Public ScriptForge tier catalog so the frontend renders the model selector
     (labels + credit costs) and maps a stored model id back to its tier from one
-    source of truth."""
+    source of truth. `trial` says whether tester-trial credits can pay for it."""
     return {
-        key: {"credits": t["credits"], "label": t["label"], "model": t["model"]}
+        key: {"credits": t["credits"], "label": t["label"], "model": t["model"],
+              "trial": tier_accepts_trial(key)}
         for key, t in TIERS.items()
     }
 
@@ -2321,6 +2418,12 @@ class AddCreditsRequest(BaseModel):
     credits: int   # negative values allowed for corrections/refund reversals
     reason: Optional[str] = Field(default="", max_length=500)
 
+class GrantTrialRequest(BaseModel):
+    email: str = Field(max_length=320)
+    credits: int = Field(default=TRIAL_GRANT_DEFAULT_CREDITS, ge=1, le=TRIAL_GRANT_MAX_CREDITS)
+    days: int = Field(default=TRIAL_GRANT_DEFAULT_DAYS, ge=1, le=TRIAL_GRANT_MAX_DAYS)
+    reason: Optional[str] = Field(default="", max_length=500)
+
 class ToggleAdminRequest(BaseModel):
     user_id: int
     reason: Optional[str] = Field(default="", max_length=500)
@@ -2559,6 +2662,10 @@ async def admin_list_users(
             "id": u.id,
             "email": u.email,
             "credits": u.credits or 0,
+            **_trial_balance(u),
+            # Set once a trial was ever granted — even spent or expired, it
+            # blocks a second grant.
+            "trial_granted_at": u.trial_granted_at.isoformat() if u.trial_granted_at else None,
             "generations_used": u.generations_used,
             "is_admin": u.is_admin,
             "created_at": u.created_at.isoformat() if u.created_at else None,
@@ -2615,6 +2722,47 @@ async def admin_add_credits(
     )
     db.commit()
     return {"ok": True, "user_id": user.id, "credits": user.credits}
+
+
+@app.post("/admin/grant-trial", tags=["admin"])
+async def admin_grant_trial(
+    req: GrantTrialRequest,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(_require_admin),
+):
+    """Give a tester a trial bucket: `credits` (1–10, default 5) Standard-only
+    credits that expire after `days` (default 7). Once per user, ever — a second
+    grant is refused even after the first was spent or expired. The grant is one
+    conditional UPDATE on `trial_granted_at IS NULL`, so two admins clicking at
+    once can't both grant. Paid `credits` are never touched. Logged to
+    admin_actions (who, when, how much, for how long)."""
+    email = normalize_email(req.email)
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    now = datetime.utcnow()
+    expires_at = now + timedelta(days=req.days)
+    granted = (
+        db.query(User)
+        .filter(User.id == user.id, User.trial_granted_at == None)  # noqa: E711
+        .update({User.trial_credits: req.credits, User.trial_expires_at: expires_at,
+                 User.trial_granted_at: now}, synchronize_session=False)
+    )
+    if not granted:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={
+            "error": "trial_already_granted",
+            "message": f"{user.email} already had a trial. Each user can get one trial grant.",
+        })
+    note = f"{req.days} day{'s' if req.days != 1 else ''}, expires {expires_at.isoformat(timespec='minutes')} UTC"
+    reason = (req.reason or "").strip()
+    _log_admin_action(
+        db, actor_id=current_admin.id, action="grant_trial",
+        target_user_id=user.id, amount=req.credits, reason=f"{note} — {reason}" if reason else note,
+    )
+    db.commit()
+    return {"ok": True, "user_id": user.id, "email": user.email,
+            "trial_credits": req.credits, "trial_expires_at": expires_at.isoformat()}
 
 
 @app.post("/admin/toggle-admin", tags=["admin"])

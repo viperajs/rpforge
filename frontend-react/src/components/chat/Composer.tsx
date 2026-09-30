@@ -3,6 +3,7 @@ import Icon from '../Icon';
 import { useT } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
 import { convertTier, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
+import { covers, type TrialBalance } from '../../lib/credits';
 import type { ModelTiers } from '../../types';
 
 const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'];
@@ -17,6 +18,8 @@ interface Props {
   /** A paid build/convert is still running in this thread elsewhere. */
   paidLocked: boolean;
   credits: number | null;
+  /** Active trial bucket — pays only for tiers marked `trial` in `tiers`. */
+  trial: TrialBalance | null;
   /** Both resolve true once the server accepted the turn; false gives the
    * user their input back (sign-in needed, too few credits, plan limit…). */
   onPlan: (text: string) => Promise<boolean>;
@@ -26,7 +29,7 @@ interface Props {
 /** Bottom input. Text alone = a free plan message. With code attached (zip or
  * paste) the send button becomes an explicit priced "Convert to X". */
 export default function Composer({
-  framework, onFramework, tier, onTier, tiers, busy, paidLocked, credits, onPlan, onConvert,
+  framework, onFramework, tier, onTier, tiers, busy, paidLocked, credits, trial, onPlan, onConvert,
 }: Props) {
   const t = useT();
   const { show } = useToast();
@@ -47,6 +50,7 @@ export default function Composer({
 
   const converting = code !== null;
   const convertCost = converting ? tiers[convertTier(code)]?.credits ?? 1 : 0;
+  const convertTrialOk = converting && !!tiers[convertTier(code)]?.trial;
   const canSend = !busy && (converting
     ? code.trim().length > 0 && from !== '' && from !== framework && !paidLocked
     : text.trim().length >= 3);
@@ -114,7 +118,7 @@ export default function Composer({
   }
 
   const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
-  const shortForConvert = converting && credits !== null && credits < convertCost;
+  const shortForConvert = converting && credits !== null && !covers(credits, trial, convertCost, convertTrialOk);
 
   return (
     <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
@@ -221,6 +225,7 @@ export default function Composer({
       {converting && paidLocked && <p className="chat-warning">⚠ {t('chat.stillRunning')}</p>}
       {shortForConvert && (
         <p className="chat-warning">
+          {!convertTrialOk && trial && `${t('credits.trialStandardOnly')} `}
           {t('chat.needsCredits').replace('{required}', String(convertCost)).replace('{balance}', String(credits))}
         </p>
       )}

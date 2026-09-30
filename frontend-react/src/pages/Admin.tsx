@@ -13,6 +13,11 @@ import type { AdminCosts, AdminEngagement, AdminGeneration, AdminProfit, AdminSt
 type Tab = 'users' | 'generations';
 
 const VISITS_PAGE = 30;
+// Mirrors backend main.TRIAL_GRANT_* — the server enforces them either way.
+const TRIAL_DEFAULT_CREDITS = '5';
+const TRIAL_MAX_CREDITS = 10;
+const TRIAL_DEFAULT_DAYS = '7';
+const TRIAL_MAX_DAYS = 30;
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />, script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />, script_prompt: <Icon name="lightbulb" />,
@@ -44,6 +49,8 @@ export default function Admin() {
 
   const [creditsModal, setCreditsModal] = useState<AdminUser | null>(null);
   const [creditsDelta, setCreditsDelta] = useState('10');
+  const [trialAmount, setTrialAmount] = useState(TRIAL_DEFAULT_CREDITS);
+  const [trialDays, setTrialDays] = useState(TRIAL_DEFAULT_DAYS);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
@@ -161,6 +168,31 @@ export default function Admin() {
         body: JSON.stringify({ user_id: creditsModal.id, credits: delta }),
       });
       show(`Balance is now ${r.credits} credits`, 'success');
+      setCreditsModal(null);
+      loadUsers();
+    } catch (err: any) {
+      show(err?.message || 'Failed', 'error');
+    }
+  }
+
+  async function confirmGrantTrial() {
+    if (!creditsModal) return;
+    const amount = parseInt(trialAmount, 10);
+    const days = parseInt(trialDays, 10);
+    if (!Number.isFinite(amount) || amount < 1 || amount > TRIAL_MAX_CREDITS) {
+      show(`Trial credits must be 1–${TRIAL_MAX_CREDITS}`, 'error');
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1 || days > TRIAL_MAX_DAYS) {
+      show(`Days must be 1–${TRIAL_MAX_DAYS}`, 'error');
+      return;
+    }
+    try {
+      const r = await apiFetch<{ trial_credits: number; trial_expires_at: string }>('/admin/grant-trial', {
+        method: 'POST',
+        body: JSON.stringify({ email: creditsModal.email, credits: amount, days }),
+      });
+      show(`Granted ${r.trial_credits} trial credits, expire ${formatShortDate(r.trial_expires_at)}`, 'success');
       setCreditsModal(null);
       loadUsers();
     } catch (err: any) {
@@ -328,7 +360,12 @@ export default function Admin() {
                       key={u.id}
                       u={u}
                       meId={user?.id}
-                      onCredits={() => { setCreditsModal(u); setCreditsDelta('10'); }}
+                      onCredits={() => {
+                        setCreditsModal(u);
+                        setCreditsDelta('10');
+                        setTrialAmount(TRIAL_DEFAULT_CREDITS);
+                        setTrialDays(TRIAL_DEFAULT_DAYS);
+                      }}
                       onToggleAdmin={() => toggleAdmin(u)}
                       onDelete={() => deleteUser(u)}
                     />
@@ -434,6 +471,55 @@ export default function Admin() {
               <div className="flex gap-3">
                 <button onClick={() => setCreditsModal(null)} className="btn-ghost flex-1 justify-center">Cancel</button>
                 <button onClick={confirmAddCredits} className="btn-primary flex-1 justify-center">Apply</button>
+              </div>
+
+              <div className="border-t border-white/[0.07] mt-6 pt-5">
+                <h3 className="font-bold text-white text-sm mb-1">Grant trial credits</h3>
+                <p className="text-gray-500 text-xs mb-4">
+                  Separate from paid credits · Standard tier only · expire after the chosen days · one grant per user.
+                </p>
+                {creditsModal.trial_granted_at ? (
+                  <p className="text-gray-400 text-sm">
+                    Trial already granted {formatShortDate(creditsModal.trial_granted_at)}
+                    {creditsModal.trial_expires_at
+                      ? <> — <span className="text-sky-400">{creditsModal.trial_credits} left, expire {formatShortDate(creditsModal.trial_expires_at)}</span></>
+                      : ' — expired or used up'}.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 mb-4">
+                      <div className="space-y-2">
+                        <label className="field-label" htmlFor="trial-amount">Credits (max {TRIAL_MAX_CREDITS})</label>
+                        <input
+                          id="trial-amount"
+                          type="number"
+                          value={trialAmount}
+                          onChange={(e) => setTrialAmount(e.target.value)}
+                          className="input-dark w-full"
+                          min={1}
+                          max={TRIAL_MAX_CREDITS}
+                          step={1}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="field-label" htmlFor="trial-days">Days</label>
+                        <input
+                          id="trial-days"
+                          type="number"
+                          value={trialDays}
+                          onChange={(e) => setTrialDays(e.target.value)}
+                          className="input-dark w-full"
+                          min={1}
+                          max={TRIAL_MAX_DAYS}
+                          step={1}
+                        />
+                      </div>
+                    </div>
+                    <button onClick={confirmGrantTrial} className="btn-outline w-full justify-center">
+                      Grant trial credits to {creditsModal.email}
+                    </button>
+                  </>
+                )}
               </div>
             </motion.div>
           </motion.div>
@@ -899,6 +985,13 @@ function UserRow({
         <span className={`font-bold text-sm ${u.credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
           <Icon name="credits" /> {u.credits}
         </span>
+        {u.trial_expires_at ? (
+          <div className="text-sky-400 text-xs whitespace-nowrap">
+            +{u.trial_credits} trial · exp {formatShortDate(u.trial_expires_at)}
+          </div>
+        ) : u.trial_granted_at ? (
+          <div className="text-gray-600 text-xs">trial used</div>
+        ) : null}
       </td>
       <td className="px-4 py-3 text-gray-400 text-xs">{u.generations_used}</td>
       <td className="px-4 py-3 text-gray-500 text-xs">{joined}</td>

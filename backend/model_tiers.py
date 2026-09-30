@@ -60,6 +60,12 @@ TIERS = {
 }
 DEFAULT_TIER = "standard"
 
+# Tiers a tester-trial credit may pay for (see main._reserve_credits). Standard
+# only — never Advanced or RPForge 2.0, and so never a whole-resource convert
+# (which runs on Advanced). A trial credit pays a whole hold or none of it, which
+# only equals "trial first, then paid" while every tier here costs 1 credit.
+TRIAL_TIERS = frozenset({"standard"})
+
 # Fallback ceiling for any model not mapped to a tier (keeps callers safe).
 _DEFAULT_MAX_TOKENS = 16384
 
@@ -115,6 +121,13 @@ def tier_model(name: Optional[str]) -> str:
 
 def tier_credits(name: Optional[str]) -> int:
     return TIERS[resolve_tier(name)]["credits"]
+
+
+def tier_accepts_trial(name: Optional[str]) -> bool:
+    """Whether tester-trial credits may pay for this tier. Strict: an unknown or
+    missing tier (the untiered legacy generators) is never trial-payable, rather
+    than defaulting to Standard the way resolve_tier does."""
+    return (name or "").strip().lower() in TRIAL_TIERS
 
 
 def tier_max_tokens(name: Optional[str]) -> int:

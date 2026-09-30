@@ -12,11 +12,15 @@ interface Props {
    * build must not be explained as "1 credit, you have 0". */
   required?: number;
   balance?: number;
+  /** The user has trial credits, but they only pay for Standard. */
+  trialOnly?: boolean;
 }
 
 /** Shown when a generation is blocked by too small a credit balance (HTTP 402
  * or the client-side check before sending). */
-export default function UpgradeModal({ open, onClose, icon = <Icon name="credits" />, required = 1, balance = 0 }: Props) {
+export default function UpgradeModal({
+  open, onClose, icon = <Icon name="credits" />, required = 1, balance = 0, trialOnly = false,
+}: Props) {
   const t = useT();
   const credits = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
   const [before, after] = t('upgrade.needs').split('{required}');
@@ -40,8 +44,9 @@ export default function UpgradeModal({ open, onClose, icon = <Icon name="credits
           >
             <div className="text-5xl mb-4">{icon}</div>
             <h2 className="text-xl font-bold mb-2 font-display">
-              {balance > 0 ? t('upgrade.titleShort') : t('upgrade.title')}
+              {balance > 0 || trialOnly ? t('upgrade.titleShort') : t('upgrade.title')}
             </h2>
+            {trialOnly && <p className="text-sky-400 text-sm font-semibold mb-2">{t('credits.trialStandardOnly')}</p>}
             <p className="text-gray-400 text-sm mb-2">
               {before}<strong className="text-white">{credits(required)}</strong>{between}
               <strong className="text-red-400">{balance}</strong>{end}

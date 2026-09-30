@@ -17,7 +17,7 @@ import {
   formatShortDate,
   safeFilename,
 } from '../lib/format';
-import { notifyCreditsChanged, useCredits } from '../lib/credits';
+import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
@@ -36,7 +36,7 @@ export default function Dashboard() {
   const { show } = useToast();
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
-  const { credits } = useCredits();
+  const { credits, trial } = useCredits();
   const [history, setHistory] = useState<Generation[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -142,6 +142,11 @@ export default function Dashboard() {
           <div className="min-w-0">
             <div className="font-semibold text-sm text-white mb-1">{t('dash.balance.title')}</div>
             <p className="text-gray-500 text-xs">{t('dash.balance.note')}</p>
+            {trial && (
+              <p className="text-sky-400 text-xs mt-1">
+                {trialText(t, trial)} · {t('credits.trialStandardOnly')}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-4">
             <span className={`text-2xl font-black ${credits === 0 ? 'text-red-400' : 'text-amber-400'}`}>
