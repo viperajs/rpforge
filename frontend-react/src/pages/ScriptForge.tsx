@@ -21,7 +21,7 @@ import type { ModelTiers } from '../types';
 
 // Shown until /models/tiers answers; the backend (model_tiers.py) is the truth.
 const FALLBACK_TIERS: ModelTiers = {
-  standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-4-6', trial: true },
+  standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-5-5', trial: true },
   advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8', trial: false },
   pro: { credits: 8, label: 'RPForge 2.0', model: 'claude-opus-5-5', trial: false },
 };

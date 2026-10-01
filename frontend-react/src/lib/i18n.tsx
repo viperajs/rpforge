@@ -44,7 +44,6 @@ const EN: Dict = {
   'common.showMore': 'Show more',
 
   // ── ScriptForge
-  'sf.model.standard.issue': 'The Standard model has some issues right now and isn\u2019t working. We\u2019re fixing it as soon as possible \u2014 please use Advanced in the meantime.',
 
   // ── ScriptForge chat
   'chat.new': 'New chat',
@@ -198,7 +197,6 @@ const BG: Dict = {
   'common.buyCredits': 'Купи кредити →',
   'common.showMore': 'Покажи още',
 
-  'sf.model.standard.issue': 'Моделът Standard има проблеми в момента и не работи. Оправяме го възможно най-скоро — дотогава използвай Advanced.',
 
   // ── ScriptForge чат
   'chat.new': 'Нов чат',

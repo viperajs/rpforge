@@ -304,9 +304,9 @@ class StreamPlannerTest(unittest.TestCase):
         kind, result = events[-1]
         self.assertEqual(kind, "done")
         self.assertTrue(result["prompt"].startswith("PLAN TEXT"))
-        self.assertEqual(result["model"], ai_generator._SCRIPTFORGE_MODEL)
+        self.assertEqual(result["model"], ai_generator.PLAN_MODEL)
         self.assertEqual(result["usage"]["output_tokens"], 20)
-        self.assertEqual(captured["model"], ai_generator._SCRIPTFORGE_MODEL)
+        self.assertEqual(captured["model"], ai_generator.PLAN_MODEL)
 
     def test_first_plan_has_no_revision_block(self):
         _, captured = self._run(["PLAN"])
@@ -379,14 +379,14 @@ class StreamEditScriptTest(unittest.TestCase):
 
     def test_edit_budget_flags_resources_too_large_for_the_tier(self):
         big = [{"name": "client.lua", "content": "x" * 120_000}]
-        needed, allowed = ai_generator.edit_budget(big, "claude-sonnet-4-6")
+        needed, allowed = ai_generator.edit_budget(big, "claude-sonnet-5-5")
         self.assertGreater(needed, allowed)
-        needed, allowed = ai_generator.edit_budget(self.FILES, "claude-sonnet-4-6")
+        needed, allowed = ai_generator.edit_budget(self.FILES, "claude-sonnet-5-5")
         self.assertLess(needed, allowed)
 
     def test_generate_script_still_streams_through_shared_path(self):
         events, captured = self._run(lambda: ai_generator.stream_generate_script(
-            "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-4-6"))
+            "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-5-5"))
         self.assertIn("Drug lab with 3 stations", captured["messages"][0]["content"])
         self.assertNotIn("Revised specification", captured["messages"][0]["content"])
         self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])

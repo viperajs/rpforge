@@ -206,7 +206,7 @@ export default function Composer({
               >
                 {Object.entries(tiers).map(([key, opt]) => (
                   <option key={key} value={key}>
-                    {opt.label} · {creditsText(opt.credits)}{key === 'standard' ? ' ⚠' : ''}
+                    {opt.label} · {creditsText(opt.credits)}
                   </option>
                 ))}
               </select>
@@ -219,7 +219,6 @@ export default function Composer({
             : <><Icon name="sparkles" /> {t('chat.send')}</>}
         </button>
       </div>
-      {!converting && tier === 'standard' && <p role="alert" className="chat-warning">⚠ {t('sf.model.standard.issue')}</p>}
       {converting && from === '' && <p className="chat-warning">⚠ {t('chat.pickFrom')}</p>}
       {converting && from !== '' && from === framework && <p role="alert" className="chat-warning">⚠ {t('chat.sameFramework')}</p>}
       {converting && paidLocked && <p className="chat-warning">⚠ {t('chat.stillRunning')}</p>}

@@ -53,10 +53,28 @@ def make_user(db, credits=0, **kw):
 # ─── Tier config ──────────────────────────────────────────────────────────────
 
 class TierConfigTest(unittest.TestCase):
-    def test_standard_is_one_credit_sonnet(self):
+    def test_standard_is_one_credit_sonnet_5_5_with_explicit_high_effort(self):
         # Business constraint: Standard tier must stay 1 credit.
         self.assertEqual(model_tiers.tier_credits("standard"), 1)
-        self.assertEqual(model_tiers.tier_model("standard"), "claude-sonnet-4-6")
+        self.assertEqual(model_tiers.tier_model("standard"), "claude-sonnet-5-5")
+        self.assertEqual(model_tiers.tier_max_tokens("standard"), 16384)
+        # Sonnet 5.5 recalibrated its effort levels, so Standard sends "high" explicitly.
+        self.assertEqual(model_tiers.model_effort("claude-sonnet-5-5"), "high")
+        self.assertFalse(model_tiers.model_supports_temperature("claude-sonnet-5-5"))
+
+    def test_sonnet_5_5_pricing(self):
+        self.assertEqual(model_tiers.PRICING["claude-sonnet-5-5"],
+                         {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50})
+        usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000,
+                 "cache_read_input_tokens": 1_000_000, "cache_creation_input_tokens": 1_000_000}
+        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-sonnet-5-5", usage), 14.70)
+
+    def test_legacy_sonnet_4_6_generations_stay_standard_and_priced(self):
+        self.assertEqual(model_tiers.tier_for_model("claude-sonnet-4-6"), "standard")
+        self.assertGreater(model_tiers.usage_cost_usd("claude-sonnet-4-6", {"output_tokens": 1000}), 0)
+        # No longer a tier model, so it falls back to the default ceiling / no effort.
+        self.assertEqual(model_tiers.model_max_tokens("claude-sonnet-4-6"), 16384)
+        self.assertIsNone(model_tiers.model_effort("claude-sonnet-4-6"))
 
     def test_advanced_is_four_credit_opus(self):
         self.assertEqual(model_tiers.tier_credits("advanced"), 4)
@@ -89,11 +107,12 @@ class TierConfigTest(unittest.TestCase):
 
     def test_reverse_map(self):
         self.assertEqual(model_tiers.tier_for_model("claude-opus-4-8"), "advanced")
-        self.assertEqual(model_tiers.tier_for_model("claude-sonnet-4-6"), "standard")
+        self.assertEqual(model_tiers.tier_for_model("claude-sonnet-5-5"), "standard")
         self.assertIsNone(model_tiers.tier_for_model("claude-haiku-4-5"))
 
     def test_opus_rejects_sampling_params(self):
         self.assertFalse(model_tiers.model_supports_temperature("claude-opus-4-8"))
+        self.assertFalse(model_tiers.model_supports_temperature("claude-sonnet-5-5"))
         self.assertTrue(model_tiers.model_supports_temperature("claude-sonnet-4-6"))
 
 
@@ -191,7 +210,7 @@ class TierDeductionTest(unittest.TestCase):
         user = make_user(db, credits=5)
         main._reserve_credits(db, user, 1)                    # gate → 4
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
-                              credits_cost=1, model="claude-sonnet-4-6")
+                              credits_cost=1, model="claude-sonnet-5-5")
         self.assertEqual(user.credits, 4)
 
 
@@ -242,9 +261,13 @@ class OpusNoTemperatureTest(unittest.TestCase):
         self.assertNotIn("temperature", kw)  # Opus 4.8 400s on temperature
         self.assertEqual(kw["model"], "claude-opus-4-8")
 
-    def test_sonnet_keeps_temperature(self):
+    def test_sonnet_4_6_keeps_temperature(self):
         kw = self._capture_kwargs("claude-sonnet-4-6")
         self.assertIn("temperature", kw)
+
+    def test_sonnet_5_5_omits_temperature(self):
+        kw = self._capture_kwargs("claude-sonnet-5-5")
+        self.assertNotIn("temperature", kw)  # Sonnet 5.5 400s on non-default temperature
 
 
 # ─── Pro (Opus 5.5): effort + streaming + thinking-first response parsing ────────
@@ -341,6 +364,19 @@ class ProTierCallTest(unittest.TestCase):
         self.assertTrue(events[-1][1]["truncated"])
         self.assertEqual(events[-1][1]["usage"]["output_tokens"], 64000)
         self.assertTrue(any("max_tokens=64000 effort=medium" in line for line in logs.output))
+
+    def test_standard_sets_high_effort_and_streams(self):
+        block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
+        _, cap = self._run(model_tiers.tier_model("standard"), [block])
+        self.assertEqual(cap["model"], "claude-sonnet-5-5")
+        self.assertEqual(cap["used"], "stream")               # effort tiers stream
+        self.assertEqual(cap["output_config"], {"effort": "high"})
+        self.assertEqual(cap["max_tokens"], 16384)
+        self.assertNotIn("temperature", cap)
+        # Sonnet 5.5 400s on thinking {type: "disabled"} / budget_tokens and on
+        # forced tool_choice — so neither may ever be sent.
+        self.assertNotIn("thinking", cap)
+        self.assertNotIn("tool_choice", cap)
 
     def test_thinking_block_first_is_skipped(self):
         # Opus 5.5 has thinking always on → a thinking block precedes the text.
