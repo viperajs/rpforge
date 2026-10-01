@@ -40,6 +40,32 @@ tools/video/build.sh out.mp4 tall \
   "card:2.5:rpforge.co|No subscription. Prepaid credits.|TRY IT"
 ```
 
+## Анимация кадър по кадър (`frames.js`)
+
+За промо с движение, а не само карти + записи:
+
+```bash
+node tools/video/frames.js tools/video/scenes/promo.html promo/rpforge-promo.mp4
+node tools/video/frames.js tools/video/scenes/promo.html kadar.png --still 1.2   # един кадър
+```
+
+Сцената е HTML с `window.render(t)`: всеки елемент е чиста функция от
+времето, без CSS анимации и таймери. `frames.js` вика `render(i/fps)`, прави
+screenshot и го подава на ffmpeg — изходът е еднакъв при всяко пускане.
+`window.SFX` в същата сцена описва звуковите сигнали; `sfx.js` синтезира
+саундтрака от тях (без семпли — без copyright claim-ове).
+
+`scenes/promo.html` — 17.5 s, 1080x1920 (Shorts/TikTok/Reels). Първите 2 s са
+куката: от кадър 0 екранът е пълен с FiveM конзолни грешки, тресе се, и
+„STILL WRITING / LUA BY HAND?“ се стоварва с червен flash. Никакъв fade-in —
+зрителят решава дали да скролне за под секунда.
+
+`scenes/convert.html` — 17 s, Framework Converter. Кука: „YOUR SCRIPT: ESX“ се
+блъска в „YOUR SERVER: QBCORE“ → „WON'T START.“, после двете половини се
+отварят като врати към продукта; всеки ESX ред се „разбърква“ в QBCore реда си.
+
+Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.

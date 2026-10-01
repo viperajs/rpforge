@@ -1,0 +1,81 @@
+<!doctype html>
+<!--
+  Static social post (1080x1350, 4:5 feed) for the giveaway video.
+  Render: node ../frames.js giveaway-post.html out.png --still 0
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1350px;overflow:hidden;background:#0a0507}
+body{font-family:Inter,sans-serif;color:#f0f0f5;position:relative}
+.abs{position:absolute}
+.display{font-family:Outfit,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.9}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.gold{background:linear-gradient(180deg,#fde68a 0%,#f59e0b 45%,#f97316 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.center{left:0;right:0;text-align:center}
+#rays{width:2600px;height:2600px;left:-760px;top:-1000px;border-radius:50%;transform:rotate(6deg);
+  background:repeating-conic-gradient(from 0deg,rgba(249,115,22,.2) 0deg 9deg,transparent 9deg 22.5deg);
+  -webkit-mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.5) 22%,transparent 48%)}
+#glow{width:1200px;height:1200px;left:-60px;top:-300px;border-radius:50%;background:radial-gradient(circle,rgba(249,115,22,.42) 0%,rgba(239,68,68,.1) 35%,transparent 62%)}
+#fade{left:0;right:0;bottom:0;height:640px;background:linear-gradient(180deg,transparent,#07070b 45%)}
+.coin{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 35% 30%,#fde68a 0%,#f59e0b 40%,#ea580c 100%);box-shadow:inset 0 -6px 0 rgba(0,0,0,.18),0 10px 30px rgba(249,115,22,.4)}
+.coin svg{width:52%;height:52%}
+#tag{left:0;right:0;top:58px;text-align:center}
+#tag span{display:inline-flex;align-items:center;gap:14px;background:#ef4444;color:#fff;border-radius:16px;padding:12px 28px;transform:rotate(-3deg);
+  font-family:Outfit;font-weight:900;font-size:44px;letter-spacing:.05em;box-shadow:0 0 50px rgba(239,68,68,.55)}
+#six{top:150px;font-size:560px;line-height:.8;filter:drop-shadow(0 24px 50px rgba(0,0,0,.6))}
+#free{top:600px;font-size:128px;text-shadow:0 10px 40px rgba(0,0,0,.6)}
+#sub{top:732px;font-size:36px;font-weight:600;color:#d4d4d8}
+#sub b{color:#fff}
+#free .grad{text-shadow:none;filter:drop-shadow(0 10px 30px rgba(0,0,0,.5))}
+#steps{left:70px;right:70px;top:820px;display:flex;flex-direction:column;gap:16px}
+.st{display:flex;align-items:center;gap:26px;background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:26px;padding:20px 26px}
+.st .n{width:72px;height:72px;border-radius:20px;flex:none;display:flex;align-items:center;justify-content:center;font-family:Outfit;font-weight:900;font-size:42px;color:#fff;
+  background:linear-gradient(135deg,#f97316,#ef4444)}
+.st .t{font-family:Outfit;font-weight:800;font-size:40px;line-height:1.05}
+.st .t small{display:block;font-family:Inter;font-weight:600;font-size:25px;color:#71717a;margin-top:6px}
+.st .t small.disc{color:#a5b4fc;font-family:"JetBrains Mono",monospace;font-weight:600}
+#foot{left:70px;right:70px;bottom:44px;display:flex;align-items:center;justify-content:space-between}
+#brand{display:flex;align-items:center;gap:14px;font-family:Outfit;font-weight:900;font-size:44px}
+#brand img{width:80px;height:80px;mix-blend-mode:lighten;filter:contrast(1.14)}
+#url{background:linear-gradient(135deg,#f97316,#ef4444);border-radius:20px;padding:18px 32px;font-family:Outfit;font-weight:800;font-size:40px;
+  display:flex;align-items:center;gap:12px;box-shadow:0 0 40px rgba(249,115,22,.45)}
+</style>
+
+<div class="abs" id="glow"></div>
+<div class="abs" id="rays"></div>
+<div id="coins"></div>
+<div class="abs" id="fade"></div>
+
+<div class="abs" id="tag"><span>
+  <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>
+  7 DAYS ONLY</span></div>
+<div class="abs center display gold" id="six">6</div>
+<div class="abs center display" id="free">FREE <span class="grad">CREDITS</span></div>
+<div class="abs center" id="sub">for every <b>new RP Forge user</b> — that's <b>6 AI scripts</b></div>
+
+<div class="abs" id="steps">
+  <div class="st"><div class="n">1</div><div class="t">Sign up on the site<small>rpforge.co</small></div></div>
+  <div class="st"><div class="n">2</div><div class="t">Join our Discord<small class="disc">discord.gg/rfcWARKgpc</small></div></div>
+  <div class="st"><div class="n">3</div><div class="t">Post your username in <span class="grad">#verify</span><small>and the 6 credits are yours</small></div></div>
+</div>
+
+<div class="abs" id="foot">
+  <div id="brand"><img src="../../../frontend-react/public/icon-512.png">RP <span class="grad">FORGE</span></div>
+  <div id="url">rpforge.co
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+</div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1350, duration: 0, fps: 30 };
+const BOLT = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+// Coins frozen mid-burst around the 6 — kept out of the text column in the middle.
+const COINS = [[120, 230, 110, -20], [880, 200, 130, 25], [70, 520, 80, 15], [940, 480, 96, -30], [230, 90, 64, 10],
+  [800, 70, 70, -12], [20, 340, 56, 0], [1000, 330, 60, 22]];
+$('coins').innerHTML = COINS.map(([x, y, s, r]) =>
+  `<div class="coin" style="left:${x - s / 2}px;top:${y - s / 2}px;width:${s}px;height:${s}px;transform:rotate(${r}deg)">${BOLT}</div>`).join('');
+window.render = () => {};
+</script>

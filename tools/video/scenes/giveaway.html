@@ -1,0 +1,442 @@
+<!doctype html>
+<!--
+  RP Forge — "6 free credits for 7 days" giveaway, 1080x1920, rendered frame
+  by frame by ../frames.js (see promo.html for the frame-by-frame contract).
+
+  Timeline (seconds):
+    0.00–2.05  HOOK    a giant "6" slams in on a ray burst, credits fly out,
+                       "FREE CREDITS", "7 DAYS ONLY" stamp; camera dives into the 6
+    2.00–4.30  OFFER   "Every new user" — balance counts 0 → 6, "= 6 scripts"
+    4.25–6.80  STEP 1  Sign up on rpforge.co
+    6.75–9.30  STEP 2  Join our Discord
+    9.25–12.10 STEP 3  Post your username in #verify → +6 credits
+    12.05–14.60 RECAP  the three steps, checked
+    14.55–17.50 END    6 FREE CREDITS · 7 days only · rpforge.co + Discord
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.gold{background:linear-gradient(180deg,#fde68a 0%,#f59e0b 45%,#f97316 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.caret{display:inline-block;width:4px;height:44px;background:#f97316;vertical-align:-8px;margin-left:3px}
+.coin{width:120px;height:120px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 35% 30%,#fde68a 0%,#f59e0b 40%,#ea580c 100%);box-shadow:inset 0 -8px 0 rgba(0,0,0,.18),0 10px 30px rgba(249,115,22,.35)}
+.coin svg{width:52%;height:52%}
+
+/* ---------- background ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:200px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.16) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- HOOK ---------- */
+#hook{background:#0a0507;overflow:hidden}
+#rays{width:3200px;height:3200px;left:-1060px;top:-640px;border-radius:50%;
+  background:repeating-conic-gradient(from 0deg,rgba(249,115,22,.22) 0deg 9deg,transparent 9deg 22.5deg);
+  -webkit-mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.6) 25%,transparent 55%)}
+#hookGlow{width:1400px;height:1400px;left:-160px;top:260px;border-radius:50%;background:radial-gradient(circle,rgba(249,115,22,.45) 0%,rgba(239,68,68,.12) 35%,transparent 62%)}
+#six{left:0;right:0;top:300px;text-align:center;font-size:980px;line-height:.82;filter:drop-shadow(0 30px 60px rgba(0,0,0,.6))}
+#free{top:1150px;font-size:150px}
+#freeSub{top:1300px;font-size:150px}
+#tag{left:0;right:0;top:110px;text-align:center}
+#tag span{display:inline-flex;align-items:center;gap:18px;background:#ef4444;color:#fff;border-radius:20px;padding:16px 36px;
+  font-family:Outfit;font-weight:900;font-size:64px;letter-spacing:.04em;box-shadow:0 0 60px rgba(239,68,68,.6)}
+#coins .coin{position:absolute}
+#flash{inset:0;background:#fff7ed;pointer-events:none}
+
+/* ---------- OFFER ---------- */
+#oKick{top:300px;font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.24em;color:#fb923c}
+#oHead{top:380px;font-size:130px}
+#balance{left:140px;right:140px;top:760px;padding:50px 40px;display:flex;align-items:center;justify-content:center;gap:40px}
+#balNum{font-family:Outfit;font-weight:900;font-size:260px;line-height:1;letter-spacing:-.04em;min-width:170px;text-align:center}
+#balLab{font-size:44px;color:#a1a1aa;font-weight:600;line-height:1.2}
+#balLab b{display:block;color:#f0f0f5;font-size:64px;font-family:Outfit;font-weight:900}
+#oEq{top:1150px;font-size:54px;font-weight:600;color:#a1a1aa}
+#oEq b{color:#f0f0f5}
+#days{left:0;right:0;top:1270px;display:flex;justify-content:center;gap:18px}
+#days div{width:96px;height:96px;border-radius:24px;border:3px solid rgba(249,115,22,.4);display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:44px;color:#fb923c}
+
+/* ---------- STEPS ---------- */
+.stepNo{left:70px;top:210px;display:flex;align-items:center;gap:30px}
+.stepNo .n{width:150px;height:150px;border-radius:40px;background:linear-gradient(135deg,#f97316,#ef4444);display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:110px;color:#fff;box-shadow:0 20px 60px rgba(249,115,22,.45)}
+.stepNo .of{font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.2em;color:#71717a}
+.stepT{left:70px;right:70px;top:420px;font-size:118px}
+/* step 1: browser + sign-up card */
+#browser{left:80px;right:80px;top:760px;overflow:hidden}
+#urlbar{height:96px;display:flex;align-items:center;gap:16px;padding:0 28px;border-bottom:2px solid rgba(255,255,255,.06)}
+#urlbar i{width:18px;height:18px;border-radius:50%;display:block}
+#url{margin-left:18px;flex:1;height:60px;border-radius:30px;background:#13131a;display:flex;align-items:center;padding:0 28px;font-size:32px;color:#d4d4d8}
+#url b{color:#fb923c;font-weight:700}
+#signup{padding:48px 50px 54px}
+#signup h4{font-family:Outfit;font-weight:900;font-size:58px;margin-bottom:34px}
+.field{height:104px;border-radius:24px;background:#13131a;border:2px solid rgba(255,255,255,.1);display:flex;align-items:center;padding:0 30px;font-size:38px;color:#d4d4d8;margin-bottom:20px}
+.field .ph{color:#52525b}
+#suBtn{height:112px;border-radius:26px;margin-top:14px;background:linear-gradient(135deg,#f97316,#ef4444);display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:46px;color:#fff}
+/* step 2: discord invite */
+#invite{left:80px;right:80px;top:780px;padding:46px 46px 50px;background:#1e1f22;border:2px solid rgba(255,255,255,.06)}
+#invite .lab{font-size:28px;font-weight:800;letter-spacing:.08em;color:#b5bac1;text-transform:uppercase;margin-bottom:30px}
+#invRow{display:flex;align-items:center;gap:30px}
+#invIcon{width:150px;height:150px;border-radius:44px;background:#0d0d12;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none}
+#invIcon img{width:150px;height:150px;mix-blend-mode:lighten;filter:contrast(1.14)}
+#invName{font-family:Outfit;font-weight:900;font-size:58px}
+#invMeta{font-size:30px;color:#b5bac1;margin-top:8px;display:flex;align-items:center;gap:12px}
+#invMeta i{width:16px;height:16px;border-radius:50%;background:#23a55a;display:block}
+#joinBtn{margin-top:40px;height:116px;border-radius:22px;background:#5865f2;display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:48px;color:#fff}
+#invLink{top:1400px;font-size:44px;font-weight:700;color:#a5b4fc}
+/* step 3: #verify channel */
+#chan{left:60px;right:60px;top:700px;background:#313338;border:2px solid rgba(255,255,255,.06);overflow:hidden}
+#chanHead{height:100px;display:flex;align-items:center;gap:16px;padding:0 34px;border-bottom:2px solid rgba(0,0,0,.3);font-size:40px;font-weight:800}
+#chanHead span{color:#80848e;font-size:52px;font-weight:600}
+#msgs{padding:30px 34px 20px;min-height:430px}
+.msg{display:flex;gap:24px;margin-bottom:30px}
+.av{width:84px;height:84px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-family:Outfit;font-weight:900;font-size:40px;color:#fff}
+.who{font-size:32px;font-weight:800}
+.who small{font-size:24px;color:#80848e;font-weight:500;margin-left:12px}
+.txt{font-size:36px;color:#dbdee1;margin-top:6px;line-height:1.35}
+.bot{display:inline-block;background:#5865f2;color:#fff;font-size:20px;font-weight:800;border-radius:6px;padding:2px 10px;margin-left:10px;vertical-align:4px}
+#composer{margin:0 34px 34px;height:100px;border-radius:20px;background:#383a40;display:flex;align-items:center;padding:0 30px;font-size:36px;color:#dbdee1}
+#composer .ph{color:#6d6f78}
+#plus6{left:0;right:0;top:1440px;text-align:center}
+#plus6 span{display:inline-flex;align-items:center;gap:22px;background:rgba(34,197,94,.12);border:3px solid rgba(34,197,94,.45);color:#4ade80;border-radius:999px;
+  padding:20px 44px;font-family:Outfit;font-weight:900;font-size:60px}
+
+/* ---------- RECAP ---------- */
+#rHead{top:280px;font-size:120px}
+.rrow{left:80px;right:80px;padding:38px 40px;display:flex;align-items:center;gap:34px}
+.rrow .n{width:96px;height:96px;border-radius:28px;flex:none;display:flex;align-items:center;justify-content:center;font-family:Outfit;font-weight:900;font-size:56px;
+  background:linear-gradient(135deg,rgba(249,115,22,.22),rgba(239,68,68,.12));border:2px solid rgba(249,115,22,.4);color:#fb923c}
+.rrow .t{font-family:Outfit;font-weight:800;font-size:50px;line-height:1.1}
+.rrow .t small{display:block;font-family:Inter;font-weight:600;font-size:30px;color:#71717a;margin-top:8px}
+.rrow .ck{margin-left:auto;width:72px;height:72px;border-radius:50%;flex:none;background:rgba(34,197,94,.16);display:flex;align-items:center;justify-content:center}
+
+/* ---------- END ---------- */
+#eSix{top:330px;font-size:420px}
+#eFree{top:700px;font-size:120px}
+#eDays{left:0;right:0;top:900px;text-align:center}
+#eDays span{display:inline-block;background:#ef4444;color:#fff;border-radius:18px;padding:12px 32px;font-family:Outfit;font-weight:900;font-size:50px;letter-spacing:.06em}
+#cta{left:0;right:0;top:1110px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:32px 60px;font-family:Outfit;font-weight:800;font-size:58px}
+#eDisc{top:1300px;font-size:40px;font-weight:700;color:#a5b4fc}
+#eLogo{left:0;right:0;top:1400px;display:flex;align-items:center;justify-content:center;gap:20px;font-family:Outfit;font-weight:900;font-size:56px}
+#eLogo img{width:110px;height:110px;mix-blend-mode:lighten;filter:contrast(1.14)}
+</style>
+
+<!-- ======================= PRODUCT SCENES ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- OFFER -->
+  <div class="scene" id="offer">
+    <div class="abs center" id="oKick">FOR THE NEXT 7 DAYS</div>
+    <div class="abs center display" id="oHead">Every <span class="grad">new</span><br>RP Forge user</div>
+    <div class="abs card" id="balance">
+      <div class="coin" id="balCoin" style="width:150px;height:150px"><svg viewBox="0 0 24 24" fill="#fff"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div>
+      <div id="balNum" class="gold">0</div>
+      <div id="balLab">free<b>credits</b></div>
+    </div>
+    <div class="abs center" id="oEq">That's <b>6 scripts</b> on Standard</div>
+    <div id="days" class="abs"></div>
+  </div>
+
+  <!-- STEP 1 -->
+  <div class="scene" id="s1">
+    <div class="abs stepNo"><div class="n">1</div><div class="of">STEP 1 OF 3</div></div>
+    <div class="abs display stepT">Sign up on<br><span class="grad">the site</span></div>
+    <div class="abs card" id="browser">
+      <div id="urlbar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i>
+        <div id="url"><b>rpforge.co</b></div></div>
+      <div id="signup">
+        <h4>Create your account</h4>
+        <div class="field" id="fEmail"></div>
+        <div class="field" id="fPass"></div>
+        <div id="suBtn">Create account</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 2 -->
+  <div class="scene" id="s2">
+    <div class="abs stepNo"><div class="n">2</div><div class="of">STEP 2 OF 3</div></div>
+    <div class="abs display stepT">Join our<br><span style="color:#818cf8">Discord</span></div>
+    <div class="abs card" id="invite">
+      <div class="lab">You've been invited to join a server</div>
+      <div id="invRow">
+        <div id="invIcon"><img src="../../../frontend-react/public/icon-512.png"></div>
+        <div><div id="invName">RP Forge</div><div id="invMeta"><i></i>Community · FiveM devs</div></div>
+      </div>
+      <div id="joinBtn">Join Server</div>
+    </div>
+    <div class="abs center mono" id="invLink">discord.gg/rfcWARKgpc</div>
+  </div>
+
+  <!-- STEP 3 -->
+  <div class="scene" id="s3">
+    <div class="abs stepNo"><div class="n">3</div><div class="of">STEP 3 OF 3</div></div>
+    <div class="abs display stepT" style="font-size:96px">Post your username<br>in <span class="grad">#verify</span></div>
+    <div class="abs card" id="chan">
+      <div id="chanHead"><span>#</span>verify</div>
+      <div id="msgs"></div>
+      <div id="composer"></div>
+    </div>
+    <div class="abs" id="plus6"><span>
+      <svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      +6 credits</span></div>
+  </div>
+
+  <!-- RECAP -->
+  <div class="scene" id="recap">
+    <div class="abs center display" id="rHead">That's <span class="grad">it.</span></div>
+    <div class="abs card rrow" id="r1" style="top:560px"><div class="n">1</div><div class="t">Sign up<small>rpforge.co</small></div><div class="ck"></div></div>
+    <div class="abs card rrow" id="r2" style="top:800px"><div class="n">2</div><div class="t">Join our Discord<small>discord.gg/rfcWARKgpc</small></div><div class="ck"></div></div>
+    <div class="abs card rrow" id="r3" style="top:1040px"><div class="n">3</div><div class="t">Post your username<small>in #verify</small></div><div class="ck"></div></div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <div class="abs center display gold" id="eSix">6</div>
+    <div class="abs center display" id="eFree">FREE <span class="grad">CREDITS</span></div>
+    <div class="abs" id="eDays"><span>7 DAYS ONLY</span></div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+    <div class="abs center mono" id="eDisc">discord.gg/rfcWARKgpc</div>
+    <div class="abs" id="eLogo"><img src="../../../frontend-react/public/icon-512.png">RP <span class="grad">FORGE</span></div>
+  </div>
+</div>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs" id="rays"></div>
+  <div class="abs" id="hookGlow"></div>
+  <div id="coins"></div>
+  <div class="abs display gold" id="six">6</div>
+  <div class="abs center display" id="free">FREE</div>
+  <div class="abs center display grad" id="freeSub">CREDITS</div>
+  <div class="abs" id="tag"><span>
+    <svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>
+    7 DAYS ONLY</span></div>
+  <div class="abs" id="flash"></div>
+</div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 17.5, fps: 30 };
+const BOLT = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+const CHECK = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+// ---------- HOOK ----------
+const SIX_T = 0.0, FREE_T = 0.3, CRED_T = 0.5, TAG_T = 0.95, DIVE_A = 1.65, DIVE_B = 2.05;
+// Coins burst out of the 6 in two waves; each flies on a fixed (hashed) path.
+const COINS = Array.from({ length: 26 }, (_, i) => {
+  const ang = hash(i * 1.7) * Math.PI * 2, sp = 900 + hash(i * 2.3) * 1300;
+  return { t0: i < 14 ? 0.02 : FREE_T, ang, sp, size: 70 + hash(i * 3.1) * 90, spin: (hash(i * 4.7) - .5) * 900 };
+});
+$('coins').innerHTML = COINS.map((c, i) => `<div class="coin" id="k${i}" style="width:${c.size}px;height:${c.size}px">${BOLT}</div>`).join('');
+
+// ---------- OFFER ----------
+const COUNT_A = 2.75, COUNT_B = 3.45;
+$('days').innerHTML = Array.from({ length: 7 }, (_, i) => `<div id="day${i}">${i + 1}</div>`).join('');
+
+// ---------- STEPS ----------
+const EMAIL = 'you@yourserver.gg', EMAIL_A = 5.0, EMAIL_B = 5.65, PASS_A = 5.75, PASS_B = 6.05, SIGNUP_T = 6.25;
+const JOIN_T = 8.55;
+const USERNAME = 'my RP Forge username: yourname', MSG_A = 10.0, MSG_B = 10.9, SEND_T = 11.05, BOT_T = 11.35, PLUS_T = 11.5;
+
+// ---------- RECAP ----------
+const RECAP = [['r1', 12.3], ['r2', 12.55], ['r3', 12.8]];
+const RECAP_CK = [13.15, 13.35, 13.55];
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+const typed = (txt, t, a, b) => txt.slice(0, Math.round(txt.length * prog(t, a, b)));
+const keys = (txt, a, b) => [...txt].map((c, i) => ({ t: a + (b - a) * i / txt.length, k: 'key' })).filter((_, i) => txt[i] !== ' ');
+// Button press: down over 80ms, then spring back.
+const press = (t, at) => (t < at ? 0 : t < at + .08 ? prog(t, at, at + .08) : 1 - easeOutBack(prog(t, at + .08, at + .4), 2.4));
+
+// ---------- sound cues (read by ../sfx.js) ----------
+window.SFX = [
+  { t: SIX_T, k: 'hit' }, { t: FREE_T, k: 'impact' }, { t: CRED_T, k: 'thump' }, { t: TAG_T, k: 'stamp' }, { t: TAG_T, k: 'thump' },
+  ...[0.04, 0.1, 0.18, 0.32, 0.38, 0.46].map((t, n) => ({ t, k: 'blip', n: n + 2 })),
+  { t: DIVE_A - .3, k: 'riser', d: .4 }, { t: DIVE_A + .1, k: 'whoosh' },
+  ...Array.from({ length: 6 }, (_, n) => ({ t: COUNT_A + (COUNT_B - COUNT_A) * (n + 1) / 6, k: 'blip', n })),
+  { t: COUNT_B + .02, k: 'chime' },
+  { t: 4.25, k: 'whoosh' }, ...keys(EMAIL, EMAIL_A, EMAIL_B), ...keys('••••••••', PASS_A, PASS_B), { t: SIGNUP_T, k: 'pop' },
+  { t: 6.75, k: 'whoosh' }, { t: JOIN_T, k: 'pop' }, { t: JOIN_T + .25, k: 'chime' },
+  { t: 9.25, k: 'whoosh' }, ...keys(USERNAME, MSG_A, MSG_B), { t: SEND_T, k: 'pop' }, { t: BOT_T, k: 'blip', n: 4 },
+  { t: PLUS_T, k: 'chime' }, { t: PLUS_T, k: 'thump' },
+  { t: 12.05, k: 'whoosh' }, ...RECAP.map(([, t]) => ({ t, k: 'thump' })), ...RECAP_CK.map((t, n) => ({ t, k: 'blip', n: n + 3 })),
+  { t: 14.55, k: 'whoosh' }, { t: 14.65, k: 'hit' }, { t: 15.0, k: 'stamp' },
+  { k: 'beat', t: 2.05, end: 14.55, bpm: 120 },
+];
+
+// A scene that enters from below and leaves upward. Returns false when hidden.
+function sceneIO(id, t, a, b) {
+  if (!show($(id), t, a, b)) return false;
+  const inn = easeOutCubic(prog(t, a, a + .35)), out = easeInCubic(prog(t, b - .3, b));
+  style($(id), { opacity: inn * (1 - out), transform: `translateY(${(1 - inn) * 180 - out * 160}px) scale(${1 - out * .05})` });
+  return true;
+}
+const rise = (el, t, a, d = 120) => { const p = easeOutCubic(prog(t, a, a + .35)); style(el, { opacity: p, transform: `translateY(${(1 - p) * d}px)` }); };
+
+// =====================================================================
+window.render = function (t) {
+  // ---------------- HOOK 0–2.05 ----------------
+  if (show($('hook'), t, 0, DIVE_B)) {
+    const dive = easeInCubic(prog(t, DIVE_A, DIVE_B));
+    const kick = Math.max(Math.exp(-t * 8), t >= FREE_T ? .7 * Math.exp(-(t - FREE_T) * 10) : 0, t >= TAG_T ? .5 * Math.exp(-(t - TAG_T) * 12) : 0);
+    const amp = 3 + 30 * kick;
+    style($('hook'), { transform: `translate(${noise(t * 30, 1) * amp}px,${noise(t * 30, 2) * amp}px)` });
+    style($('rays'), { transform: `rotate(${t * 40}deg) scale(${1 + .1 * Math.sin(t * 4)})` });
+    style($('hookGlow'), { opacity: .7 + .3 * Math.sin(t * 9) });
+
+    // The 6: slams from huge at frame 0, breathes, then the camera dives into it.
+    const sp = prog(t, SIX_T, SIX_T + .22);
+    style($('six'), { transform: `scale(${lerp(1.7, 1, easeOutBack(sp, 1.3)) * (1 + .02 * Math.sin(t * 7)) * (1 + dive * 9)})`,
+      transformOrigin: '50% 45%', opacity: 1 - prog(t, DIVE_B - .12, DIVE_B) });
+    const fp = prog(t, FREE_T, FREE_T + .2), cp = prog(t, CRED_T, CRED_T + .2);
+    style($('free'), { opacity: t < FREE_T ? 0 : clamp(1 - dive * 4), transform: `scale(${lerp(2, 1, easeOutBack(fp, 1.4))}) translateY(${dive * 500}px)` });
+    style($('freeSub'), { opacity: t < CRED_T ? 0 : clamp(1 - dive * 4), transform: `scale(${lerp(2, 1, easeOutBack(cp, 1.4))}) translateY(${dive * 600}px)` });
+    const tp = prog(t, TAG_T, TAG_T + .16);
+    style($('tag'), { opacity: t < TAG_T ? 0 : clamp(1 - dive * 4), transform: `scale(${lerp(2.4, 1, easeOutCubic(tp))}) rotate(${lerp(-12, -3, tp)}deg) translateY(${-dive * 400}px)` });
+
+    COINS.forEach((c, i) => {
+      const el = $('k' + i), dt = t - c.t0;
+      if (dt < 0) { el.style.opacity = 0; return; }
+      // Ballistic: fast out, slowed by drag, pulled down by gravity.
+      const d = c.sp * (1 - Math.exp(-dt * 3)) / 3 * 2.2;
+      const x = 540 + Math.cos(c.ang) * d - c.size / 2, y = 900 + Math.sin(c.ang) * d + 900 * dt * dt - c.size / 2;
+      style(el, { left: x + 'px', top: y + 'px', opacity: clamp(dt * 12) * (1 - dive), transform: `rotate(${c.spin * dt}deg) scale(${clamp(.4 + dt * 4, 0, 1)})` });
+    });
+    // Orange-white flash as the camera passes through the 6.
+    style($('flash'), { opacity: prog(t, DIVE_B - .14, DIVE_B) * .95 });
+  }
+
+  // ---------------- BACKGROUND ----------------
+  if (!show($('product'), t, 1.95, 99)) return;
+  style($('bgGlow'), { transform: `translate(${noise(t * .4, 9) * 60}px,${noise(t * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+  DOTS.forEach((d, i) => {
+    const y = ((d.y - t * d.sp) % 1920 + 1920) % 1920;
+    style($('d' + i), { left: d.x + Math.sin(t * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+      opacity: d.o * (.6 + .4 * Math.sin(t * 2 + d.ph)) });
+  });
+
+  // ---------------- OFFER 2.0–4.3 ----------------
+  if (show($('offer'), t, 1.95, 4.3)) {
+    const out = easeInCubic(prog(t, 4.0, 4.3)), inn = easeOutCubic(prog(t, 1.95, 2.3));
+    // Comes out of the flash: starts slightly zoomed, settles.
+    style($('offer'), { opacity: 1 - out, transform: `scale(${lerp(1.15, 1, inn)}) translateY(${-out * 200}px)` });
+    const k = easeOutExpo(prog(t, 2.05, 2.4));
+    style($('oKick'), { opacity: k, letterSpacing: `${lerp(.6, .24, k)}em` });
+    rise($('oHead'), t, 2.15);
+    const bp = prog(t, 2.45, 2.8);
+    style($('balance'), { opacity: clamp(bp * 2), transform: `scale(${lerp(.6, 1, easeOutBack(bp, 1.6))})` });
+    const n = Math.floor(6 * prog(t, COUNT_A, COUNT_B) + 1e-6);
+    $('balNum').textContent = n;
+    const bump = t > COUNT_A ? Math.exp(-((t - COUNT_A) % ((COUNT_B - COUNT_A) / 6)) * 18) : 0;
+    style($('balNum'), { transform: `scale(${1 + .12 * bump * (n < 6 ? 1 : 0) + (t > COUNT_B ? .15 * Math.exp(-(t - COUNT_B) * 6) : 0)})` });
+    style($('balCoin'), { transform: `rotateY(${t > COUNT_A ? (t - COUNT_A) * 720 : 0}deg)` });
+    rise($('oEq'), t, 3.5, 60);
+    // Seven day pips light up in a quick sweep.
+    for (let i = 0; i < 7; i++) {
+      const p = prog(t, 3.55 + i * .05, 3.75 + i * .05);
+      style($('day' + i), { opacity: clamp(p * 3), transform: `translateY(${(1 - easeOutBack(p)) * 60}px)`,
+        background: p >= 1 ? 'rgba(249,115,22,.15)' : 'transparent' });
+    }
+  }
+
+  // ---------------- STEP 1 4.25–6.8 ----------------
+  if (sceneIO('s1', t, 4.25, 6.8)) {
+    rise($('browser'), t, 4.5, 200);
+    const e = typed(EMAIL, t, EMAIL_A, EMAIL_B), p = typed('••••••••', t, PASS_A, PASS_B);
+    $('fEmail').innerHTML = t < EMAIL_A ? '<span class="ph">Email</span>' : esc(e) + (t < PASS_A ? '<span class="caret"></span>' : '');
+    $('fPass').innerHTML = t < PASS_A ? '<span class="ph">Password</span>' : p + (t < SIGNUP_T ? '<span class="caret"></span>' : '');
+    style($('fEmail'), { borderColor: t >= EMAIL_A && t < PASS_A ? '#f97316' : 'rgba(255,255,255,.1)' });
+    style($('fPass'), { borderColor: t >= PASS_A && t < SIGNUP_T ? '#f97316' : 'rgba(255,255,255,.1)' });
+    const done = t >= SIGNUP_T + .15;
+    $('suBtn').innerHTML = done ? `${CHECK.replace(/#4ade80/, '#fff')}&nbsp;Account created` : 'Create account';
+    style($('suBtn'), { transform: `scale(${1 - .06 * press(t, SIGNUP_T)})`, background: done ? '#16a34a' : 'linear-gradient(135deg,#f97316,#ef4444)' });
+  }
+
+  // ---------------- STEP 2 6.75–9.3 ----------------
+  if (sceneIO('s2', t, 6.75, 9.3)) {
+    const ip = prog(t, 7.1, 7.5);
+    style($('invite'), { opacity: clamp(ip * 2), transform: `scale(${lerp(.8, 1, easeOutBack(ip, 1.6))})` });
+    rise($('invLink'), t, 7.6, 50);
+    const joined = t >= JOIN_T + .15;
+    const glow = t > 7.9 && t < JOIN_T ? .5 + .5 * Math.sin((t - 7.9) * 12) : 0;
+    $('joinBtn').innerHTML = joined ? `${CHECK.replace(/#4ade80/, '#fff')}&nbsp;Joined` : 'Join Server';
+    style($('joinBtn'), { transform: `scale(${1 - .06 * press(t, JOIN_T)})`, background: joined ? '#23a55a' : '#5865f2',
+      boxShadow: `0 0 ${glow * 50}px rgba(88,101,242,${glow * .7})` });
+  }
+
+  // ---------------- STEP 3 9.25–12.1 ----------------
+  if (sceneIO('s3', t, 9.25, 12.1)) {
+    rise($('chan'), t, 9.55, 200);
+    const msgs = [];
+    if (t >= SEND_T) {
+      const p = easeOutCubic(prog(t, SEND_T, SEND_T + .2));
+      msgs.push(`<div class="msg" style="opacity:${p};transform:translateY(${(1 - p) * 30}px)"><div class="av" style="background:#f97316">Y</div>
+        <div><div class="who">you <small>Today at 18:04</small></div><div class="txt">${esc(USERNAME)}</div></div></div>`);
+    }
+    if (t >= BOT_T) {
+      const p = easeOutCubic(prog(t, BOT_T, BOT_T + .2));
+      msgs.push(`<div class="msg" style="opacity:${p};transform:translateY(${(1 - p) * 30}px)"><div class="av" style="background:#0d0d12;overflow:hidden">
+        <img src="../../../frontend-react/public/icon-512.png" style="width:84px;height:84px;mix-blend-mode:lighten"></div>
+        <div><div class="who" style="color:#fb923c">RP Forge<span class="bot">TEAM</span></div><div class="txt">Verified ✅ 6 free credits added to your account</div></div></div>`);
+    }
+    $('msgs').innerHTML = msgs.join('');
+    const m = typed(USERNAME, t, MSG_A, MSG_B);
+    $('composer').innerHTML = t < MSG_A || t >= SEND_T ? '<span class="ph">Message #verify</span>' : esc(m) + '<span class="caret"></span>';
+    const pp = prog(t, PLUS_T, PLUS_T + .3);
+    style($('plus6'), { opacity: clamp(pp * 3), transform: `scale(${t < PLUS_T ? 0 : lerp(.3, 1, easeOutBack(pp, 2.4))})` });
+  }
+
+  // ---------------- RECAP 12.05–14.6 ----------------
+  if (sceneIO('recap', t, 12.05, 14.6)) {
+    rise($('rHead'), t, 12.1, 80);
+    RECAP.forEach(([id, a], i) => {
+      const p = prog(t, a, a + .35);
+      style($(id), { opacity: clamp(p * 2.5), transform: `translateX(${(i % 2 ? 1 : -1) * (1 - easeOutBack(p, 1.2)) * 900}px)` });
+      const ck = $(id).querySelector('.ck'), c = prog(t, RECAP_CK[i], RECAP_CK[i] + .2);
+      ck.innerHTML = t >= RECAP_CK[i] ? CHECK : '';
+      style(ck, { transform: `scale(${t < RECAP_CK[i] ? 0 : lerp(1.6, 1, easeOutCubic(c))})` });
+    });
+  }
+
+  // ---------------- END 14.55–17.5 ----------------
+  if (show($('end'), t, 14.55, 99)) {
+    const s = prog(t, 14.6, 14.85);
+    style($('eSix'), { opacity: clamp(s * 3), transform: `scale(${lerp(2.4, 1, easeOutBack(s, 1.3)) * (1 + .02 * Math.sin(t * 6))})` });
+    const f = prog(t, 14.75, 15.0);
+    style($('eFree'), { opacity: clamp(f * 3), transform: `scale(${lerp(1.8, 1, easeOutBack(f, 1.3))})` });
+    const d = prog(t, 15.0, 15.15);
+    style($('eDays'), { opacity: t < 15 ? 0 : 1, transform: `scale(${lerp(2.2, 1, easeOutCubic(d))}) rotate(${lerp(-10, -3, d)}deg)` });
+    const c = prog(t, 15.35, 15.75), pulse = t > 15.75 ? .5 + .5 * Math.sin((t - 15.75) * 5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < 15.35 ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+    rise($('eDisc'), t, 15.6, 40);
+    rise($('eLogo'), t, 15.8, 40);
+  }
+};
+</script>
