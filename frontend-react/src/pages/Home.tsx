@@ -4,26 +4,34 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import hljs from 'highlight.js/lib/core';
 import { apiFetch } from '../lib/api';
-import { parseCatalog, type Catalog, type PackKey } from '../lib/catalog';
+import { formatPrice as euro, parseCatalog, starterOffer, type Catalog, type PackKey } from '../lib/catalog';
+import { useT } from '../lib/i18n';
 import lua from 'highlight.js/lib/languages/lua';
 
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
 
+// Descriptions are i18n keys (lib/i18n.tsx).
 const FEATURES = [
-  { icon: <Icon name="code" />, title: 'FiveM Script Generator', desc: 'Generate complete Lua scripts for ESX, QBCore, or Standalone with custom features from a plain-English description.', tags: ['ESX', 'QBCore', 'Standalone'] },
-  { icon: <Icon name="convert" />, title: 'Framework Converter', desc: 'Paste any FiveM script and convert it between ESX, QBCore, and Standalone automatically — no manual rewriting.', tags: ['Auto Convert', 'Preserve Logic'] },
+  { icon: <Icon name="code" />, title: 'FiveM Script Generator', desc: 'home.feature.script.desc', tags: ['ESX', 'QBCore', 'Qbox', 'Standalone'] },
+  { icon: <Icon name="convert" />, title: 'Framework Converter', desc: 'home.feature.convert.desc', tags: ['Auto Convert', 'Preserve Logic'] },
 ];
 
 // Prices come from GET /credits/packs (backend pricing.py) — the same source
 // as the Pricing page, so the two can never show different numbers.
-const PLANS: { key: PackKey; name: string; blurb: string; bullets: string[]; popular: boolean; cta: string }[] = [
-  { key: 'starter', name: 'Starter', blurb: 'Try the full toolkit on a real project.', bullets: ['All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], popular: false, cta: 'Get 10 Credits' },
-  { key: 'builder', name: 'Builder', blurb: 'For servers that ship every week.',       bullets: ['All generators unlocked', 'Credits never expire'], popular: true,  cta: 'Get 50 Credits' },
-  { key: 'studio',  name: 'Studio',  blurb: 'For networks and RP studios.',            bullets: ['All generators unlocked', 'Credits never expire'], popular: false, cta: 'Get 150 Credits' },
+const PLANS: { key: PackKey; name: string; credits: number; blurb: string; bullets: string[]; featured: boolean }[] = [
+  { key: 'starter', name: 'Starter', credits: 10,  blurb: 'Try the full toolkit on a real project.', bullets: ['All generators unlocked', 'Auto-validated scripts', 'Credits never expire'], featured: false },
+  { key: 'builder', name: 'Builder', credits: 50,  blurb: 'For servers that ship every week.',       bullets: ['All generators unlocked', 'Credits never expire'], featured: true },
+  { key: 'studio',  name: 'Studio',  credits: 150, blurb: 'For networks and RP studios.',            bullets: ['All generators unlocked', 'Credits never expire'], featured: false },
 ];
 
-const euro = (cents: number, currency: string) =>
-  new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100);
+/**
+ * Gameplay video slot for the demo section. Unset (the default) renders nothing
+ * — the code window stands alone. To show a video, set VITE_DEMO_VIDEO_SRC (and
+ * ideally VITE_DEMO_VIDEO_POSTER, a still shown before playback) in the
+ * frontend env and rebuild.
+ */
+const DEMO_VIDEO_SRC: string = import.meta.env.VITE_DEMO_VIDEO_SRC || '';
+const DEMO_VIDEO_POSTER: string = import.meta.env.VITE_DEMO_VIDEO_POSTER || '';
 
 /** Price-derived bullets: per-credit cost and volume saving vs Starter at the prices that currently apply. */
 function priceBullets(catalog: Catalog, key: PackKey): string[] {
@@ -217,6 +225,7 @@ function ScriptPreview() {
 }
 
 export default function Home() {
+  const t = useT();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   useEffect(() => {
     apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data))).catch(() => setCatalog(null));
@@ -225,7 +234,7 @@ export default function Home() {
   return (
     <>
       {/* HERO */}
-      <section className="hero-gradient relative pt-24 pb-20 px-4 text-center overflow-hidden">
+      <section className="hero-gradient relative pt-8 sm:pt-10 pb-6 px-4 text-center overflow-hidden">
         <div className="absolute inset-0 pointer-events-none" aria-hidden>
           <div
             className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full"
@@ -238,8 +247,9 @@ export default function Home() {
           {[
             { x: 'top-16 right-20', s: 'w-2 h-2',     c: 'bg-orange-500', o: 50, d: 0 },
             { x: 'top-32 left-16',  s: 'w-1.5 h-1.5', c: 'bg-red-500',    o: 40, d: 0.7 },
-            { x: 'bottom-24 left-32', s: 'w-1 h-1',   c: 'bg-orange-400', o: 30, d: 1.4 },
-            { x: 'bottom-16 right-40', s: 'w-1.5 h-1.5', c: 'bg-orange-500', o: 35, d: 0.3 },
+            // Below sm the hero's bottom edge is the button stack — keep these off it.
+            { x: 'bottom-24 left-32 hidden sm:block', s: 'w-1 h-1',   c: 'bg-orange-400', o: 30, d: 1.4 },
+            { x: 'bottom-16 right-40 hidden sm:block', s: 'w-1.5 h-1.5', c: 'bg-orange-500', o: 35, d: 0.3 },
           ].map((d, i) => (
             <div
               key={i}
@@ -255,23 +265,22 @@ export default function Home() {
           transition={{ duration: 0.6 }}
           className="relative max-w-4xl mx-auto"
         >
-          <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-8 tracking-wide uppercase font-display">
+          <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-5 tracking-wide uppercase font-display">
             <span className="w-1.5 h-1.5 bg-orange-400 rounded-full animate-pulse" />
             AI-Powered · Built for FiveM
           </div>
 
-          <h1 className="text-[clamp(2.8rem,9vw,6rem)] font-black leading-[0.92] tracking-tighter mb-7 font-display">
+          <h1 className="text-[clamp(2.8rem,min(9vw,11vh),6rem)] font-black leading-[0.92] tracking-tighter mb-5 font-display">
             <span style={{ color: '#f0f0f5' }}>Build Your</span><br />
             <span className="text-gradient">FiveM Server</span><br />
             <span style={{ color: '#f0f0f5' }}>with AI</span>
           </h1>
 
-          <p className="text-lg sm:text-xl text-[#71717a] max-w-2xl mx-auto mb-10 leading-relaxed">
-            Generate immersive lore, cinematic missions, memorable NPCs, and FiveM scripts —
-            everything your roleplay server needs, in seconds.
+          <p className="text-lg sm:text-xl text-[#71717a] max-w-2xl mx-auto mb-6 leading-relaxed">
+            {t('home.hero.subtitle')}
           </p>
 
-          <div className="flex flex-col sm:flex-row gap-3 justify-center mb-10">
+          <div className="flex flex-col sm:flex-row gap-3 justify-center mb-4">
             <Link to="/scriptforge" className="btn-primary text-base px-8 py-3.5 glow-pulse">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -281,8 +290,76 @@ export default function Home() {
             <a href="#demo" className="btn-outline text-base px-8 py-3.5">See It In Action ↓</a>
           </div>
 
-          <p className="text-[#3f3f50] text-sm">No subscription · Generations from 1 credit · Credits never expire</p>
+          <p className="text-[#3f3f50] text-sm">{t('home.hero.note')}</p>
         </motion.div>
+      </section>
+
+      {/* DEMO — straight under the hero buttons so the code window starts above
+          the fold on a 1366×768 laptop. "See It In Action ↓" scrolls here. */}
+      <section id="demo" className="scroll-mt-20 pb-24 px-4">
+        <div className="max-w-5xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.15 }}
+            className="text-center mb-4"
+          >
+            <h2 className="text-xl sm:text-2xl font-black tracking-tight font-display">
+              See It In Action
+            </h2>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.2 }}
+            className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center gap-2 px-5 py-3.5 border-b border-white/[0.07] bg-[#0a0a10]">
+              <div className="w-3 h-3 rounded-full bg-red-500/60" />
+              <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
+              <div className="w-3 h-3 rounded-full bg-green-500/60" />
+              <span className="ml-3 truncate text-[#71717a] text-xs font-mono">
+                ScriptForge · QBCore · Police Alert
+              </span>
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                <span className="text-green-400 text-xs font-semibold font-display">Validated</span>
+              </div>
+            </div>
+
+            <ScriptPreview />
+
+            <div className="grid gap-3 border-t border-white/[0.07] px-6 py-5 sm:grid-cols-3">
+              {SCRIPT_HIGHLIGHTS.map((item) => (
+                <div key={item} className="flex items-start gap-2 text-xs text-[#a1a1aa]">
+                  <span className="text-orange-400"><Icon name="check" /></span>
+                  <span>{item}</span>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+
+          {/* GAMEPLAY VIDEO SLOT — renders only when VITE_DEMO_VIDEO_SRC is set
+              (see DEMO_VIDEO_SRC above). No placeholder: unset means no video. */}
+          {DEMO_VIDEO_SRC && (
+            <motion.div {...fadeUp} className="mt-8 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0d13] shadow-2xl">
+              <video
+                src={DEMO_VIDEO_SRC}
+                poster={DEMO_VIDEO_POSTER || undefined}
+                controls
+                muted
+                playsInline
+                preload="none"
+                className="block w-full"
+              />
+            </motion.div>
+          )}
+
+          <div className="text-center mt-8">
+            <Link to="/scriptforge" className="btn-primary px-8 py-3.5">Generate Your Own Script →</Link>
+          </div>
+        </div>
 
         <motion.div
           {...fadeUp}
@@ -339,10 +416,10 @@ export default function Home() {
               >
                 <div className="feature-icon mb-5">{f.icon}</div>
                 <h3 className="font-bold text-lg mb-2 text-[#f0f0f5] font-display">{f.title}</h3>
-                <p className="text-[#71717a] text-sm leading-relaxed mb-4">{f.desc}</p>
+                <p className="text-[#71717a] text-sm leading-relaxed mb-4">{t(f.desc)}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {f.tags.map((t) => (
-                    <span key={t} className="badge badge-amber">{t}</span>
+                  {f.tags.map((tag) => (
+                    <span key={tag} className="badge badge-amber">{tag}</span>
                   ))}
                 </div>
               </motion.div>
@@ -389,56 +466,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* DEMO */}
-      <section id="demo" className="py-24 px-4">
-        <div className="max-w-5xl mx-auto">
-          <motion.div {...fadeUp} className="text-center mb-14">
-            <div className="inline-block text-[#f97316] text-xs font-bold uppercase tracking-widest mb-4 px-3 py-1 rounded-full border border-orange-500/20 bg-orange-500/[0.08] font-display">
-              Live Output
-            </div>
-            <h2 className="text-3xl sm:text-4xl font-black mb-4 tracking-tight font-display">
-              See It In Action
-            </h2>
-            <p className="text-[#71717a]">
-              A complete FiveM resource generated from one sentence — validated and ready to deploy.
-            </p>
-          </motion.div>
-
-          <motion.div
-            {...fadeUp}
-            className="bg-[#0d0d13] border border-white/[0.07] rounded-2xl overflow-hidden shadow-2xl"
-          >
-            <div className="flex items-center gap-2 px-5 py-3.5 border-b border-white/[0.07] bg-[#0a0a10]">
-              <div className="w-3 h-3 rounded-full bg-red-500/60" />
-              <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
-              <div className="w-3 h-3 rounded-full bg-green-500/60" />
-              <span className="ml-3 truncate text-[#71717a] text-xs font-mono">
-                ScriptForge · QBCore · Police Alert
-              </span>
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                <span className="text-green-400 text-xs font-semibold font-display">Validated</span>
-              </div>
-            </div>
-
-            <ScriptPreview />
-
-            <div className="grid gap-3 border-t border-white/[0.07] px-6 py-5 sm:grid-cols-3">
-              {SCRIPT_HIGHLIGHTS.map((item) => (
-                <div key={item} className="flex items-start gap-2 text-xs text-[#a1a1aa]">
-                  <span className="text-orange-400"><Icon name="check" /></span>
-                  <span>{item}</span>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-
-          <div className="text-center mt-8">
-            <Link to="/scriptforge" className="btn-primary px-8 py-3.5">Generate Your Own Script →</Link>
-          </div>
-        </div>
-      </section>
-
       {/* PRICING PREVIEW */}
       <section className="py-24 px-4 border-t border-white/[0.05]">
         <div className="max-w-5xl mx-auto">
@@ -461,17 +488,17 @@ export default function Home() {
                 viewport={{ once: true }}
                 transition={{ delay: i * 0.08 }}
                 whileHover={{ y: -4 }}
-                className={`card card-hover flex flex-col ${p.popular ? 'plan-popular' : ''}`}
+                className={`card card-hover flex flex-col ${p.featured ? 'plan-featured' : ''}`}
               >
-                {p.popular && (
+                {p.featured && (
                   <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
-                    <span className="bg-gradient-to-r from-orange-500 to-red-500 text-white text-xs font-black px-4 py-1 rounded-full shadow-lg font-display">
-                      MOST POPULAR
+                    <span className="bg-gradient-to-r from-orange-500 to-red-500 text-white text-xs font-black px-4 py-1 rounded-full shadow-lg font-display whitespace-nowrap">
+                      {t('pricing.bestValue')}
                     </span>
                   </div>
                 )}
                 <div className={`font-bold text-xs tracking-widest uppercase mb-3 font-display ${
-                  p.popular ? 'text-orange-400' : 'text-[#71717a]'
+                  p.featured ? 'text-orange-400' : 'text-[#71717a]'
                 }`}>
                   {p.name}
                 </div>
@@ -502,10 +529,10 @@ export default function Home() {
                 <Link
                   to="/pricing"
                   className={`mt-7 text-center justify-center text-sm ${
-                    p.popular ? 'btn-primary' : 'btn-outline'
+                    p.featured ? 'btn-primary' : 'btn-outline'
                   }`}
                 >
-                  {p.cta}
+                  {t('pricing.getCredits').replace('{n}', String(p.credits))}
                 </Link>
               </motion.div>
             ))}
@@ -529,7 +556,7 @@ export default function Home() {
             Ready to <span className="text-gradient">Build?</span>
           </h2>
           <p className="text-[#71717a] text-lg mb-10">
-            Join FiveM server owners using AI to build complete resources — {catalog ? `${euro(catalog.starter.amount_cents, catalog.starter.currency)} for ${catalog.starter.credits} credits` : 'prepaid credits'}, no subscription.
+            Join FiveM server owners using AI to build complete resources — {catalog ? starterOffer(catalog) : 'prepaid credits'}, no subscription.
           </p>
           <Link to="/scriptforge" className="btn-primary text-lg px-12 py-4 glow-pulse">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

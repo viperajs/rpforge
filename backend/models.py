@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, create_engine
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from datetime import datetime
 import os
@@ -115,6 +115,28 @@ class LaunchBonus(Base):
     credits = Column(Integer, nullable=False)            # bonus amount granted (audit)
     stripe_event_id = Column(String, nullable=True)      # the checkout event that triggered it
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CreditLedger(Base):
+    """Credits granted outside a purchase or an admin action — those keep their
+    own records (`purchases`, `launch_bonuses`, `admin_actions`), as generation
+    charges do (`generations.credits_charged`). Today the only reason is
+    `signup_bonus`: SIGNUP_FREE_CREDITS on first email verification. The partial
+    unique index makes that one once per user in the database itself, not just
+    in code. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "credit_ledger"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    delta = Column(Integer, nullable=False)        # credits added to users.credits
+    reason = Column(String, nullable=False)        # signup_bonus
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("uq_credit_ledger_signup_bonus", "user_id", unique=True,
+              sqlite_where=text("reason = 'signup_bonus'"),
+              postgresql_where=text("reason = 'signup_bonus'")),
+    )
 
 
 class AdminAction(Base):

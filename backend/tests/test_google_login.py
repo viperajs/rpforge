@@ -85,7 +85,7 @@ class GoogleEndpointTest(unittest.TestCase):
     def _patch_verify(self, claims):
         return mock.patch.object(self.main, "verify_google_id_token", return_value=claims)
 
-    def test_new_google_account_created_verified_zero_credits(self):
+    def test_new_google_account_created_verified_with_signup_bonus(self):
         claims = {"sub": "G1", "email": "new@gmail.com", "email_verified": True}
         with self._patch_verify(claims):
             r = self.client.post("/auth/google", json={"credential": "tok"})
@@ -94,7 +94,8 @@ class GoogleEndpointTest(unittest.TestCase):
         db = self.Session()
         u = db.query(User).filter(User.email == "new@gmail.com").first()
         self.assertTrue(u.email_verified)
-        self.assertEqual(u.credits, 0)
+        # Google already verified the address, so the signup bonus comes at once.
+        self.assertEqual(u.credits, self.main.SIGNUP_FREE_CREDITS)
         self.assertEqual(u.google_sub, "G1")
         # The sentinel password can never be logged in with.
         import auth

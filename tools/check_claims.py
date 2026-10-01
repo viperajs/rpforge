@@ -3,12 +3,14 @@
 
 ЗАЩО СЪЩЕСТВУВА: два пъти копито се разминаваше с кода, без някой да забележи.
 Началната страница обещаваше „Get 3 generations instantly", след като
-TRIAL_CREDITS беше сменено на 0 — Pricing страницата беше обновена, началната не.
+кредитите при регистрация (тогава TRIAL_CREDITS) бяха сменени на 0 — Pricing
+страницата беше обновена, началната не.
 Сайтът си противоречеше на две кликвания разстояние, на мястото, където човек
 натиска „регистрирай се".
 
 Чисто четене на файлове: без мрежа, без стартиране на приложението.
-Пусни го след всяка промяна в цени, тирове или кредити при регистрация.
+Пусни го след всяка промяна в цени, тирове или кредити при регистрация
+(SIGNUP_FREE_CREDITS — даряват се при потвърждаване на имейла).
 
     python3 tools/check_claims.py        # 0 = чисто, 1 = има разминаване
 """
@@ -34,33 +36,38 @@ def truth() -> dict:
     exec(compile(re.search(r"TIERS = \{.*?\n\}", tiers_src, re.S).group(), "<t>", "exec"), ns)
     exec(compile(re.search(r"CREDIT_PACKS: dict = \{.*?\n\}", pricing_src, re.S).group(), "<p>", "exec"), ns)
 
-    m = re.search(r"^TRIAL_CREDITS\s*=\s*(\d+)", main, re.M)
+    m = re.search(r"^SIGNUP_FREE_CREDITS\s*=\s*(\d+)", main, re.M)
     return {
         "tiers": ns["TIERS"],
         "packs": ns["CREDIT_PACKS"],
-        "trial": int(m.group(1)) if m else None,
+        "free": int(m.group(1)) if m else None,
     }
 
 
 def check_free_claims(t: dict) -> None:
-    """Никакво обещание за безплатен старт, докато TRIAL_CREDITS е 0."""
-    if t["trial"] is None:
-        problems.append("main.py: не намирам TRIAL_CREDITS — проверката за безплатен старт е сляпа")
+    """Обещанието за безплатен старт трябва да казва точно SIGNUP_FREE_CREDITS
+    — и да липсва изцяло, когато е 0."""
+    if t["free"] is None:
+        problems.append("main.py: не намирам SIGNUP_FREE_CREDITS — проверката за безплатен старт е сляпа")
         return
-    if t["trial"] > 0:
-        return  # има безплатни кредити; обещанията са позволени
     banned = re.compile(
         r"free to start|sign up free|start free|free trial(?!\?)|"
         r"get \d+ generations? (instantly|free)|\d+ free (generations?|credits?)",
         re.I)
+    # „1 free generation“ / „1 безплатна генерация“ / „1 безплатен кредит“
+    counted = re.compile(r"(\d+)\s+(?:free (?:generations?|credits?)|безплат\w*\s+(?:генераци|кредит))", re.I)
     for f in sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")):
         for i, line in enumerate(read(f).splitlines(), 1):
             if line.lstrip().startswith(("//", "*")):
                 continue
-            if banned.search(line):
+            where = f"{f.relative_to(ROOT)}:{i}"
+            if t["free"] == 0 and banned.search(line):
                 problems.append(
-                    f"{f.relative_to(ROOT)}:{i}: обещава безплатен старт, "
-                    f"а TRIAL_CREDITS = {t['trial']}\n      → {line.strip()[:100]}")
+                    f"{where}: обещава безплатен старт, а SIGNUP_FREE_CREDITS = 0\n      → {line.strip()[:100]}")
+            for m in counted.finditer(line):
+                if int(m.group(1)) != t["free"]:
+                    problems.append(
+                        f"{where}: обещава {m.group(1)} безплатни, а SIGNUP_FREE_CREDITS = {t['free']}")
 
 
 def check_pack_prices(t: dict) -> None:
@@ -100,7 +107,7 @@ def check_stale_positioning() -> None:
 
 def main() -> int:
     t = truth()
-    print(f"Истината от кода: TRIAL_CREDITS={t['trial']}  "
+    print(f"Истината от кода: SIGNUP_FREE_CREDITS={t['free']}  "
           f"тирове={ {k: v['credits'] for k, v in t['tiers'].items()} }  "
           f"пакети={ {p['credits']: (p['launch_cents']/100, p['regular_cents']/100) for p in t['packs'].values()} }\n")
     check_free_claims(t)
