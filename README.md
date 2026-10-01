@@ -34,8 +34,8 @@ serves the creative generators only.
 - **Creative generators** — gang lore, missions, NPCs, business profiles.
 
 **Billing:** prepaid credits, no subscription. €5 / 10, €18 / 50, €48 / 150.
-Credits never expire. `TRIAL_CREDITS = 0` — new accounts start with nothing and
-buy a pack.
+Credits never expire. New accounts get `SIGNUP_FREE_CREDITS = 1` free credit once
+their email is verified (never at signup), then buy a pack.
 
 Generations are statically validated before they reach you, and **a truncated or
 manifest-incomplete resource is never charged**. Nothing parses or executes your

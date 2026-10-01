@@ -18,7 +18,7 @@ logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
 from models import (
-    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus,
+    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     get_db, create_tables,
 )
@@ -57,10 +57,14 @@ from model_tiers import (
     tier_accepts_trial, usage_cost_usd,
 )
 
-# Credits granted on signup. Set to 0: new accounts start with nothing and must
-# buy a pack. (The email-verification gate remains the anti-farming control.)
-# Not related to the tester-trial bucket below (User.trial_credits).
-TRIAL_CREDITS = 0
+# Free credits for a new account, granted once when its email is first verified
+# — never at signup, so an unverified (possibly disposable) address gets nothing.
+# Paid into `credits`, recorded in credit_ledger as SIGNUP_BONUS_REASON. A plain
+# constant, not an env var: the site copy promises this number
+# (tools/check_claims.py compares the two). Not related to the tester-trial
+# bucket below (User.trial_credits).
+SIGNUP_FREE_CREDITS = 1
+SIGNUP_BONUS_REASON = "signup_bonus"
 
 # Tester trial (POST /admin/grant-trial): an admin gives one user, once, a
 # separate bucket of Standard-only credits that expires. Defaults and the caps
@@ -348,9 +352,9 @@ async def register(
         email=email,
         password_hash=await run_in_threadpool(hash_password, req.password),
         generations_used=0,
-        # Credits are granted now but only become usable after email verification
-        # (require_verified) — this is the anti-farming gate.
-        credits=TRIAL_CREDITS,
+        # Nothing at signup: the free credits come with email verification
+        # (_verify_and_grant) — this is the anti-farming gate.
+        credits=0,
         email_verified=False,
         signup_ip=client_ip(request),
     )
@@ -424,21 +428,25 @@ async def google_auth(
             # Brand-new Google-only account. Store a bcrypt sentinel of a random
             # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
             # verify_password can never accept it (no real password exists).
+            # Google has already verified the address, so the account starts
+            # out verified and gets the signup bonus right away.
             user = User(
                 email=email,
                 password_hash=hash_password(secrets.token_urlsafe(32)),
                 google_sub=sub,
-                credits=TRIAL_CREDITS,
+                credits=0,
                 email_verified=True,
                 signup_ip=client_ip(request),
             )
             db.add(user)
+            db.flush()
+            _grant_signup_bonus(db, user.id)
         db.commit()
         db.refresh(user)
 
     # A verified Google claim proves this address only, not a different stored email.
     if normalize_email(user.email) == email and not user.email_verified:
-        user.email_verified = True
+        _verify_and_grant(db, user)
         db.commit()
         db.refresh(user)
 
@@ -463,26 +471,60 @@ async def resend_verification(current_user: User = Depends(get_current_user)):
     return {"ok": True, "email_verified": False}
 
 
-def _apply_verification(token: str, db: Session) -> bool:
-    """Mark the token's account verified. Returns False for an invalid/expired
-    token or unknown user."""
+def _grant_signup_bonus(db: Session, user_id: int) -> int:
+    """Add SIGNUP_FREE_CREDITS to `credits` with its `signup_bonus` ledger row,
+    unless this user already has one. Returns the credits granted. The caller
+    commits; the ledger's partial unique index refuses a second row even if two
+    grants race past the check."""
+    if SIGNUP_FREE_CREDITS <= 0:
+        return 0
+    already = (db.query(CreditLedger.id)
+               .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON)
+               .first())
+    if already:
+        return 0
+    db.add(CreditLedger(user_id=user_id, delta=SIGNUP_FREE_CREDITS, reason=SIGNUP_BONUS_REASON))
+    db.query(User).filter(User.id == user_id).update(
+        {User.credits: User.credits + SIGNUP_FREE_CREDITS}, synchronize_session=False)
+    return SIGNUP_FREE_CREDITS
+
+
+def _verify_and_grant(db: Session, user: User) -> int:
+    """Mark `user` verified and, if this call is what verified them, grant the
+    signup bonus. The conditional UPDATE is the gate (as in _reserve_credits):
+    when the link is opened twice at once, only one request flips the row, so
+    only one grants. Re-verifying an already-verified account grants nothing.
+    The caller commits. Returns the credits granted."""
+    flipped = (db.query(User)
+               .filter(User.id == user.id, User.email_verified.is_(False))
+               .update({User.email_verified: True}, synchronize_session=False))
+    return _grant_signup_bonus(db, user.id) if flipped else 0
+
+
+def _apply_verification(token: str, db: Session) -> Optional[int]:
+    """Mark the token's account verified. Returns the signup-bonus credits this
+    granted (0 if the account was already verified), or None for an
+    invalid/expired token or unknown user."""
     user_id = verify_email_token(token)
     if user_id is None:
-        return False
+        return None
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
-        return False
-    user.email_verified = True
+        return None
+    granted = _verify_and_grant(db, user)
     db.commit()
-    return True
+    return granted
 
 
 @app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
 async def verify_email_page(token: str, db: Session = Depends(get_db)):
     """Clickable target for the link in the verification email."""
-    if _apply_verification(token, db):
+    granted = _apply_verification(token, db)
+    if granted is not None:
+        bonus = f"<p>{granted} free credit{'' if granted == 1 else 's'} added to your balance.</p>" if granted else ""
         return HTMLResponse(
             "<h1>Email verified ✓</h1>"
+            f"{bonus}"
             "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
         )
     return HTMLResponse(
@@ -495,9 +537,10 @@ async def verify_email_page(token: str, db: Session = Depends(get_db)):
 @app.post("/auth/verify", tags=["auth"])
 async def verify_email(token: str, db: Session = Depends(get_db)):
     """Programmatic verification (used by the frontend / API clients)."""
-    if not _apply_verification(token, db):
+    granted = _apply_verification(token, db)
+    if granted is None:
         raise HTTPException(status_code=400, detail="Invalid or expired verification link")
-    return {"ok": True, "email_verified": True}
+    return {"ok": True, "email_verified": True, "signup_bonus": granted}
 
 
 @app.post("/auth/forgot-password", tags=["auth"])
@@ -2482,7 +2525,7 @@ async def admin_stats(
 # admin cost view. A single figure is now an approximation: per-credit price
 # ranges €0.50 (Starter) → €0.36 (Builder) → €0.32 (Studio) depending on which
 # pack was bought, and generations record credits spent, not which pack funded
-# them. 0.36 = the "most popular" Builder rate, taken as the blended proxy.
+# them. 0.36 = the middle (Builder) pack's rate, taken as the blended proxy.
 _PRICE_PER_CREDIT_EUR = 0.36
 
 
@@ -2803,7 +2846,9 @@ async def admin_delete_user(
         db.query(Conversation).filter(Conversation.id.in_(conv_ids)).delete(synchronize_session=False)
     # Paired servers, their tokens and deploy history go too: SQLite reuses the
     # id, and a new account must not inherit someone's servers. Purchase and
-    # LaunchBonus rows are the payment record and deliberately stay.
+    # LaunchBonus rows are the payment record and deliberately stay. Ledger rows
+    # go: a leftover signup_bonus would deny a reused id its own bonus.
+    db.query(CreditLedger).filter(CreditLedger.user_id == user_id).delete(synchronize_session=False)
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)

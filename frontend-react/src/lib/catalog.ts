@@ -23,6 +23,18 @@ export type Catalog = Record<PackKey, CatalogPack> & { promo: PromoStatus };
 
 const isCents = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
+/** "€3.49" — minor units in the pack's currency. */
+export const formatPrice = (cents: number, currency: string) =>
+  new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100);
+
+/** "€3.49 for 10 credits": the Starter pack at the price checkout charges right
+ *  now — launch while the promo runs, regular after. The server decides which
+ *  (pricing.py, LAUNCH_PROMO_ENDS_AT); this only formats `amount_cents`. */
+export function starterOffer(catalog: Catalog): string {
+  const { amount_cents, currency, credits } = catalog.starter;
+  return `${formatPrice(amount_cents, currency)} for ${credits} credits`;
+}
+
 export function parseCatalog(value: unknown): Catalog {
   const data = value as Catalog;
   for (const key of PACK_KEYS) {

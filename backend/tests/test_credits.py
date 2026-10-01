@@ -361,10 +361,11 @@ class LaunchBonusTest(unittest.TestCase):
         self.assertEqual(db.query(LaunchBonus).count(), 0)
 
 
-# ─── Signup grants no credits ───────────────────────────────────────────────────
+# ─── Signup itself grants no credits ────────────────────────────────────────────
 
 class SignupCreditsTest(unittest.TestCase):
-    """New accounts must start with 0 credits (TRIAL_CREDITS = 0)."""
+    """New accounts start with 0 credits — the free ones come with email
+    verification, not signup (tests/test_signup_bonus.py)."""
 
     def setUp(self):
         from fastapi.testclient import TestClient
@@ -388,9 +389,6 @@ class SignupCreditsTest(unittest.TestCase):
         main.app.dependency_overrides.pop(self._get_db, None)
         main.app.dependency_overrides.pop(main.limit_register, None)
         main.send_verification_email = self._old_email
-
-    def test_trial_credits_constant_is_zero(self):
-        self.assertEqual(main.TRIAL_CREDITS, 0)
 
     def test_register_grants_zero_credits(self):
         res = self.client.post("/auth/register",

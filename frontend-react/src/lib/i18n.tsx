@@ -43,6 +43,22 @@ const EN: Dict = {
   'common.buyCredits': 'Buy Credits →',
   'common.showMore': 'Show more',
 
+  // ── Home (the rest of the page is English-only for now)
+  'home.hero.subtitle':
+    'Describe a script in plain English. Get a working QBCore, ESX or Qbox resource — validated and ready to deploy.',
+  'home.hero.note': '1 free generation after email verification · No subscription · Credits never expire',
+  'home.feature.script.desc':
+    'Generate complete Lua scripts for ESX, QBCore, Qbox or Standalone with custom features from a plain-English description.',
+  'home.feature.convert.desc':
+    'Paste any FiveM script and convert it between ESX, QBCore, Qbox and Standalone automatically — no manual rewriting.',
+
+  // ── Pricing (Home's pricing preview uses these too)
+  'pricing.bestValue': 'BEST VALUE',
+  'pricing.getCredits': 'Get {n} Credits',
+  'pricing.faq.trial.q': 'Is there a free trial?',
+  'pricing.faq.trial.a':
+    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack; there's no subscription. While the launch promo lasts, the first customers also get bonus credits on their first purchase.",
+
   // ── ScriptForge
 
   // ── ScriptForge chat
@@ -197,6 +213,19 @@ const BG: Dict = {
   'common.buyCredits': 'Купи кредити →',
   'common.showMore': 'Покажи още',
 
+  'home.hero.subtitle':
+    'Опиши скрипт с обикновени думи. Получаваш работещ QBCore, ESX или Qbox ресурс — валидиран и готов за сървъра.',
+  'home.hero.note': '1 безплатна генерация след потвърждение на имейла · Без абонамент · Кредитите не изтичат',
+  'home.feature.script.desc':
+    'Генерирай пълни Lua скриптове за ESX, QBCore, Qbox или Standalone с функциите, които ти трябват — от описание с обикновени думи.',
+  'home.feature.convert.desc':
+    'Постави който и да е FiveM скрипт и го конвертирай между ESX, QBCore, Qbox и Standalone автоматично — без ръчно пренаписване.',
+
+  'pricing.bestValue': 'НАЙ-ИЗГОДЕН',
+  'pricing.getCredits': 'Вземи {n} кредита',
+  'pricing.faq.trial.q': 'Има ли безплатен пробен период?',
+  'pricing.faq.trial.a':
+    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет; няма абонамент. Докато трае промоцията за старта, първите клиенти получават и бонус кредити при първата си покупка.',
 
   // ── ScriptForge чат
   'chat.new': 'Нов чат',

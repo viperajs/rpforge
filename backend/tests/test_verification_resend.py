@@ -65,7 +65,9 @@ class VerificationTest(unittest.TestCase):
                     response = self.client.post('/auth/google', json={'credential': 'mock'})
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.json()['user']['email_verified'])
-                self.assertEqual(response.json()['user']['credits'], 7)
+                # Google verifying the account grants the signup bonus — once:
+                # the second pass re-verifies without a second grant.
+                self.assertEqual(response.json()['user']['credits'], 7 + self.main.SIGNUP_FREE_CREDITS)
 
     def test_google_changed_email_does_not_verify_stored_address(self):
         with self.Session() as db:

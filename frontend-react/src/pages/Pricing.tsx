@@ -12,6 +12,7 @@ import AuthModal from '../components/AuthModal';
 import LaunchCountdown from '../components/LaunchCountdown';
 
 import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
+import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
 
 interface LaunchBonusStatus {
@@ -26,8 +27,7 @@ interface PackDef {
   name: string;
   credits: number;
   blurb: string;
-  cta: string;
-  popular?: boolean;
+  featured?: boolean;
   features: { ok: boolean; text: React.ReactNode }[];
 }
 
@@ -39,7 +39,6 @@ const PACKS: PackDef[] = [
     name: 'Starter',
     credits: 10,
     blurb: 'Try the full toolkit on a real project.',
-    cta: 'Get 10 Credits',
     features: [
       { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 Standard generations</> },
       { ok: true, text: 'All generators unlocked' },
@@ -52,8 +51,7 @@ const PACKS: PackDef[] = [
     name: 'Builder',
     credits: 50,
     blurb: 'For servers that ship new scripts every week.',
-    cta: 'Get 50 Credits — Most Popular',
-    popular: true,
+    featured: true,
     features: [
       { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 Standard generations</> },
       { ok: true, text: 'All generators unlocked' },
@@ -66,7 +64,6 @@ const PACKS: PackDef[] = [
     name: 'Studio',
     credits: 150,
     blurb: 'For networks and professional RP studios.',
-    cta: 'Get 150 Credits',
     features: [
       { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 Standard generations</> },
       { ok: true, text: 'All generators unlocked' },
@@ -76,7 +73,9 @@ const PACKS: PackDef[] = [
   },
 ];
 
-const FAQS = [
+// `key` items are translated (lib/i18n.tsx `<key>.q` / `<key>.a`); the others
+// are English-only for now.
+const FAQS: ({ q: string; a: string } | { key: string })[] = [
   {
     q: 'How do credits work?',
     a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 8 with RPForge 2.0. Planning your script in the chat is free — you only pay when you build or convert. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
@@ -89,13 +88,11 @@ const FAQS = [
     q: 'What happened to the monthly plans?',
     a: 'We replaced subscriptions with prepaid credits. If you had an active plan, your unused monthly generations were automatically converted into credits.',
   },
-  {
-    q: 'Is there a free trial?',
-    a: 'There are no signup credits — you buy a pack to start. While the launch promo lasts, the first customers get bonus credits on their first purchase.',
-  },
+  { key: 'pricing.faq.trial' },
 ];
 
 export default function Pricing() {
+  const t = useT();
   const { token } = useAuth();
   const { credits } = useCredits();
   const { show } = useToast();
@@ -234,20 +231,20 @@ export default function Pricing() {
               transition={{ duration: 0.4, delay: 0.05 + i * 0.1 }}
               whileHover={{ y: -4 }}
               className={`card-hover bg-[#0d0d13] border rounded-2xl p-7 flex flex-col relative ${
-                p.popular ? 'plan-popular' : 'border-white/[0.07]'
+                p.featured ? 'plan-featured' : 'border-white/[0.07]'
               }`}
             >
-              {p.popular && (
+              {p.featured && (
                 <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-10">
-                  <span className="bg-amber-500 text-black text-xs font-black px-4 py-1.5 rounded-full shadow-lg">
-                    <Icon name="star" /> MOST POPULAR
+                  <span className="bg-amber-500 text-black text-xs font-black px-4 py-1.5 rounded-full shadow-lg whitespace-nowrap">
+                    <Icon name="star" /> {t('pricing.bestValue')}
                   </span>
                 </div>
               )}
               <div>
                 <div
                   className={`font-bold text-xs tracking-widest uppercase mb-2 ${
-                    p.popular ? 'text-amber-400' : 'text-gray-400'
+                    p.featured ? 'text-amber-400' : 'text-gray-400'
                   }`}
                 >
                   {p.name}
@@ -302,9 +299,9 @@ export default function Pricing() {
               <button
                 onClick={() => selectPack(p.key)}
                 disabled={busy !== null || !catalog}
-                className={`${p.popular ? 'btn-primary' : 'btn-outline'} mt-auto w-full justify-center`}
+                className={`${p.featured ? 'btn-primary' : 'btn-outline'} mt-auto w-full justify-center`}
               >
-                {selectedPack === p.key ? 'Selected' : p.cta}
+                {selectedPack === p.key ? 'Selected' : t('pricing.getCredits').replace('{n}', String(p.credits))}
               </button>
             </motion.div>
           ))}
@@ -355,8 +352,8 @@ export default function Pricing() {
                 transition={{ duration: 0.35, delay: i * 0.05 }}
                 className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5"
               >
-                <div className="font-bold text-[#f0f0f5] mb-1.5 font-display">{f.q}</div>
-                <p className="text-[#71717a] text-sm">{f.a}</p>
+                <div className="font-bold text-[#f0f0f5] mb-1.5 font-display">{'key' in f ? t(`${f.key}.q`) : f.q}</div>
+                <p className="text-[#71717a] text-sm">{'key' in f ? t(`${f.key}.a`) : f.a}</p>
               </motion.div>
             ))}
           </div>

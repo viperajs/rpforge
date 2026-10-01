@@ -26,7 +26,8 @@ function expired(iso: string): boolean {
  *  trial bucket, kept apart. The server already reports an expired trial as
  *  none; a trial that runs out while the page is open is dropped here too. */
 export function useCredits(): { credits: number | null; trial: TrialBalance | null; refresh: () => void } {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const verified = user?.email_verified;
   const [credits, setCredits] = useState<number | null>(null);
   const [trial, setTrial] = useState<TrialBalance | null>(null);
 
@@ -41,11 +42,12 @@ export function useCredits(): { credits: number | null; trial: TrialBalance | nu
       .catch(() => { /* silent — badge just stays stale */ });
   }, [token]);
 
+  // Also re-read when the email gets verified: that grants the signup bonus.
   useEffect(() => {
     refresh();
     window.addEventListener(CREDITS_EVENT, refresh);
     return () => window.removeEventListener(CREDITS_EVENT, refresh);
-  }, [refresh]);
+  }, [refresh, verified]);
 
   return { credits, trial: trial && !expired(trial.expiresAt) ? trial : null, refresh };
 }
