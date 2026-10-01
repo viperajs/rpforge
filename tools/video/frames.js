@@ -45,6 +45,10 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   page.on('pageerror', e => { console.error('грешка в сцената:', e.message); process.exit(1); });
   await page.goto('file://' + path.resolve(scenePath), { waitUntil: 'load' });
   // Без изчакване на шрифтовете първите кадри излизат с резервния шрифт.
+  // Шрифтовете се зареждат мързеливо — само когато нещо видимо ги ползва. Ако
+  // първият кадър не ползва даден шрифт, document.fonts.ready не го чака и
+  // по-късните кадри излизат с резервния. Затова зареждаме всички изрично.
+  await page.evaluate(() => Promise.all([...document.fonts].map(f => f.load())));
   await page.evaluate(() => document.fonts.ready);
   const scene = await page.evaluate(() => window.SCENE);
   await page.setViewportSize({ width: scene.width, height: scene.height });
