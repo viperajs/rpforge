@@ -20,6 +20,7 @@ export interface ModelTier {
   credits: number;
   label: string;
   model: string;
+  trial?: boolean;   // tester-trial credits can pay for this tier (Standard only)
 }
 export type ModelTiers = Record<string, ModelTier>;
 
@@ -58,6 +59,9 @@ export interface AdminUser {
   id: number;
   email: string;
   credits: number;
+  trial_credits: number;             // active trial bucket; 0 once expired
+  trial_expires_at: string | null;   // null when no active trial
+  trial_granted_at: string | null;   // set once a trial was ever granted (one per user)
   generations_used: number;
   is_admin: boolean;
   created_at: string | null;

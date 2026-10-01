@@ -26,7 +26,7 @@ from script_validator import (
 )
 from readme_generator import build_readme_file
 from zip_extract import resource_root_prefix
-from model_tiers import model_supports_temperature, model_max_tokens, model_effort
+from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
 from script_prompt import generation_system_prompt
 
 
@@ -166,7 +166,7 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
     kwargs = dict(
-        model=_SCRIPTFORGE_MODEL,
+        model=PLAN_MODEL,
         max_tokens=4096,
         system=spec.build_system_prompt(resource_type, framework),
         messages=[{"role": "user", "content": user}],
@@ -180,11 +180,11 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
     raw = (raw or "").strip()
     if not raw or stop_reason == "max_tokens":
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
-                                  usage=usage, model=_SCRIPTFORGE_MODEL)
+                                  usage=usage, model=PLAN_MODEL)
     result = {
         "prompt": spec.ensure_output_format(raw), "framework": framework,
         "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
-        "model": _SCRIPTFORGE_MODEL, "usage": usage,
+        "model": PLAN_MODEL, "usage": usage,
     }
     if bg["translated"]:
         result["original_idea"] = bg["original"]
@@ -222,9 +222,12 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_system.md"
-_SCRIPTFORGE_MODEL = "claude-sonnet-4-6"
-# The chat's free planner runs on this model (see _plan_request).
-PLAN_MODEL = _SCRIPTFORGE_MODEL
+_SCRIPTFORGE_MODEL = tier_model("standard")
+# The chat's free planner (see _plan_request). It stayed on Sonnet 4.6 when
+# Standard moved to Sonnet 5.5: Sonnet 5.5 thinks by default and that thinking
+# would share the planner's 4096-token budget (truncating plans) and add spend to
+# a free action. Sonnet 4.6 still accepts temperature, but the planner never sends it.
+PLAN_MODEL = "claude-sonnet-4-6"
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a
@@ -549,8 +552,8 @@ def _usage_dict(usage) -> dict:
 
 def _first_text(resp) -> str:
     """The first text block's content from a Messages response. NOT
-    resp.content[0].text: models with thinking enabled — Pro's claude-opus-5-5 has
-    it always on, and any future thinking-enabled tier — emit a thinking
+    resp.content[0].text: models with thinking enabled — Pro's claude-opus-5-5 and
+    Standard's claude-sonnet-5-5 think by default — emit a thinking
     block first, so content[0] is a ThinkingBlock with no `.text`. Skip to the
     first block whose type is 'text'; '' if there is none (an all-thinking or
     empty response), which the usability gate then rejects as unusable."""
@@ -599,22 +602,23 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
         system=_load_system_prompt(),
         messages=messages,
     )
-    # Opus 4.8 (and the rest of the newer surface) reject `temperature` with a
-    # 400 — only send it to models that still accept sampling params.
+    # Opus 4.8 and Sonnet 5.5 (and the rest of the newer surface) reject
+    # `temperature` with a 400 — only send it to models that still accept it.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5.5) sets output_config.effort=medium; Standard/Advanced leave effort
-    # None so their payload is unchanged. On Opus 5.5 thinking is always on, so
-    # its reasoning is billed as output and eats the same max_tokens budget.
+    # Standard (Sonnet 5.5) sets output_config.effort=high, Pro (Opus 5.5) medium;
+    # Advanced leaves effort None so its payload is unchanged. Both thinking
+    # models reason by default, billed as output and eating the same max_tokens
+    # budget as the code.
     if effort:
         kwargs["output_config"] = {"effort": effort}
     # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
-    # effort level (Pro): a non-streaming call whose expected runtime tops 10 min
-    # makes the SDK raise ValueError, and a single blocking HTTP connection is
-    # fragile behind proxies. Pro also streams when its token ceiling alone
-    # would not require it, since reasoning can delay the first visible text.
-    # get_final_message() returns the same Message shape as create(), so the rest
-    # of the pipeline is untouched. Standard (16k, no effort) stays non-streaming.
+    # effort level (Standard, Pro): a non-streaming call whose expected runtime
+    # tops 10 min makes the SDK raise ValueError, and a single blocking HTTP
+    # connection is fragile behind proxies. Effort tiers also stream when their
+    # token ceiling alone would not require it, since reasoning can delay the
+    # first visible text. get_final_message() returns the same Message shape as
+    # create(), so the rest of the pipeline is untouched.
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
             resp = await stream.get_final_message()
@@ -675,7 +679,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Pro (Opus 5.5) → output_config.effort=medium; Standard/Advanced stay unchanged.
+    # Standard (Sonnet 5.5) → effort=high, Pro (Opus 5.5) → medium; Advanced unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
 

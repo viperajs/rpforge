@@ -35,6 +35,14 @@ class User(Base):
     generations_used = Column(Integer, default=0)  # lifetime counter (stats only)
     generations_limit = Column(Integer, default=3)
     credits = Column(Integer, default=0, nullable=False)
+    # Tester trial (2026-09-30): a separate bucket an admin grants once per user
+    # (POST /admin/grant-trial). Pays for the Standard tier only, is spent before
+    # `credits`, and is ignored everywhere once `trial_expires_at` has passed —
+    # checked at read time, nothing sweeps it. `trial_granted_at` stays set after
+    # the bucket is spent or expired: it is what makes the grant once-per-user.
+    trial_credits = Column(Integer, default=0, nullable=False)
+    trial_expires_at = Column(DateTime, nullable=True)
+    trial_granted_at = Column(DateTime, nullable=True)
     stripe_customer_id = Column(String, nullable=True)
     is_admin = Column(Boolean, default=False)
     # Credits are granted at signup but only usable after the email is verified
@@ -117,7 +125,7 @@ class AdminAction(Base):
     id = Column(Integer, primary_key=True, index=True)
     actor_id = Column(Integer, nullable=False, index=True)       # admin who acted
     target_user_id = Column(Integer, nullable=True, index=True)  # user acted upon
-    action = Column(String, nullable=False)                      # add_credits | toggle_admin | delete_user
+    action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user
     amount = Column(Integer, nullable=True)                      # e.g. credit delta
     reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -295,6 +303,7 @@ def create_tables():
     _migrate_security(engine)
     _migrate_generation_tiers(engine)
     _migrate_google(engine)
+    _migrate_trial_credits(engine)
 
 
 def _migrate_credits(target_engine):
@@ -379,3 +388,29 @@ def _migrate_generation_tiers(target_engine):
             conn.execute(text(
                 "ALTER TABLE generations ADD COLUMN credits_charged INTEGER NOT NULL DEFAULT 0"
             ))
+
+
+def _migrate_trial_credits(target_engine):
+    """Additive migration for the tester-trial bucket (2026-09-30).
+
+    Adds `trial_credits`, `trial_expires_at` and `trial_granted_at` to a
+    pre-existing users table. Each column is added only if absent, so this is
+    safe to re-run and on partially-migrated tables. Existing users get an
+    empty, never-granted trial (0 credits, NULL dates); paid `credits` are not
+    touched. TIMESTAMP rather than DATETIME so the DDL is valid on Postgres too."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+
+    with target_engine.begin() as conn:
+        if "trial_credits" not in columns:
+            conn.execute(text(
+                "ALTER TABLE users ADD COLUMN trial_credits INTEGER NOT NULL DEFAULT 0"
+            ))
+        if "trial_expires_at" not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN trial_expires_at TIMESTAMP"))
+        if "trial_granted_at" not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN trial_granted_at TIMESTAMP"))

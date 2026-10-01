@@ -14,7 +14,11 @@ from __future__ import annotations
 from typing import Optional
 
 # Tier key → Anthropic model + credit cost + output-token ceiling + effort.
-#   standard  → Sonnet (the original ScriptForge model). MUST stay 1 credit.
+#   standard  → Sonnet 5.5 at high effort. MUST stay 1 credit. Moved from
+#               Sonnet 4.6 on 2026-09-30. Sonnet 5.5 is cheaper per token ($2/$10
+#               vs $3/$15), so a worst-case run at the unchanged 16k ceiling —
+#               cold cache + one validation retry — is ~$0.45 real spend, down
+#               from ~$0.60 on Sonnet 4.6.
 #   advanced  → Opus 4.8. 4 credits (raised from 3 on 2026-08-03). A measured
 #               worst-case run — cold cache + one validation retry, 32k ceiling —
 #               costs ~$0.92 real Opus spend; at 3 credits (€1.20) that left under
@@ -30,7 +34,9 @@ from typing import Optional
 #               Opus 5.5 reasoning. See the `effort` note below.
 #
 # max_tokens is the per-request output ceiling for that tier's model:
-#   standard  16384 — the historical value; stays non-streaming.
+#   standard  16384 — the historical value. Since the Sonnet 5.5 move it is a
+#             shared budget for reasoning and code (like Pro), and it streams
+#             because the tier sets an effort level.
 #   advanced  32000 — ~2× the old shared ceiling. Multi-file NUI resources
 #             (heist scripts with html/css/js) truncated at 16k; those finish
 #             around 25-30k. Deliberately NOT Opus's 128k ceiling: no FiveM
@@ -44,8 +50,12 @@ from typing import Optional
 #             Uses medium effort and streaming.
 #
 # effort is the output_config.effort level sent to the model, or None to omit
-# output_config entirely. Standard/Advanced stay None so their request payload is
-# byte-identical to before this field existed. On Opus 5.5 thinking is always
+# output_config entirely. Advanced stays None so its request payload is
+# byte-identical to before this field existed. Standard (Sonnet 5.5) sends "high":
+# that is also its API default, but Sonnet 5.5's levels are recalibrated from
+# earlier Sonnets, so the choice stays explicit here. Sonnet 5.5 runs adaptive
+# thinking by default ({type: "disabled"} is a 400), billed as output and sharing
+# max_tokens with the code, as on Pro. On Opus 5.5 thinking is always
 # on (it cannot be disabled — {type: "disabled"} is a 400) and reasoning tokens
 # are billed as output AND consume the same max_tokens budget. Opus 5.5's API
 # default effort is "medium", so Pro must keep sending effort explicitly. Use
@@ -54,35 +64,47 @@ from typing import Optional
 # the 64k cap) so less of the budget goes to reasoning and more to code. medium
 # is also the API default, but it stays explicit so the choice is visible here.
 TIERS = {
-    "standard": {"model": "claude-sonnet-4-6", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": None},
+    "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": "high"},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
     "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 64000, "effort": "medium"},
 }
 DEFAULT_TIER = "standard"
 
+# Tiers a tester-trial credit may pay for (see main._reserve_credits). Standard
+# only — never Advanced or RPForge 2.0, and so never a whole-resource convert
+# (which runs on Advanced). A trial credit pays a whole hold or none of it, which
+# only equals "trial first, then paid" while every tier here costs 1 credit.
+TRIAL_TIERS = frozenset({"standard"})
+
 # Fallback ceiling for any model not mapped to a tier (keeps callers safe).
 _DEFAULT_MAX_TOKENS = 16384
 
-# Models on the newer API surface (Opus 4.7/4.8/5/5.5, Sonnet 5, Fable 5) reject the
-# sampling parameters temperature/top_p/top_k with a 400. Callers must omit
-# temperature for these; Sonnet 4.6 and older still accept it.
+# Models on the newer API surface (Opus 4.7/4.8/5/5.5, Sonnet 5/5.5, Fable 5) reject
+# the sampling parameters temperature/top_p/top_k with a 400 (Sonnet 5.5: any
+# non-default value). Callers must omit temperature for these; Sonnet 4.6 and
+# older still accept it.
 NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5",
-    "claude-opus-5", "claude-opus-5-5",
+    "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
 })
 
 # Models that used to back a tier. Generations recorded under them keep grouping
 # under that tier in history and /admin/costs (their spend is still priced by
 # their own PRICING row, since usage_cost_usd prices by model id).
 LEGACY_MODEL_TIERS = {
-    "claude-opus-5": "pro",   # Pro ran Opus 5 until 2026-09-23
+    "claude-opus-5": "pro",             # Pro ran Opus 5 until 2026-09-23
+    "claude-sonnet-4-6": "standard",    # Standard ran Sonnet 4.6 until 2026-09-30
 }
 
 # USD per 1M tokens. cache_read ≈ 0.1× input, cache_write ≈ 1.25× input.
 # claude-opus-5-5 (Pro) is $4/$20; its cache reads are 0.05× input ($0.20), not
 # 0.1×; cache_write is the 5-minute 1.25× rate ($5). claude-opus-5 stays so
 # generations recorded before the switch are still priced correctly.
+# claude-sonnet-5-5 (Standard) is $2/$10, cache reads $0.20 (0.1×), 5-minute cache
+# writes $2.50. claude-sonnet-4-6 stays for older Standard generations and the
+# free chat planner, which still runs on it (ai_generator.PLAN_MODEL).
 PRICING = {
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-opus-4-8":   {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5":     {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
@@ -117,6 +139,13 @@ def tier_credits(name: Optional[str]) -> int:
     return TIERS[resolve_tier(name)]["credits"]
 
 
+def tier_accepts_trial(name: Optional[str]) -> bool:
+    """Whether tester-trial credits may pay for this tier. Strict: an unknown or
+    missing tier (the untiered legacy generators) is never trial-payable, rather
+    than defaulting to Standard the way resolve_tier does."""
+    return (name or "").strip().lower() in TRIAL_TIERS
+
+
 def tier_max_tokens(name: Optional[str]) -> int:
     return TIERS[resolve_tier(name)]["max_tokens"]
 
@@ -134,8 +163,8 @@ def model_max_tokens(model: Optional[str]) -> int:
 def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
     None to omit output_config entirely. Unknown models → None (default surface),
-    matching Standard/Advanced today. Only Pro (Opus 5.5) currently returns a value
-    ("medium")."""
+    matching Advanced today. Standard (Sonnet 5.5) returns "high", Pro (Opus 5.5)
+    "medium"."""
     for cfg in TIERS.values():
         if cfg["model"] == model:
             return cfg.get("effort")

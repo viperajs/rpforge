@@ -12,8 +12,9 @@ interface Props {
   buildLabel: string;
   hasBuild: boolean;
   canBuild: boolean;
-  /** Set when the balance can't cover the build — shown next to the button. */
-  shortBy: { required: number; balance: number } | null;
+  /** Set when the balance can't cover the build — shown next to the button.
+   * `trialOnly`: trial credits exist but this tier can't take them. */
+  shortBy: { required: number; balance: number; trialOnly: boolean } | null;
   onBuild: (fresh: boolean) => void;
   resourceTitle: string;
 }
@@ -133,6 +134,7 @@ function BuildControls({ plan, framework, onFramework, buildLabel, hasBuild, can
       </div>
       {shortBy && (
         <p className="text-xs text-gray-500 mt-2">
+          {shortBy.trialOnly && <span className="text-sky-400">{t('credits.trialStandardOnly')} </span>}
           {t('chat.needsCredits').replace('{required}', String(shortBy.required)).replace('{balance}', String(shortBy.balance))}
         </p>
       )}

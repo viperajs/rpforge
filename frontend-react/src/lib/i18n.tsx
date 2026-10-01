@@ -34,13 +34,16 @@ const EN: Dict = {
   'common.credits': 'credits',
   'common.credit': 'credit',
   'common.topUp': 'Top up →',
+  'credits.trial': '{n} trial credits, expire {date}',
+  'credits.trialOne': '1 trial credit, expires {date}',
+  'credits.trialShort': '+{n} trial',
+  'credits.trialStandardOnly': 'Trial credits work for Standard only.',
   'common.loading': 'Loading…',
   'common.close': 'Close',
   'common.buyCredits': 'Buy Credits →',
   'common.showMore': 'Show more',
 
   // ── ScriptForge
-  'sf.model.standard.issue': 'The Standard model has some issues right now and isn\u2019t working. We\u2019re fixing it as soon as possible \u2014 please use Advanced in the meantime.',
 
   // ── ScriptForge chat
   'chat.new': 'New chat',
@@ -185,12 +188,15 @@ const BG: Dict = {
   'common.credits': 'кредита',
   'common.credit': 'кредит',
   'common.topUp': 'Зареди →',
+  'credits.trial': '{n} пробни кредита, изтичат {date}',
+  'credits.trialOne': '1 пробен кредит, изтича {date}',
+  'credits.trialShort': '+{n} пробни',
+  'credits.trialStandardOnly': 'Пробните кредити важат само за Standard.',
   'common.loading': 'Зарежда…',
   'common.close': 'Затвори',
   'common.buyCredits': 'Купи кредити →',
   'common.showMore': 'Покажи още',
 
-  'sf.model.standard.issue': 'Моделът Standard има проблеми в момента и не работи. Оправяме го възможно най-скоро — дотогава използвай Advanced.',
 
   // ── ScriptForge чат
   'chat.new': 'Нов чат',
