@@ -60,6 +60,12 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 „STILL WRITING / LUA BY HAND?“ се стоварва с червен flash. Никакъв fade-in —
 зрителят решава дали да скролне за под секунда.
 
+`scenes/convert.html` — 17 s, Framework Converter. Кука: „YOUR SCRIPT: ESX“ се
+блъска в „YOUR SERVER: QBCORE“ → „WON'T START.“, после двете половини се
+отварят като врати към продукта; всеки ESX ред се „разбърква“ в QBCore реда си.
+
+Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
