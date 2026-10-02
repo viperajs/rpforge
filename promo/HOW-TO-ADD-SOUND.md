@@ -1,8 +1,14 @@
 # Adding sound
 
-`rpforge-deploy.mp4` and its Short ship **with a narration track**. Every other
-video in this folder is silent. This is how the narration was made, and how you
-add music yourself.
+`rpforge-deploy.mp4` and its Short ship **with a narration track**, and so does
+`rpforge-chat.mp4` (ScriptForge chat, 36.5s, with captions). The frame-by-frame
+Shorts (`rpforge-promo.mp4`, `rpforge-convert-short.mp4`,
+`rpforge-free-credits.mp4`) have synthesised sound effects; the rest are
+silent. This is how the narration was made, and how you add music yourself.
+
+`rpforge-chat.mp4` was voiced locally, not through Higgsfield: Kokoro-82M, an
+open model, run by `tools/video/voice.py` — free, no credits, and re-rendered
+from the scene in one command. See `tools/video/README.md`.
 
 ## What could and couldn't be generated
 
