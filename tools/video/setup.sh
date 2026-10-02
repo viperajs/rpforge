@@ -32,6 +32,20 @@ PY
   echo "шрифтове: $F"
 }
 fetch_fonts
+
+# Гласът зад кадър (voice.py): Kokoro-82M, Apache 2.0, върви локално на CPU.
+# Теглата се взимат от GitHub release-а на kokoro-onnx, не от HuggingFace —
+# HuggingFace е блокиран в облачните сесии.
+fetch_voice() {
+  python3 -c "import kokoro_onnx, soundfile" 2>/dev/null || pip3 install -q kokoro-onnx soundfile
+  local K="$DIR/bin/kokoro" R="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+  mkdir -p "$K"
+  for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+    [ -s "$K/$f" ] || curl -sSL --fail -o "$K/$f" "$R/$f"
+  done
+  echo "глас: $K"
+}
+fetch_voice
 if [ -x "$DIR/bin/ffmpeg" ]; then echo "ffmpeg вече е тук: $DIR/bin/ffmpeg"; exit 0; fi
 TMP="$(mktemp -d)"
 ( cd "$TMP" && npm i ffmpeg-static --no-audit --no-fund --silent >/dev/null 2>&1 )

@@ -5,7 +5,10 @@
  * значи без copyright claim-ове. Изходът е 16-bit стерео WAV.
  *
  * Сигнал: { t: <сек>, k: <вид> } — видовете са ключовете на VOICES по-долу,
- * плюс { k: 'beat', t, end, bpm } за ритъма отдолу.
+ * плюс { k: 'beat', t, end, bpm } за ритъма отдолу и
+ * { k: 'pad', t, end, bpm, chords: [[midi, ...], ...] } за акордите под гласа
+ * зад кадър (по един акорд на такт, в кръг). `g` по избор усилва/заглушава
+ * всеки сигнал (1 по подразбиране).
  */
 const SR = 44100;
 
@@ -48,16 +51,46 @@ const VOICES = {
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
 };
 
+const midiHz = m => 440 * 2 ** ((m - 69) / 12);
+
+// Един тон от акорд: две леко разстроени синусоиди + тих обертон, бавна атака
+// и затихване — мек фон, който не се бие с гласа.
+function padNote(x, len, f) {
+  const a = Math.min(1, x / .35), r = x > len - .5 ? Math.max(0, (len - x) / .5) : 1;
+  return a * r * (Math.sin(2 * Math.PI * f * x) + Math.sin(2 * Math.PI * f * 1.004 * x) +
+    .25 * Math.sin(4 * Math.PI * f * x)) / 2.25;
+}
+
 function synth(cues, duration) {
   seed = 1;
   const n = Math.ceil(duration * SR);
   const L = new Float32Array(n), R = new Float32Array(n);
   const add = (t, k, e, pan = 0) => {
     const v = VOICES[k]; if (!v) throw new Error('непознат звук: ' + k);
-    const s0 = Math.round(t * SR), len = Math.round(v.len * SR);
+    const s0 = Math.round(t * SR), len = Math.round(v.len * SR), g = e.g ?? 1;
     for (let i = 0; i < len && s0 + i < n; i++) {
       const y = v.fn(i / SR, e); if (y === null) break;
-      L[s0 + i] += y * (1 - pan); R[s0 + i] += y * (1 + pan);
+      L[s0 + i] += g * y * (1 - pan); R[s0 + i] += g * y * (1 + pan);
+    }
+  };
+  const pad = e => {
+    const bar = 4 * 60 / e.bpm, g = e.g ?? 1;
+    for (let b = 0, t = e.t; t < e.end - .01; b++, t += bar) {
+      const len = Math.min(bar + .4, e.end - t), s0 = Math.round(t * SR), m = Math.round(len * SR);
+      const notes = e.chords[b % e.chords.length];
+      for (const [j, note] of notes.entries()) {
+        const f = midiHz(note), pan = (j / Math.max(1, notes.length - 1) - .5) * .5;
+        for (let i = 0; i < m && s0 + i < n; i++) {
+          const y = .07 * g * padNote(i / SR, len, f);
+          L[s0 + i] += y * (1 - pan); R[s0 + i] += y * (1 + pan);
+        }
+      }
+      // Бас: коренът на акорда две октави по-ниско.
+      const fb = midiHz(notes[0] - 24);
+      for (let i = 0; i < m && s0 + i < n; i++) {
+        const y = .12 * g * padNote(i / SR, len, fb);
+        L[s0 + i] += y; R[s0 + i] += y;
+      }
     }
   };
   for (const e of cues) {
@@ -66,6 +99,7 @@ function synth(cues, duration) {
       for (let t = e.t; t < e.end - .01; t += step) { add(t, 'kick', e); add(t + step / 2, 'hat', e, .3); }
       continue;
     }
+    if (e.k === 'pad') { pad(e); continue; }
     // Клавишите леко наляво-надясно, за да не звучат като машина.
     add(e.t, e.k, e, e.k === 'key' ? rnd() * .4 : 0);
   }

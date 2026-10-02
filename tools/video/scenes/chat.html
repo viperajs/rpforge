@@ -1,0 +1,732 @@
+<!doctype html>
+<!--
+  RP Forge — ScriptForge chat, narrated. 1080x1920, rendered frame by frame by
+  ../frames.js (see promo.html for the frame-by-frame contract).
+
+  The first scene with a voice: window.VOICE below is read aloud by
+  ../voice.py (Kokoro, local), and the word timings come back as
+  window.VOICE_TIMING before the first frame. The voice sets the pace —
+  every scene below is timed to its line, and the captions, the plan rows
+  lighting up and the framework pills are keyed to the spoken words
+  themselves (W() below), so a re-voiced line keeps them in sync.
+
+  Timeline (seconds):
+    0.00–3.75  HOOK     "Need a new script for your FiveM server? Just ask for it."
+    3.75–26.35 CHAT     one ScriptForge window, scrolling like the real one:
+                        describe → free plan → change it → Build → files →
+                        Download .zip / Deploy to Server
+    26.35–29.85 FAIL    a failed build, balance untouched — "0 credits charged"
+    29.85–33.00 OFFER   "No subscription." + first credit free
+    33.00–36.50 END     logo, rpforge.co
+
+  Bottom ~400px stay free of anything important: that is where YouTube
+  Shorts draws its title, channel row and buttons. Captions sit just above.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.95}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.caret{display:inline-block;width:4px;height:40px;background:#f97316;vertical-align:-8px;margin-left:3px}
+.dot{border-radius:50%;background:#f97316}
+svg{display:block}
+
+/* ---------- background ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:140px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.15) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 42%,#000 0%,transparent 100%)}
+
+/* ---------- HOOK ---------- */
+#hook{background:#0a0507;overflow:hidden}
+#cfg{left:70px;top:140px;font-size:34px;line-height:1.75;color:#3f3f46;white-space:pre}
+#cfg .k{color:#6b4a3a}
+#cfg .cur{color:#f0f0f5}
+#hookGlow{width:1400px;height:1400px;left:-160px;top:300px;border-radius:50%;background:radial-gradient(circle,rgba(249,115,22,.30) 0%,rgba(239,68,68,.08) 35%,transparent 62%)}
+#hookVig{inset:0;background:radial-gradient(75% 60% at 50% 48%,rgba(10,5,7,.35) 0%,rgba(10,5,7,.94) 80%)}
+.hw{display:inline-block;margin:0 .12em}
+#hA{top:430px;font-size:132px}
+#hB{top:590px;font-size:250px}
+#hC{top:870px;font-size:78px;color:#d4d4d8;font-weight:800}
+#hD{top:560px;font-size:250px}
+#hE{top:1065px;font-size:132px}
+#bubbleIcon{left:440px;top:1240px;width:200px;height:200px;border-radius:56px;background:linear-gradient(135deg,#f97316,#ef4444);
+  display:flex;align-items:center;justify-content:center;box-shadow:0 30px 90px rgba(249,115,22,.5)}
+#flash{inset:0;background:#fff7ed;pointer-events:none}
+
+/* ---------- CHAT: header ---------- */
+#kick{left:0;right:0;top:150px;text-align:center}
+#kick span{display:inline-flex;align-items:center;gap:14px;border-radius:999px;padding:12px 30px;background:rgba(249,115,22,.12);
+  border:2px solid rgba(249,115,22,.35);font-family:Outfit;font-weight:800;font-size:30px;letter-spacing:.18em;color:#fb923c}
+.hl{left:0;right:0;top:232px;text-align:center;font-size:104px}
+#fwRow{left:0;right:0;top:352px;display:flex;justify-content:center;gap:22px}
+.fw{padding:8px 30px;border-radius:999px;font-family:Outfit;font-weight:900;font-size:40px;border:3px solid rgba(255,255,255,.12);color:#52525b}
+
+/* ---------- CHAT: the app window ---------- */
+#app{left:44px;right:44px;top:450px;height:900px;overflow:hidden;border-radius:34px}
+#appBar{height:84px;display:flex;align-items:center;gap:14px;padding:0 30px;border-bottom:2px solid rgba(255,255,255,.06);background:#0b0b10}
+#appBar i{width:16px;height:16px;border-radius:50%;display:block}
+#appName{margin-left:14px;font-family:Outfit;font-weight:800;font-size:32px}
+#appName b{color:#fb923c}
+#bal{margin-left:auto;display:flex;align-items:center;gap:12px;padding:8px 20px;border-radius:999px;background:#15151d;font-weight:700;font-size:28px;color:#e4e4e7}
+.coin{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a 0%,#f59e0b 40%,#ea580c 100%)}
+#view{position:absolute;left:0;right:0;top:84px;height:666px;overflow:hidden}
+#thread{position:absolute;left:34px;right:34px;top:0}
+.blk{position:absolute;left:0;right:0;overflow:hidden}
+#composer{position:absolute;left:24px;right:24px;bottom:20px;height:130px;border-radius:26px;border:2px solid rgba(255,255,255,.1);background:#101017;padding:18px 24px}
+#cText{font-size:34px;color:#e4e4e7;height:44px;white-space:nowrap;overflow:hidden}
+#cText .ph{color:#52525b}
+#cRow{display:flex;align-items:center;gap:12px;margin-top:12px}
+.chip{padding:6px 16px;border-radius:12px;background:#17171f;border:2px solid rgba(255,255,255,.06);font-size:24px;color:#a1a1aa}
+.chip b{color:#e4e4e7;font-weight:700}
+#send{margin-left:auto;width:58px;height:58px;border-radius:18px;background:linear-gradient(135deg,#f97316,#ef4444);display:flex;align-items:center;justify-content:center;margin-top:-34px}
+
+/* thread content */
+#empty{text-align:center;padding-top:60px}
+#empty h3{font-family:Outfit;font-weight:900;font-size:62px;letter-spacing:-.02em}
+#empty p{font-size:30px;color:#a1a1aa;line-height:1.45;margin:18px 40px 34px}
+.ex{display:inline-block;margin:8px 6px;padding:14px 24px;border-radius:18px;border:2px solid rgba(255,255,255,.1);background:#121219;font-size:27px;color:#d4d4d8}
+.ub{float:right;max-width:82%;padding:22px 30px;border-radius:30px 30px 8px 30px;background:#1c1c25;font-size:35px;line-height:1.35;color:#f4f4f5}
+.status{display:flex;align-items:center;gap:14px;font-size:28px;color:#a1a1aa;height:56px}
+.status i{width:16px;height:16px;border-radius:50%;background:#f97316;display:block}
+.status.ok i{background:#22c55e}
+.prow{position:relative;height:56px;font-size:32px;line-height:56px;color:#d4d4d8;white-space:nowrap;padding-left:22px;border-radius:12px}
+.prow.title{font-weight:800;color:#f4f4f5;padding-left:0}
+.prow .bar{position:absolute;left:0;top:8px;bottom:8px;width:6px;border-radius:3px;background:#f97316}
+.prow b{color:#fdba74;font-weight:700}
+.badge{display:inline-flex;align-items:center;gap:12px;padding:10px 24px;border-radius:999px;background:rgba(34,197,94,.12);border:3px solid rgba(34,197,94,.45);
+  color:#4ade80;font-family:Outfit;font-weight:900;font-size:32px}
+.btn{display:inline-flex;align-items:center;gap:14px;padding:18px 34px;border-radius:20px;background:linear-gradient(135deg,#f97316,#ef4444);
+  font-family:Outfit;font-weight:900;font-size:36px;color:#fff;box-shadow:0 12px 40px rgba(249,115,22,.35)}
+.btnNote{display:inline-block;margin-left:18px;font-size:27px;color:#a1a1aa;vertical-align:middle}
+.frow{display:flex;align-items:center;gap:16px;height:46px;font-size:28px;color:#a1a1aa}
+.frow .st{width:30px;height:30px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.tail{margin-top:10px;height:170px;overflow:hidden;font-size:22px;line-height:34px;color:#6b7280;white-space:pre;
+  -webkit-mask-image:linear-gradient(to bottom,transparent,#000 45%)}
+/* files card */
+.files{height:566px;border-radius:24px;border:2px solid rgba(255,255,255,.08);background:#0d0d13;overflow:hidden}
+.fHead{display:flex;align-items:center;gap:14px;padding:16px 22px 6px}
+.fActs{display:flex;gap:12px;padding:8px 22px 16px;border-bottom:2px solid rgba(255,255,255,.06)}
+.fTitle{font-family:Outfit;font-weight:900;font-size:36px}
+.fwb{padding:4px 14px;border-radius:10px;background:rgba(59,130,246,.15);color:#93c5fd;font-weight:800;font-size:22px}
+.ibtn{display:inline-flex;align-items:center;gap:10px;white-space:nowrap;padding:10px 18px;border-radius:14px;background:#17171f;border:2px solid rgba(255,255,255,.1);font-size:25px;font-weight:600;color:#e4e4e7}
+.ibtn.done{background:rgba(34,197,94,.14);border-color:rgba(74,222,128,.45);color:#86efac}
+.ibtn.hot{background:linear-gradient(135deg,#f97316,#ef4444);border-color:transparent;color:#fff}
+.tabs{display:flex;gap:6px;padding:12px 18px 0;border-bottom:2px solid rgba(255,255,255,.06);white-space:nowrap;overflow:hidden}
+.tab{padding:10px 16px;border-radius:12px 12px 0 0;font-size:22px;color:#71717a}
+.tab.on{background:#111827;color:#f4f4f5}
+.code{background:#111827;padding:18px 22px;font-size:22.5px;line-height:35px;white-space:pre;height:100%;overflow:hidden}
+.code .k{color:#f472b6}.code .s{color:#86efac}.code .f{color:#7dd3fc}.code .n{color:#fdba74}.code .c{color:#6b7280}
+#menu{position:absolute;width:420px;border-radius:20px;background:#15151d;border:2px solid rgba(255,255,255,.12);box-shadow:0 30px 80px rgba(0,0,0,.6);padding:12px;display:none}
+#menu .lab{font-size:20px;letter-spacing:.14em;text-transform:uppercase;color:#71717a;padding:6px 12px 10px}
+#menu .srv{display:flex;align-items:center;gap:14px;padding:14px 14px;border-radius:14px;font-size:28px;font-weight:600}
+#menu .srv i{width:14px;height:14px;border-radius:50%;background:#22c55e;display:block}
+#menu .srv small{margin-left:auto;font-size:22px;color:#71717a;font-weight:500}
+
+#cursor{left:0;top:0;width:70px;height:70px;filter:drop-shadow(0 8px 16px rgba(0,0,0,.6));transform-origin:12px 8px}
+#clickRing{width:90px;height:90px;border-radius:50%;border:5px solid #fb923c}
+
+/* ---------- FAIL ---------- */
+#fHead2{top:250px;font-size:120px}
+#failCard{left:90px;right:90px;top:560px;padding:40px 44px}
+#failCard .row{display:flex;align-items:center;gap:22px}
+#failX{width:84px;height:84px;border-radius:24px;background:rgba(239,68,68,.15);display:flex;align-items:center;justify-content:center;flex:none}
+#failCard h4{font-family:Outfit;font-weight:900;font-size:46px}
+#failCard p{font-size:28px;color:#a1a1aa;margin-top:6px}
+#wallet{left:90px;right:90px;top:870px;padding:40px 44px;display:flex;align-items:center;gap:30px}
+#wallet .coin{width:110px;height:110px;flex:none}
+#walNum{font-family:Outfit;font-weight:900;font-size:150px;line-height:1;letter-spacing:-.04em}
+#walLab{font-size:34px;color:#a1a1aa;font-weight:600}
+#minus{right:150px;top:880px;font-family:Outfit;font-weight:900;font-size:110px;color:#ef4444}
+#zero{left:0;right:0;top:1160px;text-align:center}
+#zero span{display:inline-flex;align-items:center;gap:18px;padding:18px 44px;border-radius:999px;background:rgba(34,197,94,.12);border:4px solid rgba(34,197,94,.55);
+  color:#4ade80;font-family:Outfit;font-weight:900;font-size:58px;box-shadow:0 0 70px rgba(34,197,94,.25)}
+
+/* ---------- OFFER / END ---------- */
+#oNo{top:520px;font-size:200px}
+#oSub{top:720px;font-size:150px}
+#gift{left:0;right:0;top:1000px;text-align:center}
+#gift .in{display:inline-flex;align-items:center;gap:28px;padding:30px 48px;border-radius:40px;background:#0d0d13;border:3px solid rgba(249,115,22,.4);box-shadow:0 30px 90px rgba(249,115,22,.2)}
+#gift .coin{width:96px;height:96px}
+#gift b{display:block;font-family:Outfit;font-weight:900;font-size:62px;text-align:left}
+#gift small{display:block;font-size:28px;color:#a1a1aa;text-align:left;margin-top:4px}
+#logo{left:390px;top:470px;width:300px;height:300px;border-radius:70px}
+#eName{top:850px;font-size:150px}
+#eTag{top:1035px;font-size:44px;color:#a1a1aa;font-weight:500}
+#cta{left:0;right:0;top:1150px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:22px;padding:28px 60px;border-radius:999px;background:linear-gradient(135deg,#f97316,#ef4444);
+  font-family:Outfit;font-weight:900;font-size:72px;color:#fff}
+
+/* ---------- captions ---------- */
+#cap{left:60px;right:60px;top:1395px;text-align:center;font-family:Outfit;font-weight:900;font-size:66px;line-height:1.1;letter-spacing:-.01em;
+  text-shadow:0 4px 0 #000,0 0 30px rgba(0,0,0,.9);-webkit-text-stroke:2px rgba(0,0,0,.55);paint-order:stroke fill}
+#cap .w{display:inline-block;margin:0 .14em;color:#f4f4f5}
+#cap .w.on{color:#fb923c}
+#cap .w.past{color:#f4f4f5}
+#cap .w.next{color:#71717a}
+
+#wipe{top:-400px;height:2800px;width:1700px;left:0;background:linear-gradient(90deg,#ef4444,#f97316 45%,#fdba74 50%,#f97316 55%,#07070b 56%);transform-origin:center}
+</style>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs mono" id="cfg"></div>
+  <div class="abs" id="hookGlow"></div>
+  <div class="abs" id="hookVig"></div>
+  <div class="abs center display" id="hA"></div>
+  <div class="abs center display" id="hB"></div>
+  <div class="abs center display" id="hC"></div>
+  <div class="abs center display grad" id="hD">JUST ASK</div>
+  <div class="abs center display" id="hE">FOR IT.</div>
+  <div class="abs" id="bubbleIcon"><svg width="110" height="110" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+  <div class="abs" id="flash"></div>
+</div>
+
+<!-- ======================= PRODUCT ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- CHAT -->
+  <div class="scene" id="chat">
+    <div class="abs" id="kick"><span id="kickT">STEP 1</span></div>
+    <div id="hls"></div>
+    <div class="abs" id="fwRow"><div class="fw" id="fwESX">ESX</div><div class="fw" id="fwQB">QBCore</div><div class="fw" id="fwQbox">Qbox</div></div>
+    <div class="abs card" id="app">
+      <div id="appBar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i>
+        <span id="appName">Script<b>Forge</b></span>
+        <div id="bal"><div class="coin"></div><span id="balN">5</span>&nbsp;credits</div></div>
+      <div id="view"><div id="thread">
+        <div class="blk" id="b0"><div id="empty">
+          <h3>What are we building?</h3>
+          <p>Describe a FiveM script. You get a free plan first, then build it when it looks right.</p>
+          <div><span class="ex" id="ex1">Drug lab with 3 stations and police alerts</span><span class="ex">Mechanic job with an NUI repair menu</span>
+          <span class="ex">Bank heist with a hacking minigame</span></div>
+        </div></div>
+        <div class="blk" id="b1"><div class="ub">Drug lab with 3 stations and police alerts</div></div>
+        <div class="blk" id="b2"></div>
+        <div class="blk" id="b3"><div class="ub">Make the cooldown 5 minutes</div></div>
+        <div class="blk" id="b4"></div>
+        <div class="blk" id="b5"></div>
+        <div class="blk" id="b6"></div>
+      </div></div>
+      <div id="composer">
+        <div id="cText"></div>
+        <div id="cRow"><div class="chip">Framework <b>QBCore</b></div><div class="chip">Model <b>Standard · 1 credit</b></div>
+          <div id="send"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div></div>
+      </div>
+    </div>
+    <div id="menu"><div class="lab">Deploy to</div><div class="srv" id="srv"><i></i>My RP Server<small>online</small></div></div>
+  </div>
+
+  <!-- FAIL -->
+  <div class="scene" id="fail">
+    <div class="abs center display" id="fHead2">Build <span class="grad">failed?</span></div>
+    <div class="abs card" id="failCard"><div class="row">
+      <div id="failX"><svg width="50" height="50" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="3" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div>
+      <div><h4>Build didn't finish</h4><p>Output incomplete — not delivered</p></div></div></div>
+    <div class="abs card" id="wallet"><div class="coin"></div><div><div id="walNum">4</div><div id="walLab">credits — still yours</div></div></div>
+    <div class="abs" id="minus">−1</div>
+    <div class="abs" id="zero"><span><svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>0 credits charged</span></div>
+  </div>
+
+  <!-- OFFER -->
+  <div class="scene" id="offer">
+    <div class="abs center display" id="oNo">No</div>
+    <div class="abs center display grad" id="oSub">subscription.</div>
+    <div class="abs" id="gift"><div class="in"><div class="coin"></div><div><b>1st credit free</b><small>when you verify your email</small></div></div></div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="abs center display" id="eName">RP <span class="grad">FORGE</span></div>
+    <div class="abs center" id="eTag">AI scripts for your FiveM server</div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+</div>
+
+<div class="abs" id="cap"></div>
+<svg class="abs" id="cursor" viewBox="0 0 24 24"><path d="M4 2.5v17.2l4.6-4.4 2.9 6.8 3.1-1.3-2.9-6.7h6.4z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
+<div class="abs" id="clickRing"></div>
+<div class="abs" id="wipe"></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 36.5, fps: 30 };
+
+// ---------- the narration (read by ../voice.py) ----------
+// `say` is what the voice reads when the caption's spelling would be misread.
+// Keep its punctuation the same as `text`: the pauses at commas and full
+// stops are what pin the caption words to the audio.
+window.VOICE = {
+  voice: 'af_heart', speed: 1.0, bed: 0.5,
+  lines: [
+    { t: 0.30, caption: false, text: 'Need a new script for your FiveM server? Just ask for it.' },
+    { t: 3.85, text: 'Open ScriptForge and describe your idea in plain words.' },
+    { t: 7.75, text: 'First, you get a plan — items, prices, cooldowns, police alerts — all spelled out.' },
+    { t: 12.85, text: 'Want something changed? Just say so. Plans are free.' },
+    { t: 16.05, text: 'When it looks right, hit Build.', say: 'When it looks right, hit build.' },
+    { t: 17.75, text: 'RP Forge writes the whole resource — for ESX, QBCore or Qbox.',
+      say: 'RP Forge writes the whole resource — for E S X, QBCore or Qbox.' },
+    { t: 23.20, text: 'Download the zip, or send the files straight to your server.' },
+    { t: 26.50, text: 'And if a build fails, you pay nothing. Not one credit.' },
+    { t: 29.95, caption: false, text: 'No subscription. Your first credit is on us.',
+      say: 'No subscription. And your first credit is on us.' },
+    { t: 33.05, caption: false, text: 'rpforge.co', say: 'R P Forge dot co.' },
+  ],
+};
+
+// Start time of the first word in VOICE line `li` that begins with `w`. Falls
+// back to `dflt` when the scene is opened without frames.js (no timings).
+function W(li, w, dflt) {
+  const ln = window.VOICE_TIMING && window.VOICE_TIMING.lines[li];
+  const hit = ln && ln.words.find(x => x[0].toLowerCase().replace(/[^a-z0-9]/g, '').startsWith(w.toLowerCase()));
+  return hit ? hit[1] : dflt;
+}
+const lineEnd = (li, dflt) => (window.VOICE_TIMING ? window.VOICE_TIMING.lines[li].end : dflt);
+
+// ---------- HOOK ----------
+$('cfg').innerHTML = [
+  '<span class="k"># server.cfg</span>', 'ensure mapmanager', 'ensure chat', 'ensure spawnmanager', 'ensure sessionmanager',
+  'ensure oxmysql', 'ensure ox_lib', 'ensure qb-core', 'ensure qb-inventory', 'ensure qb-target', 'ensure qb-policejob',
+  'ensure qb-ambulancejob', 'ensure qb-vehicleshop', 'ensure pma-voice', '', '<span class="cur">ensure </span><span id="cfgCaret" class="caret" style="height:36px"></span>',
+].join('\n');
+const HOOK_ROWS = [['hA', 'NEED A NEW', ['need', 'a', 'new']], ['hB', 'SCRIPT', ['script']],
+  ['hC', 'FOR YOUR FIVEM SERVER?', ['for', 'your', 'fivem', 'server']]];
+for (const [id, txt] of HOOK_ROWS)
+  // The gradient goes on each word: background-clip:text on the row would
+  // leave its inline-block words transparent.
+  $(id).innerHTML = txt.split(' ').map((w, i) => `<span class="hw${id === 'hB' ? ' grad' : ''}" id="${id}w${i}">${w}</span>`).join(' ');
+// Word start times of line 0, in order — the hook words pop on them.
+function hookTimes() {
+  const ws = window.VOICE_TIMING ? window.VOICE_TIMING.lines[0].words.map(x => x[1])
+    : [0.3, 0.56, 0.68, 0.9, 1.26, 1.47, 1.74, 2.05, 2.4, 2.72, 2.97, 3.23];
+  return ws;
+}
+
+// ---------- CHAT ----------
+const PROMPT = 'Drug lab with 3 stations and police alerts';
+const REVISE = 'Make the cooldown 5 minutes';
+const T_TYPE_A = 4.55, T_TYPE_B = 6.35, T_SEND = 6.7;
+const T_REV_A = 13.05, T_REV_B = 14.05, T_REV_SEND = 14.3;
+const PLAN = [
+  // [html, keyword in VOICE line 2 that lights it, default time]
+  ['drug_lab · QBCore · economic', null],
+  ['3 stations: cook → package → bag', null],
+  ['Items: <b>weed_leaf ×5</b> → <b>weed_baggy</b>', 'items'],
+  ['Price: <b>$250</b> per bag, paid in cash', 'prices'],
+  ['Cooldown: <b>120 s</b> per player', 'cooldowns'],
+  ['Police alert: <b>40%</b> chance, 2+ cops', 'police'],
+  ['Every payout checked server-side', 'all'],
+];
+const PLAN_DEF = [7.95, 8.35, 9.14, 9.52, 9.97, 10.59, 11.48];
+const FILES = ['fxmanifest.lua', 'config.lua', 'client/main.lua', 'client/stations.lua', 'server/main.lua', 'server/sell.lua', 'html/index.html', 'README.md'];
+const T_BUILD_CLICK = 17.15, T_FILES0 = 17.55, FILE_DT = 0.56, T_DONE = 22.45;
+const fileStart = i => T_FILES0 + i * FILE_DT, fileDone = i => fileStart(i) + 0.48;
+const TAIL = `RegisterNetEvent('drug_lab:server:cook', function(station)
+    local src = source
+    if not Stations[station] then return end
+    if onCooldown(src, 'cook') then return end
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player.Functions.RemoveItem('weed_leaf', 5) then return end
+    Player.Functions.AddItem('weed_baggy', 1)
+    startCooldown(src, 'cook', Config.Cooldown)
+end)
+
+local function alertPolice(src)
+    if math.random(100) > Config.AlertChance then return end
+    if countCops() < Config.MinCops then return end
+    TriggerEvent('police:server:policeAlert', 'Drug sale')
+end`;
+const CODE = [
+  ['c', '-- server/sell.lua'], ['', '\n'],
+  ['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()\n\n'],
+  ['f', 'RegisterNetEvent'], ['', '('], ['s', "'drug_lab:server:sell'"], ['', ', '], ['k', 'function'], ['', '(amount)\n'],
+  ['', '    '], ['k', 'local'], ['', ' src = source\n'],
+  ['', '    '], ['k', 'local'], ['', ' Player = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(src)\n'],
+  ['', '    '], ['k', 'if not'], ['', ' Player '], ['k', 'or'], ['', ' '], ['f', 'onCooldown'], ['', '(src) '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    '], ['k', 'if not'], ['', ' Player.Functions.'], ['f', 'RemoveItem'], ['', '('], ['s', "'weed_baggy'"], ['', ', amount) '], ['k', 'then'], ['', '\n'],
+  ['', '        '], ['k', 'return'], ['', '\n    '], ['k', 'end'], ['', '\n'],
+  ['', '    Player.Functions.'], ['f', 'AddMoney'], ['', '('], ['s', "'cash'"], ['', ', amount * Config.'], ['n', 'PricePerBag'], ['', ')\n'],
+  ['', '    '], ['f', 'alertPolice'], ['', '(src)\n'],
+  ['k', 'end'], ['', ')'],
+];
+const codeHTML = () => CODE.map(([c, s]) => (c ? `<span class="${c}">${esc(s)}</span>` : esc(s))).join('');
+
+// Headlines per beat: [from, to, kicker, html]
+const HEADS = [
+  [3.75, 7.6, 'STEP 1 · DESCRIBE', 'Describe <span class="grad">it.</span>'],
+  [7.6, 12.8, 'STEP 2 · PLAN', 'Get a <span class="grad">plan.</span>'],
+  [12.8, 16.0, 'STEP 2 · PLAN', 'Plans are <span class="grad">free.</span>'],
+  [16.0, 17.75, 'STEP 3 · BUILD', 'Hit <span class="grad">Build.</span>'],
+  [17.75, 23.05, 'STEP 3 · BUILD', 'The whole <span class="grad">resource.</span>'],
+  [23.05, 99, 'STEP 4 · SHIP IT', 'Download or <span class="grad">deploy.</span>'],
+];
+$('hls').innerHTML = HEADS.map((h, i) => `<div class="abs display hl" id="hl${i}">${h[3]}</div>`).join('');
+
+// Fixed block heights (px) — the thread is laid out from these, not measured,
+// so scrolling is a pure function of t.
+const GAP = 26, VIEW_H = 666;
+const grow = (t, a, d = .3) => easeOutCubic(prog(t, a, a + d));
+function planStarts() {
+  // Each row is on screen a little before its keyword is spoken.
+  return PLAN.map((p, i) => Math.min(PLAN_DEF[i] - (p[1] ? .45 : 0), p[1] ? W(2, p[1], PLAN_DEF[i]) - .45 : 99));
+}
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+// ---------- sound cues (read by sfx.js) ----------
+// Chords under the voice: Am – F – C – G, one bar each at 96 bpm.
+const CHORDS = [[57, 60, 64], [53, 57, 60], [55, 60, 64], [55, 59, 62]];
+window.SFX = [
+  { k: 'pad', t: 0, end: 36.5, bpm: 96, chords: CHORDS, g: 1 },
+  { k: 'beat', t: 3.75, end: 33.0, bpm: 96, g: .55 },
+  { t: 0.22, k: 'thump' }, { t: 0.82, k: 'impact', g: .8 }, { t: 1.2, k: 'thump', g: .7 },
+  { t: 2.33, k: 'whoosh' }, { t: 2.66, k: 'impact' }, { t: 3.18, k: 'stamp' },
+  { t: 3.45, k: 'riser', d: 0.3 }, { t: 3.72, k: 'whoosh' },
+  ...Array.from({ length: PROMPT.length }, (_, i) => ({ t: T_TYPE_A + (T_TYPE_B - T_TYPE_A) * i / PROMPT.length, k: 'key', g: .8 }))
+    .filter((_, i) => PROMPT[i] !== ' '),
+  { t: T_SEND, k: 'pop' },
+  ...PLAN_DEF.map((t, i) => ({ t: t - .45, k: 'blip', n: i, g: .55 })),
+  ...Array.from({ length: REVISE.length }, (_, i) => ({ t: T_REV_A + (T_REV_B - T_REV_A) * i / REVISE.length, k: 'key', g: .8 }))
+    .filter((_, i) => REVISE[i] !== ' '),
+  { t: T_REV_SEND, k: 'pop' }, { t: 15.38, k: 'chime', g: .7 },
+  { t: T_BUILD_CLICK, k: 'pop' }, { t: T_BUILD_CLICK + .05, k: 'whoosh' },
+  ...FILES.map((_, i) => ({ t: fileDone(i), k: 'blip', n: i, g: .7 })),
+  { t: 20.5, k: 'thump', g: .6 }, { t: 21.15, k: 'thump', g: .6 }, { t: 22.25, k: 'thump', g: .6 },
+  { t: T_DONE + .1, k: 'chime' },
+  { t: 23.3, k: 'pop' }, { t: 24.3, k: 'pop' }, { t: 24.8, k: 'pop' }, { t: 25.45, k: 'chime', g: .6 },
+  { t: 26.05, k: 'whoosh' }, { t: 27.35, k: 'glitch' }, { t: 28.15, k: 'stamp' }, { t: 28.2, k: 'thump' },
+  { t: 29.8, k: 'whoosh' }, { t: 29.95, k: 'impact', g: .8 }, { t: 31.1, k: 'chime', g: .7 },
+  { t: 32.95, k: 'whoosh' }, { t: 33.05, k: 'hit' },
+];
+
+// ---------- captions ----------
+// Chunks of up to 3 words (or ~20 characters), broken after punctuation; the
+// word being spoken is orange.
+let CHUNKS = null;
+function chunks() {
+  if (CHUNKS) return CHUNKS;
+  CHUNKS = [];
+  if (!window.VOICE_TIMING) return CHUNKS;
+  for (const ln of window.VOICE_TIMING.lines) {
+    if (ln.caption === false) continue;
+    let cur = [];
+    const flush = () => { if (cur.length) CHUNKS.push({ words: cur, end: ln.end }); cur = []; };
+    for (const w of ln.words) {
+      cur.push(w);
+      const chars = cur.map(x => x[0]).join(' ').length;
+      if (/[,.;:!?—]$/.test(w[0]) || cur.length >= 3 || chars >= 17) flush();
+    }
+    flush();
+  }
+  // A chunk stays up until the next one starts (or its line ends + a beat).
+  CHUNKS.forEach((c, i) => {
+    const nx = CHUNKS[i + 1];
+    c.a = c.words[0][1] - .05;
+    c.b = nx && nx.words[0][1] - c.end < .4 ? nx.words[0][1] - .05 : c.end + .25;
+  });
+  return CHUNKS;
+}
+function renderCaptions(t) {
+  const c = chunks().find(c => t >= c.a && t < c.b);
+  if (!c) { $('cap').style.display = 'none'; return; }
+  const p = easeOutBack(prog(t, c.a, c.a + .16), 2);
+  style($('cap'), { display: 'block', transform: `scale(${lerp(.85, 1, p)})`, opacity: clamp(prog(t, c.a, c.a + .08)) });
+  $('cap').innerHTML = c.words.map(([w, a, b]) =>
+    `<span class="w ${t >= a && t < b + .05 ? 'on' : t >= b ? 'past' : 'next'}">${esc(w)}</span>`).join(' ');
+}
+
+// ---------- cursor ----------
+// Path: [time, target] where the target is an element (its centre, read
+// every frame so it follows the scrolling thread) or a fixed [x, y].
+const center = el => { const r = (typeof el === 'string' ? $(el) : el).getBoundingClientRect(); return [r.left + r.width * .45, r.top + r.height * .55]; };
+const CURSOR = [
+  [16.25, [980, 1500]], [16.95, 'buildBtn'], [17.45, 'buildBtn'], [18.1, [960, 1420]],
+  [22.75, [960, 1420]], [23.1, 'dlBtn'], [23.75, 'dlBtn'], [24.15, 'depBtn'], [24.45, 'depBtn'], [24.7, 'srv'], [25.1, 'srv'], [25.7, [980, 1460]],
+];
+const CLICKS = [T_BUILD_CLICK, 23.3, 24.3, 24.8];
+function renderCursor(t) {
+  const vis = (t >= 16.25 && t < 18.1) || (t >= 22.75 && t < 25.7);
+  if (!vis) { $('cursor').style.display = 'none'; $('clickRing').style.display = 'none'; return; }
+  let i = CURSOR.findIndex(k => k[0] > t) - 1;
+  if (i < 0) i = CURSOR.length - 2;
+  const [ta, A] = CURSOR[i], [tb, B] = CURSOR[i + 1];
+  const pa = Array.isArray(A) ? A : center(A), pb = Array.isArray(B) ? B : center(B);
+  const p = easeInOut(prog(t, ta, tb));
+  const x = lerp(pa[0], pb[0], p), y = lerp(pa[1], pb[1], p);
+  const ck = CLICKS.find(c => t >= c - .02 && t < c + .4);
+  const press = ck ? (t < ck + .08 ? prog(t, ck - .02, ck + .08) : 1 - prog(t, ck + .08, ck + .25)) : 0;
+  const fade = Math.min(prog(t, 16.25, 16.45), t < 18.1 ? 1 - prog(t, 17.8, 18.1) : 1, t >= 22.75 ? prog(t, 22.75, 22.95) : 1, 1 - prog(t, 25.4, 25.7));
+  style($('cursor'), { display: 'block', opacity: fade, transform: `translate(${x - 12}px,${y - 8}px) scale(${1 - .18 * press})` });
+  if (ck) {
+    const rp = prog(t, ck, ck + .4);
+    style($('clickRing'), { display: 'block', left: x - 45 + 'px', top: y - 45 + 'px', opacity: 1 - rp, transform: `scale(${.4 + rp * 1.2})` });
+  } else $('clickRing').style.display = 'none';
+}
+
+// =====================================================================
+// Cursor and captions go last: the cursor aims at buttons the scene pass
+// has just (re)built.
+window.render = function (t) {
+  renderScene(t);
+  renderCaptions(t);
+  renderCursor(t);
+};
+
+function renderScene(t) {
+
+  // ---------------- HOOK 0–3.75 ----------------
+  if (show($('hook'), t, 0, 3.77)) {
+    const ht = hookTimes();
+    const askT = ht[9], justT = ht[8];
+    const kick = Math.max(t >= askT ? Math.exp(-(t - askT) * 9) : 0, t >= ht[3] ? .5 * Math.exp(-(t - ht[3]) * 10) : 0);
+    const amp = 3 + 30 * kick;
+    style($('hook'), { transform: `translate(${noise(t * 26, 1) * amp}px,${noise(t * 26, 2) * amp}px) scale(${1 + t * .03 + easeInCubic(prog(t, 3.35, 3.75)) * .3})` });
+    style($('cfg'), { transform: `translateY(${-t * 18}px)` });
+    $('cfgCaret').style.opacity = Math.floor(t * 3) % 2 ? 0 : 1;
+    // Rows 1–3: each word pops on its own spoken word, then the whole block is
+    // knocked out of the way when "Just" starts.
+    let k = 0;
+    const away = easeInCubic(prog(t, justT - .12, justT + .12));
+    HOOK_ROWS.forEach(([id, txt]) => {
+      txt.split(' ').forEach((_, j) => {
+        const a = ht[k++] - .06, p = prog(t, a, a + .2);
+        style($(id + 'w' + j), { opacity: t < a ? 0 : clamp(p * 3), transform: `translateY(${(1 - easeOutBack(p, 2)) * 40}px) scale(${lerp(1.5, 1, easeOutCubic(p))})` });
+      });
+      style($(id), { opacity: 1 - away, transform: `translateY(${-away * 220}px) scale(${1 - away * .2})`, filter: `blur(${away * 12}px)` });
+    });
+    const d = prog(t, justT - .04, justT + .2);
+    style($('hD'), { opacity: t < justT - .04 ? 0 : clamp(d * 3), transform: `scale(${lerp(2.2, 1, easeOutBack(d, 1.3))})` });
+    const e = prog(t, ht[10] - .05, ht[10] + .2);
+    style($('hE'), { opacity: t < ht[10] - .05 ? 0 : clamp(e * 3), transform: `translateY(${(1 - easeOutCubic(e)) * 60}px)` });
+    const b = prog(t, askT - .05, askT + .3);
+    style($('bubbleIcon'), { opacity: t < askT - .05 ? 0 : 1, transform: `scale(${t < askT - .05 ? 0 : easeOutBack(b, 2.4)}) rotate(${lerp(-20, 0, easeOutCubic(b))}deg)` });
+    style($('flash'), { opacity: t >= askT ? .5 * Math.exp(-(t - askT) * 12) : 0 });
+  }
+
+  // ---------------- WIPES ----------------
+  {
+    const w = (a, b) => prog(t, a, b);
+    const p = t < 10 ? w(3.45, 4.05) : w(26.05, 26.65);
+    style($('wipe'), { display: p > 0 && p < 1 ? 'block' : 'none', transform: `translateX(${lerp(-1900, 1300, easeInOut(p))}px) rotate(14deg)` });
+  }
+
+  if (!show($('product'), t, 3.75, 99)) return;
+  style($('bgGlow'), { transform: `translate(${noise(t * .4, 9) * 60}px,${noise(t * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+  DOTS.forEach((d, i) => {
+    const y = ((d.y - t * d.sp) % 1920 + 1920) % 1920;
+    style($('d' + i), { left: d.x + Math.sin(t * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+      opacity: d.o * (.6 + .4 * Math.sin(t * 2 + d.ph)) });
+  });
+
+  // ---------------- CHAT 3.75–26.35 ----------------
+  if (show($('chat'), t, 3.75, 26.36)) {
+    const inn = easeOutCubic(prog(t, 3.75, 4.25));
+    style($('app'), { opacity: inn, transform: `translateY(${(1 - inn) * 160}px)` });
+
+    // Headline + kicker for the current beat.
+    const hi = HEADS.findIndex(h => t >= h[0] && t < h[1]);
+    HEADS.forEach((h, i) => {
+      const el = $('hl' + i);
+      if (i !== hi) { el.style.display = 'none'; return; }
+      const p = prog(t, h[0], h[0] + .35), out = prog(t, h[1] - .2, h[1]);
+      style(el, { display: 'block', opacity: clamp(p * 2.5) * (1 - out), transform: `translateY(${(1 - easeOutBack(p, 1.6)) * 50 - out * 30}px)` });
+    });
+    if (hi >= 0) {
+      $('kickT').textContent = HEADS[hi][2];
+      const k = easeOutExpo(prog(t, 3.8, 4.2));
+      style($('kick'), { opacity: k });
+    }
+    // Framework pills light on their spoken words.
+    const fwT = [W(5, 'esx', 20.56), W(5, 'qbcore', 21.21), W(5, 'qbox', 22.29)];
+    const fwOn = t >= fwT[0] - .5 && t < 23.05;
+    style($('fwRow'), { display: fwOn ? 'flex' : 'none', opacity: clamp(prog(t, fwT[0] - .5, fwT[0] - .25)) * (1 - prog(t, 22.85, 23.05)) });
+    style($('hl4'), { top: t >= fwT[0] - .5 ? lerp(232, 205, easeOutCubic(prog(t, fwT[0] - .5, fwT[0] - .2))) + 'px' : '232px',
+      fontSize: t >= fwT[0] - .5 ? lerp(104, 88, easeOutCubic(prog(t, fwT[0] - .5, fwT[0] - .2))) + 'px' : '104px' });
+    [['fwESX', fwT[0]], ['fwQB', fwT[1]], ['fwQbox', fwT[2]]].forEach(([id, a]) => {
+      const on = t >= a - .05, p = prog(t, a - .05, a + .2);
+      style($(id), on ? { color: '#fff', borderColor: 'transparent', background: 'linear-gradient(135deg,#f97316,#ef4444)', transform: `scale(${lerp(1.3, 1, easeOutBack(p, 2))})` }
+        : { color: '#52525b', borderColor: 'rgba(255,255,255,.12)', background: 'transparent', transform: 'scale(1)' });
+    });
+
+    // Balance: charged only when the build succeeds.
+    $('balN').textContent = t >= T_DONE ? '4' : '5';
+    style($('bal'), { boxShadow: t >= T_DONE && t < T_DONE + .6 ? `0 0 ${30 * (1 - prog(t, T_DONE, T_DONE + .6))}px rgba(249,115,22,.8)` : 'none' });
+
+    // ---- composer ----
+    let txt = '', caret = false;
+    if (t >= T_TYPE_A && t < T_SEND) { txt = PROMPT.slice(0, Math.round(PROMPT.length * prog(t, T_TYPE_A, T_TYPE_B))); caret = true; }
+    else if (t >= T_REV_A && t < T_REV_SEND) { txt = REVISE.slice(0, Math.round(REVISE.length * prog(t, T_REV_A, T_REV_B))); caret = true; }
+    const blink = Math.floor(t * 3.3) % 2 === 0;
+    $('cText').innerHTML = txt ? esc(txt) + (caret && (blink || t < T_TYPE_B || (t > T_REV_A && t < T_REV_B)) ? '<span class="caret"></span>' : '')
+      : '<span class="ph">Describe your script or ask for a change…</span>';
+    const sendP = [T_SEND, T_REV_SEND].find(s => t >= s && t < s + .35);
+    style($('send'), { transform: `scale(${sendP ? 1 - .15 * Math.sin(Math.PI * prog(t, sendP, sendP + .35)) : 1})` });
+    // The example chip that gets "typed" glows while it's being typed.
+    style($('ex1'), { borderColor: t >= T_TYPE_A - .3 && t < T_SEND ? 'rgba(249,115,22,.7)' : 'rgba(255,255,255,.1)',
+      background: t >= T_TYPE_A - .3 && t < T_SEND ? 'rgba(249,115,22,.12)' : '#121219' });
+
+    // ---- thread blocks: [element, height, opacity] ----
+    const ps = planStarts();
+    const planRowsH = ps.reduce((s, a) => s + 56 * grow(t, a, .25), 0);
+    const T_PLAN = 7.45, T_PLAN2 = 14.45, T_P2ROW = 14.8, T_FREE = W(3, 'free', 15.4) - .05, T_BTN = 15.75, T_STREAM = 17.3;
+    const blocks = [
+      ['b0', 560 * (1 - easeInOut(prog(t, 6.8, 7.2))), t < 7.2 ? 1 - prog(t, 6.75, 7.0) : 0],
+      ['b1', 120 * grow(t, 6.8), t >= 6.8 ? 1 : 0],
+      ['b2', (56 + 10) * grow(t, T_PLAN, .25) + planRowsH, t >= T_PLAN ? 1 : 0],
+      ['b3', 120 * grow(t, T_REV_SEND), t >= T_REV_SEND ? 1 : 0],
+      ['b4', 66 * grow(t, T_PLAN2, .25) + 56 * grow(t, T_P2ROW, .25) + 84 * grow(t, T_FREE, .3) + 108 * grow(t, T_BTN, .35), t >= T_PLAN2 ? 1 : 0],
+      ['b5', 600 * grow(t, T_STREAM, .4) * (1 - easeInOut(prog(t, T_DONE, T_DONE + .35))), t >= T_STREAM && t < T_DONE + .35 ? 1 : 0],
+      ['b6', 568 * grow(t, T_DONE + .1, .45) + 70 * grow(t, 24.85, .3), t >= T_DONE + .1 ? 1 : 0],
+    ];
+    let y = 26;
+    for (const [id, h, o] of blocks) {
+      style($(id), { top: y + 'px', height: h + 'px', opacity: o, display: o > 0 && h > .5 ? 'block' : 'none' });
+      if (h > .5) y += h + GAP * Math.min(1, h / 40);
+    }
+    // Pinned to the bottom, like the real chat; every block grows smoothly, so
+    // the scroll does too.
+    const scroll = Math.max(0, y - VIEW_H + 10);
+    style($('thread'), { transform: `translateY(${-scroll}px)` });
+
+    // b2: the plan streams in, rows light as the voice names them.
+    if (t >= T_PLAN) {
+      const planning = t < ps[ps.length - 1] + .4;
+      let h = `<div class="status ${planning ? '' : 'ok'}"><i style="opacity:${planning ? .5 + .5 * Math.sin(t * 8) : 1}"></i>${planning ? 'Planning…' : 'Plan ready · free'}</div>`;
+      PLAN.forEach(([html, kw], i) => {
+        if (t < ps[i]) return;
+        const p = prog(t, ps[i], ps[i] + .3);
+        const kt = kw ? W(2, kw, PLAN_DEF[i]) : null;
+        const lit = kt !== null && t >= kt - .05 ? Math.exp(-(t - kt) * 1.6) : 0;
+        const cls = i === 0 ? 'prow title' : 'prow';
+        h += `<div class="${cls}" style="opacity:${clamp(p * 2)};transform:translateX(${(1 - easeOutCubic(p)) * -30}px);background:rgba(249,115,22,${.16 * lit})">` +
+          (i ? `<span class="bar" style="opacity:${.25 + .75 * lit}"></span>` : '') + html + '</div>';
+      });
+      $('b2').innerHTML = h;
+    }
+    // b4: the revised plan — only the changed row, a FREE badge, then Build.
+    if (t >= T_PLAN2) {
+      const planning = t < T_P2ROW + .2;
+      const lit = t >= T_P2ROW ? Math.exp(-(t - T_P2ROW) * 1.2) : 0;
+      const fb = prog(t, T_FREE, T_FREE + .3);
+      const bb = prog(t, T_BTN, T_BTN + .35);
+      const hover = t >= 16.85 && t < T_BUILD_CLICK + .3;
+      const press = t >= T_BUILD_CLICK && t < T_BUILD_CLICK + .25 ? Math.sin(Math.PI * prog(t, T_BUILD_CLICK, T_BUILD_CLICK + .25)) : 0;
+      $('b4').innerHTML = `<div class="status ${planning ? '' : 'ok'}"><i></i>${planning ? 'Planning…' : 'Plan updated'}</div>` +
+        (t >= T_P2ROW ? `<div class="prow" style="background:rgba(34,197,94,${.18 * lit})"><span class="bar" style="background:#22c55e"></span>Cooldown: <b style="color:#86efac">300 s</b> per player <span style="color:#71717a;text-decoration:line-through;margin-left:10px">120 s</span></div>` : '') +
+        (t >= T_FREE ? `<div style="margin-top:14px;opacity:${clamp(fb * 3)};transform:scale(${lerp(1.6, 1, easeOutBack(fb, 2))});transform-origin:left center"><span class="badge">✓ Plans · 0 credits</span></div>` : '') +
+        (t >= T_BTN ? `<div style="margin-top:22px;opacity:${clamp(bb * 2)};transform:translateY(${(1 - easeOutCubic(bb)) * 30}px)">` +
+          `<span class="btn" id="buildBtn" style="transform:scale(${(hover ? 1.04 : 1) - .08 * press});box-shadow:0 12px ${hover ? 70 : 40}px rgba(249,115,22,${hover ? .6 : .35})">` +
+          `<svg width="34" height="34" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>Build script</span>` +
+          `<span class="btnNote">Standard · 1 credit</span></div>` : '');
+    }
+    // b5: the build streams — files tick off, the live tail scrolls.
+    if (t >= T_STREAM && t < T_DONE + .35) {
+      let h = `<div class="status"><i style="opacity:${.5 + .5 * Math.sin(t * 8)}"></i>Building your script…</div>`;
+      FILES.forEach((f, i) => {
+        if (t < fileStart(i)) return;
+        const ok = t >= fileDone(i), p = easeOutCubic(prog(t, fileStart(i), fileStart(i) + .2));
+        const st = ok
+          ? `<div class="st" style="background:rgba(34,197,94,.18)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>`
+          : `<div class="st" style="border:4px solid rgba(249,115,22,.25);border-top-color:#f97316;transform:rotate(${t * 720}deg)"></div>`;
+        h += `<div class="frow" style="opacity:${p};transform:translateX(${(1 - p) * -30}px)">${st}<span>${ok ? '' : 'Writing '}</span><span class="mono" style="color:${ok ? '#e4e4e7' : '#a1a1aa'}">${f}</span></div>`;
+      });
+      const n = Math.floor(TAIL.length * prog(t, T_FILES0, T_DONE - .2));
+      h += `<div class="tail mono">${esc(TAIL.slice(0, n).split('\n').slice(-5).join('\n'))}</div>`;
+      $('b5').innerHTML = h;
+    }
+    // b6: the finished resource.
+    if (t >= T_DONE + .1) {
+      const dl = t >= 23.3 && t < 23.55 ? Math.sin(Math.PI * prog(t, 23.3, 23.55)) : 0;
+      const dp = t >= 24.3 && t < 24.55 ? Math.sin(Math.PI * prog(t, 24.3, 24.55)) : 0;
+      const deployed = t >= 25.4, queued = t >= 24.85 && !deployed;
+      const sp = prog(t, 24.85, 25.15), sp2 = prog(t, 25.4, 25.7);
+      $('b6').innerHTML = `<div class="files">
+        <div class="fHead"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+          <span class="fTitle">drug_lab</span><span class="fwb">QBCore</span><span style="margin-left:auto;font-size:24px;color:#71717a">8 files</span></div>
+        <div class="fActs">
+          <span class="ibtn ${t >= 23.45 ? 'done' : t >= 23.05 ? 'hot' : ''}" id="dlBtn" style="transform:scale(${1 - .08 * dl + (t >= 23.45 ? .05 * Math.exp(-(t - 23.45) * 6) : 0)})">${t >= 23.45
+            ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>drug_lab.zip'
+            : '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Download .zip'}</span>
+          <span class="ibtn ${t >= 24.05 && t < 24.6 ? 'hot' : ''}" id="depBtn" style="transform:scale(${1 - .08 * dp})"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></svg>Deploy to Server</span>
+        </div>
+        <div class="tabs"><span class="tab mono">fxmanifest.lua</span><span class="tab mono">config.lua</span><span class="tab mono">client/main.lua</span><span class="tab mono on">server/sell.lua</span><span class="tab mono">README.md</span></div>
+        <div class="code mono">${codeHTML()}</div></div>` +
+        (t >= 24.85 ? `<div class="status ${deployed ? 'ok' : ''}" style="margin-top:14px;font-size:30px;opacity:${clamp((deployed ? sp2 : sp) * 3)}">` +
+          (deployed ? `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span style="color:#d4d4d8">Files staged — one manual step left</span>`
+            : `<i style="opacity:${.5 + .5 * Math.sin(t * 8)}"></i>Queued — waiting for the server…`) + '</div>' : '');
+      void queued;
+    }
+    // Deploy menu: opens on the Deploy click, closes on the server click.
+    const menuOn = t >= 24.32 && t < 24.85;
+    if (menuOn) {
+      const r = $('depBtn').getBoundingClientRect(), m = easeOutCubic(prog(t, 24.32, 24.5));
+      style($('menu'), { display: 'block', left: r.left + 'px', top: r.bottom + 12 + 'px', opacity: m, transform: `translateY(${(1 - m) * -16}px)` });
+      style($('srv'), { background: t >= 24.6 ? 'rgba(249,115,22,.16)' : 'transparent' });
+    } else $('menu').style.display = 'none';
+  }
+
+  // ---------------- FAIL 26.35–29.85 ----------------
+  if (show($('fail'), t, 26.35, 29.86)) {
+    const out = easeInCubic(prog(t, 29.55, 29.85));
+    style($('fail'), { opacity: 1 - out, transform: `scale(${1 + out * .1})` });
+    const failT = W(7, 'fails', 27.39), nothingT = W(7, 'nothing', 28.2);
+    const h = prog(t, W(7, 'build', 27.05) - .3, W(7, 'build', 27.05));
+    style($('fHead2'), { opacity: clamp(h * 2.5), transform: `scale(${lerp(1.4, 1, easeOutBack(h, 1.4))})` });
+    const c = easeOutCubic(prog(t, 26.45, 26.85));
+    const shake = t >= failT ? Math.exp(-(t - failT) * 7) * 22 * Math.sin((t - failT) * 60) : 0;
+    style($('failCard'), { opacity: c, transform: `translate(${shake}px,${(1 - c) * 120}px)`,
+      borderColor: t >= failT ? `rgba(239,68,68,${.25 + .4 * Math.exp(-(t - failT) * 2)})` : 'rgba(255,255,255,.08)' });
+    const wv = easeOutCubic(prog(t, 26.75, 27.15));
+    style($('wallet'), { opacity: wv, transform: `translateY(${(1 - wv) * 120}px)` });
+    // A "−1" tries to land and is pulled back: the hold is released.
+    const m = prog(t, failT + .1, nothingT);
+    style($('minus'), { opacity: m > 0 && m < 1 ? Math.sin(Math.PI * m) : 0, transform: `translateY(${-m * 80}px) scale(${lerp(.7, 1.1, m)})` });
+    const z = prog(t, nothingT - .03, nothingT + .2);
+    style($('zero'), { opacity: t < nothingT - .03 ? 0 : clamp(z * 3), transform: `scale(${t < nothingT - .03 ? 2 : lerp(2, 1, easeOutBack(z, 1.4))}) rotate(${lerp(-6, -2, z)}deg)` });
+  }
+
+  // ---------------- OFFER 29.85–33.05 ----------------
+  if (show($('offer'), t, 29.85, 33.06)) {
+    const out = easeInCubic(prog(t, 32.75, 33.05));
+    style($('offer'), { opacity: 1 - out, transform: `translateY(${-out * 160}px)` });
+    const noT = W(8, 'no', 29.95), subT = W(8, 'subscription', 30.19), firstT = W(8, 'your', 31.11);
+    const a = prog(t, noT - .05, noT + .2);
+    style($('oNo'), { opacity: t < noT - .05 ? 0 : clamp(a * 3), transform: `scale(${lerp(1.8, 1, easeOutBack(a, 1.3))})` });
+    const b = prog(t, subT - .03, subT + .3);
+    style($('oSub'), { opacity: t < subT - .03 ? 0 : clamp(b * 3), transform: `translateY(${(1 - easeOutCubic(b)) * 70}px)` });
+    const g = prog(t, firstT - .1, firstT + .3);
+    style($('gift'), { opacity: t < firstT - .1 ? 0 : clamp(g * 2.5), transform: `scale(${lerp(.6, 1, easeOutBack(g, 1.8))})` });
+  }
+
+  // ---------------- END 33.0–36.5 ----------------
+  if (show($('end'), t, 33.0, 99)) {
+    const l = prog(t, 33.02, 33.5);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6))}) rotate(${lerp(-25, 0, easeOutCubic(l))}deg)` });
+    const n = easeOutExpo(prog(t, 33.25, 33.75));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    const g = easeOutCubic(prog(t, 33.6, 34.0));
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const c = prog(t, 33.9, 34.3), pulse = t > 34.4 ? .5 + .5 * Math.sin((t - 34.4) * 5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${lerp(.5, 1, easeOutBack(c, 2)) * (1 + .03 * pulse)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${40 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+}
+</script>

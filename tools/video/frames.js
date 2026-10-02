@@ -10,15 +10,24 @@
  * Ако сцената дефинира window.SFX, sfx.js синтезира звук от него и той влиза
  * в mp4-ката.
  *
+ * Ако сцената дефинира window.VOICE, voice.py чете редовете с Kokoro (локално)
+ * и ги слага на времето им. Времената на думите се връщат в сцената като
+ * window.VOICE_TIMING (за надписите) още преди първия кадр. Музиката и
+ * ефектите се свалят под гласа (sidechain), а сборът се нормализира до
+ * -14 LUFS — нивото, до което YouTube сваля всичко по-силно. Ред, който не
+ * се побира до следващия, спира рендера.
+ *
  * Употреба:
  *   node frames.js <сцена.html> <изход.mp4>          пълното видео
  *   node frames.js <сцена.html> <изход.png> --still 1.2   един кадър (за преглед)
  *   ... --no-audio                                    без звук
+ *   node frames.js <сцена.html> <изход.m4a> --audio-only  само звука (бърза проверка)
  */
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { spawnSync } = require('child_process');
 const { synth } = require('./sfx');
 
 const CHROME = ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
@@ -30,6 +39,7 @@ const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1] ?? ''; };
 const still = flag('--still');
 const noAudio = args.includes('--no-audio') && args.splice(args.indexOf('--no-audio'), 1);
+const audioOnly = args.includes('--audio-only') && args.splice(args.indexOf('--audio-only'), 1);
 const [scenePath, out] = args;
 if (!scenePath || !out) {
   console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio]');
@@ -56,25 +66,82 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     ['900 40px Outfit', '500 40px Inter', '400 40px "JetBrains Mono"'].filter(f => !document.fonts.check(f)));
   if (missing.length) console.warn('внимание: липсват шрифтове', missing, '— пусни setup.sh');
 
+  // Гласът се синтезира преди кадрите: надписите в сцената зависят от
+  // времената на думите. voice.py кешира всеки ред, така че --still е бърз.
+  const voice = await page.evaluate(() => window.VOICE || null);
+  const base = out.replace(/\.(mp4|png|m4a|wav)$/, '');
+  let voiceWav = null;
+  if (voice) {
+    voiceWav = base + '.voice.wav';
+    const r = spawnSync('python3', [path.join(__dirname, 'voice.py'), voiceWav], {
+      input: JSON.stringify({ duration: scene.duration, ...voice }), encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (r.stderr) process.stderr.write(r.stderr);
+    if (r.status !== 0) {
+      console.error(r.status === 2 ? 'гласът не се побира — оправи времената в window.VOICE' : 'voice.py гръмна');
+      process.exit(1);
+    }
+    const timing = JSON.parse(r.stdout);
+    await page.evaluate(v => { window.VOICE_TIMING = v; }, timing);
+    console.log(`глас: ${timing.voice}, ${timing.lines.length} реда, ` +
+      `${timing.lines.reduce((s, l) => s + l.dur, 0).toFixed(1)}s реч от ${scene.duration}s`);
+  }
+
+  const cleanup = () => { for (const f of [wav, voiceWav]) if (f && fs.existsSync(f)) fs.unlinkSync(f); };
+  let wav = null;
+
   if (still !== null) {
     await page.evaluate(t => window.render(t), Number(still));
     await page.screenshot({ path: out });
     await browser.close();
+    cleanup();
     console.log(`кадър: ${out} (t=${still}s)`);
     return;
   }
 
   const { fps, duration } = scene;
   const total = Math.round(duration * fps);
-  const ffArgs = ['-y', '-hide_banner', '-loglevel', 'error',
-    '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
-  let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
   if (sfx && !noAudio) {
-    wav = out.replace(/\.mp4$/, '') + '.wav';
+    wav = base + '.sfx.wav';
     fs.writeFileSync(wav, synth(sfx, duration));
-    ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
   }
+  // Звукът: входовете след видеото (ако има такова) и как се смесват.
+  const aIn = [], aArgs = [];
+  if (!noAudio && voiceWav) {
+    // Вход 0 е тръбата с кадрите, освен при --audio-only.
+    const off = audioOnly ? 0 : 1, at = () => off + aIn.length / 2;
+    const s = wav ? at() : null;
+    if (wav) aIn.push('-i', wav);
+    const v = at();
+    aIn.push('-i', voiceWav);
+    // Гласът става стерео и управлява компресора на фона: музиката пада, щом
+    // някой говори, и се връща плавно (release) в паузите.
+    const graph = wav
+      ? `[${v}:a]aresample=44100,pan=stereo|c0=c0|c1=c0,asplit=2[vo][key];` +
+        `[${s}:a]volume=${voice.bed ?? 0.5}[bed0];` +
+        `[bed0][key]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=350[bed];` +
+        `[bed][vo]amix=inputs=2:normalize=0:duration=longest,`
+      : `[${v}:a]aresample=44100,pan=stereo|c0=c0|c1=c0,`;
+    if (!audioOnly) aArgs.push('-map', '0:v');
+    aArgs.push('-filter_complex', graph + 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[a]', '-map', '[a]');
+  } else if (wav) {
+    aIn.push('-i', wav);
+  }
+  if (aIn.length) aArgs.push('-c:a', 'aac', '-b:a', '192k');
+
+  if (audioOnly) {
+    if (!aIn.length) { console.error('сцената няма звук'); process.exit(1); }
+    const r = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', ...aIn, ...aArgs, '-t', String(duration), out],
+      { stdio: 'inherit' });
+    await browser.close();
+    cleanup();
+    if (r.status) process.exit(1);
+    console.log(`звук: ${out}`);
+    return;
+  }
+
+  const ffArgs = ['-y', '-hide_banner', '-loglevel', 'error',
+    '-f', 'image2pipe', '-framerate', String(fps), '-i', '-', ...aIn, ...aArgs];
   ffArgs.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
     '-r', String(fps), '-movflags', '+faststart', '-shortest', out);
   const ff = spawn(FF, ffArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
@@ -90,7 +157,7 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   ff.stdin.end();
   await ffDone;
   await browser.close();
-  if (wav) fs.unlinkSync(wav);
+  cleanup();
   console.log(`\rготово: ${out}  ${scene.width}x${scene.height}  ${duration}s @ ${fps}fps  ` +
     `(${total} кадъра за ${((Date.now() - t0) / 1000).toFixed(0)}s, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB)`);
 })();
