@@ -606,7 +606,7 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # `temperature` with a 400 — only send it to models that still accept it.
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Standard (Sonnet 5.5) sets output_config.effort=high, Pro (Opus 5.5) medium;
+    # Standard (Sonnet 5.5) and Pro (Opus 5.5) set output_config.effort=medium;
     # Advanced leaves effort None so its payload is unchanged. Both thinking
     # models reason by default, billed as output and eating the same max_tokens
     # budget as the code.
@@ -679,7 +679,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Standard (Sonnet 5.5) → effort=high, Pro (Opus 5.5) → medium; Advanced unchanged.
+    # Standard (Sonnet 5.5) and Pro (Opus 5.5) → effort=medium; Advanced unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
 

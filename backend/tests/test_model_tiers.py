@@ -53,13 +53,15 @@ def make_user(db, credits=0, **kw):
 # ─── Tier config ──────────────────────────────────────────────────────────────
 
 class TierConfigTest(unittest.TestCase):
-    def test_standard_is_one_credit_sonnet_5_5_with_explicit_high_effort(self):
+    def test_standard_is_one_credit_sonnet_5_5_with_explicit_medium_effort(self):
         # Business constraint: Standard tier must stay 1 credit.
         self.assertEqual(model_tiers.tier_credits("standard"), 1)
         self.assertEqual(model_tiers.tier_model("standard"), "claude-sonnet-5-5")
         self.assertEqual(model_tiers.tier_max_tokens("standard"), 16384)
-        # Sonnet 5.5 recalibrated its effort levels, so Standard sends "high" explicitly.
-        self.assertEqual(model_tiers.model_effort("claude-sonnet-5-5"), "high")
+        # Sonnet 5.5 recalibrated its effort levels, so Standard sends its level
+        # explicitly: medium since 2026-10-02 — at high, thinking used up the
+        # shared 16k budget before the files were finished.
+        self.assertEqual(model_tiers.model_effort("claude-sonnet-5-5"), "medium")
         self.assertFalse(model_tiers.model_supports_temperature("claude-sonnet-5-5"))
 
     def test_sonnet_5_5_pricing(self):
@@ -365,12 +367,12 @@ class ProTierCallTest(unittest.TestCase):
         self.assertEqual(events[-1][1]["usage"]["output_tokens"], 64000)
         self.assertTrue(any("max_tokens=64000 effort=medium" in line for line in logs.output))
 
-    def test_standard_sets_high_effort_and_streams(self):
+    def test_standard_sets_medium_effort_and_streams(self):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
         _, cap = self._run(model_tiers.tier_model("standard"), [block])
         self.assertEqual(cap["model"], "claude-sonnet-5-5")
         self.assertEqual(cap["used"], "stream")               # effort tiers stream
-        self.assertEqual(cap["output_config"], {"effort": "high"})
+        self.assertEqual(cap["output_config"], {"effort": "medium"})
         self.assertEqual(cap["max_tokens"], 16384)
         self.assertNotIn("temperature", cap)
         # Sonnet 5.5 400s on thinking {type: "disabled"} / budget_tokens and on
