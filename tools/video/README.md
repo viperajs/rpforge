@@ -102,6 +102,7 @@ WRITING / FIVEM / SCRIPTS / BY HAND." и зачеркване), барабани
 | `promo/shorts/rpforge-deploy-15s.mp4` | `short-deploy` | "STILL UPLOADING EVERY SCRIPT?" + червен X | файловете летят от браузъра в конзолата → `Started resource` |
 | `promo/shorts/rpforge-not-charged-15s.mp4` | `short-fair` | "AI WROTE BROKEN CODE? YOU PAY 0" | задръжка −4 → отрязан билд → +4 обратно → валидиран → таксуван |
 | `promo/shorts/rpforge-price-4s.mp4` | `short-price` | 4 s бумпер: шест цени от голям магазин → £270 | Studio €54.99 → 37 билда (≈ €1.47 всеки) → rpforge.co |
+| `promo/shorts/rpforge-voice-31s.mp4` | `short-voice` | **озвучен** (глас Arthur): "Stop writing FiveM scripts by hand." | думите светват точно с гласа; стъпки 1–2 на музика, после проверка, промяна, деплой, rpforge.co |
 
 Скелетът им е в `shortkit.js` (фон, лента за напредък, бърза серия карти,
 удар по логото, glitch, докосване) — клипът подава само куката, средата и
@@ -113,6 +114,18 @@ WRITING / FIVEM / SCRIPTS / BY HAND." и зачеркване), барабани
 твърди "същите скриптове по-евтино": платеният скрипт и билдът ти не са едно и
 също, затова е "OR BUILD YOUR OWN". Показана е редовната цена на Studio, не
 промоционалната.
+
+**Гласът (`short-voice`):** `FILM.voice` е списък `{src, at}`; `render.js`
+слага всеки ред на мястото му, свива музиката под гласа (`sidechaincompress`)
+и нормализира всичко до -14 LUFS. Записите са в `promo/voice/how-it-works/`
+(`raw/` — суровите от Higgsfield Seed Audio, глас Arthur, 0.3 кредита ред).
+**Не вярвай на TTS без да го чуеш — а щом не можеш да го чуеш, препиши го:**
+`faster-whisper` (`small.en`) показа, че суровият ред "checked" след
+изречението продължава 6 секунди с безсмислица и "I'm Arth." — отрязан е на
+4.7 s. Пак оттам са и времената на думите в `short-voice.js`, затова
+надписите светват точно с гласа. Два реда (стъпки 1–2) не се генерираха
+заради дневния лимит на акаунта; когато ги има, добави ги във `FILM.voice`
+при 3.0 и 8.0 s.
 
 **Честно за деплоя:** куката е "UPLOADING", не "FTP". Качването наистина го
 няма (companion-ът тегли файловете сам), но последната стъпка — да преместиш

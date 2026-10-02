@@ -114,3 +114,27 @@ function tapFx(el, t, at, cx, cy) {
   css(el, { left: `${(cx - 75).toFixed(1)}px`, top: `${(cy - 75).toFixed(1)}px`,
             opacity: t < at ? 0 : (0.9 * (1 - k)).toFixed(3), transform: `scale(${lerp(0.3, 1.5, k).toFixed(4)})` });
 }
+
+/**
+ * Караоке надпис: думите светват, когато се изговарят. `lines` е масив от
+ * изречения [{ from, to, words: [[дума, начало], …] }] — началата идват от
+ * разпознаване на говора (faster-whisper) върху самия запис на гласа, не от
+ * преценка, затова не се разминават.
+ */
+function Karaoke(el, lines) {
+  el.innerHTML = lines.map(l => `<div class="kl">${l.words.map(([w]) => `<span>${esc(w)}</span>`).join(' ')}</div>`).join('');
+  const rows = $$('.kl', el);
+  return t => {
+    lines.forEach((l, i) => {
+      const row = rows[i], vis = inOut(t, l.from, l.to, 0.15, 0.18);
+      css(row, { opacity: vis.toFixed(3), transform: `translate3d(0, ${((1 - p(t, l.from, 0.25, E.outQuint)) * 24).toFixed(1)}px, 0)` });
+      if (vis <= 0) return;
+      Array.from(row.children).forEach((sp, j) => {
+        const t0 = l.words[j][1], t1 = j + 1 < l.words.length ? l.words[j + 1][1] : l.to;
+        const now = t >= t0 && t < t1, past = t >= t1;
+        css(sp, { color: now ? '#fb923c' : past ? '#f7f7fa' : 'rgba(247,247,250,0.2)',
+                  transform: `scale(${(now ? lerp(1.14, 1.04, p(t, t0, 0.18, E.outCubic)) : 1).toFixed(4)})` });
+      });
+    });
+  };
+}

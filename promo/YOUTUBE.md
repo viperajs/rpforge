@@ -215,6 +215,7 @@ caption as-is.
 | `shorts/rpforge-not-charged-15s.mp4` | AI wrote broken code? You pay 0. | `AI wrote broken code? You pay 0. Only complete, validated builds count. rpforge.co #FiveM #GTARP` |
 
 | `shorts/rpforge-price-4s.mp4` (4 s) | Six store prices → £270 | `Premium FiveM scripts: £30–£72 each. Or build your own for ≈€1.47. rpforge.co #FiveM #GTARP` |
+| `shorts/rpforge-voice-31s.mp4` (31 s, **narrated**) | Stop writing FiveM scripts by hand. | `Stop writing FiveM scripts by hand. Describe it, build it, ship it. rpforge.co #FiveM #GTARP` |
 
 Alternates:
 - Convert — `QBCore → ESX in one pass. Whole resource, one charge. rpforge.co #FiveM #QBCore #ESX #Shorts`

@@ -70,3 +70,19 @@ Worth knowing if you want to redo it with different copy or a different voice.
    be. All six sections land at -17 to -22 dB mean with peaks near -4 dB.
 
 A different voice is a one-line change — `list_voices` returns the preset ids.
+
+## The narrated Short (`shorts/rpforge-voice-31s.mp4`)
+
+Voice Arthur again (Seed Audio, 0.3 credits a line), but mixed by the renderer
+itself: `FILM.voice` in `tools/video/film/short-voice.js` lists each line and
+its start time, and `render.js` ducks the music under it.
+
+**Transcribe every generated line before using it.** One raw line ran 11.4 s
+for a 4 s sentence; `faster-whisper` showed it continuing into gibberish and
+"I'm Arth." after the real words. The cut (4.7 s) and the per-word timings that
+drive the on-screen captions both came from that transcript. The final mix was
+transcribed again to confirm the voice is intelligible over the music.
+
+Two of the six lines (steps 1–2) hit the account's daily generation limit, so
+that stretch runs on music and on-screen headlines. Generating them later and
+adding them to `FILM.voice` at 3.0 s and 8.0 s is the whole change.

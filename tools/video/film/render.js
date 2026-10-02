@@ -12,7 +12,8 @@
  *
  * --film     кой филм: film (по подразбиране, 16:9) или short (15 s, 9:16)
  * --stills   само PNG-та на дадените секунди (бърз преглед, без видео)
- * --silent   без звук (иначе score.js синтезира саундтрак по сигналите на сцените)
+ * --silent   без звук (иначе score.js синтезира саундтрак по сигналите на сцените,
+ *            а гласът от FILM.voice се наслагва отгоре с музиката свита под него)
  * --workers  паралелни Chromium-и, всеки рендерира свой отрязък
  * --cues f   само записва сигналите за звука (за score.js) и спира
  */
@@ -108,7 +109,7 @@ async function worker(id, f0, f1, file, progress) {
 async function film() {
   // продължителността и сигналите идват от самия филм
   const probe = await openFilm();
-  const meta = await probe.page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues, music: window.FILM.music, out: window.FILM.out }));
+  const meta = await probe.page.evaluate(() => ({ duration: window.FILM.duration, cues: window.FILM.cues, music: window.FILM.music, out: window.FILM.out, voice: window.FILM.voice || [] }));
   await probe.browser.close();
   const OUT = outPath(meta);
 
@@ -150,10 +151,30 @@ async function film() {
     fs.writeFileSync(cues, JSON.stringify({ duration: meta.duration, cues: meta.cues, music: meta.music }));
     const s = spawnSync('node', [path.join(DIR, 'score.js'), cues, wav, String(from), String(to)], { stdio: 'inherit' });
     if (s.status !== 0) throw new Error('score.js се провали');
-    // -14 LUFS е нивото, до което YouTube нормализира така или иначе
-    run(['-y', '-i', video, '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
-      '-af', 'loudnorm=I=-14:TP=-1.5:LRA=9', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
-      '-shortest', '-movflags', '+faststart', OUT]);
+    if (meta.voice.length) {
+      // глас: всеки ред на своето място (спрямо --from), музиката се свива под него
+      const ins = ['-i', video, '-i', wav], parts = [];
+      meta.voice.forEach((v, i) => {
+        ins.push('-i', path.join(ROOT, v.src));
+        const d = v.at - from;
+        parts.push(d >= 0 ? `[${i + 2}]adelay=${Math.round(d * 1000)}:all=1[v${i}]`
+                          : `[${i + 2}]atrim=start=${(-d).toFixed(3)},asetpts=PTS-STARTPTS[v${i}]`);
+      });
+      const fc = parts.join(';') + ';' +
+        meta.voice.map((_, i) => `[v${i}]`).join('') +
+        `amix=inputs=${meta.voice.length}:normalize=0:dropout_transition=0,aformat=channel_layouts=stereo,` +
+        // до пълната дължина — иначе компресорът спира с последния ред и клипът се скъсява
+        `apad=whole_dur=${(to - from).toFixed(3)},asplit=2[vo][vk];` +
+        `[1]volume=0.5[m];[m][vk]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=450[duck];` +
+        `[duck][vo]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=9[a]`;
+      run(['-y', ...ins, '-filter_complex', fc, '-map', '0:v', '-map', '[a]', '-c:v', 'copy',
+        '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest', '-movflags', '+faststart', OUT]);
+    } else {
+      // -14 LUFS е нивото, до което YouTube нормализира така или иначе
+      run(['-y', '-i', video, '-i', wav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
+        '-af', 'loudnorm=I=-14:TP=-1.5:LRA=9', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+        '-shortest', '-movflags', '+faststart', OUT]);
+    }
   }
   fs.rmSync(tmp, { recursive: true, force: true });
   const mb = (fs.statSync(OUT).size / 1048576).toFixed(1);
