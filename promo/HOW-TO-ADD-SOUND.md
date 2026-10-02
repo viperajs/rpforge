@@ -1,7 +1,8 @@
 # Adding sound
 
 `rpforge-deploy.mp4` and its Short ship **with a narration track**, and so does
-`rpforge-chat.mp4` (ScriptForge chat, 36.5s, with captions). The frame-by-frame
+`rpforge-chat.mp4` (ScriptForge chat, 36.5s, with captions) with its 14.8s cut
+`rpforge-chat-short.mp4`. The frame-by-frame
 Shorts (`rpforge-promo.mp4`, `rpforge-convert-short.mp4`,
 `rpforge-free-credits.mp4`) have synthesised sound effects; the rest are
 silent. This is how the narration was made, and how you add music yourself.
