@@ -158,6 +158,91 @@ Pair your FiveM server once, then push any generated resource to it from the bro
 
 ---
 
+# Description — ScriptForge chat (narrated)
+
+| File | Ratio | Length | Use |
+|---|---|---|---|
+| `rpforge-chat-short.mp4` | 9:16 | 14.8s | Shorts, TikTok, Reels |
+| `rpforge-chat.mp4` | 9:16 | 36.5s | Regular YouTube upload, Reels |
+
+Both have a narration track and burned-in captions (local Kokoro voice, see
+`HOW-TO-ADD-SOUND.md`). The site is live, so these use the real link instead of
+"launching soon".
+
+## YouTube Short — `rpforge-chat-short.mp4`
+
+**Title**
+> One sentence → a full FiveM script
+
+Alternates:
+- I typed one sentence and got a full FiveM script
+- This AI writes FiveM scripts from one sentence
+
+**Description**
+```
+One sentence in, a full FiveM resource out — every file, for ESX, QBCore or Qbox. The plan is free, a build is 1 credit, and a failed build costs nothing. No subscription; your first credit is free when you verify your email.
+https://www.rpforge.co
+#FiveM #QBCore #ESX #GTARP #FiveMScripts #AI
+```
+
+## YouTube video — `rpforge-chat.mp4`
+
+**Title**
+> Describe a FiveM script in a chat — get the whole resource
+
+Alternates:
+- I turned my FiveM script generator into a chat
+- Plan your FiveM script for free, then build it in one click
+
+**Description**
+```
+A FiveM script is never one file. It's a fxmanifest, a config, client and server code, sometimes an NUI — and one wrong framework call breaks the lot.
+
+So ScriptForge on RP Forge is now a chat. You describe the script in plain words, and before anything is built you get a plan: the items, prices, cooldowns and police alerts, spelled out. Plans are free, so change anything until it's right.
+
+When it looks right, hit Build. It writes the whole resource for ESX, QBCore or Qbox — in this video, 8 files for a drug lab with three stations and police alerts. Download it as a zip, or send the files to your server with Deploy to Server (the final ensure is one manual step — FiveM's sandbox won't allow it otherwise).
+
+If a build fails, you're not charged. Not one credit.
+
+No subscription: prepaid credits that never expire, a Standard build is 1 credit, and your first credit is free when you verify your email.
+
+https://www.rpforge.co
+Discord: https://discord.gg/rfcWARKgpc
+
+0:00 Describe it, get a free plan
+0:16 Build the whole resource
+0:26 Failed builds cost nothing
+
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #AI #FiveMDevelopment
+```
+
+Chapters need at least three, each 10s or longer — these are 16s, 10s and
+10.5s, so they work on a 36.5s video.
+
+**Tags**
+`fivem, fivem scripts, fivem script generator, ai fivem scripts, qbcore, esx, qbox, qbcore scripts, gta rp, fivem server, fivem development, lua, roleplay server, scriptforge, rp forge`
+
+## TikTok
+
+Links in TikTok captions aren't clickable, so the caption names the site and
+points to the bio. TikTok asks for its **AI-generated content** label on
+realistic AI audio — turn it on for both (More options → AI-generated content);
+the narration is a synthetic voice.
+
+**15s — `rpforge-chat-short.mp4`**
+```
+I typed one sentence and got a full FiveM script. Free plan, hit Build, every file for ESX, QBCore or Qbox. Failed build = 0 credits. First credit's free → rpforge.co (link in bio)
+#fivem #gtarp #fivemscripts #qbcore #esx #fivemserver #gta5 #roleplay #lua #ai
+```
+
+**36s — `rpforge-chat.mp4`**
+```
+How I make FiveM scripts now: describe it, get a free plan, change what you want, then build the whole resource — ESX, QBCore or Qbox. Download the zip or send it to your server. No subscription. rpforge.co (link in bio)
+#fivem #gtarp #fivemscripts #qbcore #esx #fivemserver #gta5 #roleplay #lua #ai
+```
+
+---
+
 # Description — Framework Converter
 
 | File | Ratio | Length | Cover |
