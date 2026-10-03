@@ -41,6 +41,14 @@ def reset_link(token: str) -> str:
     return f"{_frontend_url()}/reset-password?token={token}"
 
 
+def survey_link(token: str) -> str:
+    # The frontend's /feedback page. Like the reset link, the token rides in the
+    # query string, never the path: lib/presence.ts reports location.pathname
+    # and admin_metrics.clean_path drops query strings, so the token never
+    # reaches site_events.
+    return f"{_frontend_url()}/feedback?t={token}"
+
+
 def _html(link: str) -> str:
     return (
         "<p>Welcome to RP Forge!</p>"
@@ -134,6 +142,57 @@ async def send_password_reset_email(to_email: str, token: str) -> bool:
             return await _send_sendgrid(sender, to_email, subject, html)
     except Exception:
         logger.exception("password-reset email send failed via %s", provider)
+        return False
+
+    logger.error("unknown EMAIL_PROVIDER=%r", provider)
+    return False
+
+
+def _survey_html(link: str) -> str:
+    return (
+        "<p>Hi,</p>"
+        "<p>You've used RP Forge to generate FiveM scripts — thank you! "
+        "We'd love to know how it went.</p>"
+        "<p>Two quick questions and one optional one, about a minute:</p>"
+        f'<p><a href="{link}"><strong>Share your feedback</strong></a></p>'
+        "<p>We'll only ask this once. If the link doesn't work, paste this into your browser:"
+        f"<br>{link}</p>"
+        "<p>— The RP Forge team</p>"
+    )
+
+
+async def send_survey_email(to_email: str, token: str) -> bool:
+    """Send the one-time product survey. Same provider dispatch + never-raises
+    contract as send_password_reset_email. Returns True only when a provider
+    accepted it — /admin/survey/send deletes the survey row otherwise, so the
+    user can be sent it again."""
+    provider = (os.getenv("EMAIL_PROVIDER") or "none").strip().lower()
+    link = survey_link(token)
+
+    if provider in ("", "none", "disabled"):
+        # The link is the survey's only credential: logged in development only.
+        if _is_dev():
+            logger.warning(
+                "EMAIL_PROVIDER not configured — no email sent. "
+                "Survey link (dev only): %s", link
+            )
+        else:
+            logger.error(
+                "EMAIL_PROVIDER not configured in production — survey email "
+                "for %s was NOT sent and the link is NOT logged.", to_email
+            )
+        return False
+
+    subject = "How is RP Forge working for you?"
+    sender = os.getenv("EMAIL_FROM", "RP Forge <onboarding@resend.dev>")
+    html = _survey_html(link)
+    try:
+        if provider == "resend":
+            return await _send_resend(sender, to_email, subject, html)
+        if provider == "sendgrid":
+            return await _send_sendgrid(sender, to_email, subject, html)
+    except Exception:
+        logger.exception("survey email send failed via %s", provider)
         return False
 
     logger.error("unknown EMAIL_PROVIDER=%r", provider)

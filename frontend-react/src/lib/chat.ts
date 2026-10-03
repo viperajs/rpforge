@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { apiFetch, streamSSE, type SSEEvent } from './api';
+import type { GenerationFeedback } from './feedback';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
@@ -25,6 +26,9 @@ export interface ChatMessage {
   /** The folder name the README's `ensure` line and Deploy to Server use. */
   resource_name?: string;
   credits_charged?: number;
+  /** Messages with files: the user's own rating of that resource, null if
+   * not rated yet. */
+  feedback?: GenerationFeedback | null;
 }
 
 export interface ConversationSummary {

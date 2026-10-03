@@ -18,6 +18,7 @@ import {
   safeFilename,
 } from '../lib/format';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
+import type { GenerationFeedback } from '../lib/feedback';
 import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
@@ -77,6 +78,12 @@ export default function Dashboard() {
     () => (history || []).filter((g) => g.output).length,
     [history],
   );
+
+  // The detail view seeds its rating bar from the list entry, so a rating
+  // saved there must land in the list for a reopen to show it.
+  function feedbackSaved(id: number, fb: GenerationFeedback) {
+    setHistory((h) => h && h.map((g) => (g.id === id ? { ...g, feedback: fb } : g)));
+  }
 
   if (!token) {
     return (
@@ -197,7 +204,7 @@ export default function Dashboard() {
         )}
       </div>
 
-      <DetailModal gen={detail} onClose={() => setDetail(null)} />
+      <DetailModal gen={detail} onClose={() => setDetail(null)} onFeedbackSaved={feedbackSaved} />
     </div>
   );
 }
@@ -263,7 +270,11 @@ function generationText(result: any): string {
   return text;
 }
 
-function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => void }) {
+function DetailModal({ gen, onClose, onFeedbackSaved }: {
+  gen: Generation | null;
+  onClose: () => void;
+  onFeedbackSaved: (id: number, fb: GenerationFeedback) => void;
+}) {
   if (!gen || !gen.output) return null;
   const result: any = gen.output;
   const files = Array.isArray(result.files) ? result.files : [];
@@ -318,6 +329,8 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
             generationId={gen.id}
             framework={result.to_framework || result.framework}
             resourceName={gen.resource_name}
+            feedback={gen.feedback}
+            onFeedbackSaved={(fb) => onFeedbackSaved(gen.id, fb)}
           />
         )}
 

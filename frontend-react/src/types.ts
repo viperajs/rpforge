@@ -1,3 +1,7 @@
+import type {
+  Blocker, GenerationFeedback, PurchaseStatus, RanOnServer, Rating, SurveyStatus,
+} from './lib/feedback';
+
 export interface LoreOutput {
   title: string;
   tags?: string[];
@@ -44,6 +48,7 @@ export interface Generation<T = any> {
   tier?: string | null;    // "standard" | "advanced" | "pro" | null
   created_at: string;
   resource_name?: string;  // outputs with files: the zip/README/Deploy folder name
+  feedback?: GenerationFeedback | null;  // the user's own rating; null = not rated
 }
 
 export interface AdminStats {
@@ -187,4 +192,74 @@ export interface CreditPack {
   credits: number;
   amount_cents: number;
   label: string;
+}
+
+/** One script rating, from GET /admin/feedback. */
+export interface AdminRating {
+  id: number;
+  generation_id: number;
+  user_id: number;
+  user_email: string | null;   // null only if the user is gone
+  type: string | null;         // null only if the generation is gone
+  title: string | null;
+  tier: string | null;    // null when the model maps to no tier
+  model: string | null;
+  rating: Rating;
+  ran_on_server: RanOnServer | null;
+  comment: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminRatingsSummary {
+  total: number;
+  up: number;
+  down: number;
+  ran_yes: number;
+  ran_no: number;
+  ran_not_tried: number;
+  by_tier: Record<string, { up: number; down: number }>;   // tier key, or "other"
+}
+
+/** GET /admin/feedback: the summary covers every rating, `items` is one page,
+ * most recently changed first. */
+export interface AdminRatings {
+  summary: AdminRatingsSummary;
+  items: AdminRating[];
+}
+
+/** A user the product survey can still be sent to. */
+export interface SurveyEligibleUser {
+  user_id: number;
+  email: string;
+  generations: number;              // successful, plans not counted
+  last_generation_at: string | null;
+  purchased: boolean;               // any paid purchase
+  trial_granted_at: string | null;
+  created_at: string | null;
+}
+
+export interface AdminSurveyRow {
+  user_id: number;
+  email: string;
+  sent_at: string;
+  answered_at: string | null;
+  status: SurveyStatus;
+  usefulness: number | null;        // 1–5
+  purchase_status: PurchaseStatus | null;
+  blocker: Blocker | null;
+  improve: string | null;
+}
+
+/** GET /admin/survey. `surveys` is newest sent first. */
+export interface AdminSurvey {
+  eligible: SurveyEligibleUser[];
+  surveys: AdminSurveyRow[];
+}
+
+/** POST /admin/survey/send. A failed email leaves that user eligible. */
+export interface SurveySendResult {
+  sent: number[];
+  skipped: { user_id: number; reason: string }[];
+  failed: number[];
 }

@@ -147,7 +147,7 @@ class AdminAction(Base):
     id = Column(Integer, primary_key=True, index=True)
     actor_id = Column(Integer, nullable=False, index=True)       # admin who acted
     target_user_id = Column(Integer, nullable=True, index=True)  # user acted upon
-    action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user
+    action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user | send_survey
     amount = Column(Integer, nullable=True)                      # e.g. credit delta
     reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -292,6 +292,54 @@ class SiteEvent(Base):
     label = Column(String, nullable=False)
     seconds = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class GenerationFeedback(Base):
+    """A user's rating of one of their own generations (2026-10-03): thumbs up or
+    down, whether it ran on their server, and an optional comment. One row per
+    (user, generation), enforced by the unique index and replaced in place when
+    they change their mind (feedback_store.save_feedback). Only the owner of a
+    usable, non-plan generation can rate it. Brand-new table — created by
+    create_all, no migration. Credits are not involved."""
+    __tablename__ = "generation_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    generation_id = Column(Integer, nullable=False, index=True)
+    rating = Column(String, nullable=False)          # up | down
+    ran_on_server = Column(String, nullable=True)    # yes | no | not_tried
+    comment = Column(Text, nullable=True)            # ≤ 1000 chars, NULL when empty
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)  # set on every save
+
+    __table_args__ = (
+        Index("uq_generation_feedback_user_gen", "user_id", "generation_id", unique=True),
+    )
+
+
+class ProductSurvey(Base):
+    """The one-time product survey (2026-10-03): an admin emails it from the
+    admin panel, and the user answers on the site's /feedback page without
+    logging in. One row per user, ever — the unique `user_id` is the gate, so
+    two admins sending at once can't both email the same person. The link's
+    token is random and opaque (not a JWT, so it can never act as a login), and
+    only its SHA-256 hash is stored, like a deploy pairing code. Answers are
+    written once, by a conditional UPDATE on `answered_at IS NULL`. Brand-new
+    table — created by create_all, no migration. Credits are not involved."""
+    __tablename__ = "product_surveys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, unique=True, nullable=False, index=True)       # once per user
+    token_hash = Column(String, unique=True, nullable=False, index=True)    # sha256 hex of the link token
+    sent_by = Column(Integer, nullable=True)                                # admin user id
+    sent_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    answered_at = Column(DateTime, nullable=True)
+    usefulness = Column(Integer, nullable=True)        # 1–5
+    purchase_status = Column(String, nullable=True)    # bought | plan_to | no
+    # price | script_quality | not_needed | missing_feature | other; always NULL
+    # when purchase_status is "bought"
+    blocker = Column(String, nullable=True)
+    improve = Column(Text, nullable=True)              # ≤ 1000 chars, NULL when empty
 
 
 def _migrate_google(target_engine):

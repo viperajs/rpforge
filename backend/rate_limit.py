@@ -78,6 +78,10 @@ deploy_companion_limiter = RateLimiter(_int_env("RL_DEPLOY_COMPANION_MAX", 10), 
 # per IP covers a household or office with several tabs open. It also bounds how
 # fast one IP can create site_sessions rows.
 heartbeat_limiter = RateLimiter(_int_env("RL_HEARTBEAT_MAX", 60), _int_env("RL_HEARTBEAT_WINDOW", 60), "heartbeat")
+# Product survey page (/survey/lookup + /survey/answer): unauthenticated — the
+# link's token is the only credential — so per-IP. Answering takes two calls;
+# 30/hour leaves room for retries and a shared network.
+survey_limiter = RateLimiter(_int_env("RL_SURVEY_MAX", 30), _int_env("RL_SURVEY_WINDOW", 3600), "survey")
 
 
 def _deny(retry_after: int, scope: str):
@@ -122,6 +126,12 @@ def limit_heartbeat(request: Request) -> None:
     ok, retry = heartbeat_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "heartbeats")
+
+
+def limit_survey(request: Request) -> None:
+    ok, retry = survey_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "survey requests")
 
 
 def make_deploy_limiter():
