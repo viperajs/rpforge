@@ -118,6 +118,24 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   }
   .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
 
+  /* One answer in a pick-one group (the feedback survey): a full-width row or
+     a square on a scale. aria-pressed carries the choice, so what is shown and
+     what a screen reader hears can't drift apart. 44px tall on every pointer. */
+  .choice-btn {
+    @apply inline-flex items-center justify-center rounded-lg px-4 text-sm font-medium transition-colors;
+    min-height: 44px;
+    color: #d4d4d8;
+    background: #13131a;
+    border: 1.5px solid rgba(255,255,255,0.12);
+  }
+  .choice-btn:hover { color: #f0f0f5; border-color: rgba(255,255,255,0.25); }
+  .choice-btn:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
+  .choice-btn[aria-pressed="true"], .choice-btn[aria-pressed="true"]:hover {
+    color: #fff;
+    border-color: #f97316;
+    background: rgba(249,115,22,0.12);
+  }
+
   /* Inputs */
   .input-dark {
     @apply w-full rounded-lg px-4 py-2.5 text-sm outline-none transition-colors;
@@ -413,6 +431,23 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 /* The page has no site footer, so the policy links live here. */
 .chat-legal { display: flex; justify-content: center; gap: 14px; padding: 0 16px 8px; font-size: 0.7rem; color: #6b7280; }
 .chat-legal a:hover { color: #e5e7eb; }
+/* "Did this script work for you?" at the bottom of a FilesCard (FeedbackBar).
+   Every control is a .chat-icon-btn, so touch gets the 44px height from the
+   coarse-pointer block; .chat-choice is the pressed look, read off aria-pressed. */
+.chat-feedback { padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); font-size: 0.8rem; color: #9ca3af; }
+.chat-feedback-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.chat-feedback-more { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.chat-choice { border: 1px solid rgba(255, 255, 255, 0.08); }
+.chat-choice[aria-pressed="true"] { border-color: rgba(249, 115, 22, 0.5); background: rgba(249, 115, 22, 0.12); color: #fdba74; }
+.chat-thumb { padding: 4px 10px; font-size: 1rem; }
+.chat-feedback-done { display: inline-flex; font-size: 1rem; color: #fdba74; }
+.chat-feedback-text { width: 100%; padding: 8px 10px; resize: vertical; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08); background: #0a0a0f; font-size: 0.8rem; line-height: 1.5; color: #e5e7eb; }
+.chat-feedback-text:focus { outline: none; border-color: rgba(249, 115, 22, 0.45); }
+.chat-feedback-text::placeholder { color: #6b7280; }
+.chat-feedback-send { align-self: flex-end; padding: 6px 14px; background: #f97316; color: #fff; font-weight: 600; }
+.chat-feedback-send:hover:not(:disabled) { background: #ea580c; color: #fff; }
+/* Icon-only, so the width needs the touch minimum too. */
+@media (pointer: coarse) { .chat-thumb { min-width: 44px; } }
 @media (max-width: 767px) {
   .chat-shell { grid-template-columns: minmax(0, 1fr); }
   .chat-sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 60; width: 280px; transform: translateX(-100%); transition: transform 0.2s ease; }

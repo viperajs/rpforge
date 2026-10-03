@@ -30,6 +30,9 @@ const icons = {
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6m0-10v.01" /></>,
   ban: <><circle cx="12" cy="12" r="9" /><path d="m6 6 12 12" /></>,
   circle: <circle cx="12" cy="12" r="9" />,
+  thumbUp: <path d="M7 10v11m0-11 3.6-6.6a1.9 1.9 0 0 1 3.4 1.5L13 9h5.6a2 2 0 0 1 2 2.4l-1.4 7.1A3 3 0 0 1 16.3 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" />,
+  // The same hand, turned upside down.
+  thumbDown: <path transform="rotate(180 12 12)" d="M7 10v11m0-11 3.6-6.6a1.9 1.9 0 0 1 3.4 1.5L13 9h5.6a2 2 0 0 1 2 2.4l-1.4 7.1A3 3 0 0 1 16.3 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

@@ -5,7 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import List, Literal, Optional
 import io
 import json
 import logging
@@ -20,10 +20,12 @@ logging.basicConfig(level=logging.INFO)
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
+    GenerationFeedback, ProductSurvey,
     get_db, create_tables,
 )
 import admin_metrics
 import chat_store
+import feedback_store
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
@@ -49,9 +51,9 @@ from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
-    limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat,
+    limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
 )
-from email_sender import send_verification_email, send_password_reset_email
+from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
     tier_accepts_trial, usage_cost_usd,
@@ -1396,10 +1398,15 @@ async def chat_get(conversation_id: int, current_user: User = Depends(get_curren
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     msgs = chat_store.messages_for(db, conv.id)
     gens = chat_store.generations_for(db, msgs, current_user.id)
-    return {
-        **chat_store.serialize_conversation(conv),
-        "messages": [chat_store.serialize_message(db, m, current_user.id, gens) for m in msgs],
-    }
+    # The caller's own rating of each build/convert, in one query.
+    ratings = feedback_store.feedback_for(db, current_user.id, gens.keys())
+    messages = []
+    for m in msgs:
+        d = chat_store.serialize_message(db, m, current_user.id, gens)
+        if "files" in d:
+            d["feedback"] = ratings.get(m.generation_id)
+        messages.append(d)
+    return {**chat_store.serialize_conversation(conv), "messages": messages}
 
 
 @app.patch("/chat/conversations/{conversation_id}", tags=["chat"])
@@ -1761,6 +1768,8 @@ async def get_generations(
         # Only included when explicitly asked for via type=chat_plan.
         q = q.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE)
     gens = q.order_by(Generation.created_at.desc()).offset(max(0, offset)).limit(limit).all()
+    # The caller's own rating of each, in one query (the history's detail view shows it).
+    ratings = feedback_store.feedback_for(db, current_user.id, [g.id for g in gens])
     out = []
     for g in gens:
         output = json.loads(g.output) if g.output else None
@@ -1772,6 +1781,7 @@ async def get_generations(
             "model": g.model,
             "tier": tier_for_model(g.model),
             "created_at": g.created_at.isoformat(),
+            "feedback": ratings.get(g.id),
         }
         if output and output.get("files"):
             # The folder name the README's `ensure` line and Deploy use.
@@ -2448,6 +2458,107 @@ async def analytics_event(
     return None
 
 
+# ─── Customer feedback ────────────────────────────────────────────────────────
+#
+# Script ratings (under every built/converted resource) and the one-time product
+# survey an admin emails, answered on the frontend's /feedback page. Persistence
+# lives in feedback_store. Nothing here reads or writes credits, and answering
+# earns nothing. See docs/superpowers/specs/2026-10-03-customer-feedback-design.md.
+
+class FeedbackRequest(BaseModel):
+    # A full replacement of any earlier rating; the frontend always sends all three.
+    rating: Literal["up", "down"]
+    ran_on_server: Optional[Literal["yes", "no", "not_tried"]] = None
+    comment: Optional[str] = Field(default=None, max_length=feedback_store.TEXT_MAX_LEN)
+
+
+class SurveyLookupRequest(BaseModel):
+    # The link's token travels in the body, never in a backend URL, so it can't
+    # end up in an access log.
+    token: str = Field(min_length=1, max_length=200)
+
+
+class SurveyAnswerRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    usefulness: int = Field(ge=1, le=5)
+    purchase_status: Literal["bought", "plan_to", "no"]
+    blocker: Optional[Literal["price", "script_quality", "not_needed", "missing_feature", "other"]] = None
+    improve: Optional[str] = Field(default=None, max_length=feedback_store.TEXT_MAX_LEN)
+
+
+@app.post("/generations/{generation_id}/feedback", tags=["feedback"])
+async def rate_generation(
+    generation_id: int,
+    req: FeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Save the caller's rating of one of their own generations, replacing any
+    earlier one. The same 404 for a generation that doesn't exist, isn't
+    theirs, failed or is a free chat plan. A POST, not a PUT: CORS doesn't
+    allow PUT."""
+    if feedback_store.rateable_generation(db, current_user.id, generation_id) is None:
+        raise HTTPException(status_code=404, detail={
+            "error": "not_found",
+            "message": "Generation not found.",
+        })
+    fb = feedback_store.save_feedback(db, current_user.id, generation_id,
+                                      req.rating, req.ran_on_server, req.comment)
+    db.commit()
+    return {"generation_id": generation_id, **feedback_store.serialize_feedback(fb)}
+
+
+def _survey_or_404(db: Session, token: str) -> ProductSurvey:
+    survey = feedback_store.survey_by_token(db, token)
+    if survey is None:
+        raise HTTPException(status_code=404, detail={
+            "error": "invalid_link",
+            "message": "This survey link isn't valid. Check that you copied the whole link from the email.",
+        })
+    return survey
+
+
+@app.post("/survey/lookup", tags=["feedback"])
+async def survey_lookup(
+    req: SurveyLookupRequest,
+    db: Session = Depends(get_db),
+    _: None = Depends(limit_survey),
+):
+    """What the /feedback page shows for a survey link: the form ("open"), or
+    that it was already answered or has expired. No login — the token is the
+    only credential."""
+    return {"status": feedback_store.survey_status(_survey_or_404(db, req.token))}
+
+
+@app.post("/survey/answer", tags=["feedback"])
+async def survey_answer(
+    req: SurveyAnswerRequest,
+    db: Session = Depends(get_db),
+    _: None = Depends(limit_survey),
+):
+    """Save the survey's answers, once. Answered wins over expired: someone who
+    answered and comes back after the link expired is told they already
+    answered. The status check alone can't stop two submits racing — the
+    conditional UPDATE in record_survey_answer can, and the loser gets the same
+    409."""
+    survey = _survey_or_404(db, req.token)
+    state = feedback_store.survey_status(survey)
+    if state == "expired":
+        raise HTTPException(status_code=410, detail={
+            "error": "expired",
+            "message": "This survey link has expired.",
+        })
+    if state == "answered" or not feedback_store.record_survey_answer(
+            db, survey.id, req.usefulness, req.purchase_status, req.blocker, req.improve):
+        db.rollback()
+        raise HTTPException(status_code=409, detail={
+            "error": "already_answered",
+            "message": "You've already answered this survey — thank you!",
+        })
+    db.commit()
+    return {"ok": True}
+
+
 # ─── Admin ────────────────────────────────────────────────────────────────────
 
 def _require_admin(current_user: User = Depends(get_current_user)):
@@ -2470,6 +2581,9 @@ class GrantTrialRequest(BaseModel):
 class ToggleAdminRequest(BaseModel):
     user_id: int
     reason: Optional[str] = Field(default="", max_length=500)
+
+class SurveySendRequest(BaseModel):
+    user_ids: List[int] = Field(min_length=1, max_length=feedback_store.SURVEY_SEND_MAX)
 
 
 def _log_admin_action(
@@ -2749,6 +2863,94 @@ async def admin_generations(
     ]
 
 
+@app.get("/admin/feedback", tags=["admin"])
+async def admin_feedback(
+    limit: int = 50,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Script ratings: totals over all of them, then a page of the ratings
+    themselves (latest change first) with what was rated and by whom."""
+    limit = max(1, min(limit, 200))
+    rows = (
+        db.query(GenerationFeedback, Generation, User.email)
+        .outerjoin(Generation, Generation.id == GenerationFeedback.generation_id)
+        .outerjoin(User, User.id == GenerationFeedback.user_id)
+        .order_by(GenerationFeedback.updated_at.desc(), GenerationFeedback.id.desc())
+        .offset(max(0, offset))
+        .limit(limit)
+        .all()
+    )
+    return {
+        "summary": feedback_store.feedback_summary(db),
+        "items": [feedback_store.serialize_admin_feedback(fb, gen, email) for fb, gen, email in rows],
+    }
+
+
+@app.get("/admin/survey", tags=["admin"])
+async def admin_survey(
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """The product survey: who can be sent it, and every survey sent so far
+    (latest first) with its answers. Surveys of users who no longer exist are
+    left out. The token hash is never returned."""
+    now = datetime.utcnow()
+    rows = (
+        db.query(ProductSurvey, User.email)
+        .join(User, User.id == ProductSurvey.user_id)
+        .order_by(ProductSurvey.sent_at.desc(), ProductSurvey.id.desc())
+        .all()
+    )
+    return {
+        "eligible": feedback_store.eligible_survey_users(db),
+        "surveys": [feedback_store.serialize_survey(s, email, now) for s, email in rows],
+    }
+
+
+@app.post("/admin/survey/send", tags=["admin"])
+async def admin_survey_send(
+    req: SurveySendRequest,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(_require_admin),
+):
+    """Email the one-time product survey to the chosen users (duplicates
+    ignored, order kept). Once per user, ever: each survey row is committed
+    BEFORE its email goes out and its unique user_id is the gate, so two admins
+    clicking at once can't both email someone. When the email can't be sent the
+    row is deleted again and the user stays eligible. Every email sent is
+    logged to admin_actions as send_survey. Credits are not involved."""
+    admin_id = current_admin.id
+    sent, skipped, failed = [], [], []
+    for user_id in dict.fromkeys(req.user_ids):
+        user = db.query(User).filter(User.id == user_id).first()
+        reason = "not_found" if user is None else feedback_store.survey_ineligibility(db, user)
+        if reason:
+            skipped.append({"user_id": user_id, "reason": reason})
+            continue
+        email = user.email
+        token, token_hash = feedback_store.new_survey_token()
+        survey = ProductSurvey(user_id=user_id, token_hash=token_hash, sent_by=admin_id)
+        db.add(survey)
+        try:
+            db.commit()
+        except IntegrityError:
+            # Another send for this user got its row in first.
+            db.rollback()
+            skipped.append({"user_id": user_id, "reason": "already_asked"})
+            continue
+        if not await send_survey_email(email, token):
+            db.delete(survey)
+            db.commit()
+            failed.append(user_id)
+            continue
+        _log_admin_action(db, actor_id=admin_id, action="send_survey", target_user_id=user_id)
+        db.commit()
+        sent.append(user_id)
+    return {"sent": sent, "skipped": skipped, "failed": failed}
+
+
 @app.post("/admin/add-credits", tags=["admin"])
 async def admin_add_credits(
     req: AddCreditsRequest,
@@ -2849,6 +3051,10 @@ async def admin_delete_user(
     # LaunchBonus rows are the payment record and deliberately stay. Ledger rows
     # go: a leftover signup_bonus would deny a reused id its own bonus.
     db.query(CreditLedger).filter(CreditLedger.user_id == user_id).delete(synchronize_session=False)
+    # Feedback goes too: a reused id must not inherit someone's ratings, or count
+    # as already asked the one-time survey.
+    db.query(GenerationFeedback).filter(GenerationFeedback.user_id == user_id).delete(synchronize_session=False)
+    db.query(ProductSurvey).filter(ProductSurvey.user_id == user_id).delete(synchronize_session=False)
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)

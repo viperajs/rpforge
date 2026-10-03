@@ -147,6 +147,12 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
     path: '/reset-password',
     noindex: true,
   },
+  // Only reachable from the one-time survey email.
+  '/feedback': {
+    title: 'Feedback | RP Forge',
+    path: '/feedback',
+    noindex: true,
+  },
 };
 
 /** Applies ROUTE_SEO for the current location. Renders nothing. */

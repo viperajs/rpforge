@@ -5,10 +5,12 @@ import markdown from 'highlight.js/lib/languages/markdown';
 import JSZip from 'jszip';
 import Icon from '../Icon';
 import DeployButton from '../DeployButton';
+import FeedbackBar from './FeedbackBar';
 import { useToast } from '../../lib/toast';
 import { useT } from '../../lib/i18n';
 import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
 import type { ChatFile } from '../../lib/chat';
+import type { GenerationFeedback } from '../../lib/feedback';
 
 hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
@@ -26,15 +28,20 @@ function saveBlob(name: string, blob: Blob) {
 }
 
 /** A built or converted resource: file tabs, highlighted code, copy/download,
- * whole-resource zip, and Deploy to Server. Used by the chat and the
- * Dashboard's history. */
-export default function FilesCard({ files, title, generationId, framework, resourceName }: {
+ * whole-resource zip, Deploy to Server, and the "did it work?" rating. Used by
+ * the chat and the Dashboard's history. */
+export default function FilesCard({
+  files, title, generationId, framework, resourceName, feedback, onFeedbackSaved,
+}: {
   files: ChatFile[];
   title: string;
   generationId: number | null;
   framework?: string | null;
   /** The zip's folder — the name the README's `ensure` line and Deploy use. */
   resourceName?: string;
+  /** The user's saved rating — only seeds the rating bar when it mounts. */
+  feedback?: GenerationFeedback | null;
+  onFeedbackSaved?: (fb: GenerationFeedback) => void;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -93,6 +100,9 @@ export default function FilesCard({ files, title, generationId, framework, resou
         onCopy={copy}
         onDownload={() => saveBlob(file.name, new Blob([file.content], { type: 'text/plain' }))}
       />
+      {generationId !== null && (
+        <FeedbackBar key={generationId} generationId={generationId} feedback={feedback} onSaved={onFeedbackSaved} />
+      )}
     </div>
   );
 }
