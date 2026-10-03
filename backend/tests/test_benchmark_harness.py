@@ -372,6 +372,8 @@ class RescoreTest(unittest.TestCase):
              "delivered": ["fails", "pass"], "critical_high": [2, 0]}])
         self.assertIn("## Re-scored after the run", report)
         self.assertIn("a false positive was fixed", report)
+        # The loss names why RPForge delivered nothing.
+        self.assertIn("RPForge Basic delivered nothing: failed validation after the correction attempt", report)
 
     def test_rescore_requires_a_note(self):
         with self.assertRaises(SystemExit):

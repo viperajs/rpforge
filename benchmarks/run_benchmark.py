@@ -628,7 +628,9 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
           "off mid-construct, every manifest-referenced file present), Lua that compiles, NUI JS that "
           "parses, a valid `game`, and no FXServer console error when the boot ran. **pass** = works and "
           "zero critical/high findings. RPForge's own style validator is recorded but never decides "
-          "pass/fail, so raw models are not graded on RPForge's house style.",
+          "pass/fail in scoring, so raw models are not graded on RPForge's house style. Inside the "
+          "RPForge pipeline the same validator drives the correction retry and can refuse delivery — "
+          "that is product behaviour and is measured as such.",
           "- First try = the first model response. After retry = what the system finally delivers "
           "(identical to first try for systems without a retry loop).",
           f"- Cost uses each provider's list price per token from the recorded usage, converted at "
@@ -792,6 +794,8 @@ def _losses(systems, tasks, results) -> "list[dict]":
                 elif fb["works"] == fa["works"] and fb["critical_high"] < fa["critical_high"]:
                     why = f"fewer critical+high findings ({fb['critical_high']} vs {fa['critical_high']})"
                 if why:
+                    if ra.get("error"):   # RPForge delivered nothing: say why
+                        why += f" ({a.label} delivered nothing: {ra['error'][:200]})"
                     out.append({"task": t["id"], "winner": b.label, "loser": a.label, "why": why})
     return out
 
@@ -811,11 +815,13 @@ async def scorer_self_check() -> "list[dict]":
 
 
 def git_commit() -> str:
-    """Short HEAD, suffixed '+dirty' when tracked files have uncommitted changes."""
+    """Short HEAD, suffixed '+dirty' when tracked code has uncommitted changes
+    (benchmark results themselves are outputs, not code, and do not count)."""
     try:
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True, timeout=10).stdout.strip() or "unknown"
-        dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"],
+        dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no",
+                                "--", ".", ":(exclude)benchmarks/results"],
                                capture_output=True, text=True, timeout=10).stdout.strip()
         return head + ("+dirty" if dirty else "")
     except (OSError, subprocess.TimeoutExpired):
