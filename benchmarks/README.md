@@ -7,9 +7,9 @@ than asking a model directly — and at what cost?
 
 | System | What runs |
 |---|---|
-| `rpforge-standard` | The production ScriptForge pipeline on the Standard tier (`claude-sonnet-5-5`): system prompt, request preprocessing, static validation + verification, one correction retry |
-| `rpforge-2.0` | The same pipeline on RPForge 2.0 (`claude-opus-5-5`) |
-| `claude-raw` | `claude-opus-5-5` — the RPForge 2.0 model — with the prompt as the only message: no system prompt, no retry |
+| `rpforge-standard` — **RPForge Basic** | The production ScriptForge pipeline on the site's Standard tier (`claude-sonnet-5-5`): system prompt, request preprocessing, static validation + verification, one correction retry |
+| `rpforge-2.0` — **RPForge 2.0** | The same pipeline on RPForge 2.0 (`claude-opus-5-5`) |
+| `claude-raw` — **Claude Opus 5.5 (raw)** | `claude-opus-5-5` — the RPForge 2.0 model, same 64k ceiling, no effort parameter (the API default) — with the prompt as the only message: no system prompt, no retry |
 | `openai-raw`, `gemini-raw`, `mistral-raw`, `deepseek-raw`, `xai-raw` | The prompt as the only message, through each provider's OpenAI-compatible API |
 
 A system runs only when its key is set (`ANTHROPIC_API_KEY` for the first
@@ -45,6 +45,12 @@ Metrics per system: first-try pass rate, pass rate after retry (equal to first
 try for systems without a retry loop), works rates, critical+high findings per
 script, cost per working script (EUR), total cost, retries, tokens, time.
 
+The report opens with a headline table — Model | Tasks solved | Pass@1 |
+Estimated cost for 30 tasks — where solved = the delivered resource passes,
+pass@1 = solved ÷ tasks (one delivered answer per task; RPForge's internal retry
+is part of it), and the cost is the run's real API spend extrapolated per
+difficulty. API errors are left out and listed separately.
+
 ## Running
 
 ```bash
@@ -52,6 +58,7 @@ python3 benchmarks/run_benchmark.py --estimate-only   # cost estimate for all 30
 python3 benchmarks/run_benchmark.py                   # 3-task smoke run
 python3 benchmarks/run_benchmark.py --full            # all 30 tasks (real money)
 python3 benchmarks/run_benchmark.py --systems rpforge-standard,claude-raw
+python3 benchmarks/run_benchmark.py --render benchmarks/results/<date>  # re-render report.md, no calls
 ```
 
 `BENCH_MAX_USD` (default 15) is a hard stop: before each model call the runner

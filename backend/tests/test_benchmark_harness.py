@@ -188,6 +188,12 @@ class ScoringTest(unittest.TestCase):
         report = rb.render_report(meta, systems, tasks, results, summary, estimate, [])
         self.assertIn("From this run's real spend", report)
         self.assertIn("| System | Model | Request settings | Status |", report)
+        # The headline table: best pass@1 first, RPForge rows in bold, smoke caveat.
+        self.assertIn("| Model | Tasks solved | Pass@1 | Estimated cost for 30 tasks |", report)
+        raw_row = report.index("| Claude Opus 5.5 (raw) | 2/2 | 100.0% | $")
+        basic_row = report.index("| **RPForge Basic** | **0/2** | **0.0%** | **$")
+        self.assertLess(raw_row, basic_row)
+        self.assertIn("too few tasks to rank the systems", report)
         self.assertIn("no effort parameter (API default)", report)
         self.assertIn("## Where RPForge loses", report)
         self.assertIn("passed while RPForge did not", report)
@@ -278,6 +284,49 @@ class ErrorsAndMeasuredCostTest(unittest.TestCase):
                 "max_usd": 1, "lint_tools": ["x"], "boot": "skipped"}
         report = rb.render_report(meta, fake_systems(), [], [], rb.summarize(fake_systems(), []), estimate, [])
         self.assertIn("the largest single-call reservation", report)
+
+
+class HeadlineAndRenderTest(unittest.TestCase):
+    def test_model_display_names(self):
+        self.assertEqual(rb._model_display("claude-opus-5-5"), "Claude Opus 5.5")
+        self.assertEqual(rb._model_display("claude-opus-5"), "Claude Opus 5")
+        self.assertEqual(rb._model_display("claude-haiku-4-5-20251001"), "Claude Haiku 4.5")
+        labels = {s.name: s.label for s in rb.build_systems({})}
+        self.assertEqual(labels["rpforge-standard"], "RPForge Basic")
+        self.assertEqual(labels["rpforge-2.0"], "RPForge 2.0")
+
+    def test_render_rebuilds_the_report_of_a_finished_run(self):
+        tasks = [t for t in rb.load_tasks() if t["framework"] == "ESX"][:2]
+
+        async def caller(system, task):
+            usage = {"input_tokens": 2000, "output_tokens": 3000}
+            return {"first": {"raw": SECURE, "truncated": False, "usage": usage}, "final_raw": SECURE,
+                    "final_files": None, "final_truncated": False, "usage": usage, "retried": False,
+                    "error": None}
+
+        systems = fake_systems()
+        with tempfile.TemporaryDirectory() as out:
+            out = Path(out)
+            results, spent, stop = run(rb.run_tasks(systems, tasks, out, max_usd=100, caller=caller))
+            stored = [s.describe() for s in systems]
+            stored[0]["label"] = "RPForge Standard"     # a run made before the rename
+            meta = {"date": "d", "mode": "smoke (2 tasks)", "git_commit": "abc1234", "tasks_file": "t",
+                    "task_ids": [t["id"] for t in tasks], "max_usd": 15, "spent_usd": spent,
+                    "spent_eur": spent * 0.86, "usd_to_eur": 0.86, "hard_stop": None, "lint_tools": ["x"],
+                    "boot": "skipped", "prompt_hashes": {}}
+            (out / "scores.json").write_text(json.dumps({"meta": meta, "systems": stored, "results": results,
+                                                         "summary": {}, "estimate_full_run": {},
+                                                         "scorer_self_check": []}), encoding="utf-8")
+            self.assertEqual(rb.render_existing(out), 0)
+            report = (out / "report.md").read_text(encoding="utf-8")
+            scores = json.loads((out / "scores.json").read_text(encoding="utf-8"))
+        self.assertIn("## Headline", report)
+        self.assertIn("**RPForge Basic**", report)
+        self.assertNotIn("RPForge Standard", report)
+        self.assertIn("Commit `abc1234` · report re-rendered by", report)
+        self.assertEqual(scores["systems"][0]["label"], "RPForge Basic")
+        self.assertEqual(scores["results"], results)                 # results are never rewritten
+        self.assertEqual(scores["summary"]["claude-raw"]["ran"], 2)
 
 
 class AdapterTest(unittest.TestCase):

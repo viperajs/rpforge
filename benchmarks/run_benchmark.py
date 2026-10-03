@@ -118,6 +118,13 @@ def _anthropic_price(model: str) -> "tuple[float, float]":
     return p["input"], p["output"]
 
 
+def _model_display(model: str) -> str:
+    """claude-opus-5-5 → Claude Opus 5.5 (date suffixes dropped)."""
+    parts = model.split("-")
+    version = ".".join(p for p in parts[2:] if p.isdigit() and len(p) <= 2)
+    return " ".join(p.title() for p in parts[:2]) + (f" {version}" if version else "")
+
+
 _OTHER_PROVIDERS = [
     # name, label, key env vars, base url, model env, price env prefix, token param
     ("openai-raw", "Raw OpenAI", ("OPENAI_API_KEY",), "https://api.openai.com/v1",
@@ -137,7 +144,8 @@ def build_systems(env: Optional[dict] = None) -> "list[System]":
     env = dict(os.environ if env is None else env)
     systems: "list[System]" = []
     anthropic_missing = None if env.get("ANTHROPIC_API_KEY") else "ANTHROPIC_API_KEY not set"
-    for name, label, tier in (("rpforge-standard", "RPForge Standard", "standard"),
+    # "RPForge Basic" is the site's Standard tier (the Systems table says so).
+    for name, label, tier in (("rpforge-standard", "RPForge Basic", "standard"),
                               ("rpforge-2.0", "RPForge 2.0", "pro")):
         model = model_tiers.tier_model(tier)
         pin, pout = _anthropic_price(model)
@@ -146,11 +154,12 @@ def build_systems(env: Optional[dict] = None) -> "list[System]":
         systems.append(System(name, label, "rpforge", model, price_in=pin, price_out=pout,
                               max_tokens=max_tokens, calls_worst=2, tier=tier,
                               skip_reason=anthropic_missing,
-                              settings=(f"RPForge system prompt + request preprocessing; max_tokens {max_tokens}; "
+                              settings=(f"site tier \"{model_tiers.TIERS[tier]['label']}\"; RPForge system prompt + "
+                                        f"request preprocessing; max_tokens {max_tokens}; "
                                         f"effort {effort or 'not sent'}; verification + one correction retry")))
     pro_model = model_tiers.tier_model("pro")
     pin, pout = _anthropic_price(pro_model)
-    systems.append(System("claude-raw", f"Raw Claude ({pro_model}, no system prompt)", "anthropic", pro_model,
+    systems.append(System("claude-raw", f"{_model_display(pro_model)} (raw)", "anthropic", pro_model,
                           price_in=pin, price_out=pout, max_tokens=RAW_CLAUDE_MAX_TOKENS,
                           skip_reason=anthropic_missing,
                           settings=(f"the prompt as the only message; max_tokens {RAW_CLAUDE_MAX_TOKENS}; "
@@ -537,12 +546,61 @@ def _cell(r: Optional[dict]) -> str:
             f"{_eur(r['cost_eur'])}; {r['seconds']}s")
 
 
+def headline_rows(systems: "list[System]", results: "list[dict]", estimate: dict) -> "list[dict]":
+    """The usual model-comparison table: per system that completed a task —
+    tasks solved (delivered output passes), pass@1, cost for the whole task
+    set. Sorted by pass@1, then cost; API errors are left out."""
+    measured = {r["system"]: r for r in ((estimate.get("measured") or {}).get("rows") or [])}
+    rows = []
+    for s in systems:
+        done = [r for r in results if r["system"] == s.name and r["status"] == "ok"]
+        if not done:
+            continue
+        solved = sum(1 for r in done if r["final"]["pass"])
+        rows.append({"system": s.name, "label": s.label, "ours": s.kind == "rpforge", "solved": solved,
+                     "n": len(done), "pass_at_1": solved / len(done),
+                     "api_errors": sum(1 for r in results if r["system"] == s.name and r["status"] == "error"),
+                     "full_run_usd": (measured.get(s.name) or {}).get("full_run_usd")})
+    rows.sort(key=lambda r: (-r["pass_at_1"], r["full_run_usd"] if r["full_run_usd"] is not None else float("inf")))
+    return rows
+
+
+def _credits(tier: str) -> str:
+    n = model_tiers.TIERS[tier]["credits"]
+    return f"{n} credit{'' if n == 1 else 's'}"
+
+
 def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", results: "list[dict]",
                   summary: dict, estimate: dict, self_check: "list[dict]") -> str:
     ran = [s for s in systems if summary.get(s.name, {}).get("ran")]
     L = [f"# RP Forge benchmark — {meta['mode']} run, {meta['date']}", ""]
-    L += [f"Commit `{meta['git_commit']}` · tasks file `{meta['tasks_file']}` · "
+    rendered = f" · report re-rendered by `{meta['rendered_by']}`" if meta.get("rendered_by") else ""
+    L += [f"Commit `{meta['git_commit']}`{rendered} · tasks file `{meta['tasks_file']}` · "
           f"{len(tasks)} task(s): {', '.join(t['id'] for t in tasks)}", ""]
+    head = headline_rows(systems, results, estimate)
+    if head:
+        L += ["## Headline", "",
+              f"| Model | Tasks solved | Pass@1 | Estimated cost for {estimate['tasks']} tasks |", "|---|---|---|---|"]
+        for h in head:
+            cells = [h["label"], f"{h['solved']}/{h['n']}", f"{h['pass_at_1'] * 100:.1f}%",
+                     "—" if h["full_run_usd"] is None else f"${h['full_run_usd']:.2f} (API list price)"]
+            if h["ours"]:
+                cells = [f"**{c}**" for c in cells]
+            L.append("| " + " | ".join(cells) + " |")
+        api_errors = sum(h["api_errors"] for h in head)
+        L += ["", "Solved = the one resource the system delivered works (complete, Lua compiles, NUI JS parses, "
+              "valid manifest; boots when the FXServer check runs) and has no critical or high security finding. "
+              "Pass@1 = solved ÷ tasks, one delivered answer per task; RPForge's internal correction retry is "
+              "part of producing that answer. Cost = the API list price of this run's real token usage, "
+              f"extrapolated per difficulty to all {estimate['tasks']} tasks. On rpforge.co a build costs "
+              f"{_credits('standard')} (RPForge Basic, the site's Standard tier) or {_credits('pro')} "
+              "(RPForge 2.0), and failed builds are never charged."
+              + (f" {api_errors} task run(s) that ended in an API error are left out." if api_errors else ""), ""]
+        if len(tasks) < estimate["tasks"]:
+            L += [f"**{len(tasks)}-task smoke run: too few tasks to rank the systems.** Read the method, every "
+                  "task and the limitations below before quoting any number.", ""]
+        else:
+            L += ["One run per task; read the limitations below before quoting any number.", ""]
     L += ["## Method", "",
           "- Every system received the **identical prompt string** stored in `benchmarks/tasks.jsonl` "
           "(sha256 prefixes in the task table). RPForge systems run the production ScriptForge pipeline "
@@ -750,7 +808,48 @@ def git_commit() -> str:
         return "unknown"
 
 
+def systems_from_scores(stored: "list[dict]") -> "list[System]":
+    """The systems of a finished run (for --render): the stored availability,
+    model and prices, with today's label and settings text for the
+    Anthropic-backed systems this runner defines."""
+    current = {s.name: s for s in build_systems({})}
+    systems = []
+    for d in stored:
+        pin, pout = d.get("price_usd_per_mtok") or [None, None]
+        s = System(d["name"], d["label"], d["kind"], d.get("model"), price_in=pin, price_out=pout,
+                   max_tokens=d.get("max_tokens") or 0, skip_reason=d.get("skip_reason"),
+                   settings=d.get("settings") or "")
+        cur = current.get(d["name"])
+        if cur is not None and cur.kind in ("rpforge", "anthropic"):
+            s.label, s.settings, s.calls_worst, s.tier = cur.label, cur.settings, cur.calls_worst, cur.tier
+        systems.append(s)
+    return systems
+
+
+def render_existing(out_dir: Path, tasks_file: Path = TASKS_FILE) -> int:
+    """Re-render report.md of a finished run from its scores.json (refreshing
+    the derived parts of scores.json too) without calling any model."""
+    scores = json.loads((out_dir / "scores.json").read_text(encoding="utf-8"))
+    all_tasks = load_tasks(tasks_file)
+    by_id = {t["id"]: t for t in all_tasks}
+    meta = dict(scores["meta"], rendered_by=git_commit())
+    tasks = [by_id[i] for i in meta["task_ids"] if i in by_id]
+    systems = systems_from_scores(scores["systems"])
+    results = scores["results"]
+    summary = summarize(systems, results)
+    estimate = estimate_run(systems, all_tasks)
+    estimate["measured"] = measured_estimate(systems, results, all_tasks)
+    scores.update(meta=meta, systems=[s.describe() for s in systems], summary=summary, estimate_full_run=estimate)
+    (out_dir / "scores.json").write_text(json.dumps(scores, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "report.md").write_text(render_report(meta, systems, tasks, results, summary, estimate,
+                                                     scores.get("scorer_self_check") or []), encoding="utf-8")
+    print(f"re-rendered {out_dir / 'report.md'}")
+    return 0
+
+
 async def main_async(args) -> int:
+    if args.render:
+        return render_existing(Path(args.render), Path(args.tasks))
     all_tasks = load_tasks(Path(args.tasks))
     if args.full:
         tasks, mode = all_tasks, "full"
@@ -821,6 +920,8 @@ def parse_args(argv=None):
     p.add_argument("--max-usd", default=os.getenv("BENCH_MAX_USD", str(DEFAULT_MAX_USD)))
     p.add_argument("--out", default="", help="output directory (default benchmarks/results/<date>)")
     p.add_argument("--estimate-only", action="store_true", help="print the full-run estimate and exit")
+    p.add_argument("--render", default="", metavar="DIR",
+                   help="re-render report.md of a finished run directory from its scores.json (no model calls)")
     return p.parse_args(argv)
 
 
