@@ -185,6 +185,7 @@ shared with the static validator). Findings never block delivery on their own.
 The verification pipeline (`backend/verify_pipeline.py`) also reports tool results in the same format:
 
 - `lua-syntax-error` (high, **blocking**) — the real Lua 5.4 compiler rejects a file after FiveM's CfxLua extensions are rewritten away. A resource that still does not compile after the correction retry is not delivered and not charged.
+- `lua-syntax-unloaded` (low) — a Lua file that does not compile on its own but that fxmanifest.lua never loads (and no script loads code by path), such as an items snippet to paste into another resource. It cannot stop the resource from starting, so it never blocks.
 - `js-syntax-error` (high) — `node --check` rejects a NUI script (when Node is installed).
 - `json-invalid` (medium) — a .json file does not parse.
 - `selene:<lint>` (medium for selene errors, low for warnings) — selene lints, when `SELENE_PATH`/`selene` is available. Its parse errors are ignored (the compiler owns syntax).

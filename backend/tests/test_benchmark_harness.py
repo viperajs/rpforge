@@ -329,6 +329,55 @@ class HeadlineAndRenderTest(unittest.TestCase):
         self.assertEqual(scores["summary"]["claude-raw"]["ran"], 2)
 
 
+class RescoreTest(unittest.TestCase):
+    def test_rescore_updates_verdicts_from_saved_outputs(self):
+        tasks = [t for t in rb.load_tasks() if t["framework"] == "ESX"][:1]
+        usage = {"input_tokens": 2000, "output_tokens": 3000}
+
+        async def caller(system, task):
+            if system.kind == "rpforge":   # RPForge refused to deliver it (e.g. its validator)
+                return {"first": {"raw": SECURE, "truncated": False, "usage": usage}, "final_raw": None,
+                        "final_files": None, "final_truncated": False, "usage": usage, "retried": True,
+                        "error": "failed validation after the correction attempt"}
+            return {"first": {"raw": SECURE, "truncated": False, "usage": usage}, "final_raw": SECURE,
+                    "final_files": None, "final_truncated": False, "usage": usage, "retried": False,
+                    "error": None}
+
+        systems = fake_systems()
+        with tempfile.TemporaryDirectory() as out:
+            out = Path(out)
+            results, spent, _ = run(rb.run_tasks(systems, tasks, out, max_usd=100, caller=caller))
+            raw_before = next(r for r in results if r["system"] == "claude-raw")
+            # As an older scorer with a false positive would have scored it.
+            for key in ("first", "final"):
+                raw_before[key] = dict(raw_before[key], works=False, critical_high=2, **{"pass": False})
+            meta = {"date": "d", "mode": "smoke (1 tasks)", "git_commit": "abc1234", "tasks_file": "t",
+                    "task_ids": [t["id"] for t in tasks], "max_usd": 15, "spent_usd": spent,
+                    "spent_eur": spent * 0.86, "usd_to_eur": 0.86, "hard_stop": None, "lint_tools": ["x"],
+                    "boot": "skipped", "prompt_hashes": {}}
+            (out / "scores.json").write_text(json.dumps({
+                "meta": meta, "systems": [s.describe() for s in systems], "results": results, "summary": {},
+                "estimate_full_run": {}, "scorer_self_check": []}), encoding="utf-8")
+            self.assertEqual(run(rb.rescore_existing(out, "a false positive was fixed")), 0)
+            scores = json.loads((out / "scores.json").read_text(encoding="utf-8"))
+            report = (out / "report.md").read_text(encoding="utf-8")
+        raw_after = next(r for r in scores["results"] if r["system"] == "claude-raw")
+        self.assertTrue(raw_after["final"]["pass"])
+        self.assertEqual(raw_after["cost_usd"], raw_before["cost_usd"])     # the run's spend is kept
+        rp_after = next(r for r in scores["results"] if r["system"] == "rpforge-standard")
+        self.assertTrue(rp_after["first"]["pass"])
+        self.assertFalse(rp_after["final"]["works"])    # never delivered: stays a failure
+        self.assertEqual(scores["meta"]["rescored"]["changed"], [
+            {"task": tasks[0]["id"], "system": "claude-raw", "first": ["fails", "pass"],
+             "delivered": ["fails", "pass"], "critical_high": [2, 0]}])
+        self.assertIn("## Re-scored after the run", report)
+        self.assertIn("a false positive was fixed", report)
+
+    def test_rescore_requires_a_note(self):
+        with self.assertRaises(SystemExit):
+            run(rb.main_async(rb.parse_args(["--rescore", "somewhere"])))
+
+
 class AdapterTest(unittest.TestCase):
     def test_openai_compatible_request_and_parse(self):
         seen = {}

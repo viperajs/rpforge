@@ -601,6 +601,20 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
                   "task and the limitations below before quoting any number.", ""]
         else:
             L += ["One run per task; read the limitations below before quoting any number.", ""]
+    rescored = meta.get("rescored")
+    if rescored:
+        labels = {s.name: s.label for s in systems}
+        L += ["## Re-scored after the run", "",
+              f"The saved outputs were re-scored with the scorer at commit `{rescored['by']}` — no model was "
+              "called again; tokens, cost and time are the run's. What a system delivered is kept as it "
+              f"happened. Why: {rescored['note']}", ""]
+        if rescored["changed"]:
+            L += ["| Task | System | First try | Delivered | Critical+high |", "|---|---|---|---|---|"]
+            L += [f"| `{c['task']}` | {labels.get(c['system'], c['system'])} | {c['first'][0]} → {c['first'][1]} | "
+                  f"{c['delivered'][0]} → {c['delivered'][1]} | {c['critical_high'][0]} → {c['critical_high'][1]} |"
+                  for c in rescored["changed"]] + [""]
+        else:
+            L += ["No verdict changed.", ""]
     L += ["## Method", "",
           "- Every system received the **identical prompt string** stored in `benchmarks/tasks.jsonl` "
           "(sha256 prefixes in the task table). RPForge systems run the production ScriptForge pipeline "
@@ -847,7 +861,52 @@ def render_existing(out_dir: Path, tasks_file: Path = TASKS_FILE) -> int:
     return 0
 
 
+async def rescore_existing(out_dir: Path, note: str, tasks_file: Path = TASKS_FILE) -> int:
+    """Re-score a finished run's saved raw outputs with the current scorer —
+    after a scorer fix — keeping its usage, cost and time, record what changed
+    and why in the report, and re-render. No model is called. A system's
+    delivery is kept as it happened: an output RPForge did not deliver stays
+    undelivered."""
+    scores = json.loads((out_dir / "scores.json").read_text(encoding="utf-8"))
+    by_id = {t["id"]: t for t in load_tasks(tasks_file)}
+
+    def verdict(x: dict) -> str:
+        return "pass" if x["pass"] else ("works" if x["works"] else "fails")
+
+    changed = []
+    for r in scores["results"]:
+        first_path = out_dir / "raw" / r["task"] / f"{r['system']}.first.txt"
+        if r["status"] != "ok" or r["task"] not in by_id or not first_path.exists():
+            continue
+        task = by_id[r["task"]]
+        first_raw = first_path.read_text(encoding="utf-8")
+        first = await score_output(first_raw, task["framework"], task["prompt"], r["first"]["truncated"], task["id"])
+        if r.get("delivered"):
+            final_path = first_path.with_name(f"{r['system']}.final.txt")
+            final_raw = final_path.read_text(encoding="utf-8") if final_path.exists() else first_raw
+            final = await score_output(final_raw, task["framework"], task["prompt"], r["final"]["truncated"],
+                                       task["id"])
+        else:
+            final = dict(first, works=False, **{"pass": False})
+        before = (verdict(r["first"]), verdict(r["final"]), r["final"]["critical_high"])
+        after = (verdict(first), verdict(final), final["critical_high"])
+        if before != after:
+            changed.append({"task": r["task"], "system": r["system"],
+                            "first": [before[0], after[0]], "delivered": [before[1], after[1]],
+                            "critical_high": [before[2], after[2]]})
+        r["first"], r["final"] = first, final
+    scores["meta"]["rescored"] = {"by": git_commit(), "note": note, "changed": changed}
+    (out_dir / "scores.json").write_text(json.dumps(scores, indent=2) + "\n", encoding="utf-8")
+    print(f"re-scored {sum(1 for r in scores['results'] if r['status'] == 'ok')} run(s); "
+          f"{len(changed)} verdict(s) changed")
+    return render_existing(out_dir, tasks_file)
+
+
 async def main_async(args) -> int:
+    if args.rescore:
+        if not args.note:
+            raise SystemExit("--rescore needs --note: say what changed in the scorer and why")
+        return await rescore_existing(Path(args.rescore), args.note, Path(args.tasks))
     if args.render:
         return render_existing(Path(args.render), Path(args.tasks))
     all_tasks = load_tasks(Path(args.tasks))
@@ -922,6 +981,10 @@ def parse_args(argv=None):
     p.add_argument("--estimate-only", action="store_true", help="print the full-run estimate and exit")
     p.add_argument("--render", default="", metavar="DIR",
                    help="re-render report.md of a finished run directory from its scores.json (no model calls)")
+    p.add_argument("--rescore", default="", metavar="DIR",
+                   help="re-score a finished run's saved raw outputs with the current scorer (no model calls); "
+                        "needs --note")
+    p.add_argument("--note", default="", help="with --rescore: what changed in the scorer and why")
     return p.parse_args(argv)
 
 

@@ -13,7 +13,10 @@ UI badge and the README section, and decides what goes back into the single
 correction retry:
   * blocking   — Lua that does not compile: treated like a validation error
                  (retried, and a resource that still cannot compile is not
-                 charged — it cannot run).
+                 charged — it cannot run). A file fxmanifest.lua never runs
+                 (e.g. an items snippet to paste into another resource) cannot
+                 stop the resource from starting, so its compile error is a
+                 low, non-blocking 'lua-syntax-unloaded' finding instead.
   * retry      — critical/high findings: sent back in the same correction
                  retry as validation errors. One retry total, never more, so a
                  generation's worst-case cost (and the tier prices built on it)
@@ -23,6 +26,7 @@ correction retry:
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Optional
 
 import fxserver_boot
@@ -44,6 +48,36 @@ _STAGE_LABELS = {
 }
 
 
+# Code a script can load by path at runtime: such a file may run although no
+# manifest entry lists it, so the unloaded-file downgrade is off when any
+# script does this. Matches comments too: when unsure, stay blocking.
+_LOADS_CODE_BY_PATH = re.compile(r"\brequire\s*[(\"'\[]|\bLoadResourceFile\b|\bload(?:string)?\s*\(")
+
+
+def unloaded_lua_files(files: "list[dict]") -> "set[str]":
+    """Lua files FXServer never runs: no fxmanifest.lua script entry matches
+    them and no Lua file loads code by path (require, lib.require,
+    LoadResourceFile, load). Empty when there is no fxmanifest.lua."""
+    manifest = next((f for f in files if (f.get("name") or "").lower() == "fxmanifest.lua"), None)
+    if manifest is None:
+        return set()
+    lua = [f for f in files if (f.get("name") or "").lower().endswith(".lua")
+           and (f.get("name") or "").lower() not in ("fxmanifest.lua", "__resource.lua")]
+    if any(_LOADS_CODE_BY_PATH.search(f.get("content") or "") for f in lua):
+        return set()
+    m = security_scan.Manifest(manifest.get("content") or "")
+    return {f["name"] for f in lua if m.role_of(f["name"]) is None}
+
+
+def _unloaded_compile_finding(f: dict) -> dict:
+    return dict(f, rule="lua-syntax-unloaded", severity="low", blocking=False,
+                message=(f"{f['message']} — but fxmanifest.lua never loads {f['file']}, so it cannot stop "
+                         "the resource from starting (fine for a paste-in snippet, e.g. items for another "
+                         "resource)."),
+                fix=("Check it before pasting it where it belongs. If FXServer should run this file, list "
+                     "it in fxmanifest.lua and fix the syntax."))
+
+
 def _stage_status(findings: "list[dict]") -> str:
     sevs = {f["severity"] for f in findings}
     if sevs & {"critical", "high"}:
@@ -63,7 +97,9 @@ def static_report(files: "list[dict]", framework: Optional[str] = None,
     analysis = security_scan.analyse(files, framework, slug)
     sec = [f for f in analysis["findings"] if f["stage"] == "security"]
     man = [f for f in analysis["findings"] if f["stage"] == "manifest"]
-    lint_findings = lint["findings"]
+    unloaded = unloaded_lua_files(files)
+    lint_findings = [_unloaded_compile_finding(f) if f["rule"] == "lua-syntax-error" and f["file"] in unloaded
+                     else f for f in lint["findings"]]
 
     stages = [
         {"id": "validation", "label": _STAGE_LABELS["validation"],

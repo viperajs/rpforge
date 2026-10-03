@@ -791,6 +791,15 @@ class _Analysis:
         # var -> client values it was looked up by (`local e = Config.Items[item]`):
         # a later `if not e` check validates those values against server data.
         self.lookups: "dict[str, set[str]]" = {}
+        # Client values the player was charged for before this point: the
+        # quantity of a removal whose success is checked (`if not
+        # RemoveItem(src, item, amount)`, a `local ok = RemoveMoney(...)` that
+        # is tested, a helper doing one). Paying money for these is a sale or a
+        # refund, not money from nothing. A count check alone is not enough:
+        # without the removal the player keeps the items and can sell again.
+        self.paid_for: "set[str]" = set(bindings.get("paid_for", ())) if bindings else set()
+        self.removal_vars: "dict[str, set[str]]" = {}
+        self.defs: "dict[str, Node]" = {}   # last value assigned to each local
         self.guards = dict(bindings["guards"]) if bindings else \
             {"distance": None, "state": None, "permission": None, "role": None, "item": None}
         self.sinks: "list[dict]" = []
@@ -866,8 +875,35 @@ class _Analysis:
         b = base_name(e)
         return b is not None and (b in self.ctx.mutable_state or b in self.state_aliases)
 
+    def _removal_quantities(self, n: Node) -> "Optional[set[str]]":
+        """Client values a call takes from the player when it is a removal —
+        RemoveItem/RemoveMoney (their count or price) or a local helper that
+        performs one (its client-valued arguments); None for any other call."""
+        if not is_call(n):
+            return None
+        info = sink_info(n)
+        if info is not None:
+            if info["category"] not in _REMOVAL_CATEGORIES:
+                return None
+            return names_in(info["amount"]) & self.tainted if info["amount"] is not None else set()
+        if n.kind == "Call" and n.func.kind == "Name" and n.func.name in self.ctx.functions \
+                and _performs_removal(self.ctx.functions[n.func.name]):
+            out: "set[str]" = set()
+            for arg in n.args:
+                out |= names_in(arg) & self.tainted
+            return out
+        return None
+
     def _note_condition(self, cond: Node) -> None:
         self._mark_validated(cond)
+        for n in walk(cond):
+            if n.kind == "Function":
+                continue
+            quantities = self._removal_quantities(n) if is_call(n) else None
+            if quantities:
+                self.paid_for |= quantities
+            elif n.kind == "Name" and n.name in self.removal_vars:
+                self.paid_for |= self.removal_vars[n.name]
         for n in walk(cond):
             if n.kind == "Name" and n.name in self.lookups:
                 for key in self.lookups[n.name]:
@@ -944,6 +980,12 @@ class _Analysis:
                 continue
             if value.kind == "Name" and value.name in self.source_aliases:
                 self.source_aliases.add(name)
+            self.defs[name] = value
+            quantities = self._removal_quantities(value) if i == 0 else None
+            if quantities is not None:
+                self.removal_vars[name] = quantities
+            else:
+                self.removal_vars.pop(name, None)
             lookup = value
             while lookup.kind in ("Index", "Paren") and not (lookup.kind == "Index" and lookup.key is not None
                                                             and names_in(lookup.key) & self.tainted):
@@ -1022,9 +1064,11 @@ class _Analysis:
                 flags |= self.validated.get(name, set())
             if flags:
                 validated[param] = flags
+        paid_for = {param for param, arg in zip(fn.params, args)
+                    if _earned(arg, self.tainted, self.paid_for, self.defs)}
         return {"source": source, "tainted": tainted, "players": players, "state": state,
                 "validated": validated, "guards": dict(self.guards), "order": self.order,
-                "yield": self.yield_seen_at}
+                "yield": self.yield_seen_at, "paid_for": paid_for}
 
     def _inline_helper(self, fn: Node, args: "list[Node]") -> None:
         helper = Handler(self.h.kind, self.h.name, fn, self.h.file, self.h.line, self.h.trusted,
@@ -1066,6 +1110,8 @@ class _Analysis:
             info["guards"] = dict(self.guards)
             info["validated"] = {k: set(v) for k, v in self.validated.items()}
             info["tainted"] = set(self.tainted)
+            info["paid_for"] = set(self.paid_for)
+            info["defs"] = dict(self.defs)
             info["target_origin"] = self._origin_of(info["target"]) if info["target"] is not None else None
             info["analysis"] = self
             self.sinks.append(info)
@@ -1154,7 +1200,9 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
             return res
 
         item, amount = s["item"], s["amount"]
-        if cat in ("add_money", "set_money") and is_tainted(amount):
+        earned = cat == "add_money" and bool(flags(amount)) and _earned(
+            amount, tainted, s.get("paid_for", set()), s.get("defs", {}))
+        if cat in ("add_money", "set_money") and is_tainted(amount) and not earned:
             sev = "high" if "bounded" in flags(amount) or "checked" in flags(amount) else "critical"
             out.append(_finding("client-trusted-value", fname, s["line"],
                                 f"{h.label} passes a client-supplied value as the {_amount_role(cat)} "
@@ -1274,6 +1322,34 @@ def _purely_client(e: Node, tainted: "set[str]") -> bool:
         if n.kind == "Name" and n.name not in tainted:
             return False
         if n.kind == "Index" and not (names_in(n.obj) & tainted):
+            return False
+    return True
+
+
+_REMOVAL_CATEGORIES = ("remove_item", "remove_money")
+
+
+def _performs_removal(fn: Node) -> bool:
+    """A local helper whose body takes items or money from a player."""
+    return any(is_call(c) and (sink_info(c) or {}).get("category") in _REMOVAL_CATEGORIES
+               for c in walk(fn.body))
+
+
+def _earned(e: Optional[Node], tainted: "set[str]", paid_for: "set[str]", defs: "dict[str, Node]",
+            depth: int = 0) -> bool:
+    """True when every client value in `e` is a quantity the player was first
+    charged for (see _Analysis.paid_for), following locals through their last
+    assignment (`total = price * amount`): a sale or a refund."""
+    if e is None:
+        return False
+    names = names_in(e) & tainted
+    if not names:
+        return False
+    for name in names:
+        if name in paid_for:
+            continue
+        d = defs.get(name)
+        if d is None or depth >= 3 or not _earned(d, tainted, paid_for, defs, depth + 1):
             return False
     return True
 
@@ -2071,6 +2147,9 @@ def render_rules_markdown() -> str:
         "- `lua-syntax-error` (high, **blocking**) — the real Lua 5.4 compiler rejects a file "
         "after FiveM's CfxLua extensions are rewritten away. A resource that still does not "
         "compile after the correction retry is not delivered and not charged.",
+        "- `lua-syntax-unloaded` (low) — a Lua file that does not compile on its own but that "
+        "fxmanifest.lua never loads (and no script loads code by path), such as an items snippet to "
+        "paste into another resource. It cannot stop the resource from starting, so it never blocks.",
         "- `js-syntax-error` (high) — `node --check` rejects a NUI script (when Node is installed).",
         "- `json-invalid` (medium) — a .json file does not parse.",
         "- `selene:<lint>` (medium for selene errors, low for warnings) — selene lints, when "

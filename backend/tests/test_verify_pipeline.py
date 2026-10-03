@@ -95,6 +95,34 @@ class StaticReportTest(unittest.TestCase):
         self.assertIn("server.lua line", blocking[0])
         self.assertNotIn("lua-syntax-error", [f["rule"] for f in verify_pipeline.retry_findings(report)])
 
+    def test_snippet_the_manifest_never_loads_does_not_block(self):
+        # An items snippet meant for ox_inventory/data/items.lua: bare table
+        # entries, so it does not compile on its own — and nothing runs it.
+        snippet = ("-- === install/items.lua ===\n['venison'] = {\n    label = 'Venison',\n"
+                   "    weight = 500,\n},\n")
+        report = verify_pipeline.static_report(files_of(SECURE + snippet), "QBCore", [], "job")
+        self.assertEqual(verify_pipeline.blocking_errors(report), [])
+        found = [(f["rule"], f["severity"], f["file"]) for f in report["findings"] if f["stage"] == "lint"]
+        self.assertIn(("lua-syntax-unloaded", "low", "install/items.lua"), found)
+        self.assertNotIn("lua-syntax-error", [f["rule"] for f in report["findings"]])
+
+    def test_compile_errors_in_files_that_may_run_stay_blocking(self):
+        snippet = "-- === install/items.lua ===\n['venison'] = { label = 'Venison' },\n"
+        cases = {
+            # matched by a manifest glob
+            "glob": SECURE.replace("server_scripts { 'server.lua' }", "server_scripts { 'server.lua', 'install/*.lua' }")
+                    + snippet,
+            # a script loads code by path, so the file may run
+            "require": SECURE.replace("local last = {}", "local items = lib.require('install.items')\nlocal last = {}")
+                       + snippet,
+            # no manifest at all: nothing to judge by
+            "no manifest": (CONFIG + CLIENT + SECURE.split("-- === server.lua ===")[1].join(["-- === server.lua ===", ""])
+                            + snippet),
+        }
+        for name, raw in cases.items():
+            report = verify_pipeline.static_report(files_of(raw), "QBCore", [], "job")
+            self.assertEqual(len(verify_pipeline.blocking_errors(report)), 1, name)
+
     def test_finalize_counts_and_caps(self):
         report = verify_pipeline.static_report(files_of(INSECURE), "QBCore", [], "job")
         report = verify_pipeline.add_boot(report, {"status": "skipped", "note": "off", "findings": []})
@@ -143,6 +171,18 @@ class RetryLoopTest(unittest.TestCase):
         self.assertEqual(out["verification"]["first_attempt"]["counts"]["critical"], 1)
         self.assertEqual(out["verification"]["counts"]["critical"], 0)
         self.assertEqual(out["usage"]["output_tokens"], 12)
+
+    def test_paste_in_snippet_is_delivered_without_a_retry(self):
+        # A resource whose install/ snippet does not compile on its own but is
+        # never loaded must not cost a correction retry or be refused.
+        snippet = "-- === install/items.lua ===\n['venison'] = { label = 'Venison', weight = 500 },\n"
+        with mock.patch.object(ai_generator, "_claude_complete") as m:
+            out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], SECURE + snippet, False,
+                                                       {"output_tokens": 5}, framework="QBCore", description="job"))
+        m.assert_not_called()
+        self.assertIn("install/items.lua", [f["name"] for f in out["files"]])
+        self.assertFalse(out["verification"]["retried"])
+        self.assertEqual(out["verification"]["counts"]["high"], 0)
 
     def test_findings_that_survive_the_retry_still_deliver(self):
         with mock.patch.object(ai_generator, "_claude_complete",

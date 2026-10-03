@@ -59,7 +59,12 @@ python3 benchmarks/run_benchmark.py                   # 3-task smoke run
 python3 benchmarks/run_benchmark.py --full            # all 30 tasks (real money)
 python3 benchmarks/run_benchmark.py --systems rpforge-standard,claude-raw
 python3 benchmarks/run_benchmark.py --render benchmarks/results/<date>  # re-render report.md, no calls
+python3 benchmarks/run_benchmark.py --rescore benchmarks/results/<date> --note "why"  # after a scorer fix
 ```
+
+`--rescore` re-scores the saved raw outputs with the current scorer. It never calls a model: usage,
+cost, time and what each system delivered stay as they happened, and the report gets a
+"Re-scored after the run" section listing every changed verdict with the reason.
 
 `BENCH_MAX_USD` (default 15) is a hard stop: before each model call the runner
 reserves that call's worst case (its full output ceiling, plus a retry for

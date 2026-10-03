@@ -147,6 +147,68 @@ RegisterNetEvent('shop:buy', function(item, count)
 end)""")
         self.assertEqual([r for r in rules(files) if r[1] in ("critical", "high")], [])
 
+    def test_selling_items_the_player_gave_up_is_clean(self):
+        # Server-side price (an `and` lookup), bounded quantity, and the
+        # removal's success checked before paying: a sale, not free money.
+        files = resource("""RegisterNetEvent('fish:sell', function(item, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    local price = type(item) == 'string' and Config.Prices[item]
+    if not price then return end
+    amount = math.floor(tonumber(amount) or 0)
+    if amount < 1 or amount > 100 then return end
+    if not Player.Functions.RemoveItem(item, amount) then return end
+    local total = price * amount
+    Player.Functions.AddMoney('cash', total, 'fish-sale')
+end)""")
+        self.assertNotIn("client-trusted-value", [r for r, _ in rules(files)])
+
+    def test_refund_of_what_was_charged_is_clean(self):
+        files = resource("""local function charge(Player, amount)
+    return Player.Functions.RemoveMoney('cash', amount, 'shop')
+end
+RegisterNetEvent('shop:buy', function(index, count)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    local entry = type(index) == 'number' and Config.Shop[index]
+    if not entry then return end
+    if count < 1 or count > 10 then return end
+    local total = entry.price * count
+    if not charge(Player, total) then return end
+    if not Player.Functions.AddItem(entry.item, count) then
+        Player.Functions.AddMoney('cash', total, 'shop-refund')
+    end
+end)""")
+        self.assertNotIn("client-trusted-value", [r for r, _ in rules(files)])
+
+    def test_payouts_not_covered_by_a_checked_removal_stay_flagged(self):
+        base = """RegisterNetEvent('fish:sell', function(item, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    local price = Config.Prices[item]
+    if not price then return end
+    if amount < 1 or amount > 100 then return end
+    %s
+    Player.Functions.AddMoney('cash', price * amount, 'fish-sale')
+end)"""
+        cases = {
+            # removes one item, pays for any quantity
+            "fixed removal": "if not Player.Functions.RemoveItem(item, 1) then return end",
+            # removal result ignored: pays even when the player had nothing
+            "unchecked removal": "Player.Functions.RemoveItem(item, amount)",
+            # count checked, nothing removed: the same stack sells again and again
+            "count check only": ("local have = Player.Functions.GetItemByName(item)\n"
+                                 "    if not have or have.amount < amount then return end"),
+            # removal checked, but its result is thrown away before the test
+            "result overwritten": ("local ok = Player.Functions.RemoveItem(item, amount)\n"
+                                   "    ok = true\n    if not ok then return end"),
+        }
+        for name, middle in cases.items():
+            self.assertIn(("client-trusted-value", "high"), rules(resource(base % middle)), name)
+
     def test_sink_inside_if_does_not_validate_its_own_argument(self):
         files = resource("""RegisterNetEvent('shop:buy', function(price)
     local Player = QBCore.Functions.GetPlayer(source)
