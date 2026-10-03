@@ -154,6 +154,16 @@ class RetryLoopTest(unittest.TestCase):
                                                        framework="QBCore", description="job"))
         self.assertEqual(out["raw"], INSECURE)     # the compile error would have been worse
 
+    def test_truncated_retry_never_replaces_a_deliverable_first_draft(self):
+        # The retry looks clean but hit the output ceiling (stop_reason=max_tokens):
+        # it scores better on findings, yet cannot be delivered.
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(return_value=(SECURE, True, {}))):
+            out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False, {},
+                                                       framework="QBCore", description="job"))
+        self.assertEqual(out["raw"], INSECURE)
+        self.assertFalse(out["truncated"])
+
     def test_compile_error_retries_then_fails_uncharged(self):
         with mock.patch.object(ai_generator, "_claude_complete",
                                mock.AsyncMock(return_value=(BROKEN, False, {"output_tokens": 3}))) as m:

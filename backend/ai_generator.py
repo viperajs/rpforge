@@ -707,6 +707,17 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     yield "final", {"raw": buffer, "truncated": truncated, "usage": _usage_dict(resp.usage)}
 
 
+def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", report: dict,
+                   require_fxmanifest: bool) -> tuple:
+    """Lower is better. An attempt that cannot be delivered at all (truncated,
+    incomplete, not a usable resource) loses to one that can, whatever its
+    findings: a retry asked for because of security findings must never turn a
+    deliverable first draft into a failed generation."""
+    broken = (truncated or not has_usable_files(files, require_fxmanifest=require_fxmanifest)
+              or bool(_incomplete_reasons(files, truncated)))
+    return (int(broken),) + verify_pipeline.score(errors, report)
+
+
 def _correction_message(errors: "list[str]", findings: "list[str]") -> str:
     """The single correction turn: validation/compile errors first (the
     historical wording), then critical/high verification findings."""
@@ -778,7 +789,9 @@ async def _complete_validated(
         retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
         retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
         first_report = report
-        if verify_pipeline.score(retry_errors, retry_report) <= verify_pipeline.score(errors, report):
+        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest)
+        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest)
+        if retry_score <= first_score:
             raw, truncated, files, errors, report = retry_raw, retry_truncated, retry_files, retry_errors, retry_report
             installation = retry_installation
             blocking = verify_pipeline.blocking_errors(report)

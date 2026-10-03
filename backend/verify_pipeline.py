@@ -100,9 +100,10 @@ def add_boot(report: dict, boot: dict) -> dict:
 async def verify(files: "list[dict]", framework: Optional[str] = None,
                  validation_errors: Optional["list[str]"] = None, title: str = "",
                  boot: bool = True) -> dict:
-    """All four stages. The Docker boot runs in a worker thread so the event
-    loop keeps serving other requests while FXServer starts."""
-    report = static_report(files, framework, validation_errors, title)
+    """All four stages, in a worker thread: selene/node are subprocesses and
+    the FXServer boot takes seconds, so the event loop keeps serving other
+    requests meanwhile."""
+    report = await asyncio.to_thread(static_report, files, framework, validation_errors, title)
     if boot:
         result = await asyncio.to_thread(fxserver_boot.boot_stage, files, title)
     else:
