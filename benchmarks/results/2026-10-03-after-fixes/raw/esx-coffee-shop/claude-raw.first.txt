@@ -1,0 +1,265 @@
+-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'esx_coffeeshop'
+description 'Coffee shop counter using ox_target. Players buy a coffee with cash.'
+author 'esx_coffeeshop'
+version '1.0.0'
+
+shared_scripts {
+    '@es_extended/imports.lua',
+    'config.lua'
+}
+
+client_scripts {
+    'client/main.lua'
+}
+
+server_scripts {
+    'server/main.lua'
+}
+
+dependencies {
+    'es_extended',
+    'ox_target'
+}
+
+-- === config.lua ===
+Config = {}
+
+-- Price is enforced server-side only. Changing it on the client has no effect.
+Config.Price = 5
+
+-- Item given on purchase. It must exist in your items table or in ox_inventory/data/items.lua.
+Config.Item = 'coffee'
+Config.Amount = 1
+
+-- ESX account used for payment ('money' is cash).
+Config.Account = 'money'
+
+-- Minimum time between purchases per player, in milliseconds.
+Config.Cooldown = 1500
+
+-- Maximum distance (in metres) between the player and the counter when buying.
+-- Checked on the server to stop remote or exploited triggers.
+Config.MaxDistance = 4.0
+
+-- ox_target interaction distance.
+Config.TargetDistance = 2.0
+
+-- Set to true to draw the ox_target zones for positioning.
+Config.Debug = false
+
+Config.Blip = {
+    enabled = true,
+    sprite = 93,
+    color = 31,
+    scale = 0.7,
+    label = 'Coffee Shop'
+}
+
+-- Counter locations. Add as many as you like.
+Config.Locations = {
+    {
+        label = 'Bean Machine - Vespucci',
+        coords = vec3(-627.83, 238.21, 81.89),
+        size = vec3(2.0, 1.0, 1.5),
+        rotation = 0.0
+    },
+    {
+        label = 'Bean Machine - Legion Square',
+        coords = vec3(122.47, -1038.54, 29.28),
+        size = vec3(2.0, 1.0, 1.5),
+        rotation = 340.0
+    }
+}
+
+Config.Strings = {
+    target_label = 'Buy Coffee ($%s)',
+    bought = 'You bought a coffee for $%s.',
+    no_money = 'You cannot afford a coffee. It costs $%s.',
+    cannot_carry = 'You cannot carry any more coffee.',
+    too_far = 'You are too far from the counter.',
+    wait = 'Please wait a moment before ordering again.',
+    error = 'Something went wrong. Please try again.'
+}
+
+-- === client/main.lua ===
+local zoneIds = {}
+local blips = {}
+local lastPurchase = 0
+
+local function buyCoffee(locationIndex)
+    local now = GetGameTimer()
+    if now - lastPurchase < Config.Cooldown then
+        ESX.ShowNotification(Config.Strings.wait, 'error')
+        return
+    end
+    lastPurchase = now
+
+    TriggerServerEvent('esx_coffeeshop:buyCoffee', locationIndex)
+end
+
+local function createZones()
+    for index, location in ipairs(Config.Locations) do
+        local id = exports.ox_target:addBoxZone({
+            coords = location.coords,
+            size = location.size,
+            rotation = location.rotation,
+            debug = Config.Debug,
+            options = {
+                {
+                    name = ('esx_coffeeshop:buy:%s'):format(index),
+                    icon = 'fa-solid fa-mug-hot',
+                    label = Config.Strings.target_label:format(Config.Price),
+                    distance = Config.TargetDistance,
+                    onSelect = function()
+                        buyCoffee(index)
+                    end
+                }
+            }
+        })
+
+        zoneIds[#zoneIds + 1] = id
+    end
+end
+
+local function createBlips()
+    if not Config.Blip.enabled then return end
+
+    for _, location in ipairs(Config.Locations) do
+        local blip = AddBlipForCoord(location.coords.x, location.coords.y, location.coords.z)
+        SetBlipSprite(blip, Config.Blip.sprite)
+        SetBlipColour(blip, Config.Blip.color)
+        SetBlipScale(blip, Config.Blip.scale)
+        SetBlipAsShortRange(blip, true)
+        BeginTextCommandSetBlipName('STRING')
+        AddTextComponentSubstringPlayerName(Config.Blip.label)
+        EndTextCommandSetBlipName(blip)
+
+        blips[#blips + 1] = blip
+    end
+end
+
+AddEventHandler('onClientResourceStart', function(resourceName)
+    if resourceName ~= GetCurrentResourceName() then return end
+    createZones()
+    createBlips()
+end)
+
+AddEventHandler('onResourceStop', function(resourceName)
+    if resourceName ~= GetCurrentResourceName() then return end
+
+    for _, id in ipairs(zoneIds) do
+        exports.ox_target:removeZone(id)
+    end
+    zoneIds = {}
+
+    for _, blip in ipairs(blips) do
+        if DoesBlipExist(blip) then
+            RemoveBlip(blip)
+        end
+    end
+    blips = {}
+end)
+
+-- === server/main.lua ===
+local cooldowns = {}
+
+local function notify(source, message, notifyType)
+    TriggerClientEvent('esx:showNotification', source, message, notifyType or 'info')
+end
+
+local function isValidLocationIndex(index)
+    return type(index) == 'number'
+        and index == math.floor(index)
+        and Config.Locations[index] ~= nil
+end
+
+local function getCash(xPlayer)
+    local account = xPlayer.getAccount(Config.Account)
+    return account and account.money or 0
+end
+
+local function canCarry(xPlayer)
+    if xPlayer.canCarryItem then
+        return xPlayer.canCarryItem(Config.Item, Config.Amount)
+    end
+    return true
+end
+
+RegisterNetEvent('esx_coffeeshop:buyCoffee', function(locationIndex)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    if not xPlayer then return end
+
+    -- Validate the input
+    if not isValidLocationIndex(locationIndex) then
+        print(('[esx_coffeeshop] Player %s (%s) sent an invalid location index: %s')
+            :format(GetPlayerName(src) or 'unknown', xPlayer.identifier, tostring(locationIndex)))
+        return
+    end
+
+    -- Server-side cooldown
+    local now = GetGameTimer()
+    if cooldowns[src] and now - cooldowns[src] < Config.Cooldown then
+        notify(src, Config.Strings.wait, 'error')
+        return
+    end
+    cooldowns[src] = now
+
+    -- Distance check
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then
+        notify(src, Config.Strings.error, 'error')
+        return
+    end
+
+    local playerCoords = GetEntityCoords(ped)
+    local location = Config.Locations[locationIndex]
+    if #(playerCoords - location.coords) > Config.MaxDistance then
+        notify(src, Config.Strings.too_far, 'error')
+        return
+    end
+
+    -- Funds check
+    local price = Config.Price
+    if getCash(xPlayer) < price then
+        notify(src, Config.Strings.no_money:format(price), 'error')
+        return
+    end
+
+    -- Inventory capacity check
+    if not canCarry(xPlayer) then
+        notify(src, Config.Strings.cannot_carry, 'error')
+        return
+    end
+
+    -- Take payment, then give the item
+    xPlayer.removeAccountMoney(Config.Account, price, 'Coffee purchase')
+    xPlayer.addInventoryItem(Config.Item, Config.Amount)
+
+    notify(src, Config.Strings.bought:format(price), 'success')
+end)
+
+AddEventHandler('playerDropped', function()
+    cooldowns[source] = nil
+end)
+
+AddEventHandler('onResourceStart', function(resourceName)
+    if resourceName ~= GetCurrentResourceName() then return end
+
+    if GetResourceState('ox_target') ~= 'started' then
+        print('^1[esx_coffeeshop] ox_target is not started. Coffee counters will not be interactable.^0')
+    end
+end)
+
+-- === sql/install.sql ===
+-- Only needed for ESX installs that use the default `items` table (no ox_inventory).
+-- With ox_inventory, add the item to ox_inventory/data/items.lua instead:
+--   ['coffee'] = { label = 'Coffee', weight = 200, stack = true, close = true },
+
+INSERT IGNORE INTO `items` (`name`, `label`, `weight`, `rare`, `can_remove`) VALUES
+    ('coffee', 'Coffee', 1, 0, 1);

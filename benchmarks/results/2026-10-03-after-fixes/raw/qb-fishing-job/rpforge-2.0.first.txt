@@ -1,0 +1,1078 @@
+-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'qb-fishingjob'
+description 'Fishing job: boat rental with deposit, skill-check fishing and a server-priced fish market'
+version '1.0.0'
+
+-- Database schema: sql/install.sql (import before starting the resource)
+
+shared_scripts {
+    '@ox_lib/init.lua',
+    'config.lua'
+}
+
+client_scripts {
+    'client/main.lua'
+}
+
+server_scripts {
+    '@oxmysql/lib/MySQL.lua',
+    'server/config.lua',
+    'server/main.lua'
+}
+
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+dependencies {
+    'qb-core',
+    'oxmysql',
+    'ox_lib',
+    '/onesync'
+}
+
+-- === sql/install.sql ===
+CREATE TABLE IF NOT EXISTS `fishing_rentals` (
+    `citizenid` VARCHAR(50) NOT NULL,
+    `deposit` INT UNSIGNED NOT NULL,
+    `status` ENUM('pending', 'active', 'refund_due', 'paying') NOT NULL DEFAULT 'pending',
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`citizenid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `fishing_catch` (
+    `citizenid` VARCHAR(50) NOT NULL,
+    `fish` VARCHAR(32) NOT NULL,
+    `amount` INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (`citizenid`, `fish`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- === config.lua ===
+Config = {}
+
+-- Boat model spawned for rentals
+Config.BoatModel = 'dinghy'
+
+-- Pier: rental desk, boat spawn and the area where boats must be parked to be returned
+Config.Pier = {
+    rent = vector3(-794.36, -1510.46, 1.60),
+    spawn = vector4(-800.60, -1513.50, 0.20, 110.0),
+    returnPoint = vector3(-803.00, -1516.00, 0.20),
+    interactRadius = 2.5,
+    returnRadius = 30.0
+}
+
+-- Fish market counter
+Config.Market = {
+    coords = vector3(-1038.00, -1396.90, 5.55),
+    interactRadius = 2.5
+}
+
+-- Fishing spots (2D distance is used because water height varies)
+Config.Spots = {
+    { label = 'Del Perro Reef', coords = vector3(-1960.0, -1050.0, 0.0), radius = 60.0 },
+    { label = 'Vespucci Shelf', coords = vector3(-1650.0, -1650.0, 0.0), radius = 60.0 },
+    { label = 'Pacific Bluffs Deep', coords = vector3(-2550.0, -350.0, 0.0), radius = 60.0 }
+}
+
+-- The rented boat must be within this distance of the player to fish
+Config.BoatRange = 40.0
+
+-- Client wait before the bite (ms). Must stay above ServerConfig.CastMinMs.
+Config.CastWait = { min = 4500, max = 8000 }
+
+-- ox_lib skill check
+Config.SkillCheck = {
+    difficulty = { 'easy', 'medium', 'medium' },
+    inputs = { 'e' }
+}
+
+Config.Blips = true
+
+-- === server/config.lua ===
+ServerConfig = {}
+
+-- Deposit charged on rental and refunded on boat return
+ServerConfig.Deposit = 500
+ServerConfig.DepositAccount = 'bank'
+
+-- Fish sales are paid in this account
+ServerConfig.SaleAccount = 'cash'
+
+-- Max fish stored per character
+ServerConfig.MaxHold = 40
+
+-- Cast timing window enforced on completion (ms)
+ServerConfig.CastMinMs = 4000
+ServerConfig.CastMaxMs = 45000
+
+-- Server-only fish prices and catch weights
+ServerConfig.Fish = {
+    { key = 'mackerel', label = 'Mackerel', price = 30, weight = 45 },
+    { key = 'seabass', label = 'Sea Bass', price = 55, weight = 30 },
+    { key = 'tuna', label = 'Tuna', price = 120, weight = 15 },
+    { key = 'swordfish', label = 'Swordfish', price = 250, weight = 7 },
+    { key = 'shark', label = 'Small Shark', price = 450, weight = 3 }
+}
+
+-- === server/main.lua ===
+local QBCore = exports['qb-core']:GetCoreObject()
+
+local rentals = {}    -- [src] = { id, cid, status, vehicle, plate }
+local casts = {}      -- [src] = { id, cid, spot, started, rentalId }
+local busy = {}       -- [src] = true while an economic operation runs
+local lastAction = {} -- [src] = GetGameTimer()
+local nextId = 0
+
+local FishByKey = {}
+for _, f in ipairs(ServerConfig.Fish) do FishByKey[f.key] = f end
+
+local function newId()
+    nextId = nextId + 1
+    return nextId
+end
+
+local function notify(src, msg, typ)
+    TriggerClientEvent('QBCore:Notify', src, msg, typ or 'primary')
+end
+
+local function getIdentity(src)
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return nil, nil end
+    return Player, Player.PlayerData.citizenid
+end
+
+local function sameIdentity(src, cid)
+    local Player = QBCore.Functions.GetPlayer(src)
+    return Player ~= nil and Player.PlayerData.citizenid == cid
+end
+
+local function onCooldown(src, ms)
+    local now = GetGameTimer()
+    if lastAction[src] and now - lastAction[src] < ms then return true end
+    lastAction[src] = now
+    return false
+end
+
+local function pedInfo(src)
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 or not DoesEntityExist(ped) then return nil end
+    return ped, GetEntityCoords(ped)
+end
+
+local function nearPier(coords)
+    return #(coords - Config.Pier.rent) <= Config.Pier.interactRadius + 3.0
+end
+
+local function nearMarket(coords)
+    return #(coords - Config.Market.coords) <= Config.Market.interactRadius + 3.0
+end
+
+local function deleteBoat(r)
+    if r and r.vehicle and DoesEntityExist(r.vehicle) then
+        DeleteEntity(r.vehicle)
+    end
+end
+
+local function rentalInfo(src, cid)
+    local row = MySQL.single.await('SELECT deposit, status FROM fishing_rentals WHERE citizenid = ?', { cid })
+    local r = rentals[src]
+    if row and row.status == 'active' and not busy[src] and not (r and r.cid == cid) then
+        -- Active record without a live boat (crash, restart or failed spawn): boat was recovered, refund is due.
+        MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'active'", { cid })
+        row.status = 'refund_due'
+    end
+    return {
+        status = row and row.status or 'none',
+        deposit = ServerConfig.Deposit,
+        refund = row and row.deposit or 0
+    }
+end
+
+local function payRefund(src, cid)
+    local row = MySQL.single.await("SELECT deposit FROM fishing_rentals WHERE citizenid = ? AND status = 'refund_due'", { cid })
+    if not row then return false, 'No deposit to refund.' end
+    local locked = MySQL.update.await("UPDATE fishing_rentals SET status = 'paying' WHERE citizenid = ? AND status = 'refund_due'", { cid })
+    if locked ~= 1 then return false, 'Refund is already being processed.' end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player or Player.PlayerData.citizenid ~= cid then
+        MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'paying'", { cid })
+        return false, 'Player unavailable.'
+    end
+
+    local ok, res = pcall(Player.Functions.AddMoney, ServerConfig.DepositAccount, row.deposit, 'fishing-boat-deposit-refund')
+    if not ok then
+        print(('[qb-fishingjob] RECONCILE: deposit refund error for %s (%d): %s'):format(cid, row.deposit, tostring(res)))
+        return false, 'Refund error. Contact staff.'
+    end
+    if res == false then
+        MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'paying'", { cid })
+        return false, 'Refund failed. Try again.'
+    end
+    MySQL.update.await("DELETE FROM fishing_rentals WHERE citizenid = ? AND status = 'paying'", { cid })
+    return true, row.deposit
+end
+
+local function buildMarket(cid)
+    local rows = MySQL.query.await('SELECT fish, amount FROM fishing_catch WHERE citizenid = ?', { cid }) or {}
+    local owned, total = {}, 0
+    for _, row in ipairs(rows) do
+        owned[row.fish] = tonumber(row.amount) or 0
+        total = total + (owned[row.fish] or 0)
+    end
+    local list = {}
+    for _, f in ipairs(ServerConfig.Fish) do
+        list[#list + 1] = { key = f.key, label = f.label, price = f.price, amount = owned[f.key] or 0 }
+    end
+    return { ok = true, market = list, total = total, capacity = ServerConfig.MaxHold }
+end
+
+local function rollFish()
+    local total = 0
+    for _, f in ipairs(ServerConfig.Fish) do total = total + f.weight end
+    local roll = math.random() * total
+    for _, f in ipairs(ServerConfig.Fish) do
+        roll = roll - f.weight
+        if roll <= 0 then return f end
+    end
+    return ServerConfig.Fish[1]
+end
+
+local function findSpot(coords)
+    for i, s in ipairs(Config.Spots) do
+        if #(coords.xy - s.coords.xy) <= s.radius then return i end
+    end
+    return nil
+end
+
+-- Rental panel data
+QBCore.Functions.CreateCallback('qb-fishingjob:server:getRental', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or not nearPier(coords) then return cb({ ok = false, error = 'You are not at the pier.' }) end
+    local info = rentalInfo(src, cid)
+    cb({ ok = true, rental = info })
+end)
+
+QBCore.Functions.CreateCallback('qb-fishingjob:server:rent', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    if busy[src] then return cb({ ok = false, error = 'Please wait.' }) end
+    if onCooldown(src, 2000) then return cb({ ok = false, error = 'Slow down.' }) end
+    if rentals[src] then return cb({ ok = false, error = 'You already have a boat.' }) end
+    local ped, coords = pedInfo(src)
+    if not coords or not nearPier(coords) then return cb({ ok = false, error = 'You are not at the pier.' }) end
+    if GetVehiclePedIsIn(ped, false) ~= 0 then return cb({ ok = false, error = 'Step out of your vehicle first.' }) end
+
+    local deposit = ServerConfig.Deposit
+    local account = ServerConfig.DepositAccount
+    busy[src] = true
+
+    local inserted = MySQL.update.await("INSERT IGNORE INTO fishing_rentals (citizenid, deposit, status) VALUES (?, ?, 'pending')", { cid, deposit })
+    if inserted ~= 1 then
+        busy[src] = nil
+        return cb({ ok = false, error = 'You already have a rental or an unclaimed deposit.', rental = rentalInfo(src, cid) })
+    end
+
+    Player = QBCore.Functions.GetPlayer(src)
+    if not Player or Player.PlayerData.citizenid ~= cid or (Player.PlayerData.money[account] or 0) < deposit then
+        MySQL.update.await("DELETE FROM fishing_rentals WHERE citizenid = ? AND status = 'pending'", { cid })
+        busy[src] = nil
+        return cb({ ok = false, error = ('You need $%d in your %s account.'):format(deposit, account) })
+    end
+
+    local ok, removed = pcall(Player.Functions.RemoveMoney, account, deposit, 'fishing-boat-deposit')
+    if not ok then
+        print(('[qb-fishingjob] RECONCILE: deposit charge error for %s, rental left pending: %s'):format(cid, tostring(removed)))
+        busy[src] = nil
+        return cb({ ok = false, error = 'Payment error. Contact staff.' })
+    end
+    if not removed then
+        MySQL.update.await("DELETE FROM fishing_rentals WHERE citizenid = ? AND status = 'pending'", { cid })
+        busy[src] = nil
+        return cb({ ok = false, error = 'Payment failed.' })
+    end
+
+    MySQL.update.await("UPDATE fishing_rentals SET status = 'active' WHERE citizenid = ? AND status = 'pending'", { cid })
+
+    local sessionId = newId()
+    rentals[src] = { id = sessionId, cid = cid, status = 'spawning' }
+
+    local s = Config.Pier.spawn
+    local veh = CreateVehicleServerSetter(joaat(Config.BoatModel), 'boat', s.x, s.y, s.z, s.w)
+    local tries = 0
+    while (not veh or veh == 0 or not DoesEntityExist(veh)) and tries < 50 do
+        Wait(100)
+        tries = tries + 1
+    end
+
+    local r = rentals[src]
+    if not r or r.id ~= sessionId or not sameIdentity(src, cid) then
+        if veh and veh ~= 0 and DoesEntityExist(veh) then DeleteEntity(veh) end
+        if not (r and r.id == sessionId) then
+            MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'active'", { cid })
+        end
+        if r and r.id == sessionId then rentals[src] = nil end
+        busy[src] = nil
+        return cb({ ok = false, error = 'Rental cancelled.' })
+    end
+
+    if not veh or veh == 0 or not DoesEntityExist(veh) then
+        rentals[src] = nil
+        MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'active'", { cid })
+        local refunded = payRefund(src, cid)
+        busy[src] = nil
+        return cb({ ok = false, error = refunded and 'Boat could not be spawned. Deposit refunded.' or 'Boat could not be spawned. Claim your deposit at the desk.' })
+    end
+
+    local plate = ('FISH%04d'):format(math.random(0, 9999))
+    SetVehicleNumberPlateText(veh, plate)
+    r.vehicle = veh
+    r.plate = plate
+    r.status = 'active'
+    busy[src] = nil
+    cb({ ok = true, netId = NetworkGetNetworkIdFromEntity(veh), plate = plate, message = ('Boat rented. $%d deposit taken.'):format(deposit) })
+end)
+
+QBCore.Functions.CreateCallback('qb-fishingjob:server:returnBoat', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    if busy[src] then return cb({ ok = false, error = 'Please wait.' }) end
+    if onCooldown(src, 2000) then return cb({ ok = false, error = 'Slow down.' }) end
+    local r = rentals[src]
+    if not r or r.status ~= 'active' or r.cid ~= cid then return cb({ ok = false, error = 'You have no active boat.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or not nearPier(coords) then return cb({ ok = false, error = 'You are not at the pier.' }) end
+    if not r.vehicle or not DoesEntityExist(r.vehicle) then return cb({ ok = false, error = 'Your boat is gone.' }) end
+    if #(GetEntityCoords(r.vehicle) - Config.Pier.returnPoint) > Config.Pier.returnRadius then
+        return cb({ ok = false, error = 'Park the boat at the pier first.' })
+    end
+
+    busy[src] = true
+    r.status = 'returning'
+    casts[src] = nil
+    deleteBoat(r)
+    rentals[src] = nil
+
+    MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'active'", { cid })
+    local ok, result = payRefund(src, cid)
+    local info = rentalInfo(src, cid)
+    busy[src] = nil
+    if ok then
+        cb({ ok = true, message = ('Boat returned. $%d refunded.'):format(result), rental = info })
+    else
+        cb({ ok = false, error = 'Boat returned. ' .. tostring(result), rental = info })
+    end
+end)
+
+QBCore.Functions.CreateCallback('qb-fishingjob:server:claim', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    if busy[src] then return cb({ ok = false, error = 'Please wait.' }) end
+    if onCooldown(src, 2000) then return cb({ ok = false, error = 'Slow down.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or not nearPier(coords) then return cb({ ok = false, error = 'You are not at the pier.' }) end
+    busy[src] = true
+    local ok, result = payRefund(src, cid)
+    local info = rentalInfo(src, cid)
+    busy[src] = nil
+    if ok then
+        cb({ ok = true, message = ('$%d deposit refunded.'):format(result), rental = info })
+    else
+        cb({ ok = false, error = tostring(result), rental = info })
+    end
+end)
+
+-- Fishing
+QBCore.Functions.CreateCallback('qb-fishingjob:server:startCast', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    if casts[src] then return cb({ ok = false, error = 'You are already fishing.' }) end
+    if onCooldown(src, 1500) then return cb({ ok = false, error = 'Slow down.' }) end
+    local r = rentals[src]
+    if not r or r.status ~= 'active' or r.cid ~= cid then return cb({ ok = false, error = 'You need a rented boat.' }) end
+    local _, coords = pedInfo(src)
+    if not coords then return cb({ ok = false, error = 'Invalid position.' }) end
+    local spot = findSpot(coords)
+    if not spot then return cb({ ok = false, error = 'No fish here.' }) end
+    if not r.vehicle or not DoesEntityExist(r.vehicle) or #(GetEntityCoords(r.vehicle) - coords) > Config.BoatRange then
+        return cb({ ok = false, error = 'Your boat must be nearby.' })
+    end
+
+    local castId = newId()
+    casts[src] = { id = castId, cid = cid, spot = spot, started = GetGameTimer(), rentalId = r.id }
+
+    local count = tonumber(MySQL.scalar.await('SELECT COALESCE(SUM(amount), 0) FROM fishing_catch WHERE citizenid = ?', { cid })) or 0
+    local c = casts[src]
+    if not c or c.id ~= castId then return cb({ ok = false, error = 'Cast cancelled.' }) end
+    if count >= ServerConfig.MaxHold then
+        casts[src] = nil
+        return cb({ ok = false, error = 'Your cooler is full. Sell your fish first.' })
+    end
+    cb({ ok = true, castId = castId })
+end)
+
+QBCore.Functions.CreateCallback('qb-fishingjob:server:finishCast', function(source, cb, castId, success)
+    local src = source
+    if type(castId) ~= 'number' then return cb({ ok = false, error = 'Invalid cast.' }) end
+    local c = casts[src]
+    if not c or c.id ~= castId then return cb({ ok = false, error = 'No active cast.' }) end
+    casts[src] = nil -- consume before any further work
+
+    local Player, cid = getIdentity(src)
+    if not Player or cid ~= c.cid then return cb({ ok = false, error = 'Invalid player.' }) end
+    local elapsed = GetGameTimer() - c.started
+    if elapsed < ServerConfig.CastMinMs then return cb({ ok = false, error = 'You reeled in too early.' }) end
+    if elapsed > ServerConfig.CastMaxMs then return cb({ ok = false, error = 'The line went slack.' }) end
+    local r = rentals[src]
+    if not r or r.id ~= c.rentalId or r.status ~= 'active' then return cb({ ok = false, error = 'You no longer have a boat.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or findSpot(coords) ~= c.spot then return cb({ ok = false, error = 'You left the fishing spot.' }) end
+    if not r.vehicle or not DoesEntityExist(r.vehicle) or #(GetEntityCoords(r.vehicle) - coords) > Config.BoatRange then
+        return cb({ ok = false, error = 'Your boat must be nearby.' })
+    end
+    if success ~= true then return cb({ ok = false, error = 'The fish got away.' }) end
+
+    local count = tonumber(MySQL.scalar.await('SELECT COALESCE(SUM(amount), 0) FROM fishing_catch WHERE citizenid = ?', { cid })) or 0
+    if count >= ServerConfig.MaxHold then return cb({ ok = false, error = 'Your cooler is full.' }) end
+    local fish = rollFish()
+    local affected = MySQL.update.await('INSERT INTO fishing_catch (citizenid, fish, amount) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE amount = amount + 1', { cid, fish.key })
+    if not affected or affected < 1 then return cb({ ok = false, error = 'Could not store the catch.' }) end
+    cb({ ok = true, label = fish.label })
+end)
+
+-- Market
+QBCore.Functions.CreateCallback('qb-fishingjob:server:getMarket', function(source, cb)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or not nearMarket(coords) then return cb({ ok = false, error = 'You are not at the fish market.' }) end
+    cb(buildMarket(cid))
+end)
+
+QBCore.Functions.CreateCallback('qb-fishingjob:server:sell', function(source, cb, key, amount)
+    local src = source
+    local Player, cid = getIdentity(src)
+    if not Player then return cb({ ok = false, error = 'Player not loaded.' }) end
+    if type(key) ~= 'string' or not FishByKey[key] then return cb({ ok = false, error = 'Unknown fish.' }) end
+    if type(amount) ~= 'number' or amount ~= math.floor(amount) or amount < 1 or amount > 1000 then
+        return cb({ ok = false, error = 'Invalid amount.' })
+    end
+    if busy[src] then return cb({ ok = false, error = 'Please wait.' }) end
+    if onCooldown(src, 1000) then return cb({ ok = false, error = 'Slow down.' }) end
+    local _, coords = pedInfo(src)
+    if not coords or not nearMarket(coords) then return cb({ ok = false, error = 'You are not at the fish market.' }) end
+
+    busy[src] = true
+    local fish = FishByKey[key]
+    local affected = MySQL.update.await('UPDATE fishing_catch SET amount = amount - ? WHERE citizenid = ? AND fish = ? AND amount >= ?', { amount, cid, key, amount })
+    if affected ~= 1 then
+        busy[src] = nil
+        local m = buildMarket(cid)
+        m.ok = false
+        m.error = 'You do not have that many.'
+        return cb(m)
+    end
+
+    Player = QBCore.Functions.GetPlayer(src)
+    if not Player or Player.PlayerData.citizenid ~= cid then
+        MySQL.update.await('UPDATE fishing_catch SET amount = amount + ? WHERE citizenid = ? AND fish = ?', { amount, cid, key })
+        busy[src] = nil
+        return cb({ ok = false, error = 'Player unavailable.' })
+    end
+
+    local payout = fish.price * amount
+    local ok, res = pcall(Player.Functions.AddMoney, ServerConfig.SaleAccount, payout, 'fishing-market-sale')
+    if not ok then
+        print(('[qb-fishingjob] RECONCILE: sale payout error for %s, %dx %s ($%d): %s'):format(cid, amount, key, payout, tostring(res)))
+        busy[src] = nil
+        return cb({ ok = false, error = 'Payment error. Contact staff.' })
+    end
+    if res == false then
+        MySQL.update.await('UPDATE fishing_catch SET amount = amount + ? WHERE citizenid = ? AND fish = ?', { amount, cid, key })
+        busy[src] = nil
+        local m = buildMarket(cid)
+        m.ok = false
+        m.error = 'Payment failed. Your fish were returned.'
+        return cb(m)
+    end
+
+    MySQL.update.await('DELETE FROM fishing_catch WHERE citizenid = ? AND amount = 0', { cid })
+    local m = buildMarket(cid)
+    busy[src] = nil
+    m.message = ('Sold %dx %s for $%d.'):format(amount, fish.label, payout)
+    cb(m)
+end)
+
+-- Lifecycle
+local function cleanupPlayer(src)
+    casts[src] = nil
+    busy[src] = nil
+    lastAction[src] = nil
+    local r = rentals[src]
+    if r then
+        rentals[src] = nil
+        deleteBoat(r)
+        -- Boat was recovered by the server; deposit becomes claimable at the pier.
+        MySQL.update("UPDATE fishing_rentals SET status = 'refund_due' WHERE citizenid = ? AND status = 'active'", { r.cid })
+    end
+end
+
+AddEventHandler('playerDropped', function()
+    cleanupPlayer(source)
+end)
+
+AddEventHandler('QBCore:Server:OnPlayerUnload', function(src)
+    if type(src) == 'number' then cleanupPlayer(src) end
+end)
+
+AddEventHandler('onResourceStop', function(res)
+    if res ~= GetCurrentResourceName() then return end
+    for _, r in pairs(rentals) do deleteBoat(r) end
+end)
+
+MySQL.ready(function()
+    -- Boats do not survive a restart; any active rental becomes a claimable refund.
+    MySQL.update.await("UPDATE fishing_rentals SET status = 'refund_due' WHERE status = 'active'")
+    local stuck = MySQL.query.await("SELECT citizenid, status, deposit FROM fishing_rentals WHERE status IN ('pending', 'paying')") or {}
+    for _, row in ipairs(stuck) do
+        print(('[qb-fishingjob] RECONCILE: rental %s is %s (deposit %d), payment outcome unknown.'):format(row.citizenid, row.status, row.deposit))
+    end
+end)
+
+-- Periodic checks (every 10 s): lost boats forfeit the deposit, stale casts expire
+CreateThread(function()
+    while true do
+        Wait(10000)
+        local now = GetGameTimer()
+        for src, c in pairs(casts) do
+            if now - c.started > ServerConfig.CastMaxMs then casts[src] = nil end
+        end
+        for src, r in pairs(rentals) do
+            if r.status == 'active' and (not r.vehicle or not DoesEntityExist(r.vehicle)) then
+                rentals[src] = nil
+                casts[src] = nil
+                MySQL.update("DELETE FROM fishing_rentals WHERE citizenid = ? AND status = 'active'", { r.cid })
+                notify(src, 'Your rental boat was lost. The deposit is forfeited.', 'error')
+            end
+        end
+    end
+end)
+
+-- === client/main.lua ===
+local QBCore = exports['qb-core']:GetCoreObject()
+
+local loggedIn = LocalPlayer.state.isLoggedIn == true
+local casting = false
+local currentPrompt = nil
+
+local nuiReady = false
+local panelOpen = false
+local panelMode = 'market'
+local panelData = nil
+local panelGen = 0
+local focused = false
+local blips = {}
+
+local function notify(msg, typ)
+    QBCore.Functions.Notify(msg, typ or 'primary')
+end
+
+local function setPrompt(text)
+    if text == currentPrompt then return end
+    currentPrompt = text
+    if text then lib.showTextUI(text) else lib.hideTextUI() end
+end
+
+local function showPanel()
+    if not panelOpen or not nuiReady then return end
+    SendNUIMessage({ action = 'open', mode = panelMode, data = panelData })
+    if not focused then
+        SetNuiFocus(true, true)
+        focused = true
+    end
+end
+
+local function closePanel()
+    if not panelOpen then return end
+    panelOpen = false
+    panelData = nil
+    panelGen = panelGen + 1
+    SendNUIMessage({ action = 'close' })
+    if focused then
+        SetNuiFocus(false, false)
+        focused = false
+    end
+end
+
+local function openPanel(mode)
+    if panelOpen or casting then return end
+    local requestGen = panelGen
+    local cbName = mode == 'market' and 'qb-fishingjob:server:getMarket' or 'qb-fishingjob:server:getRental'
+    QBCore.Functions.TriggerCallback(cbName, function(res)
+        if requestGen ~= panelGen or panelOpen or not loggedIn then return end
+        if type(res) ~= 'table' or not res.ok then
+            notify(type(res) == 'table' and res.error or 'Unavailable.', 'error')
+            return
+        end
+        panelGen = panelGen + 1
+        panelOpen = true
+        panelMode = mode
+        panelData = res
+        setPrompt(nil)
+        showPanel()
+    end)
+end
+
+local function setupBoat(netId, plate)
+    CreateThread(function()
+        local tries = 0
+        while not NetworkDoesNetIdExist(netId) and tries < 50 do
+            Wait(100)
+            tries = tries + 1
+        end
+        if not NetworkDoesNetIdExist(netId) then return end
+        local veh = NetToVeh(netId)
+        if veh == 0 or not DoesEntityExist(veh) then return end
+        if type(plate) == 'string' then
+            TriggerEvent('vehiclekeys:client:SetOwner', plate)
+        end
+        TaskWarpPedIntoVehicle(PlayerPedId(), veh, -1)
+    end)
+end
+
+local function startFishing()
+    if casting then return end
+    casting = true
+    setPrompt(nil)
+    local p = promise.new()
+    QBCore.Functions.TriggerCallback('qb-fishingjob:server:startCast', function(res) p:resolve(res) end)
+    local res = Citizen.Await(p)
+    if type(res) ~= 'table' or not res.ok then
+        notify(type(res) == 'table' and res.error or 'Cannot fish now.', 'error')
+        casting = false
+        return
+    end
+
+    local ped = PlayerPedId()
+    local onFoot = not IsPedInAnyVehicle(ped, false)
+    if onFoot then TaskStartScenarioInPlace(ped, 'WORLD_HUMAN_STAND_FISHING', 0, true) end
+    notify('Line cast. Wait for a bite...')
+    Wait(math.random(Config.CastWait.min, Config.CastWait.max))
+
+    local success = false
+    if loggedIn then
+        notify('Something is biting!', 'success')
+        success = lib.skillCheck(Config.SkillCheck.difficulty, Config.SkillCheck.inputs) == true
+    end
+    if onFoot then ClearPedTasks(PlayerPedId()) end
+
+    local p2 = promise.new()
+    QBCore.Functions.TriggerCallback('qb-fishingjob:server:finishCast', function(r) p2:resolve(r) end, res.castId, success)
+    local done = Citizen.Await(p2)
+    if type(done) == 'table' and done.ok then
+        notify(('You caught a %s!'):format(tostring(done.label)), 'success')
+    else
+        notify(type(done) == 'table' and done.error or 'Nothing caught.', 'error')
+    end
+    casting = false
+end
+
+local function drawMarker(c)
+    DrawMarker(2, c.x, c.y, c.z + 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.3, 30, 144, 255, 180, false, true, 2, false, nil, nil, false)
+end
+
+local function createBlips()
+    if not Config.Blips then return end
+    local function add(coords, sprite, label)
+        local b = AddBlipForCoord(coords.x, coords.y, coords.z)
+        SetBlipSprite(b, sprite)
+        SetBlipScale(b, 0.75)
+        SetBlipAsShortRange(b, true)
+        BeginTextCommandSetBlipName('STRING')
+        AddTextComponentSubstringPlayerName(label)
+        EndTextCommandSetBlipName(b)
+        blips[#blips + 1] = b
+    end
+    add(Config.Pier.rent, 410, 'Boat Rental')
+    add(Config.Market.coords, 356, 'Fish Market')
+    for _, s in ipairs(Config.Spots) do add(s.coords, 68, s.label) end
+end
+
+CreateThread(function()
+    createBlips()
+    while true do
+        local sleep = 1000
+        local prompt = nil
+        if loggedIn and not panelOpen and not casting then
+            local ped = PlayerPedId()
+            local pos = GetEntityCoords(ped)
+
+            local dPier = #(pos - Config.Pier.rent)
+            if dPier < 15.0 then
+                sleep = 0
+                drawMarker(Config.Pier.rent)
+                if dPier <= Config.Pier.interactRadius then
+                    prompt = '[E] Boat rental'
+                    if IsControlJustReleased(0, 38) then openPanel('rental') end
+                end
+            end
+
+            local dMarket = #(pos - Config.Market.coords)
+            if dMarket < 15.0 then
+                sleep = 0
+                drawMarker(Config.Market.coords)
+                if dMarket <= Config.Market.interactRadius then
+                    prompt = '[E] Fish market'
+                    if IsControlJustReleased(0, 38) then openPanel('market') end
+                end
+            end
+
+            for _, s in ipairs(Config.Spots) do
+                if #(pos.xy - s.coords.xy) <= s.radius then
+                    sleep = 0
+                    prompt = ('[E] Cast line - %s'):format(s.label)
+                    if IsControlJustReleased(0, 38) then CreateThread(startFishing) end
+                    break
+                end
+            end
+        end
+        setPrompt(prompt)
+        Wait(sleep)
+    end
+end)
+
+-- NUI callbacks
+RegisterNUICallback('uiReady', function(_, cb)
+    nuiReady = true
+    SendNUIMessage({ action = 'init' })
+    if panelOpen then showPanel() end
+    cb('ok')
+end)
+
+RegisterNUICallback('close', function(_, cb)
+    closePanel()
+    cb('ok')
+end)
+
+local function panelRequest(cbName, cb, after, ...)
+    if not panelOpen then
+        cb({ ok = false, error = 'Panel closed.' })
+        return
+    end
+    local gen = panelGen
+    QBCore.Functions.TriggerCallback(cbName, function(res)
+        res = type(res) == 'table' and res or { ok = false, error = 'No response.' }
+        if after then after(res) end
+        if gen ~= panelGen or not panelOpen then
+            cb({ ok = false, stale = true })
+            return
+        end
+        if res.market then panelData = res end
+        if res.rental then panelData = { ok = true, rental = res.rental } end
+        cb(res)
+    end, ...)
+end
+
+RegisterNUICallback('sell', function(data, cb)
+    if type(data) ~= 'table' or type(data.fish) ~= 'string' or type(data.amount) ~= 'number' then
+        cb({ ok = false, error = 'Invalid request.' })
+        return
+    end
+    panelRequest('qb-fishingjob:server:sell', cb, nil, data.fish, math.floor(data.amount))
+end)
+
+RegisterNUICallback('rent', function(_, cb)
+    panelRequest('qb-fishingjob:server:rent', cb, function(res)
+        if res.ok and res.netId then
+            setupBoat(res.netId, res.plate)
+            notify(res.message or 'Boat rented.', 'success')
+            SetTimeout(0, closePanel)
+        end
+    end)
+end)
+
+RegisterNUICallback('returnBoat', function(_, cb)
+    panelRequest('qb-fishingjob:server:returnBoat', cb, nil)
+end)
+
+RegisterNUICallback('claim', function(_, cb)
+    panelRequest('qb-fishingjob:server:claim', cb, nil)
+end)
+
+-- Framework lifecycle
+RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
+    loggedIn = true
+end)
+
+RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
+    loggedIn = false
+    closePanel()
+    setPrompt(nil)
+end)
+
+AddEventHandler('onResourceStop', function(res)
+    if res ~= GetCurrentResourceName() then return end
+    if focused then SetNuiFocus(false, false) end
+    lib.hideTextUI()
+    if casting then ClearPedTasks(PlayerPedId()) end
+    for _, b in ipairs(blips) do RemoveBlip(b) end
+end)
+
+<!-- === html/index.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Fishing</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="panel" class="panel hidden">
+        <header class="panel-header">
+            <h1 id="panel-title">Fish Market</h1>
+            <button id="btn-close" class="btn-close" type="button">&times;</button>
+        </header>
+
+        <section id="view-market" class="view hidden">
+            <p id="market-hold" class="muted"></p>
+            <table class="fish-table">
+                <thead>
+                    <tr><th>Fish</th><th>Price</th><th>Owned</th><th>Amount</th><th></th></tr>
+                </thead>
+                <tbody id="market-rows"></tbody>
+            </table>
+        </section>
+
+        <section id="view-rental" class="view hidden">
+            <p id="rental-status"></p>
+            <p id="rental-deposit" class="muted"></p>
+            <div class="actions">
+                <button id="btn-rent" class="btn" type="button">Rent boat</button>
+                <button id="btn-return" class="btn" type="button">Return boat</button>
+                <button id="btn-claim" class="btn" type="button">Claim deposit</button>
+            </div>
+        </section>
+
+        <p id="message" class="message"></p>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
+
+/* === html/style.css === */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; background: transparent; font-family: Arial, Helvetica, sans-serif; color: #e8eef5; overflow: hidden; }
+.hidden { display: none !important; }
+.panel { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 560px; background: rgba(14, 24, 36, 0.95); border: 1px solid #2c4a66; border-radius: 8px; padding: 18px; }
+.panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.panel-header h1 { font-size: 20px; color: #6cc3ff; }
+.btn-close { background: none; border: none; color: #e8eef5; font-size: 24px; cursor: pointer; }
+.muted { color: #9fb2c4; font-size: 13px; margin-bottom: 8px; }
+.fish-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.fish-table th, .fish-table td { padding: 6px; text-align: left; border-bottom: 1px solid #22384d; }
+.fish-table input { width: 64px; padding: 4px; background: #0b1520; color: #e8eef5; border: 1px solid #2c4a66; border-radius: 4px; }
+.btn { background: #1f6fb2; color: #fff; border: none; border-radius: 4px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.actions { display: flex; gap: 8px; margin-top: 10px; }
+.message { min-height: 18px; margin-top: 12px; font-size: 13px; }
+.message.error { color: #ff7b7b; }
+.message.success { color: #7bff9e; }
+
+// === html/script.js ===
+'use strict';
+
+(function () {
+    function el(id) { return document.getElementById(id); }
+
+    var RES = (typeof GetParentResourceName === 'function') ? GetParentResourceName() : 'qb-fishingjob';
+    var VIEWS = { market: el('view-market'), rental: el('view-rental') };
+    var TITLES = { market: 'Fish Market', rental: 'Boat Rental' };
+    var STATUS_TEXT = {
+        none: 'You have no rented boat.',
+        active: 'Boat rented. Park it at the pier to return it.',
+        refund_due: 'Your deposit is ready to be refunded.',
+        paying: 'Refund is under staff review.',
+        pending: 'Rental payment is under staff review.'
+    };
+    var state = { open: false, mode: 'market', gen: 0, busy: false };
+
+    function owns(n) { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, n); }
+
+    function showView(n) {
+        if (!owns(n)) { n = 'market'; }
+        Object.keys(VIEWS).forEach(function (k) { VIEWS[k].classList.toggle('hidden', k !== n); });
+        el('panel-title').textContent = TITLES[n];
+        state.mode = n;
+    }
+
+    function setMessage(text, kind) {
+        var m = el('message');
+        m.textContent = typeof text === 'string' ? text : '';
+        m.className = 'message' + (kind ? ' ' + kind : '');
+    }
+
+    function setBusy(b) {
+        state.busy = b;
+        var buttons = document.querySelectorAll('#panel button.btn');
+        for (var i = 0; i < buttons.length; i++) { buttons[i].disabled = b; }
+    }
+
+    function post(name, payload) {
+        return fetch('https://' + RES + '/' + name, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+            body: JSON.stringify(payload || {})
+        }).then(function (r) { return r.json(); });
+    }
+
+    function money(n) { return '$' + (Number(n) || 0); }
+
+    function renderMarket(data) {
+        var rows = el('market-rows');
+        while (rows.firstChild) { rows.removeChild(rows.firstChild); }
+        var list = (data && Array.isArray(data.market)) ? data.market : [];
+        el('market-hold').textContent = 'Cooler: ' + (Number(data && data.total) || 0) + ' / ' + (Number(data && data.capacity) || 0);
+        list.forEach(function (f) {
+            if (!f || typeof f.key !== 'string') { return; }
+            var tr = document.createElement('tr');
+            var tdName = document.createElement('td'); tdName.textContent = String(f.label);
+            var tdPrice = document.createElement('td'); tdPrice.textContent = money(f.price);
+            var tdOwned = document.createElement('td'); tdOwned.textContent = String(Number(f.amount) || 0);
+            var tdInput = document.createElement('td');
+            var input = document.createElement('input');
+            input.type = 'number'; input.min = '1'; input.step = '1';
+            input.value = String(Math.max(1, Number(f.amount) || 0));
+            tdInput.appendChild(input);
+            var tdBtn = document.createElement('td');
+            var btn = document.createElement('button');
+            btn.className = 'btn'; btn.type = 'button'; btn.textContent = 'Sell';
+            btn.disabled = state.busy || !(Number(f.amount) > 0);
+            btn.addEventListener('click', function () { sell(f.key, parseInt(input.value, 10)); });
+            tdBtn.appendChild(btn);
+            tr.appendChild(tdName); tr.appendChild(tdPrice); tr.appendChild(tdOwned); tr.appendChild(tdInput); tr.appendChild(tdBtn);
+            rows.appendChild(tr);
+        });
+    }
+
+    function renderRental(rental) {
+        var r = rental || {};
+        var status = Object.prototype.hasOwnProperty.call(STATUS_TEXT, r.status) ? r.status : 'none';
+        el('rental-status').textContent = STATUS_TEXT[status];
+        el('rental-deposit').textContent = status === 'refund_due'
+            ? 'Refund: ' + money(r.refund)
+            : 'Deposit: ' + money(r.deposit) + ' (bank, refunded on return)';
+        el('btn-rent').classList.toggle('hidden', status !== 'none');
+        el('btn-return').classList.toggle('hidden', status !== 'active');
+        el('btn-claim').classList.toggle('hidden', status !== 'refund_due');
+    }
+
+    function handleReply(gen, res) {
+        if (gen !== state.gen || !state.open) { return; }
+        setBusy(false);
+        if (!res || typeof res !== 'object' || res.stale) { return; }
+        if (res.market) { renderMarket(res); }
+        if (res.rental) { renderRental(res.rental); }
+        if (res.ok) {
+            setMessage(res.message || 'Done.', 'success');
+        } else {
+            if (owns(res.mode)) { showView(res.mode); }
+            setMessage(res.error || 'Request failed.', 'error');
+        }
+    }
+
+    function request(name, payload) {
+        if (!state.open || state.busy) { return; }
+        var gen = state.gen;
+        setBusy(true);
+        setMessage('', '');
+        post(name, payload).then(function (res) {
+            handleReply(gen, res);
+        }).catch(function () {
+            if (gen !== state.gen || !state.open) { return; }
+            setBusy(false);
+            setMessage('Request failed.', 'error');
+        });
+    }
+
+    function sell(key, amount) {
+        if (!Number.isInteger(amount) || amount < 1 || amount > 1000) {
+            setMessage('Enter a valid amount.', 'error');
+            return;
+        }
+        request('sell', { fish: key, amount: amount });
+    }
+
+    function openPanel(data) {
+        state.gen += 1;
+        state.open = true;
+        setBusy(false);
+        setMessage('', '');
+        var mode = owns(data.mode) ? data.mode : 'market';
+        var payload = (data.data && typeof data.data === 'object') ? data.data : {};
+        showView(mode);
+        if (mode === 'market') { renderMarket(payload); } else { renderRental(payload.rental); }
+        el('panel').classList.remove('hidden');
+    }
+
+    function hidePanel() {
+        state.gen += 1;
+        state.open = false;
+        setBusy(false);
+        el('panel').classList.add('hidden');
+    }
+
+    function closeMenu() {
+        if (!state.open) { return; }
+        hidePanel();
+        post('close', {}).catch(function () {});
+    }
+
+    window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!data || typeof data !== 'object' || typeof data.action !== 'string') { return; }
+        if (data.action === 'open') {
+            openPanel(data);
+        } else if (data.action === 'close') {
+            if (state.open) { hidePanel(); }
+        }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            closeMenu();
+        }
+    });
+
+    el('btn-close').addEventListener('click', closeMenu);
+    el('btn-rent').addEventListener('click', function () { request('rent', {}); });
+    el('btn-return').addEventListener('click', function () { request('returnBoat', {}); });
+    el('btn-claim').addEventListener('click', function () { request('claim', {}); });
+
+    post('uiReady', {}).catch(function () {});
+})();
+
+INSTALLATION:
+Dependencies: qb-core, oxmysql, ox_lib, and a server with OneSync enabled.
+SQL: import sql/install.sql into your database.
+Place the folder as resources/[jobs]/qb-fishingjob, then add after its dependencies in server.cfg:
+ensure qb-fishingjob
+Configuration: config.lua (pier rent/spawn/return coordinates, boat model, market location, three fishing spots, skill check). server/config.lua is server-only and holds the deposit ($500, bank), the sale account, the cooler capacity, cast timing and all fish prices and catch weights.
+The deposit is taken from the bank account. Returning the boat refunds the deposit. The server checks rental boats every 10 seconds; a boat that no longer exists forfeits its deposit. A boat recovered on disconnect or resource restart makes the deposit claimable at the rental desk.
+Rows left in the 'pending' or 'paying' state have an unknown payment outcome. They are logged on start and need manual reconciliation.
