@@ -8,7 +8,9 @@
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
 
-      gtag('config', 'G-4PGB2RM2KB');
+      // page_location without the query string: the survey (?t=) and
+      // password-reset (?token=) links carry credentials there.
+      gtag('config', 'G-4PGB2RM2KB', { page_location: location.origin + location.pathname });
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

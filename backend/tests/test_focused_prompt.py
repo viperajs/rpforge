@@ -1,6 +1,10 @@
 import asyncio
+import os
+import sys
 import unittest
 from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 import ai_generator as ai
 from script_prompt import generation_system_prompt

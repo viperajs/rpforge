@@ -160,7 +160,7 @@ const EN: Dict = {
   // ── Product survey (/feedback, from the email link)
   'survey.title': 'How is RP Forge working for you?',
   'survey.intro':
-    'Two quick questions and one optional one. It takes about a minute and helps us decide what to fix next.',
+    'Two quick questions, plus a couple of optional ones. It takes about a minute and helps us decide what to fix next.',
   'survey.usefulness': 'How useful has RP Forge been for you?',
   'survey.usefulness.low': 'Not useful',
   'survey.usefulness.high': 'Very useful',
@@ -367,7 +367,7 @@ const BG: Dict = {
 
   'survey.title': 'Как ти се струва RP Forge?',
   'survey.intro':
-    'Два бързи въпроса и един по желание. Отнема около минута и ни помага да решим какво да оправим първо.',
+    'Два бързи въпроса и още един-два по желание. Отнема около минута и ни помага да решим какво да оправим първо.',
   'survey.usefulness': 'Доколко ти беше полезен RP Forge?',
   'survey.usefulness.low': 'Не е полезен',
   'survey.usefulness.high': 'Много полезен',
@@ -381,12 +381,12 @@ const BG: Dict = {
   'survey.blocker.not_needed': 'В момента не ми трябват още скриптове',
   'survey.blocker.missing_feature': 'Липсва функция, която ми трябва',
   'survey.blocker.other': 'Нещо друго',
-  'survey.improve': 'Ако можем да подобрим едно нещо, кое да е? (по желание)',
+  'survey.improve': 'Ако можехме да подобрим само едно нещо, кое да бъде? (по желание)',
   'survey.charsLeft': 'Остават {n} знака',
   'survey.submit': 'Изпрати отговорите',
   'survey.thanks.title': 'Благодарим!',
   'survey.thanks.body': 'Отговорите ти отиват директно при екипа, който прави RP Forge.',
-  'survey.answered': 'Вече попълни тази анкета — благодарим!',
+  'survey.answered': 'Тази анкета вече е попълнена — благодарим!',
   'survey.expired': 'Този линк към анкетата е изтекъл.',
   'survey.invalid': 'Този линк към анкетата не е валиден. Провери дали целият линк от имейла е копиран.',
   'survey.error': 'Няма връзка със сървъра. Опитай пак след малко.',
