@@ -1,0 +1,1302 @@
+-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'qbx_hunting'
+description 'Hunting licenses, deer hunting zone, skinning and butcher sales for Qbox'
+version '1.0.0'
+
+-- Database schema: import sql/install.sql before starting the resource.
+
+shared_scripts {
+    '@ox_lib/init.lua',
+    'config.lua'
+}
+
+client_scripts {
+    'client/main.lua'
+}
+
+server_scripts {
+    '@oxmysql/lib/MySQL.lua',
+    'server/main.lua'
+}
+
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+dependencies {
+    'qbx_core',
+    'ox_lib',
+    'ox_inventory',
+    'oxmysql',
+    '/onesync'
+}
+
+-- === config.lua ===
+Config = {}
+
+-- Animal model that counts as a deer
+Config.DeerModel = 'a_c_deer'
+
+-- Weapons that count as a "hunting rifle"
+Config.HuntingWeapons = { 'WEAPON_SNIPERRIFLE', 'WEAPON_MUSKET' }
+
+-- ox_inventory item name that is required for skinning
+Config.KnifeItem = 'WEAPON_KNIFE'
+
+-- Fine for killing a deer outside the hunting zone. Bank is tried first, then cash.
+Config.PoachingFine = 2000
+
+-- Circular hunting zone (2D radius check)
+Config.Zone = {
+    center = vec3(-800.0, 5450.0, 40.0),
+    radius = 350.0,
+    blipColor = 2
+}
+
+Config.License = {
+    price = 1500,
+    days = 7,
+    account = 'bank',          -- single account used for both affordability check and charge
+    renewWithinHours = 24      -- renewal allowed when remaining time is below this
+}
+
+Config.Ranger = {
+    coords = vec4(-567.6, 5253.2, 70.47, 70.0),
+    model = 's_m_y_ranger_01',
+    blip = { sprite = 141, color = 2, label = 'Ranger Station' }
+}
+
+Config.Butcher = {
+    coords = vec4(-69.0, 6252.0, 31.09, 120.0),
+    model = 's_m_y_chef_01',
+    blip = { sprite = 273, color = 1, label = 'Butcher' }
+}
+
+Config.InteractDistance = 2.5   -- client prompt distance
+Config.ServerInteractDistance = 5.0
+
+Config.SellAccount = 'cash'
+Config.MaxSellAmount = 100
+Config.SellItems = {
+    { name = 'deer_meat', label = 'Deer Meat', price = 120 },
+    { name = 'deer_pelt', label = 'Deer Pelt', price = 350 }
+}
+
+Config.Skin = {
+    duration = 8000,     -- ms
+    distance = 3.0,      -- max metres from carcass (server check)
+    graceMs = 4000,      -- allowed lateness after duration before the session expires
+    meatMin = 2,
+    meatMax = 4,
+    pelts = 1,
+    meatItem = 'deer_meat',
+    peltItem = 'deer_pelt'
+}
+
+Config.KillCheckDelay = 1500       -- ms to wait for death to replicate before evaluating a hit
+Config.CarcassLifetime = 900       -- seconds a harvestable carcass stays registered
+
+Config.Deer = {
+    max = 8,
+    spawnInterval = 45,            -- seconds
+    playerRange = 600.0,           -- deer only spawn while a player is this close to the zone
+    spawns = {
+        vec4(-750.0, 5420.0, 45.0, 0.0),
+        vec4(-820.0, 5500.0, 40.0, 90.0),
+        vec4(-900.0, 5400.0, 50.0, 180.0),
+        vec4(-700.0, 5520.0, 40.0, 270.0),
+        vec4(-860.0, 5600.0, 35.0, 45.0),
+        vec4(-640.0, 5380.0, 60.0, 135.0)
+    }
+}
+
+-- === sql/install.sql ===
+CREATE TABLE IF NOT EXISTS `hunting_licenses` (
+    `citizenid` VARCHAR(50) NOT NULL,
+    `expires_at` INT UNSIGNED NOT NULL,
+    `purchased_at` INT UNSIGNED NOT NULL,
+    PRIMARY KEY (`citizenid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- === server/main.lua ===
+local RESOURCE = GetCurrentResourceName()
+
+local function h32(v) return (tonumber(v) or 0) & 0xFFFFFFFF end
+
+local DEER_HASH = GetHashKey(Config.DeerModel)
+local DEER_MODEL = h32(DEER_HASH)
+
+local RifleHashes = {}
+for _, w in ipairs(Config.HuntingWeapons) do RifleHashes[h32(GetHashKey(w))] = true end
+
+local SellLookup = {}
+for _, def in ipairs(Config.SellItems) do SellLookup[def.name] = def end
+
+local Licenses = {}        -- [citizenid] = expires_at (os.time seconds)
+local SpawnedDeer = {}     -- [entity] = { deadAt = nil|os.time }
+local Carcasses = {}       -- [entity] = { owner, harvestable, createdAt, lockedBy, skinned, ambient }
+local ProcessedKills = {}  -- [entity] = true
+local PendingChecks = {}   -- [entity] = true
+local Skinning = {}        -- [src] = { id, entity, cid, startedAt }
+local Busy = {}            -- [src] = true while a purchase/sale is in progress
+local Cooldowns = {}       -- [src] = { [action] = GetGameTimer() }
+local nextSessionId = 0
+local stopping = false
+
+local function notify(src, msg, nType)
+    TriggerClientEvent('ox_lib:notify', src, { title = 'Hunting', description = msg, type = nType or 'inform' })
+end
+
+local function onCooldown(src, action, ms)
+    local now = GetGameTimer()
+    Cooldowns[src] = Cooldowns[src] or {}
+    local last = Cooldowns[src][action]
+    if last and now - last < ms then return true end
+    Cooldowns[src][action] = now
+    return false
+end
+
+local function getPlayer(src)
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player or not player.PlayerData then return nil end
+    return player
+end
+
+local function sameCitizen(src, cid)
+    local player = getPlayer(src)
+    return player ~= nil and player.PlayerData.citizenid == cid
+end
+
+local function nearPoint(src, point, dist)
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then return false end
+    local c = GetEntityCoords(ped)
+    return #(c - vec3(point.x, point.y, point.z)) <= (dist or Config.ServerInteractDistance)
+end
+
+local function inZone(coords)
+    return #(vec2(coords.x, coords.y) - vec2(Config.Zone.center.x, Config.Zone.center.y)) <= Config.Zone.radius
+end
+
+local function getLicenseExpiry(cid)
+    local cached = Licenses[cid]
+    if cached ~= nil then return cached end
+    local ok, res = pcall(MySQL.scalar.await, 'SELECT expires_at FROM hunting_licenses WHERE citizenid = ?', { cid })
+    if not ok then return 0 end
+    local exp = tonumber(res) or 0
+    Licenses[cid] = exp
+    return exp
+end
+
+local function licenseRemaining(cid)
+    return math.max(0, getLicenseExpiry(cid) - os.time())
+end
+
+local function licenseInfo(src, remaining)
+    local atRanger = nearPoint(src, Config.Ranger.coords)
+    local renewWindow = Config.License.renewWithinHours * 3600
+    local canBuy = atRanger and remaining <= renewWindow
+    local hint
+    if not atRanger then
+        hint = 'Licenses are sold at the Ranger Station.'
+    elseif remaining > renewWindow then
+        hint = 'You can renew when less than ' .. Config.License.renewWithinHours .. 'h remain.'
+    else
+        hint = ('Valid for %d days. Paid from your %s account.'):format(Config.License.days, Config.License.account)
+    end
+    return {
+        valid = remaining > 0,
+        remaining = remaining,
+        price = Config.License.price,
+        days = Config.License.days,
+        canBuy = canBuy,
+        hint = hint
+    }
+end
+
+local function itemList(src)
+    local list = {}
+    for _, def in ipairs(Config.SellItems) do
+        list[#list + 1] = {
+            name = def.name,
+            label = def.label,
+            price = def.price,
+            count = exports.ox_inventory:GetItemCount(src, def.name) or 0
+        }
+    end
+    return list
+end
+
+local function setCarcassBag(ent, value)
+    if DoesEntityExist(ent) then Entity(ent).state:set('qbxHuntCarcass', value, true) end
+end
+
+local function removeCarcass(ent, deleteEntity)
+    Carcasses[ent] = nil
+    if DoesEntityExist(ent) then
+        if deleteEntity then DeleteEntity(ent) else setCarcassBag(ent, nil) end
+    end
+    SpawnedDeer[ent] = nil
+end
+
+-- ===== Poaching fine =====
+local function finePlayer(src)
+    local fine = Config.PoachingFine
+    local ok = exports.qbx_core:RemoveMoney(src, 'bank', fine, 'hunting-poaching-fine')
+    if not ok then ok = exports.qbx_core:RemoveMoney(src, 'cash', fine, 'hunting-poaching-fine') end
+    if ok then
+        notify(src, ('You killed a deer outside the hunting zone and were fined $%d.'):format(fine), 'error')
+    else
+        notify(src, 'You killed a deer outside the hunting zone. The fine could not be collected.', 'error')
+        print(('[%s] Could not collect poaching fine from %s'):format(RESOURCE, GetPlayerName(src) or src))
+    end
+end
+
+-- ===== Kill evaluation =====
+local function processKill(src, cid, ent)
+    if stopping or ProcessedKills[ent] or not DoesEntityExist(ent) then return end
+    if not sameCitizen(src, cid) then return end
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then return end
+    local killer = GetPedSourceOfDeath(ent)
+    if GetEntityHealth(ent) > 0 and killer == 0 then return end -- still alive
+    if killer ~= ped then return end
+
+    ProcessedKills[ent] = true
+    local coords = GetEntityCoords(ent)
+    if not inZone(coords) then
+        finePlayer(src)
+        return
+    end
+
+    local cause = h32(GetPedCauseOfDeath(ent))
+    local remaining = licenseRemaining(cid) -- may yield
+    if not DoesEntityExist(ent) or not sameCitizen(src, cid) then return end
+
+    local harvestable = RifleHashes[cause] == true and remaining > 0
+    Carcasses[ent] = {
+        owner = cid,
+        harvestable = harvestable,
+        createdAt = os.time(),
+        lockedBy = nil,
+        skinned = false
+    }
+    if harvestable then
+        setCarcassBag(ent, true)
+        notify(src, 'Clean kill. Use a knife to skin the carcass.', 'success')
+    elseif remaining <= 0 then
+        notify(src, 'You have no valid hunting license. This carcass cannot be harvested.', 'error')
+    else
+        notify(src, 'Only kills made with a hunting rifle can be harvested.', 'error')
+    end
+end
+
+AddEventHandler('weaponDamageEvent', function(sender, data)
+    local src = tonumber(sender)
+    if not src or type(data) ~= 'table' or stopping then return end
+    local ids = {}
+    if type(data.hitGlobalId) == 'number' and data.hitGlobalId ~= 0 then ids[#ids + 1] = data.hitGlobalId end
+    if type(data.hitGlobalIds) == 'table' then
+        for _, id in ipairs(data.hitGlobalIds) do
+            if type(id) == 'number' and id ~= 0 then ids[#ids + 1] = id end
+        end
+    end
+    if #ids == 0 then return end
+
+    local player = getPlayer(src)
+    if not player then return end
+    local cid = player.PlayerData.citizenid
+
+    for _, netId in ipairs(ids) do
+        local ent = NetworkGetEntityFromNetworkId(netId)
+        if ent and ent ~= 0 and DoesEntityExist(ent) and GetEntityType(ent) == 1
+            and h32(GetEntityModel(ent)) == DEER_MODEL and not ProcessedKills[ent] and not PendingChecks[ent] then
+            PendingChecks[ent] = true
+            SetTimeout(Config.KillCheckDelay, function()
+                PendingChecks[ent] = nil
+                processKill(src, cid, ent)
+            end)
+        end
+    end
+end)
+
+-- ===== Skinning =====
+local function releaseSkin(src, tellClient)
+    local s = Skinning[src]
+    if not s then return end
+    Skinning[src] = nil
+    local c = Carcasses[s.entity]
+    if c and c.lockedBy == src then c.lockedBy = nil end
+    if tellClient then TriggerClientEvent('qbx_hunting:client:cancelSkin', src) end
+end
+
+local function pedInVehicle(ped)
+    return GetVehiclePedIsIn(ped, false) ~= 0
+end
+
+lib.callback.register('qbx_hunting:server:startSkin', function(source, netId)
+    local src = source
+    if type(netId) ~= 'number' or netId <= 0 or netId ~= math.floor(netId) then return { ok = false, msg = 'Invalid target.' } end
+    if onCooldown(src, 'skin', 1000) then return { ok = false, msg = 'Slow down.' } end
+    if Skinning[src] then return { ok = false, msg = 'You are already skinning.' } end
+
+    local player = getPlayer(src)
+    if not player then return { ok = false, msg = 'Player not loaded.' } end
+    local cid = player.PlayerData.citizenid
+
+    local remaining = licenseRemaining(cid) -- may yield; everything below is resolved afterwards
+    if not sameCitizen(src, cid) or Skinning[src] then return { ok = false, msg = 'Unavailable.' } end
+    if remaining <= 0 then return { ok = false, msg = 'You need a valid hunting license.' } end
+
+    local ent = NetworkGetEntityFromNetworkId(netId)
+    local c = ent and Carcasses[ent]
+    if not c or not DoesEntityExist(ent) then return { ok = false, msg = 'Nothing to skin here.' } end
+    if c.skinned or c.lockedBy then return { ok = false, msg = 'This carcass is already being skinned.' } end
+    if not c.harvestable then return { ok = false, msg = 'This carcass cannot be harvested.' } end
+    if c.owner ~= cid then return { ok = false, msg = 'This is not your kill.' } end
+
+    if (exports.ox_inventory:GetItemCount(src, Config.KnifeItem) or 0) < 1 then
+        return { ok = false, msg = 'You need a knife to skin the carcass.' }
+    end
+
+    local ped = GetPlayerPed(src)
+    if pedInVehicle(ped) then return { ok = false, msg = 'Get out of the vehicle first.' } end
+    if #(GetEntityCoords(ped) - GetEntityCoords(ent)) > Config.Skin.distance then
+        return { ok = false, msg = 'You are too far from the carcass.' }
+    end
+
+    nextSessionId = nextSessionId + 1
+    c.lockedBy = src
+    Skinning[src] = { id = nextSessionId, entity = ent, cid = cid, startedAt = GetGameTimer() }
+    return { ok = true, duration = Config.Skin.duration, session = nextSessionId }
+end)
+
+lib.callback.register('qbx_hunting:server:finishSkin', function(source, sessionId)
+    local src = source
+    local s = Skinning[src]
+    if not s or type(sessionId) ~= 'number' or s.id ~= sessionId then return { ok = false, msg = 'No active skinning.' } end
+
+    local function fail(msg)
+        releaseSkin(src, false)
+        return { ok = false, msg = msg }
+    end
+
+    if not sameCitizen(src, s.cid) then return fail('Unavailable.') end
+    local elapsed = GetGameTimer() - s.startedAt
+    if elapsed < Config.Skin.duration - 250 then return fail('You stopped too early.') end
+    if elapsed > Config.Skin.duration + Config.Skin.graceMs then return fail('Skinning took too long.') end
+
+    local ent = s.entity
+    local c = Carcasses[ent]
+    if not c or c.lockedBy ~= src or c.skinned or not DoesEntityExist(ent) then return fail('The carcass is gone.') end
+
+    local ped = GetPlayerPed(src)
+    if pedInVehicle(ped) then return fail('You must stay on foot.') end
+    if #(GetEntityCoords(ped) - GetEntityCoords(ent)) > Config.Skin.distance then return fail('You moved away from the carcass.') end
+    if (exports.ox_inventory:GetItemCount(src, Config.KnifeItem) or 0) < 1 then return fail('You need a knife.') end
+    if (Licenses[s.cid] or 0) <= os.time() then return fail('Your hunting license expired.') end
+
+    local meat = math.random(Config.Skin.meatMin, Config.Skin.meatMax)
+    local pelts = Config.Skin.pelts
+    if not exports.ox_inventory:CanCarryItem(src, Config.Skin.meatItem, meat)
+        or (pelts > 0 and not exports.ox_inventory:CanCarryItem(src, Config.Skin.peltItem, pelts)) then
+        return fail('You cannot carry the meat and pelt.')
+    end
+
+    -- lock fulfilment before granting
+    c.skinned = true
+    Skinning[src] = nil
+
+    local okMeat = exports.ox_inventory:AddItem(src, Config.Skin.meatItem, meat)
+    if not okMeat then
+        c.skinned = false
+        c.lockedBy = nil
+        return { ok = false, msg = 'Could not add meat to your inventory.' }
+    end
+    if pelts > 0 and not exports.ox_inventory:AddItem(src, Config.Skin.peltItem, pelts) then
+        print(('[%s] Pelt grant failed for %s (meat was granted)'):format(RESOURCE, s.cid))
+        pelts = 0
+    end
+
+    removeCarcass(ent, true)
+    return { ok = true, msg = ('You harvested %dx meat and %dx pelt.'):format(meat, pelts) }
+end)
+
+RegisterNetEvent('qbx_hunting:server:cancelSkin', function(sessionId)
+    local src = source
+    local s = Skinning[src]
+    if s and type(sessionId) == 'number' and s.id == sessionId then releaseSkin(src, false) end
+end)
+
+-- Revalidate active skinning sessions every 1000 ms (sampled, not continuous)
+CreateThread(function()
+    while not stopping do
+        Wait(1000)
+        local now = GetGameTimer()
+        for src, s in pairs(Skinning) do
+            local valid = sameCitizen(src, s.cid) and DoesEntityExist(s.entity)
+            if valid then
+                local ped = GetPlayerPed(src)
+                valid = ped ~= 0 and not pedInVehicle(ped)
+                    and #(GetEntityCoords(ped) - GetEntityCoords(s.entity)) <= Config.Skin.distance
+                    and now - s.startedAt <= Config.Skin.duration + Config.Skin.graceMs
+            end
+            if not valid then
+                releaseSkin(src, true)
+                notify(src, 'Skinning cancelled.', 'error')
+            end
+        end
+    end
+end)
+
+-- ===== License & butcher panel =====
+lib.callback.register('qbx_hunting:server:getPanel', function(source, kind)
+    local src = source
+    if kind ~= 'license' and kind ~= 'butcher' then return { ok = false, msg = 'Invalid panel.' } end
+    local player = getPlayer(src)
+    if not player then return { ok = false, msg = 'Player not loaded.' } end
+    local cid = player.PlayerData.citizenid
+    local remaining = licenseRemaining(cid)
+    if not sameCitizen(src, cid) then return { ok = false, msg = 'Unavailable.' } end
+
+    local atButcher = nearPoint(src, Config.Butcher.coords)
+    if kind == 'license' and not nearPoint(src, Config.Ranger.coords) then return { ok = false, msg = 'Too far away.' } end
+    if kind == 'butcher' and not atButcher then return { ok = false, msg = 'Too far away.' } end
+
+    return {
+        ok = true,
+        mode = kind,
+        atButcher = atButcher,
+        license = licenseInfo(src, remaining),
+        items = itemList(src)
+    }
+end)
+
+local function buyLicense(src)
+    local player = getPlayer(src)
+    if not player then return { ok = false, msg = 'Player not loaded.' } end
+    local cid = player.PlayerData.citizenid
+
+    local remaining = licenseRemaining(cid)
+    player = getPlayer(src)
+    if not player or player.PlayerData.citizenid ~= cid then return { ok = false, msg = 'Unavailable.' } end
+    if not nearPoint(src, Config.Ranger.coords) then
+        return { ok = false, msg = 'Licenses are sold at the Ranger Station.', mode = 'license', license = licenseInfo(src, remaining) }
+    end
+    if remaining > Config.License.renewWithinHours * 3600 then
+        return { ok = false, msg = 'You already hold a valid license.', mode = 'license', license = licenseInfo(src, remaining) }
+    end
+
+    local price, account = Config.License.price, Config.License.account
+    if (player.PlayerData.money[account] or 0) < price then
+        return { ok = false, msg = ('You need $%d in your %s account.'):format(price, account), license = licenseInfo(src, remaining) }
+    end
+
+    local okCall, removed = pcall(function()
+        return exports.qbx_core:RemoveMoney(src, account, price, 'hunting-license')
+    end)
+    if not okCall then
+        print(('[%s] RECONCILE: RemoveMoney errored for license purchase by %s ($%d)'):format(RESOURCE, cid, price))
+        return { ok = false, msg = 'Payment error. Staff have been notified.' }
+    end
+    if not removed then return { ok = false, msg = 'Payment declined.', license = licenseInfo(src, remaining) } end
+
+    local now = os.time()
+    local expires = math.max(now, Licenses[cid] or 0) + Config.License.days * 86400
+    local okDb, affected = pcall(MySQL.update.await,
+        'INSERT INTO hunting_licenses (citizenid, expires_at, purchased_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE expires_at = VALUES(expires_at), purchased_at = VALUES(purchased_at)',
+        { cid, expires, now })
+
+    if not okDb or not affected or affected < 1 then
+        local okRefund, refunded = pcall(function()
+            return exports.qbx_core:AddMoney(src, account, price, 'hunting-license-refund')
+        end)
+        if not (okRefund and refunded) then
+            print(('[%s] RECONCILE: license DB write failed and refund failed for %s ($%d)'):format(RESOURCE, cid, price))
+        end
+        return { ok = false, msg = 'The license registry is unavailable. Your payment was refunded.' }
+    end
+
+    Licenses[cid] = expires
+    return {
+        ok = true,
+        msg = ('Hunting license valid for %d days.'):format(Config.License.days),
+        mode = 'license',
+        license = licenseInfo(src, expires - os.time())
+    }
+end
+
+lib.callback.register('qbx_hunting:server:buyLicense', function(source)
+    local src = source
+    if onCooldown(src, 'buy', 2000) then return { ok = false, msg = 'Slow down.' } end
+    if Busy[src] then return { ok = false, msg = 'Please wait.' } end
+    Busy[src] = true
+    local ok, res = pcall(buyLicense, src)
+    Busy[src] = nil
+    if not ok then
+        print(('[%s] buyLicense error: %s'):format(RESOURCE, tostring(res)))
+        return { ok = false, msg = 'Something went wrong.' }
+    end
+    return res
+end)
+
+local function sellItems(src, item, amount)
+    local def = SellLookup[item]
+    if not def then return { ok = false, msg = 'The butcher does not buy that.' } end
+    local player = getPlayer(src)
+    if not player then return { ok = false, msg = 'Player not loaded.' } end
+    local cid = player.PlayerData.citizenid
+    if not nearPoint(src, Config.Butcher.coords) then return { ok = false, msg = 'You are too far from the butcher.' } end
+
+    local remaining = licenseRemaining(cid)
+    if not sameCitizen(src, cid) then return { ok = false, msg = 'Unavailable.' } end
+    if remaining <= 0 then
+        return { ok = false, expired = true, msg = 'The butcher only buys from licensed hunters.', license = licenseInfo(src, 0) }
+    end
+    if not nearPoint(src, Config.Butcher.coords) then return { ok = false, msg = 'You are too far from the butcher.' } end
+
+    local count = exports.ox_inventory:GetItemCount(src, item) or 0
+    if count < amount then return { ok = false, msg = 'You do not have that many.', items = itemList(src) } end
+
+    if not exports.ox_inventory:RemoveItem(src, item, amount) then
+        return { ok = false, msg = 'Could not remove the items.', items = itemList(src) }
+    end
+
+    local pay = def.price * amount
+    local okCall, added = pcall(function()
+        return exports.qbx_core:AddMoney(src, Config.SellAccount, pay, 'hunting-sale')
+    end)
+    if not okCall then
+        print(('[%s] RECONCILE: AddMoney errored for sale by %s (%dx %s, $%d)'):format(RESOURCE, cid, amount, item, pay))
+        return { ok = false, msg = 'Payment error. Staff have been notified.' }
+    end
+    if not added then
+        if not exports.ox_inventory:AddItem(src, item, amount) then
+            print(('[%s] RECONCILE: sale payment failed and item return failed for %s (%dx %s)'):format(RESOURCE, cid, amount, item))
+        end
+        return { ok = false, msg = 'Payment failed. Your items were returned.', items = itemList(src) }
+    end
+
+    return {
+        ok = true,
+        mode = 'butcher',
+        msg = ('Sold %dx %s for $%d.'):format(amount, def.label, pay),
+        items = itemList(src),
+        license = licenseInfo(src, remaining)
+    }
+end
+
+lib.callback.register('qbx_hunting:server:sell', function(source, item, amount)
+    local src = source
+    if type(item) ~= 'string' or type(amount) ~= 'number' or amount ~= math.floor(amount)
+        or amount < 1 or amount > Config.MaxSellAmount then
+        return { ok = false, msg = 'Invalid amount.' }
+    end
+    if onCooldown(src, 'sell', 750) then return { ok = false, msg = 'Slow down.' } end
+    if Busy[src] then return { ok = false, msg = 'Please wait.' } end
+    Busy[src] = true
+    local ok, res = pcall(sellItems, src, item, amount)
+    Busy[src] = nil
+    if not ok then
+        print(('[%s] sell error: %s'):format(RESOURCE, tostring(res)))
+        return { ok = false, msg = 'Something went wrong.' }
+    end
+    return res
+end)
+
+-- ===== Deer spawning & housekeeping =====
+local function anyPlayerNearZone()
+    for _, id in ipairs(GetPlayers()) do
+        local ped = GetPlayerPed(id)
+        if ped ~= 0 and #(vec2(GetEntityCoords(ped).x, GetEntityCoords(ped).y) - vec2(Config.Zone.center.x, Config.Zone.center.y))
+            <= Config.Zone.radius + Config.Deer.playerRange then
+            return true
+        end
+    end
+    return false
+end
+
+local function spawnDeer()
+    local sp = Config.Deer.spawns[math.random(#Config.Deer.spawns)]
+    local ped = CreatePed(28, DEER_HASH, sp.x, sp.y, sp.z, sp.w, true, true)
+    local deadline = GetGameTimer() + 3000
+    while ped and ped ~= 0 and not DoesEntityExist(ped) and GetGameTimer() < deadline do Wait(50) end
+    if not ped or ped == 0 or not DoesEntityExist(ped) then return end
+    if stopping then DeleteEntity(ped) return end
+    SpawnedDeer[ped] = { deadAt = nil }
+    Entity(ped).state:set('qbxHuntDeer', true, true)
+end
+
+CreateThread(function()
+    while not stopping do
+        local now = os.time()
+        local alive = 0
+        for ent, info in pairs(SpawnedDeer) do
+            if not DoesEntityExist(ent) then
+                SpawnedDeer[ent] = nil
+            elseif GetEntityHealth(ent) > 0 then
+                alive = alive + 1
+            elseif not Carcasses[ent] then
+                info.deadAt = info.deadAt or now
+                if now - info.deadAt > 120 then DeleteEntity(ent) SpawnedDeer[ent] = nil end
+            end
+        end
+        for ent, c in pairs(Carcasses) do
+            if not DoesEntityExist(ent) then
+                Carcasses[ent] = nil
+            elseif not c.lockedBy and now - c.createdAt > Config.CarcassLifetime then
+                removeCarcass(ent, SpawnedDeer[ent] ~= nil)
+            end
+        end
+        for ent in pairs(ProcessedKills) do
+            if not DoesEntityExist(ent) then ProcessedKills[ent] = nil end
+        end
+        if alive < Config.Deer.max and anyPlayerNearZone() then spawnDeer() end
+        Wait(Config.Deer.spawnInterval * 1000)
+    end
+end)
+
+-- ===== Lifecycle =====
+local function cleanupPlayer(src)
+    releaseSkin(src, false)
+    Busy[src] = nil
+    Cooldowns[src] = nil
+end
+
+AddEventHandler('playerDropped', function()
+    cleanupPlayer(source)
+end)
+
+AddEventHandler('QBCore:Server:OnPlayerUnload', function(src)
+    if type(src) == 'number' then cleanupPlayer(src) end
+end)
+
+AddEventHandler('onResourceStop', function(name)
+    if name ~= RESOURCE then return end
+    stopping = true
+    for ent in pairs(Carcasses) do
+        if DoesEntityExist(ent) and not SpawnedDeer[ent] then setCarcassBag(ent, nil) end
+    end
+    for ent in pairs(SpawnedDeer) do
+        if DoesEntityExist(ent) then DeleteEntity(ent) end
+    end
+end)
+
+-- === client/main.lua ===
+local panel = { open = false, loading = false, kind = nil, mode = nil, data = nil, gen = 0, receivedAt = 0 }
+local uiReady = false
+local focused = false
+local skinning = false
+local npcs, blips = {}, {}
+local promptShown = false
+
+local function notify(msg, nType)
+    lib.notify({ title = 'Hunting', description = msg, type = nType or 'inform' })
+end
+
+local function setFocus(on)
+    if focused == on then return end
+    focused = on
+    SetNuiFocus(on, on)
+end
+
+local function sendOpen()
+    local d = panel.data
+    if not d then return end
+    local lic = d.license or {}
+    local elapsed = math.floor((GetGameTimer() - panel.receivedAt) / 1000)
+    local remaining = math.max(0, (tonumber(lic.remaining) or 0) - elapsed)
+    SendNUIMessage({
+        action = 'open',
+        mode = panel.mode,
+        atButcher = d.atButcher == true,
+        items = d.items or {},
+        license = {
+            valid = lic.valid == true and remaining > 0,
+            remaining = remaining,
+            price = lic.price,
+            days = lic.days,
+            canBuy = lic.canBuy == true,
+            hint = lic.hint
+        }
+    })
+    setFocus(true)
+end
+
+local function closePanel()
+    if not panel.open and not panel.loading then return end
+    panel.gen = panel.gen + 1
+    panel.open = false
+    panel.loading = false
+    panel.data = nil
+    SendNUIMessage({ action = 'close' })
+    setFocus(false)
+end
+
+local function panelPoint(kind)
+    return kind == 'butcher' and Config.Butcher.coords or Config.Ranger.coords
+end
+
+local function openPanel(kind)
+    if panel.open or panel.loading then return end
+    panel.gen = panel.gen + 1
+    local gen = panel.gen
+    panel.loading = true
+    local data = lib.callback.await('qbx_hunting:server:getPanel', false, kind)
+    if gen ~= panel.gen then return end
+    panel.loading = false
+    if type(data) ~= 'table' or not data.ok then
+        notify(type(data) == 'table' and data.msg or 'Unavailable.', 'error')
+        return
+    end
+    panel.open = true
+    panel.kind = kind
+    panel.mode = data.mode
+    panel.data = data
+    panel.receivedAt = GetGameTimer()
+    if uiReady then sendOpen() end
+
+    CreateThread(function()
+        local point = panelPoint(kind)
+        while panel.open and panel.gen == gen do
+            Wait(500)
+            if panel.open and panel.gen == gen
+                and #(GetEntityCoords(cache.ped) - vec3(point.x, point.y, point.z)) > Config.InteractDistance + 2.5 then
+                closePanel()
+            end
+        end
+    end)
+end
+
+RegisterNUICallback('uiReady', function(_, cb)
+    uiReady = true
+    if panel.open then sendOpen() end
+    cb('ok')
+end)
+
+RegisterNUICallback('close', function(_, cb)
+    closePanel()
+    cb('ok')
+end)
+
+RegisterNUICallback('buyLicense', function(_, cb)
+    if not panel.open then cb({ ok = false, msg = 'Panel closed.' }) return end
+    local gen = panel.gen
+    local res = lib.callback.await('qbx_hunting:server:buyLicense', false)
+    if gen ~= panel.gen or not panel.open then cb({ ok = false, stale = true }) return end
+    if type(res) ~= 'table' then cb({ ok = false, msg = 'No response.' }) return end
+    if type(res.license) == 'table' then
+        panel.data.license = res.license
+        panel.receivedAt = GetGameTimer()
+    end
+    cb(res)
+end)
+
+RegisterNUICallback('sell', function(data, cb)
+    if not panel.open then cb({ ok = false, msg = 'Panel closed.' }) return end
+    if type(data) ~= 'table' or type(data.item) ~= 'string' or type(data.amount) ~= 'number' then
+        cb({ ok = false, msg = 'Invalid request.' })
+        return
+    end
+    local gen = panel.gen
+    local res = lib.callback.await('qbx_hunting:server:sell', false, data.item, math.floor(data.amount))
+    if gen ~= panel.gen or not panel.open then cb({ ok = false, stale = true }) return end
+    if type(res) ~= 'table' then cb({ ok = false, msg = 'No response.' }) return end
+    if type(res.items) == 'table' then panel.data.items = res.items end
+    if type(res.license) == 'table' then
+        panel.data.license = res.license
+        panel.receivedAt = GetGameTimer()
+    end
+    if type(res.mode) == 'string' then panel.mode = res.mode elseif res.expired then panel.mode = 'license' end
+    cb(res)
+end)
+
+-- ===== NPCs, blips, zone =====
+local function spawnNpc(def)
+    local model = joaat(def.model)
+    lib.requestModel(model, 10000)
+    local c = def.coords
+    local ped = CreatePed(4, model, c.x, c.y, c.z - 1.0, c.w, false, true)
+    SetModelAsNoLongerNeeded(model)
+    if ped == 0 then return end
+    FreezeEntityPosition(ped, true)
+    SetEntityInvincible(ped, true)
+    SetBlockingOfNonTemporaryEvents(ped, true)
+    npcs[#npcs + 1] = ped
+end
+
+local function addBlip(def)
+    local c = def.coords
+    local blip = AddBlipForCoord(c.x, c.y, c.z)
+    SetBlipSprite(blip, def.blip.sprite)
+    SetBlipColour(blip, def.blip.color)
+    SetBlipScale(blip, 0.8)
+    SetBlipAsShortRange(blip, true)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentSubstringPlayerName(def.blip.label)
+    EndTextCommandSetBlipName(blip)
+    blips[#blips + 1] = blip
+end
+
+CreateThread(function()
+    spawnNpc(Config.Ranger)
+    spawnNpc(Config.Butcher)
+    addBlip(Config.Ranger)
+    addBlip(Config.Butcher)
+    local z = Config.Zone
+    local radius = AddBlipForRadius(z.center.x, z.center.y, z.center.z, z.radius)
+    SetBlipColour(radius, z.blipColor)
+    SetBlipAlpha(radius, 80)
+    blips[#blips + 1] = radius
+end)
+
+local function makePoint(kind, label)
+    local c = panelPoint(kind)
+    lib.points.new({
+        coords = vec3(c.x, c.y, c.z),
+        distance = Config.InteractDistance,
+        onEnter = function() lib.showTextUI(label) end,
+        onExit = function() lib.hideTextUI() end,
+        nearby = function()
+            if IsControlJustReleased(0, 38) and not panel.open and not cache.vehicle then
+                openPanel(kind)
+            end
+        end
+    })
+end
+
+makePoint('license', '[E] Ranger Station - Hunting License')
+makePoint('butcher', '[E] Butcher - Sell Meat & Pelts')
+
+lib.zones.sphere({
+    coords = Config.Zone.center,
+    radius = Config.Zone.radius,
+    onEnter = function() notify('You entered the hunting zone.', 'success') end,
+    onExit = function() notify('You left the hunting zone. Killing deer here is illegal.', 'warning') end
+})
+
+-- ===== Deer AI for server-spawned deer this client controls =====
+CreateThread(function()
+    local tasked = {}
+    while true do
+        local pos = GetEntityCoords(cache.ped)
+        if #(pos - Config.Zone.center) < Config.Zone.radius + 250.0 then
+            for _, ped in ipairs(GetGamePool('CPed')) do
+                if not tasked[ped] and NetworkGetEntityIsNetworked(ped) and NetworkHasControlOfEntity(ped)
+                    and Entity(ped).state.qbxHuntDeer and not IsPedDeadOrDying(ped, true) then
+                    local c = GetEntityCoords(ped)
+                    local found, gz = GetGroundZFor_3dCoord(c.x, c.y, c.z + 100.0, false)
+                    if found and math.abs(gz - c.z) > 1.0 then SetEntityCoords(ped, c.x, c.y, gz, false, false, false, false) end
+                    local zc = Config.Zone.center
+                    TaskWanderInArea(ped, zc.x, zc.y, zc.z, Config.Zone.radius * 0.8, 5.0, 3.0)
+                    tasked[ped] = true
+                end
+            end
+            for ped in pairs(tasked) do
+                if not DoesEntityExist(ped) then tasked[ped] = nil end
+            end
+            Wait(2000)
+        else
+            Wait(5000)
+        end
+    end
+end)
+
+-- ===== Skinning =====
+local function doSkin(target)
+    if skinning then return end
+    skinning = true
+    local netId = NetworkGetNetworkIdFromEntity(target)
+    local res = lib.callback.await('qbx_hunting:server:startSkin', false, netId)
+    if type(res) ~= 'table' or not res.ok then
+        notify(type(res) == 'table' and res.msg or 'Unavailable.', 'error')
+        skinning = false
+        return
+    end
+    TaskTurnPedToFaceEntity(cache.ped, target, 1000)
+    Wait(800)
+    local done = lib.progressBar({
+        duration = res.duration,
+        label = 'Skinning carcass...',
+        useWhileDead = false,
+        canCancel = true,
+        disable = { move = true, car = true, combat = true },
+        anim = { dict = 'amb@medic@standing@kneel@base', clip = 'base' }
+    })
+    if done then
+        local fin = lib.callback.await('qbx_hunting:server:finishSkin', false, res.session)
+        if type(fin) == 'table' then notify(fin.msg or '', fin.ok and 'success' or 'error') end
+    else
+        TriggerServerEvent('qbx_hunting:server:cancelSkin', res.session)
+    end
+    ClearPedTasks(cache.ped)
+    skinning = false
+end
+
+RegisterNetEvent('qbx_hunting:client:cancelSkin', function()
+    if lib.progressActive() then lib.cancelProgress() end
+end)
+
+local function findCarcass()
+    local pos = GetEntityCoords(cache.ped)
+    local best, bestDist = nil, Config.Skin.distance - 0.5
+    for _, ped in ipairs(GetGamePool('CPed')) do
+        if Entity(ped).state.qbxHuntCarcass and IsPedDeadOrDying(ped, true) then
+            local d = #(pos - GetEntityCoords(ped))
+            if d < bestDist then best, bestDist = ped, d end
+        end
+    end
+    return best
+end
+
+local function hidePrompt()
+    if promptShown then
+        promptShown = false
+        lib.hideTextUI()
+    end
+end
+
+CreateThread(function()
+    while true do
+        local sleep = 1000
+        if not skinning and not panel.open and not cache.vehicle
+            and #(GetEntityCoords(cache.ped) - Config.Zone.center) < Config.Zone.radius + 75.0 then
+            sleep = 500
+            local target = findCarcass()
+            if target then
+                if not promptShown then
+                    promptShown = true
+                    lib.showTextUI('[E] Skin carcass')
+                end
+                local untilT = GetGameTimer() + 500
+                while GetGameTimer() < untilT do
+                    if IsControlJustReleased(0, 38) then
+                        hidePrompt()
+                        doSkin(target)
+                        break
+                    end
+                    Wait(0)
+                end
+                sleep = 0
+            else
+                hidePrompt()
+            end
+        else
+            hidePrompt()
+        end
+        Wait(sleep)
+    end
+end)
+
+AddEventHandler('onResourceStop', function(name)
+    if name ~= GetCurrentResourceName() then return end
+    SetNuiFocus(false, false)
+    focused = false
+    if promptShown then lib.hideTextUI() end
+    for _, ped in ipairs(npcs) do
+        if DoesEntityExist(ped) then DeleteEntity(ped) end
+    end
+    for _, blip in ipairs(blips) do
+        if DoesBlipExist(blip) then RemoveBlip(blip) end
+    end
+end)
+
+<!-- === html/index.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Hunting</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app" class="hidden">
+        <div class="panel">
+            <header>
+                <h1>Hunting Lodge</h1>
+                <button id="close-btn" class="close" type="button" aria-label="Close">&times;</button>
+            </header>
+            <nav>
+                <button id="tab-license" class="tab" data-view="license" type="button">License</button>
+                <button id="tab-butcher" class="tab" data-view="butcher" type="button">Butcher</button>
+            </nav>
+            <section id="view-license" class="view hidden">
+                <div class="row"><span>Status</span><strong id="lic-status"></strong></div>
+                <div class="row"><span>Time remaining</span><strong id="lic-remaining"></strong></div>
+                <div class="row"><span>Price</span><strong id="lic-price"></strong></div>
+                <p id="lic-hint" class="hint"></p>
+                <button id="buy-btn" class="primary" type="button">Buy license</button>
+            </section>
+            <section id="view-butcher" class="view hidden">
+                <div id="items"></div>
+            </section>
+            <p id="msg" class="msg"></p>
+        </div>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
+
+/* === html/style.css === */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; background: transparent; color: #e8e4d8; user-select: none; }
+.hidden { display: none !important; }
+#app { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+.panel { width: 420px; background: rgba(28, 32, 24, 0.96); border: 1px solid #5c6b45; border-radius: 8px; padding: 18px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+h1 { font-size: 20px; color: #c9d6a3; }
+.close { background: none; border: none; color: #e8e4d8; font-size: 24px; cursor: pointer; }
+nav { display: flex; gap: 6px; margin-bottom: 14px; }
+.tab { flex: 1; padding: 8px; background: #3a4330; color: #e8e4d8; border: 1px solid #5c6b45; border-radius: 4px; cursor: pointer; }
+.tab.active { background: #6b7d4f; }
+.row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid #3a4330; }
+.hint { font-size: 12px; color: #a9a690; margin: 10px 0; }
+button.primary, .item button { padding: 8px 12px; background: #6b7d4f; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.primary { width: 100%; }
+.item { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid #3a4330; }
+.item .meta { font-size: 12px; color: #a9a690; }
+.item .actions { display: flex; gap: 6px; }
+.msg { min-height: 18px; margin-top: 12px; font-size: 13px; }
+.ok { color: #9fd47a; }
+.err { color: #e07a6a; }
+
+// === html/script.js ===
+'use strict';
+
+var RES = typeof GetParentResourceName === 'function' ? GetParentResourceName() : 'qbx_hunting';
+
+function el(id) { return document.getElementById(id); }
+
+var app = el('app');
+var VIEWS = { license: el('view-license'), butcher: el('view-butcher') };
+var state = {
+    open: false,
+    mode: 'license',
+    gen: 0,
+    busy: false,
+    licenseValid: false,
+    licenseEndsAt: 0,
+    canBuy: false,
+    items: [],
+    timer: null
+};
+
+function owns(n) { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, n); }
+
+function showView(n) {
+    if (!owns(n)) { n = 'license'; }
+    Object.keys(VIEWS).forEach(function (k) { VIEWS[k].classList.toggle('hidden', k !== n); });
+    document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.dataset.view === n); });
+    state.mode = n;
+}
+
+function post(name, body) {
+    return fetch('https://' + RES + '/' + name, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json(); }).catch(function () { return null; });
+}
+
+function money(n) { return '$' + (Number(n) || 0).toLocaleString('en-US'); }
+
+function fmtTime(sec) {
+    var d = Math.floor(sec / 86400);
+    var h = Math.floor((sec % 86400) / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    if (d > 0) { return d + 'd ' + h + 'h ' + m + 'm'; }
+    return h + 'h ' + m + 'm ' + s + 's';
+}
+
+function setMsg(text, ok) {
+    var m = el('msg');
+    m.textContent = typeof text === 'string' ? text : '';
+    m.className = 'msg ' + (ok ? 'ok' : 'err');
+}
+
+function tick() {
+    var rem = Math.max(0, Math.floor((state.licenseEndsAt - Date.now()) / 1000));
+    var valid = state.licenseValid && rem > 0;
+    var status = el('lic-status');
+    status.textContent = valid ? 'Valid' : 'No valid license';
+    status.className = valid ? 'ok' : 'err';
+    el('lic-remaining').textContent = valid ? fmtTime(rem) : '-';
+    el('buy-btn').disabled = state.busy || !state.canBuy;
+}
+
+function applyLicense(lic) {
+    if (!lic || typeof lic !== 'object') { return; }
+    var rem = Math.max(0, Math.floor(Number(lic.remaining) || 0));
+    state.licenseValid = lic.valid === true && rem > 0;
+    state.licenseEndsAt = Date.now() + rem * 1000;
+    state.canBuy = lic.canBuy === true;
+    if (typeof lic.price === 'number') {
+        el('lic-price').textContent = money(lic.price) + (typeof lic.days === 'number' ? ' / ' + lic.days + ' days' : '');
+    }
+    el('lic-hint').textContent = typeof lic.hint === 'string' ? lic.hint : '';
+    tick();
+}
+
+function renderItems(items) {
+    var box = el('items');
+    while (box.firstChild) { box.removeChild(box.firstChild); }
+    items.forEach(function (it) {
+        if (!it || typeof it.name !== 'string') { return; }
+        var count = Math.max(0, Math.floor(Number(it.count) || 0));
+        var row = document.createElement('div');
+        row.className = 'item';
+
+        var info = document.createElement('div');
+        var label = document.createElement('div');
+        label.textContent = typeof it.label === 'string' ? it.label : it.name;
+        var meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = 'Owned: ' + count + ' - ' + money(it.price) + ' each';
+        info.appendChild(label);
+        info.appendChild(meta);
+
+        var actions = document.createElement('div');
+        actions.className = 'actions';
+        var one = document.createElement('button');
+        one.type = 'button';
+        one.textContent = 'Sell 1';
+        one.disabled = state.busy || count < 1;
+        one.addEventListener('click', function () { request('sell', { item: it.name, amount: 1 }); });
+        var all = document.createElement('button');
+        all.type = 'button';
+        all.textContent = 'Sell all';
+        all.disabled = state.busy || count < 1;
+        all.addEventListener('click', function () { request('sell', { item: it.name, amount: Math.min(count, 100) }); });
+        actions.appendChild(one);
+        actions.appendChild(all);
+
+        row.appendChild(info);
+        row.appendChild(document.createElement('span'));
+        row.appendChild(actions);
+        box.appendChild(row);
+    });
+}
+
+function setBusy(b) {
+    state.busy = b;
+    tick();
+    renderItems(state.items);
+}
+
+function handleReply(res) {
+    if (!res || typeof res !== 'object') { setMsg('Request failed.', false); return; }
+    if (res.stale) { return; }
+    if (res.license) { applyLicense(res.license); }
+    if (Array.isArray(res.items)) { state.items = res.items; renderItems(state.items); }
+    setMsg(res.msg, res.ok === true);
+    if (res.ok) {
+        if (owns(res.mode)) { showView(res.mode); }
+    } else {
+        owns(res.mode) ? showView(res.mode) : (res.expired && showView('license'));
+    }
+}
+
+function request(name, body) {
+    if (!state.open || state.busy) { return; }
+    var gen = state.gen;
+    setBusy(true);
+    setMsg('', true);
+    post(name, body).then(function (res) {
+        if (gen !== state.gen || !state.open) { return; }
+        setBusy(false);
+        handleReply(res);
+    });
+}
+
+function openPanel(data) {
+    state.gen += 1;
+    state.open = true;
+    state.busy = false;
+    var mode = owns(data.mode) ? data.mode : 'license';
+    el('tab-butcher').classList.toggle('hidden', data.atButcher !== true);
+    state.items = Array.isArray(data.items) ? data.items : [];
+    applyLicense(data.license);
+    renderItems(state.items);
+    setMsg('', true);
+    showView(mode);
+    app.classList.remove('hidden');
+    if (state.timer) { clearInterval(state.timer); }
+    state.timer = setInterval(tick, 1000);
+}
+
+function hidePanel() {
+    state.gen += 1;
+    state.open = false;
+    state.busy = false;
+    app.classList.add('hidden');
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+}
+
+function closeMenu() {
+    if (!state.open) { return; }
+    hidePanel();
+    post('close', {});
+}
+
+window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || typeof data !== 'object') { return; }
+    if (data.action === 'open') {
+        openPanel(data);
+    } else if (data.action === 'close') {
+        hidePanel();
+    }
+});
+
+document.querySelectorAll('.tab').forEach(function (t) {
+    t.addEventListener('click', function () {
+        if (!t.classList.contains('hidden')) { showView(t.dataset.view); }
+    });
+});
+
+el('buy-btn').addEventListener('click', function () { request('buyLicense', {}); });
+el('close-btn').addEventListener('click', function () { closeMenu(); });
+
+document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') {
+        closeMenu();
+    }
+});
+
+post('uiReady', {});
+
+INSTALLATION:
+Dependencies: qbx_core, ox_lib, ox_inventory, oxmysql, and a server running OneSync.
+
+1. Import sql/install.sql into your database.
+
+2. Add these items to ox_inventory/data/items.lua:
+   ['deer_meat'] = { label = 'Deer Meat', weight = 500, stack = true, close = true },
+   ['deer_pelt'] = { label = 'Deer Pelt', weight = 1000, stack = true, close = true },
+   The knife item WEAPON_KNIFE is already part of ox_inventory's default weapons.
+
+3. Add this to server.cfg after qbx_core, ox_lib, ox_inventory and oxmysql:
+   ensure qbx_hunting
+
+4. Configure config.lua:
+   - Zone: hunting zone center and radius.
+   - Ranger / Butcher: NPC coordinates.
+   - Deer.spawns: deer spawn points inside the zone. The z value is snapped to the ground by the client that controls the deer.
+   - HuntingWeapons: which weapons count as a hunting rifle. The default is WEAPON_SNIPERRIFLE and WEAPON_MUSKET.
+   - Prices, the fine, license duration, yields and timings.
+
+Notes:
+- Licenses are stored in the database.
+- Carcass, kill and skinning state is kept in memory only. It is cleared when the resource restarts. Deer this resource spawned are deleted when it stops.
+- Kills are detected server-side from weaponDamageEvent. They are verified with GetPedSourceOfDeath and GetPedCauseOfDeath.
+- Active skinning sessions are revalidated server-side once per second. This checks distance, whether the player is in a vehicle, and the timeout. It is sampled, not continuous.
