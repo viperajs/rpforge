@@ -59,7 +59,13 @@ BROKEN = SECURE.replace("if not Player then return end\n    local cid", "if Play
 
 
 def run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+    # A private loop: other suites call asyncio.run(), which leaves no current
+    # loop behind, so get_event_loop() would fail when suites share a process.
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
 
 
 def files_of(raw):
