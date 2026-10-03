@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Optional
 
 # Tier key → Anthropic model + credit cost + output-token ceiling + effort.
-#   standard  → Sonnet 5.5 at medium effort. MUST stay 1 credit. Moved from
+#   standard  → Sonnet 5.5 at low effort. MUST stay 1 credit. Moved from
 #               Sonnet 4.6 on 2026-09-30. Sonnet 5.5 is cheaper per token ($2/$10
 #               vs $3/$15), so a worst-case run at the unchanged 16k ceiling —
 #               cold cache + one validation retry — is ~$0.45 real spend, down
@@ -60,6 +60,10 @@ from typing import Optional
 # "medium" (Anthropic's starting level for coding on Sonnet 5.5, whose levels are
 # recalibrated from earlier Sonnets) rather than raising the ceiling, which would
 # push a worst-case 1-credit run past what a credit nets.
+# Lowered medium → low on 2026-10-03: the benchmark smoke run (benchmarks/results/
+# 2026-10-03) still hit 16384 on the medium and hard tasks with only 8-12 KB of
+# code written — thinking took most of the budget. Raising the ceiling is still
+# ruled out by the per-credit cost (16k output + the retry ≈ €0.30, the floor).
 # On Opus 5.5 thinking is always on (it cannot be disabled — {type: "disabled"} is a 400) and reasoning tokens
 # are billed as output AND consume the same max_tokens budget. Opus 5.5's API
 # default effort is "medium", so Pro must keep sending effort explicitly. Use
@@ -68,7 +72,7 @@ from typing import Optional
 # the 64k cap) so less of the budget goes to reasoning and more to code. medium
 # is also the API default, but it stays explicit so the choice is visible here.
 TIERS = {
-    "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": "medium"},
+    "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": "low"},
     "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
     "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 64000, "effort": "medium"},
 }
@@ -167,7 +171,7 @@ def model_max_tokens(model: Optional[str]) -> int:
 def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
     None to omit output_config entirely. Unknown models → None (default surface),
-    matching Advanced today. Standard (Sonnet 5.5) returns "medium", Pro (Opus 5.5)
+    matching Advanced today. Standard (Sonnet 5.5) returns "low", Pro (Opus 5.5)
     "medium"."""
     for cfg in TIERS.values():
         if cfg["model"] == model:
