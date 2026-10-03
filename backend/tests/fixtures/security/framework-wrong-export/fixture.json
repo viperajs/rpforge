@@ -1,0 +1,6 @@
+{
+  "rule": "framework-wrong-export",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "ESX's export name used on qb-core."
+}

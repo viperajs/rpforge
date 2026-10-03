@@ -318,6 +318,7 @@ function DetailModal({ gen, onClose }: { gen: Generation | null; onClose: () => 
             generationId={gen.id}
             framework={result.to_framework || result.framework}
             resourceName={gen.resource_name}
+            verification={result.verification}
           />
         )}
 

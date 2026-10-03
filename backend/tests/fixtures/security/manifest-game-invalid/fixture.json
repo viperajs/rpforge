@@ -1,0 +1,6 @@
+{
+  "rule": "manifest-game-invalid",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "game 'gtav' instead of 'gta5'."
+}

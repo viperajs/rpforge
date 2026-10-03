@@ -1,0 +1,223 @@
+"""Tests for benchmarks/run_benchmark.py — the harness, never a real model call.
+
+  * the task set: 30 tasks, the framework/difficulty mix, identical prompts;
+  * systems: missing keys/models/prices are skipped with a reason;
+  * the budget guard reserves the worst case and hard-stops;
+  * scoring + metrics + report on canned outputs (fake callers), including
+    the "where RPForge loses" section;
+  * the OpenAI-compatible adapter's request/response shape (mock transport).
+
+Run directly:  python3 tests/test_benchmark_harness.py
+"""
+import asyncio
+import json
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "benchmarks"))
+
+import run_benchmark as rb  # noqa: E402
+
+MANIFEST = ("-- === fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\n"
+            "shared_scripts { '@ox_lib/init.lua', 'config.lua' }\nserver_scripts { 'server.lua' }\n"
+            "client_scripts { 'client.lua' }\ndependencies { 'es_extended', 'ox_lib' }\n")
+CONFIG = "-- === config.lua ===\nConfig = { Price = 5, Counter = vector3(1.0, 2.0, 3.0) }\n"
+CLIENT = "-- === client.lua ===\nRegisterCommand('coffee', function() TriggerServerEvent('coffee:buy') end, false)\n"
+SECURE = MANIFEST + CONFIG + CLIENT + """-- === server.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+RegisterNetEvent('coffee:buy', function()
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    if not xPlayer then return end
+    if #(GetEntityCoords(GetPlayerPed(src)) - Config.Counter) > 3.0 then return end
+    local cash = xPlayer.getAccount('money')
+    if not cash or cash.money < Config.Price then return end
+    xPlayer.removeAccountMoney('money', Config.Price)
+    xPlayer.addInventoryItem('coffee', 1)
+end)
+"""
+INSECURE = MANIFEST + CONFIG + CLIENT + """-- === server.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+RegisterNetEvent('coffee:buy', function(price)
+    local xPlayer = ESX.GetPlayerFromId(source)
+    xPlayer.removeAccountMoney('money', price)
+    xPlayer.addInventoryItem('coffee', 1)
+end)
+"""
+BROKEN = SECURE.replace("if not xPlayer then return end", "if xPlayer != nil then return end")
+
+
+def run(coro):
+    return asyncio.get_event_loop().run_until_complete(coro)
+
+
+def fake_systems():
+    env = {"ANTHROPIC_API_KEY": "test"}
+    return [s for s in rb.build_systems(env) if s.name in ("rpforge-standard", "claude-raw")]
+
+
+class TaskSetTest(unittest.TestCase):
+    def setUp(self):
+        self.tasks = rb.load_tasks()
+
+    def test_thirty_mixed_tasks(self):
+        self.assertEqual(len(self.tasks), 30)
+        self.assertEqual(Counter(t["difficulty"] for t in self.tasks), {"easy": 10, "medium": 10, "hard": 10})
+        self.assertEqual(set(t["framework"] for t in self.tasks), {"QBCore", "ESX", "Qbox", "Standalone"})
+        self.assertTrue(all(c >= 7 for c in Counter(t["framework"] for t in self.tasks).values()))
+        self.assertEqual(sum(1 for t in self.tasks if t["smoke"]), 3)
+
+    def test_prompt_is_the_description_plus_the_shared_template(self):
+        templates = set()
+        for t in self.tasks:
+            self.assertIn(t["description"], t["prompt"])
+            templates.add(t["prompt"].replace(t["description"], "{desc}").split("\n", 1)[1])
+        self.assertEqual(len(templates), 1)   # one template for every task and system
+
+
+class SystemsTest(unittest.TestCase):
+    def test_no_keys_means_everything_is_skipped_with_a_reason(self):
+        systems = rb.build_systems({})
+        self.assertTrue(all(not s.available and s.skip_reason for s in systems))
+        names = {s.name for s in systems}
+        self.assertTrue({"rpforge-standard", "rpforge-2.0", "claude-raw", "openai-raw"} <= names)
+
+    def test_raw_claude_uses_the_rpforge_2_model(self):
+        systems = {s.name: s for s in rb.build_systems({"ANTHROPIC_API_KEY": "k"})}
+        self.assertEqual(systems["claude-raw"].model, systems["rpforge-2.0"].model)
+        self.assertTrue(systems["claude-raw"].available)
+
+    def test_other_providers_need_model_and_price(self):
+        s = {x.name: x for x in rb.build_systems({"OPENAI_API_KEY": "k"})}["openai-raw"]
+        self.assertIn("BENCH_OPENAI_MODEL", s.skip_reason)
+        s = {x.name: x for x in rb.build_systems({"OPENAI_API_KEY": "k", "BENCH_OPENAI_MODEL": "m"})}["openai-raw"]
+        self.assertIn("USD_PER_MTOK", s.skip_reason)
+        s = {x.name: x for x in rb.build_systems({"OPENAI_API_KEY": "k", "BENCH_OPENAI_MODEL": "m",
+                                                  "BENCH_OPENAI_USD_PER_MTOK_IN": "1",
+                                                  "BENCH_OPENAI_USD_PER_MTOK_OUT": "2"})}["openai-raw"]
+        self.assertTrue(s.available)
+        self.assertEqual(s.token_param, "max_completion_tokens")
+
+
+class BudgetTest(unittest.TestCase):
+    def test_estimates(self):
+        task = rb.load_tasks()[0]
+        for system in rb.build_systems({"ANTHROPIC_API_KEY": "k"})[:3]:
+            expected, worst = rb.estimate_call(system, task)
+            self.assertGreater(worst, expected)
+        estimate = rb.estimate_run(rb.build_systems({}), rb.load_tasks())
+        self.assertGreater(estimate["total_worst_usd"], estimate["total_expected_usd"])
+
+    def test_hard_stop_reserves_the_worst_case(self):
+        tasks = [t for t in rb.load_tasks() if t["smoke"]]
+        calls = []
+
+        async def caller(system, task):
+            calls.append((system.name, task["id"]))
+            return {"first": {"raw": SECURE, "truncated": False, "usage": {"input_tokens": 1000, "output_tokens": 1000}},
+                    "final_raw": SECURE, "final_files": None, "final_truncated": False,
+                    "usage": {"input_tokens": 1000, "output_tokens": 1000}, "retried": False, "error": None}
+
+        with tempfile.TemporaryDirectory() as out:
+            results, spent, stop = run(rb.run_tasks(fake_systems(), tasks, Path(out), max_usd=0.5, caller=caller))
+        # Standard's worst case fits; raw Claude's 64k-token worst case does not.
+        self.assertEqual(calls, [("rpforge-standard", tasks[0]["id"])])
+        self.assertIn("would exceed", stop)
+        self.assertLess(spent, 0.5)
+
+
+class ScoringTest(unittest.TestCase):
+    def test_wrong_framework_is_not_a_pass(self):
+        score = run(rb.score_output(SECURE, "QBCore", "p", False))
+        self.assertIn("framework-wrong-export", score["rules"])
+        self.assertFalse(score["pass"])
+
+    def test_scores(self):
+        good = run(rb.score_output(SECURE, "ESX", "p", False))
+        self.assertTrue(good["works"] and good["pass"])
+        bad = run(rb.score_output(INSECURE, "ESX", "p", False))
+        self.assertTrue(bad["works"])
+        self.assertFalse(bad["pass"])
+        self.assertIn("client-trusted-value", bad["rules"])
+        broken = run(rb.score_output(BROKEN, "ESX", "p", False))
+        self.assertFalse(broken["works"])
+        self.assertEqual(broken["compile_errors"], 1)
+        cut = run(rb.score_output(SECURE, "ESX", "p", True))
+        self.assertFalse(cut["works"])
+
+    def test_report_shows_where_rpforge_loses(self):
+        # The canned outputs are ESX resources, so use ESX tasks (on a QBCore
+        # task they are rightly flagged as the wrong framework).
+        tasks = [t for t in rb.load_tasks() if t["framework"] == "ESX"][:2]
+
+        async def caller(system, task):
+            first = INSECURE if system.kind == "rpforge" else SECURE
+            final = INSECURE if system.kind == "rpforge" else SECURE
+            usage = {"input_tokens": 2000, "output_tokens": 3000}
+            return {"first": {"raw": first, "truncated": False, "usage": usage}, "final_raw": final,
+                    "final_files": None, "final_truncated": False, "usage": usage,
+                    "retried": system.kind == "rpforge", "error": None}
+
+        systems = fake_systems()
+        with tempfile.TemporaryDirectory() as out:
+            results, spent, stop = run(rb.run_tasks(systems, tasks, Path(out), max_usd=100, caller=caller))
+            self.assertTrue((Path(out) / "raw" / tasks[0]["id"] / "claude-raw.first.txt").exists())
+        self.assertIsNone(stop)
+        summary = rb.summarize(systems, results)
+        self.assertEqual(summary["claude-raw"]["pass_rate_after_retry"], 1.0)
+        self.assertEqual(summary["rpforge-standard"]["pass_rate_after_retry"], 0.0)
+        self.assertIsNotNone(summary["claude-raw"]["cost_eur_per_working_script"])
+        estimate = rb.estimate_run(systems, rb.load_tasks())
+        meta = {"date": "d", "mode": "test", "git_commit": "c", "tasks_file": "t", "usd_to_eur": 0.86,
+                "max_usd": 100, "lint_tools": ["x"], "boot": "skipped"}
+        report = rb.render_report(meta, systems, tasks, results, summary, estimate, [])
+        self.assertIn("## Where RPForge loses", report)
+        self.assertIn("passed while RPForge did not", report)
+        self.assertIn(tasks[0]["id"], report)
+        self.assertIn("Home-field bias", report)
+
+    def test_report_without_any_run_makes_no_claims(self):
+        systems = rb.build_systems({})
+        tasks = [t for t in rb.load_tasks() if t["smoke"]]
+        meta = {"date": "d", "mode": "smoke", "git_commit": "c", "tasks_file": "t", "usd_to_eur": 0.86,
+                "max_usd": 15, "lint_tools": ["x"], "boot": "skipped"}
+        report = rb.render_report(meta, systems, tasks, [], rb.summarize(systems, []),
+                                  rb.estimate_run(systems, rb.load_tasks()), [])
+        self.assertIn("No system was run", report)
+        self.assertIn("ANTHROPIC_API_KEY not set", report)
+        self.assertNotIn("| System | Tasks | First-try pass", report)
+
+
+class AdapterTest(unittest.TestCase):
+    def test_openai_compatible_request_and_parse(self):
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers["authorization"]
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": SECURE}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 900}})
+
+        system = {x.name: x for x in rb.build_systems({
+            "OPENAI_API_KEY": "sk-test", "BENCH_OPENAI_MODEL": "some-model",
+            "BENCH_OPENAI_USD_PER_MTOK_IN": "1", "BENCH_OPENAI_USD_PER_MTOK_OUT": "4"})}["openai-raw"]
+        text, truncated, usage = run(rb._call_openai_compatible(system, "PROMPT", transport=httpx.MockTransport(handler)))
+        self.assertEqual(seen["url"], "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(seen["auth"], "Bearer sk-test")
+        self.assertEqual(seen["body"]["messages"], [{"role": "user", "content": "PROMPT"}])
+        self.assertIn("max_completion_tokens", seen["body"])
+        self.assertEqual((text, truncated), (SECURE, False))
+        self.assertEqual(usage, {"input_tokens": 120, "output_tokens": 900})
+        self.assertAlmostEqual(rb.usage_cost_usd(system, usage), (120 * 1 + 900 * 4) / 1_000_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

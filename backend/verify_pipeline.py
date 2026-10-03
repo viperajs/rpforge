@@ -1,0 +1,169 @@
+"""Full verification of a ScriptForge generation.
+
+Runs after the existing static validation (script_validator), in this order:
+
+  1. lint      — Lua 5.4 compile check (blocking), selene, node --check
+  2. security  — security_scan rules (docs/security_rules.md)
+  3. manifest  — manifest / framework checks (security_scan, stage 'manifest')
+  4. boot      — headless FXServer in Docker (fxserver_boot; opt-in, skipped
+                 with the reason when it cannot run)
+
+The report is stored with the generation (output['verification']), drives the
+UI badge and the README section, and decides what goes back into the single
+correction retry:
+  * blocking   — Lua that does not compile: treated like a validation error
+                 (retried, and a resource that still cannot compile is not
+                 charged — it cannot run).
+  * retry      — critical/high findings: sent back in the same correction
+                 retry as validation errors. One retry total, never more, so a
+                 generation's worst-case cost (and the tier prices built on it)
+                 is unchanged. Findings never block delivery on their own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Optional
+
+import fxserver_boot
+import lua_lint
+import security_scan
+from resource_name import resource_name
+
+REPORT_VERSION = 1
+MAX_FINDINGS_STORED = 40
+MAX_RETRY_FINDINGS = 12
+RETRY_SEVERITIES = ("critical", "high")
+
+_STAGE_LABELS = {
+    "validation": "Static validation",
+    "lint": "Lint",
+    "security": "Security rules",
+    "manifest": "Manifest & framework",
+    "boot": "FXServer boot",
+}
+
+
+def _stage_status(findings: "list[dict]") -> str:
+    sevs = {f["severity"] for f in findings}
+    if sevs & {"critical", "high"}:
+        return "failed"
+    if sevs:
+        return "warn"
+    return "passed"
+
+
+def static_report(files: "list[dict]", framework: Optional[str] = None,
+                  validation_errors: Optional["list[str]"] = None, title: str = "") -> dict:
+    """Stages 1-3 (pure, fast — milliseconds) plus the validation summary.
+    The boot stage is added by verify() when it can run."""
+    files = [f for f in files or [] if (f.get("name") or "").lower() != "readme.md"]
+    slug = resource_name(title or "resource", files) if files else None
+    lint = lua_lint.run_lint(files)
+    analysis = security_scan.analyse(files, framework, slug)
+    sec = [f for f in analysis["findings"] if f["stage"] == "security"]
+    man = [f for f in analysis["findings"] if f["stage"] == "manifest"]
+    lint_findings = lint["findings"]
+
+    stages = [
+        {"id": "validation", "label": _STAGE_LABELS["validation"],
+         "status": "failed" if validation_errors else "passed",
+         "note": f"{len(validation_errors)} error(s)" if validation_errors else ""},
+        {"id": "lint", "label": _STAGE_LABELS["lint"], "status": _stage_status(lint_findings),
+         "tools": lint["tools"], "note": lint["note"]},
+        {"id": "security", "label": _STAGE_LABELS["security"], "status": _stage_status(sec),
+         "note": (f"{analysis['handlers']} client-reachable handler(s) analysed"
+                  + (f"; not analysed: {', '.join(p['file'] for p in analysis['parse_failures'])}"
+                     if analysis["parse_failures"] else ""))},
+        {"id": "manifest", "label": _STAGE_LABELS["manifest"], "status": _stage_status(man), "note": ""},
+    ]
+    findings = security_scan.sort_findings(lint_findings + sec + man)
+    return {
+        "version": REPORT_VERSION,
+        "framework": framework,
+        "stages": stages,
+        "findings": findings,
+        "validation_errors": list(validation_errors or []),
+    }
+
+
+def add_boot(report: dict, boot: dict) -> dict:
+    stage = {"id": "boot", "label": _STAGE_LABELS["boot"], "status": boot["status"],
+             "note": boot.get("note", "")}
+    if boot.get("seconds") is not None:
+        stage["seconds"] = boot["seconds"]
+    report["stages"] = [s for s in report["stages"] if s["id"] != "boot"] + [stage]
+    report["findings"] = security_scan.sort_findings(report["findings"] + boot.get("findings", []))
+    return report
+
+
+async def verify(files: "list[dict]", framework: Optional[str] = None,
+                 validation_errors: Optional["list[str]"] = None, title: str = "",
+                 boot: bool = True) -> dict:
+    """All four stages. The Docker boot runs in a worker thread so the event
+    loop keeps serving other requests while FXServer starts."""
+    report = static_report(files, framework, validation_errors, title)
+    if boot:
+        result = await asyncio.to_thread(fxserver_boot.boot_stage, files, title)
+    else:
+        result = {"status": "skipped", "note": "not run for this check", "findings": []}
+    return add_boot(report, result)
+
+
+def blocking_errors(report: dict) -> "list[str]":
+    """Lint results that mean the resource cannot run (Lua that does not
+    compile, per the real Lua 5.4 compiler). Same weight as a validation error."""
+    return [f"{f['file']} line {f['line']}: {f['message']}" if f.get("line") else f"{f['file']}: {f['message']}"
+            for f in report.get("findings", []) if f.get("blocking")]
+
+
+def retry_findings(report: dict) -> "list[dict]":
+    """Critical/high findings worth one correction attempt (blocking ones are
+    reported through blocking_errors instead)."""
+    return [f for f in report.get("findings", [])
+            if f["severity"] in RETRY_SEVERITIES and not f.get("blocking")][:MAX_RETRY_FINDINGS]
+
+
+def correction_lines(report: dict) -> "list[str]":
+    out = []
+    for f in retry_findings(report):
+        where = f.get("file") or "resource"
+        if f.get("line"):
+            where += f" line {f['line']}"
+        out.append(f"[{f['severity']}] {where} ({f['rule']}): {f['message']} Fix: {f['fix']}")
+    return out
+
+
+def score(validation_errors: "list[str]", report: dict) -> "tuple[int, int, int, int]":
+    """Lower is better. Validation and compile errors first (they decide
+    whether the output can be delivered at all), then critical, then high."""
+    c = counts(report)
+    return (len(validation_errors) + len(blocking_errors(report)), c["critical"], c["high"], c["medium"])
+
+
+def counts(report: dict) -> "dict[str, int]":
+    return security_scan.counts(report.get("findings", []))
+
+
+def _stored(f: dict) -> dict:
+    out = {k: v for k, v in f.items() if k != "blocking"}
+    if f.get("blocking"):
+        out["blocking"] = True
+    return out
+
+
+def finalize(report: dict, retried: bool = False, first: Optional[dict] = None) -> dict:
+    """The stored form: counts, capped findings, retry bookkeeping."""
+    findings = report.get("findings", [])
+    out = {
+        "version": report.get("version", REPORT_VERSION),
+        "stages": report.get("stages", []),
+        "counts": security_scan.counts(findings),
+        "findings": [_stored(f) for f in findings[:MAX_FINDINGS_STORED]],
+        "findings_total": len(findings),
+        "retried": retried,
+    }
+    if first is not None:
+        out["first_attempt"] = {"counts": security_scan.counts(first.get("findings", [])),
+                                "blocking": len(blocking_errors(first))}
+    return out

@@ -1,0 +1,6 @@
+{
+  "rule": "nui-html-injection",
+  "framework": "Standalone",
+  "severity": "medium",
+  "note": "Player text rendered with innerHTML."
+}

@@ -1,0 +1,6 @@
+{
+  "rule": "client-trusted-value",
+  "framework": "ESX",
+  "severity": "critical",
+  "note": "Price from the client (qb-inventory#461 class); safe version looks the price up in Config."
+}

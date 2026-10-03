@@ -1,0 +1,1 @@
+Config = { ShiftPay = 400 }

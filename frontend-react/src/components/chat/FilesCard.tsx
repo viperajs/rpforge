@@ -5,10 +5,12 @@ import markdown from 'highlight.js/lib/languages/markdown';
 import JSZip from 'jszip';
 import Icon from '../Icon';
 import DeployButton from '../DeployButton';
+import VerificationPanel from './VerificationPanel';
 import { useToast } from '../../lib/toast';
 import { useT } from '../../lib/i18n';
 import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
 import type { ChatFile } from '../../lib/chat';
+import type { VerificationReport } from '../../lib/verification';
 
 hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
@@ -28,13 +30,15 @@ function saveBlob(name: string, blob: Blob) {
 /** A built or converted resource: file tabs, highlighted code, copy/download,
  * whole-resource zip, and Deploy to Server. Used by the chat and the
  * Dashboard's history. */
-export default function FilesCard({ files, title, generationId, framework, resourceName }: {
+export default function FilesCard({ files, title, generationId, framework, resourceName, verification }: {
   files: ChatFile[];
   title: string;
   generationId: number | null;
   framework?: string | null;
   /** The zip's folder — the name the README's `ensure` line and Deploy use. */
   resourceName?: string;
+  /** Automated checks for this generation; absent on older generations. */
+  verification?: VerificationReport | null;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -74,6 +78,7 @@ export default function FilesCard({ files, title, generationId, framework, resou
           {generationId !== null && <DeployButton generationId={generationId} compact />}
         </div>
       </div>
+      {verification?.stages?.length ? <VerificationPanel report={verification} /> : null}
       <div className="chat-files-tabs" role="tablist">
         {files.map((f, i) => (
           <button

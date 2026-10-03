@@ -1,0 +1,6 @@
+{
+  "rule": "sandbox-restricted-library",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "io.open / os.execute instead of the resource-file natives."
+}

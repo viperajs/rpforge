@@ -1,0 +1,6 @@
+{
+  "rule": "internal-event-net-exposed",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "Server-only event exposed with RegisterNetEvent (Cfx secure-events doc)."
+}

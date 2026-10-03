@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { apiFetch, streamSSE, type SSEEvent } from './api';
+import type { VerificationReport } from './verification';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
@@ -25,6 +26,8 @@ export interface ChatMessage {
   /** The folder name the README's `ensure` line and Deploy to Server use. */
   resource_name?: string;
   credits_charged?: number;
+  /** build/convert: the automated checks (absent on older generations). */
+  verification?: VerificationReport;
 }
 
 export interface ConversationSummary {

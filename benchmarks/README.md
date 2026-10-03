@@ -1,0 +1,73 @@
+# ScriptForge benchmark
+
+Answers one question honestly: does ScriptForge produce better FiveM resources
+than asking a model directly — and at what cost?
+
+## What it compares
+
+| System | What runs |
+|---|---|
+| `rpforge-standard` | The production ScriptForge pipeline on the Standard tier (`claude-sonnet-5-5`): system prompt, request preprocessing, static validation + verification, one correction retry |
+| `rpforge-2.0` | The same pipeline on RPForge 2.0 (`claude-opus-5-5`) |
+| `claude-raw` | `claude-opus-5-5` — the RPForge 2.0 model — with the prompt as the only message: no system prompt, no retry |
+| `openai-raw`, `gemini-raw`, `mistral-raw`, `deepseek-raw`, `xai-raw` | The prompt as the only message, through each provider's OpenAI-compatible API |
+
+A system runs only when its key is set (`ANTHROPIC_API_KEY` for the first
+three). Non-Anthropic systems additionally need `BENCH_<PROVIDER>_MODEL` and
+`BENCH_<PROVIDER>_USD_PER_MTOK_IN/OUT` — no model name or price is guessed.
+Missing systems are listed in the report with the reason.
+
+## Tasks
+
+`tasks.jsonl` — 30 tasks: QBCore 8, ESX 8, Qbox 7, Standalone 7; 10 easy, 10
+medium, 10 hard. Each line stores the exact `prompt` string every system
+receives (one shared template + the task description). Three tasks are flagged
+`"smoke": true`.
+
+## Scoring
+
+Every output goes through `backend/verify_pipeline.py`, the same checks
+ScriptForge runs on its own generations:
+
+- Lua 5.4 compile check (FiveM's CfxLua extensions rewritten first), selene
+  lints when installed, `node --check` on NUI JavaScript;
+- the security rules in `docs/security_rules.md` and the manifest/framework checks;
+- a headless FXServer boot when `RPFORGE_FXSERVER_BOOT=1`, `FXSERVER_IMAGE` and
+  `FXSERVER_LICENSE_KEY` are set (local container, stub dependencies).
+
+**works** = usable and complete (fxmanifest + ≥2 files, nothing truncated, every
+manifest-referenced file present), Lua compiles, NUI JS parses, valid `game`,
+no FXServer console error when the boot ran. **pass** = works and no
+critical/high finding. RPForge's own style validator is recorded but never
+decides pass/fail.
+
+Metrics per system: first-try pass rate, pass rate after retry (equal to first
+try for systems without a retry loop), works rates, critical+high findings per
+script, cost per working script (EUR), total cost, retries, tokens, time.
+
+## Running
+
+```bash
+python3 benchmarks/run_benchmark.py --estimate-only   # cost estimate for all 30 tasks, no calls
+python3 benchmarks/run_benchmark.py                   # 3-task smoke run
+python3 benchmarks/run_benchmark.py --full            # all 30 tasks (real money)
+python3 benchmarks/run_benchmark.py --systems rpforge-standard,claude-raw
+```
+
+`BENCH_MAX_USD` (default 15) is a hard stop: before each model call the runner
+reserves that call's worst case (its full output ceiling, plus a retry for
+RPForge) and stops for good if the reservation would cross the budget. Spend is
+settled from real token usage.
+
+Results land in `results/<date>/`: `raw/` (every model response — `*.first.txt`
+is the first response, `*.final.txt` what an RPForge retry delivered instead),
+`scores.json` and `report.md`.
+
+## Ground rules
+
+- Same prompt for every system; the report prints each prompt's sha256 prefix.
+- Every task is shown, including the ones RPForge loses ("Where RPForge loses").
+- The report states its limitations — most importantly that RPForge's rules and
+  system prompt come from the same team (home-field bias), that static analysis
+  is not proof, and that one sample per task is not significance.
+- Nothing runs against a live game server or anyone else's resources.

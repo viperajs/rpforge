@@ -1,3 +1,5 @@
+import type { VerificationReport } from './lib/verification';
+
 export interface LoreOutput {
   title: string;
   tags?: string[];
@@ -12,6 +14,7 @@ export interface ScriptOutput {
   truncated?: boolean;
   validated?: boolean;
   validation_errors?: string[];
+  verification?: VerificationReport;   // automated checks; absent on older generations
   model?: string;   // Anthropic model id that produced this resource
 }
 
@@ -32,6 +35,7 @@ export interface ConvertOutput {
   truncated?: boolean;
   validated?: boolean;
   validation_errors?: string[];
+  verification?: VerificationReport;   // automated checks; absent on older generations
   model?: string;   // Anthropic model id that produced this conversion
 }
 
