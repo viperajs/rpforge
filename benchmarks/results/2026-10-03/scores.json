@@ -1,0 +1,310 @@
+{
+  "meta": {
+    "date": "2026-10-03",
+    "mode": "smoke (3 tasks)",
+    "git_commit": "55ae528",
+    "tasks_file": "benchmarks/tasks.jsonl",
+    "task_ids": [
+      "qb-fishing-job",
+      "esx-coffee-shop",
+      "qbx-hunting"
+    ],
+    "max_usd": 15.0,
+    "spent_usd": 0.0,
+    "spent_eur": 0.0,
+    "usd_to_eur": 0.86,
+    "hard_stop": null,
+    "lint_tools": [
+      "Lua 5.4 compiler (lupa)",
+      "selene 0.31.0"
+    ],
+    "boot": "skipped (no Cfx.re license key configured \u2014 FXServer will not start without one)",
+    "prompt_hashes": {
+      "qb-fishing-job": "5ed53cb64d21",
+      "esx-coffee-shop": "aff44693a880",
+      "qbx-hunting": "051f8b9a13b8"
+    }
+  },
+  "systems": [
+    {
+      "name": "rpforge-standard",
+      "label": "RPForge Standard",
+      "kind": "rpforge",
+      "model": "claude-sonnet-5-5",
+      "available": false,
+      "skip_reason": "ANTHROPIC_API_KEY not set",
+      "max_tokens": 16384,
+      "price_usd_per_mtok": [
+        2.0,
+        10.0
+      ]
+    },
+    {
+      "name": "rpforge-2.0",
+      "label": "RPForge 2.0",
+      "kind": "rpforge",
+      "model": "claude-opus-5-5",
+      "available": false,
+      "skip_reason": "ANTHROPIC_API_KEY not set",
+      "max_tokens": 64000,
+      "price_usd_per_mtok": [
+        4.0,
+        20.0
+      ]
+    },
+    {
+      "name": "claude-raw",
+      "label": "Raw Claude (claude-opus-5-5, no system prompt)",
+      "kind": "anthropic",
+      "model": "claude-opus-5-5",
+      "available": false,
+      "skip_reason": "ANTHROPIC_API_KEY not set",
+      "max_tokens": 64000,
+      "price_usd_per_mtok": [
+        4.0,
+        20.0
+      ]
+    },
+    {
+      "name": "openai-raw",
+      "label": "Raw OpenAI",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "OPENAI_API_KEY not set",
+      "max_tokens": 32000,
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "gemini-raw",
+      "label": "Raw Gemini",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "GEMINI_API_KEY / GOOGLE_API_KEY not set",
+      "max_tokens": 32000,
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "mistral-raw",
+      "label": "Raw Mistral",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "MISTRAL_API_KEY not set",
+      "max_tokens": 32000,
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "deepseek-raw",
+      "label": "Raw DeepSeek",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "DEEPSEEK_API_KEY not set",
+      "max_tokens": 32000,
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "xai-raw",
+      "label": "Raw xAI",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "XAI_API_KEY not set",
+      "max_tokens": 32000,
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    }
+  ],
+  "results": [],
+  "summary": {
+    "rpforge-standard": {
+      "label": "RPForge Standard",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "rpforge-2.0": {
+      "label": "RPForge 2.0",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "claude-raw": {
+      "label": "Raw Claude (claude-opus-5-5, no system prompt)",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "openai-raw": {
+      "label": "Raw OpenAI",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "gemini-raw": {
+      "label": "Raw Gemini",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "mistral-raw": {
+      "label": "Raw Mistral",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "deepseek-raw": {
+      "label": "Raw DeepSeek",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "xai-raw": {
+      "label": "Raw xAI",
+      "ran": 0,
+      "api_errors": 0
+    }
+  },
+  "estimate_full_run": {
+    "tasks": 30,
+    "rows": [
+      {
+        "system": "rpforge-standard",
+        "label": "RPForge Standard",
+        "available": false,
+        "expected_usd": 3.31,
+        "worst_usd": 11.19,
+        "note": ""
+      },
+      {
+        "system": "rpforge-2.0",
+        "label": "RPForge 2.0",
+        "available": false,
+        "expected_usd": 6.95,
+        "worst_usd": 85.23,
+        "note": ""
+      },
+      {
+        "system": "claude-raw",
+        "label": "Raw Claude (claude-opus-5-5, no system prompt)",
+        "available": false,
+        "expected_usd": 6.62,
+        "worst_usd": 38.42,
+        "note": ""
+      },
+      {
+        "system": "openai-raw",
+        "label": "Raw OpenAI",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "gemini-raw",
+        "label": "Raw Gemini",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "mistral-raw",
+        "label": "Raw Mistral",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "deepseek-raw",
+        "label": "Raw DeepSeek",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "xai-raw",
+        "label": "Raw xAI",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      }
+    ],
+    "total_expected_usd": 16.88,
+    "total_worst_usd": 134.84,
+    "total_expected_available_usd": 0,
+    "assumptions": {
+      "expected_output_tokens": {
+        "easy": 5000,
+        "medium": 10000,
+        "hard": 18000
+      },
+      "chars_per_token": 4.0,
+      "input_pricing": "list price, no prompt-cache discount (conservative)",
+      "expected_assumes": "no correction retry",
+      "worst_assumes": "every call hits its output ceiling; RPForge also retries once"
+    }
+  },
+  "scorer_self_check": [
+    {
+      "resource": "generated/rpf_bankheist",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 2
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_bankheist_esx",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 1
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_hud",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 2,
+        "low": 1
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_mdt",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 1
+      },
+      "boot": "skipped"
+    }
+  ]
+}
