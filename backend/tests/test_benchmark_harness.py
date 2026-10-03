@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from unittest import mock
 from pathlib import Path
 
 import httpx
@@ -180,9 +181,14 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(summary["rpforge-standard"]["pass_rate_after_retry"], 0.0)
         self.assertIsNotNone(summary["claude-raw"]["cost_eur_per_working_script"])
         estimate = rb.estimate_run(systems, rb.load_tasks())
+        estimate["measured"] = rb.measured_estimate(systems, results, rb.load_tasks())
         meta = {"date": "d", "mode": "test", "git_commit": "c", "tasks_file": "t", "usd_to_eur": 0.86,
-                "max_usd": 100, "lint_tools": ["x"], "boot": "skipped"}
+                "max_usd": 100, "lint_tools": ["x"], "boot": "skipped", "spent_usd": spent,
+                "spent_eur": spent * 0.86, "hard_stop": None}
         report = rb.render_report(meta, systems, tasks, results, summary, estimate, [])
+        self.assertIn("From this run's real spend", report)
+        self.assertIn("| System | Model | Request settings | Status |", report)
+        self.assertIn("no effort parameter (API default)", report)
         self.assertIn("## Where RPForge loses", report)
         self.assertIn("passed while RPForge did not", report)
         self.assertIn(tasks[0]["id"], report)
@@ -198,6 +204,80 @@ class ScoringTest(unittest.TestCase):
         self.assertIn("No system was run", report)
         self.assertIn("ANTHROPIC_API_KEY not set", report)
         self.assertNotIn("| System | Tasks | First-try pass", report)
+
+
+class ErrorsAndMeasuredCostTest(unittest.TestCase):
+    def test_api_error_on_the_retry_keeps_the_first_response_and_its_cost(self):
+        system = {s.name: s for s in rb.build_systems({"ANTHROPIC_API_KEY": "k"})}["rpforge-standard"]
+        task = [t for t in rb.load_tasks() if t["framework"] == "ESX"][0]
+        usage = {"input_tokens": 3000, "output_tokens": 4000}
+
+        async def first_call(messages, model=None, **kwargs):
+            return INSECURE, False, dict(usage)
+
+        async def retry_fails(*args, **kwargs):
+            raise RuntimeError("overloaded_error")
+
+        with mock.patch.object(rb.ai_generator, "_claude_complete", first_call), \
+                mock.patch.object(rb.ai_generator, "_finish_script", retry_fails), \
+                tempfile.TemporaryDirectory() as out:
+            record = run(rb.run_one(system, task, Path(out)))
+            saved = (Path(out) / "raw" / task["id"] / "rpforge-standard.first.txt").read_text(encoding="utf-8")
+        self.assertEqual(record["status"], "error")
+        self.assertIn("overloaded_error", record["error"])
+        self.assertEqual(saved, INSECURE)
+        self.assertGreater(record["cost_usd"], 0)
+        self.assertEqual(record["cost_usd"], round(rb.usage_cost_usd(system, usage), 4))
+
+    def test_errors_are_listed_and_their_spend_counted(self):
+        tasks = [t for t in rb.load_tasks() if t["framework"] == "ESX"][:1]
+
+        async def caller(system, task):
+            if system.kind == "anthropic":
+                raise RuntimeError("overloaded_error")
+            usage = {"input_tokens": 2000, "output_tokens": 3000}
+            return {"first": {"raw": SECURE, "truncated": False, "usage": usage}, "final_raw": SECURE,
+                    "final_files": None, "final_truncated": False, "usage": usage, "retried": False,
+                    "error": None}
+
+        systems = fake_systems()
+        with tempfile.TemporaryDirectory() as out:
+            results, spent, stop = run(rb.run_tasks(systems, tasks, Path(out), max_usd=100, caller=caller))
+        summary = rb.summarize(systems, results)
+        self.assertEqual(summary["claude-raw"], {"label": systems[-1].label, "ran": 0, "api_errors": 1})
+        meta = {"date": "d", "mode": "test", "git_commit": "c", "tasks_file": "t", "usd_to_eur": 0.86,
+                "max_usd": 100, "lint_tools": ["x"], "boot": "skipped", "spent_usd": spent,
+                "spent_eur": spent * 0.86, "hard_stop": None}
+        report = rb.render_report(meta, systems, tasks, results, summary, rb.estimate_run(systems, rb.load_tasks()), [])
+        self.assertIn("API errors (excluded from the rates above", report)
+        self.assertIn("API error on all 1 attempted task(s)", report)
+        self.assertIn(f"Spent: ${spent:.2f}", report)
+
+    def test_measured_estimate_scales_real_spend_by_difficulty(self):
+        systems = fake_systems()
+        tasks = rb.load_tasks()
+        one_per_difficulty = {}
+        for t in tasks:
+            one_per_difficulty.setdefault(t["difficulty"], t)
+        cost = {"easy": 0.1, "medium": 0.2, "hard": 0.4}
+        results = [{"system": "claude-raw", "task": t["id"], "status": "ok", "cost_usd": cost[d]}
+                   for d, t in one_per_difficulty.items()]
+        # An API error is not a measurement.
+        results.append({"system": "rpforge-standard", "task": one_per_difficulty["easy"]["id"],
+                        "status": "error", "cost_usd": 9.0})
+        measured = rb.measured_estimate(systems, results, tasks)
+        self.assertEqual([r["system"] for r in measured["rows"]], ["claude-raw"])
+        self.assertAlmostEqual(measured["rows"][0]["full_run_usd"], 10 * (0.1 + 0.2 + 0.4))
+        self.assertEqual(measured["rows"][0]["tasks_on_assumption"], 0)
+        self.assertIsNone(rb.measured_estimate(systems, [], tasks))
+
+    def test_budget_advice_includes_the_largest_reservation(self):
+        estimate = rb.estimate_run(fake_systems(), rb.load_tasks())
+        self.assertGreater(estimate["largest_call_worst_usd"], 0)
+        meta = {"date": "d", "mode": "smoke", "git_commit": "c", "tasks_file": "t", "usd_to_eur": 0.86,
+                "max_usd": 1, "lint_tools": ["x"], "boot": "skipped"}
+        report = rb.render_report(meta, fake_systems(), [], [], rb.summarize(fake_systems(), []), estimate, [])
+        self.assertIn("the largest single-call reservation", report)
 
 
 class AdapterTest(unittest.TestCase):

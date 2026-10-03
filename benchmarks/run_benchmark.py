@@ -86,7 +86,7 @@ class System:
                  price_in: Optional[float] = None, price_out: Optional[float] = None,
                  max_tokens: int = 0, calls_worst: int = 1, tier: Optional[str] = None,
                  base_url: str = "", key: Optional[str] = None, token_param: str = "max_tokens",
-                 skip_reason: Optional[str] = None):
+                 skip_reason: Optional[str] = None, settings: str = ""):
         self.name = name
         self.label = label
         self.kind = kind            # rpforge | anthropic | openai_compat
@@ -100,6 +100,7 @@ class System:
         self.key = key
         self.token_param = token_param
         self.skip_reason = skip_reason
+        self.settings = settings    # what the request sends, for the report
 
     @property
     def available(self) -> bool:
@@ -108,7 +109,8 @@ class System:
     def describe(self) -> dict:
         return {"name": self.name, "label": self.label, "kind": self.kind, "model": self.model,
                 "available": self.available, "skip_reason": self.skip_reason,
-                "max_tokens": self.max_tokens, "price_usd_per_mtok": [self.price_in, self.price_out]}
+                "max_tokens": self.max_tokens, "settings": self.settings,
+                "price_usd_per_mtok": [self.price_in, self.price_out]}
 
 
 def _anthropic_price(model: str) -> "tuple[float, float]":
@@ -139,14 +141,20 @@ def build_systems(env: Optional[dict] = None) -> "list[System]":
                               ("rpforge-2.0", "RPForge 2.0", "pro")):
         model = model_tiers.tier_model(tier)
         pin, pout = _anthropic_price(model)
+        max_tokens = model_tiers.model_max_tokens(model)
+        effort = model_tiers.model_effort(model)
         systems.append(System(name, label, "rpforge", model, price_in=pin, price_out=pout,
-                              max_tokens=model_tiers.model_max_tokens(model), calls_worst=2, tier=tier,
-                              skip_reason=anthropic_missing))
+                              max_tokens=max_tokens, calls_worst=2, tier=tier,
+                              skip_reason=anthropic_missing,
+                              settings=(f"RPForge system prompt + request preprocessing; max_tokens {max_tokens}; "
+                                        f"effort {effort or 'not sent'}; verification + one correction retry")))
     pro_model = model_tiers.tier_model("pro")
     pin, pout = _anthropic_price(pro_model)
     systems.append(System("claude-raw", f"Raw Claude ({pro_model}, no system prompt)", "anthropic", pro_model,
                           price_in=pin, price_out=pout, max_tokens=RAW_CLAUDE_MAX_TOKENS,
-                          skip_reason=anthropic_missing))
+                          skip_reason=anthropic_missing,
+                          settings=(f"the prompt as the only message; max_tokens {RAW_CLAUDE_MAX_TOKENS}; "
+                                    "no effort parameter (API default); no retry")))
     for name, label, key_envs, base, model_env, price_prefix, token_param in _OTHER_PROVIDERS:
         key = next((env[k] for k in key_envs if env.get(k)), None)
         model = env.get(model_env) or None
@@ -166,7 +174,8 @@ def build_systems(env: Optional[dict] = None) -> "list[System]":
         max_tokens = int(env.get(f"{price_prefix}_MAX_TOKENS") or OTHER_PROVIDER_MAX_TOKENS)
         systems.append(System(name, f"{label} ({model})" if model else label, "openai_compat", model,
                               price_in=pin, price_out=pout, max_tokens=max_tokens, base_url=base, key=key,
-                              token_param=token_param, skip_reason=reason))
+                              token_param=token_param, skip_reason=reason,
+                              settings=f"the prompt as the only message; {token_param} {max_tokens}; no retry"))
     return systems
 
 
@@ -231,9 +240,11 @@ def estimate_run(systems: "list[System]", tasks: "list[dict]") -> dict:
         rows.append({"system": s.name, "label": s.label, "available": s.available,
                      "expected_usd": round(exp, 2), "worst_usd": round(worst, 2), "note": ""})
     priced = [r for r in rows if r["expected_usd"] is not None]
+    call_worst = [estimate_call(s, t)[1] for s in systems if s.price_in is not None for t in tasks]
     return {
         "tasks": len(tasks),
         "rows": rows,
+        "largest_call_worst_usd": round(max(call_worst), 2) if call_worst else 0.0,
         "total_expected_usd": round(sum(r["expected_usd"] for r in priced), 2),
         "total_worst_usd": round(sum(r["worst_usd"] for r in priced), 2),
         "total_expected_available_usd": round(sum(r["expected_usd"] for r in priced if r["available"]), 2),
@@ -245,6 +256,36 @@ def estimate_run(systems: "list[System]", tasks: "list[dict]") -> dict:
             "worst_assumes": "every call hits its output ceiling; RPForge also retries once",
         },
     }
+
+
+def measured_estimate(systems: "list[System]", results: "list[dict]", all_tasks: "list[dict]") -> Optional[dict]:
+    """Full-run cost from a run's real spend: each system's average measured
+    cost per difficulty (completed runs only, retries included), applied to
+    every task of that difficulty; a difficulty that was not measured falls
+    back to the assumed estimate. None when nothing completed."""
+    difficulty = {t["id"]: t["difficulty"] for t in all_tasks}
+    rows = []
+    for s in systems:
+        costs: "dict[str, list[float]]" = {}
+        for r in results:
+            if r["system"] == s.name and r["status"] == "ok" and r["task"] in difficulty:
+                costs.setdefault(difficulty[r["task"]], []).append(r["cost_usd"])
+        if not costs:
+            continue
+        per = {d: sum(v) / len(v) for d, v in costs.items()}
+        total, assumed = 0.0, 0
+        for t in all_tasks:
+            if t["difficulty"] in per:
+                total += per[t["difficulty"]]
+            else:
+                total += estimate_call(s, t)[0]
+                assumed += 1
+        rows.append({"system": s.name, "label": s.label,
+                     "per_difficulty_usd": {d: round(c, 4) for d, c in per.items()},
+                     "full_run_usd": round(total, 2), "tasks_on_assumption": assumed})
+    if not rows:
+        return None
+    return {"rows": rows, "total_usd": round(sum(r["full_run_usd"] for r in rows), 2)}
 
 
 # ─── scoring ─────────────────────────────────────────────────────────────────
@@ -324,6 +365,17 @@ async def _call_openai_compatible(system: System, prompt: str,
         "input_tokens": u.get("prompt_tokens", 0), "output_tokens": u.get("completion_tokens", 0)}
 
 
+class PartialRunError(Exception):
+    """An API error after the first model response arrived (the correction
+    retry's call failed). Carries that response and its usage, so the record
+    keeps what was already produced and billed."""
+
+    def __init__(self, cause: BaseException, first: dict):
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.first = first
+        self.usage = first["usage"]
+
+
 async def _run_rpforge(system: System, task: dict) -> dict:
     """The production path of generate_script, with the first model output
     kept aside so first-try quality can be scored too."""
@@ -345,6 +397,8 @@ async def _run_rpforge(system: System, task: dict) -> dict:
             return {"first": first, "final_raw": None, "final_files": None, "final_truncated": truncated,
                     "usage": total, "retried": total.get("output_tokens", 0) > usage.get("output_tokens", 0),
                     "error": str(e), "framework": resolved}
+        except Exception as e:  # the retry's API call failed
+            raise PartialRunError(e, first) from e
     finally:
         ai_generator._generation_framework.reset(token)
 
@@ -368,8 +422,17 @@ async def run_one(system: System, task: dict, out_dir: Path, caller=None) -> dic
                    "final_files": None, "final_truncated": truncated, "usage": usage, "retried": False,
                    "error": None, "framework": task["framework"]}
     except Exception as e:  # an API error is a result, not a crash
-        record.update(status="error", error=f"{type(e).__name__}: {e}"[:300], seconds=round(time.monotonic() - t0, 1),
-                      usage={}, cost_usd=0.0, cost_eur=0.0, first=None, final=None, retried=False)
+        # Keep a response that did arrive (and was billed) before the failure.
+        # A call that failed mid-stream reports no usage, so its cost is unknown.
+        first = getattr(e, "first", None)
+        usage = dict(getattr(e, "usage", None) or {})
+        if first and first.get("raw"):
+            (raw_dir / f"{system.name}.first.txt").write_text(first["raw"], encoding="utf-8")
+        cost = usage_cost_usd(system, usage) if usage else 0.0
+        error = str(e) if isinstance(e, PartialRunError) else f"{type(e).__name__}: {e}"
+        record.update(status="error", error=error[:300], seconds=round(time.monotonic() - t0, 1),
+                      usage=usage, cost_usd=round(cost, 4), cost_eur=round(cost * USD_TO_EUR, 4),
+                      first=None, final=None, retried=False)
         return record
     seconds = round(time.monotonic() - t0, 1)
     (raw_dir / f"{system.name}.first.txt").write_text(run["first"]["raw"] or "", encoding="utf-8")
@@ -501,20 +564,33 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
           "(each call reserves its worst case before it starts).",
           "- No live game server or third-party resource is touched. The FXServer boot (when enabled) "
           "is a local container with stub dependencies.", ""]
-    L += ["## Systems", "", "| System | Model | Status |", "|---|---|---|"]
+    L += ["## Systems", "", "| System | Model | Request settings | Status |", "|---|---|---|---|"]
     for s in systems:
-        status = (f"ran {summary[s.name]['ran']} task(s)" if summary.get(s.name, {}).get("ran")
-                  else (f"skipped — {s.skip_reason}" if s.skip_reason else "not run"))
-        L.append(f"| {s.label} | `{s.model or '—'}` | {status} |")
+        m = summary.get(s.name, {})
+        if m.get("ran"):
+            status = f"ran {m['ran']} task(s)" + (f", {m['api_errors']} API error(s)" if m.get("api_errors") else "")
+        elif m.get("api_errors"):
+            status = f"API error on all {m['api_errors']} attempted task(s)"
+        else:
+            status = f"skipped — {s.skip_reason}" if s.skip_reason else "not run"
+        L.append(f"| {s.label} | `{s.model or '—'}` | {s.settings or '—'} | {status} |")
     L.append("")
     L += [f"Pipeline on this machine: lint = {', '.join(meta['lint_tools'])}; "
           f"FXServer boot = {meta['boot']}.", ""]
 
     L += ["## Results", ""]
-    if not ran:
+    errors = [r for r in results if r["status"] == "error"]
+    if meta.get("spent_usd") is not None and results:
+        L += [f"Spent: ${meta['spent_usd']:.2f} (≈ €{meta['spent_eur']:.2f}) of the ${meta['max_usd']:.2f} budget.", ""]
+    if meta.get("hard_stop"):
+        L += [f"**Budget hard stop:** {meta['hard_stop']}.", ""]
+    if not results:
         L += ["**No system was run**, so this report contains no model results and supports no "
               "comparison between systems. The harness, the identical prompts, the budget guard and the "
               "scoring pipeline were exercised; supply the keys listed above to collect data.", ""]
+    elif not ran:
+        L += ["**No run completed**: every call ended in an API error (listed below), so there are no "
+              "results to compare.", ""]
     else:
         L += ["| System | Tasks | First-try pass | Pass after retry | Works after retry | "
               "Critical+high / script | Cost / working script | Total cost | Retries | Avg time |",
@@ -528,6 +604,12 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
         L.append("")
         L += [f"Sample size: {len(tasks)} task(s), one run each. Differences of a task or two are noise "
               "at this size; no statistical significance is claimed.", ""]
+    if errors:
+        labels = {s.name: s.label for s in systems}
+        L += ["API errors (excluded from the rates above; the cost counts only responses that arrived "
+              "before the error — a call that failed mid-stream may still have been billed):", ""]
+        L += [f"- `{r['task']}` / {labels.get(r['system'], r['system'])}: {r['error']} — {_eur(r['cost_eur'])}"
+              for r in errors] + [""]
 
     L += ["## Every task", "", "| Task | Framework | Difficulty | Prompt | " + " | ".join(s.label for s in systems) + " |",
           "|---|---|---|---|" + "---|" * len(systems)]
@@ -561,10 +643,25 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
           "structurally complete — not \"starts on a server\".",
           "- Client scripts and event handlers are never executed; behaviour is not tested.", ""]
 
-    L += ["## Full-run cost estimate", "",
-          f"For all {estimate['tasks']} tasks — **an estimate from assumed token counts, not a "
-          "measurement** (no run with real usage exists yet):", "",
-          "| System | Expected (no retries) | Worst case | Available now |", "|---|---|---|---|"]
+    measured = estimate.get("measured")
+    L += ["## Full-run cost estimate", ""]
+    if measured:
+        L += [f"**From this run's real spend:** each system's measured cost for a task of each difficulty, "
+              f"applied to all {estimate['tasks']} tasks. One measured task per difficulty, so treat it as "
+              "rough.", "",
+              "| System | Measured cost per task (easy / medium / hard) | Full run |", "|---|---|---|"]
+        for row in measured["rows"]:
+            per = row["per_difficulty_usd"]
+            cells = " / ".join(f"${per[d]:.2f}" if d in per else "—" for d in ("easy", "medium", "hard"))
+            note = (f" ({row['tasks_on_assumption']} task(s) on the assumed estimate)"
+                    if row["tasks_on_assumption"] else "")
+            L.append(f"| {row['label']} | {cells} | ${row['full_run_usd']:.2f}{note} |")
+        L += ["", f"Total: **${measured['total_usd']:.2f}** (≈ €{measured['total_usd'] * meta['usd_to_eur']:.2f}).",
+              "", "The pre-run estimate from assumed token counts, for comparison:", ""]
+    else:
+        L += [f"For all {estimate['tasks']} tasks — **an estimate from assumed token counts, not a "
+              "measurement** (no run with real usage exists yet):", ""]
+    L += ["| System | Expected (no retries) | Worst case | Available now |", "|---|---|---|---|"]
     for row in estimate["rows"]:
         exp = "—" if row["expected_usd"] is None else f"${row['expected_usd']:.2f}"
         worst = "—" if row["worst_usd"] is None else f"${row['worst_usd']:.2f}"
@@ -578,9 +675,13 @@ def render_report(meta: dict, systems: "list[System]", tasks: "list[dict]", resu
           f"{estimate['assumptions']['input_pricing']}; expected = {estimate['assumptions']['expected_assumes']}; "
           f"worst = {estimate['assumptions']['worst_assumes']}. Raw OpenAI/Gemini/Mistral/DeepSeek/xAI "
           "are not estimated until their model and price are configured.", ""]
-    if estimate["total_expected_usd"] > meta["max_usd"]:
-        L += [f"The expected full-run cost exceeds the ${meta['max_usd']:.2f} budget: with BENCH_MAX_USD "
-              "unchanged the run would hard-stop part-way. Raise BENCH_MAX_USD or run fewer systems/tasks.", ""]
+    expected_total = measured["total_usd"] if measured else estimate["total_expected_usd"]
+    reserve = estimate.get("largest_call_worst_usd") or 0.0
+    if expected_total + reserve > meta["max_usd"]:
+        L += [f"A full run needs BENCH_MAX_USD of about ${expected_total + reserve:.2f} or more: the expected "
+              f"${expected_total:.2f} plus ${reserve:.2f}, the largest single-call reservation (the guard "
+              f"reserves each call's worst case before it starts). With ${meta['max_usd']:.2f} it would "
+              "hard-stop part-way. Raise BENCH_MAX_USD or run fewer systems/tasks.", ""]
 
     L += ["## Scorer self-check (not benchmark data)", "",
           "The scoring pipeline run on resources already committed under `generated/` (earlier RPForge "
@@ -686,6 +787,7 @@ async def main_async(args) -> int:
             "No model responses in this run: no system was available (see report.md, Systems).\n",
             encoding="utf-8")
     summary = summarize(systems, results)
+    estimate["measured"] = measured_estimate(systems, results, all_tasks)
     lint_tools = lua_lint.run_lint([{"name": "x.lua", "content": "local x = 1"}])["tools"]
     boot_ok, boot_note = fxserver_boot.availability()
     meta = {
