@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import importlib.util
 from functools import lru_cache
+from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
 import re
@@ -28,7 +29,7 @@ from readme_generator import build_readme_file
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
-from script_prompt import generation_system_prompt
+from script_prompt import generation_system_prompt, nui_design_prompt
 
 
 class UnusableOutputError(RuntimeError):
@@ -166,10 +167,17 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
+    # A plan for a resource with an on-screen UI also fixes its look (a
+    # "Look & feel" block the user can change for free before paying for a
+    # build). When the idea and revisions say nothing either way, the current
+    # plan decides, so revising a UI plan keeps its block.
+    nui = _needs_nui("\n".join(texts))
+    if nui is None:
+        nui = bool(_needs_nui(previous_plan or ""))
     kwargs = dict(
         model=PLAN_MODEL,
         max_tokens=4096,
-        system=spec.build_system_prompt(resource_type, framework),
+        system=spec.build_system_prompt(resource_type, framework, nui=nui),
         messages=[{"role": "user", "content": user}],
     )
     return kwargs, bg, resource_type
@@ -241,16 +249,60 @@ _EXT_LANG = {"lua": "lua", "js": "javascript", "html": "html", "css": "css", "sq
 _anthropic_client = None
 _system_blocks = None
 _generation_framework = ContextVar("scriptforge_generation_framework", default=None)
+# Does the generation in this task have an on-screen NUI? Set alongside
+# _generation_framework by _prompt_profile; adds the NUI design module.
+_generation_nui = ContextVar("scriptforge_generation_nui", default=False)
+
+
+@contextmanager
+def _prompt_profile(framework: str, nui: bool):
+    """Select the focused system prompt for every model call made inside: the
+    framework's profile, plus the NUI design module when `nui`. Correction
+    calls of the same generation therefore see the same prompt."""
+    fw_token = _generation_framework.set(framework)
+    nui_token = _generation_nui.set(bool(nui))
+    try:
+        yield
+    finally:
+        _generation_nui.reset(nui_token)
+        _generation_framework.reset(fw_token)
+
+
+def _needs_nui(text: str) -> Optional[bool]:
+    """True/False when the text says whether the resource has an NUI, None when
+    it says neither: the detector that writes the build prompt's "needs an NUI"
+    hint (script_preprocess; an explicit "no UI" wins)."""
+    return preprocess_description(text or "", "QBCore")["needs_nui"]
+
+
+def wants_nui_design(text: str, files: "Optional[list[dict]]" = None) -> bool:
+    """Whether a build gets the NUI design module: the request needs an NUI,
+    or, when the text says neither, it is a plan with a "Look & feel" block
+    (written only for UI resources) or the resource being edited already
+    ships an HTML page."""
+    needs = _needs_nui(text)
+    if needs is not None:
+        return needs
+    if "Look & feel:" in (text or ""):
+        return True
+    return any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or [])
 
 
 def _load_system_prompt() -> list[dict]:
     framework = _generation_framework.get()
     if framework is not None:
         prompt = generation_system_prompt(framework)
-        logger.info("scriptforge.prompt mode=focused framework=%s bytes=%s",
-                    framework, len(prompt.encode("utf-8")))
-        return [{"type": "text", "text": prompt,
-                 "cache_control": {"type": "ephemeral"}}]
+        blocks = [{"type": "text", "text": prompt,
+                   "cache_control": {"type": "ephemeral"}}]
+        # A second block with its own breakpoint: the common prompt above stays
+        # a shared cache entry for UI and non-UI builds of the same framework.
+        if _generation_nui.get():
+            blocks.append({"type": "text", "text": nui_design_prompt(),
+                           "cache_control": {"type": "ephemeral"}})
+        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s bytes=%s",
+                    framework, _generation_nui.get(),
+                    sum(len(b["text"].encode("utf-8")) for b in blocks))
+        return blocks
     global _system_blocks
     if _system_blocks is None:
         try:
@@ -898,21 +950,18 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
 async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    prompt_context = _generation_framework.set(resolved_framework)
-    try:
+    with _prompt_profile(resolved_framework, wants_nui_design(f"{description}\n{features}")):
         messages = [{"role": "user", "content": user}]
         raw, truncated, usage = await _claude_complete(messages, model=model)
         return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
-    finally:
-        _generation_framework.reset(prompt_context)
 
 
-async def _stream_script(messages: list, resolved_framework: str, description: str, model: str):
+async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
+                         nui: bool = False):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, then run the same parse/validate/completeness gate
     as the non-streaming path and yield one ('done', result)."""
-    prompt_context = _generation_framework.set(resolved_framework)
-    try:
+    with _prompt_profile(resolved_framework, nui):
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
             if kind == "final":
@@ -921,8 +970,6 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 yield kind, payload
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
         yield "done", result
-    finally:
-        _generation_framework.reset(prompt_context)
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
@@ -934,7 +981,9 @@ async def stream_generate_script(description: str, framework: str, features: str
     charged for). The validation-retry pass, if the first output fails static
     checks, runs silently via _finish_script — not streamed live."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description, model):
+    nui = wants_nui_design(f"{description}\n{features}")
+    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description,
+                                      model, nui=nui):
         yield event
 
 
@@ -994,7 +1043,9 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
         for f in _edit_context_files(files)
     )
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
-    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model):
+    nui = wants_nui_design(plan, files)
+    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model,
+                                      nui=nui):
         yield event
 
 

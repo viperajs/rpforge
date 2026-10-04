@@ -61,7 +61,7 @@ import model_tiers  # noqa: E402
 import security_scan  # noqa: E402
 import verify_pipeline  # noqa: E402
 from admin_metrics import USD_TO_EUR  # noqa: E402
-from script_prompt import generation_system_prompt  # noqa: E402
+from script_prompt import generation_system_prompt, nui_design_prompt  # noqa: E402
 from script_validator import (  # noqa: E402
     find_incomplete_files, find_missing_manifest_files, has_usable_files, validate_script_files,
 )
@@ -213,11 +213,20 @@ def usage_cost_usd(system: System, usage: dict) -> float:
             + usage.get("output_tokens", 0) * system.price_out) / 1_000_000
 
 
+def _has_ui(task: dict) -> bool:
+    """Whether production would add the NUI design module for this task. Decided
+    from the task's description: the prompt's output-format suffix names
+    html/index.html for every task, which the NUI detector reads as a UI."""
+    return ai_generator.wants_nui_design(task.get("description") or task["prompt"])
+
+
 def _input_tokens(system: System, task: dict) -> int:
     chars = len(task["prompt"])
     if system.kind == "rpforge":
         user, resolved = ai_generator._build_user_prompt(task["prompt"], task["framework"], "")
         chars = len(user) + len(generation_system_prompt(resolved))
+        if _has_ui(task):
+            chars += len(nui_design_prompt())
     return int(chars / CHARS_PER_TOKEN) + 50
 
 
@@ -389,8 +398,7 @@ async def _run_rpforge(system: System, task: dict) -> dict:
     """The production path of generate_script, with the first model output
     kept aside so first-try quality can be scored too."""
     user, resolved = ai_generator._build_user_prompt(task["prompt"], task["framework"], "")
-    token = ai_generator._generation_framework.set(resolved)
-    try:
+    with ai_generator._prompt_profile(resolved, _has_ui(task)):
         messages = [{"role": "user", "content": user}]
         raw, truncated, usage = await ai_generator._claude_complete(messages, model=system.model)
         first = {"raw": raw, "truncated": truncated, "usage": dict(usage)}
@@ -408,8 +416,6 @@ async def _run_rpforge(system: System, task: dict) -> dict:
                     "error": str(e), "framework": resolved}
         except Exception as e:  # the retry's API call failed
             raise PartialRunError(e, first) from e
-    finally:
-        ai_generator._generation_framework.reset(token)
 
 
 async def run_one(system: System, task: dict, out_dir: Path, caller=None) -> dict:
