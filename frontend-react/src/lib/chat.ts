@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { apiFetch, streamSSE, type SSEEvent } from './api';
 import type { VerificationReport } from './verification';
+import type { GenerationFeedback } from './feedback';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
@@ -28,6 +29,9 @@ export interface ChatMessage {
   credits_charged?: number;
   /** build/convert: the automated checks (absent on older generations). */
   verification?: VerificationReport;
+  /** Messages with files: the user's own rating of that resource, null if
+   * not rated yet. */
+  feedback?: GenerationFeedback | null;
 }
 
 export interface ConversationSummary {

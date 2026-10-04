@@ -13,6 +13,7 @@ import Dashboard from './pages/Dashboard';
 import Admin from './pages/Admin';
 import Legal from './pages/Legal';
 import ResetPassword from './pages/ResetPassword';
+import Feedback from './pages/Feedback';
 
 /** Starts a new journey step on every page change (lib/presence.ts). The first
  * page is already covered by startPresence's opening heartbeat. */
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/feedback" element={<Feedback />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />

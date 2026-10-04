@@ -7,10 +7,11 @@ import { ApiError, apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
 import Spinner from '../components/Spinner';
+import AdminFeedback from '../components/AdminFeedback';
 import { formatShortDate } from '../lib/format';
 import type { AdminCosts, AdminEngagement, AdminGeneration, AdminProfit, AdminStats, AdminUser, AdminVisit, PageStat } from '../types';
 
-type Tab = 'users' | 'generations';
+type Tab = 'users' | 'generations' | 'feedback';
 
 const VISITS_PAGE = 30;
 // Mirrors backend main.TRIAL_GRANT_* — the server enforces them either way.
@@ -315,7 +316,11 @@ export default function Admin() {
       <div className="flex bg-[#0d0d13] border border-white/[0.07] rounded-xl p-1 mb-6 w-fit">
         <TabBtn active={tab === 'users'} onClick={() => setTab('users')}>Users</TabBtn>
         <TabBtn active={tab === 'generations'} onClick={() => setTab('generations')}>Generations</TabBtn>
+        <TabBtn active={tab === 'feedback'} onClick={() => setTab('feedback')}>Feedback</TabBtn>
       </div>
+
+      {/* Mounted only while open: it loads its own data each time the tab opens. */}
+      {tab === 'feedback' && <AdminFeedback />}
 
       {tab === 'users' && (
         <div className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden">
@@ -753,6 +758,7 @@ const PAGE_NAMES: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/admin': 'Admin',
   '/reset-password': 'Reset password',
+  '/feedback': 'Feedback survey',
   '/terms': 'Terms',
   '/refund-policy': 'Refund policy',
   '/privacy': 'Privacy',
