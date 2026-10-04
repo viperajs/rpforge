@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 import ai_generator  # noqa: E402
 import fxserver_boot  # noqa: E402
+import js_ast  # noqa: E402
 import lua_lint  # noqa: E402
 import verify_pipeline  # noqa: E402
 from readme_generator import build_readme  # noqa: E402
@@ -57,6 +58,39 @@ end)
 """
 BROKEN = SECURE.replace("if not Player then return end\n    local cid", "if Player != nil then return end\n    local cid")
 
+# A focused menu whose page ignores the 'open' message (the /hudsettings bug).
+NUI_MENU = """-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+ui_page 'html/index.html'
+client_scripts { 'client.lua' }
+files { 'html/index.html', 'html/script.js' }
+-- === client.lua ===
+RegisterCommand('menu', function()
+    SetNuiFocus(true, true)
+    SendNUIMessage({ type = 'open' })
+end, false)
+RegisterNUICallback('close', function(_, cb)
+    SetNuiFocus(false, false)
+    cb({})
+end)
+-- === html/index.html ===
+<!DOCTYPE html><html><body><div id="menu" hidden></div><script src="script.js"></script></body></html>
+-- === html/script.js ===
+'use strict';
+window.addEventListener('message', (e) => {
+    switch (e.data.type) {
+        case 'open':
+%s            break;
+    }
+});
+document.addEventListener('keyup', (e) => {
+    if (e.key === 'Escape') fetch(`https://${GetParentResourceName()}/close`, { method: 'POST' });
+});
+"""
+NUI_IGNORED = NUI_MENU % ""
+NUI_FIXED = NUI_MENU % "            document.getElementById('menu').hidden = false;\n"
+
 
 def run(coro):
     # A private loop: other suites call asyncio.run(), which leaves no current
@@ -77,7 +111,7 @@ class StaticReportTest(unittest.TestCase):
         report = verify_pipeline.static_report(files_of(SECURE), "QBCore", [], "job")
         stages = {s["id"]: s["status"] for s in report["stages"]}
         self.assertEqual(stages, {"validation": "passed", "lint": "passed",
-                                  "security": "passed", "manifest": "passed"})
+                                  "security": "passed", "nui": "skipped", "manifest": "passed"})
         self.assertEqual(verify_pipeline.retry_findings(report), [])
         self.assertEqual(verify_pipeline.blocking_errors(report), [])
 
@@ -122,6 +156,46 @@ class StaticReportTest(unittest.TestCase):
         for name, raw in cases.items():
             report = verify_pipeline.static_report(files_of(raw), "QBCore", [], "job")
             self.assertEqual(len(verify_pipeline.blocking_errors(report)), 1, name)
+
+    def test_analyser_exception_never_escapes(self):
+        """analyzer-exceptions-escape-verify: a crash inside the rule analysers
+        skips their stages with a note instead of failing the generation."""
+        with mock.patch.object(verify_pipeline.security_scan, "analyse", side_effect=RecursionError("deep")):
+            with self.assertLogs("verify_pipeline", level="ERROR"):
+                report = verify_pipeline.static_report(files_of(INSECURE), "QBCore", [], "job")
+        stages = {s["id"]: (s["status"], s["note"]) for s in report["stages"]}
+        for sid in ("security", "nui", "manifest"):
+            self.assertEqual(stages[sid], ("skipped", "not analysed (internal analyser error)"))
+        self.assertEqual(stages["lint"][0], "passed")
+        self.assertEqual(verify_pipeline.retry_findings(report), [])
+        with mock.patch.object(verify_pipeline.security_scan, "_nui_wiring", side_effect=ValueError("bug")):
+            with self.assertLogs("security_scan", level="ERROR"):
+                report = verify_pipeline.static_report(files_of(INSECURE), "QBCore", [], "job")
+        stages = {s["id"]: (s["status"], s["note"]) for s in report["stages"]}
+        self.assertEqual(stages["security"][0], "failed")       # the other rules still ran
+        self.assertEqual(stages["nui"], ("skipped", "not analysed (internal analyser error)"))
+
+    def test_lone_surrogates_do_not_crash(self):
+        ui = ("-- === fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'\n"
+              "client_script 'client.lua'\n-- === client.lua ===\nlocal a = '\ud800'\n"
+              "RegisterCommand('o', function() SendNUIMessage({ type = 'open' }) end)\n"
+              "-- === html/index.html ===\n<p>\udcff</p><script>var b = '\ud800';</script>"
+              "<script src=\"script.js\"></script>\n-- === html/script.js ===\nvar c = '\ud800';\n"
+              "window.addEventListener('message', (e) => { if (e.data.type === 'open') document.body.hidden = false; });\n")
+        report = verify_pipeline.static_report(files_of(ui), "Standalone", [], "x")
+        self.assertNotIn("internal analyser error", " ".join(s["note"] for s in report["stages"]))
+
+    def test_one_rule_cannot_fill_the_retry_list(self):
+        def f(rule, sev, i):
+            return {"rule": rule, "severity": sev, "file": "a", "line": i, "message": "m", "fix": "x"}
+        report = {"findings": [f("client-trusted-value", "critical", 1)]
+                  + [f("nui-undeclared-identifier", "high", i) for i in range(20)]
+                  + [f("reward-no-distance-or-cooldown", "high", 99), f("nui-focus-trap", "high", 98)]}
+        picked = verify_pipeline.retry_findings(report)
+        self.assertEqual(len(picked), verify_pipeline.MAX_RETRY_FINDINGS)
+        self.assertEqual(picked[0]["rule"], "client-trusted-value")
+        self.assertIn("reward-no-distance-or-cooldown", [p["rule"] for p in picked])
+        self.assertIn("nui-focus-trap", [p["rule"] for p in picked])
 
     def test_finalize_counts_and_caps(self):
         report = verify_pipeline.static_report(files_of(INSECURE), "QBCore", [], "job")
@@ -171,6 +245,28 @@ class RetryLoopTest(unittest.TestCase):
         self.assertEqual(out["verification"]["first_attempt"]["counts"]["critical"], 1)
         self.assertEqual(out["verification"]["counts"]["critical"], 0)
         self.assertEqual(out["usage"]["output_tokens"], 12)
+
+    @unittest.skipUnless(js_ast.available(), "tree-sitter not installed")
+    def test_nui_wiring_finding_rides_the_single_retry(self):
+        report = verify_pipeline.static_report(files_of(NUI_IGNORED), "Standalone", [], "menu")
+        self.assertEqual({s["id"]: s["status"] for s in report["stages"]}["nui"], "failed")
+        calls = []
+
+        async def fake(messages, model=None):
+            calls.append(messages)
+            return NUI_FIXED, False, {}
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake):
+            out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], NUI_IGNORED, False, {},
+                                                       framework="Standalone", description="menu"))
+        self.assertEqual(len(calls), 1)                 # the one existing retry, never a second
+        correction = calls[0][-1]["content"]
+        self.assertIn("automated security review and NUI wiring check", correction)
+        self.assertIn("nui-message-unhandled", correction)
+        self.assertEqual(out["raw"], NUI_FIXED)
+        self.assertTrue(out["verification"]["retried"])
+        stages = {s["id"]: s["status"] for s in out["verification"]["stages"]}
+        self.assertEqual(stages["nui"], "passed")
 
     def test_paste_in_snippet_is_delivered_without_a_retry(self):
         # A resource whose install/ snippet does not compile on its own but is

@@ -1,7 +1,13 @@
-# ScriptForge security & manifest rules
+# ScriptForge security, manifest & NUI wiring rules
 
 Generated from `backend/security_scan.py` (`RULES`) — edit the code, then run
 `python3 backend/tools/render_security_rules.py` to refresh this file.
+
+Stages: **security** (client-reachable handlers, sandbox, injection), **nui** (NUI wiring:
+the messages client Lua sends against the page's `message` listener, the callbacks the page
+posts to against `RegisterNUICallback`, NUI focus release paths, and undeclared identifiers in
+the page's JavaScript — the JavaScript side needs tree-sitter and is skipped without it),
+**manifest** (fxmanifest and framework API use).
 
 Every rule describes a publicly documented FiveM failure pattern and links its
 source. No third-party code is copied here or into the test fixtures: the
@@ -9,8 +15,9 @@ vulnerable/safe fixtures under `backend/tests/fixtures/security/` were written
 for this project.
 
 Severity: **critical** — a cheat client can mint money/items, run code or commands, or
-act on other players with no precondition. **high** — easy exploit or a resource that
-breaks at start. **medium** — needs extra conditions, or a correctness bug with security
+act on other players with no precondition. **high** — easy exploit, a resource that
+breaks at start, or a UI that cannot work (a menu that never opens, a cursor that never
+goes away). **medium** — needs extra conditions, or a correctness bug with security
 impact. **low** — hardening.
 
 Critical and high findings are fed back into ScriptForge's correction retry (one retry,
@@ -36,6 +43,11 @@ shared with the static validator). Findings never block delivery on their own.
 | `webhook-exposed-to-client` | high | security | Discord webhook URL in a client/shared file |
 | `manifest-missing-import` | high | manifest | Library global used without its fxmanifest import |
 | `manifest-undeclared-dependency` | low | manifest | Export from a resource not listed in dependencies |
+| `framework-funcref-type-check` | high | manifest | type() of a cross-resource framework function compared with 'function' |
+| `nui-message-unhandled` | high | nui | Lua sends a NUI message the page never handles |
+| `nui-callback-missing` | high | nui | NUI page posts to a callback no client script registers |
+| `nui-focus-trap` | high | nui | SetNuiFocus(true) with no reachable release |
+| `nui-undeclared-identifier` | high | nui | NUI JavaScript reads a variable that is not declared |
 
 ## `net-event-client-chosen-player`
 
@@ -179,6 +191,46 @@ shared with the static validator). Findings never block delivery on their own.
 - **Detect:** exports['x'] / exports.x is used but x is not in dependencies or imported with @x/.
 - **Fix:** Add the resource to dependencies { ... } so it starts first.
 - **Source:** https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/
+
+## `framework-funcref-type-check`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** Client or server Lua compares type(X.member) with 'function' (== or ~=) where X is a framework object obtained from another resource: ESX / QBCore / QBX, or a name assigned from exports['es_extended']:getSharedObject(), exports['qb-core']:GetCoreObject(), the esx:getSharedObject / QBCore:GetObject callback, or any exports[...]:Fn() result (also through pcall and plain copies), also through a local bound once to the member (local f = ESX.GetPlayerData; type(f)) or to its type (local t = type(ESX.GetPlayerData)). Values cross resources through msgpack, so their functions arrive as callable tables (funcrefs): type() is 'table', the check is always false (== 'function') or always true (~= 'function'). High when that constant decides the whole and/or condition (the code behind it never runs / always acts as if the function were missing); medium when another part of the condition decides instead. Not reported when another part of the same condition accepts a funcref of the same expression: type(x) compared with 'table' (type(x) == 'function' or type(x) == 'table'; type(x) ~= 'function' and type(x) ~= 'table'), type(x) ~= 'nil', IsFunctionReference(x), getmetatable(x), or x itself / x ~= nil. The message quotes the comparison as written and names what an alias stands for. type(exports.res.Fn) itself is a real Lua function (the exports proxy) and is not reported.
+- **Fix:** Call it instead of type-checking it — through pcall when it may be missing (local ok, pd = pcall(ESX.GetPlayerData)) — or accept both: local t = type(x); if t == 'function' or t == 'table' then ... end.
+- **Source:** https://github.com/citizenfx/fivem/blob/master/data/shared/citizen/scripting/lua/scheduler.lua
+- **Also:** https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/shared/functions.lua
+
+## `nui-message-unhandled`
+
+- **Severity:** high (stage: nui)
+- **Detect:** Each SendNUIMessage / SendNuiMessage(json.encode(...)) payload in client Lua is resolved to its table (literal, local, payload-builder return, wrapper parameter at every call site) and its dispatch keys (type, action, event, cmd, method) are matched against the page's 'message' listeners on window (window / self / globalThis / $(window), addEventListener or onmessage, also Object.assign(window, { onmessage }), resolved lexically, through aliases and imports) or an onmessage handler on the body element (document.body.onmessage, <body onmessage>), which is the window's: switch / if-else / membership (includes, indexOf, a Set's has, through constants) / handler-map dispatch on the same key (maps filled later by handlers.k = fn count), followed through delegation of the payload or the whole event, with each branch's guard path (a dispatch nested in another message's branch only applies to that message). Code after `if (key === 'x') { ...; return; }` is the default for every other value, and inside a handled message's branch an if on another key next to shared work only modifies it. High: the branch is empty (`case 'open': break;`), no branch on a path that takes NUI focus, Lua dispatches on a key the page never reads, or no page script listens on window at all (every page script is read or a mapped library; a 'message' listener added to document or any element — $('body').on('message') included — and an onmessage on document or <html> never fire: NUI messages are posted to the window). Medium: no branch on a path without focus, or a miss inside a nested dispatch. Silent when a listener cannot be resolved (an onmessage on an element that may be the body, such as getElementById('x'); framework directive code such as x-init that may listen), a key is tested against values that cannot be read (a variable, a prefix, a computed set) or has a non-empty default, or the payload or event goes whole to code that is not followed.
+- **Fix:** Give every message type Lua sends a JS branch on the same key that does the work — an 'open' message must show the panel it names and reset its view — or stop sending it. Use one key (type or action) on both sides.
+- **Source:** https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/
+- **Also:** https://github.com/citizenfx/fivem/blob/master/ext/native-decls/SendNuiMessage.md
+
+## `nui-callback-missing`
+
+- **Severity:** high (stage: nui)
+- **Detect:** The page posts to http(s)://<this resource>/<name> — fetch, $.post / $.get, $.ajax(url) / $.ajax({ url }), axios, sendBeacon, XMLHttpRequest.open(method, url), with the host from GetParentResourceName() (or a variable holding it) or the resource's own literal name, the path as a literal, template or concatenation — directly, through a URL variable or base-URL variable, a URL builder (nuiUrl('close')), post(name, ...)-style helpers (and helpers of helpers, also called from onclick= / @click= attributes and handler markup in JS strings; a parameter's default counts when a call passes fewer arguments) or helpers taking the whole URL — and no client script registers that exact name: Lua RegisterNUICallback / RegisterNuiCallbackType + AddEventHandler('__cfx_nui:<name>'), or a client JS script's RegisterNuiCallback(Type) / on('__cfx_nui:<name>'). A helper call counts only when its callee resolves to the helper (lexically, through an alias or import, or a known object's method): a same-named function elsewhere, another object's method (ws.send) or a call matched by name alone (this.post(...)) is never reported. Silent when a callback is registered under a computed name or a client file does not parse.
+- **Fix:** Register RegisterNUICallback('<name>', function(data, cb) ... cb({ ok = true }) end) in client Lua with exactly the posted name (names are case-sensitive), or post to the callback that exists.
+- **Source:** https://docs.fivem.net/docs/scripting-manual/nui-development/nui-callbacks/
+- **Also:** https://github.com/citizenfx/fivem/blob/master/ext/native-decls/RegisterNuiCallback.md
+
+## `nui-focus-trap`
+
+- **Severity:** high (stage: nui)
+- **Detect:** Client Lua calls SetNuiFocus with a true argument, but no SetNuiFocus(false, false) is reachable (through local function calls) from a close path: a command or key mapping, an event handler other than resource start/stop, an export, a timer, a thread's loop body (a release before the loop is a startup reset), a function handed to other code as a value, or a NUI callback the page actually posts to, or a handler registered under a computed name (in a loop, through a helper, from Config). Every callback counts when the page posts to names or URLs the scanner cannot read, uses a posting helper other than by calling it (setTimeout(post, 0, 'close'), post.bind(...), const send = post, window.x = post, an object holding it handed on), or runs code it cannot read: a JS file no page loads, an unknown <script> type, a script created at runtime, an event-handler attribute that does not parse, framework directive code that calls a post function or helper (Alpine x-data / x-init, petite-vue v-scope); a call matched to a helper by name alone counts its literal name as posted. Not checked when a client JS script calls SetNuiFocus (a release there cannot be traced). Toggles such as SetNuiFocus(open, open) count both ways.
+- **Fix:** Release focus (SetNuiFocus(false, false)) in the NUI callback the page posts on close (Escape and the close button) and in any Lua-side close command — not only in onResourceStop.
+- **Source:** https://github.com/citizenfx/fivem/blob/master/ext/native-decls/SetNuiFocus.md
+- **Also:** https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/
+
+## `nui-undeclared-identifier`
+
+- **Severity:** high (stage: nui)
+- **Detect:** Scope analysis of every script an HTML page runs (<script> elements of a JavaScript type, quoted or unquoted, outside <!-- comments -->, and the modules they import; classic scripts share one global scope, modules their own): a bare identifier that resolves to no binding in its scope chain, no page-level declaration, no window.x / window['x'] / Object.assign(window, {...}) / Object.defineProperty(window, ...) global (also through an alias of window, and from modules), no this.x = ... where `this` is or may be the window (the top level, a sloppy IIFE or plain function, f.call(window), an arrow inside one), no implicit sloppy global, no element id (in the markup, or created by any page script: el.id = 'x', setAttribute('id', 'x'), markup in a string) or form/img/embed/object/iframe name, no browser global (data/browser_globals.json, a secure-origin Chromium dump), no FiveM NUI global and no global of a mapped CDN or vendored library (matched on the library's own file, never a plugin of it). Reads always; writes only in strict code; `typeof x` never. One finding per name and page, listing every function that reads it. Pages with unknown external scripts or script types, a vendored bundle that installs its globals through a UMD / CommonJS / AMD wrapper (unless mapped by name), scripts created at runtime, bare module imports, globals written under computed names, with/eval or a script that does not parse are skipped with a note.
+- **Fix:** Declare the variable in the function that uses it (often it is a local of another function — read it from the same data there, e.g. `var job = d.job`), or pass it as a parameter. A ReferenceError stops the handler mid-way.
+- **Source:** https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Not_defined
+- **Also:** https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/
 
 ## Pipeline findings that are not rules
 

@@ -1,0 +1,6 @@
+{
+  "rule": "framework-funcref-type-check",
+  "framework": "ESX",
+  "severity": "high",
+  "note": "ESX comes from es_extended's export, so ESX.GetPlayerData is a callable table: the guard always returns nil."
+}

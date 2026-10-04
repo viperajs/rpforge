@@ -1,0 +1,7 @@
+{
+  "rule": "nui-undeclared-identifier",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "renderFooter() reads `label`, a local of render(): ReferenceError under 'use strict'.",
+  "requires": "tree-sitter"
+}

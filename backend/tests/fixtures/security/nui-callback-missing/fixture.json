@@ -1,0 +1,7 @@
+{
+  "rule": "nui-callback-missing",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "The page posts 'close' through its post(name) helper; Lua registers 'closeMenu'.",
+  "requires": "tree-sitter"
+}

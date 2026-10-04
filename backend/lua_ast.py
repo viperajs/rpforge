@@ -765,6 +765,90 @@ def parse(src: str) -> Node:
     return Parser(src).chunk()
 
 
+# ─── AST queries (shared by security_scan and nui_contract) ──────────────────
+
+def dotted(e: Optional[Node]) -> Optional[str]:
+    """'a.b.c' for Name/Index chains with constant string keys
+    (exports['qb-core'] -> 'exports.qb-core'); None otherwise."""
+    if e is None:
+        return None
+    if e.kind == "Name":
+        return e.name
+    if e.kind == "Index" and e.key.kind == "String":
+        base = dotted(e.obj)
+        return f"{base}.{e.key.value}" if base else None
+    if e.kind == "Paren":
+        return dotted(e.expr)
+    return None
+
+
+def call_name(c: Node) -> Optional[str]:
+    """'RegisterNetEvent', 'QBCore.Functions.GetPlayer', 'exports.qbx_core:GetPlayer'."""
+    if c.kind == "Call":
+        return dotted(c.func)
+    if c.kind == "Method":
+        base = dotted(c.obj)
+        return f"{base}:{c.name}" if base else f"?:{c.name}"
+    return None
+
+
+def final_name(c: Node) -> Optional[str]:
+    """The last name segment of a call: 'GetPlayer' for QBCore.Functions.GetPlayer()."""
+    if c.kind == "Method":
+        return c.name
+    if c.kind == "Call":
+        f = c.func
+        while f.kind == "Paren":
+            f = f.expr
+        if f.kind == "Name":
+            return f.name
+        if f.kind == "Index" and f.key.kind == "String":
+            return f.key.value
+    return None
+
+
+def is_call(n: Node) -> bool:
+    return n.kind in ("Call", "Method")
+
+
+def string_value(e: Optional[Node]) -> Optional[str]:
+    return e.value if e is not None and e.kind == "String" else None
+
+
+def module_functions(ast: Optional[Node]) -> "dict[str, Node]":
+    """name -> Function node for every function a file binds to a plain name
+    (local function f, function f, local f = function, f = function)."""
+    out: "dict[str, Node]" = {}
+    if ast is None:
+        return out
+    for n in walk(ast):
+        if n.kind == "LocalFunction":
+            out[n.name] = n.func
+        elif n.kind == "FunctionDecl" and n.target.kind == "Name":
+            out[n.target.name] = n.func
+        elif n.kind == "Local":
+            for name, value in zip(n.names, n.values):
+                if value.kind == "Function":
+                    out[name] = value
+        elif n.kind == "Assign":
+            for target, value in zip(n.targets, n.values):
+                if target.kind == "Name" and value.kind == "Function":
+                    out[target.name] = value
+    return out
+
+
+def resolve_func(arg: Optional[Node], functions: "dict[str, Node]") -> Optional[Node]:
+    """The Function a handler argument denotes: a function literal, or a name
+    bound in `functions` (see module_functions)."""
+    if arg is None:
+        return None
+    if arg.kind == "Function":
+        return arg
+    if arg.kind == "Name":
+        return functions.get(arg.name)
+    return None
+
+
 # ─── CfxLua -> Lua 5.4 rewrite (for the real compiler) ────────────────────────
 
 _CLOSERS = {")": "(", "]": "[", "}": "{"}

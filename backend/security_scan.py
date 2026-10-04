@@ -1,9 +1,13 @@
-"""FiveM security + manifest/framework rules for generated resources.
+"""FiveM security, manifest/framework and NUI wiring rules for generated resources.
 
 Every rule is a known FiveM failure pattern with a public source (see RULES and
 docs/security_rules.md, which tests keep identical to RULES). Rules run over the
 parsed `[{name, content}]` files ScriptForge produces, on the AST from lua_ast
-for Lua and on plain text for the manifest, HTML and NUI JavaScript.
+for Lua and on plain text for the manifest, HTML and NUI JavaScript. The
+'nui' stage rules compare client Lua with its NUI page (nui_contract: messages,
+callbacks, focus) and scope-check the page's JavaScript (js_scope); both read
+JavaScript through tree-sitter (js_ast) and degrade to the Lua-only focus check
+when it is not installed.
 
 The core idea is the one Cfx.re's own "Secure your events" page states: a
 client-reachable handler (net event, server callback, chat command) is called by
@@ -19,11 +23,17 @@ the line and the fix. Pure — no I/O, nothing executed.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import re
 from typing import Iterable, Optional
 
+import js_ast
+import js_scope
 import lua_ast
-from lua_ast import Node, walk
+import nui_contract
+from lua_ast import Node, call_name, dotted, final_name, is_call, string_value, walk
+
+logger = logging.getLogger(__name__)
 
 SEVERITIES = ("critical", "high", "medium", "low")
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -333,6 +343,159 @@ RULES: "dict[str, dict]" = {
         "source_url": "https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/",
         "also": [],
     },
+    "framework-funcref-type-check": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "type() of a cross-resource framework function compared with 'function'",
+        "detect": (
+            "Client or server Lua compares type(X.member) with 'function' (== or ~=) where X is a "
+            "framework object obtained from another resource: ESX / QBCore / QBX, or a name assigned "
+            "from exports['es_extended']:getSharedObject(), exports['qb-core']:GetCoreObject(), the "
+            "esx:getSharedObject / QBCore:GetObject callback, or any exports[...]:Fn() result (also "
+            "through pcall and plain copies), also through a local bound once to the member "
+            "(local f = ESX.GetPlayerData; type(f)) or to its type (local t = type(ESX.GetPlayerData)). "
+            "Values cross resources through msgpack, so their functions arrive as callable tables "
+            "(funcrefs): type() is 'table', the check is always false (== 'function') or always true "
+            "(~= 'function'). High when that constant decides the whole and/or condition (the code "
+            "behind it never runs / always acts as if the function were missing); medium when another "
+            "part of the condition decides instead. Not reported when another part of the same "
+            "condition accepts a funcref of the same expression: type(x) compared with 'table' "
+            "(type(x) == 'function' or type(x) == 'table'; type(x) ~= 'function' and type(x) ~= 'table'), "
+            "type(x) ~= 'nil', IsFunctionReference(x), getmetatable(x), or x itself / x ~= nil. The "
+            "message quotes the comparison as written and names what an alias stands for. "
+            "type(exports.res.Fn) itself is a real Lua function (the exports proxy) and is not reported."
+        ),
+        "fix_hint": (
+            "Call it instead of type-checking it — through pcall when it may be missing "
+            "(local ok, pd = pcall(ESX.GetPlayerData)) — or accept both: "
+            "local t = type(x); if t == 'function' or t == 'table' then ... end."
+        ),
+        "source_url": "https://github.com/citizenfx/fivem/blob/master/data/shared/citizen/scripting/lua/scheduler.lua",
+        "also": ["https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/shared/functions.lua"],
+    },
+    "nui-message-unhandled": {
+        "severity": "high",
+        "stage": "nui",
+        "title": "Lua sends a NUI message the page never handles",
+        "detect": (
+            "Each SendNUIMessage / SendNuiMessage(json.encode(...)) payload in client Lua is resolved to "
+            "its table (literal, local, payload-builder return, wrapper parameter at every call site) and "
+            "its dispatch keys (type, action, event, cmd, method) are matched against the page's "
+            "'message' listeners on window (window / self / globalThis / $(window), addEventListener or "
+            "onmessage, also Object.assign(window, { onmessage }), resolved lexically, through aliases and "
+            "imports) or an onmessage handler on the body element (document.body.onmessage, "
+            "<body onmessage>), which is the window's: switch / if-else / membership (includes, indexOf, a Set's "
+            "has, through constants) / handler-map dispatch on the same key (maps filled later by "
+            "handlers.k = fn count), followed through delegation of the payload or the whole event, "
+            "with each branch's guard path (a dispatch nested in another message's branch only applies "
+            "to that message). Code after `if (key === 'x') { ...; return; }` is the default for every "
+            "other value, and inside a handled message's branch an if on another key next to shared "
+            "work only modifies it. High: the branch is empty (`case 'open': break;`), no branch on a "
+            "path that takes NUI focus, Lua dispatches on a key the page never reads, or no page script "
+            "listens on window at all (every page script is read or a mapped library; a 'message' "
+            "listener added to document or any element — $('body').on('message') included — and an "
+            "onmessage on document or <html> never fire: NUI messages are posted to the window). Medium: "
+            "no branch on a path without focus, or a miss inside a nested dispatch. Silent when a "
+            "listener cannot be resolved (an onmessage on an element that may be the body, such as "
+            "getElementById('x'); framework directive code such as x-init that may listen), a key is "
+            "tested "
+            "against values that cannot be read (a variable, a prefix, a computed set) or has a "
+            "non-empty default, or the payload or event goes whole to code that is not followed."
+        ),
+        "fix_hint": (
+            "Give every message type Lua sends a JS branch on the same key that does the work — an "
+            "'open' message must show the panel it names and reset its view — or stop sending it. Use "
+            "one key (type or action) on both sides."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/",
+        "also": ["https://github.com/citizenfx/fivem/blob/master/ext/native-decls/SendNuiMessage.md"],
+    },
+    "nui-callback-missing": {
+        "severity": "high",
+        "stage": "nui",
+        "title": "NUI page posts to a callback no client script registers",
+        "detect": (
+            "The page posts to http(s)://<this resource>/<name> — fetch, $.post / $.get, "
+            "$.ajax(url) / $.ajax({ url }), axios, sendBeacon, XMLHttpRequest.open(method, url), with the host from "
+            "GetParentResourceName() (or a variable holding it) or the resource's own literal name, the "
+            "path as a literal, template or concatenation — directly, through a URL variable or base-URL "
+            "variable, a URL builder (nuiUrl('close')), post(name, ...)-style helpers (and helpers of "
+            "helpers, also called from onclick= / @click= attributes and handler markup in JS strings; "
+            "a parameter's default counts when a call passes fewer arguments) or helpers taking the "
+            "whole URL — and no client script registers that exact name: Lua "
+            "RegisterNUICallback / RegisterNuiCallbackType + AddEventHandler('__cfx_nui:<name>'), or a "
+            "client JS script's RegisterNuiCallback(Type) / on('__cfx_nui:<name>'). A helper call counts "
+            "only when its callee resolves to the helper (lexically, through an alias or import, or a "
+            "known object's method): a same-named function elsewhere, another object's method "
+            "(ws.send) or a call matched by name alone (this.post(...)) is never reported. Silent when "
+            "a callback is registered under a computed name or a client file does not parse."
+        ),
+        "fix_hint": (
+            "Register RegisterNUICallback('<name>', function(data, cb) ... cb({ ok = true }) end) in "
+            "client Lua with exactly the posted name (names are case-sensitive), or post to the callback "
+            "that exists."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-manual/nui-development/nui-callbacks/",
+        "also": ["https://github.com/citizenfx/fivem/blob/master/ext/native-decls/RegisterNuiCallback.md"],
+    },
+    "nui-focus-trap": {
+        "severity": "high",
+        "stage": "nui",
+        "title": "SetNuiFocus(true) with no reachable release",
+        "detect": (
+            "Client Lua calls SetNuiFocus with a true argument, but no SetNuiFocus(false, false) is "
+            "reachable (through local function calls) from a close path: a command or key mapping, an "
+            "event handler other than resource start/stop, an export, a timer, a thread's loop body (a "
+            "release before the loop is a startup reset), a function handed to other code as a value, or "
+            "a NUI callback the page actually posts to, or a handler registered under a computed name "
+            "(in a loop, through a helper, from Config). Every callback counts when the page posts to "
+            "names or URLs the scanner cannot read, uses a posting helper other than by calling it "
+            "(setTimeout(post, 0, 'close'), post.bind(...), const send = post, window.x = post, an "
+            "object holding it handed on), or runs code it cannot read: a JS file no page "
+            "loads, an unknown <script> type, a script created at runtime, an event-handler attribute "
+            "that does not parse, framework directive code that calls a post function or helper "
+            "(Alpine x-data / x-init, petite-vue v-scope); a call matched to a helper by name alone "
+            "counts its literal name as posted. Not checked when a client JS script calls SetNuiFocus (a release "
+            "there cannot be traced). Toggles such as SetNuiFocus(open, open) count both ways."
+        ),
+        "fix_hint": (
+            "Release focus (SetNuiFocus(false, false)) in the NUI callback the page posts on close "
+            "(Escape and the close button) and in any Lua-side close command — not only in onResourceStop."
+        ),
+        "source_url": "https://github.com/citizenfx/fivem/blob/master/ext/native-decls/SetNuiFocus.md",
+        "also": ["https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/"],
+    },
+    "nui-undeclared-identifier": {
+        "severity": "high",
+        "stage": "nui",
+        "title": "NUI JavaScript reads a variable that is not declared",
+        "detect": (
+            "Scope analysis of every script an HTML page runs (<script> elements of a JavaScript type, "
+            "quoted or unquoted, outside <!-- comments -->, and the modules they import; classic scripts "
+            "share one global scope, modules their own): a bare identifier that resolves to no binding "
+            "in its scope chain, no page-level declaration, no window.x / window['x'] / "
+            "Object.assign(window, {...}) / Object.defineProperty(window, ...) global (also through an "
+            "alias of window, and from modules), no this.x = ... where `this` is or may be the window "
+            "(the top level, a sloppy IIFE or plain function, f.call(window), an arrow inside one), no "
+            "implicit sloppy global, no element id (in the markup, or created by any page script: "
+            "el.id = 'x', setAttribute('id', 'x'), markup in a string) or "
+            "form/img/embed/object/iframe name, no browser global (data/browser_globals.json, a "
+            "secure-origin Chromium dump), no FiveM NUI global and no global of a mapped CDN or "
+            "vendored library (matched on the library's own file, never a plugin of it). Reads always; "
+            "writes only in strict code; `typeof x` never. One finding per name and page, listing every "
+            "function that reads it. Pages with unknown external scripts or script types, a vendored "
+            "bundle that installs its globals through a UMD / CommonJS / AMD wrapper (unless mapped by "
+            "name), scripts created at runtime, bare module imports, globals written under computed "
+            "names, with/eval or a script that does not parse are skipped with a note."
+        ),
+        "fix_hint": (
+            "Declare the variable in the function that uses it (often it is a local of another function "
+            "— read it from the same data there, e.g. `var job = d.job`), or pass it as a parameter. A "
+            "ReferenceError stops the handler mid-way."
+        ),
+        "source_url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Not_defined",
+        "also": ["https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/"],
+    },
 }
 
 for _rid, _rule in RULES.items():
@@ -389,6 +552,7 @@ _DIRECTIVE_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
+_NAME_DIRECTIVE_RE = re.compile(r"^\s*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def _find(files: "list[dict]", name: str) -> Optional[dict]:
@@ -397,7 +561,8 @@ def _find(files: "list[dict]", name: str) -> Optional[dict]:
 
 
 class Manifest:
-    """What fxmanifest.lua declares: script roles, imports, dependencies, game."""
+    """What fxmanifest.lua declares: script roles, imports, dependencies,
+    game, the NUI page and the resource's declared name."""
 
     def __init__(self, content: str):
         self.content = content or ""
@@ -406,6 +571,9 @@ class Manifest:
         self.dependencies: "list[str]" = []
         self.games: "list[tuple[str, int]]" = []      # (value, line)
         self.has_ui_page = False
+        self.ui_page: Optional[str] = None
+        m = _NAME_DIRECTIVE_RE.search(self.content)
+        self.name: Optional[str] = m.group(1) if m else None
         for m in _DIRECTIVE_RE.finditer(self.content):
             directive = m.group(1)
             values = _QUOTED.findall(m.group(2))
@@ -423,6 +591,7 @@ class Manifest:
                 self.games.extend((v, line) for v in values)
             elif directive == "ui_page":
                 self.has_ui_page = True
+                self.ui_page = self.ui_page or (values[0] if values else None)
 
     def role_of(self, name: str) -> Optional[str]:
         roles = {role for pattern, role in self.patterns
@@ -474,45 +643,8 @@ class LuaFile:
 
 
 # ─── AST helpers ─────────────────────────────────────────────────────────────
-
-def dotted(e: Optional[Node]) -> Optional[str]:
-    """'a.b.c' for Name/Index chains with constant string keys
-    (exports['qb-core'] -> 'exports.qb-core'); None otherwise."""
-    if e is None:
-        return None
-    if e.kind == "Name":
-        return e.name
-    if e.kind == "Index" and e.key.kind == "String":
-        base = dotted(e.obj)
-        return f"{base}.{e.key.value}" if base else None
-    if e.kind == "Paren":
-        return dotted(e.expr)
-    return None
-
-
-def call_name(c: Node) -> Optional[str]:
-    """'RegisterNetEvent', 'QBCore.Functions.GetPlayer', 'exports.qbx_core:GetPlayer'."""
-    if c.kind == "Call":
-        return dotted(c.func)
-    if c.kind == "Method":
-        base = dotted(c.obj)
-        return f"{base}:{c.name}" if base else f"?:{c.name}"
-    return None
-
-
-def final_name(c: Node) -> Optional[str]:
-    if c.kind == "Method":
-        return c.name
-    if c.kind == "Call":
-        f = c.func
-        while f.kind == "Paren":
-            f = f.expr
-        if f.kind == "Name":
-            return f.name
-        if f.kind == "Index" and f.key.kind == "String":
-            return f.key.value
-    return None
-
+# dotted, call_name, final_name, is_call and string_value live in lua_ast
+# (nui_contract uses them too) and are imported above.
 
 def base_name(e: Optional[Node]) -> Optional[str]:
     """The root variable of an expression chain: Player.Functions.AddMoney -> Player."""
@@ -530,14 +662,6 @@ def base_name(e: Optional[Node]) -> Optional[str]:
         else:
             return None
     return None
-
-
-def is_call(n: Node) -> bool:
-    return n.kind in ("Call", "Method")
-
-
-def string_value(e: Optional[Node]) -> Optional[str]:
-    return e.value if e is not None and e.kind == "String" else None
 
 
 def names_in(e: Optional[Node]) -> "set[str]":
@@ -645,33 +769,10 @@ class Handler:
 
 
 def _module_functions(f: LuaFile) -> "dict[str, Node]":
-    out: "dict[str, Node]" = {}
-    if f.ast is None:
-        return out
-    for n in walk(f.ast):
-        if n.kind == "LocalFunction":
-            out[n.name] = n.func
-        elif n.kind == "FunctionDecl" and n.target.kind == "Name":
-            out[n.target.name] = n.func
-        elif n.kind == "Local":
-            for name, value in zip(n.names, n.values):
-                if value.kind == "Function":
-                    out[name] = value
-        elif n.kind == "Assign":
-            for target, value in zip(n.targets, n.values):
-                if target.kind == "Name" and value.kind == "Function":
-                    out[target.name] = value
-    return out
+    return lua_ast.module_functions(f.ast)
 
 
-def _resolve_func(arg: Optional[Node], functions: "dict[str, Node]") -> Optional[Node]:
-    if arg is None:
-        return None
-    if arg.kind == "Function":
-        return arg
-    if arg.kind == "Name":
-        return functions.get(arg.name)
-    return None
+_resolve_func = lua_ast.resolve_func
 
 
 def _table_field(table: Optional[Node], key: str) -> Optional[Node]:
@@ -1997,6 +2098,342 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
 _FW_LABEL = {"qbcore": "QBCore", "esx": "ESX", "qbox": "Qbox", "standalone": "Standalone"}
 
 
+# ─── cross-resource function references ─────────────────────────────────────
+# A value that crosses resources (an export's return value, an event callback's
+# arguments) is packed with msgpack, and its functions come out as callable
+# tables (funcrefs — citizen scheduler.lua: funcref_mt.__unpack). type() of
+# such a member is 'table', never 'function'.
+
+_FRAMEWORK_OBJECTS = ("ESX", "QBCore", "QBX")
+_SHARED_OBJECT_EVENTS = ("esx:getSharedObject", "QBCore:GetObject")
+
+
+def _remote_names(lua_files: "list[LuaFile]") -> "set[str]":
+    """Names holding a value obtained from another resource.
+
+    ESX / QBCore / QBX are remote unless the resource builds them itself (a
+    table constructor or functions defined on them). Any other name is remote
+    when every value it is bound to anywhere is remote or nil: an
+    exports[...]:Fn() result, a member or call result of a remote value, the
+    second result of pcall over one, or the shared-object event callback's
+    parameter. Scoping is ignored: a name bound to anything else anywhere
+    (including as a plain parameter) is not remote."""
+    bound: "dict[str, list]" = {}       # name -> [("expr", node) | ("pcall", fn arg) | ("root",) | ("unknown",)]
+    self_built: "set[str]" = set()
+
+    def bind(name: str, desc: tuple) -> None:
+        bound.setdefault(name, []).append(desc)
+
+    def bind_list(names: "list[str]", values: "list[Node]") -> None:
+        last = values[-1] if values else None
+        for i, name in enumerate(names):
+            if i < len(values):
+                bind(name, ("expr", values[i]))
+            elif last is not None and last.kind == "Call" and call_name(last) == "pcall" \
+                    and i == len(values) and last.args:
+                bind(name, ("pcall", last.args[0]))      # local ok, obj = pcall(fn)
+            elif last is not None and is_call(last):
+                bind(name, ("unknown",))                 # another call's extra results
+            # else: no value at all — nil, neutral
+
+    callback_params: "set[int]" = set()
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for n in walk(f.ast):
+            k = n.kind
+            if k == "Call" and call_name(n) == "TriggerEvent" and len(n.args) > 1 \
+                    and string_value(n.args[0]) in _SHARED_OBJECT_EVENTS and n.args[1].kind == "Function" \
+                    and n.args[1].params:
+                bind(n.args[1].params[0], ("root",))
+                callback_params.add(id(n.args[1]))
+            elif k == "Local":
+                bind_list(n.names, n.values)
+            elif k == "Assign":
+                names = [t.name if t.kind == "Name" else None for t in n.targets]
+                for t, value in zip(n.targets, n.values):
+                    if t.kind == "Index" and base_name(t) in _FRAMEWORK_OBJECTS and value.kind == "Function":
+                        self_built.add(base_name(t))
+                if all(names):
+                    bind_list(names, n.values)
+            elif k == "FunctionDecl" and n.target.kind == "Index" and base_name(n.target) in _FRAMEWORK_OBJECTS:
+                self_built.add(base_name(n.target))
+            elif k == "Function" and id(n) not in callback_params:
+                for p in n.params:
+                    bind(p, ("unknown",))
+            elif k in ("Forin", "Fornum"):
+                for name in (n.names if k == "Forin" else [n.var]):
+                    bind(name, ("unknown",))
+
+    def remote(e: Optional[Node], names: "set[str]") -> Optional[bool]:
+        """True / False, or None for nil (neutral). Walks member / call
+        chains and and/or chains without recursing per link."""
+        through = False          # below a member / call: nil there is not neutral
+        while True:
+            while e is not None and e.kind == "Paren":
+                e = e.expr
+            if e is None or e.kind == "Nil":
+                return False if through else None
+            if e.kind == "Name":
+                return e.name in names
+            if e.kind == "Index":
+                e, through = e.obj, True
+            elif e.kind == "Method":
+                if _export_resource(e) is not None:
+                    return True
+                e, through = e.obj, True
+            elif e.kind == "Call":
+                e, through = e.func, True
+            elif e.kind == "BinOp" and e.op in ("and", "or"):
+                sides = [remote(leaf, names) for leaf in _value_leaves(e)]
+                result = False if any(x is False for x in sides) else True if any(sides) else None
+                return bool(result) if through else result
+            else:
+                return False
+
+    def desc_remote(desc: tuple, names: "set[str]") -> Optional[bool]:
+        if desc[0] == "root":
+            return True
+        if desc[0] == "unknown":
+            return False
+        if desc[0] == "pcall":
+            fn = desc[1]
+            if fn.kind == "Function":
+                results = [remote(r.values[0], names) for r in walk(fn.body, skip_functions=True)
+                           if r.kind == "Return" and r.values]
+                return bool(results) and all(r is not False for r in results) and any(results)
+            return bool(remote(fn, names))
+        return remote(desc[1], names)
+
+    framework = {n for n in _FRAMEWORK_OBJECTS if n not in self_built}
+    # Greatest fixpoint: drop names with any non-remote binding ...
+    names = framework | set(bound)
+    changed = True
+    while changed:
+        changed = False
+        for name in list(names - framework):
+            if any(desc_remote(d, names) is False for d in bound[name]):
+                names.discard(name)
+                changed = True
+    # ... then keep only those grounded in a real remote value (no `a = b; b = a`).
+    grounded = set(framework)
+    changed = True
+    while changed:
+        changed = False
+        for name in names - grounded:
+            if any(desc_remote(d, grounded) for d in bound.get(name, ())):
+                grounded.add(name)
+                changed = True
+    return grounded
+
+
+_FUNCTION_STRING_RE = re.compile(r"""['"]function['"]""")
+
+
+def _value_leaves(e: Node) -> "list[Node]":
+    """The values an and/or expression can evaluate to (`a and b` -> b,
+    `a or b` -> a, b), through parentheses, without recursing per term."""
+    out, stack = [], [e]
+    while stack:
+        x = stack.pop()
+        while x is not None and x.kind == "Paren":
+            x = x.expr
+        if x is None:
+            continue
+        if x.kind == "BinOp" and x.op in ("and", "or"):
+            stack.append(x.right)
+            if x.op == "or":
+                stack.append(x.left)
+            continue
+        out.append(x)
+    return out
+
+
+def _single_locals(lua_files: "list[LuaFile]") -> "dict[str, Node]":
+    """Names bound exactly once in the whole resource, by a `local x = <value>`
+    (any other binding — a parameter, a loop variable, a second local or an
+    assignment — makes the name ambiguous): name -> value."""
+    count: "dict[str, int]" = {}
+    value: "dict[str, Node]" = {}
+
+    def bind(name: str, v: Optional[Node] = None) -> None:
+        count[name] = count.get(name, 0) + 1
+        if v is not None:
+            value[name] = v
+
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for n in walk(f.ast):
+            k = n.kind
+            if k == "Local":
+                for i, name in enumerate(n.names):
+                    bind(name, n.values[i] if i < len(n.values) and len(n.names) == len(n.values) else None)
+            elif k == "Assign":
+                for t in n.targets:
+                    if t.kind == "Name":
+                        bind(t.name)
+            elif k == "LocalFunction":
+                bind(n.name)
+            elif k == "FunctionDecl" and n.target.kind == "Name":
+                bind(n.target.name)
+            elif k == "Function":
+                for p in n.params:
+                    bind(p)
+            elif k == "Forin":
+                for name in n.names:
+                    bind(name)
+            elif k == "Fornum":
+                bind(n.var)
+    return {name: v for name, v in value.items() if count.get(name) == 1}
+
+
+def _funcref_findings(lua_files: "list[LuaFile]") -> "list[dict]":
+    out: "list[dict]" = []
+    if not any(_FUNCTION_STRING_RE.search(f.content) for f in lua_files if f.ast is not None):
+        return out   # no comparison with 'function' anywhere
+    remote = _remote_names(lua_files)
+    if not remote:
+        return out
+    singles = _single_locals(lua_files)
+
+    def unparen(e: Node) -> Node:
+        while e.kind == "Paren":
+            e = e.expr
+        return e
+
+    def is_remote_member(e: Node) -> bool:
+        e = unparen(e)
+        if e.kind == "Index":
+            return base_name(e) in remote and not (dotted(e) or "").startswith("exports.")
+        return False
+
+    def canon(e: Node) -> Node:
+        """`local f = ESX.GetPlayerData` -> f stands for ESX.GetPlayerData."""
+        e = unparen(e)
+        if e.kind == "Name" and e.name in singles and is_remote_member(singles[e.name]):
+            return unparen(singles[e.name])
+        return e
+
+    def type_arg(e: Node) -> Optional[Node]:
+        """X for type(X), or for a name bound once to type(X) (`local t = type(X)`)."""
+        e = unparen(e)
+        if e.kind == "Name" and e.name in singles:
+            e = unparen(singles[e.name])
+        if e.kind == "Call" and call_name(e) == "type" and e.args:
+            return canon(e.args[0])
+        return None
+
+    def key(e: Node) -> Optional[str]:
+        return dotted(canon(e))
+
+    def written(e: Node, expr: str) -> "tuple[str, str]":
+        """The comparison's left side as the line reads it, and what an alias
+        in it stands for: ("type(getData)", " (getData = ESX.GetPlayerData)")."""
+        e = unparen(e)
+        if e.kind == "Name" and e.name in singles:          # local t = type(X); if t ~= 'function'
+            raw = unparen(singles[e.name]).args[0]
+            via = dotted(unparen(raw))
+            inner = f"type({via}), {via} = {expr}" if via and via != expr else f"type({expr})"
+            return e.name, f" ({e.name} = {inner})"
+        via = dotted(unparen(e.args[0])) if e.kind == "Call" and e.args else None
+        if via and via != expr:
+            return f"type({via})", f" ({via} = {expr})"
+        return f"type({expr})", ""
+
+    def accepts(x: Node, expr: str) -> bool:
+        """A leaf that lets a funcref of `expr` (a callable table) through,
+        in either polarity: IsFunctionReference(expr), getmetatable(expr)...,
+        type(expr) compared with 'table' (`== 'table'` in an or-chain,
+        `~= 'table'` in `type(x) ~= 'function' and type(x) ~= 'table'`),
+        type(expr) ~= 'nil', expr itself or expr ~= nil."""
+        x = unparen(x)
+        if x.kind in ("Index", "Name") and key(x) == expr:
+            return True
+        for m in walk(x):
+            if m.kind in ("Call", "Method") and (final_name(m) or "") in ("IsFunctionReference", "getmetatable") \
+                    and m.args and key(m.args[0]) == expr:
+                return True
+        if x.kind == "BinOp" and x.op in ("==", "~="):
+            for a, b in ((x.left, x.right), (x.right, x.left)):
+                arg = type_arg(a)
+                if arg is not None and key(arg) == expr and unparen(b).kind == "String" and \
+                        (unparen(b).value == "table" or (unparen(b).value == "nil" and x.op == "~=")):
+                    return True
+                if key(a) == expr and unparen(b).kind == "Nil" and x.op == "~=":
+                    return True
+        return False
+
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        in_chain: "set[int]" = set()
+        chains: "list[tuple]" = []      # (root, leaves, parent of each node by id)
+        for n in walk(f.ast):
+            if n.kind == "BinOp" and n.op in ("and", "or") and id(n) not in in_chain:
+                leaves, stack, parent = [], [n], {}
+                while stack:          # the whole and/or chain, through parens and `not`
+                    x = stack.pop()
+                    if x.kind == "BinOp" and x.op in ("and", "or"):
+                        in_chain.add(id(x))
+                        for c in (x.right, x.left):
+                            parent[id(c)] = x
+                            stack.append(c)
+                    elif x.kind == "Paren":
+                        parent[id(x.expr)] = x
+                        stack.append(x.expr)
+                    elif x.kind == "UnOp" and x.op == "not":
+                        parent[id(x.operand)] = x
+                        stack.append(x.operand)
+                    else:
+                        in_chain.add(id(x))
+                        leaves.append(x)
+                chains.append((n, leaves, parent))
+            elif n.kind == "BinOp" and n.op in ("==", "~=") and id(n) not in in_chain:
+                chains.append((n, [n], {}))
+        for root, leaves, parent in chains:
+            for x in leaves:
+                if x.kind != "BinOp" or x.op not in ("==", "~="):
+                    continue
+                for a, b in ((x.left, x.right), (x.right, x.left)):
+                    arg = type_arg(a)
+                    b = unparen(b)
+                    if arg is None or b.kind != "String" or b.value != "function" or not is_remote_member(arg):
+                        continue
+                    expr = dotted(arg) or f"{base_name(arg)}[...]"
+                    shown, alias = written(a, expr)
+                    # Follow the comparison's constant value up the chain: does it
+                    # decide the whole condition, or does another leaf?
+                    value, node, decides = x.op != "==", x, True
+                    while node is not root:
+                        up = parent.get(id(node))
+                        if up is None:
+                            break
+                        if up.kind == "UnOp":
+                            value = not value
+                        elif up.kind == "BinOp" and ((up.op == "and" and value) or (up.op == "or" and not value)):
+                            decides = False      # `false or y` / `true and y`: y decides
+                            break
+                        node = up
+                    if not decides and any(accepts(o, expr) for o in leaves if o is not x):
+                        continue                 # funcrefs are accepted by another leaf
+                    base = base_name(arg)
+                    reason = (f"{base} comes from another resource, so its functions arrive as callable "
+                              "tables and type() returns 'table'.")
+                    if decides:
+                        outcome = ("always false — the code behind it never runs" if x.op == "==" else
+                                   "always true — the code behind it always acts as if the function were missing")
+                        out.append(_finding("framework-funcref-type-check", f.name, x.line,
+                                            f"{shown} {x.op} 'function'{alias} is {outcome}: {reason}"))
+                    else:
+                        out.append(_finding(
+                            "framework-funcref-type-check", f.name, x.line,
+                            f"{shown} {x.op} 'function'{alias} is always {'false' if x.op == '==' else 'true'}, so "
+                            f"only the rest of this condition decides: {reason}", "medium"))
+                    break
+    return out
+
+
 # ─── entry point ─────────────────────────────────────────────────────────────
 
 def _internal_event_findings(handlers: "list[Handler]", lua_files: "list[LuaFile]",
@@ -2033,9 +2470,10 @@ def _internal_event_findings(handlers: "list[Handler]", lua_files: "list[LuaFile
 
 def analyse(files: "list[dict]", framework: Optional[str] = None,
             resource_name: Optional[str] = None) -> dict:
-    """Run every rule. Returns {findings, parse_failures} — findings sorted by
-    severity; parse_failures lists Lua files the analyser could not parse (their
-    AST rules were skipped; syntax itself is the lint stage's job)."""
+    """Run every rule. Returns {findings, parse_failures, handlers, nui} —
+    findings sorted by severity; parse_failures lists Lua files the analyser
+    could not parse (their AST rules were skipped; syntax itself is the lint
+    stage's job); nui is the NUI wiring stage's {status, note}."""
     files = [f for f in (files or []) if (f.get("name") or "").lower() != "readme.md"]
     manifest_file = _find(files, "fxmanifest.lua")
     manifest = Manifest(manifest_file["content"]) if manifest_file else None
@@ -2063,8 +2501,18 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         findings.extend(_file_level_findings(f, lua_files, manifest, resource_name))
     findings.extend(_internal_event_findings(handlers, lua_files, analyses))
     findings.extend(_nui_findings(files, lua_files))
+    try:
+        nui = _nui_wiring(files, lua_files, manifest, resource_name)
+    except Exception:   # an analyser bug must never fail the generation: skip the stage, say so
+        logger.exception("NUI wiring analysis failed")
+        nui = {"status": "skipped", "note": "not analysed (internal analyser error)", "findings": []}
+    findings.extend(nui.pop("findings"))
     findings.extend(_webhook_findings(files, roles))
     findings.extend(_manifest_findings(files, lua_files, manifest, framework))
+    try:
+        findings.extend(_funcref_findings(lua_files))
+    except Exception:
+        logger.exception("framework-funcref-type-check analysis failed")
 
     # One finding per call for these rules: the handler-level (client input)
     # message wins over the file-level generic one for the same line.
@@ -2082,6 +2530,26 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         "findings": kept,
         "parse_failures": [{"file": f.name, "error": f.parse_error} for f in lua_files if f.parse_error],
         "handlers": len(handlers),
+        "nui": nui,
+    }
+
+
+def _nui_wiring(files: "list[dict]", lua_files: "list[LuaFile]", manifest: Optional[Manifest],
+                resource_name: Optional[str]) -> dict:
+    """The 'nui' stage rules (nui_contract + js_scope). Returns {status,
+    note, findings}: 'skipped' when the resource has no ui_page or tree-sitter
+    is missing (the focus check still runs then — it only needs Lua)."""
+    if manifest is None or not manifest.has_ui_page:
+        return {"status": "skipped", "note": "no ui_page in fxmanifest.lua", "findings": []}
+    pages = js_ast.Pages(files, manifest) if js_ast.available() else None
+    contract = nui_contract.findings(files, lua_files, manifest, resource_name, pages)
+    scope = js_scope.findings(files, manifest, pages)
+    notes = list(dict.fromkeys(contract.notes + scope.notes))
+    return {
+        "status": "ran" if js_ast.available() else "skipped",
+        "note": "; ".join(notes),
+        "findings": [_finding(rule, file, line, message, severity)
+                     for rule, file, line, message, severity in contract.findings + scope.findings],
     }
 
 
@@ -2102,10 +2570,16 @@ def render_rules_markdown() -> str:
     """docs/security_rules.md — generated from RULES so the two never drift
     (tests/test_security_scan.py compares them)."""
     lines = [
-        "# ScriptForge security & manifest rules",
+        "# ScriptForge security, manifest & NUI wiring rules",
         "",
         "Generated from `backend/security_scan.py` (`RULES`) — edit the code, then run",
         "`python3 backend/tools/render_security_rules.py` to refresh this file.",
+        "",
+        "Stages: **security** (client-reachable handlers, sandbox, injection), **nui** (NUI wiring:",
+        "the messages client Lua sends against the page's `message` listener, the callbacks the page",
+        "posts to against `RegisterNUICallback`, NUI focus release paths, and undeclared identifiers in",
+        "the page's JavaScript — the JavaScript side needs tree-sitter and is skipped without it),",
+        "**manifest** (fxmanifest and framework API use).",
         "",
         "Every rule describes a publicly documented FiveM failure pattern and links its",
         "source. No third-party code is copied here or into the test fixtures: the",
@@ -2113,8 +2587,9 @@ def render_rules_markdown() -> str:
         "for this project.",
         "",
         "Severity: **critical** — a cheat client can mint money/items, run code or commands, or",
-        "act on other players with no precondition. **high** — easy exploit or a resource that",
-        "breaks at start. **medium** — needs extra conditions, or a correctness bug with security",
+        "act on other players with no precondition. **high** — easy exploit, a resource that",
+        "breaks at start, or a UI that cannot work (a menu that never opens, a cursor that never",
+        "goes away). **medium** — needs extra conditions, or a correctness bug with security",
         "impact. **low** — hardening.",
         "",
         "Critical and high findings are fed back into ScriptForge's correction retry (one retry,",

@@ -4,8 +4,12 @@ Runs after the existing static validation (script_validator), in this order:
 
   1. lint      — Lua 5.4 compile check (blocking), selene, node --check
   2. security  — security_scan rules (docs/security_rules.md)
-  3. manifest  — manifest / framework checks (security_scan, stage 'manifest')
-  4. boot      — headless FXServer in Docker (fxserver_boot; opt-in, skipped
+  3. nui       — NUI wiring: client Lua against the NUI page (security_scan,
+                 stage 'nui': nui_contract + js_scope); skipped without a
+                 ui_page, or without tree-sitter unless the Lua-only focus
+                 check found something
+  4. manifest  — manifest / framework checks (security_scan, stage 'manifest')
+  5. boot      — headless FXServer in Docker (fxserver_boot; opt-in, skipped
                  with the reason when it cannot run)
 
 The report is stored with the generation (output['verification']), drives the
@@ -26,6 +30,7 @@ correction retry:
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import Optional
 
@@ -33,6 +38,8 @@ import fxserver_boot
 import lua_lint
 import security_scan
 from resource_name import resource_name
+
+logger = logging.getLogger(__name__)
 
 REPORT_VERSION = 1
 MAX_FINDINGS_STORED = 40
@@ -43,6 +50,7 @@ _STAGE_LABELS = {
     "validation": "Static validation",
     "lint": "Lint",
     "security": "Security rules",
+    "nui": "NUI wiring",
     "manifest": "Manifest & framework",
     "boot": "FXServer boot",
 }
@@ -87,33 +95,64 @@ def _stage_status(findings: "list[dict]") -> str:
     return "passed"
 
 
+def _well_formed(text: str) -> str:
+    """Text every tool can encode: a lone surrogate (an unpaired UTF-16 half)
+    becomes '?' (str.encode's "replace" handler) instead of raising in lupa,
+    node's temp file or tree-sitter."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _analysis_failed() -> dict:
+    return {"findings": [], "parse_failures": [], "handlers": 0, "failed": True,
+            "nui": {"status": "skipped", "note": "not analysed (internal analyser error)"}}
+
+
 def static_report(files: "list[dict]", framework: Optional[str] = None,
                   validation_errors: Optional["list[str]"] = None, title: str = "") -> dict:
-    """Stages 1-3 (pure, fast — milliseconds) plus the validation summary.
-    The boot stage is added by verify() when it can run."""
-    files = [f for f in files or [] if (f.get("name") or "").lower() != "readme.md"]
+    """Stages 1-4 (pure, fast — milliseconds) plus the validation summary.
+    The boot stage is added by verify() when it can run. An exception inside
+    the rule analysers never escapes: their stages are reported as skipped."""
+    files = [dict(f, content=_well_formed(f.get("content") or "")) for f in files or []
+             if (f.get("name") or "").lower() != "readme.md"]
     slug = resource_name(title or "resource", files) if files else None
     lint = lua_lint.run_lint(files)
-    analysis = security_scan.analyse(files, framework, slug)
+    try:
+        analysis = security_scan.analyse(files, framework, slug)
+    except Exception:
+        logger.exception("security/NUI/manifest analysis failed")
+        analysis = _analysis_failed()
     sec = [f for f in analysis["findings"] if f["stage"] == "security"]
+    nui = [f for f in analysis["findings"] if f["stage"] == "nui"]
     man = [f for f in analysis["findings"] if f["stage"] == "manifest"]
+    nui_info = analysis.get("nui") or {"status": "skipped", "note": ""}
     unloaded = unloaded_lua_files(files)
     lint_findings = [_unloaded_compile_finding(f) if f["rule"] == "lua-syntax-error" and f["file"] in unloaded
                      else f for f in lint["findings"]]
 
+    failed = analysis.get("failed", False)
     stages = [
         {"id": "validation", "label": _STAGE_LABELS["validation"],
          "status": "failed" if validation_errors else "passed",
          "note": f"{len(validation_errors)} error(s)" if validation_errors else ""},
         {"id": "lint", "label": _STAGE_LABELS["lint"], "status": _stage_status(lint_findings),
          "tools": lint["tools"], "note": lint["note"]},
-        {"id": "security", "label": _STAGE_LABELS["security"], "status": _stage_status(sec),
-         "note": (f"{analysis['handlers']} client-reachable handler(s) analysed"
+        {"id": "security", "label": _STAGE_LABELS["security"],
+         "status": "skipped" if failed else _stage_status(sec),
+         "note": "not analysed (internal analyser error)" if failed else
+                 (f"{analysis['handlers']} client-reachable handler(s) analysed"
                   + (f"; not analysed: {', '.join(p['file'] for p in analysis['parse_failures'])}"
                      if analysis["parse_failures"] else ""))},
-        {"id": "manifest", "label": _STAGE_LABELS["manifest"], "status": _stage_status(man), "note": ""},
+        {"id": "nui", "label": _STAGE_LABELS["nui"],
+         "status": "skipped" if nui_info["status"] == "skipped" and not nui else _stage_status(nui),
+         "note": nui_info.get("note", "")},
+        {"id": "manifest", "label": _STAGE_LABELS["manifest"], "status": "skipped" if failed else _stage_status(man),
+         "note": "not analysed (internal analyser error)" if failed else ""},
     ]
-    findings = security_scan.sort_findings(lint_findings + sec + man)
+    findings = security_scan.sort_findings(lint_findings + sec + nui + man)
     return {
         "version": REPORT_VERSION,
         "framework": framework,
@@ -136,7 +175,7 @@ def add_boot(report: dict, boot: dict) -> dict:
 async def verify(files: "list[dict]", framework: Optional[str] = None,
                  validation_errors: Optional["list[str]"] = None, title: str = "",
                  boot: bool = True) -> dict:
-    """All four stages, in a worker thread: selene/node are subprocesses and
+    """All five stages, in a worker thread: selene/node are subprocesses and
     the FXServer boot takes seconds, so the event loop keeps serving other
     requests meanwhile."""
     report = await asyncio.to_thread(static_report, files, framework, validation_errors, title)
@@ -156,9 +195,22 @@ def blocking_errors(report: dict) -> "list[str]":
 
 def retry_findings(report: dict) -> "list[dict]":
     """Critical/high findings worth one correction attempt (blocking ones are
-    reported through blocking_errors instead)."""
-    return [f for f in report.get("findings", [])
-            if f["severity"] in RETRY_SEVERITIES and not f.get("blocking")][:MAX_RETRY_FINDINGS]
+    reported through blocking_errors instead): every critical first, then the
+    highs taken one rule at a time, so a rule with many findings cannot push
+    another rule's finding out of the MAX_RETRY_FINDINGS slots."""
+    picked = [f for f in report.get("findings", []) if f["severity"] in RETRY_SEVERITIES and not f.get("blocking")]
+    out = [f for f in picked if f["severity"] == "critical"]
+    by_rule: "dict[str, list[dict]]" = {}
+    for f in picked:
+        if f["severity"] != "critical":
+            by_rule.setdefault(f["rule"], []).append(f)
+    queues = list(by_rule.values())
+    while queues and len(out) < MAX_RETRY_FINDINGS:
+        for q in queues:
+            if q:
+                out.append(q.pop(0))
+        queues = [q for q in queues if q]
+    return out[:MAX_RETRY_FINDINGS]
 
 
 def correction_lines(report: dict) -> "list[str]":

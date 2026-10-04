@@ -1,0 +1,7 @@
+{
+  "rule": "nui-message-unhandled",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "The command takes NUI focus and sends type 'open', but the page's case 'open' only breaks: a cursor and no menu.",
+  "requires": "tree-sitter"
+}

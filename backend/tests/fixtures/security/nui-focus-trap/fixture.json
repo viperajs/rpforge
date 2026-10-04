@@ -1,0 +1,6 @@
+{
+  "rule": "nui-focus-trap",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "The close callback only hides the panel; focus is released only when the resource stops."
+}

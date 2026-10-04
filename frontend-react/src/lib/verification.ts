@@ -20,7 +20,7 @@ export interface VerificationFinding {
 }
 
 export interface VerificationStage {
-  id: 'validation' | 'lint' | 'security' | 'manifest' | 'boot' | string;
+  id: 'validation' | 'lint' | 'security' | 'nui' | 'manifest' | 'boot' | string;
   label: string;
   status: 'passed' | 'failed' | 'warn' | 'skipped' | string;
   note?: string;

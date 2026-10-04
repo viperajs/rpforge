@@ -1,10 +1,12 @@
-"""Tests for security_scan: the FiveM security + manifest/framework rules.
+"""Tests for security_scan: the FiveM security, manifest/framework and NUI
+wiring rules (the NUI wiring analysers themselves: tests/test_nui_contract.py).
 
   * every rule is fully specified and sourced, and docs/security_rules.md is
     exactly what the catalog renders;
   * every rule has an original vulnerable + safe fixture pair: the vulnerable
     one triggers the rule at its severity, the safe one triggers nothing at
-    critical/high (tests/fixtures/security/<rule>/);
+    critical/high (tests/fixtures/security/<rule>/). Pairs whose fixture.json
+    says "requires": "tree-sitter" are skipped, never failed, without it;
   * analyser details (taint, validation, helpers, guards) on small snippets;
   * no critical/high findings on the repo's own reviewed resources.
 
@@ -14,11 +16,13 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, "tools"))
 
+import js_ast  # noqa: E402
 import security_scan as ss  # noqa: E402
 from fivem_lint import load_resource  # noqa: E402
 
@@ -55,7 +59,7 @@ class CatalogTest(unittest.TestCase):
             with self.subTest(rid):
                 self.assertEqual(rule["id"], rid)
                 self.assertIn(rule["severity"], ss.SEVERITIES)
-                self.assertIn(rule["stage"], ("security", "manifest"))
+                self.assertIn(rule["stage"], ("security", "nui", "manifest"))
                 for key in ("title", "detect", "fix_hint"):
                     self.assertGreater(len(rule[key]), 10)
                 self.assertTrue(rule["source_url"].startswith("https://"))
@@ -73,6 +77,11 @@ class CatalogTest(unittest.TestCase):
             "sandbox-restricted-library",       # package/io usage
             "save-resource-file-outside",
             "framework-wrong-export",
+            "framework-funcref-type-check",     # type(ESX.Fn) == 'function' on a cross-resource funcref
+            "nui-message-unhandled",            # SendNUIMessage type the page never (or emptily) handles
+            "nui-callback-missing",             # page posts to a callback Lua never registers
+            "nui-focus-trap",                   # SetNuiFocus(true) with no reachable release
+            "nui-undeclared-identifier",        # NUI JS reads another function's local
         }
         self.assertTrue(required <= set(ss.RULES))
 
@@ -93,6 +102,8 @@ class FixtureTest(unittest.TestCase):
         for rule_dir in sorted(p for p in FIXTURES.iterdir() if p.is_dir()):
             meta = json.loads((rule_dir / "fixture.json").read_text())
             with self.subTest(rule_dir.name):
+                if meta.get("requires") == "tree-sitter" and not js_ast.available():
+                    self.skipTest("tree-sitter not installed")
                 vulnerable = ss.scan(load_resource(str(rule_dir / "vulnerable")), meta["framework"])
                 hits = [f for f in vulnerable if f["rule"] == rule_dir.name]
                 self.assertTrue(hits, f"{rule_dir.name}: vulnerable fixture not detected")
@@ -339,6 +350,129 @@ end)""")
                          if f["rule"] == "nui-html-injection"]
                 self.assertEqual(bool(found), flagged)
 
+    def test_funcref_type_checks(self):
+        esx = "local ESX = exports['es_extended']:getSharedObject()\n"
+        cases = {   # client source -> reported
+            "framework global": ("if type(ESX.GetPlayerData) == 'function' then end", True),
+            "export result": (esx + "if type(ESX.GetPlayerData) ~= 'function' then return end", True),
+            "qb-core object": ("local QBCore = exports['qb-core']:GetCoreObject()\n"
+                               "if type(QBCore.Functions.GetPlayerData) == 'function' then end", True),
+            "pcall over the export + copy": ("local ok, obj = pcall(function() return "
+                                             "exports['es_extended']:getSharedObject() end)\nlocal core = obj\n"
+                                             "if type(core.TriggerServerCallback) == 'function' then end", True),
+            "shared-object event callback": ("local core\nTriggerEvent('esx:getSharedObject', function(o) core = o end)\n"
+                                             "if type(core.GetPlayerData) == 'function' then end", True),
+            "any export result": ("local inv = exports.ox_inventory:GetInventory(1)\n"
+                                  "if type(inv.addItem) == \"function\" then end", True),
+            "also accepts a table": ("local t = type(ESX.GetPlayerData)\n"
+                                     "if type(ESX.GetPlayerData) == 'function' or type(ESX.GetPlayerData) == 'table'"
+                                     " then end", False),
+            "compared with table only": (esx + "if type(ESX.PlayerData) == 'table' then end", False),
+            "exports proxy is a real function": ("if type(exports.ox_inventory.Search) == 'function' then end", False),
+            "resource builds its own ESX": ("ESX = {}\nfunction ESX.Helper() end\n"
+                                            "if type(ESX.Helper) == 'function' then end", False),
+            "local value": ("local helpers = { run = function() end }\n"
+                            "if type(helpers.run) == 'function' then end", False),
+            "parameter of unknown origin": ("local function call(obj) if type(obj.run) == 'function' then "
+                                            "obj.run() end end", False),
+        }
+        for name, (src, reported) in cases.items():
+            with self.subTest(name):
+                files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'\n"
+                                                                "client_script 'client.lua'\n"},
+                         {"name": "client.lua", "content": src}]
+                found = [f for f in ss.scan(files, "ESX") if f["rule"] == "framework-funcref-type-check"]
+                self.assertEqual(bool(found), reported, found)
+                if reported:
+                    self.assertEqual(found[0]["severity"], "high")
+                    self.assertEqual(found[0]["stage"], "manifest")
+
+    def test_funcref_aliases_and_conditions(self):
+        """fn-funcref-alias / fp-funcref-or-chain: a local alias of the member
+        or of its type() is the same check; another leaf that accepts a funcref
+        of the same expression makes it fine; another leaf that decides the
+        condition makes it medium (the guarded code can run)."""
+        esx = "local ESX = exports['es_extended']:getSharedObject()\n"
+        cases = {   # client source -> severity reported (None: not reported)
+            "alias of the member": (esx + "local function getJob()\n  local getData = ESX.GetPlayerData\n"
+                                    "  if type(getData) ~= 'function' then return nil end\n  return getData().job\nend",
+                                    "high"),
+            "alias of type()": (esx + "local t = type(ESX.GetPlayerData)\nif t ~= 'function' then return end", "high"),
+            "or with a nil test decides": (esx + "if not ESX or type(ESX.GetPlayerData) ~= 'function' then return end",
+                                           "high"),
+            "and with a truthiness test": (esx + "if ESX.GetPlayerData and type(ESX.GetPlayerData) == 'function' "
+                                           "then end", "high"),
+            "IsFunctionReference through the alias": (esx + "local fn = ESX.GetPlayerData\n"
+                                                      "if ESX.IsFunctionReference(fn) or "
+                                                      "type(ESX.GetPlayerData) == 'function' then return fn() end", None),
+            "getmetatable": (esx + "if type(ESX.GetPlayerData) == 'function' or "
+                             "getmetatable(ESX.GetPlayerData) then end", None),
+            "the member itself": (esx + "if type(ESX.GetPlayerData) == 'function' or ESX.GetPlayerData then end",
+                                  None),
+            "another leaf decides": (esx + "if type(ESX.GetPlayerData) == 'function' or ESX.PlayerData then end",
+                                     "medium"),
+            "alias bound twice is not followed": (esx + "local f = ESX.GetPlayerData\nf = function() end\n"
+                                                  "if type(f) == 'function' then end", None),
+            # recheck P2: the callable idiom lets a funcref through (~= 'table' is false for it).
+            "and-chain with ~= 'table'": (esx + "local function get()\n  if type(ESX.GetPlayerData) ~= 'function' and "
+                                          "type(ESX.GetPlayerData) ~= 'table' then return nil end\n"
+                                          "  return ESX.GetPlayerData()\nend", None),
+            "and-chain with ~= 'nil' still decides": (esx + "if type(ESX.GetPlayerData) == 'function' and "
+                                                      "type(ESX.GetPlayerData) == 'nil' then end", "high"),
+        }
+        for name, (src, severity) in cases.items():
+            with self.subTest(name):
+                files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'\n"
+                                                                "client_script 'client.lua'\n"},
+                         {"name": "client.lua", "content": src}]
+                found = [f for f in ss.scan(files, "ESX") if f["rule"] == "framework-funcref-type-check"]
+                self.assertEqual([f["severity"] for f in found], [severity] if severity else [], found)
+                if severity == "medium":
+                    self.assertIn("only the rest of this condition decides", found[0]["message"])
+                    self.assertNotIn("never runs", found[0]["message"])
+        # The message quotes the line as written and says what an alias stands for.
+        for src, shown in ((esx + "local getData = ESX.GetPlayerData\nif type(getData) ~= 'function' then return end",
+                            "type(getData) ~= 'function' (getData = ESX.GetPlayerData) is always true"),
+                           (esx + "local t = type(ESX.GetPlayerData)\nif t ~= 'function' then return end",
+                            "t ~= 'function' (t = type(ESX.GetPlayerData)) is always true"),
+                           (esx + "if type(ESX.GetPlayerData) == 'function' then end",
+                            "type(ESX.GetPlayerData) == 'function' is always false")):
+            with self.subTest(shown):
+                files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'\n"
+                                                                "client_script 'client.lua'\n"},
+                         {"name": "client.lua", "content": src}]
+                found = [f for f in ss.scan(files, "ESX") if f["rule"] == "framework-funcref-type-check"]
+                self.assertTrue(found[0]["message"].startswith(shown), found[0]["message"])
+
+    def test_deep_or_chains_do_not_recurse(self):
+        """analyzer-exceptions-escape-verify: and/or chains of any length."""
+        terms = " or ".join(f"v{i}" for i in range(3000))
+        src = ("local ESX = exports['es_extended']:getSharedObject()\nlocal z = " + terms +
+               "\nif type(z.a) == 'function' then end\nSendNUIMessage(" +
+               " or ".join("{type='a%d'}" % i for i in range(3000)) + ")\n")
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'\n"
+                                                        "ui_page 'html/index.html'\nclient_script 'client.lua'\n"},
+                 {"name": "client.lua", "content": src},
+                 {"name": "html/index.html", "content": "<script src=\"s.js\"></script>"},
+                 {"name": "html/s.js", "content": "window.addEventListener('message', (e) => {});"}]
+        result = ss.analyse(files, "ESX")
+        self.assertNotIn("internal analyser error", result["nui"]["note"])
+
+    def test_analyser_failures_never_escape(self):
+        """analyzer-exceptions-escape-verify: an exception in the NUI or
+        funcref analysers skips them with a note; the other rules still run."""
+        files = resource("RegisterNetEvent('shop:buy', function(amount)\n"
+                         "    local Player = QBCore.Functions.GetPlayer(source)\n"
+                         "    Player.Functions.AddMoney('cash', amount)\nend)")
+        files[0]["content"] += "ui_page 'html/index.html'\n"
+        with mock.patch.object(ss.nui_contract, "findings", side_effect=RuntimeError("boom")), \
+                mock.patch.object(ss, "_funcref_findings", side_effect=RecursionError("deep")):
+            with self.assertLogs("security_scan", level="ERROR"):
+                result = ss.analyse(files, "QBCore")
+        self.assertEqual(result["nui"]["status"], "skipped")
+        self.assertIn("internal analyser error", result["nui"]["note"])
+        self.assertIn("client-trusted-value", [f["rule"] for f in result["findings"]])
+
     def test_unparseable_file_is_reported_not_crashed(self):
         files = resource("RegisterNetEvent('a', function() if x then end")
         result = ss.analyse(files, "QBCore")
@@ -351,7 +485,8 @@ class RepoResourcesTest(unittest.TestCase):
 
     def test_no_critical_or_high_on_reviewed_resources(self):
         roots = ["generated/rpf_bankheist", "generated/rpf_bankheist_esx", "generated/rpf_hud",
-                 "generated/rpf_mdt", "docs/delivery-audit/original", "docs/locker-audit/original",
+                 "generated/rpf_mdt", "docs/delivery-audit/original", "docs/hud-audit/original",
+                 "docs/locker-audit/original",
                  "docs/locker-audit/rp_personal_locker", "docs/repair-audit/original",
                  "docs/repair-audit/rp_repair_station", "companion/rpforge_deploy"]
         for root in roots:
