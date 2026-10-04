@@ -310,6 +310,23 @@ class ReadmeAuditRegressionTest(unittest.TestCase):
         files = [{"name": "server.lua", "content": "MySQL.query.await([[CREATE TABLE a (amount DECIMAL(10,2)]])"}]
         self.assertEqual(extract_database_info(files, [])["create_statements"], [])
 
+    def test_a_plan_title_gives_a_one_line_heading_and_a_slug_from_the_request(self):
+        # The chat builds from a Prompt Builder plan that opens with a
+        # "Framework: …" line; description[:80] made that the H1 and the
+        # fallback folder ("# Framework: ESX (…).\n\nBuild a premi",
+        # `ensure framework-esx-es`). script_title() is what the pipeline passes.
+        from resource_name import resource_name, script_title
+        plan = ("Framework: ESX (es_extended, Legacy dual-compat import required).\n\n"
+                "Build a premium ESX HUD with circle, square and hexagon status shapes, a settings menu "
+                "(/hudsettings), a custom pause menu and notifications.")
+        title = script_title(plan)
+        readme = build_readme([], "ESX", title)
+        self.assertEqual(readme.split("\n\n", 1)[0],
+                         "# Premium ESX HUD with circle, square and hexagon status shapes, a settings menu")
+        self.assertEqual(resource_name(title), "premium-esx-hud-with")
+        self.assertIn("ensure premium-esx-hud-with`", readme)
+        self.assertNotIn("framework-esx", readme)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2,13 +2,16 @@
 
 The README's `ensure <name>` line, the downloaded zip's folder and the Deploy
 to Server folder all come from resource_name(), so the install instructions
-always name the folder the user actually has. Pure — no I/O, no framework
-imports — so readme_generator, chat_store and deploy can all share it.
+always name the folder the user actually has. script_title() is the human
+title that name falls back to. Pure — no I/O, no framework imports — so
+readme_generator, chat_store and deploy can all share it.
 """
 from __future__ import annotations
 
 import re
 from typing import Optional
+
+from bg_translate import contains_cyrillic, to_english
 
 # A real deployment failed with "SaveResourceFile refused" because the old
 # rpforge_<48-char-title> scheme produced a 55+ char slug; the full write path
@@ -66,3 +69,100 @@ def declared_resource_name(files: "list[dict]") -> Optional[str]:
 
 def resource_name(title: str, files: "Optional[list[dict]]" = None) -> str:
     return declared_resource_name(files or []) or slugify_resource(title)
+
+
+# ─── Generation title ─────────────────────────────────────────────────────────
+#
+# The human title a ScriptForge generation is known by: the README's H1, the
+# Dashboard/admin history label and the input to resource_name()'s fallback
+# slug. It comes from the text the resource was built from — a raw description
+# (/generate/script) or a Prompt Builder plan (the chat), and a plan opens with
+# a "Framework: …" line by design (prompt_builder_spec.UNIVERSAL_RULES). A plain
+# description[:80] made that header the title and cut the request mid-word:
+# "# Framework: ESX (es_extended, …).\n\nBuild a premi".
+
+DEFAULT_SCRIPT_TITLE = "Generated Resource"
+SCRIPT_TITLE_MAX_LEN = 80
+
+# _build_user_prompt's request line, below its Integrations/flags/IMPORTANT blocks.
+_REQUEST_LABEL_RE = re.compile(r"^Script description:\s*(\S.*)$", re.MULTILINE)
+_MARKDOWN_RE = re.compile(r"^\s*#{1,6}\s+|\*\*|`")
+# A spec header, not the request: "Framework: ESX (es_extended, …)." or
+# "Resource type (already classified …): DISPLAY-ONLY". The clause runs to the
+# first '.'/';' that ends a sentence outside parentheses, else to the line end,
+# so a request after it on the same line survives.
+_META_CLAUSE_RE = re.compile(
+    r"^(?:framework|resource type\b[^:]{0,60})\s*:(?:\([^)]*\)|.)*?(?:[.;](?=\s|$)|$)\s*", re.IGNORECASE)
+# An instruction is not a name: "Build a …", "Make me a …", "I need a …". The
+# weak verbs only count before "me"/an article, so "Code lock system" stays.
+# Then the planner's own lead-in: "QBCore FiveM resource: Drug lab …".
+_LEAD_IN_RE = re.compile(
+    r"^(?:(?:build|create|make|write|generate"
+    r"|(?:code|design|i want|i need)(?=\s+(?:me|a|an|the)\s))\s+(?:me\s+)?)?"
+    r"(?:(?:a|an|the)\s+)?"
+    r"(?:(?:(?:complete|full|new|simple|custom|standalone|qbcore|qb-core|esx|qbox|fivem|lua)\s+){0,4}"
+    r"(?:resource|script)\s*:\s*)?",
+    re.IGNORECASE)
+# "client.lua" and "v1.10" do not end a sentence.
+_SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
+_CLAUSE_BREAK_RE = re.compile(r"[,;]\s|\s\(|\s[—–-]\s")
+_TRAILING_PUNCT = " ,;:.!?-—–(/&+"
+# Words a cut for length can leave hanging ("… status shapes, a"). Lowercase
+# only, so "Heist plan A" keeps its A.
+_DANGLING_WORDS = frozenset(
+    "a an the and or with of for to in on at by from that which plus including".split())
+
+
+def _request_line(text: str) -> str:
+    """The first line of `text` that states the request, with markdown
+    markers and leading spec headers removed."""
+    labelled = _REQUEST_LABEL_RE.search(text)
+    for line in (labelled.group(1) if labelled else text).splitlines():
+        line = _MARKDOWN_RE.sub("", line).strip()
+        while _META_CLAUSE_RE.match(line):
+            line = _META_CLAUSE_RE.sub("", line, count=1)
+        if line:
+            return " ".join(line.split())
+    return ""
+
+
+def _shorten(s: str, max_len: int) -> str:
+    """The first sentence; past max_len, cut at the last clause break in the
+    budget (unless that leaves under a third of it) or else the last word
+    boundary, then drop whatever the cut left hanging."""
+    end = _SENTENCE_END_RE.search(s)
+    if end:
+        s = s[:end.start()]
+    cut = len(s) > max_len
+    if cut:
+        head = s[:max_len + 1]
+        breaks = [m.start() for m in _CLAUSE_BREAK_RE.finditer(head) if max_len // 3 <= m.start() <= max_len]
+        s = head[:breaks[-1]] if breaks else head.rsplit(" ", 1)[0] if " " in head else head[:max_len]
+    if s.count("(") > s.count(")"):
+        s = s[:s.rfind("(")]
+    s = s.rstrip(_TRAILING_PUNCT)
+    while cut:
+        rest, _, last = s.rpartition(" ")
+        if not rest or last not in _DANGLING_WORDS:
+            break
+        s = rest.rstrip(_TRAILING_PUNCT)
+    return s
+
+
+def script_title(text: Optional[str], max_len: int = SCRIPT_TITLE_MAX_LEN) -> str:
+    """A short single-line title for a generated resource, from the
+    description or plan it was built from: spec headers ("Framework: …")
+    skipped, Bulgarian rendered in English like every other output, the
+    instruction verb dropped ("Build a premium HUD" -> "Premium HUD"), then the
+    first sentence cut to max_len at a clause or word boundary — never
+    mid-word, never ending on punctuation. DEFAULT_SCRIPT_TITLE when nothing
+    usable is left."""
+    text = text or ""
+    if contains_cyrillic(text):
+        text = to_english(text)["text"]
+    line = _request_line(text)
+    stripped = _LEAD_IN_RE.sub("", line, count=1)
+    if len(stripped.split()) >= 2:      # "Create a HUD" stays rather than becoming "HUD"
+        line = stripped
+    title = _shorten(line, max_len)
+    return title[:1].upper() + title[1:] if title else DEFAULT_SCRIPT_TITLE

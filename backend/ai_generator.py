@@ -27,6 +27,7 @@ from script_validator import (
 from readme_generator import build_readme_file
 import verify_pipeline
 from zip_extract import resource_root_prefix
+from resource_name import script_title
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
 from script_prompt import generation_system_prompt
 
@@ -726,8 +727,8 @@ def _correction_message(errors: "list[str]", findings: "list[str]") -> str:
         parts.append("Your previous output failed automated validation:\n"
                      + "\n".join(f"- {e}" for e in errors))
     if findings:
-        parts.append("An automated security review of your previous output found these problems "
-                     "(fix every one; keep everything else as it was):\n"
+        parts.append("An automated security review and NUI wiring check of your previous output found "
+                     "these problems (fix every one; keep everything else as it was):\n"
                      + "\n".join(f"- {f}" for f in findings))
     parts.append("Regenerate the COMPLETE resource — every file, full contents, "
                  "same '=== filename ===' delimiters — with all of the above fixed. "
@@ -768,7 +769,7 @@ async def _complete_validated(
     fails validation (or still does not compile) after the retry.
     """
     total_usage = dict(usage or {})
-    title = (description or "")[:80]
+    title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
@@ -878,7 +879,7 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
             + ". A script that cannot run is not charged",
             usage=checked["usage"], model=model,
         )
-    title = description[:80]
+    title = script_title(description)
     return {
         "title":             title,
         "framework":         resolved_framework,
@@ -1238,8 +1239,7 @@ async def chat_script(messages: list, framework: str, features: str = "",
                 + ". A script that cannot run is not charged",
                 usage=checked["usage"], model=model,
             )
-        first_user_text = messages[0]["content"].strip().splitlines()[0]
-        title = first_user_text[:80]
+        title = script_title(messages[first_user_idx]["content"] if first_user_idx is not None else "")
         return {
             "type": "script",
             "result": {
