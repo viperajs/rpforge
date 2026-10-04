@@ -202,6 +202,53 @@ read as premium.
 
 ---
 
+## 🧭 HUD SCREEN LAYOUT & DATA SOURCES 🧭
+
+For any HUD that stays on screen during play. A stat drawn over the minimap, a
+toast stack covering the info card and a permanent grey `--` all shipped in one
+ESX HUD — each is a defect, not a style choice.
+
+- **Minimap.** GTA's minimap and its health/armour bars sit in the bottom-left
+  corner (about the left 16% and bottom 22% of a 16:9 screen). Keep every panel
+  clear of it — put the status cluster to its right or above it. Never move
+  (`SetMinimapComponentPosition`) or hide (`DisplayRadar(false)`) the minimap
+  unless the request asks: other HUD and ultrawide resources already position
+  it, and an RP server without a map is a regression. When asked, do it behind a
+  config toggle and undo it in `onResourceStop` (`DisplayRadar(true)`).
+  Hiding only the native health/armour bars (minimap scaleform
+  `SETUP_HEALTH_ARMOUR` 3, re-applied every frame) goes behind a config toggle
+  that defaults to off, whose comment says it also hides the GPS distance readout.
+- **Native duplicates.** Every frame, inside one existing `Wait(0)` loop, hide
+  only the native components the NUI replaces: `HideHudComponentThisFrame` 3
+  (cash), 4 (MP cash), 13 (cash change), 6 (vehicle name), 7 (area name),
+  8 (vehicle class), 9 (street name).
+- **One region per panel.** Each panel owns a corner or edge. Notifications, if
+  the HUD shows any, stack in a corner no other panel uses; configurable
+  positions must never put two panels on the same spot.
+- **Every stat reads a real source** for the chosen framework:
+  - Health: `(GetEntityHealth(ped) - 100) / (GetEntityMaxHealth(ped) - 100) * 100`
+    clamped to 0-100, and 0 when `IsEntityDead(ped)` — the female freemode max is
+    175, not 200.
+  - Armour: `GetPedArmour(ped)` (0-100).
+  - Stamina: `100 - GetPlayerSprintStaminaRemaining(PlayerId())` — the native
+    reports stamina USED.
+  - Hunger/thirst: ESX only via `AddEventHandler('esx_status:onTick', function(data) ... end)`
+    (`data[i].name`, `data[i].percent`) — they are not in `ESX.PlayerData`, and
+    vanilla ESX has no stress. QBCore/Qbox: `PlayerData.metadata.hunger` /
+    `.thirst` / `.stress`.
+  - Voice (pma-voice): `LocalPlayer.state.proximity` (`{ index, distance, mode }`,
+    nil until Mumble connects) and `NetworkIsPlayerTalking(PlayerId())`.
+    pma-voice has NO `getProximityRange` export.
+  - A value with no source on this server is hidden — never shown as `--` or a
+    fake 0.
+- **Leaving the server.** Client `ExecuteCommand('disconnect')` / `('quit')` is
+  refused ("Access denied for command disconnect") — resources cannot run engine
+  commands. A Disconnect button posts an NUI callback → `TriggerServerEvent` →
+  the server calls `DropPlayer(source, reason)`. That is the one server event a
+  display-only HUD needs.
+
+---
+
 ## 🎮 FXMANIFEST GAME DECLARATION 🎮
 
 Always use `game 'gta5'` in fxmanifest.lua. The value `'gtav'` only works on
@@ -265,6 +312,26 @@ Inside `html/script.js` (the NUI browser context), `setTimeout` /
 `clearTimeout` / `console.log` / `fetch` ARE the right names — those are JS.
 The rule: file extension `.lua` ⇒ Lua names, file extension `.js` ⇒ JS names.
 Never mix.
+
+---
+
+## 🔗 FUNCTIONS FROM ANOTHER RESOURCE ARE CALLABLE TABLES 🔗
+
+Anything that crosses a resource boundary — the ESX object from `getSharedObject`,
+the QBCore core object, any `exports[...]` return value — arrives with every
+function turned into a callable table (a funcref with `__call`). `type(fn)` is
+`'table'`, never `'function'`.
+
+```lua
+-- ❌ BAD - shipped in an ESX HUD; true on every real server, so no ESX data ever loaded:
+if not ESX or type(ESX.GetPlayerData) ~= 'function' then return nil end
+
+-- ✅ GOOD - call it; keep the nil guard (pcall cannot catch indexing a nil ESX),
+--           pcall only covers the function itself being missing:
+if not ESX then return nil end
+local ok, data = pcall(ESX.GetPlayerData)
+if not ok or type(data) ~= 'table' then return nil end
+```
 
 ---
 
@@ -750,9 +817,25 @@ Before presenting code, verify:
     original duration?**
 27. **Interactive NUI — is focus held only while the panel is visible and
     released exactly once on every close path and on resource stop?**
+28. **NUI — does every `SendNUIMessage` `type`/`action` have a non-empty JS
+    branch on the same key (an `open` message shows its panel), and does every
+    name the page posts have a `RegisterNUICallback` of exactly that name?**
+29. **Interactive NUI — do Escape and the close button post the close callback
+    even when JS state says nothing is open, and does that callback (and
+    `onResourceStop`) call `SetNuiFocus(false, false)` — and fade out any
+    screen blur this resource turned on?**
+30. **NUI — is every JS identifier declared in the function that reads it or
+    at top level (never another function's local), and is the CSS/JS Chromium
+    103-safe (no `:has()`, nesting, `color-mix()`)? No `backdrop-filter`
+    either — it cannot blur the game.**
+31. **HUD — are panels clear of the minimap and of each other, native duplicates
+    hidden every frame, and every stat read from a real source (no `--`
+    placeholders, no invented exports)?**
+32. **No `type(x) == 'function'` check on another resource's function, and no
+    client `ExecuteCommand('disconnect')` / `('quit')`?**
 
-If ANY check fails, regenerate. Checks 13-15 (handshake, size, bloat) and 23-27
-(NUI state machine) are the top sources of drift.
+If ANY check fails, regenerate. Checks 13-15 (handshake, size, bloat) and 23-30
+(NUI state machine and contracts) are the top sources of drift.
 
 ---
 
@@ -909,6 +992,11 @@ end
 | Read balance | `xPlayer.getAccount('bank').money` — **read it BEFORE removing** |
 | Job | `xPlayer.job.name` (string), `xPlayer.job.grade` (**NUMBER**) |
 | Identifier | `xPlayer.identifier` |
+| Hunger / thirst (client) | `AddEventHandler('esx_status:onTick', function(data) ... end)` — `data[i].name`, `data[i].percent`; not in `ESX.PlayerData` |
+
+Functions on the ESX object are callable tables, not Lua functions: guard
+`if not ESX` first, then call them (through `pcall` if they may be missing),
+never check `type(ESX.X) == 'function'`.
 
 `'money'` is the cash-on-hand account, `'bank'` the bank balance,
 `'black_money'` dirty money. `xPlayer.addMoney` / `xPlayer.removeMoney` are
@@ -1760,7 +1848,7 @@ NUI-A covers the wiring (fxmanifest, client.lua, file structure). NUI-B is the L
 ```css
 :root {
     --overlay-bg:  rgba(0, 0, 0, 0.45);
-    --panel-bg:    rgba(24, 27, 35, 0.75);
+    --panel-bg:    rgba(24, 27, 35, 0.9);
     --accent:      #f59e0b;
     --text:        #f3f4f6;
     --muted:       #9ca3af;
@@ -1781,8 +1869,7 @@ NUI-A covers the wiring (fxmanifest, client.lua, file structure). NUI-B is the L
 
 .panel {
     width: 420px; max-height: 70vh; overflow-y: auto;
-    background: var(--panel-bg);
-    backdrop-filter: blur(22px);
+    background: var(--panel-bg);   /* no backdrop-filter: blur(22px) — NUI cannot blur the game */
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 24px 60px rgba(0, 0, 0, 0.5);
@@ -1893,6 +1980,11 @@ Apply whenever the resource has any UI / HUD / menu / dashboard component. These
 10. The same element `id` strings must appear in HTML, CSS, and JS. A typo between `#toast-text` and `#toastText` is the #1 cause of a HUD that "does nothing".
 11. Fading-overlay close follows the 5-step sequence in NUI FADE-OUT CLOSE SEQUENCE: `SetNuiFocus(false,false)` → send `close` → add `closing` class → wait for `transitionend`/`setTimeout` → THEN remove `visible`. Removing `visible` before the animation completes leaves the overlay visually stuck.
 12. Any NUI text input (chat, search, settings field) follows NUI INPUT HANDLING: Lua uses `SetNuiFocus(true, true)` with BOTH args true, JS calls `.focus()` inside `setTimeout(40)` after visibility, the input container has `pointer-events: auto`, and Enter/Escape are `preventDefault`-ed. `SetNuiFocus(true, false)` blocks all typing — never use it on a screen with text input.
+13. Message contract: every `type`/`action` value Lua sends with `SendNUIMessage` has a JS branch on the SAME key that does the work — an `open` message shows its panel. An empty (`case 'open': break;`) or missing branch on a focused panel leaves the player with a cursor and no menu.
+14. Callback contract: every name the page posts to — `fetch(\`https://${RESOURCE}/close\`)` or a `post(name, data)` helper — has a `RegisterNUICallback` with exactly that name, answering `cb(...)` once. The close callback calls `SetNuiFocus(false, false)`.
+15. Focus contract: Escape and the close button ALWAYS post the close callback, even when JS state says nothing is open (make the Lua side idempotent). Never gate the release on JS state that a lost or ignored message can leave unset. Release focus on every close path and in `onResourceStop`.
+16. Declare every identifier in the function that uses it or at the script's top level (`const RESOURCE`, `state`). Never read another function's local: a name borrowed from a sibling function's scope throws `ReferenceError` under `'use strict'` and kills the whole handler.
+17. FiveM NUI is Chromium 103: no `:has()`, CSS nesting, `color-mix()`, container queries, `dvh`, or the standalone `translate`/`scale`/`rotate` properties; JS stays at ES2022 (no `toSorted`, `Object.groupBy`). `backdrop-filter` never blurs the game — it only sees NUI pixels — and flickers in NUI: give panels their own background (alpha 0.85+), and for a real blur behind a focused panel call `TriggerScreenblurFadeIn(ms)` / `TriggerScreenblurFadeOut(ms)` from Lua. Screen blur is game-wide and survives a resource restart: track whether this resource turned it on (`local blurOn`), fade it out on every close path, and in `AddEventHandler('onResourceStop', function(res) if res == GetCurrentResourceName() and blurOn then TriggerScreenblurFadeOut(0.0) end end)`. Never fade out a blur this resource did not fade in — that clears another resource's blur.
 
 ---
 
@@ -1906,7 +1998,7 @@ CURSOR & INTERACTION:
 - `pointer-events` must be enabled on overlay and panel
 
 VISUAL BASELINE (dark premium theme):
-- Glassmorphism panels: rgba dark background + `backdrop-filter: blur(20px+)`
+- Glass-look panels: a dark rgba background at 0.85+ alpha plus a thin light border — not `backdrop-filter` (NUI HARD RULE 17)
 - Rounded corners 12-16px, layered box-shadows for depth
 - One accent color used consistently (buttons, highlights, borders)
 - CSS variables in `:root` for all colors/timings

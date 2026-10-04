@@ -569,6 +569,91 @@ class SystemPromptRulesTest(unittest.TestCase):
         # And the pre-submit checklist enforces it.
         self.assertIn("**Every reward is gated on the charge succeeding?**", self.prompt)
 
+    # ── ESX HUD defect class (conversion prompt; builds use the compact one) ──
+
+    def test_identifier_rule_allows_top_level_state(self):
+        # The shipped bug was a sibling function's local (`job` from render()
+        # read in fillPauseInfo()); top-level `RESOURCE`/`state` is normal and
+        # the prompt's own examples rely on it.
+        self.assertIn("Declare every identifier in the function that uses it or at the "
+                      "script's top level (`const RESOURCE`, `state`). Never read another "
+                      "function's local", self.prompt)
+        self.assertIn("declared in the function that reads it or\n    at top level "
+                      "(never another function's local)", self.prompt)
+        # backdrop-filter is not a Chromium 103 gap; it just cannot blur the game.
+        self.assertIn("No `backdrop-filter`\n    either — it cannot blur the game.", self.prompt)
+
+    def test_minimap_is_left_alone_unless_asked(self):
+        self.assertIn("Never move\n  (`SetMinimapComponentPosition`) or hide (`DisplayRadar(false)`) "
+                      "the minimap\n  unless the request asks", self.prompt)
+        self.assertIn("undo it in `onResourceStop` (`DisplayRadar(true)`)", self.prompt)
+        # Hiding just the bars costs the GPS distance, so it is never on by default.
+        self.assertIn("goes behind a config toggle\n  that defaults to off, whose comment says "
+                      "it also hides the GPS distance readout.", self.prompt)
+        self.assertNotIn("or move/hide\n  it explicitly", self.prompt)
+        self.assertIn("Notifications, if\n  the HUD shows any,", self.prompt)
+
+    def test_nui_message_callback_and_focus_contracts(self):
+        # The ESX HUD shipped `case 'open': break;` and an Escape gated on JS
+        # state: a focused cursor with no menu and no way out.
+        self.assertIn("13. Message contract: every `type`/`action` value Lua sends with "
+                      "`SendNUIMessage` has a JS branch on the SAME key that does the work",
+                      self.prompt)
+        self.assertIn("An empty (`case 'open': break;`) or missing branch", self.prompt)
+        self.assertIn("14. Callback contract: every name the page posts to", self.prompt)
+        self.assertIn("15. Focus contract: Escape and the close button ALWAYS post the close "
+                      "callback, even when JS state says nothing is open", self.prompt)
+        # type(ESX.GetPlayerData) == 'function' is false for a funcref table.
+        self.assertIn("32. **No `type(x) == 'function'` check on another resource's function",
+                      self.prompt)
+
+    def test_hud_stats_read_real_sources(self):
+        # A living ped is 101-200 (female max 175): a plain ratio reads ~50% when downed.
+        self.assertIn("(GetEntityHealth(ped) - 100) / (GetEntityMaxHealth(ped) - 100) * 100`\n"
+                      "    clamped to 0-100, and 0 when `IsEntityDead(ped)`", self.prompt)
+        self.assertIn("female freemode max is\n    175, not 200", self.prompt)
+        # proximity is a table, not a number, and there is no range export.
+        self.assertIn("`LocalPlayer.state.proximity` (`{ index, distance, mode }`,\n"
+                      "    nil until Mumble connects)", self.prompt)
+        self.assertIn("pma-voice has NO `getProximityRange` export.", self.prompt)
+        self.assertIn("A value with no source on this server is hidden — never shown as `--` or a\n"
+                      "    fake 0.", self.prompt)
+
+    def test_screen_blur_is_cleared_on_resource_stop(self):
+        self.assertIn("Screen blur is game-wide and survives a resource restart", self.prompt)
+        self.assertIn("if res == GetCurrentResourceName() and blurOn then "
+                      "TriggerScreenblurFadeOut(0.0) end", self.prompt)
+        self.assertIn("Never fade out a blur this resource did not fade in", self.prompt)
+        self.assertIn("fade out any\n    screen blur this resource turned on", self.prompt)
+
+    def _callable_tables_good_example(self):
+        section = self.prompt.split("## 🔗 FUNCTIONS FROM ANOTHER RESOURCE ARE CALLABLE TABLES 🔗", 1)[1]
+        block = section.split("```lua", 1)[1].split("```", 1)[0]
+        good = block.split("-- ✅ GOOD", 1)[1]
+        return "\n".join(l for l in good.splitlines()[1:] if not l.lstrip().startswith("--"))
+
+    def test_callable_tables_good_example_keeps_the_nil_guard(self):
+        good = self._callable_tables_good_example()
+        self.assertLess(good.index("if not ESX then return nil end"),
+                        good.index("pcall(ESX.GetPlayerData)"))
+        self.assertIn("guard\n`if not ESX` first, then call them", self.prompt)
+
+    def test_callable_tables_good_example_runs_with_nil_esx(self):
+        # pcall(ESX.GetPlayerData) indexes ESX before pcall runs: a nil ESX (an
+        # async loader not done yet) threw outside the pcall and killed the loop.
+        try:
+            from lupa import lua54
+        except ImportError:  # pragma: no cover - lupa is in requirements.txt
+            self.skipTest("lupa not installed")
+        lua = lua54.LuaRuntime()
+        run = lua.eval("function(body) return load('local ESX = ...\\n' .. body) end")(
+            self._callable_tables_good_example() + "\nreturn data")
+        self.assertIsNone(run(None))                       # ESX not loaded yet
+        self.assertIsNone(run(lua.table()))                # function missing
+        funcref = lua.eval("setmetatable({}, {__call = function() return {job = 'police'} end})")
+        data = run(lua.table(GetPlayerData=funcref))       # cross-resource funcref
+        self.assertEqual(data["job"], "police")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

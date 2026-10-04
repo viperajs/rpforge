@@ -134,6 +134,44 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("NOT inventory", display)
         self.assertIn("GetVehicleFuelLevel", display)
 
+    def test_display_only_requires_a_screen_layout_and_a_focus_contract(self):
+        # The ESX HUD that shipped stats over the minimap, toasts over the info
+        # card, a '--' stamina ring and a /hudsettings that showed only a cursor.
+        display = self._sys(DISPLAY_ONLY)
+        self.assertIn("A screen layout", display)
+        self.assertIn("minimap (bottom-left)", display)
+        self.assertIn("the corner notifications use", display)
+        self.assertIn("native HUD components it hides", display)
+        self.assertIn("the exact NUI message type that shows it", display)
+        self.assertIn("posts on Escape/close to release focus", display)
+        self.assertIn('never shown as "--"', display)
+        self.assertIn("100 - GetPlayerSprintStaminaRemaining(PlayerId())", display)
+        for other in (ECONOMIC, JOB_GATED, UTILITY):
+            self.assertNotIn("A screen layout", self._sys(other), other)
+
+    def test_small_displays_are_not_asked_for_notifications_or_hidden_hud(self):
+        # A speedometer, crosshair, watermark or nameplate is DISPLAY_ONLY too.
+        # Under "MUST state" plus "never write TBD", an unconditional
+        # notification corner reads as a feature request to the build.
+        for idea in ("simple speedometer showing km/h when in a vehicle",
+                     "a crosshair dot in the middle of the screen",
+                     "a watermark with the server logo",
+                     "nameplates above players heads showing their server id"):
+            rtype = classify_resource_type(idea)
+            self.assertEqual(rtype, DISPLAY_ONLY, idea)
+            display = self._sys(rtype, "ESX")
+            self.assertIn("if it shows notifications,", display, idea)
+            self.assertIn('("none" is a valid answer)', display, idea)
+            self.assertIn("Never add notifications or hide native parts the idea does not need.",
+                          display, idea)
+            self.assertIn("World-space displays (nameplates, 3D text)", display, idea)
+            self.assertNotIn("of each other, the corner notifications use", display, idea)
+
+    def test_display_only_server_ban_names_its_one_exception(self):
+        display = self._sys(DISPLAY_ONLY)
+        self.assertIn("a server.lua, any server event, or any server-side validation", display)
+        self.assertIn("a Disconnect button needs a server event that calls", display)
+
     def test_economic_requires_the_result_gate(self):
         econ = self._sys(ECONOMIC)
         self.assertIn("result is checked", econ)
@@ -186,6 +224,14 @@ class FrameworkApiTest(unittest.TestCase):
     def test_cross_framework_rule_always_included(self):
         for fw in ("QBCore", "Qbox", "ESX", "Standalone"):
             self.assertIn("CROSS-FRAMEWORK RULE", framework_api_reference(fw), fw)
+
+    def test_esx_slice_names_the_status_source_and_callable_tables(self):
+        # ESX hunger/thirst only exist through esx_status; a type() check on an
+        # ESX function is always false across resources (funcref tables).
+        esx = framework_api_reference("ESX")
+        self.assertIn("esx_status:onTick", esx)
+        self.assertIn("never check `type(ESX.X) == 'function'`", esx)
+        self.assertNotIn("esx_status:onTick", framework_api_reference("QBCore"))
 
     def test_unknown_framework_defaults_to_qbcore(self):
         self.assertIn("QBCore.Functions.GetPlayer(src)", framework_api_reference("nonsense"))

@@ -161,10 +161,22 @@ This resource shows the player information they already have. It changes no
 state, moves no money, touches no inventory. The prompt you write MUST state:
 - Exactly which values are displayed, and the CLIENT-SIDE native or framework
   player data that reads each one (e.g. GetEntitySpeed, GetVehicleFuelLevel,
-  GetEntityHealth, GetPedArmour; framework player data for account balances).
-  Showing cash or bank balances does not require deposits, withdrawals or rewards.
+  GetEntityHealth, GetPedArmour, 100 - GetPlayerSprintStaminaRemaining(PlayerId())
+  for stamina; framework player data for account balances). A value with no
+  data source is left out, never shown as "--". Showing cash or bank balances
+  does not require deposits, withdrawals or rewards.
 - Whether it is an NUI overlay (html/index.html + style.css + script.js,
-  ui_page in fxmanifest) or drawn with natives, and where on screen it sits.
+  ui_page in fxmanifest) or drawn with natives.
+- A screen layout: which corner or edge each on-screen panel uses, kept clear
+  of GTA's minimap (bottom-left) and of each other; if it shows notifications,
+  the corner notifications use; and which native HUD components it hides
+  because it shows the same value itself ("none" is a valid answer).
+  Never add notifications or hide native parts the idea does not need.
+  World-space displays (nameplates, 3D text) state where in the world they
+  draw instead.
+- For any panel that takes NUI focus (settings, menu): the command that opens
+  it, the exact NUI message type that shows it, and the callback name the page
+  posts on Escape/close to release focus.
 - The update cadence in milliseconds (a 200-500ms client loop is right; never
   every frame for a value that changes slowly).
 - When it hides: pause menu, no vehicle for a speedometer, death screen.
@@ -175,6 +187,8 @@ state, moves no money, touches no inventory. The prompt you write MUST state:
 This type MUST NOT include, and the prompt must not ask for:
 - a server.lua, any server event, or any server-side validation — there is no
   stake to protect and a round trip would only add latency and network cost
+  (the one exception: a Disconnect button needs a server event that calls
+  DropPlayer, because a client cannot run the disconnect command)
 - an "Items involved" section — HUD elements, bars and icons are NOT inventory
   items and must never be listed as such
 - a database, oxmysql, or any persistence

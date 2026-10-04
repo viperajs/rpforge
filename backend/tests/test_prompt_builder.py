@@ -115,5 +115,23 @@ class ExpandPromptEndpointTest(unittest.TestCase):
         self.assertEqual(self.db.query(Generation).count(), 0)
 
 
+class PlannerSystemPromptTest(unittest.TestCase):
+    """The chat planner (ai_generator._plan_request) shapes the plan a HUD is
+    built from. The ESX HUD whose /hudsettings showed only a cursor came
+    through it: the plan never named the message that opens the panel or the
+    callback that closes it."""
+
+    def test_hud_plan_asks_for_layout_focus_contract_and_esx_sources(self):
+        import ai_generator
+        kwargs, _, rtype = ai_generator._plan_request(
+            "premium ESX HUD with a /hudsettings settings menu", "ESX")
+        self.assertEqual(rtype, "DISPLAY_ONLY")
+        system = kwargs["system"]
+        self.assertIn("A screen layout", system)
+        self.assertIn("the exact NUI message type that shows it", system)
+        self.assertIn("posts on Escape/close to release focus", system)
+        self.assertIn("esx_status:onTick", system)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

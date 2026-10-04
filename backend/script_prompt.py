@@ -24,7 +24,8 @@ when using lib. For inventory integration use the requested inventory's exports;
 do not pretend qb-inventory player methods are Qbox APIs.""",
     "esx": """ESX only. Initialize with exports['es_extended']:getSharedObject() and declare
 es_extended. Client: ESX.GetPlayerData(), esx:playerLoaded, esx:onPlayerLogout,
-esx:setAccountMoney and esx:setJob as appropriate. Read bank from accounts;
+esx:setAccountMoney and esx:setJob as appropriate. Hunger/thirst come only from
+esx_status:onTick (data[i].percent). Read bank from accounts;
 respect the installed ESX cash account representation, not QBCore money fields.
 Server: ESX.GetPlayerFromId(source), nil-check; xPlayer account/money APIs.
 Validate balances server-side; do not assume an API returns a success boolean

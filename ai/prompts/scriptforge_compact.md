@@ -68,6 +68,19 @@ Interactive panels enable focus only while open; release it on every close path
 and resource stop. The two SetNuiFocus arguments control keyboard and cursor
 independently. Avoid invisible focused overlays. Keep focus during a requested
 fade-out, then release once (transitionend with timeout fallback).
+On-screen HUD panels stay clear of each other and of GTA's bottom-left minimap
+and its health/armour bars. Move or hide (DisplayRadar) the minimap only if asked;
+hiding only its bars (SETUP_HEALTH_ARMOUR 3) needs a config toggle, default
+off, noting it also hides the GPS distance. Each frame hide native parts the NUI
+duplicates (HideHudComponentThisFrame 3/4/13 cash, 6-9 vehicle/area/street).
+Notifications, if any, get a corner no other panel uses, even after a configured
+position change. Stat sources: stamina = 100 - GetPlayerSprintStaminaRemaining(PlayerId());
+health % = (GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped
+0-100, 0 when IsEntityDead (female max is 175); voice LocalPlayer.state.proximity
+is a table {index, distance, mode}, nil until Mumble connects (pma-voice has no
+getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
+NUI is Chromium 103: no :has(), CSS nesting, color-mix(); backdrop-filter cannot
+blur the game.
 Use textContent for dynamic text, never interpolate untrusted text into HTML.
 For Escape-to-close, preserve the conditional and the complete callback:
 document.addEventListener('keydown', function (event) {
@@ -75,8 +88,9 @@ document.addEventListener('keydown', function (event) {
         closeMenu();
     }
 });
-Adapt closeMenu to the actual function. Keep braces/parentheses matched; unrelated
-keys must not close the menu. Review all script.js handlers for syntax errors.
+Adapt closeMenu to the actual function; it posts the close callback even if JS
+state says nothing is open. Keep braces/parentheses matched; unrelated keys must
+not close the menu. Review all script.js handlers for syntax errors.
 On NUI ready, restore current visibility as well as config: reopen an already-open
 menu or resume active progress with its remaining duration. For exit animations,
 ignore animationend events from child elements and unrelated animation names.
@@ -89,6 +103,7 @@ Multi-view panels use exactly this shape — a declared whitelist, never a view 
 invented on the fly, and a fallback that always exists:
 
 ```js
+var state = { mode: 'create' };  function el(id) { return document.getElementById(id); }
 var VIEWS = { create: el('view-create'), unlock: el('view-unlock'), note: el('view-note') };
 function owns(n) { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, n); }
 function showView(n) {
@@ -117,6 +132,10 @@ CreateThread and Wait appropriately. Avoid shadowing framework objects, duplicat
 handlers, unbounded busy loops and polling every frame when an event suffices.
 Guard optional event payloads. Only use documented natives/exports for the chosen
 runtime; do not invent APIs. Handle entity existence/ownership and async failures.
+Other resources' functions (ESX/QBCore objects, exports) are callable tables: never
+check type(fn) == 'function'; nil-check the object, then call (pcall if optional).
+Client ExecuteCommand cannot run disconnect/quit: use a server event that calls
+DropPlayer(source, reason).
 For time comparisons use consistent units (GetGameTimer milliseconds versus
 os.time seconds). Do not add anti-tamper wrappers or obfuscation to normal logic.
 For death-related features, account for existing medical/death resources; do not
@@ -137,10 +156,13 @@ Review fresh opens of every view, missing/unknown mode, lockout then reopen,
 expiry without response.mode, and late replies after reopen. Syntax checks alone
 cannot detect these runtime failures; never claim unexecuted tests passed.
 
-## NUI hot spots — check these five literally before finishing
+## NUI hot spots — check these eight literally before finishing
 
 1. `'use strict';` first; the view mode is a LOCAL from `data.mode`, whitelisted, fallback `'create'`.
 2. Refusals: `expired` -> locked view; whitelisted `res.mode` -> that view; else keep the current view.
 3. A generation counter bumped on open AND close, captured per request, compared in the reply.
 4. `uiReady` restores visibility and the REMAINING session time, never the full duration.
 5. Focus only while the panel is visible, released exactly once on every close path and on resource stop.
+6. Each SendNUIMessage `type`/`action` has a non-empty JS branch on that key; `open` shows its panel.
+7. Each name JS posts has a RegisterNUICallback of that exact name; the close one releases focus.
+8. Each identifier is declared in the function that reads it or at top level — never read another function's local.
