@@ -37,14 +37,22 @@
     "reportPlaces": [33, 34, 35],
     "endUrl": 36,
     "endLine": 37,
-    "endFrameworks": 38
+    "endFrameworks": 38,
+    "glitchCuts": [8, 12, 16, 24, 32],
+    "endSweep": 37
   },
   "music": {
     "_comment": "Bars of 4 beats. Chords per bar; drums play in the 'groove' ranges (beats, end exclusive).",
     "chords": ["G", "Am", "F", "C", "G", "Am", "F", "C", "G", "Am"],
-    "groove": [[4, 24], [28, 36]],
+    "groove": [
+      [4, 24],
+      [28, 36]
+    ],
     "drops": [4, 28, 36],
-    "risers": [[2.5, 4], [26, 28]],
+    "risers": [
+      [2.5, 4],
+      [26, 28]
+    ],
     "fills": [15.5, 31.5]
   }
 }

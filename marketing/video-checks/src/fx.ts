@@ -13,6 +13,8 @@ export const slam = (f: number, at: number) => {
     opacity: ramp(f, at, at + 2, Easing.linear),
     transform: `scale(${1.22 - 0.22 * p})`,
     filter: p < 1 ? `blur(${(1 - p) * 8}px)` : undefined,
+    // Red/cyan split that closes as the text lands.
+    textShadow: p < 1 ? `${(1 - p) * 16}px 0 rgba(255,40,90,${0.85 * (1 - p)}), ${-(1 - p) * 16}px 0 rgba(0,220,255,${0.85 * (1 - p)})` : undefined,
   };
 };
 

@@ -22,7 +22,12 @@ export const Hook: React.FC<SceneProps> = (p) => {
         </div>
         <Headline size={84} style={slam(f, l1)}>Every RP Forge script</Headline>
         <Headline size={84} style={{...slam(f, l2), marginTop: 10}}>
-          now gets <span style={gradientText}>checked</span>
+          now gets{' '}
+          <span style={{position: 'relative', display: 'inline-block'}}>
+            <span style={gradientText}>checked</span>
+            <span style={{position: 'absolute', left: 0, bottom: -6, height: 10, borderRadius: 6, width: `${100 * ramp(f, l2 + 5, l2 + 13)}%`,
+              background: `linear-gradient(90deg, ${C.accent}, ${C.accent2})`, boxShadow: '0 0 24px rgba(249,115,22,0.8)'}} />
+          </span>
         </Headline>
         <div style={{...slam(f, l3), marginTop: 34, fontFamily: F.sans, fontWeight: 500, fontSize: 50, color: C.muted}}>
           before you get it.

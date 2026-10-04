@@ -22,7 +22,9 @@ export const Fixed: React.FC<SceneProps> = (p) => {
       <Headline size={80} style={{...slam(f, 0), marginTop: 12}}>Fixed before delivery.</Headline>
       <div style={{...rise(f, 3), marginTop: 30}}>
         <div style={{fontFamily: F.sans, fontWeight: 600, fontSize: 22, letterSpacing: '0.12em', color: C.green, marginBottom: 12}}>DELIVERED</div>
-        <ChecksPanel counts={final.counts as Record<Sev, number>} toggle="Hide">
+        <ChecksPanel counts={final.counts as Record<Sev, number>} toggle="Hide"
+          style={{boxShadow: `0 24px 70px rgba(0,0,0,0.5), 0 0 ${70 * Math.exp(-f / 14) + 18}px rgba(16,185,129,${0.55 * Math.exp(-f / 14) + 0.12})`,
+            borderColor: `rgba(16,185,129,${0.2 + 0.4 * Math.exp(-f / 14)})`}}>
           {final.stages.map((s, i) => <StageRow key={s.id} status={s.status} label={s.label} style={rise(f, 4 + i * 2, 8, 10)} />)}
           <div style={{fontSize: 22, color: C.dim, marginTop: 4}}>The first draft was sent back once for automatic correction.</div>
         </ChecksPanel>

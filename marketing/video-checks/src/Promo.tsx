@@ -1,4 +1,5 @@
-import {AbsoluteFill, Audio, Sequence, staticFile} from 'remotion';
+import {AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame} from 'remotion';
+import {beatBump, Embers, GlitchBands, glitchTransform, Grain, Shockwaves, Sparks, Sweep} from './Effects';
 import {loadFonts} from './fonts';
 import {Catches} from './scenes/Catches';
 import {Compile} from './scenes/Compile';
@@ -27,18 +28,30 @@ const SCENE: Record<SceneId, [React.FC<SceneProps>, Move, Move]> = {
   end: [End, 'punch', 'none'],
 };
 
-export const Promo: React.FC = () => (
-  <AbsoluteFill>
-    <Background />
-    {SCENES.map(([id, beat, beats]) => {
-      const [Scene, enter, exit] = SCENE[id];
-      return (
-        <Sequence key={id} from={fr(beat)} durationInFrames={fr(beats)}>
-          <Scene dur={fr(beats)} enter={enter} exit={exit} />
-        </Sequence>
-      );
-    })}
-    <Flash />
-    <Audio src={staticFile('soundtrack.wav')} />
-  </AbsoluteFill>
-);
+export const Promo: React.FC = () => {
+  const f = useCurrentFrame();
+  return (
+    <AbsoluteFill>
+      <Background />
+      <Embers />
+      {/* The scenes ride one layer that punches on every kick and glitches on whip cuts. */}
+      <AbsoluteFill style={{transform: `scale(${beatBump(f)}) ${glitchTransform(f)}`}}>
+        {SCENES.map(([id, beat, beats]) => {
+          const [Scene, enter, exit] = SCENE[id];
+          return (
+            <Sequence key={id} from={fr(beat)} durationInFrames={fr(beats)}>
+              <Scene dur={fr(beats)} enter={enter} exit={exit} />
+            </Sequence>
+          );
+        })}
+      </AbsoluteFill>
+      <Shockwaves />
+      <Sparks />
+      <GlitchBands />
+      <Flash />
+      <Sweep />
+      <Grain />
+      <Audio src={staticFile('soundtrack.wav')} />
+    </AbsoluteFill>
+  );
+};

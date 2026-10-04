@@ -25,6 +25,16 @@ A standalone Remotion project. It is not part of the app and has its own
 
 `src/timeline.json` is the single source of timing for picture **and** sound.
 
+## Attention layer (`src/Effects.tsx`)
+
+On top of the scenes, all deterministic (particle "randomness" is a hash of the index):
+the whole frame punches on every kick; whip cuts glitch for ~6 frames (RGB slices, jitter, skew,
+with a digital stutter in the soundtrack); each drop fires two shockwave rings and a spark burst
+(green on the "Fixed" drop) with a sparkle sound; text slams land with a red/cyan chromatic split;
+embers drift up and brighten on the beat; film grain over everything. Per scene: an underline wipes
+under "checked", a scanner beam sweeps the code before the flag, each rule row flashes as it stamps in,
+the "18" glows, the delivered panel glows green, and the end card has slow light rays and a shine sweep.
+
 ## Where every on-screen fact comes from
 
 `scripts/extract_data.py` writes `src/data.json`; nothing in it is typed by hand.

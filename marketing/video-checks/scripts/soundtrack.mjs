@@ -326,6 +326,37 @@ function chime(notes, gap = 0.06) {
   return tidy(out, 0.1);
 }
 
+/** Digital stutter for a glitch cut: sample-and-hold square bursts. */
+function glitchHit() {
+  const out = buf(0.22), hp = new Biquad('hp', 400, 0.7);
+  let p = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / SR;
+    const slot = Math.floor(t / 0.018);
+    const f = 220 + 1900 * ((slot * 7919) % 13) / 13;
+    const gate = (slot * 31) % 5 === 3 ? 0 : 1;
+    p = (p + f / SR) % 1;
+    out[i] = hp.run((p < 0.5 ? 1 : -1) * 0.5 + rnd() * 0.35) * gate * exp(-t / 0.09);
+  }
+  return tidy(out);
+}
+
+/** High glassy sparkles: short sine pings at fixed, pentatonic pitches. */
+function sparkle(len = 0.9) {
+  const out = buf(len + 0.3);
+  const notes = [2093, 2637, 3136, 3520, 4186, 2349, 2794, 3951];
+  notes.forEach((f, k) => {
+    const t0 = (k / notes.length) * len * (0.6 + 0.4 * ((k * 5) % 3) / 2);
+    let p = 0;
+    for (let i = Math.round(t0 * SR); i < out.length; i++) {
+      const t = i / SR - t0;
+      p += (PI2 * f) / SR;
+      out[i] += 0.18 * sin(p) * (t < 0.002 ? t / 0.002 : 1) * exp(-t / 0.12);
+    }
+  });
+  return tidy(out, 0.05);
+}
+
 // ── effects ────────────────────────────────────────────────────────────────
 function freeverb(input, offset, room = 0.86, damp = 0.28) {
   const k = SR / 44100;
@@ -456,6 +487,10 @@ place(BUS.sfx, at(E.reportPanel), pop(500), {gain: 0.18});
 E.reportPlaces.forEach((b, i) => place(BUS.sfx, at(b), tick(PENTA[i + 3]), {gain: 0.3, delay: 0.15}));
 place(BUS.sfx, at(E.endUrl), chime([880, 1046.5, 1318.51, 1760], 0.05), {gain: 0.4, verb: 0.45, delay: 0.3});
 place(BUS.sfx, at(E.endLine), pop(560), {gain: 0.14});
+// Attention layer (src/Effects.tsx): glitch cuts, sparks on the drops, the end-card shine.
+E.glitchCuts.forEach((b, i) => place(BUS.sfx, at(b) - 0.06, glitchHit(), {gain: 0.2, pan: i % 2 ? 0.3 : -0.3}));
+for (const b of M.drops) place(BUS.sfx, at(b) + 0.02, sparkle(), {gain: 0.34, verb: 0.4, delay: 0.25});
+place(BUS.sfx, at(E.endSweep), riser(0.5), {gain: 0.12, verb: 0.3});
 
 // ── mix ────────────────────────────────────────────────────────────────────
 // Sidechain: bass and music duck under every kick.
