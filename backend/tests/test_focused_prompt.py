@@ -16,15 +16,12 @@ class FocusedPromptTest(unittest.TestCase):
             # Budget covers the NUI state-machine rules (view whitelist, stale
             # replies, remaining session time) that the personal-locker defect
             # class required. Raise it deliberately, never to silence a failure.
-            # 11000 -> 12100 (2026-10-04) for the ESX HUD defect class — NUI
-            # message/callback/focus contracts, HUD layout and real stat
-            # sources (the exact health and pma-voice formulas, minimap left
-            # alone unless asked), cross-resource callable tables, engine
-            # commands, Chromium 103. 12100 -> 12112 (2026-10-04): the bar-hiding
-            # toggle defaults off and health is clamped 0-100 (an unclamped
-            # formula gave -5/150/inf/nan on edge values). Measured: ESX 12111,
-            # QBCore 12108, Qbox 12037, Standalone 11889 bytes.
-            self.assertLess(len(prompt.encode()), 12112)
+            # 11000 -> 11200 (2026-10-04) for the ESX HUD defect class: NUI
+            # message/callback/focus contracts, cross-resource callable tables,
+            # engine commands. Its layout and stat-source rules live in the NUI
+            # design module, which only UI builds pay for. Measured: ESX 11129,
+            # QBCore 11126, Qbox 11055, Standalone 10907 bytes.
+            self.assertLess(len(prompt.encode()), 11200)
             self.assertIn("never write `onesync 'on'`", prompt)
             self.assertIn('var VIEWS', prompt)
             self.assertIn('generation counter', prompt)
@@ -49,30 +46,6 @@ class FocusedPromptTest(unittest.TestCase):
             # pcall(ESX.GetPlayerData) still throws when ESX itself is nil.
             self.assertIn('nil-check the object, then call', prompt)
             self.assertIn('DropPlayer(source, reason)', prompt)
-            self.assertIn("minimap", prompt)
-            # Moving/hiding the minimap fights other HUDs and drops the map:
-            # only on request; hiding just its bars costs the GPS distance, so
-            # that toggle is off unless the server owner turns it on.
-            self.assertIn('minimap only if asked', prompt)
-            self.assertIn('needs a config toggle, default\noff, noting it also hides the GPS distance',
-                          prompt)
-            self.assertIn('HideHudComponentThisFrame', prompt)
-            # Notifications are a layout rule, never a feature to add.
-            self.assertIn('Notifications, if any, get a corner', prompt)
-            self.assertIn('GetPlayerSprintStaminaRemaining(PlayerId())', prompt)
-            # A living ped is 101-200 (female max 175): without the -100
-            # offset health reads 50% when downed; dead reads 0, and the clamp
-            # keeps odd max-health values from showing -5%, 150% or NaN.
-            self.assertIn('(GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped\n0-100',
-                          prompt)
-            self.assertIn('0 when IsEntityDead', prompt)
-            self.assertIn('female max is 175', prompt)
-            # proximity is a table {index, distance, mode}, nil before Mumble.
-            self.assertIn('LocalPlayer.state.proximity\nis a table', prompt)
-            self.assertIn('{index, distance, mode}, nil until Mumble connects', prompt)
-            self.assertIn('pma-voice has no\ngetProximityRange', prompt)
-            self.assertIn("never show '--' or a fake 0", prompt)
-            self.assertIn('Chromium 103', prompt)
             self.assertNotIn('backdrop-filter:', prompt)
         qb = generation_system_prompt('QBCore')
         self.assertIn("exports['qb-core']:GetCoreObject()", qb)
@@ -144,8 +117,10 @@ class NuiDesignModuleTest(unittest.TestCase):
     def test_module_budget_and_content(self):
         module = nui_design_prompt()
         # The direction catalog, the FiveM rendering facts and the craft rules.
-        # Raise deliberately, never to silence a failure.
-        self.assertLess(len(module.encode()), 6500)
+        # Raise deliberately, never to silence a failure. 6500 -> 6800
+        # (2026-10-04): HUD layout and real stat sources moved here from the
+        # common prompt (measured 6683).
+        self.assertLess(len(module.encode()), 6800)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):
@@ -154,6 +129,31 @@ class NuiDesignModuleTest(unittest.TestCase):
         # look for another; they follow a list of the specific defaults.
         self.assertIn('violet or indigo accent pill', module)
         self.assertIn('Inter, Roboto, Arial, Segoe UI or system-ui', module)
+
+    def test_module_carries_the_hud_layout_and_stat_sources(self):
+        # The ESX HUD sat on the minimap, stacked toasts over its info card and
+        # showed '--' for a stamina it read from ESX 'stress'.
+        text = ' '.join(nui_design_prompt().split())
+        # Moving/hiding the minimap fights other HUDs and drops the map: only
+        # on request; hiding just its bars costs the GPS distance, so that
+        # toggle is off unless the server owner turns it on.
+        self.assertIn('Move or hide the minimap (DisplayRadar) only if asked', text)
+        self.assertIn('needs a config toggle, default off, noting it also hides the GPS distance', text)
+        self.assertIn('HideHudComponentThisFrame', text)
+        # Notifications are a layout rule, never a feature to add.
+        self.assertIn('notifications, if any, get a corner no other panel uses', text)
+        self.assertIn('stamina = 100 - GetPlayerSprintStaminaRemaining(PlayerId())', text)
+        # A living ped is 101-200 (female max 175): without the -100 offset
+        # health reads 50% when downed; dead reads 0, and the clamp keeps odd
+        # max-health values from showing -5%, 150% or NaN.
+        self.assertIn('(GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped 0-100', text)
+        self.assertIn('0 when IsEntityDead (female max is 175)', text)
+        # proximity is a table {index, distance, mode}, nil before Mumble.
+        self.assertIn('LocalPlayer.state.proximity is a table {index, distance, mode}, '
+                      'nil until Mumble connects', text)
+        self.assertIn('pma-voice has no getProximityRange', text)
+        self.assertIn("never show '--' or a fake 0", text)
+        self.assertIn('Chromium (103)', text)
 
     def test_module_is_its_own_cached_block(self):
         with ai._prompt_profile('ESX', True):

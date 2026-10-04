@@ -68,19 +68,6 @@ Interactive panels enable focus only while open; release it on every close path
 and resource stop. The two SetNuiFocus arguments control keyboard and cursor
 independently. Avoid invisible focused overlays. Keep focus during a requested
 fade-out, then release once (transitionend with timeout fallback).
-On-screen HUD panels stay clear of each other and of GTA's bottom-left minimap
-and its health/armour bars. Move or hide (DisplayRadar) the minimap only if asked;
-hiding only its bars (SETUP_HEALTH_ARMOUR 3) needs a config toggle, default
-off, noting it also hides the GPS distance. Each frame hide native parts the NUI
-duplicates (HideHudComponentThisFrame 3/4/13 cash, 6-9 vehicle/area/street).
-Notifications, if any, get a corner no other panel uses, even after a configured
-position change. Stat sources: stamina = 100 - GetPlayerSprintStaminaRemaining(PlayerId());
-health % = (GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped
-0-100, 0 when IsEntityDead (female max is 175); voice LocalPlayer.state.proximity
-is a table {index, distance, mode}, nil until Mumble connects (pma-voice has no
-getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
-NUI is Chromium 103: no :has(), CSS nesting, color-mix(); backdrop-filter cannot
-blur the game.
 Use textContent for dynamic text, never interpolate untrusted text into HTML.
 For Escape-to-close, preserve the conditional and the complete callback:
 document.addEventListener('keydown', function (event) {

@@ -61,13 +61,20 @@ These defaults make every generated UI look the same. Do not ship them:
   ultrawide look the same. Only hairline borders may use px. Never size
   heights with vw.
 - Keep a 3vh margin from the screen edges. Stay clear of the minimap
-  (bottom-left), help text (top-left) and subtitles (bottom-center) unless
-  you deliberately anchor next to them.
+  (bottom-left) and its health/armour bars, help text (top-left) and
+  subtitles (bottom-center) unless you deliberately anchor next to them.
+  Panels never overlap each other; notifications, if any, get a corner no
+  other panel uses, even after a configured position change.
+- Move or hide the minimap (DisplayRadar) only if asked. Hiding only its
+  bars (minimap scaleform SETUP_HEALTH_ARMOUR 3) needs a config toggle,
+  default off, noting it also hides the GPS distance. Each frame, hide the
+  native parts the UI duplicates (HideHudComponentThisFrame 3/4/13 cash,
+  6-9 vehicle/area/street).
 - Text crosses snow, sky and night: at least 1.2vh, weight 500 or more (thin
   weights wash out without subpixel antialiasing), and a text-shadow on any
   text that is not on a panel.
-- FiveM's Chromium lags desktop Chrome: no :has(), CSS nesting, container
-  queries or color-mix().
+- FiveM's Chromium (103) lags desktop Chrome: no :has(), CSS nesting,
+  container queries or color-mix().
 - You cannot generate font files. Load at most two Google Fonts families with
   one <link> in index.html (the only CDN allowed), and end every font stack
   with 'Bahnschrift', 'Segoe UI', sans-serif. Never reference font or image
@@ -89,6 +96,11 @@ These defaults make every generated UI look the same. Do not ship them:
   0, full stamina) fade out when the config allows.
 - Clean data: show a repeated label once (an ESX job label equal to its grade
   label), use thousands separators, never show undefined, NaN or nil.
+- Real stat sources: stamina = 100 - GetPlayerSprintStaminaRemaining(PlayerId());
+  health % = (GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped
+  0-100, 0 when IsEntityDead (female max is 175); voice: LocalPlayer.state.proximity
+  is a table {index, distance, mode}, nil until Mumble connects (pma-voice has no
+  getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
 - Interactive panels: entrance and exit animation, hover, active and
   focus-visible states, keyboard navigation, ESC to close.
 - When restyling an existing UI, keep the ids and classes script.js uses.
