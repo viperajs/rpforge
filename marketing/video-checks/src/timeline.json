@@ -1,0 +1,50 @@
+{
+  "_comment": "Single source of timing for picture AND sound, in beats. 120 BPM at 30 fps = 15 frames per beat; 40 beats = 600 frames = 20 s. scripts/soundtrack.mjs and the scenes both read this file, so a cut and its sound can never drift apart.",
+  "fps": 30,
+  "bpm": 120,
+  "beats": 40,
+  "scenes": [
+    ["hook", 0, 4],
+    ["pillars", 4, 4],
+    ["compile", 8, 4],
+    ["scan", 12, 4],
+    ["catches", 16, 8],
+    ["send", 24, 4],
+    ["fixed", 28, 4],
+    ["report", 32, 4],
+    ["end", 36, 4]
+  ],
+  "events": {
+    "hookLines": [0, 1, 2],
+    "pillars": [4, 5, 6],
+    "compileHead": 8,
+    "compileTicks": [8.5, 9, 9.5, 10],
+    "compileChips": [10.5, 10.75, 11],
+    "scanHead": 12,
+    "scanSource": 12.5,
+    "scanFlag": 13.5,
+    "scanFinding": 14,
+    "catchesHead": 16,
+    "catches": [16.5, 17, 18, 19, 20, 21, 22],
+    "catchesMore": 23,
+    "sendPanel": 24,
+    "sendBack": 25,
+    "fixing": 26,
+    "fixed": 28,
+    "fixedSub": 29,
+    "fixedNote": 30,
+    "reportPanel": 32,
+    "reportPlaces": [33, 34, 35],
+    "endUrl": 36,
+    "endLine": 37,
+    "endFrameworks": 38
+  },
+  "music": {
+    "_comment": "Bars of 4 beats. Chords per bar; drums play in the 'groove' ranges (beats, end exclusive).",
+    "chords": ["G", "Am", "F", "C", "G", "Am", "F", "C", "G", "Am"],
+    "groove": [[4, 24], [28, 36]],
+    "drops": [4, 28, 36],
+    "risers": [[2.5, 4], [26, 28]],
+    "fills": [15.5, 31.5]
+  }
+}

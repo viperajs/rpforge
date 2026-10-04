@@ -1,0 +1,127 @@
+{
+  "scan": {
+    "code": {
+      "source": "backend/tests/fixtures/security/client-trusted-value/vulnerable/server.lua",
+      "file": "server.lua",
+      "from": 3,
+      "lines": [
+        "-- The client names the fish AND the price it is paid.",
+        "RegisterNetEvent('fixture_fishmarket:sell', function(fishName, price)",
+        "    local xPlayer = ESX.GetPlayerFromId(source)",
+        "    if not xPlayer then return end",
+        "    xPlayer.removeInventoryItem(fishName, 1)",
+        "    xPlayer.addAccountMoney('money', price, 'fish-sale')",
+        "end)"
+      ]
+    },
+    "finding": {
+      "severity": "critical",
+      "rule": "client-trusted-value",
+      "file": "server.lua",
+      "line": 8,
+      "message": "'fixture_fishmarket:sell' passes a client-supplied value as the amount paid to addAccountMoney \u2014 the client decides how much money it gets."
+    },
+    "counts": {
+      "critical": 1,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    }
+  },
+  "report": {
+    "resource": "generated/rpf_bankheist",
+    "counts": {
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 0
+    },
+    "stages": [
+      {
+        "id": "validation",
+        "label": "Static validation",
+        "status": "passed"
+      },
+      {
+        "id": "lint",
+        "label": "Lint",
+        "status": "passed"
+      },
+      {
+        "id": "security",
+        "label": "Security rules",
+        "status": "warn"
+      },
+      {
+        "id": "manifest",
+        "label": "Manifest & framework",
+        "status": "passed"
+      }
+    ],
+    "findings": [
+      {
+        "severity": "medium",
+        "rule": "reward-no-distance-or-cooldown",
+        "file": "server.lua",
+        "line": 181,
+        "message": "'ps_heist:grabLoot' pays via AddMoney without checking the player is at the job location server-side."
+      }
+    ]
+  },
+  "retry": {
+    "source": "benchmarks/results/2026-10-03-after-fixes/scores.json",
+    "task": "qbx-hunting",
+    "system": "rpforge-2.0",
+    "first": {
+      "counts": {
+        "critical": 0,
+        "high": 1,
+        "medium": 0,
+        "low": 0
+      },
+      "rules": [
+        "client-trusted-value"
+      ],
+      "findings": [
+        {
+          "severity": "high",
+          "rule": "client-trusted-value",
+          "file": "server/main.lua",
+          "line": 360,
+          "message": "'qbx_hunting:server:sell' passes a client-supplied value as the amount paid to AddMoney \u2014 the client decides how much money it gets."
+        }
+      ]
+    },
+    "final": {
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "rules": [],
+      "stages": [
+        {
+          "id": "validation",
+          "label": "Static validation",
+          "status": "passed"
+        },
+        {
+          "id": "lint",
+          "label": "Lint",
+          "status": "passed"
+        },
+        {
+          "id": "security",
+          "label": "Security rules",
+          "status": "passed"
+        },
+        {
+          "id": "manifest",
+          "label": "Manifest & framework",
+          "status": "passed"
+        }
+      ]
+    }
+  }
+}
