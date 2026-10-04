@@ -1,6 +1,11 @@
 # Customer feedback — design (2026-10-03)
 
-Approved in chat. Decisions taken there:
+Approved in chat. Changed after that approval, for the reasons given in §5/§6:
+the rating save is POST (CORS allows no PUT); the survey token is a random
+opaque string stored only as a SHA-256 hash and sent in the request body to
+POST /survey/lookup and /survey/answer (a purpose-JWT would have doubled as a
+login, since get_current_user ignores `purpose`); GET /admin/survey returns
+the eligible list and the surveys together. Decisions taken in chat:
 
 - Collect **both** script-quality feedback and product/pricing feedback.
 - Script quality: a rating under every built/converted resource (in product).
@@ -118,7 +123,7 @@ Functions (names are part of the contract the tests use):
   >
   > You've used RP Forge to generate FiveM scripts — thank you! We'd love to know how it went.
   >
-  > Two quick questions and one optional one, about a minute:
+  > Two quick questions, plus a couple of optional ones, about a minute:
   >
   > **[Share your feedback]**(link)
   >
@@ -336,7 +341,7 @@ page. English copy:
 | `feedback.edit` | Edit |
 | `feedback.saveFailed` | Couldn't save your feedback. Try again. |
 | `survey.title` | How is RP Forge working for you? |
-| `survey.intro` | Two quick questions and one optional one. It takes about a minute and helps us decide what to fix next. |
+| `survey.intro` | Two quick questions, plus a couple of optional ones. It takes about a minute and helps us decide what to fix next. |
 | `survey.usefulness` | How useful has RP Forge been for you? |
 | `survey.usefulness.low` | Not useful |
 | `survey.usefulness.high` | Very useful |

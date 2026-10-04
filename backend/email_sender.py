@@ -153,7 +153,7 @@ def _survey_html(link: str) -> str:
         "<p>Hi,</p>"
         "<p>You've used RP Forge to generate FiveM scripts — thank you! "
         "We'd love to know how it went.</p>"
-        "<p>Two quick questions and one optional one, about a minute:</p>"
+        "<p>Two quick questions, plus a couple of optional ones, about a minute:</p>"
         f'<p><a href="{link}"><strong>Share your feedback</strong></a></p>'
         "<p>We'll only ask this once. If the link doesn't work, paste this into your browser:"
         f"<br>{link}</p>"
