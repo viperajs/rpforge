@@ -25,6 +25,7 @@ from script_validator import (
     find_incomplete_files, find_missing_manifest_files,
 )
 from readme_generator import build_readme_file
+import verify_pipeline
 from zip_extract import resource_root_prefix
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
 from script_prompt import generation_system_prompt
@@ -706,6 +707,34 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     yield "final", {"raw": buffer, "truncated": truncated, "usage": _usage_dict(resp.usage)}
 
 
+def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", report: dict,
+                   require_fxmanifest: bool) -> tuple:
+    """Lower is better. An attempt that cannot be delivered at all (truncated,
+    incomplete, not a usable resource) loses to one that can, whatever its
+    findings: a retry asked for because of security findings must never turn a
+    deliverable first draft into a failed generation."""
+    broken = (truncated or not has_usable_files(files, require_fxmanifest=require_fxmanifest)
+              or bool(_incomplete_reasons(files, truncated)))
+    return (int(broken),) + verify_pipeline.score(errors, report)
+
+
+def _correction_message(errors: "list[str]", findings: "list[str]") -> str:
+    """The single correction turn: validation/compile errors first (the
+    historical wording), then critical/high verification findings."""
+    parts = []
+    if errors:
+        parts.append("Your previous output failed automated validation:\n"
+                     + "\n".join(f"- {e}" for e in errors))
+    if findings:
+        parts.append("An automated security review of your previous output found these problems "
+                     "(fix every one; keep everything else as it was):\n"
+                     + "\n".join(f"- {f}" for f in findings))
+    parts.append("Regenerate the COMPLETE resource — every file, full contents, "
+                 "same '=== filename ===' delimiters — with all of the above fixed. "
+                 "Output only the file blocks.")
+    return "\n\n".join(parts)
+
+
 async def _complete_validated(
     messages: list[dict],
     raw: str,
@@ -716,8 +745,16 @@ async def _complete_validated(
     model: str = _SCRIPTFORGE_MODEL,
     description: str = "",
 ) -> dict:
-    """Parse + statically validate model output; on failure retry ONCE with the
-    validation errors appended as a correction instruction.
+    """Parse + statically validate + verify model output; on failure retry ONCE
+    with the problems appended as a correction instruction.
+
+    Verification (verify_pipeline) runs after the static validator: Lua compile
+    check + lint, security rules, manifest/framework checks, and the optional
+    FXServer boot. Lua that does not compile counts as a validation error.
+    Critical/high findings ride the SAME single retry — there is never a second
+    one, so the worst-case spend per generation is unchanged — and never block
+    delivery on their own: the output with the better score is kept and its
+    report travels with the result.
 
     Skips the retry when the first output was truncated — a second call would
     most likely truncate again and just burn tokens; truncation is surfaced via
@@ -726,45 +763,51 @@ async def _complete_validated(
     Accumulates token `usage` across both calls so the caller records the true
     Anthropic spend (a retry roughly doubles output cost).
 
-    Returns {files, raw, truncated, validated, validation_errors, usage, model}.
-    Raises UnusableOutputError for complete output that still fails validation.
+    Returns {files, raw, truncated, validated, validation_errors, verification,
+    usage, model}. Raises UnusableOutputError for complete output that still
+    fails validation (or still does not compile) after the retry.
     """
     total_usage = dict(usage or {})
+    title = (description or "")[:80]
     files, installation = parse_script_output(raw)
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
+    report = await verify_pipeline.verify(files, framework, errors, title=title)
+    blocking = verify_pipeline.blocking_errors(report)
+    findings = verify_pipeline.correction_lines(report)
+    first_report = None
 
-    if errors and not truncated:
-        logger.warning("ScriptForge validation failed (retrying once): %s", errors)
-        correction = (
-            "Your previous output failed automated validation:\n"
-            + "\n".join(f"- {e}" for e in errors)
-            + "\n\nRegenerate the COMPLETE resource — every file, full contents, "
-            "same '=== filename ===' delimiters — with all of the above fixed. "
-            "Output only the file blocks."
-        )
+    if (errors or blocking or findings) and not truncated:
+        logger.warning("ScriptForge output needs correction (retrying once): errors=%s blocking=%s findings=%s",
+                       errors, blocking, findings)
         retry_messages = messages + [
             {"role": "assistant", "content": raw},
-            {"role": "user", "content": correction},
+            {"role": "user", "content": _correction_message(errors + blocking, findings)},
         ]
         retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model)
         _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
         retry_files, retry_installation = parse_script_output(retry_raw)
         retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
-        if len(retry_errors) <= len(errors):
-            raw, truncated, files, errors = retry_raw, retry_truncated, retry_files, retry_errors
+        retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
+        first_report = report
+        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest)
+        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest)
+        if retry_score <= first_score:
+            raw, truncated, files, errors, report = retry_raw, retry_truncated, retry_files, retry_errors, retry_report
             installation = retry_installation
-        if errors:
-            logger.warning("ScriptForge validation still failing after retry: %s", errors)
-    elif errors:
-        logger.warning("ScriptForge validation failed (truncated output, no retry): %s", errors)
+            blocking = verify_pipeline.blocking_errors(report)
+        if errors or blocking:
+            logger.warning("ScriptForge validation still failing after retry: %s", errors + blocking)
+    elif errors or blocking:
+        logger.warning("ScriptForge validation failed (truncated output, no retry): %s", errors + blocking)
 
     # Preserve the callers' more specific empty/incomplete-output errors;
     # reject complete resources that still contain known validation defects.
-    if (errors and has_usable_files(files, require_fxmanifest=require_fxmanifest)
+    unrunnable = errors + blocking
+    if (unrunnable and has_usable_files(files, require_fxmanifest=require_fxmanifest)
             and not _incomplete_reasons(files, truncated)):
         raise UnusableOutputError(
             "the generated code failed validation after the correction attempt — "
-            + "; ".join(errors),
+            + "; ".join(unrunnable),
             usage=total_usage, model=model,
         )
 
@@ -775,15 +818,18 @@ async def _complete_validated(
         "installation":      installation,
         "validated":         not errors,
         "validation_errors": errors,
+        "verification":      verify_pipeline.finalize(report, retried=first_report is not None,
+                                                      first=first_report),
         "usage":             total_usage,
         "model":             model,
     }
 
 
-def _with_readme(files: "list[dict]", framework: str, title: str, installation: str = "") -> "list[dict]":
+def _with_readme(files: "list[dict]", framework: str, title: str, installation: str = "",
+                 verification: Optional[dict] = None) -> "list[dict]":
     """Append the auto-derived README.md as an extra result file. Runs AFTER
     validation so the README never triggers validator errors or retries."""
-    readme = build_readme_file(files, framework, title, installation)
+    readme = build_readme_file(files, framework, title, installation, verification)
     return files + [readme] if readme else files
 
 
@@ -836,12 +882,14 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     return {
         "title":             title,
         "framework":         resolved_framework,
-        "files":             _with_readme(checked["files"], resolved_framework, title, checked["installation"]),
+        "files":             _with_readme(checked["files"], resolved_framework, title, checked["installation"],
+                                          checked["verification"]),
         "raw":               checked["raw"],
         "truncated":         checked["truncated"],
         "installation":      checked["installation"],
         "validated":         checked["validated"],
         "validation_errors": checked["validation_errors"],
+        "verification":      checked["verification"],
         "model":             model,
         "usage":             checked["usage"],
     }
@@ -1053,6 +1101,7 @@ async def _finish_convert_single(messages: list, raw: str, truncated: bool, usag
         "installation":      checked["installation"],
         "validated":         checked["validated"],
         "validation_errors": checked["validation_errors"],
+        "verification":      checked["verification"],
         "model":             model,
         "usage":             checked["usage"],
     }
@@ -1085,12 +1134,14 @@ async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage
         "title":             title,
         "from_framework":    from_framework,
         "to_framework":      to_framework,
-        "files":             _with_readme(checked["files"], to_framework, title, checked["installation"]),
+        "files":             _with_readme(checked["files"], to_framework, title, checked["installation"],
+                                          checked["verification"]),
         "raw":               checked["raw"],
         "truncated":         checked["truncated"],
         "installation":      checked["installation"],
         "validated":         checked["validated"],
         "validation_errors": checked["validation_errors"],
+        "verification":      checked["verification"],
         "model":             model,
         "usage":             checked["usage"],
     }
@@ -1194,11 +1245,13 @@ async def chat_script(messages: list, framework: str, features: str = "",
             "result": {
                 "title":             title,
                 "framework":         resolved_framework,
-                "files":             _with_readme(checked["files"], resolved_framework, title, checked.get("installation", "")),
+                "files":             _with_readme(checked["files"], resolved_framework, title, checked.get("installation", ""),
+                                                  checked.get("verification")),
                 "raw":               checked["raw"],
                 "truncated":         checked["truncated"],
                 "validated":         checked["validated"],
                 "validation_errors": checked["validation_errors"],
+                "verification":      checked.get("verification"),
                 "model":             model,
                 "usage":             checked["usage"],
             },

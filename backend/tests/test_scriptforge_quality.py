@@ -251,6 +251,37 @@ class UncheckedRemoveThenAddTest(unittest.TestCase):
         )
         self.assertEqual(find_unchecked_remove_then_add(lua), [])
 
+    def test_pcall_wrapped_removal_checked_through_its_result(self):
+        # The shape RPForge 2.0 wrote in the 2026-10-03 benchmark (refused then).
+        lua = (
+            "lib.callback.register('x:buy', function(src)\n"
+            "    local okCall, removed = pcall(function()\n"
+            "        return exports.qbx_core:RemoveMoney(src, 'bank', 500, 'license')\n"
+            "    end)\n"
+            "    if not okCall then return false end\n"
+            "    if not removed then return false end\n"
+            "    exports.qbx_core:AddMoney(src, 'bank', 500, 'refund')\n"
+            "end)\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+        one_line = lua.replace(
+            "pcall(function()\n        return exports.qbx_core:RemoveMoney(src, 'bank', 500, 'license')\n    end)",
+            "pcall(exports.qbx_core.RemoveMoney, exports.qbx_core, src, 'bank', 500)")
+        self.assertEqual(find_unchecked_remove_then_add(one_line), [])
+
+    def test_pcall_success_alone_is_not_a_removal_check(self):
+        # `okCall` only says RemoveMoney did not error; it may still return false.
+        lua = (
+            "lib.callback.register('x:buy', function(src)\n"
+            "    local okCall, removed = pcall(function()\n"
+            "        return exports.qbx_core:RemoveMoney(src, 'bank', 500, 'license')\n"
+            "    end)\n"
+            "    if not okCall then return false end\n"
+            "    exports.qbx_core:AddMoney(src, 'bank', 500, 'refund')\n"
+            "end)\n"
+        )
+        self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
+
     def test_validator_reports_with_line_numbers(self):
         files = [
             {"name": "fxmanifest.lua", "language": "lua",

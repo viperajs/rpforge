@@ -1,0 +1,4 @@
+* { box-sizing: border-box; }
+body { background: transparent; }
+.panel { opacity: 1; transition: opacity 200ms ease; }
+.panel.hidden { opacity: 0; pointer-events: none; }

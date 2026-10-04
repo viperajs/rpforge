@@ -1,0 +1,6 @@
+{
+  "rule": "nui-text-input-no-focus",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "Text field but no keyboard focus."
+}

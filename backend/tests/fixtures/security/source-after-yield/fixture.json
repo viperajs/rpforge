@@ -1,0 +1,6 @@
+{
+  "rule": "source-after-yield",
+  "framework": "QBCore",
+  "severity": "medium",
+  "note": "source read after an await (citizenfx/fivem#1502)."
+}

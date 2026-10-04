@@ -1,0 +1,1006 @@
+{
+  "meta": {
+    "date": "2026-10-03",
+    "mode": "smoke (3 tasks)",
+    "git_commit": "f9aeaa1",
+    "tasks_file": "benchmarks/tasks.jsonl",
+    "task_ids": [
+      "qb-fishing-job",
+      "esx-coffee-shop",
+      "qbx-hunting"
+    ],
+    "max_usd": 15.0,
+    "spent_usd": 5.4003,
+    "spent_eur": 4.6443,
+    "usd_to_eur": 0.86,
+    "hard_stop": null,
+    "lint_tools": [
+      "Lua 5.4 compiler (lupa)",
+      "selene 0.31.0"
+    ],
+    "boot": "skipped (not enabled on this server)",
+    "prompt_hashes": {
+      "qb-fishing-job": "5ed53cb64d21",
+      "esx-coffee-shop": "aff44693a880",
+      "qbx-hunting": "051f8b9a13b8"
+    },
+    "rescored": {
+      "by": "781faff",
+      "note": "Reading this run's outputs exposed two false positives in the new checks, fixed with regression tests in 781faff. (1) Claude's install/ox_inventory_items.lua \u2014 an items snippet to paste into ox_inventory, which fxmanifest.lua never loads \u2014 was counted as a Lua compile failure; it is now a low, non-blocking finding. (2) client-trusted-value flagged a sell handler that pays only after a checked RemoveItem, and a refund of exactly the amount just charged; a payout covered by a checked removal is no longer flagged. RPForge 2.0's qbx-hunting result stays undelivered: RPForge's own older validator (script_validator) refused its corrected output after the retry. That looks like a false positive too \u2014 the same check flagged the first draft, which does verify the removal (through pcall) \u2014 but the corrected output was not saved (the harness keeps only delivered outputs), and the refusal is what the product did, so it stands.",
+      "changed": [
+        {
+          "task": "qbx-hunting",
+          "system": "claude-raw",
+          "first": [
+            "fails",
+            "pass"
+          ],
+          "delivered": [
+            "fails",
+            "pass"
+          ],
+          "critical_high": [
+            3,
+            0
+          ]
+        }
+      ]
+    },
+    "rendered_by": "234048e"
+  },
+  "systems": [
+    {
+      "name": "rpforge-standard",
+      "label": "RPForge Basic",
+      "kind": "rpforge",
+      "model": "claude-sonnet-5-5",
+      "available": true,
+      "skip_reason": null,
+      "max_tokens": 16384,
+      "settings": "site tier \"Standard\"; RPForge system prompt + request preprocessing; max_tokens 16384; effort medium; verification + one correction retry",
+      "price_usd_per_mtok": [
+        2.0,
+        10.0
+      ]
+    },
+    {
+      "name": "rpforge-2.0",
+      "label": "RPForge 2.0",
+      "kind": "rpforge",
+      "model": "claude-opus-5-5",
+      "available": true,
+      "skip_reason": null,
+      "max_tokens": 64000,
+      "settings": "site tier \"RPForge 2.0\"; RPForge system prompt + request preprocessing; max_tokens 64000; effort medium; verification + one correction retry",
+      "price_usd_per_mtok": [
+        4.0,
+        20.0
+      ]
+    },
+    {
+      "name": "claude-raw",
+      "label": "Claude Opus 5.5 (raw)",
+      "kind": "anthropic",
+      "model": "claude-opus-5-5",
+      "available": true,
+      "skip_reason": null,
+      "max_tokens": 64000,
+      "settings": "the prompt as the only message; max_tokens 64000; no effort parameter (API default); no retry",
+      "price_usd_per_mtok": [
+        4.0,
+        20.0
+      ]
+    },
+    {
+      "name": "openai-raw",
+      "label": "Raw OpenAI",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "OPENAI_API_KEY not set",
+      "max_tokens": 32000,
+      "settings": "the prompt as the only message; max_completion_tokens 32000; no retry",
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "gemini-raw",
+      "label": "Raw Gemini",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "GEMINI_API_KEY / GOOGLE_API_KEY not set",
+      "max_tokens": 32000,
+      "settings": "the prompt as the only message; max_tokens 32000; no retry",
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "mistral-raw",
+      "label": "Raw Mistral",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "MISTRAL_API_KEY not set",
+      "max_tokens": 32000,
+      "settings": "the prompt as the only message; max_tokens 32000; no retry",
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "deepseek-raw",
+      "label": "Raw DeepSeek",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "DEEPSEEK_API_KEY not set",
+      "max_tokens": 32000,
+      "settings": "the prompt as the only message; max_tokens 32000; no retry",
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "xai-raw",
+      "label": "Raw xAI",
+      "kind": "openai_compat",
+      "model": null,
+      "available": false,
+      "skip_reason": "XAI_API_KEY not set",
+      "max_tokens": 32000,
+      "settings": "the prompt as the only message; max_tokens 32000; no retry",
+      "price_usd_per_mtok": [
+        null,
+        null
+      ]
+    }
+  ],
+  "results": [
+    {
+      "system": "rpforge-standard",
+      "task": "qb-fishing-job",
+      "status": "ok",
+      "error": "the model reached its output token limit before completing the resource. No automatic retry was made",
+      "seconds": 125.6,
+      "usage": {
+        "input_tokens": 450,
+        "output_tokens": 16384,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 3611
+      },
+      "cost_usd": 0.1738,
+      "cost_eur": 0.1494,
+      "first": {
+        "files": 4,
+        "usable": true,
+        "truncated": true,
+        "incomplete": [
+          "server/main.lua: unbalanced braces/brackets (something left open)"
+        ],
+        "missing_manifest_files": [
+          "client/main.lua",
+          "html/index.html",
+          "html/index.html",
+          "html/style.css",
+          "html/script.js"
+        ],
+        "compile_errors": 1,
+        "lint_pass": false,
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "medium": 0,
+          "low": 1
+        },
+        "critical_high": 1,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": false,
+        "pass": false,
+        "style_validator_errors": 6,
+        "rules": [
+          "lua-syntax-error"
+        ]
+      },
+      "final": {
+        "files": 4,
+        "usable": true,
+        "truncated": true,
+        "incomplete": [
+          "server/main.lua: unbalanced braces/brackets (something left open)"
+        ],
+        "missing_manifest_files": [
+          "client/main.lua",
+          "html/index.html",
+          "html/index.html",
+          "html/style.css",
+          "html/script.js"
+        ],
+        "compile_errors": 1,
+        "lint_pass": false,
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "medium": 0,
+          "low": 1
+        },
+        "critical_high": 1,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": false,
+        "pass": false,
+        "style_validator_errors": 6,
+        "rules": [
+          "lua-syntax-error"
+        ]
+      },
+      "retried": false,
+      "delivered": false
+    },
+    {
+      "system": "rpforge-2.0",
+      "task": "qb-fishing-job",
+      "status": "ok",
+      "error": null,
+      "seconds": 457.4,
+      "usage": {
+        "input_tokens": 18986,
+        "output_tokens": 58223,
+        "cache_read_input_tokens": 3611,
+        "cache_creation_input_tokens": 3611
+      },
+      "cost_usd": 1.2592,
+      "cost_eur": 1.0829,
+      "first": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 1,
+        "rules": []
+      },
+      "final": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "retried": true,
+      "delivered": true
+    },
+    {
+      "system": "claude-raw",
+      "task": "qb-fishing-job",
+      "status": "ok",
+      "error": null,
+      "seconds": 346.9,
+      "usage": {
+        "input_tokens": 228,
+        "output_tokens": 40093,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "cost_usd": 0.8028,
+      "cost_eur": 0.6904,
+      "first": {
+        "files": 5,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 2,
+          "low": 1
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "final": {
+        "files": 5,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 2,
+          "low": 1
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "retried": false,
+      "delivered": true
+    },
+    {
+      "system": "rpforge-standard",
+      "task": "esx-coffee-shop",
+      "status": "ok",
+      "error": null,
+      "seconds": 90.2,
+      "usage": {
+        "input_tokens": 6302,
+        "output_tokens": 15149,
+        "cache_read_input_tokens": 3561,
+        "cache_creation_input_tokens": 3561
+      },
+      "cost_usd": 0.1737,
+      "cost_eur": 0.1494,
+      "first": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 2,
+        "rules": []
+      },
+      "final": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "retried": true,
+      "delivered": true
+    },
+    {
+      "system": "rpforge-2.0",
+      "task": "esx-coffee-shop",
+      "status": "ok",
+      "error": null,
+      "seconds": 178.7,
+      "usage": {
+        "input_tokens": 8364,
+        "output_tokens": 22889,
+        "cache_read_input_tokens": 3561,
+        "cache_creation_input_tokens": 3561
+      },
+      "cost_usd": 0.5098,
+      "cost_eur": 0.4384,
+      "first": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 1,
+        "rules": []
+      },
+      "final": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "retried": true,
+      "delivered": true
+    },
+    {
+      "system": "claude-raw",
+      "task": "esx-coffee-shop",
+      "status": "ok",
+      "error": null,
+      "seconds": 33.5,
+      "usage": {
+        "input_tokens": 216,
+        "output_tokens": 4131,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "cost_usd": 0.0835,
+      "cost_eur": 0.0718,
+      "first": {
+        "files": 5,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 1,
+        "rules": []
+      },
+      "final": {
+        "files": 5,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 1,
+        "rules": []
+      },
+      "retried": false,
+      "delivered": true
+    },
+    {
+      "system": "rpforge-standard",
+      "task": "qbx-hunting",
+      "status": "ok",
+      "error": "the model reached its output token limit before completing the resource. No automatic retry was made",
+      "seconds": 115.9,
+      "usage": {
+        "input_tokens": 472,
+        "output_tokens": 16384,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 3549
+      },
+      "cost_usd": 0.1737,
+      "cost_eur": 0.1493,
+      "first": {
+        "files": 4,
+        "usable": true,
+        "truncated": true,
+        "incomplete": [
+          "server.lua: unbalanced braces/brackets (something left open)"
+        ],
+        "missing_manifest_files": [
+          "client.lua",
+          "html/index.html",
+          "html/index.html",
+          "html/style.css",
+          "html/script.js"
+        ],
+        "compile_errors": 1,
+        "lint_pass": false,
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 1,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": false,
+        "pass": false,
+        "style_validator_errors": 6,
+        "rules": [
+          "lua-syntax-error"
+        ]
+      },
+      "final": {
+        "files": 4,
+        "usable": true,
+        "truncated": true,
+        "incomplete": [
+          "server.lua: unbalanced braces/brackets (something left open)"
+        ],
+        "missing_manifest_files": [
+          "client.lua",
+          "html/index.html",
+          "html/index.html",
+          "html/style.css",
+          "html/script.js"
+        ],
+        "compile_errors": 1,
+        "lint_pass": false,
+        "counts": {
+          "critical": 0,
+          "high": 1,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 1,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": false,
+        "pass": false,
+        "style_validator_errors": 6,
+        "rules": [
+          "lua-syntax-error"
+        ]
+      },
+      "retried": false,
+      "delivered": false
+    },
+    {
+      "system": "rpforge-2.0",
+      "task": "qbx-hunting",
+      "status": "ok",
+      "error": "the generated code failed validation after the correction attempt \u2014 server/main.lua line 399 grants money/items after a Remove call on line 381 without checking the removal's return value \u2014 capture it (local removed = ...Remove...) and return early when false, otherwise racing requests get paid twice.",
+      "seconds": 539.5,
+      "usage": {
+        "input_tokens": 21383,
+        "output_tokens": 66890,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 7098
+      },
+      "cost_usd": 1.4588,
+      "cost_eur": 1.2546,
+      "first": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 2,
+        "rules": []
+      },
+      "final": {
+        "files": 8,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": false,
+        "pass": false,
+        "style_validator_errors": 2,
+        "rules": []
+      },
+      "retried": true,
+      "delivered": false
+    },
+    {
+      "system": "claude-raw",
+      "task": "qbx-hunting",
+      "status": "ok",
+      "error": null,
+      "seconds": 356.7,
+      "usage": {
+        "input_tokens": 250,
+        "output_tokens": 38202,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "cost_usd": 0.765,
+      "cost_eur": 0.6579,
+      "first": {
+        "files": 6,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 1,
+          "low": 1
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "final": {
+        "files": 6,
+        "usable": true,
+        "truncated": false,
+        "incomplete": [],
+        "missing_manifest_files": [],
+        "compile_errors": 0,
+        "lint_pass": true,
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 1,
+          "low": 1
+        },
+        "critical_high": 0,
+        "boot": "skipped",
+        "boot_note": "not enabled on this server",
+        "works": true,
+        "pass": true,
+        "style_validator_errors": 0,
+        "rules": []
+      },
+      "retried": false,
+      "delivered": true
+    }
+  ],
+  "summary": {
+    "rpforge-standard": {
+      "label": "RPForge Basic",
+      "ran": 3,
+      "api_errors": 0,
+      "first_try_pass_rate": 0.333,
+      "pass_rate_after_retry": 0.333,
+      "first_try_works_rate": 0.333,
+      "works_rate_after_retry": 0.333,
+      "critical_high_per_script": 0.67,
+      "cost_eur_total": 0.4481,
+      "cost_eur_per_working_script": 0.4481,
+      "retries": 1,
+      "avg_seconds": 110.6,
+      "tokens_in": 21506,
+      "tokens_out": 47917,
+      "boot_measured": 0
+    },
+    "rpforge-2.0": {
+      "label": "RPForge 2.0",
+      "ran": 3,
+      "api_errors": 0,
+      "first_try_pass_rate": 1.0,
+      "pass_rate_after_retry": 0.667,
+      "first_try_works_rate": 1.0,
+      "works_rate_after_retry": 0.667,
+      "critical_high_per_script": 0.0,
+      "cost_eur_total": 2.7759,
+      "cost_eur_per_working_script": 1.388,
+      "retries": 3,
+      "avg_seconds": 391.9,
+      "tokens_in": 70175,
+      "tokens_out": 148002,
+      "boot_measured": 0
+    },
+    "claude-raw": {
+      "label": "Claude Opus 5.5 (raw)",
+      "ran": 3,
+      "api_errors": 0,
+      "first_try_pass_rate": 1.0,
+      "pass_rate_after_retry": 1.0,
+      "first_try_works_rate": 1.0,
+      "works_rate_after_retry": 1.0,
+      "critical_high_per_script": 0.0,
+      "cost_eur_total": 1.4201,
+      "cost_eur_per_working_script": 0.4734,
+      "retries": 0,
+      "avg_seconds": 245.7,
+      "tokens_in": 694,
+      "tokens_out": 82426,
+      "boot_measured": 0
+    },
+    "openai-raw": {
+      "label": "Raw OpenAI",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "gemini-raw": {
+      "label": "Raw Gemini",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "mistral-raw": {
+      "label": "Raw Mistral",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "deepseek-raw": {
+      "label": "Raw DeepSeek",
+      "ran": 0,
+      "api_errors": 0
+    },
+    "xai-raw": {
+      "label": "Raw xAI",
+      "ran": 0,
+      "api_errors": 0
+    }
+  },
+  "estimate_full_run": {
+    "tasks": 30,
+    "rows": [
+      {
+        "system": "rpforge-standard",
+        "label": "RPForge Basic",
+        "available": true,
+        "expected_usd": 3.31,
+        "worst_usd": 11.19,
+        "note": ""
+      },
+      {
+        "system": "rpforge-2.0",
+        "label": "RPForge 2.0",
+        "available": true,
+        "expected_usd": 6.95,
+        "worst_usd": 85.23,
+        "note": ""
+      },
+      {
+        "system": "claude-raw",
+        "label": "Claude Opus 5.5 (raw)",
+        "available": true,
+        "expected_usd": 6.62,
+        "worst_usd": 38.42,
+        "note": ""
+      },
+      {
+        "system": "openai-raw",
+        "label": "Raw OpenAI",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "gemini-raw",
+        "label": "Raw Gemini",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "mistral-raw",
+        "label": "Raw Mistral",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "deepseek-raw",
+        "label": "Raw DeepSeek",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      },
+      {
+        "system": "xai-raw",
+        "label": "Raw xAI",
+        "available": false,
+        "expected_usd": null,
+        "worst_usd": null,
+        "note": "no price configured \u2014 cannot estimate"
+      }
+    ],
+    "largest_call_worst_usd": 2.84,
+    "total_expected_usd": 16.88,
+    "total_worst_usd": 134.84,
+    "total_expected_available_usd": 16.88,
+    "assumptions": {
+      "expected_output_tokens": {
+        "easy": 5000,
+        "medium": 10000,
+        "hard": 18000
+      },
+      "chars_per_token": 4.0,
+      "input_pricing": "list price, no prompt-cache discount (conservative)",
+      "expected_assumes": "no correction retry",
+      "worst_assumes": "every call hits its output ceiling; RPForge also retries once"
+    },
+    "measured": {
+      "rows": [
+        {
+          "system": "rpforge-standard",
+          "label": "RPForge Basic",
+          "per_difficulty_usd": {
+            "medium": 0.1738,
+            "easy": 0.1737,
+            "hard": 0.1737
+          },
+          "full_run_usd": 5.21,
+          "tasks_on_assumption": 0
+        },
+        {
+          "system": "rpforge-2.0",
+          "label": "RPForge 2.0",
+          "per_difficulty_usd": {
+            "medium": 1.2592,
+            "easy": 0.5098,
+            "hard": 1.4588
+          },
+          "full_run_usd": 32.28,
+          "tasks_on_assumption": 0
+        },
+        {
+          "system": "claude-raw",
+          "label": "Claude Opus 5.5 (raw)",
+          "per_difficulty_usd": {
+            "medium": 0.8028,
+            "easy": 0.0835,
+            "hard": 0.765
+          },
+          "full_run_usd": 16.51,
+          "tasks_on_assumption": 0
+        }
+      ],
+      "total_usd": 54.0
+    }
+  },
+  "scorer_self_check": [
+    {
+      "resource": "generated/rpf_bankheist",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 2
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_bankheist_esx",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 1,
+        "low": 1
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_hud",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 2,
+        "low": 1
+      },
+      "boot": "skipped"
+    },
+    {
+      "resource": "generated/rpf_mdt",
+      "works": true,
+      "compile_errors": 0,
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 1
+      },
+      "boot": "skipped"
+    }
+  ]
+}

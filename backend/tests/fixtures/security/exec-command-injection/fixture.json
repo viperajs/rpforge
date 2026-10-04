@@ -1,0 +1,6 @@
+{
+  "rule": "exec-command-injection",
+  "framework": "Standalone",
+  "severity": "critical",
+  "note": "Client string concatenated into ExecuteCommand."
+}

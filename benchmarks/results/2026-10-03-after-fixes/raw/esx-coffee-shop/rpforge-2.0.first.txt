@@ -1,0 +1,528 @@
+-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'esx_coffeeshop'
+description 'Coffee shop counter (ESX + ox_target): buy a coffee for cash'
+version '1.0.0'
+
+-- Database schema: sql/install.sql (import before starting the resource)
+
+shared_script 'config.lua'
+
+client_script 'client/main.lua'
+
+server_scripts {
+    '@oxmysql/lib/MySQL.lua',
+    'server/main.lua'
+}
+
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+dependencies {
+    'es_extended',
+    'ox_target',
+    'oxmysql',
+    '/onesync'
+}
+
+-- === config.lua ===
+Config = {}
+
+Config.Price = 5                 -- charged from the ESX cash account ('money')
+Config.Item = 'coffee'
+Config.ItemLabel = 'Coffee'
+Config.MaxDistance = 2.5         -- metres between player and counter (checked server-side)
+Config.CooldownMs = 1500         -- per-player purchase cooldown
+Config.Debug = false             -- draws ox_target zones
+
+Config.Counters = {
+    { label = 'Bean Machine', coords = vector3(-627.65, 239.04, 81.89), size = vector3(1.6, 1.0, 1.2), rotation = 0.0 },
+    { label = 'Legion Coffee', coords = vector3(196.53, -925.88, 30.69), size = vector3(1.6, 1.0, 1.2), rotation = 0.0 }
+}
+
+-- === server/main.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+
+local busy = {}      -- [source] = true while a purchase is being processed
+local lastBuy = {}   -- [source] = GetGameTimer() of last attempt
+
+local function getCash(xPlayer)
+    local account = xPlayer.getAccount('money')
+    return account and tonumber(account.money) or 0
+end
+
+local function processPurchase(src, xPlayer, counterId)
+    local price = Config.Price
+    local balance = getCash(xPlayer)
+
+    if balance < price then
+        return false, ('You cannot afford a coffee ($%d cash needed).'):format(price)
+    end
+
+    if xPlayer.canCarryItem and not xPlayer.canCarryItem(Config.Item, 1) then
+        return false, 'You cannot carry any more coffee.'
+    end
+
+    xPlayer.removeAccountMoney('money', price, 'Coffee purchase')
+
+    -- removeAccountMoney does not return a documented result; verify by balance
+    local after = getCash(xPlayer)
+    if after > balance - price then
+        return false, 'Payment failed, you were not charged.'
+    end
+
+    local added = pcall(xPlayer.addInventoryItem, Config.Item, 1)
+    if not added then
+        xPlayer.addAccountMoney('money', price, 'Coffee refund')
+        return false, 'Could not hand over the coffee, you were refunded.'
+    end
+
+    MySQL.insert('INSERT INTO coffee_sales (identifier, counter_id, price) VALUES (?, ?, ?)',
+        { xPlayer.getIdentifier(), counterId, price },
+        function(id)
+            if not id then
+                print(('[esx_coffeeshop] failed to log sale for %s'):format(xPlayer.getIdentifier()))
+            end
+        end)
+
+    return true, ('You bought a %s for $%d.'):format(Config.ItemLabel, price)
+end
+
+ESX.RegisterServerCallback('esx_coffeeshop:buy', function(source, cb, counterId)
+    local src = source
+
+    local function reply(ok, message, mode)
+        cb({ ok = ok, message = message, mode = mode })
+    end
+
+    if type(counterId) ~= 'number' or counterId % 1 ~= 0 or not Config.Counters[counterId] then
+        return reply(false, 'Invalid counter.')
+    end
+
+    local xPlayer = ESX.GetPlayerFromId(src)
+    if not xPlayer then
+        return reply(false, 'Player not loaded.')
+    end
+
+    if busy[src] then
+        return reply(false, 'Your order is already being processed.')
+    end
+
+    local now = GetGameTimer()
+    if lastBuy[src] and now - lastBuy[src] < Config.CooldownMs then
+        return reply(false, 'Please wait a moment before ordering again.')
+    end
+
+    local ped = GetPlayerPed(src)
+    if ped == 0 or not DoesEntityExist(ped) then
+        return reply(false, 'Player not found.')
+    end
+
+    if #(GetEntityCoords(ped) - Config.Counters[counterId].coords) > Config.MaxDistance then
+        return reply(false, 'You are too far from the counter.')
+    end
+
+    busy[src] = true
+    lastBuy[src] = now
+
+    local okCall, success, message = pcall(processPurchase, src, xPlayer, counterId)
+    busy[src] = nil
+
+    if not okCall then
+        -- Unknown payment outcome: log for manual reconciliation, never auto-retry
+        print(('[esx_coffeeshop] purchase error for %s (src %d): %s'):format(
+            xPlayer.getIdentifier(), src, tostring(success)))
+        return reply(false, 'Something went wrong. Contact staff if you were charged.')
+    end
+
+    reply(success, message, success and 'result' or nil)
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    busy[src] = nil
+    lastBuy[src] = nil
+end)
+
+-- === client/main.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+
+local nuiReady = false
+local isOpen = false
+local uiGen = 0
+local activeCounter = nil
+local buying = false
+local zones = {}
+
+local function sendOpen()
+    if not isOpen or not activeCounter then return end
+    local counter = Config.Counters[activeCounter]
+    SendNUIMessage({
+        action = 'open',
+        mode = 'order',
+        title = counter.label,
+        item = Config.ItemLabel,
+        price = Config.Price
+    })
+    SetNuiFocus(true, true)
+end
+
+local function closeMenu()
+    if not isOpen then return end
+    isOpen = false
+    activeCounter = nil
+    buying = false
+    uiGen = uiGen + 1
+    SetNuiFocus(false, false)
+    SendNUIMessage({ action = 'close' })
+end
+
+local function openMenu(counterId)
+    if isOpen or not Config.Counters[counterId] then return end
+    if not ESX.IsPlayerLoaded() then return end
+
+    isOpen = true
+    activeCounter = counterId
+    buying = false
+    uiGen = uiGen + 1
+
+    -- Focus is only taken once the NUI is listening (see uiReady)
+    if nuiReady then sendOpen() end
+
+    local gen = uiGen
+    CreateThread(function()
+        while isOpen and uiGen == gen do
+            Wait(500)
+            if isOpen and uiGen == gen then
+                local coords = Config.Counters[activeCounter].coords
+                if #(GetEntityCoords(PlayerPedId()) - coords) > Config.MaxDistance + 1.0 then
+                    closeMenu()
+                end
+            end
+        end
+    end)
+end
+
+RegisterNUICallback('uiReady', function(_, cb)
+    nuiReady = true
+    if isOpen then sendOpen() end
+    cb({})
+end)
+
+RegisterNUICallback('close', function(_, cb)
+    closeMenu()
+    cb({})
+end)
+
+RegisterNUICallback('buy', function(data, cb)
+    if not isOpen or buying or not activeCounter then
+        cb({ ok = false })
+        return
+    end
+
+    local jsGen = type(data) == 'table' and tonumber(data.gen) or nil
+    if not jsGen then
+        cb({ ok = false })
+        return
+    end
+
+    local gen = uiGen
+    buying = true
+    cb({ ok = true })
+
+    ESX.TriggerServerCallback('esx_coffeeshop:buy', function(res)
+        res = type(res) == 'table' and res or { ok = false, message = 'No response.' }
+        local message = type(res.message) == 'string' and res.message or 'Unknown result.'
+
+        ESX.ShowNotification(message, res.ok and 'success' or 'error')
+
+        if uiGen ~= gen or not isOpen then return end
+        buying = false
+
+        SendNUIMessage({
+            action = 'result',
+            gen = jsGen,
+            ok = res.ok == true,
+            message = message,
+            mode = res.mode
+        })
+    end, activeCounter)
+end)
+
+CreateThread(function()
+    for i, counter in ipairs(Config.Counters) do
+        zones[#zones + 1] = exports.ox_target:addBoxZone({
+            coords = counter.coords,
+            size = counter.size,
+            rotation = counter.rotation,
+            debug = Config.Debug,
+            options = {
+                {
+                    name = 'esx_coffeeshop_buy_' .. i,
+                    icon = 'fa-solid fa-mug-hot',
+                    label = ('Buy %s ($%d)'):format(Config.ItemLabel, Config.Price),
+                    distance = Config.MaxDistance,
+                    onSelect = function()
+                        openMenu(i)
+                    end
+                }
+            }
+        })
+    end
+end)
+
+RegisterNetEvent('esx:onPlayerLogout', function()
+    closeMenu()
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() then return end
+    if isOpen then
+        SetNuiFocus(false, false)
+    end
+    for _, id in ipairs(zones) do
+        exports.ox_target:removeZone(id)
+    end
+end)
+
+-- === sql/install.sql ===
+CREATE TABLE IF NOT EXISTS `coffee_sales` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `identifier` VARCHAR(60) NOT NULL,
+    `counter_id` INT UNSIGNED NOT NULL,
+    `price` INT UNSIGNED NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_coffee_sales_identifier` (`identifier`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+<!-- === html/index.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Coffee Shop</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="panel" class="panel hidden">
+        <h1 id="title">Coffee Shop</h1>
+
+        <section id="view-order">
+            <div class="item">
+                <span id="item-name">Coffee</span>
+                <span id="item-price">$5</span>
+            </div>
+            <p id="error" class="error"></p>
+            <div class="buttons">
+                <button id="btn-buy" type="button">Buy</button>
+                <button id="btn-cancel" type="button" class="secondary">Cancel</button>
+            </div>
+        </section>
+
+        <section id="view-result" class="hidden">
+            <p id="result-message"></p>
+            <div class="buttons">
+                <button id="btn-again" type="button">Order another</button>
+                <button id="btn-close" type="button" class="secondary">Close</button>
+            </div>
+        </section>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
+
+/* === html/style.css === */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    background: transparent;
+    overflow: hidden;
+}
+
+.hidden { display: none !important; }
+
+.panel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 300px;
+    padding: 20px;
+    background: rgba(30, 22, 16, 0.95);
+    color: #f5ebe0;
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+h1 { font-size: 20px; margin-bottom: 14px; text-align: center; }
+
+.item {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 6px;
+    font-size: 16px;
+}
+
+#item-price { color: #8fd18f; font-weight: bold; }
+
+.error { min-height: 18px; margin: 10px 0; color: #ff7b7b; font-size: 13px; }
+
+#result-message { margin: 6px 0 14px; font-size: 15px; text-align: center; }
+
+.buttons { display: flex; gap: 8px; }
+
+button {
+    flex: 1;
+    padding: 10px;
+    border: none;
+    border-radius: 6px;
+    background: #b5763a;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+button:hover { background: #c9864a; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.secondary { background: #4a3c31; }
+button.secondary:hover { background: #5c4b3e; }
+
+// === html/script.js ===
+'use strict';
+
+(function () {
+    var RESOURCE = typeof GetParentResourceName === 'function' ? GetParentResourceName() : 'esx_coffeeshop';
+
+    function el(id) { return document.getElementById(id); }
+
+    var panel = el('panel');
+    var VIEWS = { order: el('view-order'), result: el('view-result') };
+    var state = { open: false, gen: 0, pending: false, mode: 'order' };
+
+    function owns(n) { return typeof n === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, n); }
+
+    function showView(n) {
+        if (!owns(n)) { n = 'order'; }
+        Object.keys(VIEWS).forEach(function (k) { VIEWS[k].classList.toggle('hidden', k !== n); });
+        state.mode = n;
+    }
+
+    function post(name, body) {
+        return fetch('https://' + RESOURCE + '/' + name, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+            body: JSON.stringify(body || {})
+        }).then(function (r) { return r.json(); }).catch(function () { return null; });
+    }
+
+    function setPending(p) {
+        state.pending = p;
+        el('btn-buy').disabled = p;
+        el('btn-buy').textContent = p ? 'Ordering...' : 'Buy';
+    }
+
+    function openPanel(data) {
+        state.gen += 1;
+        state.open = true;
+        setPending(false);
+        el('title').textContent = typeof data.title === 'string' ? data.title : 'Coffee Shop';
+        el('item-name').textContent = typeof data.item === 'string' ? data.item : 'Coffee';
+        el('item-price').textContent = '$' + (typeof data.price === 'number' ? data.price : 0);
+        el('error').textContent = '';
+        el('result-message').textContent = '';
+        var mode = owns(data.mode) ? data.mode : 'order';
+        showView(mode);
+        panel.classList.remove('hidden');
+    }
+
+    function hidePanel() {
+        state.gen += 1;
+        state.open = false;
+        setPending(false);
+        panel.classList.add('hidden');
+    }
+
+    function closeMenu() {
+        if (!state.open) { return; }
+        hidePanel();
+        post('close');
+    }
+
+    function buy() {
+        if (!state.open || state.pending) { return; }
+        var gen = state.gen;
+        el('error').textContent = '';
+        setPending(true);
+        post('buy', { gen: gen }).then(function (res) {
+            if (gen !== state.gen) { return; }
+            if (!res || res.ok !== true) {
+                setPending(false);
+                el('error').textContent = 'Unable to place the order right now.';
+            }
+        });
+    }
+
+    function handleResult(data) {
+        if (!state.open || data.gen !== state.gen) { return; }
+        setPending(false);
+        var message = typeof data.message === 'string' ? data.message : '';
+        if (data.ok === true) {
+            el('result-message').textContent = message;
+            showView(owns(data.mode) ? data.mode : 'result');
+        } else {
+            if (owns(data.mode)) { showView(data.mode); }
+            el('error').textContent = message;
+        }
+    }
+
+    window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!data || typeof data !== 'object' || typeof data.action !== 'string') { return; }
+        if (data.action === 'open') {
+            openPanel(data);
+        } else if (data.action === 'close') {
+            if (state.open) { hidePanel(); }
+        } else if (data.action === 'result') {
+            handleResult(data);
+        }
+    });
+
+    el('btn-buy').addEventListener('click', buy);
+    el('btn-cancel').addEventListener('click', closeMenu);
+    el('btn-close').addEventListener('click', closeMenu);
+    el('btn-again').addEventListener('click', function () {
+        if (!state.open) { return; }
+        el('error').textContent = '';
+        showView('order');
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            closeMenu();
+        }
+    });
+
+    post('uiReady');
+})();
+
+INSTALLATION:
+Dependencies: es_extended, ox_target, oxmysql, OneSync enabled on the server. A `coffee` item must exist in your inventory (ESX `items` table or ox_inventory items definition).
+
+SQL: import `sql/install.sql` into your ESX database (creates `coffee_sales`, a purchase log).
+
+server.cfg (after its dependencies):
+ensure esx_coffeeshop
+
+Configuration: edit `config.lua` for price (default $5 from the cash account), item name, counter locations/sizes, interaction distance and purchase cooldown.

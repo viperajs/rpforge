@@ -319,11 +319,67 @@ def extract_config_entries(files: "list[dict]") -> "list[tuple[str, str, str]]":
 
 # ─── README assembly ──────────────────────────────────────────────────────────
 
+_README_MAX_FINDINGS = 15
+_SEVERITY_ORDER = ("critical", "high", "medium", "low")
+
+
+def _md(text) -> str:
+    return str(text or "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+def render_verification(verification: Optional[dict]) -> "list[str]":
+    """README lines for a verify_pipeline report: per-stage results and the
+    findings by severity. Empty when there is no report (older generations)."""
+    if not verification or not verification.get("stages"):
+        return []
+    counts = verification.get("counts") or {}
+    lines = [
+        "## Verification",
+        "",
+        "RP Forge checked this resource automatically before delivery: a Lua 5.4 compile "
+        "check and lint, FiveM security rules, manifest/framework checks and — when the "
+        "server is configured for it — a headless FXServer boot. These are automated "
+        "static checks: they catch known mistake patterns, they do not prove the script "
+        "is secure. Review the findings below before going live.",
+        "",
+        "| Stage | Result | Notes |",
+        "|-------|--------|-------|",
+    ]
+    for stage in verification["stages"]:
+        note = stage.get("note") or ""
+        if stage.get("tools"):
+            note = ", ".join(stage["tools"]) + (f"; {note}" if note else "")
+        lines.append(f"| {_md(stage.get('label'))} | {_md(stage.get('status'))} | {_md(note)} |")
+    lines += ["", "Findings by severity: " + " · ".join(
+        f"{sev} **{counts.get(sev, 0)}**" for sev in _SEVERITY_ORDER), ""]
+    findings = verification.get("findings") or []
+    shown = [f for f in findings if f.get("severity") != "low"][:_README_MAX_FINDINGS]
+    if shown:
+        lines += ["### Findings", ""]
+        for f in shown:
+            where = f"`{f['file']}`" if f.get("file") else "resource"
+            if f.get("line"):
+                where += f" line {f['line']}"
+            source = f" ([source]({f['source']}))" if f.get("source") else ""
+            lines.append(f"- **{f['severity']}** {where} — `{f['rule']}`: {_md(f.get('message'))} "
+                         f"Fix: {_md(f.get('fix'))}{source}")
+        lines.append("")
+    hidden = (verification.get("findings_total") or len(findings)) - len(shown)
+    if hidden > 0:
+        lines += [f"{hidden} more finding(s) (mostly low-severity lint) are listed in RP Forge.", ""]
+    if verification.get("retried"):
+        first = (verification.get("first_attempt") or {}).get("counts") or {}
+        lines += ["The first draft was sent back once for correction (it had "
+                  + ", ".join(f"{first.get(s, 0)} {s}" for s in _SEVERITY_ORDER) + ").", ""]
+    return lines
+
+
 def build_readme(
     files: "list[dict]",
     framework: str,
     title: str,
     installation_notes: str = "",
+    verification: Optional[dict] = None,
 ) -> str:
     manifest = _find_file(files, "fxmanifest.lua")
     deps = extract_dependencies(manifest["content"]) if manifest else []
@@ -471,6 +527,10 @@ def build_readme(
     if installation_notes:
         lines += ["", "## Notes from the Generator", "", installation_notes.strip()]
 
+    verification_lines = render_verification(verification)
+    if verification_lines:
+        lines += [""] + verification_lines
+
     lines.append("")
     return "\n".join(lines)
 
@@ -480,6 +540,7 @@ def build_readme_file(
     framework: str,
     title: str,
     installation_notes: str = "",
+    verification: Optional[dict] = None,
 ) -> Optional[dict]:
     """README.md as a result-file dict, or None when the output already has one."""
     if not files or _find_file(files, "readme.md") is not None:
@@ -487,5 +548,5 @@ def build_readme_file(
     return {
         "name": "README.md",
         "language": "markdown",
-        "content": build_readme(files, framework, title, installation_notes),
+        "content": build_readme(files, framework, title, installation_notes, verification),
     }

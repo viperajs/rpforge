@@ -329,6 +329,7 @@ function DetailModal({ gen, onClose, onFeedbackSaved }: {
             generationId={gen.id}
             framework={result.to_framework || result.framework}
             resourceName={gen.resource_name}
+            verification={result.verification}
             feedback={gen.feedback}
             onFeedbackSaved={(fb) => onFeedbackSaved(gen.id, fb)}
           />

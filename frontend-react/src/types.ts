@@ -1,3 +1,4 @@
+import type { VerificationReport } from './lib/verification';
 import type {
   Blocker, GenerationFeedback, PurchaseStatus, RanOnServer, Rating, SurveyStatus,
 } from './lib/feedback';
@@ -16,6 +17,7 @@ export interface ScriptOutput {
   truncated?: boolean;
   validated?: boolean;
   validation_errors?: string[];
+  verification?: VerificationReport;   // automated checks; absent on older generations
   model?: string;   // Anthropic model id that produced this resource
 }
 
@@ -36,6 +38,7 @@ export interface ConvertOutput {
   truncated?: boolean;
   validated?: boolean;
   validation_errors?: string[];
+  verification?: VerificationReport;   // automated checks; absent on older generations
   model?: string;   // Anthropic model id that produced this conversion
 }
 

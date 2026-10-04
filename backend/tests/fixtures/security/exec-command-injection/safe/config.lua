@@ -1,0 +1,1 @@
+Config = { MaxLength = 120 }

@@ -1,0 +1,6 @@
+{
+  "rule": "reward-no-distance-or-cooldown",
+  "framework": "Qbox",
+  "severity": "high",
+  "note": "Reward with no distance and no state gate (qb-storerobbery PR #34 class)."
+}

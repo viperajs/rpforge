@@ -1,0 +1,6 @@
+{
+  "rule": "manifest-undeclared-dependency",
+  "framework": "Standalone",
+  "severity": "low",
+  "note": "ox_target export without the dependency."
+}

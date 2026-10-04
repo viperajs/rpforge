@@ -103,6 +103,9 @@ _HANDLER_START_RE = re.compile(
     r"|lib\.callback\.register)\s*\("
 )
 # QBCore / ESX inventory + money mutations.
+# `local ok, removed = pcall(` — the removal's result lands in the last name.
+_PCALL_ASSIGN_RE = re.compile(r"\s*local\s+(\w+(?:\s*,\s*\w+)+)\s*=\s*pcall\s*\(")
+_PCALL_FUNCTION_RE = re.compile(r"pcall\s*\(\s*function\b")
 _REMOVE_CALL_RE = re.compile(
     r"\b(?:Remove(?:Item|Money)|remove(?:InventoryItem|Money|AccountMoney))\s*\("
 )
@@ -456,7 +459,10 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
 
     A removal counts as checked when the call sits inside an ``if`` on the
     same line, or its result is captured (``local ok = …Remove…``) and that
-    variable appears in an ``if`` before the Add.
+    variable appears in an ``if`` before the Add. A removal wrapped in
+    ``pcall`` — ``local ok, removed = pcall(function() return …Remove… end)``
+    or ``local ok, removed = pcall(…Remove…, …)`` — is captured in the last
+    variable (pcall's first result only says the call did not error).
 
     ESX's ``removeAccountMoney`` / ``removeInventoryItem`` / ``removeMoney``
     return nothing, so there is no boolean to capture — for those the guard is
@@ -468,12 +474,20 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     offenders: "list[tuple[int, int]]" = []
     pending = None  # {"line": int, "var": Optional[str]} — unchecked removal
     balance_gated = False  # an `if` on a balance/count seen in this handler
+    pcall_var = None  # result variable of an open `= pcall(function() ...`
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
 
         if _HANDLER_START_RE.search(line):
             pending = None
             balance_gated = False
+            pcall_var = None
+
+        wrap = _PCALL_ASSIGN_RE.match(line)
+        if wrap and _PCALL_FUNCTION_RE.search(line) and not _REMOVE_CALL_RE.search(line):
+            pcall_var = wrap.group(1).split(",")[-1].strip()
+        elif pcall_var and re.match(r"\s*end\s*\)", line):
+            pcall_var = None
 
         if _BALANCE_GATE_RE.search(line):
             balance_gated = True
@@ -488,6 +502,10 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
                 pending = None  # inline 'if …Remove…(…) then' — checked
             elif balance_gated and _UNCHECKABLE_REMOVE_RE.search(line):
                 pending = None  # ESX: returns nothing, gated on the balance read
+            elif pcall_var and re.match(r"\s*return\b", line):
+                pending = {"line": lineno, "var": pcall_var}
+            elif wrap:  # local ok, removed = pcall(…Remove…, …) on one line
+                pending = {"line": lineno, "var": wrap.group(1).split(",")[-1].strip()}
             else:
                 m = re.match(r"\s*local\s+(\w+)\s*=", line)
                 pending = {"line": lineno, "var": m.group(1) if m else None}
