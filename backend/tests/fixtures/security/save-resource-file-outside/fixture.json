@@ -1,0 +1,6 @@
+{
+  "rule": "save-resource-file-outside",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "SaveResourceFile into another resource / with '..'."
+}

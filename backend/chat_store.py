@@ -257,6 +257,8 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
         d["framework"] = out.get("to_framework") or out.get("framework")
         d["resource_name"] = resource_name(out.get("title") or "", d["files"])
         d["credits_charged"] = gen.credits_charged
+        if out.get("verification"):
+            d["verification"] = out["verification"]
     return d
 
 

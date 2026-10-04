@@ -1,0 +1,6 @@
+{
+  "rule": "dynamic-code-load",
+  "framework": "Standalone",
+  "severity": "critical",
+  "note": "load() of client-supplied text (the PerformHttpRequest+load backdoor shape)."
+}

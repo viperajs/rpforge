@@ -7,6 +7,9 @@ Not part of the automated suite (the test_*.py loop skips manual_* files).
 
 FAKE_BUILD_SECONDS=30 stretches every build/convert to about that long — enough
 to leave the page mid-build and come back to the "still building" state.
+FAKE_VARIANT=insecure builds a server.lua that pays a client-supplied amount, so
+the real verification pipeline (which runs on every fake build) has findings
+to show in the files card and the README.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -20,7 +23,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 import uvicorn
 
+import ai_generator
 import main
+import verify_pipeline
 from auth import hash_password
 from models import SessionLocal, User, DATABASE_URL, create_tables
 
@@ -52,6 +57,13 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
 
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
 
+if os.getenv("FAKE_VARIANT") == "insecure":
+    FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
+                "RegisterNetEvent('lab:process', function(amount)\n"
+                "    local Player = QBCore.Functions.GetPlayer(source)\n"
+                "    Player.Functions.AddMoney('cash', amount, 'lab')\n"
+                "end)\n")
+
 
 async def _fake_files(model, title):
     words = sum(len(c.split(" ")) for _, c in FILES)
@@ -61,9 +73,13 @@ async def _fake_files(model, title):
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
         async for chunk in _type(content, delay):
             yield "chunk", chunk
+    files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
+    # The real verification pipeline, as a real build would run it (no model call).
+    report = verify_pipeline.finalize(await verify_pipeline.verify(files, "QBCore", [], title))
     yield "done", {"title": title, "framework": "QBCore",
-                   "files": [{"name": n, "language": "lua", "content": c} for n, c in FILES],
+                   "files": ai_generator._with_readme(files, "QBCore", title, "", report),
                    "truncated": False, "validated": True, "validation_errors": [],
+                   "verification": report,
                    "model": model, "usage": {"output_tokens": 900}}
 
 

@@ -1,0 +1,1 @@
+Config = { FineAmount = 250 }

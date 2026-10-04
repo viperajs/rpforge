@@ -1,0 +1,6 @@
+{
+  "rule": "manifest-missing-import",
+  "framework": "Qbox",
+  "severity": "high",
+  "note": "ox_lib's lib used without @ox_lib/init.lua."
+}

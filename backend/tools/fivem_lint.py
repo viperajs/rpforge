@@ -2,11 +2,16 @@
 
 Bridges the pure string checks in ``script_validator`` (which operate on the
 parsed ``[{name, content}]`` shape ScriptForge produces in-memory) to a folder
-of files, and adds the two checks that need real compilers rather than regex:
+of files, and adds the checks that need real compilers rather than regex:
 
-  * ``luac5.4 -p`` on every .lua  — genuine Lua syntax errors.
+  * the Lua 5.4 compiler (lua_lint, via lupa) on every .lua, after FiveM's
+    CfxLua extensions are rewritten — plain ``luac5.4 -p`` rejects backtick
+    hashes and ``+=``, which FiveM accepts.
   * ``node --check`` on every .js — genuine NUI script syntax errors.
   * ``json.loads`` on every .json.
+
+It also prints the security_scan findings (docs/security_rules.md); those are
+reported per severity and do not change the PASS/FAIL verdict.
 
 Used to verify generated scripts before they ship. Exit code is 0 only when
 nothing failed, so it drops straight into CI.
@@ -19,13 +24,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
+import lua_lint  # noqa: E402
 import script_validator as sv  # noqa: E402
+import security_scan  # noqa: E402
 
 # Extensions ScriptForge is allowed to emit (mirrors the deploy companion's
 # whitelist) — anything else in a resource folder is flagged rather than read.
@@ -45,7 +50,8 @@ def load_resource(path: str) -> "list[dict]":
             full = os.path.join(root, name)
             rel = os.path.relpath(full, path).replace(os.sep, "/")
             try:
-                content = open(full, encoding="utf-8").read()
+                with open(full, encoding="utf-8") as fh:
+                    content = fh.read()
             except (UnicodeDecodeError, OSError) as exc:
                 files.append({"name": rel, "content": "", "_unreadable": str(exc)})
                 continue
@@ -53,44 +59,23 @@ def load_resource(path: str) -> "list[dict]":
     return files
 
 
-def _run(cmd: "list[str]") -> "tuple[int, str]":
-    p = subprocess.run(cmd, capture_output=True, text=True)
-    return p.returncode, (p.stderr or p.stdout).strip()
-
-
-def _js_reason(out: str) -> str:
-    """Pull the useful part out of `node --check` stderr: the SyntaxError line
-    and the file:line it points at, dropping the CJS loader stack trace."""
-    lines = [l.strip() for l in out.splitlines() if l.strip()]
-    reason = next((l for l in lines if "Error:" in l), "")
-    where = next((l for l in lines if re.search(r":\d+$", l)), "")
-    loc = f" (at {where.rsplit('/', 1)[-1]})" if where else ""
-    return (reason or out.splitlines()[0] if out else "unknown") + loc
-
-
 def compile_checks(path: str, files: "list[dict]") -> "list[str]":
     """Real syntax compilation. Catches what regex checks structurally can't."""
     errors: "list[str]" = []
+    readable = [f for f in files if not f.get("_unreadable")]
+    for finding in lua_lint.lua_syntax(readable)["findings"] + lua_lint.js_syntax(readable)["findings"]:
+        kind = "Lua" if finding["rule"] == "lua-syntax-error" else "JS"
+        line = f"line {finding['line']}: " if finding.get("line") else ""
+        errors.append(f"{finding['file']}: {kind} syntax error — {line}{finding['message']}")
     for f in files:
         name = f["name"]
         ext = os.path.splitext(name)[1].lower()
-        full = os.path.join(path, name.replace("/", os.sep))
         if f.get("_unreadable"):
             errors.append(f"{name}: unreadable ({f['_unreadable']})")
             continue
-        if ext == ".lua":
-            code, out = _run(["luac5.4", "-p", full])
-            if code != 0:
-                # luac prints "luac5.4: <path>:LINE: msg", truncating a long
-                # path to "...tail" itself — so recover LINE+msg by pattern.
-                m = re.search(r":(\d+):\s*(.*)$", out.strip())
-                detail = f"line {m.group(1)}: {m.group(2)}" if m else out.strip()
-                errors.append(f"{name}: Lua syntax error — {detail}")
-        elif ext == ".js":
-            code, out = _run(["node", "--check", full])
-            if code != 0:
-                errors.append(f"{name}: JS syntax error — {_js_reason(out)}")
-        elif ext == ".json":
+        if ext in (".lua", ".js"):
+            continue  # compiled above
+        if ext == ".json":
             try:
                 json.loads(f["content"])
             except ValueError as exc:
@@ -114,6 +99,7 @@ def lint(path: str, framework: "str | None" = None) -> "dict":
         "missing_manifest_files": sv.find_missing_manifest_files(resource_files),
         "incomplete_files": [f"{n}: {why}" for n, why in sv.find_incomplete_files(resource_files)],
         "compile_errors": compile_checks(path, resource_files),
+        "security": security_scan.scan(resource_files, framework),
     }
     report["ok"] = (
         report["usable"]
@@ -140,6 +126,11 @@ def _print(report: "dict") -> None:
             print(f"  [{label}] {err}")
     if report["ok"]:
         print("  all checks passed")
+    for finding in report.get("security", []):
+        where = finding["file"] or "resource"
+        if finding.get("line"):
+            where += f":{finding['line']}"
+        print(f"  [security/{finding['severity']}] {where} {finding['rule']}: {finding['message']}")
 
 
 def main(argv: "list[str]") -> int:

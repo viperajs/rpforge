@@ -1,0 +1,307 @@
+-- === fxmanifest.lua ===
+```
+fx_version 'cerulean'
+game 'gta5'
+
+name 'fishing_job'
+description 'QBCore fishing job: boat rental, ox_lib skill check fishing, fish market'
+version '1.0.0'
+
+-- Database schema: sql/install.sql (import before first start)
+
+dependencies {
+    'qb-core',
+    'ox_lib',
+    'oxmysql',
+    '/onesync'
+}
+
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+shared_scripts {
+    '@ox_lib/init.lua',
+    'config.lua'
+}
+
+client_scripts {
+    'client/main.lua'
+}
+
+server_scripts {
+    '@oxmysql/lib/MySQL.lua',
+    'server/prices.lua',
+    'server/main.lua'
+}
+```
+
+-- === config.lua ===
+```lua
+Config = {}
+
+Config.Deposit = 500
+Config.BoatModel = 'dinghy'
+Config.InteractRadius = 3.0
+
+Config.Pier = {
+    label = 'Fishing Pier',
+    coords = vector3(-1600.0, -1128.0, 2.0)
+}
+
+-- Where the rented boat appears (x, y, z, heading)
+Config.BoatSpawn = vector4(-1602.0, -1140.0, 0.3, 140.0)
+
+-- The boat must be within this radius of ReturnPoint to be returned
+Config.ReturnPoint = vector3(-1602.0, -1140.0, 0.3)
+Config.ReturnRadius = 25.0
+
+Config.Market = {
+    label = 'Fish Market',
+    coords = vector3(-1038.9, -1397.2, 5.5)
+}
+
+-- Three configurable fishing spots (fish from inside the rented boat)
+Config.Spots = {
+    { label = 'Fishing Spot 1', coords = vector3(-1900.0, -1400.0, 0.0), radius = 60.0 },
+    { label = 'Fishing Spot 2', coords = vector3(-2200.0, -900.0, 0.0),  radius = 60.0 },
+    { label = 'Fishing Spot 3', coords = vector3(-1500.0, -1700.0, 0.0), radius = 60.0 }
+}
+
+-- ox_lib skill check
+Config.SkillCheck = { 'easy', 'easy', 'medium' }
+Config.SkillKeys = { 'w', 'a', 's', 'd' }
+
+-- Cast timing validated on the server (milliseconds)
+Config.MinCastMs = 1500
+Config.MaxCastMs = 40000
+Config.CastCooldownMs = 3000
+
+Config.MaxFish = 50
+```
+
+-- === server/prices.lua ===
+```lua
+-- Server-only. Never sent in a shared file; the client only sees prices for display when the market panel is open.
+Prices = {
+    { name = 'sardine', label = 'Sardine',   price = 20,  weight = 40 },
+    { name = 'cod',     label = 'Cod',       price = 45,  weight = 30 },
+    { name = 'bass',    label = 'Sea Bass',  price = 70,  weight = 18 },
+    { name = 'tuna',    label = 'Tuna',      price = 130, weight = 9 },
+    { name = 'marlin',  label = 'Marlin',    price = 300, weight = 3 }
+}
+
+PricesByName = {}
+PriceWeightTotal = 0
+for _, f in ipairs(Prices) do
+    PricesByName[f.name] = f
+    PriceWeightTotal = PriceWeightTotal + f.weight
+end
+```
+
+-- === server/main.lua ===
+```lua
+local QBCore = exports['qb-core']:GetCoreObject()
+
+local sessions = {}   -- [src] = { id, cid, boat, state }
+local casts = {}      -- [src] = { sess, spot, at }
+local castCd = {}     -- [src] = GetGameTimer() ms
+local actionCd = {}   -- [src] = GetGameTimer() ms
+local busy = {}       -- [src] = token
+local nextId = 0
+
+local function notify(src, msg, kind)
+    TriggerClientEvent('QBCore:Notify', src, msg, kind or 'primary')
+end
+
+local function getPlayer(src)
+    return QBCore.Functions.GetPlayer(src)
+end
+
+local function nearPoint(src, p, r)
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then return false end
+    return #(GetEntityCoords(ped) - p) <= r
+end
+
+local function boatExists(sess)
+    return sess and sess.boat and sess.boat ~= 0 and DoesEntityExist(sess.boat)
+end
+
+local function cleanup(src)
+    local s = sessions[src]
+    if s and s.boat and s.boat ~= 0 and DoesEntityExist(s.boat) then
+        DeleteEntity(s.boat)
+    end
+    sessions[src] = nil
+    casts[src] = nil
+    castCd[src] = nil
+    actionCd[src] = nil
+    busy[src] = nil
+end
+
+local function addFish(cid, name, n)
+    return MySQL.update.await(
+        'INSERT INTO fishing_catch (citizenid, fish, amount) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)',
+        { cid, name, n })
+end
+
+local function pierState(src, cid)
+    local row = MySQL.single.await('SELECT status FROM fishing_deposits WHERE citizenid = ?', { cid })
+    return {
+        ok = true,
+        mode = 'pier',
+        deposit = Config.Deposit,
+        hasDeposit = row ~= nil,
+        hasBoat = boatExists(sessions[src]) and true or false
+    }
+end
+
+local function marketState(cid)
+    local rows = MySQL.query.await('SELECT fish, amount FROM fishing_catch WHERE citizenid = ? AND amount > 0', { cid }) or {}
+    local list, total = {}, 0
+    for _, r in ipairs(rows) do
+        local f = PricesByName[r.fish]
+        if f then
+            list[#list + 1] = { label = f.label, amount = r.amount, price = f.price }
+            total = total + f.price * r.amount
+        end
+    end
+    return { ok = true, mode = 'market', fish = list, total = total }
+end
+
+local function fail(msg, state)
+    return { ok = false, message = msg, state = state }
+end
+
+-- Refund the stored deposit. Returns 'ok', 'none', 'busy', 'failed' or 'unknown'.
+local function refundDeposit(src, cid)
+    local row = MySQL.single.await('SELECT amount FROM fishing_deposits WHERE citizenid = ?', { cid })
+    if not row then return 'none' end
+    local locked = MySQL.update.await(
+        'UPDATE fishing_deposits SET status = "refunding" WHERE citizenid = ? AND status = "active"', { cid })
+    if locked ~= 1 then return 'busy' end
+    local P = getPlayer(src)
+    if not P or P.PlayerData.citizenid ~= cid then
+        MySQL.update.await('UPDATE fishing_deposits SET status = "active" WHERE citizenid = ? AND status = "refunding"', { cid })
+        return 'failed'
+    end
+    local ok, res = pcall(P.Functions.AddMoney, 'cash', row.amount, 'fishing-boat-refund')
+    if ok and res then
+        MySQL.update.await('DELETE FROM fishing_deposits WHERE citizenid = ?', { cid })
+        return 'ok', row.amount
+    elseif ok then
+        MySQL.update.await('UPDATE fishing_deposits SET status = "active" WHERE citizenid = ? AND status = "refunding"', { cid })
+        return 'failed'
+    end
+    print(('[fishing_job] AddMoney errored for %s refund of $%d; deposit left in "refunding" for manual reconciliation'):format(cid, row.amount))
+    return 'unknown'
+end
+
+local function doRent(src, P)
+    local cid = P.PlayerData.citizenid
+    if not nearPoint(src, Config.Pier.coords, Config.InteractRadius + 2.0) then
+        return fail('You are not at the pier.')
+    end
+    if sessions[src] then return fail('You already have a rented boat.') end
+    local existing = MySQL.single.await('SELECT status FROM fishing_deposits WHERE citizenid = ?', { cid })
+    if existing then
+        return fail('You have an unreturned deposit. Use Return to reclaim it first.', pierState(src, cid))
+    end
+    if sessions[src] then return fail('You already have a rented boat.') end
+
+    nextId = nextId + 1
+    local sess = { id = nextId, cid = cid, boat = nil, state = 'renting' }
+    sessions[src] = sess
+
+    local function valid()
+        local p = getPlayer(src)
+        return sessions[src] == sess and p and p.PlayerData.citizenid == cid
+    end
+
+    if (P.PlayerData.money.cash or 0) < Config.Deposit
+        or not P.Functions.RemoveMoney('cash', Config.Deposit, 'fishing-boat-deposit') then
+        sessions[src] = nil
+        return fail(('You need $%d in cash for the deposit.'):format(Config.Deposit))
+    end
+
+    local okIns, n = pcall(MySQL.update.await,
+        'INSERT INTO fishing_deposits (citizenid, amount, status) VALUES (?, ?, "active")', { cid, Config.Deposit })
+    if not okIns or n ~= 1 then
+        P.Functions.AddMoney('cash', Config.Deposit, 'fishing-boat-deposit-rollback')
+        sessions[src] = nil
+        return fail('Could not register the rental. You were not charged.')
+    end
+
+    local sp = Config.BoatSpawn
+    local boat = CreateVehicleServerSetter(joaat(Config.BoatModel), 'boat', sp.x, sp.y, sp.z, sp.w)
+    local t = 0
+    while (not boat or boat == 0 or not DoesEntityExist(boat)) and t < 50 do
+        Wait(100)
+        t = t + 1
+    end
+
+    if not boat or boat == 0 or not DoesEntityExist(boat) then
+        if sessions[src] == sess then sessions[src] = nil end
+        if valid() or (getPlayer(src) and getPlayer(src).PlayerData.citizenid == cid) then
+            refundDeposit(src, cid)
+        end
+        return fail('The boat could not be prepared. Your deposit was refunded.')
+    end
+
+    if not valid() then
+        DeleteEntity(boat)
+        if sessions[src] == sess then sessions[src] = nil end
+        return nil
+    end
+
+    sess.boat = boat
+    sess.state = 'ready'
+    SetVehicleNumberPlateText(boat, ('FISH%04d'):format(sess.id % 10000))
+    notify(src, 'Boat rented. It is waiting at the pier.', 'success')
+    return { ok = true, message = 'Boat rented.', state = pierState(src, cid) }
+end
+
+local function doReturn(src, P)
+    local cid = P.PlayerData.citizenid
+    if not nearPoint(src, Config.Pier.coords, Config.InteractRadius + 2.0) then
+        return fail('You are not at the pier.')
+    end
+    local sess = sessions[src]
+    if sess then
+        if sess.state ~= 'ready' then return fail('Please wait.') end
+        if boatExists(sess) then
+            local bc = GetEntityCoords(sess.boat)
+            if #(bc - Config.ReturnPoint) > Config.ReturnRadius then
+                return fail('Bring the boat to the return dock first.')
+            end
+            DeleteEntity(sess.boat)
+            sessions[src] = nil
+            casts[src] = nil
+        else
+            sessions[src] = nil
+            casts[src] = nil
+            MySQL.update.await('DELETE FROM fishing_deposits WHERE citizenid = ? AND status = "active"', { cid })
+            return fail('Your boat was lost. The deposit is forfeited.', pierState(src, cid))
+        end
+    end
+
+    local result, amount = refundDeposit(src, cid)
+    local state = pierState(src, cid)
+    if result == 'ok' then
+        notify(src, ('Deposit of $%d returned.'):format(amount), 'success')
+        return { ok = true, message = 'Boat returned. Deposit refunded.', state = state }
+    elseif result == 'none' then
+        return fail('You have no deposit to return.', state)
+    elseif result == 'unknown' then
+        return fail('Refund outcome unknown. Contact staff; do not retry.', state)
+    end
+    return fail('Refund failed. Try again.', state)
+end
+
+local function doSell(src, P)
+    local c

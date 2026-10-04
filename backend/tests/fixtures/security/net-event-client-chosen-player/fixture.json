@@ -1,0 +1,6 @@
+{
+  "rule": "net-event-client-chosen-player",
+  "framework": "QBCore",
+  "severity": "critical",
+  "note": "Client-chosen target with no caller check (Cfx: resolve the caller from source)."
+}

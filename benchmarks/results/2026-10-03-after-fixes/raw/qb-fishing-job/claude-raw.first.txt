@@ -1,0 +1,884 @@
+-- === fxmanifest.lua ===
+```lua
+fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'qb-fishing'
+author 'qb-fishing'
+description 'Fishing job: boat rental with deposit, skill-check fishing spots, and a fish market (server-side pricing)'
+version '1.0.0'
+
+shared_scripts {
+    '@ox_lib/init.lua',
+    'config.lua',
+}
+
+client_scripts {
+    'client/main.lua',
+}
+
+server_scripts {
+    'server/main.lua',
+}
+
+dependencies {
+    'qb-core',
+    'ox_lib',
+}
+```
+
+-- === config.lua ===
+```lua
+Config = {}
+
+--[[
+    Required items. Add these to qb-core/shared/items.lua (adjust images as needed):
+
+    fish_mackerel = { name = 'fish_mackerel', label = 'Mackerel', weight = 500,  type = 'item', image = 'fish_mackerel.png', unique = false, useable = false, shouldClose = false, description = 'A fresh mackerel' },
+    fish_bass     = { name = 'fish_bass',     label = 'Sea Bass', weight = 800,  type = 'item', image = 'fish_bass.png',     unique = false, useable = false, shouldClose = false, description = 'A fresh sea bass' },
+    fish_cod      = { name = 'fish_cod',      label = 'Cod',      weight = 1000, type = 'item', image = 'fish_cod.png',      unique = false, useable = false, shouldClose = false, description = 'A fresh cod' },
+    fish_salmon   = { name = 'fish_salmon',   label = 'Salmon',   weight = 1200, type = 'item', image = 'fish_salmon.png',   unique = false, useable = false, shouldClose = false, description = 'A fresh salmon' },
+    fish_tuna     = { name = 'fish_tuna',     label = 'Tuna',     weight = 3000, type = 'item', image = 'fish_tuna.png',     unique = false, useable = false, shouldClose = false, description = 'A big tuna' },
+
+    NOTE: Fish catch chances and sell prices are intentionally defined ONLY in server/main.lua.
+]]
+
+-- Restrict to a job name (e.g. 'fisherman'). nil = anyone can fish.
+Config.RequiredJob = nil
+Config.RequireOnDuty = false
+
+-- Interaction distance for peds / on-foot points
+Config.InteractDistance = 2.5
+
+-- Integrations
+Config.KeysEvent = 'vehiclekeys:client:SetOwner'      -- client event that receives a plate
+Config.FuelResource = 'LegacyFuel'                    -- resource exporting SetFuel(vehicle, amount); ignored if not started
+Config.ItemBoxEvent = 'qb-inventory:client:ItemBox'   -- older qb-inventory: 'inventory:client:ItemBox'; nil to disable
+
+-- Boat rental pier (La Puerta marina - adjust to your map)
+Config.Pier = {
+    coords = vector4(-806.3, -1496.8, 1.6, 111.0),
+    pedModel = 's_m_m_dockwork_01',
+    blip = { enabled = true, sprite = 410, color = 3, scale = 0.8, label = 'Boat Rental' },
+}
+
+Config.Boat = {
+    model = 'dinghy',
+    deposit = 500,                          -- taken on rent, refunded on return
+    paymentAccounts = { 'cash', 'bank' },   -- tried in order
+    platePrefix = 'FISH',                   -- 4 chars, 4 random digits are appended
+    spawn = vector4(-800.6, -1513.2, 0.3, 110.0),
+    spawnClearRadius = 6.0,
+    returnPoint = vector3(-799.0, -1510.0, 0.5),
+    returnRadius = 30.0,                    -- boat must be within this radius of returnPoint
+    minEngineHealth = 0.0,                  -- boat engine health must be above this for a refund
+}
+
+-- Fish market
+Config.Market = {
+    coords = vector4(-1038.0, -1397.0, 5.55, 75.0),
+    pedModel = 's_m_m_linecook',
+    payAccount = 'cash',
+    blip = { enabled = true, sprite = 356, color = 2, scale = 0.8, label = 'Fish Market' },
+}
+
+-- Fishing spots (in open water). Radius is a 2D distance.
+Config.FishingSpots = {
+    { label = 'Del Perro Reef',  coords = vector3(-1950.0, -1400.0, 0.0), radius = 45.0 },
+    { label = 'Vespucci Shoals', coords = vector3(-2000.0, -1900.0, 0.0), radius = 45.0 },
+    { label = 'Pacific Deep',    coords = vector3(-2600.0, -400.0, 0.0),  radius = 55.0 },
+}
+Config.SpotBlips = { enabled = true, sprite = 68, color = 38, scale = 0.7, radiusAlpha = 90 }
+
+-- Must the player have an active boat rental to fish?
+Config.RequireBoatRental = true
+
+-- Time (ms) waiting for a bite. The server enforces the minimum.
+Config.BiteTime = { min = 6000, max = 15000 }
+
+-- ox_lib skill check
+Config.SkillCheck = {
+    difficulty = { 'easy', 'easy', 'medium' },
+    inputs = { 'w', 'a', 's', 'd' },
+}
+
+-- Extra cooldown (ms) between successful catches
+Config.CatchCooldown = 2000
+
+-- A fishing session expires after this many ms (server side)
+Config.SessionTimeout = 90000
+```
+
+-- === server/main.lua ===
+```lua
+local QBCore = exports['qb-core']:GetCoreObject()
+
+--------------------------------------------------------------------------------
+-- SERVER-ONLY fish definitions (catch weights and sell prices per unit)
+--------------------------------------------------------------------------------
+local FishTable = {
+    { item = 'fish_mackerel', label = 'Mackerel', weight = 40, price = { min = 35,  max = 50 } },
+    { item = 'fish_bass',     label = 'Sea Bass', weight = 30, price = { min = 50,  max = 70 } },
+    { item = 'fish_cod',      label = 'Cod',      weight = 18, price = { min = 70,  max = 95 } },
+    { item = 'fish_salmon',   label = 'Salmon',   weight = 9,  price = { min = 110, max = 140 } },
+    { item = 'fish_tuna',     label = 'Tuna',     weight = 3,  price = { min = 220, max = 300 } },
+}
+
+local TotalWeight = 0
+for _, fish in ipairs(FishTable) do
+    TotalWeight = TotalWeight + fish.weight
+end
+
+local Rentals = {}    -- [src] = { entity, netId, plate, deposit, account }
+local Sessions = {}   -- [src] = { token, spot, started }
+local LastCatch = {}  -- [src] = GetGameTimer()
+local Busy = {}       -- [src] = true while a rent is being processed
+
+--------------------------------------------------------------------------------
+-- Helpers
+--------------------------------------------------------------------------------
+local function getCoords(src)
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then return nil end
+    return GetEntityCoords(ped)
+end
+
+local function dist2D(a, b)
+    return #(vector2(a.x, a.y) - vector2(b.x, b.y))
+end
+
+local function hasJob(Player)
+    if not Config.RequiredJob then return true end
+    local job = Player.PlayerData.job
+    if not job or job.name ~= Config.RequiredJob then return false end
+    if Config.RequireOnDuty and not job.onduty then return false end
+    return true
+end
+
+local function itemBox(src, item, action, amount)
+    if not Config.ItemBoxEvent then return end
+    local data = QBCore.Shared.Items[item]
+    if data then
+        TriggerClientEvent(Config.ItemBoxEvent, src, data, action, amount)
+    end
+end
+
+local function rentalValid(rental)
+    return rental and rental.entity and rental.entity ~= 0 and DoesEntityExist(rental.entity)
+end
+
+local function deleteRental(src)
+    local rental = Rentals[src]
+    if rental and rentalValid(rental) then
+        DeleteEntity(rental.entity)
+    end
+    Rentals[src] = nil
+end
+
+local function rollFish()
+    local roll = math.random() * TotalWeight
+    local acc = 0
+    for _, fish in ipairs(FishTable) do
+        acc = acc + fish.weight
+        if roll <= acc then return fish end
+    end
+    return FishTable[#FishTable]
+end
+
+local function countItem(Player, itemName)
+    local total = 0
+    for _, item in pairs(Player.PlayerData.items or {}) do
+        if item and item.name == itemName then
+            total = total + (tonumber(item.amount) or 0)
+        end
+    end
+    return total
+end
+
+local function newToken(src)
+    return ('%d-%d-%d'):format(src, GetGameTimer(), math.random(100000, 999999))
+end
+
+local function cleanupPlayer(src)
+    deleteRental(src)
+    Sessions[src] = nil
+    LastCatch[src] = nil
+    Busy[src] = nil
+end
+
+--------------------------------------------------------------------------------
+-- Boat rental
+--------------------------------------------------------------------------------
+lib.callback.register('qb-fishing:server:rentBoat', function(src)
+    if Busy[src] then return false, 'busy' end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return false, 'error' end
+    if not hasJob(Player) then return false, 'nojob' end
+
+    local coords = getCoords(src)
+    if not coords or #(coords - Config.Pier.coords.xyz) > Config.InteractDistance + 3.0 then
+        return false, 'toofar'
+    end
+
+    local existing = Rentals[src]
+    if existing then
+        if rentalValid(existing) then return false, 'alreadyrented' end
+        Rentals[src] = nil
+        TriggerClientEvent('qb-fishing:client:rentalCleared', src, 'lost')
+    end
+
+    local spawn = Config.Boat.spawn
+    for _, veh in ipairs(GetAllVehicles()) do
+        if #(GetEntityCoords(veh) - spawn.xyz) < Config.Boat.spawnClearRadius then
+            return false, 'blocked'
+        end
+    end
+
+    local deposit = Config.Boat.deposit
+    local account
+    for _, acc in ipairs(Config.Boat.paymentAccounts) do
+        if (Player.Functions.GetMoney(acc) or 0) >= deposit then
+            account = acc
+            break
+        end
+    end
+    if not account then return false, 'nomoney' end
+
+    Busy[src] = true
+
+    if not Player.Functions.RemoveMoney(account, deposit, 'fishing-boat-deposit') then
+        Busy[src] = nil
+        return false, 'nomoney'
+    end
+
+    local veh = CreateVehicleServerSetter(joaat(Config.Boat.model), 'boat', spawn.x, spawn.y, spawn.z, spawn.w)
+    local deadline = GetGameTimer() + 5000
+    while (not veh or veh == 0 or not DoesEntityExist(veh)) and GetGameTimer() < deadline do
+        Wait(25)
+    end
+
+    if not veh or veh == 0 or not DoesEntityExist(veh) then
+        Player.Functions.AddMoney(account, deposit, 'fishing-boat-deposit-refund')
+        Busy[src] = nil
+        return false, 'spawnfailed'
+    end
+
+    -- Player may have disconnected while we waited
+    Player = QBCore.Functions.GetPlayer(src)
+    if not Player then
+        DeleteEntity(veh)
+        Busy[src] = nil
+        return false, 'error'
+    end
+
+    local plate = ('%s%04d'):format(Config.Boat.platePrefix, math.random(0, 9999))
+    SetVehicleNumberPlateText(veh, plate)
+    SetEntityRoutingBucket(veh, GetPlayerRoutingBucket(src))
+    if SetEntityOrphanMode then
+        SetEntityOrphanMode(veh, 2)
+    end
+
+    local netId = NetworkGetNetworkIdFromEntity(veh)
+    Rentals[src] = {
+        entity = veh,
+        netId = netId,
+        plate = plate,
+        deposit = deposit,
+        account = account,
+    }
+    Busy[src] = nil
+
+    return true, { netId = netId, plate = plate, deposit = deposit }
+end)
+
+lib.callback.register('qb-fishing:server:returnBoat', function(src)
+    if Busy[src] then return false, 'busy' end
+
+    local rental = Rentals[src]
+    if not rental then return false, 'norental' end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return false, 'error' end
+
+    local coords = getCoords(src)
+    local returnPoint = Config.Boat.returnPoint
+    if not coords or #(coords - returnPoint) > Config.Boat.returnRadius + 15.0 then
+        return false, 'toofar'
+    end
+
+    if not rentalValid(rental) then
+        Rentals[src] = nil
+        return false, 'lost'
+    end
+
+    if #(GetEntityCoords(rental.entity) - returnPoint) > Config.Boat.returnRadius then
+        return false, 'boatfar'
+    end
+
+    local intact = GetVehicleEngineHealth(rental.entity) > Config.Boat.minEngineHealth
+
+    DeleteEntity(rental.entity)
+    Rentals[src] = nil
+    Sessions[src] = nil
+
+    if not intact then
+        return true, 0
+    end
+
+    Player.Functions.AddMoney(rental.account, rental.deposit, 'fishing-boat-deposit-refund')
+    return true, rental.deposit
+end)
+
+lib.callback.register('qb-fishing:server:abandonRental', function(src)
+    if not Rentals[src] then return false, 'norental' end
+    deleteRental(src)
+    Sessions[src] = nil
+    return true
+end)
+
+--------------------------------------------------------------------------------
+-- Fishing
+--------------------------------------------------------------------------------
+lib.callback.register('qb-fishing:server:startFishing', function(src, spotIndex)
+    spotIndex = tonumber(spotIndex)
+    local spot = spotIndex and Config.FishingSpots[spotIndex]
+    if not spot then return false, 'notatspot' end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return false, 'error' end
+    if not hasJob(Player) then return false, 'nojob' end
+
+    if Config.RequireBoatRental and not rentalValid(Rentals[src]) then
+        return false, 'noboat'
+    end
+
+    local now = GetGameTimer()
+    local session = Sessions[src]
+    if session and (now - session.started) < Config.SessionTimeout then
+        return false, 'busy'
+    end
+
+    if LastCatch[src] and (now - LastCatch[src]) < Config.CatchCooldown then
+        return false, 'cooldown'
+    end
+
+    local coords = getCoords(src)
+    if not coords or dist2D(coords, spot.coords) > spot.radius + 10.0 then
+        return false, 'notatspot'
+    end
+
+    local token = newToken(src)
+    Sessions[src] = { token = token, spot = spotIndex, started = now }
+    return true, token
+end)
+
+lib.callback.register('qb-fishing:server:finishFishing', function(src, token, success)
+    local session = Sessions[src]
+    Sessions[src] = nil
+
+    if not session or type(token) ~= 'string' or session.token ~= token then
+        return false, 'invalid'
+    end
+
+    if success ~= true then
+        return false, 'failed'
+    end
+
+    local now = GetGameTimer()
+    local elapsed = now - session.started
+    if elapsed < (Config.BiteTime.min - 250) or elapsed > Config.SessionTimeout then
+        return false, 'invalid'
+    end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return false, 'error' end
+    if not hasJob(Player) then return false, 'nojob' end
+
+    if Config.RequireBoatRental and not rentalValid(Rentals[src]) then
+        return false, 'noboat'
+    end
+
+    local spot = Config.FishingSpots[session.spot]
+    local coords = getCoords(src)
+    if not spot or not coords or dist2D(coords, spot.coords) > spot.radius + 10.0 then
+        return false, 'notatspot'
+    end
+
+    local fish = rollFish()
+    if not Player.Functions.AddItem(fish.item, 1, false, nil, 'qb-fishing-catch') then
+        return false, 'invfull'
+    end
+
+    LastCatch[src] = now
+    itemBox(src, fish.item, 'add', 1)
+
+    local itemData = QBCore.Shared.Items[fish.item]
+    return true, (itemData and itemData.label) or fish.label
+end)
+
+--------------------------------------------------------------------------------
+-- Fish market
+--------------------------------------------------------------------------------
+lib.callback.register('qb-fishing:server:sellFish', function(src)
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return false, 'error' end
+
+    local coords = getCoords(src)
+    if not coords or #(coords - Config.Market.coords.xyz) > Config.InteractDistance + 3.0 then
+        return false, 'toofar'
+    end
+
+    local totalPay, totalSold = 0, 0
+
+    for _, fish in ipairs(FishTable) do
+        local amount = countItem(Player, fish.item)
+        if amount > 0 and Player.Functions.RemoveItem(fish.item, amount, false, 'qb-fishing-sell') then
+            local pay = 0
+            for _ = 1, amount do
+                pay = pay + math.random(fish.price.min, fish.price.max)
+            end
+            totalPay = totalPay + pay
+            totalSold = totalSold + amount
+            itemBox(src, fish.item, 'remove', amount)
+        end
+    end
+
+    if totalSold == 0 then
+        return false, 'nofish'
+    end
+
+    Player.Functions.AddMoney(Config.Market.payAccount, totalPay, 'qb-fishing-sale')
+    return true, { sold = totalSold, total = totalPay }
+end)
+
+--------------------------------------------------------------------------------
+-- Cleanup
+--------------------------------------------------------------------------------
+AddEventHandler('playerDropped', function()
+    cleanupPlayer(source)
+end)
+
+RegisterNetEvent('QBCore:Server:OnPlayerUnload', function(src)
+    src = src or source
+    cleanupPlayer(src)
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() then return end
+    for src in pairs(Rentals) do
+        deleteRental(src)
+    end
+end)
+
+CreateThread(function()
+    Wait(1000)
+    for _, fish in ipairs(FishTable) do
+        if not QBCore.Shared.Items[fish.item] then
+            print(('^3[qb-fishing] WARNING: item "%s" is missing from QBCore.Shared.Items^0'):format(fish.item))
+        end
+    end
+end)
+```
+
+-- === client/main.lua ===
+```lua
+local QBCore = exports['qb-core']:GetCoreObject()
+
+local rental = nil       -- { netId, plate }
+local isFishing = false
+local spawnedPeds = {}
+local blips = {}
+local currentText = nil
+
+local Messages = {
+    nojob = 'You are not employed as a fisher.',
+    toofar = 'You are too far away.',
+    alreadyrented = 'You already have a rented boat.',
+    blocked = 'The launch area is blocked.',
+    nomoney = ('You need $%d for the boat deposit.'):format(Config.Boat.deposit),
+    spawnfailed = 'Could not launch the boat. Your deposit was refunded.',
+    busy = 'Please wait a moment.',
+    norental = 'You do not have a rented boat.',
+    lost = 'Your rented boat was lost. The deposit was forfeited.',
+    boatfar = 'Bring the boat back to the pier first.',
+    noboat = 'You need a rented boat to fish here.',
+    cooldown = 'Give it a moment before casting again.',
+    notatspot = 'You are not at a fishing spot.',
+    invfull = 'Your inventory is full. The fish got away.',
+    failed = 'The fish got away!',
+    invalid = 'Something went wrong with your catch.',
+    nofish = 'You have no fish to sell.',
+    error = 'Something went wrong.',
+}
+
+--------------------------------------------------------------------------------
+-- Helpers
+--------------------------------------------------------------------------------
+local function notify(msg, nType)
+    lib.notify({ title = 'Fishing', description = msg, type = nType or 'inform' })
+end
+
+local function showText(text)
+    if currentText ~= text then
+        lib.showTextUI(text)
+        currentText = text
+    end
+end
+
+local function hideText(text)
+    if currentText and (not text or currentText == text) then
+        lib.hideTextUI()
+        currentText = nil
+    end
+end
+
+local function getRentalVehicle()
+    if not rental or not NetworkDoesNetworkIdExist(rental.netId) then return nil end
+    local veh = NetToVeh(rental.netId)
+    if veh ~= 0 and DoesEntityExist(veh) then return veh end
+    return nil
+end
+
+local function waitForVehicle(netId, timeout)
+    local deadline = GetGameTimer() + (timeout or 10000)
+    while GetGameTimer() < deadline do
+        if NetworkDoesNetworkIdExist(netId) then
+            local veh = NetToVeh(netId)
+            if veh ~= 0 and DoesEntityExist(veh) then return veh end
+        end
+        Wait(50)
+    end
+    return nil
+end
+
+local function setupVehicle(veh)
+    local plate = QBCore.Functions.GetPlate(veh)
+    if Config.KeysEvent then
+        TriggerEvent(Config.KeysEvent, plate)
+    end
+    if Config.FuelResource and GetResourceState(Config.FuelResource) == 'started' then
+        pcall(function()
+            exports[Config.FuelResource]:SetFuel(veh, 100.0)
+        end)
+    end
+    SetVehicleDirtLevel(veh, 0.0)
+    TaskWarpPedIntoVehicle(cache.ped, veh, -1)
+    SetVehicleEngineOn(veh, true, true, false)
+end
+
+local function loadModel(model)
+    local hash = type(model) == 'string' and joaat(model) or model
+    if not IsModelValid(hash) then return nil end
+    lib.requestModel(hash, 10000)
+    return hash
+end
+
+--------------------------------------------------------------------------------
+-- Rental actions
+--------------------------------------------------------------------------------
+local function rentBoat()
+    local ok, data = lib.callback.await('qb-fishing:server:rentBoat', false)
+    if not ok then
+        notify(Messages[data] or Messages.error, 'error')
+        return
+    end
+
+    rental = { netId = data.netId, plate = data.plate }
+
+    local veh = waitForVehicle(data.netId)
+    if veh then
+        setupVehicle(veh)
+    end
+
+    notify(('Boat rented. $%d deposit taken; it will be refunded when you return the boat.'):format(data.deposit), 'success')
+end
+
+local function returnBoat()
+    local ok, data = lib.callback.await('qb-fishing:server:returnBoat', false)
+    if not ok then
+        if data == 'lost' then rental = nil end
+        notify(Messages[data] or Messages.error, 'error')
+        return
+    end
+
+    rental = nil
+    if data and data > 0 then
+        notify(('Boat returned. $%d deposit refunded.'):format(data), 'success')
+    else
+        notify('Boat returned damaged. The deposit was forfeited.', 'error')
+    end
+end
+
+local function abandonRental()
+    local confirm = lib.alertDialog({
+        header = 'Abandon Rental',
+        content = ('Your boat will be removed and the $%d deposit is forfeited. Continue?'):format(Config.Boat.deposit),
+        centered = true,
+        cancel = true,
+    })
+    if confirm ~= 'confirm' then return end
+
+    local ok, err = lib.callback.await('qb-fishing:server:abandonRental', false)
+    if not ok then
+        notify(Messages[err] or Messages.error, 'error')
+        return
+    end
+    rental = nil
+    notify('Rental cancelled. Deposit forfeited.', 'inform')
+end
+
+local function openPierMenu()
+    local options = {}
+
+    if not rental then
+        options[#options + 1] = {
+            title = 'Rent a boat',
+            description = ('Deposit: $%d (refunded on return)'):format(Config.Boat.deposit),
+            icon = 'ship',
+            onSelect = rentBoat,
+        }
+    else
+        options[#options + 1] = {
+            title = 'Return boat',
+            description = 'Boat must be moored near the pier',
+            icon = 'anchor',
+            onSelect = returnBoat,
+        }
+        options[#options + 1] = {
+            title = 'Abandon rental',
+            description = 'Lost your boat? The deposit is forfeited',
+            icon = 'xmark',
+            onSelect = abandonRental,
+        }
+    end
+
+    lib.registerContext({ id = 'qb_fishing_pier', title = 'Boat Rental', options = options })
+    lib.showContext('qb_fishing_pier')
+end
+
+--------------------------------------------------------------------------------
+-- Fishing
+--------------------------------------------------------------------------------
+local function startFishing(spotIndex)
+    if isFishing then return end
+
+    local ped = cache.ped
+    if IsPedInAnyVehicle(ped, false) then
+        notify('Stand on the deck to cast your line.', 'error')
+        return
+    end
+    if IsPedSwimming(ped) or IsPedRagdoll(ped) or IsPedFalling(ped) then
+        notify('You cannot fish right now.', 'error')
+        return
+    end
+
+    isFishing = true
+    hideText()
+
+    local ok, token = lib.callback.await('qb-fishing:server:startFishing', false, spotIndex)
+    if not ok then
+        notify(Messages[token] or Messages.error, 'error')
+        isFishing = false
+        return
+    end
+
+    TaskStartScenarioInPlace(ped, 'WORLD_HUMAN_STAND_FISHING', 0, true)
+
+    local waited = lib.progressCircle({
+        duration = math.random(Config.BiteTime.min, Config.BiteTime.max),
+        label = 'Waiting for a bite...',
+        position = 'bottom',
+        useWhileDead = false,
+        canCancel = true,
+        disable = { move = true, car = true, combat = true },
+    })
+
+    local success = false
+    if waited then
+        notify('Something is biting!', 'inform')
+        success = lib.skillCheck(Config.SkillCheck.difficulty, Config.SkillCheck.inputs)
+    end
+
+    ClearPedTasks(ped)
+
+    local caught, result = lib.callback.await('qb-fishing:server:finishFishing', false, token, waited and success)
+    if caught then
+        notify(('You caught a %s!'):format(result), 'success')
+    elseif waited then
+        notify(Messages[result] or Messages.failed, 'error')
+    else
+        notify('You reeled in your line.', 'inform')
+    end
+
+    isFishing = false
+end
+
+--------------------------------------------------------------------------------
+-- Market
+--------------------------------------------------------------------------------
+local function sellFish()
+    local ok, data = lib.callback.await('qb-fishing:server:sellFish', false)
+    if not ok then
+        notify(Messages[data] or Messages.error, 'error')
+        return
+    end
+    notify(('Sold %d fish for $%d.'):format(data.sold, data.total), 'success')
+end
+
+--------------------------------------------------------------------------------
+-- Peds and blips
+--------------------------------------------------------------------------------
+local function spawnPed(model, coords)
+    local hash = loadModel(model)
+    if not hash then return end
+    local ped = CreatePed(4, hash, coords.x, coords.y, coords.z - 1.0, coords.w, false, true)
+    SetEntityInvincible(ped, true)
+    FreezeEntityPosition(ped, true)
+    SetBlockingOfNonTemporaryEvents(ped, true)
+    SetPedCanRagdoll(ped, false)
+    SetModelAsNoLongerNeeded(hash)
+    spawnedPeds[#spawnedPeds + 1] = ped
+end
+
+local function createBlip(coords, data)
+    local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
+    SetBlipSprite(blip, data.sprite)
+    SetBlipColour(blip, data.color)
+    SetBlipScale(blip, data.scale)
+    SetBlipAsShortRange(blip, true)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentSubstringPlayerName(data.label)
+    EndTextCommandSetBlipName(blip)
+    blips[#blips + 1] = blip
+end
+
+CreateThread(function()
+    spawnPed(Config.Pier.pedModel, Config.Pier.coords)
+    spawnPed(Config.Market.pedModel, Config.Market.coords)
+
+    if Config.Pier.blip.enabled then createBlip(Config.Pier.coords, Config.Pier.blip) end
+    if Config.Market.blip.enabled then createBlip(Config.Market.coords, Config.Market.blip) end
+
+    if Config.SpotBlips.enabled then
+        for _, spot in ipairs(Config.FishingSpots) do
+            local radius = AddBlipForRadius(spot.coords.x, spot.coords.y, spot.coords.z, spot.radius)
+            SetBlipColour(radius, Config.SpotBlips.color)
+            SetBlipAlpha(radius, Config.SpotBlips.radiusAlpha)
+            blips[#blips + 1] = radius
+            createBlip(spot.coords, {
+                sprite = Config.SpotBlips.sprite,
+                color = Config.SpotBlips.color,
+                scale = Config.SpotBlips.scale,
+                label = spot.label,
+            })
+        end
+    end
+end)
+
+--------------------------------------------------------------------------------
+-- Interaction points
+--------------------------------------------------------------------------------
+local PIER_TEXT = '[E] Boat Rental'
+local RETURN_TEXT = '[E] Return Boat'
+local MARKET_TEXT = '[E] Sell Fish'
+
+lib.points.new({
+    coords = Config.Pier.coords.xyz,
+    distance = Config.InteractDistance,
+    onExit = function() hideText(PIER_TEXT) end,
+    nearby = function()
+        if isFishing or cache.vehicle or lib.getOpenContextMenu() then
+            hideText(PIER_TEXT)
+            return
+        end
+        showText(PIER_TEXT)
+        if IsControlJustReleased(0, 38) then
+            hideText(PIER_TEXT)
+            openPierMenu()
+        end
+    end,
+})
+
+lib.points.new({
+    coords = Config.Boat.returnPoint,
+    distance = Config.Boat.returnRadius,
+    onExit = function() hideText(RETURN_TEXT) end,
+    nearby = function()
+        local veh = getRentalVehicle()
+        if not veh or cache.vehicle ~= veh or GetPedInVehicleSeat(veh, -1) ~= cache.ped then
+            hideText(RETURN_TEXT)
+            return
+        end
+        showText(RETURN_TEXT)
+        if IsControlJustReleased(0, 38) then
+            hideText(RETURN_TEXT)
+            returnBoat()
+        end
+    end,
+})
+
+lib.points.new({
+    coords = Config.Market.coords.xyz,
+    distance = Config.InteractDistance,
+    onExit = function() hideText(MARKET_TEXT) end,
+    nearby = function()
+        if isFishing or cache.vehicle then
+            hideText(MARKET_TEXT)
+            return
+        end
+        showText(MARKET_TEXT)
+        if IsControlJustReleased(0, 38) then
+            sellFish()
+        end
+    end,
+})
+
+for index, spot in ipairs(Config.FishingSpots) do
+    local text = ('[E] Cast Line - %s'):format(spot.label)
+    lib.points.new({
+        coords = spot.coords,
+        distance = spot.radius,
+        onExit = function() hideText(text) end,
+        nearby = function()
+            if isFishing or cache.vehicle or (Config.RequireBoatRental and not rental) then
+                hideText(text)
+                return
+            end
+            showText(text)
+            if IsControlJustReleased(0, 38) then
+                startFishing(index)
+            end
+        end,
+    })
+end
+
+--------------------------------------------------------------------------------
+-- Events
+--------------------------------------------------------------------------------
+RegisterNetEvent('qb-fishing:client:rentalCleared', function(reason)
+    rental = nil
+    if reason == 'lost' then
+        notify(Messages.lost, 'error')
+    end
+end)
+
+RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
+    rental = nil
+    isFishing = false
+    hideText()
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() then return end
+    hideText()
+    if isFishing then ClearPedTasks(cache.ped) end
+    for _, ped in ipairs(spawnedPeds) do
+        if DoesEntityExist(ped) then DeletePed(ped) end
+    end
+    for _, blip in ipairs(blips) do
+        if DoesBlipExist(blip) then RemoveBlip(blip) end
+    end
+end)
+```

@@ -1,0 +1,6 @@
+{
+  "rule": "webhook-exposed-to-client",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "Webhook URL in a shared config (sent to every client)."
+}

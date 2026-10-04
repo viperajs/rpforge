@@ -1,0 +1,404 @@
+-- === fxmanifest.lua ===
+fx_version 'cerulean'
+game 'gta5'
+
+name 'coffee_counter'
+description 'ESX coffee shop counter using ox_target'
+version '1.0.0'
+
+-- Database schema: sql/install.sql (import before starting the resource)
+
+dependencies {
+    'es_extended',
+    'ox_target',
+    'oxmysql',
+    '/onesync'
+}
+
+shared_script 'config.lua'
+
+client_script 'client.lua'
+
+server_scripts {
+    '@oxmysql/lib/MySQL.lua',
+    'server.lua'
+}
+
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+-- === config.lua ===
+Config = {}
+
+Config.Item = 'coffee'
+Config.Price = 5
+Config.PurchaseCooldownMs = 1500
+Config.InteractDistance = 2.5 -- ox_target distance
+Config.ServerMaxDistance = 5.0 -- server-side distance check from the counter
+
+Config.Counters = {
+    { coords = vec3(-628.35, -236.5, 38.06), size = vec3(1.6, 1.0, 1.5), rotation = 0.0 }
+}
+
+-- === client.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+
+local state = { open = false, gen = 0, counter = nil }
+local zoneIds = {}
+
+local function closePanel()
+    if not state.open then return end
+    state.open = false
+    state.gen = state.gen + 1
+    state.counter = nil
+    SetNuiFocus(false, false)
+    SendNUIMessage({ action = 'close' })
+end
+
+local function openPanel(index)
+    if state.open then return end
+    if IsPauseMenuActive() then return end
+    state.gen = state.gen + 1
+    state.open = true
+    state.counter = index
+    SetNuiFocus(true, true)
+    SendNUIMessage({ action = 'open', price = Config.Price })
+
+    local gen = state.gen
+    CreateThread(function()
+        while state.open and state.gen == gen do
+            Wait(500)
+            local c = Config.Counters[index]
+            if c and #(GetEntityCoords(PlayerPedId()) - c.coords) > Config.ServerMaxDistance - 1.0 then
+                closePanel()
+            end
+        end
+    end)
+end
+
+local function registerZones()
+    for i, c in ipairs(Config.Counters) do
+        local id = exports.ox_target:addBoxZone({
+            coords = c.coords,
+            size = c.size,
+            rotation = c.rotation,
+            debug = false,
+            options = {
+                {
+                    name = 'coffee_counter_' .. i,
+                    icon = 'fa-solid fa-mug-hot',
+                    label = 'Buy coffee ($' .. Config.Price .. ')',
+                    distance = Config.InteractDistance,
+                    onSelect = function()
+                        openPanel(i)
+                    end
+                }
+            }
+        })
+        zoneIds[#zoneIds + 1] = id
+    end
+end
+
+CreateThread(registerZones)
+
+RegisterNUICallback('uiReady', function(_, cb)
+    if state.open then
+        SendNUIMessage({ action = 'open', price = Config.Price })
+    end
+    cb('ok')
+end)
+
+RegisterNUICallback('close', function(_, cb)
+    closePanel()
+    cb('ok')
+end)
+
+RegisterNUICallback('buy', function(_, cb)
+    if not state.open then
+        cb({ ok = false, code = 'closed' })
+        return
+    end
+    local gen = state.gen
+    ESX.TriggerServerCallback('coffee_counter:buy', function(result)
+        if gen ~= state.gen or not state.open then
+            cb({ ok = false, code = 'stale' })
+            return
+        end
+        if type(result) ~= 'table' then
+            result = { ok = false, code = 'failed' }
+        end
+        cb({ ok = result.ok == true, code = tostring(result.code or 'failed') })
+        if result.ok then
+            ESX.ShowNotification('You bought a coffee for $' .. Config.Price .. '.')
+        end
+    end)
+end)
+
+RegisterNetEvent('esx:onPlayerLogout', function()
+    closePanel()
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() then return end
+    if state.open then
+        state.open = false
+        state.gen = state.gen + 1
+        SetNuiFocus(false, false)
+    end
+    for _, id in ipairs(zoneIds) do
+        exports.ox_target:removeZone(id)
+    end
+    zoneIds = {}
+end)
+
+-- === server.lua ===
+local ESX = exports['es_extended']:getSharedObject()
+
+local busy = {}
+local lastBuy = {}
+
+local function nearCounter(src)
+    local ped = GetPlayerPed(src)
+    if not ped or ped == 0 then return false end
+    local pos = GetEntityCoords(ped)
+    for _, c in ipairs(Config.Counters) do
+        if #(pos - c.coords) <= Config.ServerMaxDistance then
+            return true
+        end
+    end
+    return false
+end
+
+local function itemCount(xPlayer)
+    local item = xPlayer.getInventoryItem(Config.Item)
+    return item and item.count or 0
+end
+
+ESX.RegisterServerCallback('coffee_counter:buy', function(source, cb)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    if not xPlayer then return cb({ ok = false, code = 'failed' }) end
+
+    if busy[src] then return cb({ ok = false, code = 'cooldown' }) end
+    local now = GetGameTimer()
+    if lastBuy[src] and now - lastBuy[src] < Config.PurchaseCooldownMs then
+        return cb({ ok = false, code = 'cooldown' })
+    end
+    busy[src] = true
+    lastBuy[src] = now
+
+    local code = 'failed'
+    local ok = false
+
+    repeat
+        if not nearCounter(src) then code = 'too_far'; break end
+
+        local price = Config.Price
+        local cash = xPlayer.getMoney()
+        if cash < price then code = 'not_enough_cash'; break end
+        if not xPlayer.canCarryItem(Config.Item, 1) then code = 'cannot_carry'; break end
+
+        xPlayer.removeMoney(price, 'Coffee purchase')
+        if xPlayer.getMoney() ~= cash - price then
+            -- removal did not take effect as expected; restore if partially applied
+            local diff = (cash - price) - xPlayer.getMoney()
+            if diff < 0 then xPlayer.addMoney(-diff, 'Coffee purchase correction') end
+            break
+        end
+
+        local before = itemCount(xPlayer)
+        xPlayer.addInventoryItem(Config.Item, 1)
+        if itemCount(xPlayer) ~= before + 1 then
+            xPlayer.addMoney(price, 'Coffee purchase refund')
+            break
+        end
+
+        ok = true
+        code = 'ok'
+        MySQL.insert('INSERT INTO coffee_purchases (identifier, item, price) VALUES (?, ?, ?)',
+            { xPlayer.getIdentifier(), Config.Item, price })
+    until true
+
+    busy[src] = nil
+    cb({ ok = ok, code = code })
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    busy[src] = nil
+    lastBuy[src] = nil
+end)
+
+-- === sql/install.sql ===
+CREATE TABLE IF NOT EXISTS `coffee_purchases` (
+    `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `identifier` VARCHAR(80) NOT NULL,
+    `item` VARCHAR(50) NOT NULL,
+    `price` INT UNSIGNED NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_identifier` (`identifier`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO `items` (`name`, `label`, `weight`) VALUES ('coffee', 'Coffee', 1);
+
+-- === html/index.html ===
+<!-- === html/index.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Coffee Counter</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="panel" class="hidden">
+        <h1>Coffee Counter</h1>
+        <p class="item">Fresh Coffee</p>
+        <p class="price">Price: <span id="price">$5</span> (cash)</p>
+        <p id="message" class="message"></p>
+        <div class="buttons">
+            <button id="buy" type="button">Buy</button>
+            <button id="close" type="button" class="secondary">Close</button>
+        </div>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>
+
+-- === html/style.css ===
+/* === html/style.css === */
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; background: transparent; font-family: Arial, sans-serif; overflow: hidden; }
+.hidden { display: none !important; }
+#panel {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 320px; padding: 24px; border-radius: 10px;
+    background: #2b211b; color: #f3e5d8; text-align: center;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+}
+h1 { margin: 0 0 12px; font-size: 22px; }
+.item { font-size: 18px; margin: 6px 0; }
+.price { margin: 6px 0 12px; }
+.message { min-height: 20px; margin: 8px 0 14px; font-weight: bold; }
+.message.error { color: #ff7b6b; }
+.message.success { color: #8be28b; }
+.buttons { display: flex; gap: 10px; }
+button {
+    flex: 1; padding: 10px; border: 0; border-radius: 6px; cursor: pointer;
+    background: #b5763a; color: #fff; font-size: 15px;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+button.secondary { background: #55463c; }
+
+-- === html/script.js ===
+// === html/script.js ===
+'use strict';
+
+var panel = document.getElementById('panel');
+var priceEl = document.getElementById('price');
+var messageEl = document.getElementById('message');
+var buyBtn = document.getElementById('buy');
+var closeBtn = document.getElementById('close');
+
+var state = { open: false, gen: 0, busy: false };
+
+var MESSAGES = {
+    not_enough_cash: 'You cannot afford this. You need enough cash.',
+    cannot_carry: 'You cannot carry any more.',
+    too_far: 'You are too far from the counter.',
+    cooldown: 'Please wait a moment.',
+    failed: 'Purchase failed.',
+    closed: 'Counter is closed.'
+};
+
+function post(name, data) {
+    return fetch('https://' + GetParentResourceName() + '/' + name, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify(data || {})
+    });
+}
+
+function setMessage(text, kind) {
+    messageEl.textContent = text;
+    messageEl.className = 'message' + (kind ? ' ' + kind : '');
+}
+
+function openPanel(price) {
+    state.gen += 1;
+    state.open = true;
+    state.busy = false;
+    buyBtn.disabled = false;
+    priceEl.textContent = '$' + (typeof price === 'number' ? price : 5);
+    setMessage('', '');
+    panel.classList.remove('hidden');
+}
+
+function hidePanel() {
+    state.gen += 1;
+    state.open = false;
+    state.busy = false;
+    panel.classList.add('hidden');
+}
+
+function closeMenu() {
+    if (!state.open) { return; }
+    hidePanel();
+    post('close', {}).catch(function () {});
+}
+
+buyBtn.addEventListener('click', function () {
+    if (!state.open || state.busy) { return; }
+    var gen = state.gen;
+    state.busy = true;
+    buyBtn.disabled = true;
+    setMessage('Processing...', '');
+    post('buy', {}).then(function (r) { return r.json(); }).then(function (res) {
+        if (gen !== state.gen || !state.open) { return; }
+        state.busy = false;
+        buyBtn.disabled = false;
+        if (res && res.ok) {
+            setMessage('Enjoy your coffee!', 'success');
+        } else {
+            var code = res && typeof res.code === 'string' ? res.code : 'failed';
+            setMessage(Object.prototype.hasOwnProperty.call(MESSAGES, code) ? MESSAGES[code] : MESSAGES.failed, 'error');
+        }
+    }).catch(function () {
+        if (gen !== state.gen || !state.open) { return; }
+        state.busy = false;
+        buyBtn.disabled = false;
+        setMessage(MESSAGES.failed, 'error');
+    });
+});
+
+closeBtn.addEventListener('click', closeMenu);
+
+window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || typeof data.action !== 'string') { return; }
+    if (data.action === 'open') {
+        openPanel(data.price);
+    } else if (data.action === 'close') {
+        hidePanel();
+    }
+});
+
+document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') {
+        closeMenu();
+    }
+});
+
+post('uiReady', {}).catch(function () {});
+
+INSTALLATION:
+1. Dependencies: es_extended, ox_target, oxmysql (OneSync enabled on the server).
+2. Import `sql/install.sql` into your database. It creates `coffee_purchases` (purchase log) and inserts the `coffee` item into the ESX `items` table. If you use ox_inventory, define the `coffee` item in its items file instead.
+3. Place the folder as `resources/coffee_counter` and add `ensure coffee_counter` to server.cfg, after es_extended, ox_target and oxmysql.
+4. Edit `config.lua` to set the counter coordinates, price and item name. The server checks the price, cash balance and distance; the price shown in the UI is display only.

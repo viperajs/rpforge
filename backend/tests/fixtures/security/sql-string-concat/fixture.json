@@ -1,0 +1,6 @@
+{
+  "rule": "sql-string-concat",
+  "framework": "QBCore",
+  "severity": "critical",
+  "note": "SQL built by concatenation (oxmysql placeholders doc)."
+}

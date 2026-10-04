@@ -100,6 +100,7 @@ const MessageRow = memo(function MessageRow({ m, build, resourceTitle }: {
           generationId={m.generation_id}
           framework={m.framework}
           resourceName={m.resource_name}
+          verification={m.verification}
           feedback={m.feedback}
         />
       </div>

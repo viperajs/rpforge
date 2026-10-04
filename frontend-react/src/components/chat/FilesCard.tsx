@@ -5,11 +5,13 @@ import markdown from 'highlight.js/lib/languages/markdown';
 import JSZip from 'jszip';
 import Icon from '../Icon';
 import DeployButton from '../DeployButton';
+import VerificationPanel from './VerificationPanel';
 import FeedbackBar from './FeedbackBar';
 import { useToast } from '../../lib/toast';
 import { useT } from '../../lib/i18n';
 import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
 import type { ChatFile } from '../../lib/chat';
+import type { VerificationReport } from '../../lib/verification';
 import type { GenerationFeedback } from '../../lib/feedback';
 
 hljs.registerLanguage('lua', lua);
@@ -28,10 +30,10 @@ function saveBlob(name: string, blob: Blob) {
 }
 
 /** A built or converted resource: file tabs, highlighted code, copy/download,
- * whole-resource zip, Deploy to Server, and the "did it work?" rating. Used by
- * the chat and the Dashboard's history. */
+ * whole-resource zip, Deploy to Server, the automated checks, and the "did it
+ * work?" rating. Used by the chat and the Dashboard's history. */
 export default function FilesCard({
-  files, title, generationId, framework, resourceName, feedback, onFeedbackSaved,
+  files, title, generationId, framework, resourceName, verification, feedback, onFeedbackSaved,
 }: {
   files: ChatFile[];
   title: string;
@@ -39,6 +41,8 @@ export default function FilesCard({
   framework?: string | null;
   /** The zip's folder — the name the README's `ensure` line and Deploy use. */
   resourceName?: string;
+  /** Automated checks for this generation; absent on older generations. */
+  verification?: VerificationReport | null;
   /** The user's saved rating — only seeds the rating bar when it mounts. */
   feedback?: GenerationFeedback | null;
   onFeedbackSaved?: (fb: GenerationFeedback) => void;
@@ -81,6 +85,7 @@ export default function FilesCard({
           {generationId !== null && <DeployButton generationId={generationId} compact />}
         </div>
       </div>
+      {verification?.stages?.length ? <VerificationPanel report={verification} /> : null}
       <div className="chat-files-tabs" role="tablist">
         {files.map((f, i) => (
           <button

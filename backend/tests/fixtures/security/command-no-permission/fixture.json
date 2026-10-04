@@ -1,0 +1,6 @@
+{
+  "rule": "command-no-permission",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "Admin money command anyone can run."
+}
