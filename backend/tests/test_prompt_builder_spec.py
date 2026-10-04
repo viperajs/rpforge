@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
 
 from prompt_builder_spec import (  # noqa: E402
     DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY,
-    OUTPUT_FORMAT_RULES, TYPE_LABELS, UNIVERSAL_RULES,
+    LOOK_RULES, OUTPUT_FORMAT_RULES, TYPE_LABELS, UNIVERSAL_RULES,
     build_system_prompt, build_user_message, classify_resource_type,
-    ensure_output_format, framework_api_reference,
+    ensure_output_format, framework_api_reference, nui_directions,
 )
 
 
@@ -205,6 +205,38 @@ class TemplateTest(unittest.TestCase):
 
     def test_universal_rules_are_shared_text(self):
         self.assertIn(UNIVERSAL_RULES, self._sys(ECONOMIC))
+
+
+class LookAndFeelTest(unittest.TestCase):
+    """A plan for a resource with an on-screen UI fixes its look — direction,
+    palette, fonts, placement, motion — so the build gets a deliberate design
+    and the user can change it before paying. Plans without a UI never see it."""
+
+    def test_only_resources_with_a_ui_get_the_look_rules(self):
+        for rtype in (DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY):
+            self.assertNotIn("Look & feel", build_system_prompt(rtype, "QBCore"))
+            with_ui = build_system_prompt(rtype, "QBCore", nui=True)
+            self.assertIn(LOOK_RULES, with_ui)
+            self.assertIn("NEON ESPORTS", with_ui)
+
+    def test_format_rules_still_end_the_prompt(self):
+        prompt = build_system_prompt(DISPLAY_ONLY, "ESX", nui=True)
+        self.assertTrue(prompt.rstrip().endswith(OUTPUT_FORMAT_RULES))
+        self.assertLess(prompt.index('"Look & feel:"'), prompt.index("END THE PROMPT WITH"))
+
+    def test_directions_come_from_the_build_catalog(self):
+        directions = nui_directions()
+        module_path = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
+                                   "ai", "prompts", "nui_design.md")
+        with open(module_path, encoding="utf-8") as fh:
+            module = fh.read()
+        self.assertIn(directions, module)
+        self.assertTrue(directions.startswith("- NEON ESPORTS"))
+        for name in ("CLEAN MINIMAL", "TACTICAL", "LUXURY", "SYNTHWAVE", "GTA NATIVE"):
+            self.assertIn(name, directions)
+        # Only the catalog: the build-only rendering and craft rules stay out.
+        self.assertNotIn("###", directions)
+        self.assertNotIn("backdrop-filter", directions)
 
 
 class FrameworkApiTest(unittest.TestCase):

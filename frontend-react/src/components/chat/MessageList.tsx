@@ -13,8 +13,12 @@ interface Props {
   hasBuild: boolean;
   canBuild: boolean;
   /** Set when the balance can't cover the build — shown next to the button.
-   * `trialOnly`: trial credits exist but this tier can't take them. */
-  shortBy: { required: number; balance: number; trialOnly: boolean } | null;
+   * `trialOnly`: trial credits exist but this tier can't take them.
+   * `switchTo`: the tier the balance (trial included) does cover, offered as
+   * a one-click switch instead of a dead end. */
+  shortBy: { required: number; balance: number; trialOnly: boolean;
+    switchTo: { tier: string; label: string } | null } | null;
+  onTier: (tier: string) => void;
   onBuild: (fresh: boolean) => void;
   resourceTitle: string;
 }
@@ -108,7 +112,7 @@ const MessageRow = memo(function MessageRow({ m, build, resourceTitle }: {
   );
 });
 
-function BuildControls({ plan, framework, onFramework, buildLabel, hasBuild, canBuild, shortBy, onBuild }:
+function BuildControls({ plan, framework, onFramework, buildLabel, hasBuild, canBuild, shortBy, onBuild, onTier }:
   BuildProps & { plan: ChatMessage }) {
   const t = useT();
   // Building a plan in another framework than the one its text is written for
@@ -138,6 +142,14 @@ function BuildControls({ plan, framework, onFramework, buildLabel, hasBuild, can
         <p className="text-xs text-gray-500 mt-2">
           {shortBy.trialOnly && <span className="text-sky-400">{t('credits.trialStandardOnly')} </span>}
           {t('chat.needsCredits').replace('{required}', String(shortBy.required)).replace('{balance}', String(shortBy.balance))}
+          {shortBy.switchTo && (
+            <>
+              {' '}
+              <button type="button" className="chat-icon-btn" onClick={() => onTier(shortBy.switchTo!.tier)}>
+                {t('chat.useTier').replace('{tier}', shortBy.switchTo.label)}
+              </button>
+            </>
+          )}
         </p>
       )}
     </div>

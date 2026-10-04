@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from './auth';
 import { apiFetch } from './api';
 import { formatShortDate } from './format';
+import type { ModelTiers } from '../types';
 
 const CREDITS_EVENT = 'rpforge:credits-changed';
 
@@ -57,6 +58,18 @@ export function useCredits(): { credits: number | null; trial: TrialBalance | nu
  *  (`trialOk`, from /models/tiers), and pay the whole charge or none of it. */
 export function covers(credits: number | null, trial: TrialBalance | null, cost: number, trialOk: boolean): boolean {
   return (credits ?? 0) >= cost || (trialOk && (trial?.credits ?? 0) >= cost);
+}
+
+/** The most capable tier the balance (trial included) can pay for, or null —
+ * offered as a one-click switch when the picked tier is out of reach, so a
+ * trial user who picked RPForge 2.0 is pointed at Standard instead of a dead end. */
+export function affordableTier(
+  tiers: ModelTiers, credits: number | null, trial: TrialBalance | null,
+): { tier: string; label: string } | null {
+  const ok = Object.entries(tiers)
+    .filter(([, t]) => covers(credits, trial, t.credits, !!t.trial))
+    .sort(([, a], [, b]) => b.credits - a.credits);
+  return ok.length ? { tier: ok[0][0], label: ok[0][1].label } : null;
 }
 
 /** "5 trial credits, expire Oct 7, 14:32" (localized). */

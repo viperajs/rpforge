@@ -15,7 +15,7 @@ Pure string analysis: no model calls, no I/O, fully unit-testable.
 from __future__ import annotations
 
 import re
-from typing import Optional
+from typing import Iterable, Optional
 
 from script_preprocess import detect_needs
 
@@ -261,16 +261,22 @@ def manifest_references(manifest_content: str) -> "list[str]":
     return refs
 
 
-def find_missing_manifest_files(files: "list[dict]") -> "list[str]":
+def find_missing_manifest_files(files: "list[dict]", external: "Iterable[str]" = ()) -> "list[str]":
     """Return manifest-referenced resource-local paths that are absent from the
     output — a file declared in fxmanifest (client_scripts/server_scripts/
     files/ui_page/…) but never generated. A missing html/script.js means the
-    resource silently fails to start. No manifest → nothing to check."""
+    resource silently fails to start. No manifest → nothing to check.
+
+    `external` names paths that live outside the output and are never
+    reported: a conversion's images/sounds/fonts the source manifest declared
+    but the upload did not carry (only source files are uploaded) — they are
+    already in the user's resource folder."""
     manifest = _find_file(files, "fxmanifest.lua")
     if manifest is None:
         return []
+    skip = {p.lower() for p in external}
     return [ref for ref in manifest_references(manifest["content"])
-            if _find_file(files, ref) is None]
+            if ref.lower() not in skip and _find_file(files, ref) is None]
 
 
 # Extensions we scan for mid-construct truncation. HTML is excluded: its grammar
@@ -612,6 +618,7 @@ def validate_script_files(
     require_fxmanifest: bool = True,
     framework: Optional[str] = None,
     description: str = "",
+    external_files: "Iterable[str]" = (),
 ) -> "list[str]":
     """Run all static checks over parsed output files.
 
@@ -620,7 +627,8 @@ def validate_script_files(
     model on retry, so it states both the problem and the required fix.
 
     When ``framework`` is Qbox, additional guards flag QBCore idioms that are
-    invalid on the qbx_core stack.
+    invalid on the qbx_core stack. ``external_files`` are manifest paths that
+    live outside the output (see find_missing_manifest_files).
     """
     errors: "list[str]" = []
     if not files:
@@ -714,7 +722,7 @@ def validate_script_files(
             )
 
     # 4 — every manifest-referenced file exists in the output
-    for ref in find_missing_manifest_files(files):
+    for ref in find_missing_manifest_files(files, external_files):
         errors.append(
             f"fxmanifest.lua references '{ref}' but that file is missing "
             "from the output — generate it (or remove the reference)."

@@ -1,13 +1,12 @@
 import asyncio
-import os
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ai_generator as ai
-from script_prompt import generation_system_prompt
+from script_prompt import generation_system_prompt, nui_design_prompt
 
 
 class FocusedPromptTest(unittest.TestCase):
@@ -133,6 +132,104 @@ class FocusedPromptTest(unittest.TestCase):
         asyncio.get_event_loop().run_until_complete(run())
         self.assertEqual(seen[0], seen[1])
         self.assertIn('ESX.GetPlayerFromId', seen[0])
+
+
+class NuiDesignModuleTest(unittest.TestCase):
+    """Builds of resources with an on-screen UI get the NUI design module as a
+    second system block; every other build keeps the common prompt alone."""
+
+    HUD = 'ESX HUD showing health, armor, cash and bank'
+    COMMAND = 'A /heal command with a 60 second cooldown, chat command only'
+
+    def test_module_budget_and_content(self):
+        module = nui_design_prompt()
+        # The direction catalog, the FiveM rendering facts and the craft rules.
+        # Raise deliberately, never to silence a failure.
+        self.assertLess(len(module.encode()), 6500)
+        for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
+                       'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
+                       'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):
+            self.assertIn(needle, module)
+        # Told to "avoid a generic look", the build models swap one default
+        # look for another; they follow a list of the specific defaults.
+        self.assertIn('violet or indigo accent pill', module)
+        self.assertIn('Inter, Roboto, Arial, Segoe UI or system-ui', module)
+
+    def test_module_is_its_own_cached_block(self):
+        with ai._prompt_profile('ESX', True):
+            blocks = ai._load_system_prompt()
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[0]['text'], generation_system_prompt('ESX'))
+        self.assertEqual(blocks[1]['text'], nui_design_prompt())
+        for block in blocks:
+            self.assertEqual(block['cache_control'], {'type': 'ephemeral'})
+        with ai._prompt_profile('ESX', False):
+            self.assertEqual([b['text'] for b in ai._load_system_prompt()], [generation_system_prompt('ESX')])
+        self.assertIsNone(ai._generation_framework.get())
+        self.assertFalse(ai._generation_nui.get())
+
+    def test_wants_nui_design(self):
+        self.assertTrue(ai.wants_nui_design(self.HUD))
+        self.assertTrue(ai.wants_nui_design('make me a speedometer'))      # resource-type default
+        self.assertTrue(ai.wants_nui_design('искам хъд със скорост и гориво'))  # Bulgarian
+        self.assertFalse(ai.wants_nui_design(self.COMMAND))
+        self.assertFalse(ai.wants_nui_design('a /heal command, no UI'))
+        page = [{'name': 'fxmanifest.lua'}, {'name': 'html/index.html'}]
+        lua = [{'name': 'fxmanifest.lua'}, {'name': 'client.lua'}]
+        self.assertTrue(ai.wants_nui_design('Rename the command to /stats', page))
+        self.assertFalse(ai.wants_nui_design('Rename the command to /stats', lua))
+        self.assertFalse(ai.wants_nui_design('Remove the UI, no UI', page))   # the plan says so
+        self.assertTrue(ai.wants_nui_design('A /stats command.\nLook & feel:\n- Direction: TACTICAL'))
+
+    def _system_seen(self, run):
+        seen = []
+
+        async def fake_complete(messages, model):
+            seen.append(ai._load_system_prompt())
+            return '', False, {}
+
+        async def fake_stream(*args, **kwargs):
+            seen.append(ai._load_system_prompt())
+            yield 'final', {'raw': '', 'truncated': False, 'usage': {}}
+
+        async def go():
+            with mock.patch.object(ai, '_claude_complete', side_effect=fake_complete), \
+                 mock.patch.object(ai, '_claude_stream', fake_stream), \
+                 mock.patch.object(ai, '_finish_script', new=mock.AsyncMock(return_value={})):
+                await run()
+
+        loop = asyncio.new_event_loop()   # leaves the global loop the older tests use alone
+        try:
+            loop.run_until_complete(go())
+        finally:
+            loop.close()
+        self.assertIsNone(ai._generation_framework.get())
+        self.assertFalse(ai._generation_nui.get())
+        return seen[0]
+
+    def test_ui_build_gets_the_module_and_a_command_does_not(self):
+        hud = self._system_seen(lambda: ai.generate_script(self.HUD, 'ESX'))
+        self.assertEqual(len(hud), 2)
+        self.assertIn('NEON ESPORTS', hud[1]['text'])
+        command = self._system_seen(lambda: ai.generate_script(self.COMMAND, 'ESX'))
+        self.assertEqual(len(command), 1)
+
+        async def stream_hud():
+            async for _ in ai.stream_generate_script(self.HUD, 'ESX'):
+                pass
+        self.assertEqual(len(self._system_seen(stream_hud)), 2)
+
+    def test_edit_of_a_ui_resource_keeps_the_module(self):
+        files = [{'name': 'fxmanifest.lua', 'content': "fx_version 'cerulean'"},
+                 {'name': 'client.lua', 'content': 'print(1)'},
+                 {'name': 'html/index.html', 'content': '<!DOCTYPE html>'}]
+
+        async def edit():
+            async for _ in ai.stream_edit_script(files, 'Rename the command to /stats', 'QBCore'):
+                pass
+        blocks = self._system_seen(edit)
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[1]['text'], nui_design_prompt())
 
 
 if __name__ == '__main__':

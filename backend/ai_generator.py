@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import importlib.util
 from functools import lru_cache
+from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
 import re
@@ -22,14 +23,14 @@ from bg_translate import to_english
 from script_preprocess import preprocess_description
 from script_validator import (
     validate_script_files, has_usable_files,
-    find_incomplete_files, find_missing_manifest_files,
+    find_incomplete_files, find_missing_manifest_files, manifest_references,
 )
 from readme_generator import build_readme_file
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import script_title
 from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
-from script_prompt import generation_system_prompt
+from script_prompt import generation_system_prompt, nui_design_prompt
 
 
 class UnusableOutputError(RuntimeError):
@@ -167,10 +168,17 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
+    # A plan for a resource with an on-screen UI also fixes its look (a
+    # "Look & feel" block the user can change for free before paying for a
+    # build). When the idea and revisions say nothing either way, the current
+    # plan decides, so revising a UI plan keeps its block.
+    nui = _needs_nui("\n".join(texts))
+    if nui is None:
+        nui = bool(_needs_nui(previous_plan or ""))
     kwargs = dict(
         model=PLAN_MODEL,
         max_tokens=4096,
-        system=spec.build_system_prompt(resource_type, framework),
+        system=spec.build_system_prompt(resource_type, framework, nui=nui),
         messages=[{"role": "user", "content": user}],
     )
     return kwargs, bg, resource_type
@@ -242,16 +250,60 @@ _EXT_LANG = {"lua": "lua", "js": "javascript", "html": "html", "css": "css", "sq
 _anthropic_client = None
 _system_blocks = None
 _generation_framework = ContextVar("scriptforge_generation_framework", default=None)
+# Does the generation in this task have an on-screen NUI? Set alongside
+# _generation_framework by _prompt_profile; adds the NUI design module.
+_generation_nui = ContextVar("scriptforge_generation_nui", default=False)
+
+
+@contextmanager
+def _prompt_profile(framework: str, nui: bool):
+    """Select the focused system prompt for every model call made inside: the
+    framework's profile, plus the NUI design module when `nui`. Correction
+    calls of the same generation therefore see the same prompt."""
+    fw_token = _generation_framework.set(framework)
+    nui_token = _generation_nui.set(bool(nui))
+    try:
+        yield
+    finally:
+        _generation_nui.reset(nui_token)
+        _generation_framework.reset(fw_token)
+
+
+def _needs_nui(text: str) -> Optional[bool]:
+    """True/False when the text says whether the resource has an NUI, None when
+    it says neither: the detector that writes the build prompt's "needs an NUI"
+    hint (script_preprocess; an explicit "no UI" wins)."""
+    return preprocess_description(text or "", "QBCore")["needs_nui"]
+
+
+def wants_nui_design(text: str, files: "Optional[list[dict]]" = None) -> bool:
+    """Whether a build gets the NUI design module: the request needs an NUI,
+    or, when the text says neither, it is a plan with a "Look & feel" block
+    (written only for UI resources) or the resource being edited already
+    ships an HTML page."""
+    needs = _needs_nui(text)
+    if needs is not None:
+        return needs
+    if "Look & feel:" in (text or ""):
+        return True
+    return any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or [])
 
 
 def _load_system_prompt() -> list[dict]:
     framework = _generation_framework.get()
     if framework is not None:
         prompt = generation_system_prompt(framework)
-        logger.info("scriptforge.prompt mode=focused framework=%s bytes=%s",
-                    framework, len(prompt.encode("utf-8")))
-        return [{"type": "text", "text": prompt,
-                 "cache_control": {"type": "ephemeral"}}]
+        blocks = [{"type": "text", "text": prompt,
+                   "cache_control": {"type": "ephemeral"}}]
+        # A second block with its own breakpoint: the common prompt above stays
+        # a shared cache entry for UI and non-UI builds of the same framework.
+        if _generation_nui.get():
+            blocks.append({"type": "text", "text": nui_design_prompt(),
+                           "cache_control": {"type": "ephemeral"}})
+        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s bytes=%s",
+                    framework, _generation_nui.get(),
+                    sum(len(b["text"].encode("utf-8")) for b in blocks))
+        return blocks
     global _system_blocks
     if _system_blocks is None:
         try:
@@ -709,13 +761,13 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
 
 
 def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", report: dict,
-                   require_fxmanifest: bool) -> tuple:
+                   require_fxmanifest: bool, external_files: "tuple[str, ...]" = ()) -> tuple:
     """Lower is better. An attempt that cannot be delivered at all (truncated,
     incomplete, not a usable resource) loses to one that can, whatever its
     findings: a retry asked for because of security findings must never turn a
     deliverable first draft into a failed generation."""
     broken = (truncated or not has_usable_files(files, require_fxmanifest=require_fxmanifest)
-              or bool(_incomplete_reasons(files, truncated)))
+              or bool(_incomplete_reasons(files, truncated, external_files)))
     return (int(broken),) + verify_pipeline.score(errors, report)
 
 
@@ -745,6 +797,7 @@ async def _complete_validated(
     framework: Optional[str] = None,
     model: str = _SCRIPTFORGE_MODEL,
     description: str = "",
+    external_files: "tuple[str, ...]" = (),
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
@@ -771,7 +824,8 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
-    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
+    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
+                                   description=description, external_files=external_files)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
@@ -787,11 +841,13 @@ async def _complete_validated(
         retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model)
         _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
         retry_files, retry_installation = parse_script_output(retry_raw)
-        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework, description=description)
+        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework,
+                                             description=description, external_files=external_files)
         retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
         first_report = report
-        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest)
-        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest)
+        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
+        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest,
+                                     external_files)
         if retry_score <= first_score:
             raw, truncated, files, errors, report = retry_raw, retry_truncated, retry_files, retry_errors, retry_report
             installation = retry_installation
@@ -805,7 +861,7 @@ async def _complete_validated(
     # reject complete resources that still contain known validation defects.
     unrunnable = errors + blocking
     if (unrunnable and has_usable_files(files, require_fxmanifest=require_fxmanifest)
-            and not _incomplete_reasons(files, truncated)):
+            and not _incomplete_reasons(files, truncated, external_files)):
         raise UnusableOutputError(
             "the generated code failed validation after the correction attempt — "
             + "; ".join(unrunnable),
@@ -827,25 +883,31 @@ async def _complete_validated(
 
 
 def _with_readme(files: "list[dict]", framework: str, title: str, installation: str = "",
-                 verification: Optional[dict] = None) -> "list[dict]":
+                 verification: Optional[dict] = None,
+                 keep_files: "tuple[str, ...]" = ()) -> "list[dict]":
     """Append the auto-derived README.md as an extra result file. Runs AFTER
-    validation so the README never triggers validator errors or retries."""
-    readme = build_readme_file(files, framework, title, installation, verification)
+    validation so the README never triggers validator errors or retries.
+    `keep_files` (a conversion's declared files that were never uploaded) get
+    their own README section telling the user to copy them over."""
+    readme = build_readme_file(files, framework, title, installation, verification, list(keep_files))
     return files + [readme] if readme else files
 
 
-def _incomplete_reasons(files: "list[dict]", truncated: bool) -> "list[str]":
+def _incomplete_reasons(files: "list[dict]", truncated: bool,
+                        external_files: "tuple[str, ...]" = ()) -> "list[str]":
     """Reasons the parsed output is not a runnable resource: the response was cut
     at the token ceiling, a file ends mid-construct, or a manifest-declared file
     was never produced. Empty list = complete. Used to withhold the credit charge
     (see _save_generation): the file-count gate (has_usable_files) alone passes a
-    truncated multi-file resource, so completeness is judged separately here."""
+    truncated multi-file resource, so completeness is judged separately here.
+    `external_files` are declared paths the user already has (a conversion's
+    assets that were never uploaded) — not expected in the output."""
     reasons: "list[str]" = []
     if truncated:
         reasons.append("the response hit the model's output-token ceiling")
     for name, defect in find_incomplete_files(files):
         reasons.append(f"{name} ends mid-construct ({defect})")
-    for ref in find_missing_manifest_files(files):
+    for ref in find_missing_manifest_files(files, external_files):
         reasons.append(f"declared file '{ref}' was never produced")
     return reasons
 
@@ -899,21 +961,18 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
 async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    prompt_context = _generation_framework.set(resolved_framework)
-    try:
+    with _prompt_profile(resolved_framework, wants_nui_design(f"{description}\n{features}")):
         messages = [{"role": "user", "content": user}]
         raw, truncated, usage = await _claude_complete(messages, model=model)
         return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
-    finally:
-        _generation_framework.reset(prompt_context)
 
 
-async def _stream_script(messages: list, resolved_framework: str, description: str, model: str):
+async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
+                         nui: bool = False):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, then run the same parse/validate/completeness gate
     as the non-streaming path and yield one ('done', result)."""
-    prompt_context = _generation_framework.set(resolved_framework)
-    try:
+    with _prompt_profile(resolved_framework, nui):
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
             if kind == "final":
@@ -922,8 +981,6 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 yield kind, payload
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
         yield "done", result
-    finally:
-        _generation_framework.reset(prompt_context)
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
@@ -935,7 +992,9 @@ async def stream_generate_script(description: str, framework: str, features: str
     charged for). The validation-retry pass, if the first output fails static
     checks, runs silently via _finish_script — not streamed live."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description, model):
+    nui = wants_nui_design(f"{description}\n{features}")
+    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description,
+                                      model, nui=nui):
         yield event
 
 
@@ -995,7 +1054,9 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
         for f in _edit_context_files(files)
     )
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
-    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model):
+    nui = wants_nui_design(plan, files)
+    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model,
+                                      nui=nui):
         yield event
 
 
@@ -1030,17 +1091,68 @@ def is_multi_file_convert(code: str) -> bool:
     return bool(_detect_convert_files(code))
 
 
-_CONVERT_MULTI_INSTRUCTIONS = """Convert this ENTIRE {from_framework} FiveM resource ({n} files) to {to_framework} in a single pass. Keep cross-file consistency:
+# The rules every conversion follows: a single pasted file and a whole resource
+# (an uploaded zip, or a '=== file ===' paste) alike. A conversion is a port —
+# the source's behaviour is the spec, and anything the model "improves" on the
+# way is a change nobody asked for. Each rule is one a real QBCore → ESX
+# conversion broke: it added an on-foot restriction, dropped the on-duty check,
+# merged the vehicle's driver with its network owner (so a bystander got the
+# notification), read a Config key the user's config.lua never defined, and
+# gated the ESX import on GetResourceState.
+_CONVERT_RULES = """This is a framework port, not a rewrite: the converted code must behave exactly like the source, on {to_framework}. Change the framework API calls and nothing else:
+- Keep every check the source makes (job, grade, on-duty, items/money, distance and its tolerance, cooldown, input validation), and add no gameplay restriction it does not have, such as "must be on foot" or "must be in a vehicle".
+- Keep every player the source tells apart as a separate player. A vehicle's driver (who is notified) and its network owner (NetworkGetEntityOwner, the client that applies a change to the entity) are different players: never merge them. Every TriggerClientEvent and notification goes to the same player as in the source, with the same text.
+- Notifications keep their type: QBCore 'primary' = ESX 'info' = Qbox 'inform'; 'success' and 'error' stay as they are. ESX sends one as TriggerClientEvent('esx:showNotification', src, msg, type).
+- Never drop an on-duty check. QBCore/Qbox job.onduty <-> ESX job.onDuty: current ESX Legacy sets xPlayer.job.onDuty and older ESX has no such field, so a QBCore `job.onduty` check becomes `xPlayer.job.onDuty ~= false` on ESX (it refuses an off-duty Legacy player and passes where the field does not exist).
+- Do not read any Config key the source does not already read, and keep literal values (tolerances, amounts, timings) literal: a key the config file does not define is nil at runtime.
+- Get the framework object (ESX, QBCore) unconditionally at the top of the file, never inside `if GetResourceState(...) == 'started'`: when the framework is not started yet the object is nil either way and every handler crashes on it. What guarantees the start order is the framework resource (es_extended / qb-core / qbx_core) declared as a dependency in fxmanifest.lua.
+- The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded)."""
+
+_CONVERT_SINGLE_FILE_RULE = (
+    "\n- Only this one file is converted: the resource's other files are not part of the input, so keep "
+    "everything this file shares with them (event names, exports, Config keys) exactly as it is."
+)
+
+_CONVERT_MULTI_INSTRUCTIONS = """Convert this ENTIRE {from_framework} FiveM resource ({n} files) to {to_framework} in a single pass.
+
+{rules}
+
+Keep cross-file consistency:
 - Event names (TriggerEvent / TriggerServerEvent / RegisterNetEvent / RegisterServerEvent) must still match between client and server files after conversion — do not rename one side only.
 - Update fxmanifest.lua dependencies and client_scripts/server_scripts/shared_scripts to the target framework (qb-core <-> es_extended <-> qbx_core), including qbx_core module imports (@qbx_core/...) where Qbox is the target, and removing them where it is not.
 - Preserve every config key referenced by other files — if a file reads Config.X, the converted config file must still define Config.X.
-- Job grades are NUMBERS in Qbox and STRINGS in QBCore/ESX — convert grade comparisons and definitions accordingly, in every file that checks a grade.
+- Job grade definitions are keyed by STRINGS in QBCore's shared jobs ('0', '1') and by NUMBERS in Qbox (0, 1); ESX keeps grades in its job_grades table. At runtime the grade is a NUMBER everywhere (QBCore/Qbox job.grade.level, ESX xPlayer.job.grade) — convert grade comparisons and definitions to the target's form in every file that checks a grade.
 - Convert money/item APIs consistently across every file that uses them (QBCore Player.Functions.* <-> ESX xPlayer.* <-> Qbox exports.qbx_core/exports['qbx_core']). Do not leave a dual-framework compatibility wrapper — the output targets {to_framework} only.
 - SQL schema files (.sql) pass through UNCHANGED, verbatim — they are framework-agnostic.
 - Output EVERY file using the exact same '=== filename ===' delimiters, one block per file, nothing omitted or summarized. Do not add commentary outside the file blocks.
 
 Files:
 {file_blocks}"""
+
+_FX_VERSION_RE = re.compile(r"^\s*fx_version\b", re.MULTILINE)
+
+
+def _source_external_files(files_in: "list[dict]") -> "tuple[str, ...]":
+    """Paths the source's own fxmanifest.lua declares that the input does not
+    carry: images, sounds and fonts (a zip upload keeps only source files), or a
+    file the user left out. They are already in the user's resource folder, so
+    the converted manifest keeps declaring them and no converted copy is
+    expected — otherwise one .png in `files { }` made every conversion of that
+    resource fail as "declared file was never produced"."""
+    manifest = next((f for f in files_in if (f.get("name") or "").lower() == "fxmanifest.lua"), None)
+    if manifest is None:
+        return ()
+    names = {(f.get("name") or "").lower() for f in files_in}
+    return tuple(dict.fromkeys(ref for ref in manifest_references(manifest.get("content") or "")
+                               if ref.lower() not in names))
+
+
+def _single_convert_external(code: str) -> "tuple[str, ...]":
+    """A pasted fxmanifest.lua is converted on its own: none of the files it
+    declares is part of the input, so none is expected back."""
+    if not _FX_VERSION_RE.search(code or ""):
+        return ()
+    return _source_external_files([{"name": "fxmanifest.lua", "content": code}])
 
 
 def _note_block(note: str) -> str:
@@ -1054,16 +1166,23 @@ def _note_block(note: str) -> str:
 
 
 def _single_convert_prompt(code: str, from_framework: str, to_framework: str, note: str = "") -> str:
-    return (f"Convert this {from_framework} script to {to_framework}.{_note_block(note)}"
+    rules = _CONVERT_RULES.format(to_framework=to_framework) + _CONVERT_SINGLE_FILE_RULE
+    return (f"Convert this {from_framework} script to {to_framework}.\n\n{rules}{_note_block(note)}"
             f"\n\n```lua\n{code}\n```")
 
 
 def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framework: str,
                           note: str = "") -> str:
     file_blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
+    rules = _CONVERT_RULES.format(to_framework=to_framework)
+    external = _source_external_files(files_in)
+    if external:
+        rules += ("\n- fxmanifest.lua also declares files that are not part of this upload (only source files "
+                  "are uploaded): " + ", ".join(external) + ". Keep those entries exactly as they are and do not "
+                  "output those files — the user already has them.")
     prompt = _CONVERT_MULTI_INSTRUCTIONS.format(
         from_framework=from_framework, to_framework=to_framework,
-        n=len(files_in), file_blocks=file_blocks,
+        n=len(files_in), rules=rules, file_blocks=file_blocks,
     )
     note_block = _note_block(note)
     if note_block:
@@ -1073,19 +1192,22 @@ def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framew
 
 
 async def _finish_convert_single(messages: list, raw: str, truncated: bool, usage: dict,
-                                 from_framework: str, to_framework: str, model: str) -> dict:
-    """Shared tail of _convert_single / the streaming single-file path."""
+                                 from_framework: str, to_framework: str, model: str,
+                                 external_files: "tuple[str, ...]" = ()) -> dict:
+    """Shared tail of _convert_single / the streaming single-file path.
+    `external_files`: see _single_convert_external."""
     # Conversions may legitimately be a single file, so fxmanifest is optional.
     # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
     checked = await _complete_validated(
-        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model
+        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
+        external_files=external_files,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
             "the model returned no converted code",
             usage=checked["usage"], model=model,
         )
-    reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+    reasons = _incomplete_reasons(checked["files"], checked["truncated"], external_files)
     if reasons:
         raise UnusableOutputError(
             "the converted code is incomplete — " + "; ".join(reasons)
@@ -1109,21 +1231,25 @@ async def _finish_convert_single(messages: list, raw: str, truncated: bool, usag
 
 
 async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage: dict,
-                                from_framework: str, to_framework: str, n_files: int, model: str) -> dict:
+                                from_framework: str, to_framework: str, n_files: int, model: str,
+                                external_files: "tuple[str, ...]" = ()) -> dict:
     """Shared tail of _convert_multi / the streaming whole-resource path.
-    Output format matches generate_script: delimited files + an appended README."""
+    Output format matches generate_script: delimited files + an appended README.
+    `external_files` (see _source_external_files) are not expected back; the
+    README tells the user to copy them over."""
     # Whole-resource conversions carry their own fxmanifest, but require_fxmanifest
     # stays False: a resource missing one already fails has_usable_files below with
     # a clearer message, and validate_script_files still runs its other checks.
     checked = await _complete_validated(
-        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model
+        messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
+        external_files=external_files,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
             "the model returned no converted code",
             usage=checked["usage"], model=model,
         )
-    reasons = _incomplete_reasons(checked["files"], checked["truncated"])
+    reasons = _incomplete_reasons(checked["files"], checked["truncated"], external_files)
     if reasons:
         raise UnusableOutputError(
             "the converted resource is incomplete — " + "; ".join(reasons)
@@ -1136,7 +1262,7 @@ async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage
         "from_framework":    from_framework,
         "to_framework":      to_framework,
         "files":             _with_readme(checked["files"], to_framework, title, checked["installation"],
-                                          checked["verification"]),
+                                          checked["verification"], external_files),
         "raw":               checked["raw"],
         "truncated":         checked["truncated"],
         "installation":      checked["installation"],
@@ -1149,10 +1275,11 @@ async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage
 
 
 async def _convert_single(code: str, from_framework: str, to_framework: str, model: str) -> dict:
-    """Legacy single-file conversion path — unchanged behavior."""
+    """Single-file conversion: one pasted script (or one pasted fxmanifest.lua)."""
     messages = [{"role": "user", "content": _single_convert_prompt(code, from_framework, to_framework)}]
     raw, truncated, usage = await _claude_complete(messages, model=model)
-    return await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model)
+    return await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
+                                        _single_convert_external(code))
 
 
 async def _convert_multi(files_in: "list[dict]", from_framework: str, to_framework: str, model: str) -> dict:
@@ -1162,7 +1289,7 @@ async def _convert_multi(files_in: "list[dict]", from_framework: str, to_framewo
     messages = [{"role": "user", "content": _multi_convert_prompt(files_in, from_framework, to_framework)}]
     raw, truncated, usage = await _claude_complete(messages, model=model)
     return await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                       len(files_in), model)
+                                       len(files_in), model, _source_external_files(files_in))
 
 
 async def convert_script(code: str, from_framework: str, to_framework: str,
@@ -1201,9 +1328,10 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
             yield kind, payload
     if multi:
         result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                             len(files_in), model)
+                                             len(files_in), model, _source_external_files(files_in))
     else:
-        result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model)
+        result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
+                                              _single_convert_external(code))
     yield "done", result
 
 

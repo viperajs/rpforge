@@ -961,7 +961,10 @@ class ChatReviewFixesTest(ChatEndpointBase):
                                   expected_credits=4))
         self.assertEqual(self.reload_user().credits, 1)
 
-    def test_update_too_large_for_the_tier_is_refused_and_fresh_build_still_works(self):
+    def test_update_too_large_for_the_tier_rebuilds_from_the_plan(self):
+        # An update that would not fit the tier used to be refused with a 409
+        # — a dead end for trial users, who can only pick Standard. It now
+        # builds fresh from the latest plan, at the same price.
         self.seed_plan()
         g = Generation(user_id=self.user_id, type="script", input_params="{}", credits_charged=1,
                        output=json.dumps({"title": "Big", "files": [
@@ -969,15 +972,21 @@ class ChatReviewFixesTest(ChatEndpointBase):
                            {"name": "client.lua", "content": "x" * 150_000}]}))
         self.db.add(g)
         self.db.commit()
-        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=g.id)
+        old_id = g.id
+        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=old_id)
         chat_store.add_message(self.db, self.cid, "assistant", "plan", "PLAN v2")
-        r = self.send(action="build", model="standard")
-        self.assertEqual(r.status_code, 409)
-        self.assertEqual(r.json()["detail"]["error"], "too_large_to_update")
-        self.assertEqual(self.reload_user().credits, 5)
-        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
-            self.events(self.send(action="build", model="standard", fresh=True))
+        fake_build_ok.calls.clear()
+        edit = mock.AsyncMock()
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok), \
+             mock.patch.object(main, "stream_edit_script", edit):
+            r = self.send(action="build", model="standard")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.events(r)
+        edit.assert_not_called()
         self.assertEqual(fake_build_ok.calls, ["PLAN v2"])     # a fresh build, not an edit
+        self.assertEqual(self.reload_user().credits, 4)        # the normal Standard price
+        row = self.db.query(Generation).filter(Generation.id != old_id).order_by(Generation.id.desc()).first()
+        self.assertTrue(json.loads(row.input_params)["rebuilt_from_plan"])
 
     def test_convert_note_reaches_the_model_and_the_thread(self):
         with mock.patch.object(main, "stream_convert_script", fake_convert_ok):

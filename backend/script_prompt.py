@@ -1,4 +1,5 @@
-"""Small generation-only prompt: common rules plus one framework profile.
+"""Small generation-only prompt: common rules plus one framework profile, and
+the NUI design module for resources with an on-screen UI.
 
 Conversions retain their existing cross-framework reference prompt.
 """
@@ -6,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 _PROMPT = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_compact.md"
+_NUI_DESIGN = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "nui_design.md"
 _PROFILES = {
     "qbcore": """QBCore only. Obtain the core with exports['qb-core']:GetCoreObject().
 Client state: QBCore.Functions.GetPlayerData(); QBCore:Client:OnPlayerLoaded,
@@ -44,3 +46,12 @@ def generation_system_prompt(framework: str) -> str:
     if key not in _PROFILES:
         raise ValueError("Unsupported generation framework")
     return _PROMPT.read_text(encoding="utf-8") + "\n## Selected framework\n" + _PROFILES[key] + "\n"
+
+
+@lru_cache(maxsize=1)
+def nui_design_prompt() -> str:
+    """The NUI visual design module (ai/prompts/nui_design.md): the build's
+    direction catalog, FiveM rendering facts and craft rules. Sent as its own
+    system block, only when the resource has an on-screen UI, so the common
+    prompt stays byte-identical (and cached) for every other generation."""
+    return _NUI_DESIGN.read_text(encoding="utf-8")

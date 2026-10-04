@@ -8,7 +8,7 @@ import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
 import Composer from '../components/chat/Composer';
 import { useAuth } from '../lib/auth';
-import { covers, useCredits, notifyCreditsChanged } from '../lib/credits';
+import { affordableTier, covers, useCredits, notifyCreditsChanged } from '../lib/credits';
 import { useT } from '../lib/i18n';
 import { ApiError, apiFetch, type SSEEvent } from '../lib/api';
 import { trackEvent } from '../lib/presence';
@@ -214,8 +214,10 @@ export default function ScriptForge() {
     if (!token) { trackEvent('action', `${what}: asked to sign up`); setAuthMode('register'); return false; }
     if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, !!opts.trialOk)) {
       const trialOnly = !opts.trialOk && trial !== null;
-      trackEvent('error', `${what}: ${trialOnly ? 'trial credits are Standard only' : 'out of credits'} `
-        + `(needs ${opts.cost}, has ${credits})`);
+      // Not an error: the user is shown the credit packs (and, under the
+      // Build button, the tier their balance does cover).
+      trackEvent('action', `${what}: showed credit packs — ${trialOnly
+        ? 'trial credits only pay for Standard' : 'not enough credits'} (costs ${opts.cost}, has ${credits})`);
       setShortfall({ required: opts.cost, balance: credits, trialOnly });
       return false;
     }
@@ -259,7 +261,8 @@ export default function ScriptForge() {
       if (e instanceof ApiError && e.status === 402) {
         const detail = e.body?.detail ?? {};
         const trialOnly = detail.error === 'trial_standard_only';
-        trackEvent('error', `${what}: ${trialOnly ? 'trial credits are Standard only' : 'out of credits'}`);
+        trackEvent('action', `${what}: showed credit packs — ${trialOnly
+          ? 'trial credits only pay for Standard' : 'not enough credits'}`);
         setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
       } else {
         localError = localMessage('assistant', 'error', errorText(e));
@@ -361,8 +364,10 @@ export default function ScriptForge() {
                 hasBuild={hasBuild}
                 canBuild={!busy && !running}
                 shortBy={credits !== null && !covers(credits, trial, tierCost, tierTrialOk)
-                  ? { required: tierCost, balance: credits, trialOnly: !tierTrialOk && trial !== null }
+                  ? { required: tierCost, balance: credits, trialOnly: !tierTrialOk && trial !== null,
+                      switchTo: affordableTier(tiers, credits, trial) }
                   : null}
+                onTier={setTier}
                 onBuild={onBuild}
                 resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
               />

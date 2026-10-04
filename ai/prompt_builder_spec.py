@@ -354,6 +354,63 @@ def framework_api_reference(framework: Optional[str]) -> str:
     return _api_cache[key]
 
 
+# ─── Look & feel (resources with an on-screen UI) ──────────────────────────────
+# A build follows its plan, so a plan that names the visual direction, palette,
+# fonts and placement gets a deliberate design instead of the model's default
+# one, and the user can change it for free before paying for the build. The
+# directions are the build's own catalog, sliced live from the NUI design
+# module, so the plan and the build always offer the same ones.
+
+_NUI_DESIGN_PATH = Path(__file__).resolve().parent / "prompts" / "nui_design.md"
+_DIRECTIONS_HEADING = "### Directions"
+
+LOOK_RULES = """THIS RESOURCE HAS AN ON-SCREEN UI, so the prompt also fixes how it looks.
+After the bullets, add a block that starts with the line "Look & feel:" and
+has these dashed lines, each with concrete values (never just "modern",
+"clean" or "TBD"):
+- Direction: one direction name from the list below and a mood of 6-12
+  words, then the other direction names in parentheses so the user can ask
+  for one. HUDs, speedometers and status bars default to NEON ESPORTS;
+  otherwise pick the direction that fits the resource's theme. If the user
+  described a style, colors, a brand or a reference, follow theirs instead.
+- Palette: background, panel, text, muted and accent as hex, plus one hex for
+  each displayed value that has its own color (health, armor, ...).
+- Type: the Google Fonts family and weights for headings, numerals and body.
+- Shape: radius, cut or skew, border style, and 2-3 signature details.
+- Placement: where each element sits on screen (clear of the minimap,
+  bottom-left, unless anchored next to it) and when it hides.
+- Motion: durations and what animates (value changes, low-value warning,
+  open and close).
+This block may add up to 110 words to the word limit."""
+
+_directions_cache: "list[str]" = []
+
+
+def nui_directions() -> str:
+    """The direction catalog from ai/prompts/nui_design.md (its "### Directions"
+    section). "" if the file or the section is missing — the look rules still
+    work, the planner just picks without the catalog's tokens."""
+    if _directions_cache:
+        return _directions_cache[0]
+    try:
+        text = _NUI_DESIGN_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    start = text.find(_DIRECTIONS_HEADING)
+    if start == -1:
+        return ""
+    end = text.find("\n### ", start + len(_DIRECTIONS_HEADING))
+    section = text[start + len(_DIRECTIONS_HEADING):end if end != -1 else len(text)].strip()
+    _directions_cache.append(section)
+    return section
+
+
+def look_rules() -> str:
+    """LOOK_RULES plus the direction catalog the plan picks from."""
+    directions = nui_directions()
+    return f"{LOOK_RULES}\n\nDIRECTIONS:\n{directions}" if directions else LOOK_RULES
+
+
 # ─── Assembly ─────────────────────────────────────────────────────────────────
 
 ROLE = """You are a FiveM script specification writer for ScriptForge, an AI that generates complete FiveM resources (QBCore / ESX / Qbox / Standalone).
@@ -367,10 +424,12 @@ The resource type has already been decided for you and is stated below. Apply
 that type's template and no other — do not add sections it excludes."""
 
 
-def build_system_prompt(resource_type: str, framework: Optional[str] = None) -> str:
+def build_system_prompt(resource_type: str, framework: Optional[str] = None,
+                        nui: bool = False) -> str:
     """Assemble the Prompt Builder's system prompt for one classified idea:
     role → the winning type's template → universal rules → that framework's
-    verified API signatures → the output-format rules to end the prompt with."""
+    verified API signatures → (when the resource has an on-screen UI) the
+    Look & feel rules → the output-format rules to end the prompt with."""
     template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
     api = framework_api_reference(framework)
 
@@ -380,6 +439,8 @@ def build_system_prompt(resource_type: str, framework: Optional[str] = None) -> 
             "VERIFIED FRAMEWORK API — name these exact functions when the prompt "
             "needs to reference an API, and never invent others:\n\n" + api
         )
+    if nui:
+        parts.append(look_rules())
     parts.append(
         "END THE PROMPT WITH THESE THREE LINES, VERBATIM:\n\n" + OUTPUT_FORMAT_RULES
     )

@@ -685,10 +685,15 @@ The user message will end with `IMPORTANT: Only list resources in fxmanifest.lua
 **QBCore → ESX:**
 - `QBCore.Functions.GetPlayer(source)` → `ESX.GetPlayerFromId(source)`
 - `player.PlayerData.job.name` → `xPlayer.job.name`
+- `player.PlayerData.job.grade.level` → `xPlayer.job.grade` (a NUMBER on both)
+- `player.PlayerData.job.onduty` → `xPlayer.job.onDuty ~= false` — current ESX Legacy sets `job.onDuty`; older ESX has no such field and the check then passes. Never drop an on-duty check.
 - `player.PlayerData.citizenid` → `xPlayer.identifier`
-- `exports['qb-core']:GetCoreObject()` → `ESX = exports['es_extended']:getSharedObject()`
+- `local removed = Player.Functions.RemoveItem(item, n)` (returns a boolean) → read `xPlayer.getInventoryItem(item)` and require `.count >= n` first, then `xPlayer.removeInventoryItem(item, n)` (returns nothing)
+- `TriggerClientEvent('QBCore:Notify', src, msg, type)` → `TriggerClientEvent('esx:showNotification', src, msg, type)` — `'primary'` → `'info'`; `'success'` / `'error'` stay
+- `exports['qb-core']:GetCoreObject()` → the ESX dual-compat import (FRAMEWORK API REFERENCE → ESX), at the top of the file, never inside `if GetResourceState('es_extended') == 'started'`
+- fxmanifest.lua: `qb-core` → `es_extended` in `dependencies` — the dependency is what makes es_extended start first
 
-**ESX → QBCore:** reverse.
+**ESX → QBCore:** reverse (`xPlayer.job.onDuty` → `player.PlayerData.job.onduty`, `'info'` → `'primary'`).
 
 **Either → Standalone:** Remove framework deps, resolve identity by looping `GetPlayerIdentifiers(src)` for a `license:` identifier (fall back to `steam:`) — never `GetPlayerIdentifier(src, 0)`, whose slot order is not guaranteed — and keep state in memory (JSON via `SaveResourceFile` if it must persist).
 
@@ -704,7 +709,7 @@ The user message will end with `IMPORTANT: Only list resources in fxmanifest.lua
 
 **Qbox → QBCore:** reverse (re-introduce `local QBCore = exports['qb-core']:GetCoreObject()`, `Player.Functions.*` money with its boolean return, `QBCore:Notify`). Job grades stay NUMBERS (`job.grade.level`) on both sides.
 
-**ESX → Qbox:** `ESX.GetPlayerFromId(src)` → `exports.qbx_core:GetPlayer(src)` (nil-check); `xPlayer.identifier` → `player.PlayerData.citizenid`; `xPlayer.job.name` → `player.PlayerData.job.name`; `xPlayer.addAccountMoney('bank', n)` → `exports.qbx_core:AddMoney(src, 'bank', n, reason)`; `esx:showNotification` → `exports.qbx_core:Notify`. Same ox_lib / oxmysql / ox_inventory stack.
+**ESX → Qbox:** `ESX.GetPlayerFromId(src)` → `exports.qbx_core:GetPlayer(src)` (nil-check); `xPlayer.identifier` → `player.PlayerData.citizenid`; `xPlayer.job.name` → `player.PlayerData.job.name`; `xPlayer.job.onDuty` → `player.PlayerData.job.onduty`; `xPlayer.addAccountMoney('bank', n)` → `exports.qbx_core:AddMoney(src, 'bank', n, reason)`; `esx:showNotification` → `exports.qbx_core:Notify`. Same ox_lib / oxmysql / ox_inventory stack.
 
 ---
 
@@ -990,7 +995,7 @@ end
 | Add money | `xPlayer.addAccountMoney('bank' \| 'money' \| 'black_money', amount, reason)` |
 | Remove money | `xPlayer.removeAccountMoney(account, amount, reason)` |
 | Read balance | `xPlayer.getAccount('bank').money` — **read it BEFORE removing** |
-| Job | `xPlayer.job.name` (string), `xPlayer.job.grade` (**NUMBER**) |
+| Job | `xPlayer.job.name` (string), `xPlayer.job.grade` (**NUMBER**), `xPlayer.job.onDuty` (boolean — current ESX Legacy only; check it as `~= false`) |
 | Identifier | `xPlayer.identifier` |
 | Hunger / thirst (client) | `AddEventHandler('esx_status:onTick', function(data) ... end)` — `data[i].name`, `data[i].percent`; not in `ESX.PlayerData` |
 
@@ -1060,13 +1065,13 @@ most common bug in generated FiveM money scripts.
 | Unique ID              | `player.PlayerData.citizenid`                          | `xPlayer.identifier`                                                                 | `player.PlayerData.citizenid`                                            | loop `GetPlayerIdentifiers(src)` for `license:`, else `steam:` |
 | Job name               | `player.PlayerData.job.name`                           | `xPlayer.job.name`                                                                   | `player.PlayerData.job.name` (server) / `QBX.PlayerData.job.name` (client) | `IsPlayerAceAllowed(src, 'group.police')` or convar mapping  |
 | Job grade              | `player.PlayerData.job.grade.level` **(NUMBER)**       | `xPlayer.job.grade` **(NUMBER)**                                                                  | `player.PlayerData.job.grade.level` **(NUMBER, not string)**            | — (use ACE groups)                                           |
-| On duty                | `player.PlayerData.job.onduty`                         | no vanilla field — requires `esx_policejob` or custom state                          | `player.PlayerData.job.onduty`                                           | in-memory `onDuty[src] = true`                               |
+| On duty                | `player.PlayerData.job.onduty`                         | `xPlayer.job.onDuty ~= false` (ESX Legacy field; older ESX has none, so it passes)   | `player.PlayerData.job.onduty`                                           | in-memory `onDuty[src] = true`                               |
 | Player name            | `player.PlayerData.charinfo.firstname/lastname`        | `xPlayer.getName()`                                                                  | `player.PlayerData.charinfo.firstname/lastname`                         | `GetPlayerName(src)`                                         |
 | Add cash               | `player.Functions.AddMoney('cash', amount, reason)`    | `xPlayer.addAccountMoney('money', amount, reason)`                                   | `exports.qbx_core:AddMoney(src, 'cash', amount, reason)` (bool)         | — (in-memory only)                                           |
 | Add bank               | `player.Functions.AddMoney('bank', amount, reason)`    | `xPlayer.addAccountMoney('bank', amount, reason)`                                    | `exports.qbx_core:AddMoney(src, 'bank', amount, reason)` (bool)         | —                                                            |
 | Framework inventory    | `player.Functions.AddItem / RemoveItem`                | `xPlayer.addInventoryItem / removeInventoryItem`                                     | `exports.ox_inventory` only (**never** qb-inventory)                    | — (use ox_inventory if any)                                  |
 | Get all players        | `QBCore.Functions.GetQBPlayers()`                      | `ESX.GetExtendedPlayers()` (Legacy) / loop `GetPlayers()` + `GetPlayerFromId` (1.x)  | loop `GetPlayers()` + `exports.qbx_core:GetPlayer(id)`                  | `GetPlayers()` (array of source IDs as strings)              |
-| Notify (server→client) | `TriggerClientEvent('QBCore:Notify', src, msg, type)`  | `TriggerClientEvent('esx:showNotification', src, msg)`                               | `exports.qbx_core:Notify(src, msg, 'inform'\|'success'\|'error')`       | `TriggerClientEvent('ox_lib:notify', src, {...})`            |
+| Notify (server→client) | `TriggerClientEvent('QBCore:Notify', src, msg, type)`  | `TriggerClientEvent('esx:showNotification', src, msg, type)` (`'info'` = QB `'primary'`) | `exports.qbx_core:Notify(src, msg, 'inform'\|'success'\|'error')`       | `TriggerClientEvent('ox_lib:notify', src, {...})`            |
 
 When Integrations specify `ox_lib notify`, use `lib.notify` / `TriggerClientEvent('ox_lib:notify', ...)` for **all four frameworks** instead of the framework-native notify.
 
@@ -1155,31 +1160,36 @@ end)
 
 ### server.lua
 ```lua
--- Dual-compat import: works with both ESX Legacy and ESX 1.x.
+-- Dual-compat import: works with both ESX Legacy and ESX 1.x. Unconditional —
+-- `dependencies { 'es_extended' }` in fxmanifest.lua is what makes it start first.
 local ESX
-if GetResourceState('es_extended') == 'started' then
-    local ok, shared = pcall(function()
-        return exports['es_extended']:getSharedObject()
-    end)
-    if ok and shared then
-        ESX = shared
-    else
-        TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
-    end
+
+local ok, shared = pcall(function()
+    return exports['es_extended']:getSharedObject()
+end)
+
+if ok and shared then
+    ESX = shared
+else
+    TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
 end
 
 local cooldowns = {}
 
+-- job.onDuty exists on current ESX Legacy; older ESX has no field (nil), so
+-- `~= false` keeps the check without locking those servers out.
 local function getOnDutyPolice()
     local out = {}
     if ESX.GetExtendedPlayers then
         for _, xp in ipairs(ESX.GetExtendedPlayers('job', Config.PoliceJob)) do
-            table.insert(out, xp)
+            if xp.job.onDuty ~= false then
+                table.insert(out, xp)
+            end
         end
     else
         for _, src in ipairs(GetPlayers()) do
             local xp = ESX.GetPlayerFromId(tonumber(src))
-            if xp and xp.job and xp.job.name == Config.PoliceJob then
+            if xp and xp.job and xp.job.name == Config.PoliceJob and xp.job.onDuty ~= false then
                 table.insert(out, xp)
             end
         end
@@ -1192,10 +1202,10 @@ RegisterNetEvent('pdalert:send', function(description, coords, streetName)
     local xPlayer = ESX.GetPlayerFromId(src)
     if not xPlayer then return end
 
-    if xPlayer.job.name ~= Config.PoliceJob then
+    if xPlayer.job.name ~= Config.PoliceJob or xPlayer.job.onDuty == false then
         TriggerClientEvent('ox_lib:notify', src, {
             type = 'error',
-            description = 'You must be police.',
+            description = 'You must be on-duty police.',
         })
         return
     end
@@ -1240,7 +1250,7 @@ end)
 - Server uses `ESX.GetPlayerFromId` (not `QBCore.Functions.GetPlayer`).
 - Cooldown keyed by `xPlayer.identifier` (not `citizenid`).
 - Iteration uses `ESX.GetExtendedPlayers` with a `GetPlayers()` fallback for 1.x.
-- No onduty check — vanilla ESX has no onduty field (see ESX-SPECIFIC GUIDANCE).
+- On-duty is `xPlayer.job.onDuty ~= false` (see ESX-SPECIFIC GUIDANCE) — the QB-A duty check is kept, not dropped.
 
 Everything else — static event names, ephemeral in-memory cooldowns, server-side validation, `playerDropped` cleanup, no handshake, no oxmysql — matches QB-A exactly.
 
@@ -2023,9 +2033,7 @@ MICRO-DETAILS:
 
 Apply whenever `Framework: ESX`:
 
-1. **No vanilla onduty field.** Unlike QBCore's `player.PlayerData.job.onduty`, vanilla ESX `xPlayer.job` has no onduty boolean. If the user asks for a "must be on-duty" check:
-   - If `esx_policejob` is installed, use its exposed duty state (varies by fork — check the fork's exports).
-   - Otherwise, check only `xPlayer.job.name == 'police'` and mention the limitation in INSTALLATION notes. Do NOT invent an onduty field.
+1. **On-duty is `xPlayer.job.onDuty` on current ESX Legacy only.** Legacy sets it through `xPlayer.setJob(name, grade, onDuty)` (default `Config.DefaultJobDuty`); older ESX has no duty field at all. Check it as `xPlayer.job.onDuty ~= false`: an off-duty Legacy player is refused, and where the field does not exist (nil) the check passes. When converting from QBCore/Qbox, `job.onduty` becomes exactly this — never drop the check. Do NOT invent any other duty field or export.
 
 2. **Player iteration has two dialects.** Use the helper pattern from ESX-A:
    - ESX Legacy: `ESX.GetExtendedPlayers('job', 'police')` returns xPlayers filtered by job.
@@ -2045,19 +2053,19 @@ Apply whenever `Framework: ESX`:
 
    ```lua
    local ESX
-   if GetResourceState('es_extended') == 'started' then
-       local ok, shared = pcall(function()
-           return exports['es_extended']:getSharedObject()
-       end)
-       if ok and shared then
-           ESX = shared
-       else
-           TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
-       end
+
+   local ok, shared = pcall(function()
+       return exports['es_extended']:getSharedObject()
+   end)
+
+   if ok and shared then
+       ESX = shared
+   else
+       TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
    end
    ```
 
-   `getSharedObject` export = ESX Legacy. `esx:getSharedObject` event = ESX 1.x. The `pcall` prevents a crash when the export is missing.
+   `getSharedObject` export = ESX Legacy. `esx:getSharedObject` event = ESX 1.x. The `pcall` prevents a crash when the export is missing. Run it unconditionally at the top of the file — NEVER inside `if GetResourceState('es_extended') == 'started' then`: if es_extended is not started yet, ESX stays nil either way and every handler crashes on `ESX.GetPlayerFromId`. What guarantees the start order is `es_extended` in the fxmanifest.lua `dependencies`.
 
 6. **Identifier format.** `xPlayer.identifier` is a full license/steam string (e.g. `char1:abcdef...`, `license:abcdef...`, `steam:110000...`). Store it as `VARCHAR(50)` in SQL — never truncate to 32 like the QBCore citizenid.
 
