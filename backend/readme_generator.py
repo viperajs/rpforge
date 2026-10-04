@@ -374,12 +374,18 @@ def render_verification(verification: Optional[dict]) -> "list[str]":
     return lines
 
 
+# Code a conversion must have rewritten. One of these in keep_files was not in
+# the upload, so it still targets the source framework.
+_CODE_EXTENSIONS = (".lua", ".js", ".html", ".css")
+
+
 def build_readme(
     files: "list[dict]",
     framework: str,
     title: str,
     installation_notes: str = "",
     verification: Optional[dict] = None,
+    keep_files: "Optional[list[str]]" = None,
 ) -> str:
     manifest = _find_file(files, "fxmanifest.lua")
     deps = extract_dependencies(manifest["content"]) if manifest else []
@@ -505,6 +511,25 @@ def build_readme(
             lines.append(f"| `{key}` | `{value}` | {comment} |")
         lines.append("")
 
+    if keep_files:
+        # A conversion's manifest still declares files the upload never carried
+        # (only source files are uploaded): without them the resource starts
+        # with broken images/sounds, so say so before the install steps.
+        lines += [
+            "## Files From Your Original Resource",
+            "",
+            "`fxmanifest.lua` declares these files, but they were not part of the upload, so this",
+            "download does not include them. Copy them over from your original resource folder:",
+            "",
+        ]
+        lines.extend(f"- `{p}`" for p in keep_files)
+        unconverted = [p for p in keep_files if p.lower().endswith(_CODE_EXTENSIONS)]
+        if unconverted:
+            lines.append("")
+            lines.extend(f"> ⚠️ `{p}` is code that was not converted (it was not in the upload) — "
+                         "convert it too before starting the resource." for p in unconverted)
+        lines.append("")
+
     lines += [
         "## Installation",
         "",
@@ -541,6 +566,7 @@ def build_readme_file(
     title: str,
     installation_notes: str = "",
     verification: Optional[dict] = None,
+    keep_files: "Optional[list[str]]" = None,
 ) -> Optional[dict]:
     """README.md as a result-file dict, or None when the output already has one."""
     if not files or _find_file(files, "readme.md") is not None:
@@ -548,5 +574,5 @@ def build_readme_file(
     return {
         "name": "README.md",
         "language": "markdown",
-        "content": build_readme(files, framework, title, installation_notes, verification),
+        "content": build_readme(files, framework, title, installation_notes, verification, keep_files),
     }
