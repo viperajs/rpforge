@@ -44,3 +44,31 @@ class CloudBuilderTests(unittest.TestCase):
     async def test_truncated_prompt_rejected(self):
         with self.assertRaises(ai.UnusableOutputError):
             await self.call_builder('partial prompt','max_tokens')
+
+
+class PlanLookAndFeelTests(unittest.TestCase):
+    """_plan_request adds the Look & feel rules for resources with an on-screen
+    UI, decided by the same NUI detector the build uses."""
+
+    def system(self, idea, **kw):
+        kwargs, _, _ = ai._plan_request(idea, kw.pop('framework', 'ESX'), **kw)
+        return kwargs['system']
+
+    def test_ui_idea_gets_the_look_rules(self):
+        self.assertIn('Look & feel', self.system('ESX HUD with health, armor, cash and bank'))
+        self.assertIn('Look & feel', self.system('искам хъд със здраве и броня'))
+
+    def test_idea_without_a_ui_does_not(self):
+        self.assertNotIn('Look & feel', self.system('A /heal command with a 60 second cooldown'))
+        self.assertNotIn('Look & feel', self.system('Status HUD drawn with natives, no NUI'))
+
+    def test_revision_of_a_ui_plan_keeps_the_rules(self):
+        plan = ('Framework: ESX. NUI panel opened with /heal ...\nLook & feel:\n'
+                '- Direction: TACTICAL ...')
+        system = self.system('A /heal command', previous_plan=plan, revision='make the cooldown 30 seconds',
+                             classify_from=['A /heal command', 'make the cooldown 30 seconds'])
+        self.assertIn('Look & feel', system)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

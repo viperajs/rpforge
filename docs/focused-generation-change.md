@@ -34,3 +34,30 @@ Deployment: publish backend and frontend together, including the new
 ai/prompts/scriptforge_compact.md and backend/script_prompt.py files. The backend
 logs `scriptforge.prompt mode=focused framework=... bytes=...` when this prompt is
 used. The existing scriptforge.call log still records model, effort and limits.
+
+## Follow-up (2026-10-04): NUI design module
+
+Removing the UI styling requirements also removed every visual direction from
+builds: the compact prompt says to prioritise correctness over decorative UI and
+forbids CDNs, and the planner's templates never mention a look. Real HUD output
+then fell back on the model's default style (dark rounded cards, a violet accent
+pill, Inter, small grey labels) and stopped short of the marketplace resources
+users compare it with.
+
+Builds of resources with an on-screen UI now receive `ai/prompts/nui_design.md`
+as a second system block; all other builds are unchanged. It is a compact brief
+(about 5.7 KB): the default patterns to avoid by name, six directions with
+concrete tokens, FiveM rendering facts, craft rules and a browser-preview mode.
+It does not bring back the old reference resources or extra features, and it
+tells the model that design quality comes from decisions, not more code. UI
+plans gain a "Look & feel" block from the same catalog, so the direction is
+fixed (and changeable for free) before a paid build.
+
+Not measured yet: completion rate and output length of UI builds on each tier
+(Standard's 16k ceiling is the one to watch).
+
+Deployment: publish `ai/prompts/nui_design.md` with the backend (both the build
+and the planner read it). The focused-prompt log line now reads
+`scriptforge.prompt mode=focused framework=... nui=True|False bytes=...`, with
+bytes counting both system blocks.
+
