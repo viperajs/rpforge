@@ -1633,15 +1633,19 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "build")
     prior = None if req.fresh else chat_store.latest_files(db, msgs)
+    rebuilt_from_plan = False
     if prior:
         needed, allowed = edit_budget(prior, model)
         if needed > allowed:
-            raise HTTPException(status_code=409, detail={
-                "error": "too_large_to_update",
-                "message": (f"This resource is too large for {TIERS[tier]['label']} to rewrite in one "
-                            f"response (about {needed:,} tokens; this tier fits about {allowed:,}). Pick a "
-                            "larger tier, or build it from scratch from the latest plan. Nothing was charged."),
-            })
+            # An update re-emits every file, so this one would be cut off at the
+            # tier's ceiling. The latest plan already carries every requested
+            # change, so build it fresh from the plan at the same price instead
+            # of refusing — the refusal was a dead end for trial users, who can
+            # only pick Standard.
+            logger.info("chat.build too_large_to_update -> fresh build conv=%s tier=%s needed=%s allowed=%s",
+                        conv.id, tier, needed, allowed)
+            prior = None
+            rebuilt_from_plan = True
     trial = _reserve_credits(db, user, cost, tier=tier)
     # Everything from here to the StreamingResponse being built can still raise
     # (a DB error writing the placeholder, a bug constructing the generator) —
@@ -1655,7 +1659,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         else:
             events = stream_generate_script(plan, req.framework, "", model=model)
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
-                        "description": plan, "edit": bool(prior)}
+                        "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan}
         return StreamingResponse(
             _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(db, user.id, pending_id, "build"),
