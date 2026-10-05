@@ -45,6 +45,11 @@ def _literal(token: str) -> Optional[str]:
     return match.group(2) if match else None
 
 
+def lua_string_literals(content: str) -> list[str]:
+    """The contents of every string literal in Lua source, comments excluded."""
+    return [value for value in map(_literal, _lua_tokens(content)) if value is not None]
+
+
 def validate_generation_contract(files: list[dict], description: str = "") -> list[str]:
     """Conservative lexical guards, not proof of runtime/economy correctness."""
     errors = []

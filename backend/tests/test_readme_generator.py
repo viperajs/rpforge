@@ -16,6 +16,7 @@ from readme_generator import (
     extract_dependencies,
     extract_items,
     extract_money_accounts,
+    extract_required_jobs,
     extract_runtime_constraints,
 )
 
@@ -331,6 +332,118 @@ class ReadmeAuditRegressionTest(unittest.TestCase):
         self.assertEqual(resource_name(title), "premium-esx-hud-with")
         self.assertIn("ensure premium-esx-hud-with`", readme)
         self.assertNotIn("framework-esx", readme)
+
+
+class GoPostalReadmeTest(unittest.TestCase):
+    """qb-gopostal: its README never said the `gopostal` job had to be added
+    to qb-core/shared/jobs.lua, asked for a manual sql/install.sql import, and
+    a source-zip ox_lib ("Unable to load UI") took `interact` down with it."""
+
+    GOPOSTAL_SERVER = """local QBCore = exports['qb-core']:GetCoreObject()
+MySQL.ready(function()
+    MySQL.query.await([[CREATE TABLE IF NOT EXISTS `gopostal_profiles` (
+        `citizenid` VARCHAR(50) NOT NULL PRIMARY KEY,
+        `level` INT NOT NULL DEFAULT 1
+    )]])
+end)
+RegisterNetEvent('qb-gopostal:server:start', function()
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player or Player.PlayerData.job.name ~= Config.Job then return end
+end)
+"""
+    MANIFEST = """fx_version 'cerulean'
+game 'gta5'
+shared_scripts { '@ox_lib/init.lua', 'config.lua' }
+server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }
+dependencies { 'qb-core', 'ox_lib', 'oxmysql' }
+"""
+    SQL = """CREATE TABLE IF NOT EXISTS `gopostal_profiles` (
+    `citizenid` VARCHAR(50) NOT NULL PRIMARY KEY,
+    `level` INT NOT NULL DEFAULT 1
+);
+"""
+
+    def _files(self, server=None, sql=True, config="Config = {}\nConfig.Job = 'gopostal'\n"):
+        files = [{"name": "fxmanifest.lua", "content": self.MANIFEST},
+                 {"name": "config.lua", "content": config},
+                 {"name": "server.lua", "content": server or self.GOPOSTAL_SERVER}]
+        if sql:
+            files.append({"name": "sql/install.sql", "content": self.SQL})
+        return files
+
+    def test_release_only_dependencies_name_the_release_zip(self):
+        readme = build_readme(self._files(), "QBCore", "GoPostal job")
+        self.assertIn("- `ox_lib` — install the release build "
+                      "(https://github.com/overextended/ox_lib/releases/latest/download/ox_lib.zip), "
+                      "not GitHub's \"Code → Download ZIP\"", readme)
+        self.assertIn("https://github.com/overextended/oxmysql/releases/latest/download/oxmysql.zip", readme)
+        self.assertIn("- `qb-core`\n", readme)
+
+    def test_job_the_framework_does_not_ship_gets_a_setup_section(self):
+        files = self._files()
+        self.assertEqual(extract_required_jobs(files, "QBCore"), ["gopostal"])
+        readme = build_readme(files, "QBCore", "GoPostal job")
+        self.assertIn("## Job Setup", readme)
+        self.assertIn("This script checks for the `gopostal` job, which QBCore does not ship.", readme)
+        self.assertIn("add it to `QBCore.Shared.Jobs` in `qb-core/shared/jobs.lua` and restart the server", readme)
+        self.assertIn("gopostal = { label = 'Gopostal', defaultDuty = true, offDutyPay = false, "
+                      "grades = { ['0'] = { name = 'Employee', payment = 50 } } },", readme)
+        self.assertIn("`/setjob <id> gopostal 0`", readme)
+        self.assertIn("Add the job from Job Setup if your server does not have it yet.", readme)
+
+    def test_job_setup_per_framework(self):
+        literal = "if xPlayer.job.name ~= 'gopostal' then return end"
+        esx = build_readme([{"name": "server.lua", "content": literal}], "ESX", "GoPostal")
+        self.assertIn("INSERT INTO `jobs` (`name`, `label`) VALUES ('gopostal', 'Gopostal');", esx)
+        self.assertIn("VALUES ('gopostal', 0, 'employee', 'Employee', 50, '{}', '{}');", esx)
+        self.assertIn("`/refreshjobs`", esx)
+        qbox = build_readme([{"name": "server.lua", "content": "if QBX.PlayerData.job.name == 'gopostal' then end"}],
+                            "Qbox", "GoPostal")
+        self.assertIn("`qbx_core/shared/jobs.lua`", qbox)
+        self.assertIn("['gopostal'] = { label = 'Gopostal', defaultDuty = true, offDutyPay = false, "
+                      "grades = { [0] = { name = 'Employee', payment = 50 } } },", qbox)
+        reversed_check = [{"name": "server.lua", "content": "if 'courier' == xPlayer.getJob().name then end"}]
+        self.assertEqual(extract_required_jobs(reversed_check, "ESX"), ["courier"])
+        self.assertEqual(extract_required_jobs(reversed_check, "Standalone"), [])
+
+    def test_jobs_the_framework_ships_need_no_setup(self):
+        for framework, job in (("QBCore", "garbage"), ("QBCore", "police"), ("Qbox", "bcso"),
+                               ("ESX", "ambulance")):
+            with self.subTest(framework=framework, job=job):
+                files = [{"name": "server.lua", "content": f"if Player.PlayerData.job.name == '{job}' then end"}]
+                self.assertEqual(extract_required_jobs(files, framework), [])
+                self.assertNotIn("## Job Setup", build_readme(files, framework, "x"))
+        # A commented-out check is not one.
+        commented = [{"name": "server.lua", "content": "-- if PlayerData.job.name == 'gopostal' then end"}]
+        self.assertEqual(extract_required_jobs(commented, "QBCore"), [])
+
+    def test_tables_created_on_start_need_no_import(self):
+        files = self._files()
+        db = extract_database_info(files, ["oxmysql"])
+        self.assertEqual(db["auto_tables"], ["gopostal_profiles"])
+        readme = build_readme(files, "QBCore", "GoPostal job")
+        self.assertIn("It creates its tables (`gopostal_profiles`) itself when it starts, "
+                      "so there is nothing to import.", readme)
+        self.assertIn("`sql/install.sql` has the same schema if you prefer to create them yourself.", readme)
+        self.assertNotIn("Run the included", readme)
+        self.assertNotIn("Apply the database setup above.", readme)
+
+    def test_a_schema_the_code_never_runs_still_needs_the_import(self):
+        # Only in sql/install.sql, or only in a Lua comment: nothing creates it.
+        query_only = self.GOPOSTAL_SERVER.split("RegisterNetEvent", 1)[1]
+        for server in ("RegisterNetEvent" + query_only,
+                       "--[[ CREATE TABLE IF NOT EXISTS `gopostal_profiles` (`citizenid` VARCHAR(50)) ]]\n"
+                       "MySQL.scalar.await('SELECT level FROM gopostal_profiles WHERE citizenid = ?', { 'x' })"):
+            with self.subTest(server=server[:40]):
+                files = self._files(server=server)
+                self.assertEqual(extract_database_info(files, ["oxmysql"])["auto_tables"], [])
+                readme = build_readme(files, "QBCore", "GoPostal job")
+                self.assertIn("Run the included `sql/install.sql` against your server database", readme)
+                self.assertIn("Apply the database setup above.", readme)
+        # A .sql table the Lua does not create keeps the import, too.
+        extra = self.SQL + "CREATE TABLE IF NOT EXISTS `gopostal_routes` (`id` INT);\n"
+        files = self._files()[:-1] + [{"name": "sql/install.sql", "content": extra}]
+        self.assertEqual(extract_database_info(files, ["oxmysql"])["auto_tables"], [])
 
 
 if __name__ == "__main__":
