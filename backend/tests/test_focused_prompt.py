@@ -21,7 +21,15 @@ class FocusedPromptTest(unittest.TestCase):
             # engine commands. Its layout and stat-source rules live in the NUI
             # design module, which only UI builds pay for. Measured: ESX 11129,
             # QBCore 11126, Qbox 11055, Standalone 10907 bytes.
-            self.assertLess(len(prompt.encode()), 11200)
+            # 11200 -> 12500 (2026-10-05) for the qb-gopostal defect class,
+            # which kept a generated job from starting or working on a real
+            # server: runtime-detected interaction instead of a hard `interact`
+            # dependency, tables created on start, failures printed to the
+            # server console, work-vehicle keys for the server's plate (each
+            # profile names its key export), a holstered weapon while carrying.
+            # None of it is UI-only. Measured: ESX 12460, QBCore 12455,
+            # Qbox 12347, Standalone 12106 bytes.
+            self.assertLess(len(prompt.encode()), 12500)
             self.assertIn("never write `onesync 'on'`", prompt)
             self.assertIn('var VIEWS', prompt)
             self.assertIn('generation counter', prompt)
@@ -47,6 +55,31 @@ class FocusedPromptTest(unittest.TestCase):
             self.assertIn('nil-check the object, then call', prompt)
             self.assertIn('DropPlayer(source, reason)', prompt)
             self.assertNotIn('backdrop-filter:', prompt)
+            # qb-gopostal hard-depended on darktrovx's `interact`, which the
+            # test server did not have: FiveM refused to start the resource.
+            text = ' '.join(prompt.split())
+            self.assertIn("an integration detected at runtime (GetResourceState(name) == 'started') "
+                          'is not one', text)
+            self.assertIn('ox_target if started, else qb-target, else a proximity prompt '
+                          '(lib.showTextUI when ox_lib is loaded, else native help text)', text)
+            self.assertIn('never hard-depend on another interaction resource (e.g. interact)', text)
+            # Its tables existed only in sql/install.sql: nothing read the
+            # level, and no route ever started.
+            self.assertIn("Create the resource's own tables on start (MySQL.ready, "
+                          'CREATE TABLE IF NOT EXISTS) before the first query', text)
+            self.assertIn('sql/install.sql is a copy, never a required import', text)
+            # "Dispatch is unavailable" with nothing in the server console.
+            self.assertIn('print why to the server console, not only to the player', text)
+            # The van stayed locked: keys for a plate the client had not received.
+            self.assertIn('Work vehicles: spawn on the server (CreateVehicleServerSetter, '
+                          'wait for DoesEntityExist), set an 8-character uppercase plate there', text)
+            self.assertIn('GiveKeys(plate, GetDisplayNameFromVehicleModel(GetEntityModel(veh)), true)', text)
+            self.assertIn('then unlock it (SetVehicleDoorsLocked(veh, 1))', text)
+            self.assertIn("Never key a plate the client guessed or read before the server's plate "
+                          'replicated', text)
+            # The parcel was carried with the weapon still in hand.
+            self.assertIn("Holster the weapon before a carry animation (box, parcel): "
+                          "SetCurrentPedWeapon(ped, GetHashKey('WEAPON_UNARMED'), true)", text)
         qb = generation_system_prompt('QBCore')
         self.assertIn("exports['qb-core']:GetCoreObject()", qb)
         self.assertNotIn('ESX.GetPlayerFromId', qb)
@@ -56,6 +89,26 @@ class FocusedPromptTest(unittest.TestCase):
         self.assertNotIn("exports['qb-core']:GetCoreObject()", esx)
         self.assertIn('esx_status:onTick', esx)
         self.assertNotIn('esx_status:onTick', qb)
+        # Each profile names its own key export. qb-vehiclekeys has had the
+        # server GiveKeys(source, plate) export since 2023-07 and keeps
+        # vehiclekeys:client:SetOwner only as a shim that looks the plate up on
+        # the client (AcquireVehicleKeys took a network id in 2026-09);
+        # qbx_vehiclekeys takes the vehicle entity.
+        flat = {fw: ' '.join(generation_system_prompt(fw).split()) for fw in ('QBCore', 'Qbox', 'ESX')}
+        self.assertIn("server exports['qb-vehiclekeys']:GiveKeys(src, plate)", flat['QBCore'])
+        self.assertIn('not the deprecated client event vehiclekeys:client:SetOwner', flat['QBCore'])
+        self.assertIn('exports.qbx_vehiclekeys:GiveKeys(src, vehicle) with the vehicle entity', flat['Qbox'])
+        self.assertNotIn("exports['qb-vehiclekeys']", flat['Qbox'])
+        self.assertIn('ESX has no standard vehicle-key resource', flat['ESX'])
+        self.assertNotIn('vehiclekeys', generation_system_prompt('Standalone').split('## Selected framework')[1])
+
+    def test_qb_vehiclekeys_integration_names_the_server_export(self):
+        # qb-vehiclekeys 1.6: AcquireVehicleKeys takes a vehicle network id and
+        # checks the player is within 7.5 m; a plate is rejected. Server code
+        # grants with the GiveKeys export.
+        phrase = ai._phrase_integration('keys', 'qb-vehiclekeys')
+        self.assertIn("exports['qb-vehiclekeys']:GiveKeys(source, plate)", phrase)
+        self.assertNotIn('AcquireVehicleKeys', phrase)
 
     def test_unknown_framework_fails_explicitly(self):
         with self.assertRaises(ValueError):
@@ -119,8 +172,9 @@ class NuiDesignModuleTest(unittest.TestCase):
         # The direction catalog, the FiveM rendering facts and the craft rules.
         # Raise deliberately, never to silence a failure. 6500 -> 6800
         # (2026-10-04): HUD layout and real stat sources moved here from the
-        # common prompt (measured 6683).
-        self.assertLess(len(module.encode()), 6800)
+        # common prompt (measured 6683). 6800 -> 7800 (2026-10-05): the job
+        # and route tracker rules from qb-gopostal (measured 7692).
+        self.assertLess(len(module.encode()), 7800)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):
@@ -154,6 +208,29 @@ class NuiDesignModuleTest(unittest.TestCase):
         self.assertIn('pma-voice has no getProximityRange', text)
         self.assertIn("never show '--' or a fake 0", text)
         self.assertIn('Chromium (103)', text)
+
+    def test_module_carries_the_job_tracker_rules(self):
+        # qb-gopostal: the tracker was hidden until E (the interaction key and
+        # the horn), sat top-centre over the road, left out the next stop,
+        # progress and earnings, showed "Paid to bank" when AddMoney threw,
+        # ran "ROUTE COMPLETE" into the amount under a fallback font, kept an
+        # Escape handler on a page that never takes focus, and wore orange.
+        text = ' '.join(nui_design_prompt().split())
+        self.assertIn('### Jobs and route trackers', nui_design_prompt())
+        self.assertIn('up from the start of the route to its summary; no key shows it', text)
+        self.assertIn('Never bind a UI key to E: E is the interaction key and the horn', text)
+        self.assertIn('Right edge, vertically centred, so it never covers the road ahead', text)
+        self.assertIn('what to do now, the next stop and its distance, progress (3/8 stops), '
+                      'earned so far', text)
+        self.assertIn('lists each pay line and the total, and points back to the depot', text)
+        self.assertIn("server's string (paid, failed, unknown), each with its own text and color; "
+                      'only paid reads as paid', text)
+        self.assertIn('Never reduce it to true/false', text)
+        self.assertIn('label and its value are separate block elements', text)
+        self.assertIn('Keyboard handlers belong to panels that take NUI focus', text)
+        self.assertIn("in-game company's colors (GoPostal: blue and white with a red stripe", text)
+        # The planner's direction catalog stops before the build-only rules.
+        self.assertNotIn('route trackers', ai._prompt_builder_spec().nui_directions())
 
     def test_module_is_its_own_cached_block(self):
         with ai._prompt_profile('ESX', True):

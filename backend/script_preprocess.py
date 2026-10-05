@@ -137,8 +137,21 @@ def detect_needs(text: str) -> "dict[str, Optional[bool]]":
 
 # ─── Resource-type defaults (used to enrich vague prompts) ────────────────────
 
-# keyword regex → (type, needs_nui, needs_database, default feature spec)
-_RESOURCE_TYPES: "list[tuple[str, str, bool, bool, str]]" = [
+# keyword regex → (type, needs_nui, needs_database, default feature spec).
+# None leaves that need to the description: the spec assumes neither.
+_RESOURCE_TYPES: "list[tuple[str, str, Optional[bool], Optional[bool], str]]" = [
+    # First, so a job's tracker HUD, van garage or tablet phone app never turns
+    # the job into a HUD, garage or phone build (qb-gopostal).
+    (r"\bgo ?postal\b|\bpost ?op\b|\bpostal (?:job|route|van)|\bcouriers?\b"
+     r"|\bparcel (?:deliver\w*|job|route|van)|\bgarbage (?:job|route|truck|collect\w*)"
+     r"|\btrash (?:job|route|truck)|\bsanitation\b|\btaxi|\bbus (?:job|driver|route)"
+     r"|\btrucker|\btrucking\b|\bdeliver(?:y|ies) (?:job|route|driver)", "route-job", None, None,
+     "Server-owned work shift: start at a depot (ped or zone; a required framework job "
+     "is a config value, false lets anyone work), a work vehicle spawned by the server "
+     "with keys for its plate, stops the server picks from config.lua, each stop paid "
+     "from config only near the server's current stop, the next stop as a GPS waypoint "
+     "and blip, an end-of-route summary with the pay breakdown, and the way back to the "
+     "depot. No database unless progress must survive a restart."),
     (r"\bgarage", "garage", True, True,
      "Store owned vehicles per player in the database (oxmysql), NUI list of stored "
      "vehicles with retrieve/store actions, configurable garage locations in config.lua, "
@@ -187,9 +200,10 @@ _COMPILED_RESOURCE_TYPES = [
 ]
 
 
-def detect_resource_type(text: str) -> Optional["tuple[str, bool, bool, str]"]:
+def detect_resource_type(text: str) -> Optional["tuple[str, Optional[bool], Optional[bool], str]"]:
     """Return (type, needs_nui, needs_database, default_spec) for the first
-    matching resource type, else None."""
+    matching resource type, else None. A need is None when the type's spec
+    assumes neither."""
     if not text:
         return None
     for pattern, rtype, nui, db, spec in _COMPILED_RESOURCE_TYPES:
@@ -266,16 +280,21 @@ def preprocess_description(description: str, framework: str) -> dict:
         hints.append("No NUI needed — do not generate html/ files or declare ui_page.")
 
     if needs["database"] is True:
+        # A schema the server owner has to import by hand gets forgotten, and
+        # every read then fails (qb-gopostal never started a route).
         hints.append(
-            "This resource needs persistence: use oxmysql on the server, include a "
-            "ready-to-import schema file (sql/install.sql) and reference it in a "
-            "comment in fxmanifest.lua."
+            "This resource needs persistence: use oxmysql on the server and create "
+            "its tables on resource start (MySQL.ready, CREATE TABLE IF NOT EXISTS) "
+            "before the first query. Also ship the same schema as sql/install.sql, "
+            "for reference only."
         )
     elif needs["database"] is False:
         hints.append("No database needed — keep all state in config.lua tables and memory.")
 
     if vague and type_info:
-        if needs["nui"] != type_info[1] or needs["database"] != type_info[2]:
+        overridden = any(default is not None and needs[key] != default
+                         for key, default in (("nui", type_info[1]), ("database", type_info[2])))
+        if overridden:
             # Canned specs bundle UI and storage assumptions. Do not inject
             # them when the user's requirements override either assumption.
             hints.append(

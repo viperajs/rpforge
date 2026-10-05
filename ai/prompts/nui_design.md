@@ -107,3 +107,21 @@ These defaults make every generated UI look the same. Do not ship them:
 - Browser preview: when GetParentResourceName is undefined (index.html opened
   in a normal browser), show the UI with sample data over a mid-grey backdrop
   and skip NUI fetches, so the look can be checked without the game.
+
+### Jobs and route trackers
+- The tracker is up from the start of the route to its summary; no key shows
+  it. Never bind a UI key to E: E is the interaction key and the horn.
+- Right edge, vertically centred, so it never covers the road ahead.
+- Top to bottom: what to do now, the next stop and its distance, progress
+  (3/8 stops), earned so far. The end summary lists each pay line and the
+  total, and points back to the depot (the client sets that waypoint).
+- Payment state reaches the page as the server's string (paid, failed,
+  unknown), each with its own text and color; only paid reads as paid. Never
+  reduce it to true/false.
+- Each label and its value are separate block elements, so a fallback font
+  never runs them into one line.
+- Keyboard handlers belong to panels that take NUI focus; a passive tracker
+  never receives keys.
+- A job's UI uses its in-game company's colors (GoPostal: blue and white with
+  a red stripe; Downtown Cab Co.: taxi yellow and black), not a direction
+  accent.

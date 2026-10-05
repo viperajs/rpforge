@@ -502,7 +502,9 @@ _INTEGRATION_PHRASES: dict[str, dict[str, str]] = {
         "default chat": "No voice integration required — use the default chat resource",
     },
     "keys": {
-        "qb-vehiclekeys":      "Use qb-vehiclekeys (TriggerServerEvent('qb-vehiclekeys:server:AcquireVehicleKeys', plate))",
+        # qb-vehiclekeys 1.6: AcquireVehicleKeys takes a network id and a 7.5 m
+        # range check; server code grants with the GiveKeys export.
+        "qb-vehiclekeys":      "Use qb-vehiclekeys (server exports['qb-vehiclekeys']:GiveKeys(source, plate) for the plate the server set; HasKeys / RemoveKeys)",
         "wasabi_carlock":      "Use wasabi_carlock (exports.wasabi_carlock:GiveKey, RemoveKey)",
         "qs-advancedlockpick": "Use qs-advancedlockpick for lockpicking interactions",
     },

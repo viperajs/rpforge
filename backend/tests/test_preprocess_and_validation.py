@@ -138,6 +138,34 @@ class ResourceTypeTest(unittest.TestCase):
     def test_unknown(self):
         self.assertIsNone(detect_resource_type("frobnicate the widgets"))
 
+    def test_paid_route_job_wins_over_its_hud_and_garage(self):
+        # qb-gopostal: a job's tracker HUD or its van's garage must not make it
+        # a HUD or garage build (a garage brings a persistence hint along).
+        for idea in ("QBCore gopostal job with nui tablet", "garbage job with a HUD tracker",
+                     "courier job, return the van to the garage", "a taxi job"):
+            with self.subTest(idea=idea):
+                rtype, nui, db, spec = detect_resource_type(idea)
+                self.assertEqual(rtype, "route-job")
+                self.assertIsNone(nui)
+                self.assertIsNone(db)
+                self.assertIn("work vehicle spawned by the server with keys for its plate", spec)
+                self.assertIn("each stop paid from config only near the server's current stop", spec)
+        # A nearest-postal HUD and loot from trash cans are not route jobs.
+        self.assertEqual(detect_resource_type("nearest postal hud")[0], "hud")
+        self.assertIsNone(detect_resource_type("dumpster diving trash loot script"))
+
+    def test_route_job_defaults_apply_with_or_without_a_ui(self):
+        for idea, nui in (("QBCore gopostal job with nui tablet", True), ("courier job", None),
+                          ("courier job without a menu", False)):
+            with self.subTest(idea=idea):
+                pre = preprocess_description(idea, "QBCore")
+                self.assertEqual(pre["needs_nui"], nui)
+                self.assertIsNone(pre["needs_database"])
+                hints = "\n".join(pre["hints"])
+                self.assertIn("complete route-job resource with these defaults", hints)
+                self.assertNotIn("persistence", hints)
+                self.assertNotIn("No database needed", hints)
+
     def test_vague_threshold(self):
         self.assertTrue(is_vague("make me a garage script"))
         self.assertFalse(is_vague(" ".join(["word"] * 20)))
@@ -154,6 +182,15 @@ class PreprocessDescriptionTest(unittest.TestCase):
         joined = " ".join(pre["hints"])
         self.assertIn("NUI", joined)
         self.assertIn("oxmysql", joined)
+
+    def test_persistence_hint_creates_tables_on_start(self):
+        # qb-gopostal shipped its tables only as sql/install.sql: nobody
+        # imported it, every read failed, and no route ever started.
+        joined = " ".join(preprocess_description("make me a garage script", "QBCore")["hints"])
+        self.assertIn("create its tables on resource start (MySQL.ready, CREATE TABLE IF NOT EXISTS) "
+                      "before the first query", joined)
+        self.assertIn("sql/install.sql, for reference only", joined)
+        self.assertNotIn("ready-to-import", joined)
 
     def test_detected_framework_overrides_dropdown(self):
         pre = preprocess_description(

@@ -19,9 +19,13 @@ creates README.md; do not generate another README file.
 
 ## Manifest and dependencies
 Use fx_version 'cerulean' and game 'gta5'. Declare every referenced script, NUI
-asset and required dependency. Include only actual dependencies. Use server and
-client natives on the correct side. OneSync: never write `onesync 'on'` (ignored
-metadata). When server code uses GetPlayerPed/GetEntityCoords, declare:
+asset and required dependency. Include only actual dependencies; an integration
+detected at runtime (GetResourceState(name) == 'started') is not one. World
+interaction: ox_target if started, else qb-target, else a proximity prompt
+(lib.showTextUI when ox_lib is loaded, else native help text); never hard-depend
+on another interaction resource (e.g. interact) the request did not name. Use
+server and client natives on the correct side. OneSync: never write `onesync 'on'`
+(ignored metadata). When server code uses GetPlayerPed/GetEntityCoords, declare:
 dependencies { 'qb-core', '/onesync' }. Keep secrets
 server-side, never in shared config or NUI. No external CDN or build step unless
 requested. Return all assets that are needed to run the resource.
@@ -56,6 +60,16 @@ and completing the action, alongside distance, assigned vehicle and stage checks
 Client animations or held keys alone do not prove task completion.
 If the request says no SQL/database, do not add SQL files, database dependencies
 or lifetime statistics. Keep session data in memory and document restart limits.
+Create the resource's own tables on start (MySQL.ready, CREATE TABLE IF NOT
+EXISTS) before the first query; sql/install.sql is a copy, never a required
+import. When a job, route or purchase cannot start (spawn, query or pcall error,
+missing dependency), print why to the server console, not only to the player.
+Work vehicles: spawn on the server (CreateVehicleServerSetter, wait for
+DoesEntityExist), set an 8-character uppercase plate there, give keys for that
+plate with the started key resource (see the framework profile; qs-vehiclekeys:
+client GiveKeys(plate, GetDisplayNameFromVehicleModel(GetEntityModel(veh)), true)),
+then unlock it (SetVehicleDoorsLocked(veh, 1)). Never key a plate the client
+guessed or read before the server's plate replicated.
 A NUI-ready callback is lifecycle synchronization, not authentication: use it to
 resend config, values and visibility once the browser UI is actually listening.
 Do not rely on a fixed delay to establish NUI readiness. Invoke each NUI callback
@@ -122,7 +136,8 @@ runtime; do not invent APIs. Handle entity existence/ownership and async failure
 Other resources' functions (ESX/QBCore objects, exports) are callable tables: never
 check type(fn) == 'function'; nil-check the object, then call (pcall if optional).
 Client ExecuteCommand cannot run disconnect/quit: use a server event that calls
-DropPlayer(source, reason).
+DropPlayer(source, reason). Holster the weapon before a carry animation (box,
+parcel): SetCurrentPedWeapon(ped, GetHashKey('WEAPON_UNARMED'), true).
 For time comparisons use consistent units (GetGameTimer milliseconds versus
 os.time seconds). Do not add anti-tamper wrappers or obfuscation to normal logic.
 For death-related features, account for existing medical/death resources; do not
