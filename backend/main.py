@@ -473,9 +473,27 @@ async def resend_verification(current_user: User = Depends(get_current_user)):
     return {"ok": True, "email_verified": False}
 
 
+def _signup_ip_already_rewarded(db: Session, user_id: int) -> bool:
+    """True when another account that signed up from this user's IP already got
+    the signup bonus — one free credit per network, so a second email from the
+    same place can still sign up and buy, just not farm the bonus. 'unknown'
+    and NULL (accounts older than the column) are not a network and never match.
+    Deleting the rewarded account deletes its ledger row and frees the IP."""
+    ip = db.query(User.signup_ip).filter(User.id == user_id).scalar()
+    if not ip or ip == "unknown":
+        return False
+    return (db.query(CreditLedger.id)
+            .join(User, User.id == CreditLedger.user_id)
+            .filter(CreditLedger.reason == SIGNUP_BONUS_REASON,
+                    User.signup_ip == ip,
+                    User.id != user_id)
+            .first()) is not None
+
+
 def _grant_signup_bonus(db: Session, user_id: int) -> int:
     """Add SIGNUP_FREE_CREDITS to `credits` with its `signup_bonus` ledger row,
-    unless this user already has one. Returns the credits granted. The caller
+    unless this user already has one or another account from the same signup IP
+    does (_signup_ip_already_rewarded). Returns the credits granted. The caller
     commits; the ledger's partial unique index refuses a second row even if two
     grants race past the check."""
     if SIGNUP_FREE_CREDITS <= 0:
@@ -483,7 +501,7 @@ def _grant_signup_bonus(db: Session, user_id: int) -> int:
     already = (db.query(CreditLedger.id)
                .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON)
                .first())
-    if already:
+    if already or _signup_ip_already_rewarded(db, user_id):
         return 0
     db.add(CreditLedger(user_id=user_id, delta=SIGNUP_FREE_CREDITS, reason=SIGNUP_BONUS_REASON))
     db.query(User).filter(User.id == user_id).update(
