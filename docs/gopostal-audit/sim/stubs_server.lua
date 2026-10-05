@@ -20,6 +20,9 @@ function DeleteEntity() end
 function SetVehicleNumberPlateText() end
 function GetVehicleBodyHealth() return SIM.vanHealth end
 function NetworkGetNetworkIdFromEntity(e) return e + 1000 end
+function NetworkGetEntityFromNetworkId(n) return n - 1000 end
+SIM.vanModel = nil
+function GetEntityModel(e) if e == 300 then return SIM.vanModel end end
 function CreatePed() return 400 end
 function TaskGoToCoordAnyMeans() end
 function TaskPlayAnim() end

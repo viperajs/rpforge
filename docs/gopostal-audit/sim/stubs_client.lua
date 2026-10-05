@@ -63,6 +63,12 @@ LocalPlayer = { state = { isLoggedIn = true } }
 
 local QB = { Functions = {} }
 function QB.Functions.GetPlayerData() return SIM.playerData end
+SIM.spawned = {}
+function QB.Functions.SpawnVehicle(model, cb, coords, networked)
+    SIM.spawned[#SIM.spawned + 1] = model
+    cb(300)
+end
+function NetworkGetNetworkIdFromEntity(e) return e + 1000 end
 
 local interact = {}
 function interact.AddInteraction(self, data) SIM.interactions[data.id] = data end

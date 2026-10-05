@@ -32,6 +32,7 @@ Review these values in `config.lua` before going live:
 | `Config.jobName` | `'gopostal'` |  |
 | `Config.accentColor` | `'#3b7cff'` | GoPostal blue; any `#rrggbb` |
 | `Config.tabletKey` | `'F7'` | opens the tablet; players can rebind it |
+| `Config.vehicleSpawn` | `'client'` | the courier's game spawns the van like `/car`; `'server'` spawns it with CreateVehicleServerSetter |
 | `Config.vehicleKeys` | `'auto'` | qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock, qs-vehiclekeys, MrNewbVehicleKeys or Renewed-Vehiclekeys; the doors are unlocked either way |
 | `Config.allowRouteChoice` | `true` | `false`: the tablet starts a dispatch-assigned route |
 | `Config.leaderboardSize` | `10` | couriers on the leaderboard |

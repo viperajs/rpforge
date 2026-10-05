@@ -472,6 +472,25 @@ RegisterNetEvent('qb-gopostal:client:start', function(data)
     end)
 end)
 
+-- The server picks model, spot and plate; this client creates the van like /car does and reports it
+RegisterNetEvent('qb-gopostal:client:spawnVan', function(data)
+    if type(data) ~= 'table' or type(data.model) ~= 'string' or not data.spawn then return end
+    QBCore.Functions.SpawnVehicle(data.model, function(veh)
+        if not veh or veh == 0 then return end
+        SetVehicleNumberPlateText(veh, data.plate)
+        SetEntityHeading(veh, data.spawn.w)
+        SetVehicleDoorsLocked(veh, 1)
+        SetEntityAsMissionEntity(veh, true, true)
+        SetVehicleHasBeenOwnedByPlayer(veh, true)
+        local netId = NetworkGetNetworkIdFromEntity(veh)
+        TriggerServerEvent('qb-gopostal:server:vanReady', data.token, netId)
+        -- the server refused it or never answered: do not leave a spare van at the depot
+        SetTimeout(20000, function()
+            if (not route or route.vanNet ~= netId) and DoesEntityExist(veh) then DeleteVehicle(veh) end
+        end)
+    end, data.spawn, true)
+end)
+
 RegisterNetEvent('qb-gopostal:client:carry', function()
     if not route then return end
     startCarry()

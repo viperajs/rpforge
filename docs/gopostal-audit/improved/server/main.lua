@@ -66,29 +66,6 @@ local function deleteEntity(ent)
     if ent and ent ~= 0 and DoesEntityExist(ent) then DeleteEntity(ent) end
 end
 
--- Spawn through qb-core like qb-truckerjob/qb-garbagejob: the van is created by qb-core and owned
--- by the player, which servers that clean up other vehicles leave alone. Falls back to a plain
--- server setter when qb-core has no SpawnVehicle or it does not answer in time.
-local function spawnVan(src, model, spawn)
-    if Config.vehicleSpawn ~= 'setter' and QBCore.Functions.SpawnVehicle then
-        local result
-        CreateThread(function()
-            local ok, v = pcall(QBCore.Functions.SpawnVehicle, src, model, spawn, false)
-            if result == false then
-                if ok and v and DoesEntityExist(v) then DeleteEntity(v) end
-                return
-            end
-            result = (ok and v and v ~= 0) and v or 0
-        end)
-        local deadline = GetGameTimer() + 8000
-        while result == nil and GetGameTimer() < deadline do Wait(50) end
-        if result and result ~= 0 and DoesEntityExist(result) then return result end
-        if result == nil then result = false end
-        print('[qb-gopostal] QBCore.Functions.SpawnVehicle gave no vehicle, using CreateVehicleServerSetter')
-    end
-    return CreateVehicleServerSetter(model, 'automobile', spawn.x, spawn.y, spawn.z, spawn.w)
-end
-
 local function charName(Player)
     local ci = Player.PlayerData.charinfo or {}
     local name = ('%s %s'):format(ci.firstname or '', ci.lastname or '')
@@ -317,6 +294,55 @@ local function removePed(s, npc)
     end
 end
 
+-- The van exists (spawned by the courier's game or by the server): key it and start the route
+local function startRoute(src, s, Player, veh)
+    local plate = s.plate
+    s.van = veh
+    -- Never culled while the route runs; endSession deletes it
+    pcall(SetEntityOrphanMode, veh, 2)
+    SetVehicleNumberPlateText(veh, plate)
+    SetVehicleDoorsLocked(veh, 1)
+    local keys = Config.vehicleKeys
+    local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
+    if wants('qb-vehiclekeys') then
+        -- Once a client owns the van the plate has applied: re-set it if not, then key it from the server
+        CreateThread(function()
+            Wait(1500)
+            if sessions[src] ~= s or not DoesEntityExist(veh) then return end
+            local shown = (GetVehicleNumberPlateText(veh) or ''):gsub('^%s+', ''):gsub('%s+$', '')
+            if shown ~= plate then
+                print(('[qb-gopostal] van plate is "%s", expected "%s": setting it again'):format(shown, plate))
+                SetVehicleNumberPlateText(veh, plate)
+            end
+            local ok, err = pcall(function() exports['qb-vehiclekeys']:GiveKeys(src, plate) end)
+            print(('[qb-gopostal] qb-vehiclekeys keys for %s (player %s): %s'):format(plate, src, ok and 'given' or ('no server export, the client asks instead (' .. tostring(err) .. ')')))
+        end)
+    elseif wants('qbx_vehiclekeys') then
+        local ok, err = pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
+        if not ok then print(('[qb-gopostal] qbx_vehiclekeys GiveKeys failed: %s'):format(tostring(err))) end
+    elseif wants('Renewed-Vehiclekeys') then
+        local ok, err = pcall(function() exports['Renewed-Vehiclekeys']:addKey(src, plate) end)
+        if not ok then print(('[qb-gopostal] Renewed-Vehiclekeys addKey failed: %s'):format(tostring(err))) end
+    end
+    s.startedAt = os.time()
+    s.baseline = GetVehicleBodyHealth(veh)
+    s.status = 'active'
+    Player.Functions.SetJobDuty(true)
+    addStats(s, 0, 0, 0, 0)
+
+    local clientStops = {}
+    for i, stop in ipairs(s.stops) do clientStops[i] = { coords = stop.coords, label = stop.label } end
+
+    TriggerClientEvent('qb-gopostal:client:start', src, {
+        routeType = s.routeType,
+        stops = clientStops,
+        vanNet = NetworkGetNetworkIdFromEntity(veh),
+        plate = plate
+    })
+    push(src, s)
+    notify(src, ('%s assigned: %d stops.'):format(Config.routeLabels[s.routeType], #s.stops), 'success')
+end
+
 RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     local src = source
     if not guard(src) then return end
@@ -380,72 +406,76 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     s.stops = buildStops()
 
     local spawn = s.routeType == 'Bulk' and Config.boxTruckSpawn or Config.vanSpawn
-    local model = joaat(s.routeType == 'Bulk' and Config.vehicles.boxTruck or Config.vehicles.van)
-    local veh = spawnVan(src, model, spawn)
-    local tries = 0
-    if veh and veh ~= 0 then
-        while not DoesEntityExist(veh) and tries < 50 do
+    s.model = joaat(s.routeType == 'Bulk' and Config.vehicles.boxTruck or Config.vehicles.van)
+    s.spawn = spawn
+    s.plate = ('GOPO%04d'):format(math.random(0, 9999))
+    s.prevStart = prevStart
+
+    if Config.vehicleSpawn == 'server' then
+        local veh = CreateVehicleServerSetter(s.model, 'automobile', spawn.x, spawn.y, spawn.z, spawn.w)
+        local tries = 0
+        while veh and veh ~= 0 and not DoesEntityExist(veh) and tries < 50 do
             Wait(100)
             tries = tries + 1
         end
-    end
-    if not valid(src, s) then
-        deleteEntity(veh)
+        if not valid(src, s) then
+            deleteEntity(veh)
+            return
+        end
+        if not veh or veh == 0 or not DoesEntityExist(veh) then
+            sessions[src] = nil
+            lastStart[cid] = prevStart
+            print(('[qb-gopostal] vehicle spawn failed at %s (is OneSync on?)'):format(tostring(spawn)))
+            notify(src, 'Could not spawn your vehicle.', 'error')
+            return
+        end
+        startRoute(src, s, Player, veh)
         return
     end
-    if not veh or veh == 0 or not DoesEntityExist(veh) then
+
+    -- Like /car: the courier's own game creates the van, so it is theirs from the first frame
+    -- (a server-created van was deleted on this server the moment the courier got in)
+    s.vanToken = math.random(100000, 999999)
+    TriggerClientEvent('qb-gopostal:client:spawnVan', src, {
+        model = s.routeType == 'Bulk' and Config.vehicles.boxTruck or Config.vehicles.van,
+        spawn = spawn,
+        plate = s.plate,
+        token = s.vanToken
+    })
+    SetTimeout(15000, function()
+        if sessions[src] == s and s.status == 'spawning' then
+            sessions[src] = nil
+            lastStart[cid] = prevStart
+            print(('[qb-gopostal] player %s never reported the van spawn'):format(src))
+            notify(src, 'Could not spawn your vehicle.', 'error')
+        end
+    end)
+end)
+
+RegisterNetEvent('qb-gopostal:server:vanReady', function(token, netId)
+    local src = source
+    local s = sessions[src]
+    if not s or s.status ~= 'spawning' or token ~= s.vanToken or type(netId) ~= 'number' then return end
+    local Player = valid(src, s)
+    if not Player then return end
+    local veh = NetworkGetEntityFromNetworkId(netId)
+    local tries = 0
+    while (not veh or veh == 0 or not DoesEntityExist(veh)) and tries < 30 do
+        Wait(100)
+        tries = tries + 1
+        veh = NetworkGetEntityFromNetworkId(netId)
+    end
+    if sessions[src] ~= s or s.status ~= 'spawning' then return end
+    local base = vec3(s.spawn.x, s.spawn.y, s.spawn.z)
+    if not veh or veh == 0 or not DoesEntityExist(veh) or GetEntityModel(veh) ~= s.model
+        or #(GetEntityCoords(veh) - base) > 15.0 then
         sessions[src] = nil
-        lastStart[cid] = prevStart
-        print(('[qb-gopostal] vehicle spawn failed at %s (is OneSync on?)'):format(tostring(spawn)))
+        lastStart[s.citizenid] = s.prevStart
+        print(('[qb-gopostal] player %s reported a van that is not the job vehicle at the depot'):format(src))
         notify(src, 'Could not spawn your vehicle.', 'error')
         return
     end
-
-    s.van = veh
-    -- Never culled while the route runs; endSession deletes it
-    pcall(SetEntityOrphanMode, veh, 2)
-    local plate = ('GOPO%04d'):format(math.random(0, 9999))
-    SetVehicleNumberPlateText(veh, plate)
-    SetVehicleDoorsLocked(veh, 1)
-    local keys = Config.vehicleKeys
-    local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
-    if wants('qb-vehiclekeys') then
-        -- Once a client owns the van the plate has applied: re-set it if not, then key it from the server
-        CreateThread(function()
-            Wait(1500)
-            if sessions[src] ~= s or not DoesEntityExist(veh) then return end
-            local shown = (GetVehicleNumberPlateText(veh) or ''):gsub('^%s+', ''):gsub('%s+$', '')
-            if shown ~= plate then
-                print(('[qb-gopostal] van plate is "%s", expected "%s": setting it again'):format(shown, plate))
-                SetVehicleNumberPlateText(veh, plate)
-            end
-            local ok, err = pcall(function() exports['qb-vehiclekeys']:GiveKeys(src, plate) end)
-            print(('[qb-gopostal] qb-vehiclekeys keys for %s (player %s): %s'):format(plate, src, ok and 'given' or ('no server export, the client asks instead (' .. tostring(err) .. ')')))
-        end)
-    elseif wants('qbx_vehiclekeys') then
-        local ok, err = pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
-        if not ok then print(('[qb-gopostal] qbx_vehiclekeys GiveKeys failed: %s'):format(tostring(err))) end
-    elseif wants('Renewed-Vehiclekeys') then
-        local ok, err = pcall(function() exports['Renewed-Vehiclekeys']:addKey(src, plate) end)
-        if not ok then print(('[qb-gopostal] Renewed-Vehiclekeys addKey failed: %s'):format(tostring(err))) end
-    end
-    s.startedAt = os.time()
-    s.baseline = GetVehicleBodyHealth(veh)
-    s.status = 'active'
-    Player.Functions.SetJobDuty(true)
-    addStats(s, 0, 0, 0, 0)
-
-    local clientStops = {}
-    for i, stop in ipairs(s.stops) do clientStops[i] = { coords = stop.coords, label = stop.label } end
-
-    TriggerClientEvent('qb-gopostal:client:start', src, {
-        routeType = s.routeType,
-        stops = clientStops,
-        vanNet = NetworkGetNetworkIdFromEntity(veh),
-        plate = plate
-    })
-    push(src, s)
-    notify(src, ('%s assigned: %d stops.'):format(Config.routeLabels[s.routeType], #s.stops), 'success')
+    startRoute(src, s, Player, veh)
 end)
 
 RegisterNetEvent('qb-gopostal:server:clockOut', function()

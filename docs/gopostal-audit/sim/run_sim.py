@@ -102,6 +102,10 @@ class Sim:
                 name = ev[1]
                 args = [to_py(self.c, ev[i]) for i in range(2, ev.n + 1)]
                 self.log.append(("C->S", name))
+                if name == "qb-gopostal:server:vanReady":
+                    # the client spawned the model it was told to; mirror it on the server side
+                    spawned = self.C.spawned
+                    self.S.vanModel = self.s.globals().joaat(spawned[len(spawned)])
                 self.s.globals().source = 1
                 fire = self.S.fire
                 fire(name, *[to_lua(self.s, a) for a in args])
