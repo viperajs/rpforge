@@ -31,7 +31,7 @@ class FocusedPromptTest(unittest.TestCase):
             # 12500 -> 13700 (2026-10-05): builds came out bare — timed actions
             # with no animation, jobs needing a car with no spawn or keys. The
             # common section plus each profile's verified spawn/keys/progress
-            # calls. Measured: QBCore 13552, Qbox 13108, ESX 13129, Standalone 11750.
+            # calls. Measured: QBCore 13593, Qbox 13108, ESX 13151, Standalone 11750.
             self.assertLess(len(prompt.encode()), 13700)
             self.assertIn('## Activities, animations and vehicles', prompt)
             self.assertIn('give keys\nthrough the key resource the server runs', prompt)
@@ -77,7 +77,9 @@ class FocusedPromptTest(unittest.TestCase):
             self.assertIn(needle, flat(qb), needle)
         for needle in ("QBCore.Functions.CreateVehicle(src, model, 'automobile', coords, warp)",
                        "exports['qb-vehiclekeys']:GiveKeys(src, plate)",
-                       "{animDict = d, anim = clip, flags = 49}"):
+                       "{animDict = d, anim = clip, flags = 49}",
+                       # read as "the framework consumes it": items used forever
+                       "using does not consume it, so the callback must remove the item"):
             self.assertIn(needle, flat(qb), needle)
         qbox = generation_system_prompt('Qbox')
         self.assertIn("anim = {dict, clip}", flat(qbox))

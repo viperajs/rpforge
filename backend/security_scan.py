@@ -743,6 +743,9 @@ _HOLDING_FIELDS = {"money", "amount", "count", "balance"}
 _HOLDING_CALLS = {"GetMoney", "getMoney", "getAccount", "GetItemByName", "getInventoryItem",
                   "GetItemCount", "Search", "GetItemsByName"}
 # Local predicates named for an admin/allowlist check: isAuthorized(cid), hasPermission...
+_PERMISSION_EVIDENCE = re.compile(
+    r"authori[sz]|whitelist|allowlist|admin|staff|permission|ace\b|group|identifier|license|citizenid|discord|steam",
+    re.I)
 _PERMISSION_HELPER = re.compile(
     r"^(?:is|has|can|check)_?(?:authori[sz]ed|admin|staff|permitted|allowed|whitelisted)", re.I)
 _DISTANCE_NAME = re.compile(r"dist|^IsEntityAtCoord$|^IsEntityInArea$|^contains$|^isPointInside$|^isInside$",
@@ -942,10 +945,22 @@ class _Analysis:
         self.uses_source = False
         self.yield_seen_at: Optional[int] = bindings["yield"] if bindings else None
         self.last_yield: Optional[int] = bindings.get("last_yield") if bindings else None
-        self.held_at: "dict[str, int]" = {}   # client value -> when it was checked against a holding
+        # client value -> when it was checked against a holding (a helper gets
+        # its parameters' entries, so a check made before the call still counts)
+        self.held_at: "dict[str, int]" = dict(bindings.get("held_at", {})) if bindings else {}
         self.held_other: "dict[str, tuple[str, int]]" = {}   # ... against another account: (its base, when)
-        self.money_read_at: Optional[int] = None   # first read of the caller's own balance
-        self.db_writes: "list[int]" = []           # orders of INSERT/UPDATE/DELETE calls
+        # First comparison against the caller's own balance (a read alone —
+        # a print, a log line — refuses nothing); parameters bound to one.
+        self.money_check_at: Optional[int] = None
+        self.money_params: "set[str]" = set(bindings.get("money", ())) if bindings else set()
+        self.db_writes: "list[int]" = []           # orders of grant-like INSERT/UPDATE calls
+        # A helper's own checks only gate its caller when the caller tests
+        # what it returns: `if not isNear(src) then return end`, or a local
+        # tested later. Calls inside conditions, and locals awaiting a test.
+        self.tested = bindings.get("tested", False) if bindings else False
+        self.tested_calls: "set[int]" = set()
+        self.pending_calls: "dict[int, str]" = {}   # id(call) -> local it is stored in
+        self.pending_guards: "dict[str, tuple[dict, Optional[int]]]" = {}
         self.source_after_yield: "list[int]" = []
         self.execute_commands: "list[tuple[Node, set]]" = []
         self.loads: "list[tuple[Node, bool]]" = []
@@ -1031,6 +1046,22 @@ class _Analysis:
             return False
         return self._holder_origin(n) == "source"
 
+    def _money_expr(self, e: Optional[Node], depth: int = 0) -> bool:
+        """e carries the caller's own balance: a direct read, a local holding
+        one, or a helper parameter the caller bound to one."""
+        if e is None or depth > 3:
+            return False
+        for n in walk(e, skip_functions=True):
+            if n.kind in ("Index", "Call", "Method") and self._caller_money_read(n):
+                return True
+            if n.kind == "Name":
+                if n.name in self.money_params:
+                    return True
+                d = self.defs.get(n.name)
+                if d is not None and self._money_expr(d, depth + 1):
+                    return True
+        return False
+
     def _holder_origin(self, e: Optional[Node], depth: int = 0) -> Optional[str]:
         """Whose balance or stock an expression reads ('source' for the calling
         player): Player.PlayerData.money.cash, xPlayer.getAccount('bank').money,
@@ -1069,6 +1100,8 @@ class _Analysis:
                     in_sink_args.update(id(x) for x in walk(arg))
         for n in walk(cond):
             if n.kind == "BinOp" and n.op in ("<", ">", "<=", ">="):
+                if self.money_check_at is None and (self._money_expr(n.left) or self._money_expr(n.right)):
+                    self.money_check_at = self.order   # a balance compared: it can refuse
                 for side, other in ((n.left, n.right), (n.right, n.left)):
                     holder = self._holder_origin(other)
                     lower = _small_number(other)
@@ -1134,6 +1167,12 @@ class _Analysis:
         return None
 
     def _note_condition(self, cond: Node) -> None:
+        for x in walk(cond, skip_functions=True):
+            if is_call(x):
+                self.tested_calls.add(id(x))
+            elif x.kind == "Name" and x.name in self.pending_guards:
+                guards, money_at = self.pending_guards.pop(x.name)
+                self._adopt_helper_checks(guards, money_at)
         self._mark_validated(cond)
         for n in walk(cond):
             if n.kind == "Function":
@@ -1152,9 +1191,9 @@ class _Analysis:
             if is_call(n):
                 cname = call_name(n) or ""
                 fname = final_name(n) or ""
-                if fname in _PERMISSION_CALLS or (fname in self.ctx.functions and _PERMISSION_HELPER.match(fname)):
+                if fname in _PERMISSION_CALLS or self.ctx.permission_helper(fname):
                     self._guard("permission", idx)
-                if cname in _TIME_CALLS or fname in self.ctx.time_helpers or _is_db_write(n):
+                if cname in _TIME_CALLS or fname in self.ctx.time_helpers or _is_db_claim(n):
                     self._guard("state", idx)
                 if fname in _ITEM_CHECK_CALLS:
                     self._guard("item", idx)
@@ -1164,7 +1203,7 @@ class _Analysis:
                 if n.name in self.time_vars or n.name in self.ctx.mutable_state \
                         or n.name in self.state_aliases:
                     self._guard("state", idx)
-                elif _is_db_write(self.defs.get(n.name)):
+                elif _is_db_claim(self.defs.get(n.name)):
                     # `local ok = MySQL.update.await('DELETE ... WHERE owner = ?')`
                     # tested: the row is claimed once, like a server state flag
                     self._guard("state", idx)
@@ -1227,6 +1266,10 @@ class _Analysis:
                 continue
             if value.kind == "Name" and value.name in self.source_aliases:
                 self.source_aliases.add(name)
+            if i == 0 and value.kind == "Call" and value.func.kind == "Name" \
+                    and value.func.name in self.ctx.functions:
+                self.pending_calls[id(value)] = name
+            self.pending_guards.pop(name, None)
             self.defs[name] = value
             quantities = self._removal_quantities(value) if i == 0 else None
             if quantities is not None:
@@ -1281,8 +1324,6 @@ class _Analysis:
         for n in walk(body):
             self.order += 1
             k = n.kind
-            if self.money_read_at is None and k in ("Index", "Call", "Method") and self._caller_money_read(n):
-                self.money_read_at = self.order
             if k == "Local":
                 self._assign(n.names, n.values)
             elif k == "Assign":
@@ -1305,7 +1346,7 @@ class _Analysis:
                     self.source_after_yield.append(n.line)
             elif k in ("Call", "Method"):
                 self._visit_call(n)
-            elif k == "Return" and self.depth > 0:
+            elif k == "Return" and self.depth > 0 and self.tested:
                 # A predicate helper (isPolice(xPlayer), isNear(src, coords)):
                 # what it returns is the condition its caller tests.
                 for v in n.values:
@@ -1313,7 +1354,7 @@ class _Analysis:
                         self._note_condition(v)
         return self
 
-    def _bindings_for(self, fn: Node, args: "list[Node]") -> dict:
+    def _bindings_for(self, fn: Node, args: "list[Node]", tested: bool = False) -> dict:
         source, tainted, players, state = set(), set(), {}, set()
         for param, arg in zip(fn.params, args):
             if arg.kind == "Name" and arg.name in self.source_aliases:
@@ -1334,21 +1375,42 @@ class _Analysis:
                 validated[param] = flags
         paid_for = {param for param, arg in zip(fn.params, args)
                     if _earned(arg, self.tainted, self.paid_for, self.defs)}
+        held_at = {}
+        for param, arg in zip(fn.params, args):
+            when = [self.held_at[x] for x in names_in(arg) & self.tainted if x in self.held_at]
+            if when:
+                held_at[param] = min(when)
+        money = {param for param, arg in zip(fn.params, args) if self._money_expr(arg)}
         return {"source": source, "tainted": tainted, "players": players, "state": state,
                 "validated": validated, "guards": dict(self.guards), "order": self.order,
-                "yield": self.yield_seen_at, "last_yield": self.last_yield, "paid_for": paid_for}
+                "yield": self.yield_seen_at, "last_yield": self.last_yield, "paid_for": paid_for,
+                "held_at": held_at, "money": money, "tested": tested}
 
-    def _inline_helper(self, fn: Node, args: "list[Node]") -> None:
-        helper = Handler(self.h.kind, self.h.name, fn, self.h.file, self.h.line, self.h.trusted,
-                         self.h.restricted, self.h.permission)
-        sub = _Analysis(helper, self.ctx, self.depth + 1, self._bindings_for(fn, args)).run()
-        for kind, idx in sub.guards.items():
+    def _adopt_helper_checks(self, guards: dict, money_at: Optional[int]) -> None:
+        for kind, idx in guards.items():
             if idx is not None and self.guards[kind] is None:
                 self.guards[kind] = self.order
+        if money_at is not None and self.money_check_at is None:
+            self.money_check_at = self.order
+
+    def _inline_helper(self, fn: Node, args: "list[Node]", call: Optional[Node] = None) -> None:
+        helper = Handler(self.h.kind, self.h.name, fn, self.h.file, self.h.line, self.h.trusted,
+                         self.h.restricted, self.h.permission)
+        tested = call is not None and id(call) in self.tested_calls
+        stored = self.pending_calls.pop(id(call), None) if call is not None else None
+        sub = _Analysis(helper, self.ctx, self.depth + 1,
+                        self._bindings_for(fn, args, tested or stored is not None)).run()
+        # Guards and balance checks inside the helper stop the caller only
+        # when the caller tests its result (now, or through the local later).
+        own = {k: v for k, v in sub.guards.items() if v is not None and self.guards.get(k) is None}
+        if tested:
+            self._adopt_helper_checks(own, sub.money_check_at)
+        elif stored is not None:
+            self.pending_guards[stored] = (own, sub.money_check_at)
         for s in sub.sinks:
             s["order"] = self.order
             s["analysis"] = sub
-            s["money_read"] = s.get("money_read") or self.money_read_at is not None
+            s["money_read"] = s.get("money_read") or self.money_check_at is not None
             self.sinks.append(s)
         if sub.db_writes:
             self.db_writes.append(self.order)
@@ -1362,11 +1424,9 @@ class _Analysis:
         if sub.last_yield is not None:
             self.last_yield = self.order
 
-    def _removal_target_is_caller(self, n: Node, info: dict) -> bool:
-        if info["target_origin"] == "source":
-            return True
-        # exports.ox_inventory:RemoveItem(src, ...) style: the first argument
-        return info["target"] is not None and self._origin_of(info["target"]) == "source"
+    @staticmethod
+    def _removal_target_is_caller(n: Node, info: dict) -> bool:
+        return info["target_origin"] == "source"
 
     def _visit_call(self, n: Node) -> None:
         cname = call_name(n) or ""
@@ -1383,7 +1443,7 @@ class _Analysis:
             self._guard("permission", self.order)
         if n.kind == "Call" and n.func.kind == "Name" and n.func.name in self.ctx.functions \
                 and self.depth < 2 and self.ctx.functions[n.func.name] is not self.h.func:
-            self._inline_helper(self.ctx.functions[n.func.name], n.args)
+            self._inline_helper(self.ctx.functions[n.func.name], n.args, n)
         info = sink_info(n)
         if info:
             info["order"] = self.order
@@ -1415,7 +1475,9 @@ class _Analysis:
                     if info["category"] == "remove_item" and info["item"] is not None:
                         self.paid_for |= names_in(info["item"]) & self.tainted
                     info["paid_for"] = set(self.paid_for)
-            info["money_read"] = self.money_read_at is not None
+            info["money_read"] = self.money_check_at is not None
+            info["target_player"] = info["target_origin"] in ("source", "client") or (
+                info["target"] is not None and base_name(info["target"]) in self.player_origin)
             info["analysis"] = self
             self.sinks.append(info)
         if _is_db_grant(n):
@@ -1437,9 +1499,32 @@ class _FileContext:
         self.mutable_state = _mutable_state(f)
         self.server_data_helpers: "dict[str, bool]" = {}
         self.player_helpers: "dict[str, Optional[int]]" = {}
+        self._permission_helpers: "dict[str, bool]" = {}
         self.time_helpers = {name for name, fn in self.functions.items()
                              if any(is_call(n) and call_name(n) in _TIME_CALLS for n in walk(fn.body))
                              and any(n.kind == "Return" for n in walk(fn.body))}
+
+    def permission_helper(self, name: str) -> bool:
+        """A local predicate named for an admin/allowlist check whose body
+        actually does one (an ACE/group call, an admin or allowlist table, an
+        identifier compared): isAuthorized(cid). isAllowedItem(item) is not."""
+        fn = self.functions.get(name)
+        if fn is None or not _PERMISSION_HELPER.match(name):
+            return False
+        if name not in self._permission_helpers:
+            evidence = False
+            for n in walk(fn.body):
+                if is_call(n) and final_name(n) in _PERMISSION_CALLS:
+                    evidence = True
+                elif n.kind in ("Name", "Index", "String"):
+                    text = n.name if n.kind == "Name" else (n.value if n.kind == "String" else
+                                                           (n.key.value if n.key is not None and n.key.kind == "String" else ""))
+                    if isinstance(text, str) and _PERMISSION_EVIDENCE.search(text):
+                        evidence = True
+                if evidence:
+                    break
+            self._permission_helpers[name] = evidence
+        return self._permission_helpers[name]
 
 
 # ─── the rules ───────────────────────────────────────────────────────────────
@@ -1477,7 +1562,7 @@ def _amount_role(category: str) -> str:
             "set_job": "grade set"}.get(category, "amount")
 
 
-def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
+def _handler_findings(a: _Analysis, location_bound: bool, qb_inventory: bool = True) -> "list[dict]":
     h = a.h
     fname = h.file.name
     out: "list[dict]" = []
@@ -1540,7 +1625,7 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
                                     f"{h.label} sets a client-chosen job grade via {s['name']}.", "critical"))
         if cat == "remove_item":
             if is_tainted(amount) and "positive" not in flags(amount):
-                if s["name"] == "RemoveItem" and s.get("resource") != "ox_inventory":
+                if qb_inventory and s["name"] == "RemoveItem" and s.get("resource") != "ox_inventory":
                     # qb-inventory's RemoveItem subtracts whatever it is given:
                     # a count of -5 passes its "enough items" check, adds five
                     out.append(_finding("client-trusted-value", fname, s["line"],
@@ -1610,7 +1695,7 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
         # row; a bill or fine paid into a society account is debt by design.
         granted = any(o is not s and o["order"] >= s["order"] and (
             o["category"] in ("add_item", "give_weapon", "set_job")
-            or (o["category"] == "add_money" and o["target_origin"] is not None))
+            or (o["category"] == "add_money" and o.get("target_player")))
             for o in a.sinks) or any(w >= s["order"] for w in a.db_writes)
         if granted:
             where = f"'{account}'" if account else "the account"
@@ -1789,8 +1874,15 @@ def _returns_server_data(fn: Node) -> bool:
             for t, v in zip(n.targets, n.values):
                 if t.kind == "Name" and _client_in(v, tainted):
                     tainted.add(t.name)
+        elif n.kind == "CompoundAssign":
+            if n.target.kind == "Name" and _client_in(n.value, tainted):
+                tainted.add(n.target.name)
         elif n.kind == "Forin" and any(_client_in(x, tainted) for x in n.exprs):
             tainted.update(n.names)
+        elif n.kind == "Fornum" and any(_client_in(x, tainted) for x in (n.start, n.stop, n.step)):
+            return False   # `for i = 1, n do t = t + 100 end`: the client sets the count
+        elif n.kind in ("While", "Repeat") and _client_in(n.cond, tainted):
+            return False   # a loop the client controls can build any value
         elif n.kind == "Return":
             returns.append(n)
     return bool(returns) and not any(_client_in(v, tainted) for r in returns for v in r.values)
@@ -1826,17 +1918,38 @@ def _is_db_write(n: Optional[Node]) -> bool:
     return q.kind == "String" and bool(_DB_WRITE_SQL.match(q.value))
 
 
-_DB_GRANT_SQL = re.compile(   # the SET clause only: `WHERE citizenid = ?` changes no owner
-    r"^\s*(?:INSERT\b|UPDATE\b[^;]*?\bSET\b(?:(?!\bWHERE\b)[^;])*?\b(?:owner|citizenid|identifier|license)\s*=)",
-    re.I)
+_DB_OWNER_UPDATE = re.compile(   # the SET clause only: `WHERE citizenid = ?` changes no owner
+    r"^\s*UPDATE\b[^;]*?\bSET\b(?:(?!\bWHERE\b)[^;])*?\b(?:owner|citizenid|identifier|license)\s*=", re.I)
+_DB_INSERT = re.compile(r"^\s*INSERT\s+(?:IGNORE\s+)?INTO\s+`?(\w+)`?\s*\(([^)]*)\)", re.I)
+_DB_LOG_TABLE = re.compile(r"log|history|statement|transaction|audit|record|stat", re.I)
+_DB_OWNER_COLUMN = re.compile(r"\b(?:owner|citizenid|identifier|license)\b", re.I)
 
 
 def _is_db_grant(n: Optional[Node]) -> bool:
-    """A database write that hands the player something: a new row (a bought
-    vehicle, a property, a license) or an ownership change."""
+    """A database write that hands the player something: a row they own (a
+    bought vehicle, a property, a license) or an ownership change — never a
+    row in a log or history table."""
     if not _is_db_write(n):
         return False
-    return bool(_DB_GRANT_SQL.match(n.args[0].value))
+    q = n.args[0].value
+    if _DB_OWNER_UPDATE.match(q):
+        return True
+    m = _DB_INSERT.match(q)
+    return bool(m) and not _DB_LOG_TABLE.search(m.group(1)) and bool(_DB_OWNER_COLUMN.search(m.group(2)))
+
+
+def _is_db_claim(n: Optional[Node]) -> bool:
+    """A write that succeeds once and then fails, so testing its result is a
+    server-side state gate: a DELETE, or an UPDATE whose WHERE carries more
+    than a key (`... WHERE id = ? AND claimed = 0`). An INSERT into a log, or
+    an UPDATE keyed only by the player, succeeds every time."""
+    if not _is_db_write(n):
+        return False
+    q = n.args[0].value
+    if re.match(r"^\s*DELETE\b[^;]*\bWHERE\b", q, re.I):
+        return True
+    m = re.match(r"^\s*UPDATE\b[^;]*?\bWHERE\b(.*)$", q, re.I | re.S)
+    return bool(m) and bool(re.search(r"\bAND\b|\bIS\s+NULL\b", m.group(1), re.I))
 
 
 def _dynamic_query(e: Optional[Node]) -> bool:
@@ -2458,6 +2571,17 @@ _FRAMEWORK_KEY = {"qbcore": "qbcore", "qb-core": "qbcore", "qb": "qbcore", "esx"
                   "qbox": "qbox", "qbx": "qbox", "qbx_core": "qbox", "standalone": "standalone"}
 
 
+def _qb_inventory_semantics(framework: Optional[str], lua_files: "list[LuaFile]") -> bool:
+    """Whether a RemoveItem here can be qb-inventory's, which adds items for a
+    negative count. Qbox's player.Functions.RemoveItem wraps ox_inventory and
+    ESX's removal raises, both refusing counts below 1."""
+    fw = (framework or "").strip().lower()
+    if fw:
+        return fw == "qbcore"
+    signals = _framework_signals(lua_files)
+    return not (("qbox" in signals or "esx" in signals) and "qbcore" not in signals)
+
+
 def _framework_signals(lua_files: "list[LuaFile]") -> "dict[str, int]":
     """First line each framework's API is used on (qbcore / esx / qbox)."""
     seen: "dict[str, int]" = {}
@@ -2953,13 +3077,14 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
 
     findings: "list[dict]" = []
     location_bound = _location_bound(lua_files)
+    qb_inventory = _qb_inventory_semantics(framework, lua_files)
     handlers = find_handlers(lua_files)
     analyses: "dict[int, _Analysis]" = {}
     contexts = {id(f): _FileContext(f) for f in lua_files if f.ast is not None}
     for h in handlers:
         a = _Analysis(h, contexts[id(h.file)]).run()
         analyses[id(h)] = a
-        findings.extend(_handler_findings(a, location_bound))
+        findings.extend(_handler_findings(a, location_bound, qb_inventory))
         findings.extend(_sql_tainted_findings(a))
     for f in lua_files:
         findings.extend(_file_level_findings(f, lua_files, manifest, resource_name))

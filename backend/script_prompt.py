@@ -24,8 +24,8 @@ exports['qb-inventory']:AddItem/RemoveItem(src, item, amount, slot, info, reason
 booleans; a negative amount ADDS items, so client counts must be >= 1. Popup:
 TriggerClientEvent('qb-inventory:client:ItemBox', src, QBCore.Shared.Items[item],
 'add'|'remove'). QBCore.Functions.AddItem/RemoveItem edit item definitions only.
-Usable: QBCore.Functions.CreateUseableItem(name, function(source, item)) removes the
-item itself. Callbacks: CreateCallback(name, function(source, cb, ...)) calls cb on
+Usable: QBCore.Functions.CreateUseableItem(name, function(source, item)): using does
+not consume it, so the callback must remove the item. Callbacks: CreateCallback(name, function(source, cb, ...)) calls cb on
 every path. Jobs: job.grade.level is a number, job.onduty, job.isboss; SetJob accepts
 a missing grade, so check QBCore.Shared.Jobs[job].grades[tostring(grade)]. Client:
 QBCore.Functions.GetPlayerData() on QBCore:Client:OnPlayerLoaded; live changes arrive
@@ -80,7 +80,8 @@ true, animation = {type = 'anim', dict = d, lib = clip}, onFinish = fn, onCancel
 fn}) does not block: act in onFinish. Vehicles: server
 ESX.OneSync.SpawnVehicle(model, coords, heading, {plate = plate}, function(netId)
 end); ESX ships no key system, so give keys only through the key resource the
-server runs. ESX.RegisterUsableItem callbacks remove the item themselves.
+server runs. ESX.RegisterUsableItem callbacks must remove the item (using does not
+consume it).
 Client: ESX.GetPlayerData(), esx:playerLoaded, esx:onPlayerLogout,
 esx:setAccountMoney and esx:setJob. Hunger/thirst come only from esx_status:onTick
 (data[i].percent). Never TriggerServerEvent('esx:removeInventoryItem'): it drops a

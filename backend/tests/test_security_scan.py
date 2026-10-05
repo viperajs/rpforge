@@ -939,5 +939,134 @@ end)"""
                 self.assertEqual(self.high(bound), [])
 
 
+class ReviewRegressionTest(unittest.TestCase):
+    """Cases a code review of the 2026-10-05 analyser changes found: missed
+    exploits first, then false criticals/highs on correct code."""
+
+    def found(self, server, framework="QBCore"):
+        return {(r, sev) for r, sev in rules(resource(server), framework)}
+
+    def test_item_validator_named_is_allowed_is_not_a_permission(self):
+        found = self.found("""local function isAllowedItem(i) return Config.Items[i] ~= nil end
+RegisterNetEvent('a:sell', function(item, price)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    if not isAllowedItem(item) then return end
+    Player.Functions.AddMoney('cash', price)
+end)""")
+        self.assertIn(("client-trusted-value", "critical"), found)
+
+    def test_helper_looping_over_a_client_count_is_not_server_data(self):
+        found = self.found("""local function payout(n) local t = 0 for i = 1, n do t = t + 100 end return t end
+RegisterNetEvent('a:finish', function(stops)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    Player.Functions.AddMoney('cash', payout(stops))
+end)""")
+        self.assertIn(("client-trusted-value", "critical"), found)
+
+    def test_balance_checked_inside_a_tested_helper(self):
+        found = self.found("""local function hasBank(src, price)
+    local p = QBCore.Functions.GetPlayer(src)
+    return p.PlayerData.money.bank >= price
+end
+RegisterNetEvent('a:buy', function()
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    if not hasBank(src, Config.Price) then return end
+    if not Player.Functions.RemoveMoney('bank', Config.Price) then return end
+    Player.Functions.AddItem('lockpick', 1)
+end)""")
+        self.assertNotIn(("purchase-without-balance-check", "high"), found)
+
+    def test_check_before_a_yield_carries_into_the_helper_that_removes(self):
+        found = self.found("""local function move(src, Target, amount)
+    local Player = QBCore.Functions.GetPlayer(src)
+    Player.Functions.RemoveMoney('cash', amount, 'give')
+    Target.Functions.AddMoney('cash', amount, 'give')
+end
+RegisterNetEvent('a:give', function(targetId, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    amount = tonumber(amount)
+    if not Player or not Target or not amount or amount <= 0 then return end
+    local row = MySQL.single.await('SELECT 1 FROM players WHERE citizenid = ?', { Player.PlayerData.citizenid })
+    if not row then return end
+    if Player.PlayerData.money.cash < amount then return end
+    move(src, Target, amount)
+end)""")
+        self.assertNotIn(("net-event-client-chosen-player", "critical"), found)
+        self.assertNotIn(("client-trusted-value", "high"), found)
+
+    def test_qbox_player_remove_item_wraps_ox_inventory(self):
+        found = self.found("""RegisterNetEvent('a:sell', function(count)
+    local src = source
+    local player = exports.qbx_core:GetPlayer(src)
+    count = tonumber(count)
+    if not player or not count or count > 50 then return end
+    if not player.Functions.RemoveItem('fish', count) then return end
+    exports.qbx_core:AddMoney(src, 'cash', count * Config.FishPrice, 'fish')
+end)""", "Qbox")
+        self.assertNotIn(("client-trusted-value", "high"), found)
+
+    def test_fines_paid_into_a_society_or_logged_are_not_purchases(self):
+        cases = {
+            "esx shared account": ("""RegisterNetEvent('a:fine', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    xPlayer.removeAccountMoney('bank', 250)
+    TriggerEvent('esx_addonaccount:getSharedAccount', 'society_police', function(account) account.addMoney(250) end)
+end)""", "ESX"),
+            "qb-banking plus a log row": ("""RegisterNetEvent('a:bill', function()
+    local Player = exports['qb-core']:GetPlayer(source)
+    if not Player then return end
+    Player.RemoveMoney('bank', 250, 'bill')
+    exports['qb-banking']:AddMoney('police', 250, 'bill')
+    MySQL.insert('INSERT INTO bill_log (citizenid, amount) VALUES (?, ?)', { Player.PlayerData.citizenid, 250 })
+end)""", "QBCore"),
+        }
+        for name, (server, framework) in cases.items():
+            with self.subTest(name):
+                self.assertNotIn(("purchase-without-balance-check", "high"), self.found(server, framework))
+
+    def test_a_log_insert_is_not_a_once_only_claim(self):
+        found = self.found("""RegisterNetEvent('a:claim', function()
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    local id = MySQL.insert.await('INSERT INTO reward_log (cid) VALUES (?)', { Player.PlayerData.citizenid })
+    if id then Player.Functions.AddMoney('cash', 500) end
+end)""")
+        self.assertIn(("reward-no-distance-or-cooldown", "high"), found)
+
+    def test_an_untested_helper_check_guards_nothing(self):
+        server = """local pos = vector3(0.0, 0.0, 0.0)
+local function isNear(src) return #(GetEntityCoords(GetPlayerPed(src)) - pos) < 5.0 end
+RegisterNetEvent('a:pay', function()
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    %s
+    Player.Functions.AddMoney('cash', 500)
+end)"""
+        self.assertIn(("reward-no-distance-or-cooldown", "high"), self.found(server % "isNear(src)"))
+        # tested directly, or through a local tested later: the distance counts
+        for tested in ("if not isNear(src) then return end",
+                       "local near = isNear(src)\n    if not near then return end"):
+            with self.subTest(tested):
+                self.assertNotIn(("reward-no-distance-or-cooldown", "high"), self.found(server % tested))
+
+    def test_printing_the_balance_is_not_a_check(self):
+        found = self.found("""RegisterNetEvent('a:buy', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    print(xPlayer.getAccount('bank').money)
+    xPlayer.removeAccountMoney('bank', 500)
+    xPlayer.addInventoryItem('lockpick', 1)
+end)""", "ESX")
+        self.assertIn(("purchase-without-balance-check", "high"), found)
+
+
 if __name__ == "__main__":
     unittest.main()
