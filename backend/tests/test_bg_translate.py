@@ -81,6 +81,29 @@ class TranslationTest(unittest.TestCase):
         self.assertIn("minimum grade", tr("минимален ранг"))
         self.assertIn("progress bar", tr("прогрес бар"))
 
+    def test_paid_job_vocabulary(self):
+        # These reached the classifier as transliterations ("kurierska job,
+        # dostavyash koleti", "job for boklukchiya") and planned as UTILITY.
+        cases = {
+            "куриерска работа, доставяш колети до къщи": ("courier job", "deliver", "parcels"),
+            "работа доставчик с таблет": ("delivery driver", "tablet"),
+            "работа за боклукчия с худ": ("garbage collector", "HUD"),
+            "таксиметров шофьор": ("taxi driver",),
+            "шофьор на автобус с маршрут и 10 спирки": ("bus driver", "route", "10", "stops"),
+            "дървар работа на смяна": ("lumberjack", "on duty"),
+            "смяната свършва": ("shift",),
+            "гопостал и постоп": ("GoPostal", "PostOP"),
+        }
+        for bg, words in cases.items():
+            out = tr(bg)
+            self.assertNotRegex(out, r"[Ѐ-ӿ]")
+            for word in words:
+                self.assertIn(word, out, out)
+
+    def test_change_still_means_change(self):
+        # "смяна" (a shift) must not take over "смени" (change).
+        self.assertIn("change", tr("смени цвета"))
+
     def test_unknown_words_are_transliterated_not_dropped(self):
         out = tr("искам скрипт за Мездра")
         self.assertNotRegex(out, r"[Ѐ-ӿ]")

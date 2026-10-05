@@ -100,8 +100,8 @@ _NUI_NO = re.compile(
     re.IGNORECASE,
 )
 _NUI_YES = re.compile(
-    r"\bnui\b|\bhud\b|\bmenu\b|\binterface\b|\bui\b|\boverlay\b|\bhtml\b"
-    r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b",
+    r"\bnui\b|\bhud\b|\bmenus?\b|\binterface\b|\bui\b|\boverlay\b|\bhtml\b"
+    r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b",
     re.IGNORECASE,
 )
 _DB_NO = re.compile(

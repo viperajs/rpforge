@@ -19,7 +19,8 @@ These defaults make every generated UI look the same. Do not ship them:
    direction below: HUDs, speedometers and status bars take NEON ESPORTS
    unless the request suggests otherwise; other UIs take the direction that
    fits their theme. Colors, a brand or a reference style named by the user
-   override the direction's tokens.
+   override the direction's tokens, and so does an in-game company's own
+   (GoPostal: blue and white with red; PostOP: beige and brown).
 2. Open style.css with a comment naming the direction, then `:root` tokens for
    the neutrals, one brand accent, a color per displayed value, the font
    stacks, radius, spacing unit and durations. Below that, use only tokens.
@@ -64,7 +65,9 @@ These defaults make every generated UI look the same. Do not ship them:
   (bottom-left) and its health/armour bars, help text (top-left) and
   subtitles (bottom-center) unless you deliberately anchor next to them.
   Panels never overlap each other; notifications, if any, get a corner no
-  other panel uses, even after a configured position change.
+  other panel uses, even after a configured position change. A job's route
+  tracker sits on the right edge, vertically centered, shown all shift.
+- E is the world interaction key: never bind a UI key (open, toggle) to it.
 - Move or hide the minimap (DisplayRadar) only if asked. Hiding only its
   bars (minimap scaleform SETUP_HEALTH_ARMOUR 3) needs a config toggle,
   default off, noting it also hides the GPS distance. Each frame, hide the

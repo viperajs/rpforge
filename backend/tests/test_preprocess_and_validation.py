@@ -94,6 +94,13 @@ class DetectNeedsTest(unittest.TestCase):
     def test_nui_keyword(self):
         self.assertTrue(detect_needs("a menu to pick vehicles")["nui"])
 
+    def test_tablet_is_an_nui(self):
+        # A job tablet is a page; without this a "courier job with a tablet"
+        # planned without a Look & feel block and built in the default look.
+        for text in ("courier job with a tablet", "gopostal job with tablet and levels",
+                     "job menus"):
+            self.assertTrue(detect_needs(text)["nui"], text)
+
     def test_no_nui_wins_over_keyword(self):
         needs = detect_needs("a vehicle menu but no NUI, chat command only")
         self.assertFalse(needs["nui"])

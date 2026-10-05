@@ -775,7 +775,8 @@ def gen_expand_prompt(req: ExpandPromptReq):
         raise HTTPException(status_code=400, detail="idea is empty")
 
     resource_type = prompt_builder_spec.classify_resource_type(idea)
-    system = prompt_builder_spec.build_system_prompt(resource_type, req.framework)
+    system = prompt_builder_spec.build_system_prompt(
+        resource_type, req.framework, shift_job=prompt_builder_spec.is_shift_job(idea))
     user = prompt_builder_spec.build_user_message(idea, req.framework, resource_type)
 
     try:

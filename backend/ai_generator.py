@@ -164,6 +164,9 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
     resource_type = spec.classify_resource_type("\n".join(texts))
+    # A courier, garbage or taxi job also needs its shift's lifecycle in the
+    # plan (start/end, vehicle and keys, GPS, payout on failure).
+    shift_job = spec.is_shift_job("\n".join(texts))
     user = spec.build_user_message(bg["text"], framework, resource_type)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
@@ -178,7 +181,8 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     kwargs = dict(
         model=PLAN_MODEL,
         max_tokens=4096,
-        system=spec.build_system_prompt(resource_type, framework, nui=nui),
+        system=spec.build_system_prompt(resource_type, framework, nui=nui,
+                                        shift_job=shift_job),
         messages=[{"role": "user", "content": user}],
     )
     return kwargs, bg, resource_type

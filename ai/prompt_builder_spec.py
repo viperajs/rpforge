@@ -52,6 +52,20 @@ _DISPLAY_SIGNALS = (
     r"thirst bar", r"voice indicator", r"radio indicator", r"scoreboard",
 )
 
+# Jobs worked along a route or over a shift. Every one of them pays out, so a
+# plan that leaves out the server-side payout rules ships a money exploit;
+# they are economic signals, and their plans also get SHIFT_JOB_RULES.
+_SHIFT_JOB_SIGNALS = (
+    r"deliver(?:y|ies|ing|ed)?", r"go[- ]?postal", r"post[- ]?op",
+    # "postal" alone is the nearest-postal HUD; "logging" alone is Discord logs
+    r"postal (?:job|work(?:er)?|service|route|van|truck)", r"post(?:man|men)",
+    r"mail (?:carrier|delivery|route|truck)",
+    r"courier", r"parcel", r"garbage", r"sanitation", r"trash collect(?:or|ion)",
+    r"taxi", r"cab driver", r"bus driver", r"bus route", r"trucker", r"trucking",
+    r"lumberjack", r"logging (?:job|camp|truck)", r"wood ?cutter", r"recycling",
+    r"electrician",
+)
+
 _ECONOMIC_SIGNALS = (
     r"shop", r"store", r"market", r"sell(?:ing|s)?", r"buy(?:ing|s)?",
     r"purchase", r"price", r"cost", r"pay(?:out|check|ment)?", r"salary",
@@ -60,8 +74,10 @@ _ECONOMIC_SIGNALS = (
     r"drug", r"weed", r"cocaine", r"meth", r"lsd", r"dealer", r"dealing",
     r"casino", r"gambl(?:e|ing)", r"lottery", r"bet(?:ting)?",
     r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
-    r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
+    r"fishing", r"hunting", r"mining", r"farming",
     r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice",
+    r"bill(?:ing|ed)?", r"paid",
+    *_SHIFT_JOB_SIGNALS,
 )
 
 _JOB_SIGNALS = (
@@ -87,7 +103,39 @@ _STAKE_ACTIONS = (
     r"reward", r"earn(?:ing)?", r"steal(?:ing)?",
     r"rob", r"give (?:item|money)", r"remove (?:item|money)", r"craft",
     r"deposit(?:ing)?", r"withdraw(?:al|ing)?", r"transfer(?:ring)?",
+    r"get(?:s|ting)? paid",
 )
+
+# A job the player works — a route, a shift, stops, pay per unit. With one of
+# these a job is paid work even when it also has a HUD or tracker, so "window
+# cleaner job with a route HUD" keeps the economic template instead of a
+# display-only one that forbids server.lua. Emergency and service jobs (police,
+# EMS, mechanic) are excluded: their routes and shifts are not payouts.
+_WORK_JOB_RE = re.compile(r"(?<!\w)jobs?(?!\w)", re.IGNORECASE)
+_WORK_CONTEXT_RE = re.compile(
+    r"(?<!\w)(?:routes?|(?<!press )(?<!hold )shifts?(?![- ]?(?:key|\+|click))"
+    r"|(?:each|every|next|delivery|bus|pickup|drop[- ]?off) stops?"
+    r"|clock(?:ing)?[- ]?(?:in|out)"
+    r"|for (?:money|cash)|per (?:parcel|package|delivery|stop|run|load|bag|fare|trip|"
+    r"customer|route|shift|tree|log|job))(?!\w)",
+    re.IGNORECASE,
+)
+# A worker named instead of the job ("taxi driver with NPC customers").
+_WORKER_RE = re.compile(
+    r"(?<!\w)(?:driver|collector|courier|postman|mail carrier|trucker|lumberjack"
+    r"|electrician)s?(?!\w)", re.IGNORECASE)
+# "your job", "my job", "the player's job": the job a HUD shows, not one the
+# player works.
+_SHOWN_JOB_RE = re.compile(
+    r"(?<!\w)(?:your|my|their|his|her|current|player'?s?)\s+(?:current\s+)?jobs?(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _is_paid_work(text: str) -> bool:
+    if not _WORK_CONTEXT_RE.search(text) or _JOB_RE.search(text):
+        return False
+    return bool(_WORK_JOB_RE.search(_SHOWN_JOB_RE.sub(" ", text)))
 
 
 def _compile(signals) -> "re.Pattern":
@@ -102,6 +150,7 @@ _ECONOMIC_RE = _compile(_ECONOMIC_SIGNALS)
 _JOB_RE = _compile(_JOB_SIGNALS)
 _UTILITY_RE = _compile(_UTILITY_SIGNALS)
 _STAKE_RE = _compile(_STAKE_ACTIONS)
+_SHIFT_JOB_RE = _compile(_SHIFT_JOB_SIGNALS)
 
 # These can be values displayed by a HUD; naming them does not move funds.
 _DISPLAY_VALUE_SIGNALS = {
@@ -122,6 +171,17 @@ _JOB_ACCESS_RE = re.compile(
 )
 
 
+def is_shift_job(idea: str) -> bool:
+    """Whether an idea is a job the player works along a route or over a
+    shift (courier, garbage, taxi, bus, lumberjack ...). Such a plan gets
+    SHIFT_JOB_RULES on top of the economic template."""
+    text = idea or ""
+    if _is_paid_work(text):
+        return True
+    return bool(_SHIFT_JOB_RE.search(text)
+                and (_WORK_JOB_RE.search(text) or _WORKER_RE.search(text)))
+
+
 def classify_resource_type(idea: str) -> str:
     """Classify a rough idea into exactly one resource type.
 
@@ -135,7 +195,7 @@ def classify_resource_type(idea: str) -> str:
     economic = bool(_ECONOMIC_RE.search(text))
     job = bool(_JOB_RE.search(text))
     utility = bool(_UTILITY_RE.search(text))
-    stake = bool(_STAKE_RE.search(text))
+    stake = bool(_STAKE_RE.search(text)) or _is_paid_work(text)
 
     if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake):
         return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
@@ -251,6 +311,31 @@ Do not add an "Items involved" section, money handling, a job gate, or
 server-side validation unless the command actually moves money or items or
 grants access to something.""",
 }
+
+
+# Added to the ECONOMIC template for a job worked along a route or over a
+# shift. The shop/heist template asks for none of this, and a generated
+# GoPostal job without it failed on a real server: no way to end the shift,
+# no keys for the van, no GPS to the next stop, the payout lost on a crash,
+# tables nobody imported and a hard qb-target dependency.
+SHIFT_JOB_RULES = """THIS IS A JOB WORKED ALONG A ROUTE OR OVER A SHIFT. The prompt also states:
+- How a shift starts (where, and the key, target or command) and how it ends:
+  finished, quit early, vehicle destroyed or lost, player dead or disconnected.
+- The work vehicle, if any: model, spawn point, a free-spot check, and its keys
+  given through the server's key resource detected at start (qb-vehiclekeys,
+  qbx_vehiclekeys or another), falling back to unlocked doors.
+- What the player carries between vehicle and stop (prop and animation), if
+  anything, and that it is taken from the vehicle at the stop.
+- A GPS waypoint to every stop and back to the depot, cleared when the shift ends.
+- How many stops, and the payout: SERVER-SIDE from the server's own count of
+  completed stops (never a client total), paid once at the end or per stop
+  as the idea says, and what a shift that fails pays (nothing, or the stops
+  done).
+- Persistence (levels, XP, stats) only if the idea needs it, with the tables
+  created at resource start (CREATE TABLE IF NOT EXISTS), never a manual import.
+- Interaction through ox_target, qb-target or interact, whichever is started,
+  with a key-prompt fallback, never a hard dependency.
+This block may add up to 100 words to the word limit."""
 
 
 # ─── Rules that apply to every type ───────────────────────────────────────────
@@ -373,15 +458,21 @@ has these dashed lines, each with concrete values (never just "modern",
   for one. HUDs, speedometers and status bars default to NEON ESPORTS;
   otherwise pick the direction that fits the resource's theme. If the user
   described a style, colors, a brand or a reference, follow theirs instead.
+  A job for an in-game company takes that company's colors (GoPostal: blue
+  and white with red; PostOP: beige and brown).
 - Palette: background, panel, text, muted and accent as hex, plus one hex for
   each displayed value that has its own color (health, armor, ...).
 - Type: the Google Fonts family and weights for headings, numerals and body.
 - Shape: radius, cut or skew, border style, and 2-3 signature details.
 - Placement: where each element sits on screen (clear of the minimap,
-  bottom-left, unless anchored next to it) and when it hides.
+  bottom-left, unless anchored next to it) and when it hides. A job's route
+  tracker (current stop, stops done, pay so far) sits on the right edge,
+  vertically centered, and stays visible for the whole shift.
+- Keys: every key the UI uses (open, toggle, close). Never E, the world
+  interaction key, for anything but interacting at a stop.
 - Motion: durations and what animates (value changes, low-value warning,
   open and close).
-This block may add up to 110 words to the word limit."""
+This block may add up to 130 words to the word limit."""
 
 _directions_cache: "list[str]" = []
 
@@ -425,15 +516,19 @@ that type's template and no other — do not add sections it excludes."""
 
 
 def build_system_prompt(resource_type: str, framework: Optional[str] = None,
-                        nui: bool = False) -> str:
+                        nui: bool = False, shift_job: bool = False) -> str:
     """Assemble the Prompt Builder's system prompt for one classified idea:
-    role → the winning type's template → universal rules → that framework's
+    role → the winning type's template (plus SHIFT_JOB_RULES for an economic
+    route/shift job, `is_shift_job`) → universal rules → that framework's
     verified API signatures → (when the resource has an on-screen UI) the
     Look & feel rules → the output-format rules to end the prompt with."""
     template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
     api = framework_api_reference(framework)
 
-    parts = [ROLE, template, UNIVERSAL_RULES]
+    parts = [ROLE, template]
+    if shift_job and resource_type == ECONOMIC:
+        parts.append(SHIFT_JOB_RULES)
+    parts.append(UNIVERSAL_RULES)
     if api:
         parts.append(
             "VERIFIED FRAMEWORK API — name these exact functions when the prompt "

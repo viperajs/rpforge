@@ -70,5 +70,30 @@ class PlanLookAndFeelTests(unittest.TestCase):
         self.assertIn('Look & feel', system)
 
 
+class PlanShiftJobTests(unittest.TestCase):
+    """_plan_request classifies a paid route job ECONOMIC and adds the shift
+    rules, from the idea and every revision; a tablet is an on-screen UI."""
+
+    def plan(self, idea, **kw):
+        kwargs, _, rtype = ai._plan_request(idea, kw.pop('framework', 'QBCore'), **kw)
+        return kwargs['system'], rtype
+
+    def test_gopostal_job_with_a_tablet(self):
+        system, rtype = self.plan('QBCore GoPostal job with levels and a tablet')
+        self.assertEqual(rtype, 'ECONOMIC')
+        self.assertIn('THIS IS A JOB WORKED ALONG A ROUTE OR OVER A SHIFT', system)
+        self.assertIn('Look & feel', system)
+
+    def test_bulgarian_courier_job(self):
+        system, rtype = self.plan('куриерска работа с таблет, доставяш колети до къщи')
+        self.assertEqual(rtype, 'ECONOMIC')
+        self.assertIn('THIS IS A JOB WORKED ALONG A ROUTE OR OVER A SHIFT', system)
+        self.assertIn('Look & feel', system)
+
+    def test_a_shop_does_not_get_the_shift_rules(self):
+        system, _ = self.plan('weapon shop with an NUI menu')
+        self.assertNotIn('THIS IS A JOB WORKED ALONG A ROUTE OR OVER A SHIFT', system)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

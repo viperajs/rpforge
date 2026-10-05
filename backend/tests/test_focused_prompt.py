@@ -119,8 +119,10 @@ class NuiDesignModuleTest(unittest.TestCase):
         # The direction catalog, the FiveM rendering facts and the craft rules.
         # Raise deliberately, never to silence a failure. 6500 -> 6800
         # (2026-10-04): HUD layout and real stat sources moved here from the
-        # common prompt (measured 6683).
-        self.assertLess(len(module.encode()), 6800)
+        # common prompt (measured 6683). 6800 -> 7100 (2026-10-05): job
+        # trackers on the right edge, no UI key on E, in-game company colors
+        # (measured 6947).
+        self.assertLess(len(module.encode()), 7100)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):
@@ -148,6 +150,15 @@ class NuiDesignModuleTest(unittest.TestCase):
         # max-health values from showing -5%, 150% or NaN.
         self.assertIn('(GetEntityHealth - 100) / (GetEntityMaxHealth - 100) * 100 clamped 0-100', text)
         self.assertIn('0 when IsEntityDead (female max is 175)', text)
+
+    def test_module_carries_the_job_tracker_rules(self):
+        # A generated GoPostal job put its tracker where the minimap and help
+        # text sit, bound the tablet to E (which the stops use) and ignored
+        # the company's colors.
+        text = ' '.join(nui_design_prompt().split())
+        self.assertIn("route tracker sits on the right edge, vertically centered", text)
+        self.assertIn('E is the world interaction key: never bind a UI key', text)
+        self.assertIn('GoPostal: blue and white with red; PostOP: beige and brown', text)
         # proximity is a table {index, distance, mode}, nil before Mumble.
         self.assertIn('LocalPlayer.state.proximity is a table {index, distance, mode}, '
                       'nil until Mumble connects', text)

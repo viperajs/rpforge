@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
 
 from prompt_builder_spec import (  # noqa: E402
     DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY,
-    LOOK_RULES, OUTPUT_FORMAT_RULES, TYPE_LABELS, UNIVERSAL_RULES,
+    LOOK_RULES, OUTPUT_FORMAT_RULES, SHIFT_JOB_RULES, TYPE_LABELS, UNIVERSAL_RULES,
     build_system_prompt, build_user_message, classify_resource_type,
-    ensure_output_format, framework_api_reference, nui_directions,
+    ensure_output_format, framework_api_reference, is_shift_job, nui_directions,
 )
 
 
@@ -113,6 +113,85 @@ class ClassificationTest(unittest.TestCase):
     def test_unknown_idea_falls_back_to_utility(self):
         self.assertEqual(classify_resource_type("something cool for my server"), UTILITY)
         self.assertEqual(classify_resource_type(""), UTILITY)
+
+
+class PaidJobClassificationTest(unittest.TestCase):
+    """The 2026-10-05 plan review: 10 of 17 paid-job ideas planned as UTILITY
+    (no server-side payout rules), DISPLAY-ONLY (server.lua forbidden) or
+    JOB-GATED (no money rules). A paid job is ECONOMIC, HUD or not."""
+
+    PAID_JOBS = (
+        "QBCore gopostal job with nui tablet", "gopostal job", "postop job with a tablet",
+        "courier job: deliver parcels to houses, get paid per parcel",
+        "garbage collector job", "garbage job with a HUD tracker",
+        "taxi job with NPC customers", "bus driver job with a route tracker UI",
+        "lumberjack job", "mechanic job billing customers",
+        "GoPostal delivery job with levels", "pizza delivery job",
+        "electrician job fixing boxes for money",
+        # No job noun the classifier knows: the route, the shift or the pay
+        # per stop makes it paid work, HUD or not.
+        "window cleaner job with a route HUD", "newspaper job, paid per stop",
+        "newspaper job with a route HUD",
+    )
+
+    def test_paid_jobs_are_economic(self):
+        for idea in self.PAID_JOBS:
+            with self.subTest(idea=idea):
+                self.assertEqual(classify_resource_type(idea), ECONOMIC)
+
+    def test_review_ideas_that_were_already_right_stay_right(self):
+        for idea, rtype in (("tow truck job", JOB_GATED), ("police HUD", DISPLAY_ONLY),
+                            ("speedometer HUD", DISPLAY_ONLY), ("job center menu", UTILITY)):
+            with self.subTest(idea=idea):
+                self.assertEqual(classify_resource_type(idea), rtype)
+
+    def test_route_and_shift_words_alone_do_not_make_paid_work(self):
+        # Emergency jobs' routes and shifts are not payouts; the job a HUD
+        # shows is not one the player works; Shift the key is not a shift.
+        for idea, rtype in (("police patrol route HUD", DISPLAY_ONLY),
+                            ("ems shift tracker HUD", DISPLAY_ONLY),
+                            ("HUD showing your job and shift time", DISPLAY_ONLY),
+                            ("HUD that stops showing your job when paused", DISPLAY_ONLY),
+                            ("press shift to open the job menu", UTILITY),
+                            # nearest-postal HUDs and Discord logging
+                            ("nearest postal HUD", DISPLAY_ONLY),
+                            ("HUD showing street name and postal code", DISPLAY_ONLY),
+                            ("discord logging for admin commands", UTILITY),
+                            ("GPS route HUD that works with any framework", DISPLAY_ONLY),
+                            ("a /setjob command that runs server-side", UTILITY),
+                            ("admin command to set a player's job", UTILITY)):
+            with self.subTest(idea=idea):
+                self.assertEqual(classify_resource_type(idea), rtype)
+
+    def test_shift_jobs(self):
+        for idea in ("gopostal job", "courier job: deliver parcels to houses",
+                     "garbage job with a HUD tracker", "taxi driver with NPC customers",
+                     "bus driver job with a route tracker UI", "lumberjack job",
+                     "pizza delivery job", "window cleaner job with a route HUD"):
+            with self.subTest(idea=idea):
+                self.assertTrue(is_shift_job(idea))
+        for idea in ("weapon shop", "fishing job with payouts", "drug delivery to NPCs",
+                     "mechanic job billing customers", "police HUD", "custom hud"):
+            with self.subTest(idea=idea):
+                self.assertFalse(is_shift_job(idea))
+
+    def test_shift_job_rules_join_only_the_economic_template(self):
+        prompt = build_system_prompt(ECONOMIC, "QBCore", shift_job=True)
+        self.assertIn(SHIFT_JOB_RULES, prompt)
+        self.assertLess(prompt.index("RESOURCE TYPE: ECONOMIC"), prompt.index(SHIFT_JOB_RULES))
+        self.assertLess(prompt.index(SHIFT_JOB_RULES), prompt.index(UNIVERSAL_RULES))
+        for rtype in (DISPLAY_ONLY, JOB_GATED, UTILITY):
+            self.assertNotIn(SHIFT_JOB_RULES, build_system_prompt(rtype, "QBCore", shift_job=True))
+        # Every other plan's prompt is unchanged.
+        self.assertNotIn(SHIFT_JOB_RULES, build_system_prompt(ECONOMIC, "QBCore"))
+
+    def test_shift_job_rules_cover_what_broke_the_gopostal_build(self):
+        text = " ".join(SHIFT_JOB_RULES.split())
+        for needle in ("how it ends", "keys", "qb-vehiclekeys", "GPS waypoint to every stop",
+                       "never a client total", "what a shift that fails pays",
+                       "CREATE TABLE IF NOT EXISTS", "ox_target, qb-target or interact",
+                       "never a hard dependency", "add up to 100 words"):
+            self.assertIn(needle, text)
 
 
 class TemplateTest(unittest.TestCase):
@@ -218,6 +297,14 @@ class LookAndFeelTest(unittest.TestCase):
             with_ui = build_system_prompt(rtype, "QBCore", nui=True)
             self.assertIn(LOOK_RULES, with_ui)
             self.assertIn("NEON ESPORTS", with_ui)
+
+    def test_job_tracker_keys_and_company_colors(self):
+        text = " ".join(LOOK_RULES.split())
+        self.assertIn("route tracker (current stop, stops done, pay so far) sits on the "
+                      "right edge, vertically centered, and stays visible for the whole shift",
+                      text)
+        self.assertIn("Never E, the world interaction key", text)
+        self.assertIn("GoPostal: blue and white with red; PostOP: beige and brown", text)
 
     def test_format_rules_still_end_the_prompt(self):
         prompt = build_system_prompt(DISPLAY_ONLY, "ESX", nui=True)
@@ -355,6 +442,13 @@ class EndpointTest(unittest.TestCase):
         self.assertIn("NOT inventory", system)
         self.assertNotIn("RESOURCE TYPE: ECONOMIC", system)
 
+    def test_shift_job_gets_the_shift_rules(self):
+        body, system = self._post("garbage job with a HUD tracker")
+        self.assertEqual(body["resource_type"], "ECONOMIC")
+        self.assertIn(SHIFT_JOB_RULES, system)
+        _, system = self._post("weapon shop")
+        self.assertNotIn(SHIFT_JOB_RULES, system)
+
     def test_output_format_rules_are_appended_to_the_prompt(self):
         body, _ = self._post("custom hud")
         self.assertIn("=== filename.ext ===", body["prompt"])
@@ -386,6 +480,24 @@ class BulgarianEndToEndTest(unittest.TestCase):
         # request must not acquire on its way through the pipeline.
         self.assertIn('an "Items involved" section — HUD elements', system)
         self.assertIn("any server-side validation", system)
+
+
+class BulgarianPaidJobTest(unittest.TestCase):
+    """Bulgarian paid-job ideas reached the classifier as transliterations
+    ("kurierska job, dostavyash koleti") and planned as UTILITY or DISPLAY-ONLY."""
+
+    def test_bulgarian_paid_jobs_are_economic_shift_jobs(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+
+        for idea in ("куриерска работа, доставяш колети до къщи",
+                     "работа доставчик с таблет", "работа за боклукчия с худ",
+                     "гопостал работа", "таксиметров шофьор с NPC клиенти",
+                     "шофьор на автобус с маршрут", "дървар работа"):
+            with self.subTest(idea=idea):
+                english = to_english(idea)["text"]
+                self.assertEqual(classify_resource_type(english), ECONOMIC, english)
+                self.assertTrue(is_shift_job(english), english)
 
 
 if __name__ == "__main__":
