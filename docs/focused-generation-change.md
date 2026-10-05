@@ -61,3 +61,41 @@ and the planner read it). The focused-prompt log line now reads
 `scriptforge.prompt mode=focused framework=... nui=True|False bytes=...`, with
 bytes counting both system blocks.
 
+
+## Follow-up (2026-10-05): job resources (qb-gopostal)
+
+A QBCore GoPostal job built by ScriptForge would not start on a real server,
+and once it started it could not run a route. The causes in RP Forge:
+
+- The planner classified "QBCore gopostal job with nui tablet" as UTILITY and
+  "garbage job with a HUD tracker" as DISPLAY-ONLY, whose template forbids a
+  server.lua. Paid civilian jobs now count as an economic stake, including any
+  "<noun> job" and Bulgarian "job for <noun>"; the ECONOMIC template says the
+  server owns the route, the vehicle and the per-stop pay. The preprocess
+  resource-type table matches route jobs before HUD, garage and shop.
+- The build hard-depended on darktrovx's `interact`, which the server did not
+  have. The compact prompt now detects ox_target / qb-target at runtime and
+  falls back to a prompt; runtime-detected resources are not dependencies, and
+  the `manifest-undeclared-dependency` rule no longer asks for them.
+- Its tables lived only in `sql/install.sql`. Builds create their tables on
+  start (the persistence hint used to ask for a ready-to-import file), and the
+  README says there is nothing to import when they do.
+- No server console output for a failed start, a van keyed for a plate the
+  client had not received yet, a weapon left in hand while carrying. Each is
+  a compact-prompt rule now; the framework profiles name the key export
+  (qb-vehiclekeys 1.6 `GiveKeys(src, plate)`, qbx_vehiclekeys
+  `GiveKeys(src, vehicle)`).
+- The tracker sat top-centre, appeared only on E (the interaction key and the
+  horn), showed "Paid to bank" when AddMoney threw and wore an orange that has
+  nothing to do with GoPostal. The NUI design module has a "Jobs and route
+  trackers" section, and plans place trackers and use company colors.
+- The README never said the `gopostal` job had to be added to
+  `qb-core/shared/jobs.lua`, and ox_lib downloaded as source ("Unable to load
+  UI") took `interact` down with it. Generated READMEs now carry a Job Setup
+  section for jobs the framework does not ship and point ox_lib / oxmysql to
+  their release zips.
+
+Prompt sizes: the common prompt is about 12.5 KB (ESX 12460 bytes, budget
+12500, was 11200); the NUI module is 7692 bytes (budget 7800). Not measured:
+how real builds of job resources change on each tier. No paid model call was
+made for this change.
