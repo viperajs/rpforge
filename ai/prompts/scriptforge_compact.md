@@ -21,8 +21,8 @@ creates README.md; do not generate another README file.
 Use fx_version 'cerulean' and game 'gta5'. Declare every referenced script, NUI
 asset and required dependency. Include only actual dependencies. Use server and
 client natives on the correct side. OneSync: never write `onesync 'on'` (ignored
-metadata). When server code uses GetPlayerPed/GetEntityCoords, declare:
-dependencies { 'qb-core', '/onesync' }. Keep secrets
+metadata). When server code uses GetPlayerPed/GetEntityCoords, list '/onesync' in
+dependencies next to the framework resource. Keep secrets
 server-side, never in shared config or NUI. No external CDN or build step unless
 requested. Return all assets that are needed to run the resource.
 

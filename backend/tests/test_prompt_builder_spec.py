@@ -192,7 +192,10 @@ class TemplateTest(unittest.TestCase):
         econ = self._sys(ECONOMIC)
         self.assertIn("result is checked", econ)
         self.assertIn("BEFORE anything is granted", econ)
-        self.assertIn("ESX returns nothing", econ)
+        # Bank goes negative in QBCore (-5000) and Qbox (no floor); ESX never
+        # checks: the plan asks for a balance read, not just the boolean.
+        self.assertIn("go negative instead of failing", econ)
+        self.assertIn("balance is read and checked first", econ)
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
 

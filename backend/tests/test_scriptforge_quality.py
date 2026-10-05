@@ -205,9 +205,10 @@ class UncheckedRemoveThenAddTest(unittest.TestCase):
         self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
 
     def test_esx_balance_gated_removal_passes(self):
-        # ESX removal APIs return nothing, so the documented guard is a
-        # balance read gated *before* the removal. Flagging this would push
-        # the model to test an always-nil return value.
+        # ESX removals never check the balance (true even into the negative,
+        # nil under ox_inventory), so the documented guard is a balance read
+        # gated *before* the removal. Flagging this would push the model to
+        # test a return value that proves nothing.
         lua = (
             "RegisterNetEvent('shop:buy', function()\n"
             "    local xPlayer = ESX.GetPlayerFromId(source)\n"
@@ -491,8 +492,10 @@ class SystemPromptRulesTest(unittest.TestCase):
 
     # ── FRAMEWORK API REFERENCE (verified signatures) ─────────────────────
     # These assert the exact signatures taken from the official docs
-    # (docs.qbox.re, qbcore.net/docs, docs.esx-framework.org). A drift here
-    # means ScriptForge starts emitting APIs that do not exist on a real
+    # (docs.qbox.re, qbcore.net/docs, docs.esx-framework.org) and, since
+    # 2026-10-05, from the frameworks' source (qb-core 9b3cddc, qbx_core
+    # 1825a3c, es_extended 1.15.2 fe59ca0, qb-banking, qb-inventory). A drift
+    # here means ScriptForge starts emitting APIs that do not exist on a real
     # server, which is the top source of "attempt to call a nil value".
 
     def test_framework_api_reference_section_present(self):
@@ -511,10 +514,25 @@ class SystemPromptRulesTest(unittest.TestCase):
             "Player.Functions.GetMoney(type)",
             "Player.Functions.SetMoney(type, amount, reason)",
             "Player.Functions.SetJob(name, gradeNumber)",
-            "exports['qb-management']:AddMoney(jobName, amount)",
-            "exports['qb-banking']:AddMoney(accountName, amount, reason)",
+            "exports['qb-banking']:AddMoney(jobName, amount, reason)",
+            "GetAccountBalance(jobName)",
+            "exports['qb-inventory']:AddItem(src, item, amount, slot, info, reason)",
+            "TriggerClientEvent('qb-inventory:client:ItemBox', src, QBCore.Shared.Items[item]",
+            "QBCore.Functions.CreateUseableItem(name, function(source, item) ... end)",
+            "RegisterNetEvent('QBCore:Client:OnPlayerUpdated', function(key, val) end)",
         ):
             self.assertIn(sig, self.prompt, sig)
+        # qb-management's only exports are client menu hooks; society money is
+        # qb-banking's (qb-management client/cl_boss.lua:20,26, qb-banking
+        # server.lua:114,136,152). The old export is a runtime error.
+        self.assertNotIn("exports['qb-management']:AddMoney", self.prompt)
+        self.assertIn("qb-management has no money exports", self.prompt)
+        # Bank goes to MinusLimit (-5000) instead of failing (qb-core config.lua:11-12).
+        self.assertIn("Bank is different: it may go negative down to", self.prompt)
+        self.assertIn("if Player.PlayerData.money.bank < price", self.prompt)
+        # qb-inventory RemoveItem: `if have < amount` then subtracts — -5 adds five.
+        self.assertIn("RemoveItem with a negative amount ADDS items", self.prompt)
+        self.assertIn("edit the shared item\n**definitions**", self.prompt)
         # RemoveMoney's boolean return has to be called out as checkable.
         self.assertIn("**returns a boolean**", self.prompt)
         # black_money is an ESX account — never QBCore's.
@@ -532,6 +550,17 @@ class SystemPromptRulesTest(unittest.TestCase):
         self.assertIn("there is NO core object", self.prompt)
         self.assertIn("**Job grades are NUMBERS in Qbox**", self.prompt)
         self.assertIn("Never `qb-inventory`", self.prompt)
+        # dontAllowMinus = { 'cash', 'crypto' } and no floor (qbx_core
+        # config/server.lua:9): the guard reads the balance before RemoveMoney.
+        self.assertIn("**Bank has no floor in Qbox.**", self.prompt)
+        self.assertIn("if player.PlayerData.money.bank < price\n    or not exports.qbx_core:RemoveMoney(src, 'bank'",
+                      self.prompt)
+        for sig in ("lib.callback.await(name, false, ...)", "the 2nd argument is a rate-limit delay",
+                    "exports.qbx_core:CreateUseableItem(name, function(source, item) ... end)",
+                    "pcall(qbx.spawnVehicle", "exports.qbx_vehiclekeys:GiveKeys(src, veh)",
+                    "exports['Renewed-Banking']:addAccountMoney(job, amount)",
+                    "a string is read as a citizenid"):
+            self.assertIn(sig, self.prompt, sig)
         # No stale claim that a Qbox player object's money Functions are an
         # equally valid path — the exports are the documented API.
         self.assertNotIn("also `player.Functions.AddMoney(", self.prompt)
@@ -547,9 +576,18 @@ class SystemPromptRulesTest(unittest.TestCase):
             "xPlayer.getAccount('bank').money",
         ):
             self.assertIn(sig, self.prompt, sig)
-        # ESX job grade is a number, and the legacy wrappers are banned.
+        # ESX job grade is a number, and the cash shortcuts are not emitted.
         self.assertIn("`xPlayer.job.grade` (**NUMBER**)", self.prompt)
-        self.assertIn("legacy back-compat wrappers — **do not emit them**", self.prompt)
+        self.assertIn("cash-only shortcuts — **do not emit them**", self.prompt)
+        self.assertNotIn("legacy back-compat wrappers", self.prompt)
+        # removeAccountMoney subtracts and returns true even into the negative
+        # (es_extended server/classes/player.lua:469-482).
+        self.assertIn("**ESX removals never check the balance.**", self.prompt)
+        for sig in ("xPlayer.canCarryItem(name, count)` BEFORE `xPlayer.addInventoryItem(name, count)",
+                    "if ESX.DoesJobExist(job, grade) then xPlayer.setJob(job, grade) end",
+                    "ESX.Progressbar(label, ms, { FreezePlayer = true, onFinish = fn, onCancel = fn })",
+                    "esx_addonaccount:getSharedAccount", "esx:removeInventoryItem"):
+            self.assertIn(sig, self.prompt, sig)
         self.assertNotIn("`xPlayer.addMoney` / `xPlayer.removeMoney` / `xPlayer.getMoney`", self.prompt)
 
     def test_standalone_identity_and_persistence(self):
@@ -562,10 +600,9 @@ class SystemPromptRulesTest(unittest.TestCase):
 
     def test_cross_framework_money_gate_rule(self):
         self.assertIn("CROSS-FRAMEWORK RULE — gate every reward on the charge", self.prompt)
-        self.assertIn(
-            "QBCore and Qbox return booleans — check them. ESX returns nothing —",
-            self.prompt,
-        )
+        self.assertIn("QBCore and Qbox return booleans — check them. But bank in QBCore (to\n"
+                      "-5000) and Qbox (no floor) and every ESX account go negative instead of failing",
+                      self.prompt)
         # And the pre-submit checklist enforces it.
         self.assertIn("**Every reward is gated on the charge succeeding?**", self.prompt)
 

@@ -629,10 +629,10 @@ if not removed then return end  -- removal failed, do NOT pay
 Player.Functions.AddMoney('cash', total, 'sale')  -- QBCore accounts: cash / bank / crypto
 ```
 
-**ESX is the one exception, and only because its removal APIs return nothing.**
-`xPlayer.removeAccountMoney` / `xPlayer.removeInventoryItem` return no value, so
-capturing them gives you `nil` and the reward never fires. Gate the other way
-round — read the balance or item count and check it *before* removing:
+**ESX is the one exception, because its removal result proves nothing.**
+`xPlayer.removeAccountMoney` never checks the balance: it returns `true` even when
+the account goes negative (and nothing at all under ox_inventory). Gate the other
+way round — read the balance or item count and check it *before* removing:
 ```lua
 local account = xPlayer.getAccount('bank')
 if not account or account.money < price then return end   -- gate BEFORE removing
@@ -688,7 +688,7 @@ The user message will end with `IMPORTANT: Only list resources in fxmanifest.lua
 - `player.PlayerData.job.grade.level` → `xPlayer.job.grade` (a NUMBER on both)
 - `player.PlayerData.job.onduty` → `xPlayer.job.onDuty ~= false` — current ESX Legacy sets `job.onDuty`; older ESX has no such field and the check then passes. Never drop an on-duty check.
 - `player.PlayerData.citizenid` → `xPlayer.identifier`
-- `local removed = Player.Functions.RemoveItem(item, n)` (returns a boolean) → read `xPlayer.getInventoryItem(item)` and require `.count >= n` first, then `xPlayer.removeInventoryItem(item, n)` (returns nothing)
+- `local removed = Player.Functions.RemoveItem(item, n)` (returns a boolean) → read `xPlayer.getInventoryItem(item)` and require `.count >= n` first, then `xPlayer.removeInventoryItem(item, n)` (its return differs between the default inventory and ox_inventory, so the count check is the gate)
 - `TriggerClientEvent('QBCore:Notify', src, msg, type)` → `TriggerClientEvent('esx:showNotification', src, msg, type)` — `'primary'` → `'info'`; `'success'` / `'error'` stay
 - `exports['qb-core']:GetCoreObject()` → the ESX dual-compat import (FRAMEWORK API REFERENCE → ESX), at the top of the file, never inside `if GetResourceState('es_extended') == 'started'`
 - fxmanifest.lua: `qb-core` → `es_extended` in `dependencies` — the dependency is what makes es_extended start first
@@ -887,7 +887,9 @@ Everything above (the negative examples, the 11 Hard Rules, the database decisio
 ## FRAMEWORK API REFERENCE (verified — overrides everything else)
 
 Every signature below was checked against the official documentation
-(docs.qbox.re, qbcore.net/docs, docs.esx-framework.org). **If any other part of
+(docs.qbox.re, qbcore.net/docs, docs.esx-framework.org) and, on 2026-10-05,
+against the frameworks' own source (qb-core 1.3.0, qbx_core 1.24.0, es_extended
+1.15.2, ox_lib, ox_inventory, qb-inventory, qb-banking). **If any other part of
 this prompt, any reference example, or your own recollection disagrees with a
 signature in this section, this section wins.** Never emit a framework function
 that is not listed here or documented officially — a plausible-looking invented
@@ -912,14 +914,26 @@ local QBCore = exports['qb-core']:GetCoreObject()
 | Read money | `Player.Functions.GetMoney(type)` |
 | Set money | `Player.Functions.SetMoney(type, amount, reason)` |
 | Job | `Player.PlayerData.job.name` (string), `Player.PlayerData.job.grade.level` (**NUMBER**), `Player.PlayerData.job.onduty` (boolean) |
-| Set job | `Player.Functions.SetJob(name, gradeNumber)` — grade is a NUMBER |
-| Society funds | `exports['qb-management']:AddMoney(jobName, amount)` |
-| Banking account | `exports['qb-banking']:AddMoney(accountName, amount, reason)` |
+| Set job | `Player.Functions.SetJob(name, gradeNumber)` — grade is a NUMBER; returns true even for a grade the job lacks, so check `QBCore.Shared.Jobs[name].grades[tostring(grade)]` first |
+| Society funds | `exports['qb-banking']:AddMoney(jobName, amount, reason)`, `RemoveMoney(jobName, amount, reason)`, `GetAccountBalance(jobName)` — RemoveMoney checks neither balance nor sign: compare `GetAccountBalance` first. qb-management has no money exports |
+| Items | `Player.Functions.AddItem(item, amount, slot, info)` / `Player.Functions.RemoveItem(item, amount, slot)` (added by qb-inventory), or `exports['qb-inventory']:AddItem(src, item, amount, slot, info, reason)` / `RemoveItem(src, item, amount, slot, reason)` — booleans. **RemoveItem with a negative amount ADDS items: require amount >= 1** |
+| Item popup | `TriggerClientEvent('qb-inventory:client:ItemBox', src, QBCore.Shared.Items[item], 'add' \| 'remove', amount)` |
+| Usable item | `QBCore.Functions.CreateUseableItem(name, function(source, item) ... end)` — using does not consume it: remove it yourself |
+| Callbacks | server `QBCore.Functions.CreateCallback(name, function(source, cb, ...) cb(result) end)` — call `cb` on every path; client `QBCore.Functions.TriggerCallback(name, function(result) end, ...)` |
+| Live player data (client) | `RegisterNetEvent('QBCore:Client:OnPlayerUpdated', function(key, val) end)` — money, metadata and job changes arrive here; current qb-core fires `QBCore:Player:SetPlayerData` only on a full sync (handle both for older cores) |
+| Vehicle keys | client `TriggerEvent('vehiclekeys:client:SetOwner', plate)`; server `exports['qb-vehiclekeys']:GiveKeys(src, plate)` |
 
 Money types are exactly `'cash'`, `'bank'`, `'crypto'`. There is no
 `'black_money'` in QBCore — that is an ESX account.
 
-`RemoveMoney` returns `false` when the player cannot afford it. Gate on it:
+`QBCore.Functions.AddItem` / `QBCore.Functions.RemoveItem` edit the shared item
+**definitions**, not anyone's inventory — never use them to give or take items.
+
+`RemoveMoney` returns `false` when the player cannot afford it in **cash** (or
+crypto). **Bank is different: it may go negative down to
+`QBCore.Config.Money.MinusLimit` (-5000 by default), so `RemoveMoney('bank', price)`
+succeeds for a broke player.** Gate on the boolean, and for bank read the
+balance first:
 ```lua
 local Player = QBCore.Functions.GetPlayer(src)
 if not Player then return end
@@ -929,6 +943,13 @@ if not Player.Functions.RemoveMoney('cash', price, 'shop-purchase') then
     return
 end
 Player.Functions.AddItem('water_bottle', 1)   -- only after the charge succeeded
+
+-- paying by bank: the balance check is what refuses a broke player
+if Player.PlayerData.money.bank < price
+    or not Player.Functions.RemoveMoney('bank', price, 'shop-purchase') then
+    TriggerClientEvent('QBCore:Notify', src, 'Not enough money in the bank', 'error')
+    return
+end
 ```
 
 ### Qbox (`qbx_core`) — there is NO core object
@@ -949,20 +970,34 @@ Qbox. Every server call is an `exports.qbx_core` export; the client reads
 | Remove / set / read money | `exports.qbx_core:RemoveMoney(src, type, amount, reason)`, `SetMoney(...)`, `GetMoney(src, type)` — same shape |
 | Metadata | `exports.qbx_core:GetMetadata(src, key)` / `exports.qbx_core:SetMetadata(src, key, value)` |
 | Player state (hunger/thirst/stress) | `Player(src).state:set('hunger', value, true)` — statebags, replicated |
-| Notify | `exports.qbx_core:Notify(src, msg, 'inform' \| 'success' \| 'error')` |
+| Notify | `exports.qbx_core:Notify(src, msg, 'inform' \| 'success' \| 'error' \| 'warning')` |
+| Groups | `exports.qbx_core:HasGroup(src, 'police')` or `{ police = 2 }` (grade >= 2) — ignores duty: also check `PlayerData.job.onduty` |
+| Callbacks | server `lib.callback.register(name, function(source, ...) return ... end)`; client `lib.callback.await(name, false, ...)` — the 2nd argument is a rate-limit delay, never data |
+| Items (ox_inventory) | `exports.ox_inventory:CanCarryItem(src, item, count)` BEFORE `AddItem(src, item, count, metadata)` (AddItem ignores weight; returns `success, response`); `RemoveItem(src, item, count, metadata, slot)` returns `true` or `false, reason` |
+| Usable item | define it in `ox_inventory/data/items.lua`, then `exports.qbx_core:CreateUseableItem(name, function(source, item) ... end)`; remove it yourself: `exports.ox_inventory:RemoveItem(source, item.name, 1, nil, item.slot)` |
+| Vehicles | `local ok, netId, veh = pcall(qbx.spawnVehicle, { model = joaat(model), spawnSource = coords, warp = GetPlayerPed(src), props = { plate = plate } })` (needs `'@qbx_core/modules/lib.lua'`); keys `exports.qbx_vehiclekeys:GiveKeys(src, veh)` — the entity, not the plate; fuel `Entity(veh).state.fuel = 100` |
+| Society funds | `exports['Renewed-Banking']:addAccountMoney(job, amount)` / `removeAccountMoney` / `getAccountMoney` — wrap in `pcall`; qbx_management has no money exports |
+
+Pass `src` to qbx_core exports as a **number**: a string is read as a citizenid
+and the call quietly fails.
 
 **Job grades are NUMBERS in Qbox** (`PlayerData.job.grade.level`). Never quote
 them, never compare a grade to a string literal.
 
+**Bank has no floor in Qbox.** `dontAllowMinus` covers only cash and crypto, so
+`RemoveMoney(src, 'bank', price)` returns `true` for a player with $0 and the
+balance goes negative. Read `player.PlayerData.money.bank` before charging bank.
+
 **Stack:** `ox_lib`, `ox_inventory`, `oxmysql`, `ox_target`.
 Never `qb-inventory`, never `QBCore.Shared.Items`.
 
-Guard pattern — nil-check the player, then gate on the boolean:
+Guard pattern — nil-check the player, check the bank balance, then gate on the boolean:
 ```lua
 local player = exports.qbx_core:GetPlayer(src)
 if not player then return end
 
-if not exports.qbx_core:RemoveMoney(src, 'bank', price, 'shop-purchase') then
+if player.PlayerData.money.bank < price
+    or not exports.qbx_core:RemoveMoney(src, 'bank', price, 'shop-purchase') then
     exports.qbx_core:Notify(src, 'Not enough money in the bank', 'error')
     return
 end
@@ -998,18 +1033,29 @@ end
 | Job | `xPlayer.job.name` (string), `xPlayer.job.grade` (**NUMBER**), `xPlayer.job.onDuty` (boolean — current ESX Legacy only; check it as `~= false`) |
 | Identifier | `xPlayer.identifier` |
 | Hunger / thirst (client) | `AddEventHandler('esx_status:onTick', function(data) ... end)` — `data[i].name`, `data[i].percent`; not in `ESX.PlayerData` |
+| Items | `xPlayer.canCarryItem(name, count)` BEFORE `xPlayer.addInventoryItem(name, count)` (no weight check); `xPlayer.removeInventoryItem(name, count)` returns `false` when the player has too few. Counts are integers >= 1: zero or negative raises an error |
+| Set job | `if ESX.DoesJobExist(job, grade) then xPlayer.setJob(job, grade) end` — setJob silently ignores a job or grade that does not exist |
+| Callbacks | server `ESX.RegisterServerCallback(name, function(source, cb, ...) cb(result) end)` — call `cb` on every path; client `ESX.TriggerServerCallback(name, function(result) end, ...)` |
+| Notify | `xPlayer.showNotification(msg, 'info' \| 'success' \| 'error' \| 'warning')`; client `ESX.ShowNotification(msg, type, length)` |
+| Progress bar (client) | `ESX.Progressbar(label, ms, { FreezePlayer = true, onFinish = fn, onCancel = fn })` — returns at once; act in `onFinish` |
+| Usable item | `ESX.RegisterUsableItem(name, function(source) ... end)` — remove the item yourself |
+| Society funds | `TriggerEvent('esx_addonaccount:getSharedAccount', 'society_' .. job, function(account) end)` — check `account.money` before `account.removeMoney(n)` (no checks of its own) |
 
 Functions on the ESX object are callable tables, not Lua functions: guard
 `if not ESX` first, then call them (through `pcall` if they may be missing),
 never check `type(ESX.X) == 'function'`.
 
 `'money'` is the cash-on-hand account, `'bank'` the bank balance,
-`'black_money'` dirty money. `xPlayer.addMoney` / `xPlayer.removeMoney` are
-legacy back-compat wrappers — **do not emit them**; always go through the
-account API so the account is explicit.
+`'black_money'` dirty money — there is no `'cash'` account. `xPlayer.addMoney` /
+`xPlayer.removeMoney` are cash-only shortcuts — **do not emit them**; always go
+through the account API so the account is explicit. Never
+`TriggerServerEvent('esx:removeInventoryItem', ...)`: that event drops the items
+on the ground as a pickup.
 
-**ESX money operations return nothing.** There is no boolean to check, so read
-the account balance first and gate on that:
+**ESX removals never check the balance.** `removeAccountMoney` subtracts what it
+is given and returns `true` (nothing in older ESX and under ox_inventory) — the
+account goes negative. Read the balance first and gate on that, never on the
+return value:
 ```lua
 local xPlayer = ESX.GetPlayerFromId(src)
 if not xPlayer then return end
@@ -1049,10 +1095,12 @@ xPlayer.addInventoryItem('water_bottle', 1)   -- only after the balance check pa
 ### CROSS-FRAMEWORK RULE — gate every reward on the charge
 
 **Money and item removals must be gated on their result before anything is
-granted.** QBCore and Qbox return booleans — check them. ESX returns nothing —
-read the account balance first and gate on that. A payout that runs regardless
+granted.** QBCore and Qbox return booleans — check them. But bank in QBCore (to
+-5000) and Qbox (no floor) and every ESX account go negative instead of failing,
+so read the balance first there and gate on that. A payout that runs regardless
 of whether the charge succeeded is a duplication exploit, and it is the single
-most common bug in generated FiveM money scripts.
+most common bug in generated FiveM money scripts. Item counts from a client are
+integers >= 1: qb-inventory's RemoveItem adds items for a negative count.
 
 ---
 
@@ -2044,8 +2092,8 @@ Apply whenever `Framework: ESX`:
    - `money` — cash on hand (`xPlayer.addAccountMoney('money', n, reason)` / `xPlayer.removeAccountMoney('money', n, reason)` / `xPlayer.getAccount('money').money`)
    - `bank` — bank balance (`xPlayer.addAccountMoney('bank', n, reason)` / `xPlayer.removeAccountMoney('bank', n, reason)` / `xPlayer.getAccount('bank').money`)
    - `black_money` — dirty money (same `...AccountMoney('black_money', n, reason)` pattern)
-   - `xPlayer.addMoney` / `xPlayer.removeMoney` are legacy back-compat wrappers — **do not emit them**; always use the account API.
-   - None of these return a success boolean. Read `xPlayer.getAccount(acct).money` and gate on it *before* removing, then grant the reward.
+   - `xPlayer.addMoney` / `xPlayer.removeMoney` are cash-only shortcuts — **do not emit them**; always use the account API.
+   - None of these checks the balance: `removeAccountMoney` returns `true` (nothing under ox_inventory) even when the account goes negative. Read `xPlayer.getAccount(acct).money` and gate on it *before* removing, then grant the reward.
 
 4. **Framework inventory vs ox_inventory.** If Integrations list `ox_inventory`, use `exports.ox_inventory:AddItem(...)`. Otherwise use `xPlayer.addInventoryItem(name, count)` / `xPlayer.removeInventoryItem(name, count)`. Do NOT mix both in the same script.
 

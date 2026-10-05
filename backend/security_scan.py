@@ -773,7 +773,7 @@ def sink_info(c: Node) -> Optional[dict]:
     item = args[item_idx] if item_idx is not None and item_idx < len(args) else None
     amount = args[amount_idx] if amount_idx < len(args) else None
     return {"category": category, "name": name, "target": target, "item": item, "amount": amount,
-            "line": c.line}
+            "line": c.line, "resource": resource}
 
 
 # ─── handler discovery ───────────────────────────────────────────────────────
@@ -1540,12 +1540,18 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
                                     f"{h.label} sets a client-chosen job grade via {s['name']}.", "critical"))
         if cat == "remove_item":
             if is_tainted(amount) and "positive" not in flags(amount):
-                # qb-inventory's RemoveItem subtracts whatever it is given: a
-                # count of -5 passes its "enough items" check and ADDS five
-                out.append(_finding("client-trusted-value", fname, s["line"],
-                                    f"{h.label} removes a client-supplied count via {s['name']} without "
-                                    "requiring it to be at least 1 — a negative count adds items "
-                                    "(qb-inventory) instead of removing them.", "high"))
+                if s["name"] == "RemoveItem" and s.get("resource") != "ox_inventory":
+                    # qb-inventory's RemoveItem subtracts whatever it is given:
+                    # a count of -5 passes its "enough items" check, adds five
+                    out.append(_finding("client-trusted-value", fname, s["line"],
+                                        f"{h.label} removes a client-supplied count via {s['name']} "
+                                        "without requiring it to be at least 1 — a negative count adds "
+                                        "items (qb-inventory) instead of removing them.", "high"))
+                else:
+                    # ESX raises and ox_inventory refuses on a count below 1
+                    out.append(_finding("client-trusted-value", fname, s["line"],
+                                        f"{h.label} removes a client-supplied count via {s['name']} with "
+                                        "no lower bound (zero or negative counts error out).", "medium"))
 
         if s["target_origin"] == "client" and cat in _PRIVILEGED and not _paid_grant(s):
             out.append(_finding("net-event-client-chosen-player", fname, s["line"],

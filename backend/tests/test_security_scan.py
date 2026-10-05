@@ -916,6 +916,22 @@ end)"""
     def test_holding_check_alone_lets_negative_counts_through(self):
         self.assertTrue(self.high("-- no lower bound"))
 
+    def test_esx_and_ox_inventory_refuse_negative_counts(self):
+        # removeInventoryItem raises below 1 (es_extended player.lua:521-535)
+        # and ox_inventory's RemoveItem returns false, 'negative_count': the
+        # missing bound is worth a note, not a retry.
+        for removal in ("xPlayer.removeInventoryItem(item, amount)",
+                        "exports.ox_inventory:RemoveItem(source, item, amount)"):
+            with self.subTest(removal):
+                server = f"""RegisterNetEvent('a:drop', function(item, amount)
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer or not Config.Items[item] then return end
+    {removal}
+end)"""
+                found = [(r, sev) for r, sev in rules(resource(server)) if r == "client-trusted-value"]
+                self.assertIn(("client-trusted-value", "medium"), found)
+                self.assertNotIn(("client-trusted-value", "high"), found)
+
     def test_a_lower_bound_keeps_it_clean(self):
         for bound in ("if amount < 1 then return end", "if amount <= 0 then return end",
                       "if not (amount > 0) then return end", "amount = math.max(1, math.floor(amount))"):

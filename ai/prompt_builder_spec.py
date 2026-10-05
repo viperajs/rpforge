@@ -212,8 +212,10 @@ write MUST state:
   QBCore and Qbox; money / bank / black_money on ESX), with any chance in %.
 - That the charge or item removal is SERVER-SIDE and its result is checked
   BEFORE anything is granted: QBCore and Qbox return a boolean from
-  RemoveMoney / RemoveItem, ESX returns nothing so the account balance is read
-  and checked first. A payout that runs regardless is a duplication exploit.
+  RemoveMoney / RemoveItem, but a bank payment there (QBCore to -5000, Qbox
+  with no floor) and every ESX account go negative instead of failing, so the
+  balance is read and checked first. A payout that runs regardless is a
+  duplication exploit. Client counts are whole numbers of at least 1.
 - A per-player cooldown in seconds (keyed by citizenid/identifier, not the
   server id), and a short anti-spam guard (150-300ms).
 - For EVERY server event that grants items or money: the server checks that
@@ -256,8 +258,8 @@ Access itself is the thing being protected. The prompt you write MUST state:
   but the server must never trust it.
 - What the tool actually does, step by step, and how it is triggered (command,
   key, or target zone — name it).
-- Whether an on-duty check applies (QBCore/Qbox expose job.onduty; vanilla ESX
-  has no on-duty field — say so rather than inventing one).
+- Whether an on-duty check applies (QBCore/Qbox expose job.onduty; ESX Legacy
+  exposes job.onDuty, checked as ~= false because older ESX has none).
 - What the target player sees, if the action affects someone else.
 - config.lua entries for the job name, minimum grade and any coordinates.
 - 2-3 edge cases (target player disconnects, actor changes job mid-action,
