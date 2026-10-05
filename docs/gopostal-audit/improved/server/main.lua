@@ -385,9 +385,11 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     local keys = Config.vehicleKeys
     local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
     if wants('qbx_vehiclekeys') then
-        pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
+        local ok, err = pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
+        if not ok then print(('[qb-gopostal] qbx_vehiclekeys GiveKeys failed: %s'):format(tostring(err))) end
     elseif wants('Renewed-Vehiclekeys') then
-        pcall(function() exports['Renewed-Vehiclekeys']:addKey(src, plate) end)
+        local ok, err = pcall(function() exports['Renewed-Vehiclekeys']:addKey(src, plate) end)
+        if not ok then print(('[qb-gopostal] Renewed-Vehiclekeys addKey failed: %s'):format(tostring(err))) end
     end
     s.startedAt = os.time()
     s.baseline = GetVehicleBodyHealth(veh)
@@ -578,7 +580,7 @@ end
 -- Everything the tablet shows, for the calling player only
 lib.callback.register('qb-gopostal:server:tablet', function(src)
     local now = GetGameTimer()
-    if tabletTick[src] and now - tabletTick[src] < 1000 then return nil end
+    if tabletTick[src] and now - tabletTick[src] < 1000 then return { busy = true } end
     tabletTick[src] = now
     local Player = QBCore.Functions.GetPlayer(src)
     if not Player or Player.PlayerData.job.name ~= Config.jobName then return nil end

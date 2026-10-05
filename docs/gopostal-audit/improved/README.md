@@ -21,7 +21,7 @@ Check these runtime requirements before starting the resource:
 
 This resource uses **oxmysql** — it must be installed and started first.
 
-Run the included `sql/install.sql` against your server database before first start. It creates `gopostal_progress` (XP and level) and `gopostal_stats` (tablet statistics and leaderboard names); the resource also creates `gopostal_stats` on start if it is missing, so existing installs upgrade on their own.
+Run the included `sql/install.sql` against your server database before first start. It creates `gopostal_progress` (XP and level) and `gopostal_stats` (tablet statistics and leaderboard names). The resource also creates both on start if they are missing, so the import is optional.
 
 ## Configuration
 

@@ -165,6 +165,7 @@ local function openPad()
     pad.opening = true
     local data = lib.callback.await('qb-gopostal:server:tablet', false)
     pad.opening = false
+    if type(data) == 'table' and data.busy then return end
     if type(data) ~= 'table' then
         lib.notify({ title = 'GoPostal', description = 'The tablet could not connect. Try again.', type = 'error' })
         return
@@ -293,19 +294,24 @@ local function giveKeys(veh, plate)
     -- The server sets the plate; wait until it reaches this client, then key the plate the van really has
     local deadline = GetGameTimer() + 3000
     while trim(GetVehicleNumberPlateText(veh)) ~= trim(plate) and GetGameTimer() < deadline do Wait(100) end
-    local actual = trim(GetVehicleNumberPlateText(veh))
-    if actual == '' then actual = trim(plate) end
-    plate = actual
+    -- Key the server's plate (what the van ends up with); also the one shown now if the sync is late
+    local plates = { trim(plate) }
+    local shown = trim(GetVehicleNumberPlateText(veh))
+    if shown ~= '' and shown ~= plates[1] then plates[#plates + 1] = shown end
     local keys = Config.vehicleKeys
     local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
-    if wants('qb-vehiclekeys') then
-        TriggerEvent('vehiclekeys:client:SetOwner', plate)
-        TriggerServerEvent('qb-vehiclekeys:server:AcquireVehicleKeys', plate)
-    elseif wants('wasabi_carlock') then
-        safe(function() exports.wasabi_carlock:GiveKey(plate) end)
-    elseif wants('qs-vehiclekeys') then
-        safe(function() exports['qs-vehiclekeys']:GiveKeys(plate, GetEntityModel(veh), true) end)
-    elseif wants('MrNewbVehicleKeys') then
+    for _, p in ipairs(plates) do
+        if p ~= '' then
+            if wants('qb-vehiclekeys') then
+                TriggerEvent('vehiclekeys:client:SetOwner', p)
+            elseif wants('wasabi_carlock') then
+                safe(function() exports.wasabi_carlock:GiveKey(p) end)
+            elseif wants('qs-vehiclekeys') then
+                safe(function() exports['qs-vehiclekeys']:GiveKeys(p, GetDisplayNameFromVehicleModel(GetEntityModel(veh)), true) end)
+            end
+        end
+    end
+    if wants('MrNewbVehicleKeys') then
         safe(function() exports.MrNewbVehicleKeys:GiveKeys(veh) end)
     end
 end
@@ -456,6 +462,7 @@ RegisterNetEvent('qb-gopostal:client:start', function(data)
         end
         if routeGen ~= gen or not route then return end
         giveKeys(route.van, data.plate)
+        if routeGen ~= gen or not route then return end
         addStopInteractions()
     end)
 end)
