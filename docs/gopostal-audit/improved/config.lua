@@ -15,6 +15,7 @@ Config.boxProp = 'hei_prop_heist_box'
 -- Vehicle keys: 'auto' finds qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock, qs-vehiclekeys,
 -- MrNewbVehicleKeys or Renewed-Vehiclekeys; or name one of them; 'none' only unlocks the doors
 Config.vehicleKeys = 'auto'
+Config.vehicleSpawn = 'qbcore'    -- 'qbcore' (QBCore.Functions.SpawnVehicle, recommended) or 'setter'
 
 -- Route generation
 Config.routeSize = { min = 5, max = 8 }

@@ -66,6 +66,29 @@ local function deleteEntity(ent)
     if ent and ent ~= 0 and DoesEntityExist(ent) then DeleteEntity(ent) end
 end
 
+-- Spawn through qb-core like qb-truckerjob/qb-garbagejob: the van is created by qb-core and owned
+-- by the player, which servers that clean up other vehicles leave alone. Falls back to a plain
+-- server setter when qb-core has no SpawnVehicle or it does not answer in time.
+local function spawnVan(src, model, spawn)
+    if Config.vehicleSpawn ~= 'setter' and QBCore.Functions.SpawnVehicle then
+        local result
+        CreateThread(function()
+            local ok, v = pcall(QBCore.Functions.SpawnVehicle, src, model, spawn, false)
+            if result == false then
+                if ok and v and DoesEntityExist(v) then DeleteEntity(v) end
+                return
+            end
+            result = (ok and v and v ~= 0) and v or 0
+        end)
+        local deadline = GetGameTimer() + 8000
+        while result == nil and GetGameTimer() < deadline do Wait(50) end
+        if result and result ~= 0 and DoesEntityExist(result) then return result end
+        if result == nil then result = false end
+        print('[qb-gopostal] QBCore.Functions.SpawnVehicle gave no vehicle, using CreateVehicleServerSetter')
+    end
+    return CreateVehicleServerSetter(model, 'automobile', spawn.x, spawn.y, spawn.z, spawn.w)
+end
+
 local function charName(Player)
     local ci = Player.PlayerData.charinfo or {}
     local name = ('%s %s'):format(ci.firstname or '', ci.lastname or '')
@@ -358,7 +381,7 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
 
     local spawn = s.routeType == 'Bulk' and Config.boxTruckSpawn or Config.vanSpawn
     local model = joaat(s.routeType == 'Bulk' and Config.vehicles.boxTruck or Config.vehicles.van)
-    local veh = CreateVehicleServerSetter(model, 'automobile', spawn.x, spawn.y, spawn.z, spawn.w)
+    local veh = spawnVan(src, model, spawn)
     local tries = 0
     if veh and veh ~= 0 then
         while not DoesEntityExist(veh) and tries < 50 do
