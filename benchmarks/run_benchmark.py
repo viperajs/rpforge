@@ -15,7 +15,7 @@ node --check, security rules, manifest/framework checks, FXServer boot when
 configured).
 
 Budget: before every model call the runner reserves that call's WORST case
-(full output ceiling, plus a retry for RPForge) and stops for good when the
+(the full output budget, plus the retry's input for RPForge, whose retry shares that budget) and stops for good when the
 reservation would cross BENCH_MAX_USD (default 15). Spend is then settled from
 the real token usage. Systems without an API key — or, for non-Anthropic
 providers, without an explicit model and price — are skipped and the report
@@ -74,7 +74,7 @@ CHARS_PER_TOKEN = 4.0
 # assumption for the estimate only, capped by each system's ceiling. Replace
 # with the smoke run's measured averages once a run has real usage.
 EXPECTED_OUTPUT_TOKENS = {"easy": 5000, "medium": 10000, "hard": 18000}
-RAW_CLAUDE_MAX_TOKENS = 64000   # the same ceiling RPForge 2.0 runs with
+RAW_CLAUDE_MAX_TOKENS = model_tiers.tier_max_tokens("pro")   # the same budget RPForge 2.0 runs with
 OTHER_PROVIDER_MAX_TOKENS = 32000
 SEVERITIES = security_scan.SEVERITIES
 
@@ -237,8 +237,11 @@ def estimate_call(system: System, task: dict) -> "tuple[float, float]":
     pin, pout = (system.price_in or 0.0), (system.price_out or 0.0)
     expected = (tin * pin + expected_out * pout) / 1_000_000
     worst = (tin * pin + system.max_tokens * pout) / 1_000_000
-    if system.calls_worst > 1:   # the correction retry re-sends the first output
-        worst += ((tin + system.max_tokens + 400) * pin + system.max_tokens * pout) / 1_000_000
+    if system.calls_worst > 1:
+        # RPForge's output budget is shared with the correction retry, which runs only
+        # when the first call used at most half of it, so it re-sends at most that half
+        # and adds no output beyond the budget (model_tiers.retry_max_tokens).
+        worst += ((tin + system.max_tokens // 2 + 400) * pin) / 1_000_000
     return expected, worst
 
 

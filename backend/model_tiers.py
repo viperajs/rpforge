@@ -33,7 +33,17 @@ from typing import Optional
 #               ($4/$20 vs $5/$25, see PRICING); the premium over Advanced buys
 #               Opus 5.5 reasoning. See the `effort` note below.
 #
-# max_tokens is the per-request output ceiling for that tier's model:
+# max_tokens is the OUTPUT BUDGET of one generation, shared by its first call and
+# the single correction retry (retry_max_tokens, 2026-10-05). The first call may
+# use all of it; the retry gets what is left, and only when that is at least what
+# the first call used (a retry re-emits every file). Until 2026-10-05 it was a
+# per-call ceiling with a full second call on top, so worst-case spend per tier is
+# unchanged by doubling these values: budget output + a retry input of at most
+# half of it, exactly what two calls at the old ceiling could cost. What changed
+# is that one big resource can now use the whole budget instead of being cut at
+# half of it (a qb-inventory replacement failed twice at Pro's old 64k).
+#
+# History of the per-call ceilings (now halves of the budgets below):
 #   standard  16384 — the historical value. Since the Sonnet 5.5 move it is a
 #             shared budget for reasoning and code (like Pro), and it streams
 #             because the tier sets an effort level.
@@ -72,9 +82,9 @@ from typing import Optional
 # the 64k cap) so less of the budget goes to reasoning and more to code. medium
 # is also the API default, but it stays explicit so the choice is visible here.
 TIERS = {
-    "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 16384, "effort": "low"},
-    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 32000, "effort": None},
-    "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 64000, "effort": "medium"},
+    "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 32768,  "effort": "low"},
+    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 64000,  "effort": None},
+    "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 128000, "effort": "medium"},
 }
 DEFAULT_TIER = "standard"
 
@@ -166,6 +176,20 @@ def model_max_tokens(model: Optional[str]) -> int:
         if cfg["model"] == model:
             return cfg["max_tokens"]
     return _DEFAULT_MAX_TOKENS
+
+
+def retry_max_tokens(model: Optional[str], first_output_tokens: Optional[int]) -> Optional[int]:
+    """max_tokens for a generation's correction retry, or None to skip it.
+
+    The generation's output budget (model_max_tokens) is shared: the retry gets
+    what the first call left, and runs only when that is at least what the first
+    call used, since a retry re-emits every file. That keeps the worst case at one
+    budget of output plus a retry input of at most half of it. Unknown first-call
+    usage counts as half the budget (the old per-call ceiling)."""
+    budget = model_max_tokens(model)
+    used = first_output_tokens if first_output_tokens and first_output_tokens > 0 else budget // 2
+    remaining = budget - used
+    return remaining if remaining >= used else None
 
 
 def model_effort(model: Optional[str]) -> Optional[str]:

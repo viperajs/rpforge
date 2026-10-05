@@ -29,7 +29,7 @@ from readme_generator import build_readme_file
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import script_title
-from model_tiers import model_supports_temperature, model_max_tokens, model_effort, tier_model
+from model_tiers import model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model
 from script_prompt import generation_system_prompt, nui_design_prompt
 
 
@@ -646,9 +646,12 @@ def _add_usage(total: dict, more: dict) -> dict:
     return total
 
 
-async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL) -> tuple[str, bool, dict]:
+async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
+                           max_tokens: Optional[int] = None) -> tuple[str, bool, dict]:
+    """One ScriptForge call. `max_tokens` defaults to the tier's whole output
+    budget; the correction retry passes what the first call left."""
     client = _get_anthropic_client()
-    max_tokens = model_max_tokens(model)
+    max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
     kwargs = dict(
         model=model,
@@ -812,7 +815,9 @@ async def _complete_validated(
 
     Skips the retry when the first output was truncated — a second call would
     most likely truncate again and just burn tokens; truncation is surfaced via
-    the `truncated` flag instead.
+    the `truncated` flag instead. Also skips it when the first call used more
+    than half of the tier's output budget: the retry only gets what is left
+    (model_tiers.retry_max_tokens), and a re-emit would not fit.
 
     Accumulates token `usage` across both calls so the caller records the true
     Anthropic spend (a retry roughly doubles output cost).
@@ -830,15 +835,20 @@ async def _complete_validated(
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
     first_report = None
+    retry_budget = retry_max_tokens(model, (usage or {}).get("output_tokens"))
 
-    if (errors or blocking or findings) and not truncated:
+    if (errors or blocking or findings) and not truncated and retry_budget is None:
+        logger.warning("ScriptForge output needs correction but the first call used most of the output budget "
+                       "(no retry): errors=%s blocking=%s findings=%s", errors, blocking, findings)
+    elif (errors or blocking or findings) and not truncated:
         logger.warning("ScriptForge output needs correction (retrying once): errors=%s blocking=%s findings=%s",
                        errors, blocking, findings)
         retry_messages = messages + [
             {"role": "assistant", "content": raw},
             {"role": "user", "content": _correction_message(errors + blocking, findings)},
         ]
-        retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model)
+        retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
+                                                                         max_tokens=retry_budget)
         _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
         retry_files, retry_installation = parse_script_output(retry_raw)
         retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework,

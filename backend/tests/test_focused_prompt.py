@@ -64,7 +64,7 @@ class FocusedPromptTest(unittest.TestCase):
     def test_concurrent_generation_profiles_and_cleanup(self):
         seen = {}
 
-        async def fake_complete(messages, model):
+        async def fake_complete(messages, model, **_):
             await asyncio.sleep(0)
             seen[messages[0]['content']] = ai._load_system_prompt()[0]['text']
             return '', False, {}
@@ -184,7 +184,7 @@ class NuiDesignModuleTest(unittest.TestCase):
     def _system_seen(self, run):
         seen = []
 
-        async def fake_complete(messages, model):
+        async def fake_complete(messages, model, **_):
             seen.append(ai._load_system_prompt())
             return '', False, {}
 

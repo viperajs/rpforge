@@ -9,7 +9,7 @@ than asking a model directly — and at what cost?
 |---|---|
 | `rpforge-standard` — **RPForge Basic** | The production ScriptForge pipeline on the site's Standard tier (`claude-sonnet-5-5`): system prompt, request preprocessing, static validation + verification, one correction retry |
 | `rpforge-2.0` — **RPForge 2.0** | The same pipeline on RPForge 2.0 (`claude-opus-5-5`) |
-| `claude-raw` — **Claude Opus 5.5 (raw)** | `claude-opus-5-5` — the RPForge 2.0 model, same 64k ceiling, no effort parameter (the API default) — with the prompt as the only message: no system prompt, no retry |
+| `claude-raw` — **Claude Opus 5.5 (raw)** | `claude-opus-5-5` — the RPForge 2.0 model, same 128k output budget, no effort parameter (the API default) — with the prompt as the only message: no system prompt, no retry |
 | `openai-raw`, `gemini-raw`, `mistral-raw`, `deepseek-raw`, `xai-raw` | The prompt as the only message, through each provider's OpenAI-compatible API |
 
 A system runs only when its key is set (`ANTHROPIC_API_KEY` for the first

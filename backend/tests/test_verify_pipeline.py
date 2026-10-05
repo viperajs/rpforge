@@ -228,7 +228,7 @@ class RetryLoopTest(unittest.TestCase):
     def test_security_finding_rides_the_single_retry(self):
         calls = []
 
-        async def fake(messages, model=None):
+        async def fake(messages, model=None, **_):
             calls.append(messages)
             return SECURE, False, {"output_tokens": 7}
 
@@ -252,7 +252,7 @@ class RetryLoopTest(unittest.TestCase):
         self.assertEqual({s["id"]: s["status"] for s in report["stages"]}["nui"], "failed")
         calls = []
 
-        async def fake(messages, model=None):
+        async def fake(messages, model=None, **_):
             calls.append(messages)
             return NUI_FIXED, False, {}
 
@@ -267,6 +267,36 @@ class RetryLoopTest(unittest.TestCase):
         self.assertTrue(out["verification"]["retried"])
         stages = {s["id"]: s["status"] for s in out["verification"]["stages"]}
         self.assertEqual(stages["nui"], "passed")
+
+    def test_retry_gets_the_rest_of_the_output_budget(self):
+        seen = {}
+
+        async def fake(messages, model=None, max_tokens=None):
+            seen["max_tokens"] = max_tokens
+            return SECURE, False, {"output_tokens": 7}
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake):
+            run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False,
+                                                 {"output_tokens": 30000}, framework="QBCore", description="job",
+                                                 model="claude-opus-5-5"))
+        self.assertEqual(seen["max_tokens"], 128000 - 30000)
+
+    def test_no_retry_when_the_first_call_used_over_half_the_budget(self):
+        # A finding alone never blocks delivery: the first draft ships with its report.
+        with mock.patch.object(ai_generator, "_claude_complete") as m:
+            out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False,
+                                                       {"output_tokens": 70000}, framework="QBCore",
+                                                       description="job", model="claude-opus-5-5"))
+        m.assert_not_called()
+        self.assertFalse(out["verification"]["retried"])
+        self.assertEqual(out["verification"]["counts"]["critical"], 1)
+        # Lua that does not compile still fails uncharged, as after a failed retry.
+        with mock.patch.object(ai_generator, "_claude_complete") as m, \
+                self.assertRaises(ai_generator.UnusableOutputError):
+            run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
+                                                 {"output_tokens": 70000}, framework="QBCore",
+                                                 description="job", model="claude-opus-5-5"))
+        m.assert_not_called()
 
     def test_paste_in_snippet_is_delivered_without_a_retry(self):
         # A resource whose install/ snippet does not compile on its own but is

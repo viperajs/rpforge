@@ -528,7 +528,7 @@ class CompleteValidatedTest(unittest.TestCase):
         self.assertEqual(out["validation_errors"], [])
 
     def test_failed_output_retries_once_with_correction(self):
-        async def fake_complete(messages, model=None):
+        async def fake_complete(messages, model=None, **_):
             # Correction message must carry the failure patterns.
             self.assertIn("gtav", messages[-1]["content"])
             self.assertNotIn("SetTimeout", messages[-1]["content"])
