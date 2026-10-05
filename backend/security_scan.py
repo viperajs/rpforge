@@ -338,8 +338,16 @@ RULES: "dict[str, dict]" = {
         "severity": "low",
         "stage": "manifest",
         "title": "Export from a resource not listed in dependencies",
-        "detect": "exports['x'] / exports.x is used but x is not in dependencies or imported with @x/.",
-        "fix_hint": "Add the resource to dependencies { ... } so it starts first.",
+        "detect": (
+            "exports['x'] / exports.x is used but x is not in dependencies or imported with @x/. "
+            "Not reported when the code checks GetResourceState('x') first (directly or through a "
+            "helper such as started('x')): an optional integration detected at runtime must stay "
+            "out of dependencies, or the resource refuses to start without it."
+        ),
+        "fix_hint": (
+            "Add the resource to dependencies { ... } so it starts first, or, if it is optional, "
+            "use it only after GetResourceState('x') == 'started'."
+        ),
         "source_url": "https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/",
         "also": [],
     },
@@ -2077,6 +2085,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
         declared = {d.lower() for d in manifest.dependencies}
         builtin = {"chat", "spawnmanager", "mapmanager", "sessionmanager", "baseevents", "hardcap",
                    "rconlog", "monitor", "webpack", "yarn", "screenshot-basic"}
+        optional = _runtime_checked_resources(lua_files)
         reported = set()
         for f in lua_files:
             if f.ast is None:
@@ -2085,7 +2094,8 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                 if n.kind != "Method":
                     continue
                 res = _export_resource(n)
-                if not res or res.lower() in declared or res.lower() in builtin or res in reported:
+                if (not res or res.lower() in declared or res.lower() in builtin
+                        or res.lower() in optional or res in reported):
                     continue
                 if manifest.imports_resource(res):
                     continue
@@ -2093,6 +2103,34 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                 out.append(_finding("manifest-undeclared-dependency", f.name, n.line,
                                     f"exports['{res}'] is used but '{res}' is not in dependencies."))
     return out
+
+
+def _runtime_checked_resources(lua_files: "list[LuaFile]") -> "set[str]":
+    """Resources the code looks up with GetResourceState('name') first, directly
+    or through a helper such as started('ox_target'): integrations it detects
+    at runtime. Listing one in dependencies would stop the resource from
+    starting without it (qb-gopostal hard-depended on an `interact` the server
+    did not have), so its exports are not reported as undeclared."""
+    names: "set[str]" = set()
+    helpers: "set[str]" = set()
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for fname, func in _module_functions(f).items():
+            params = set(func.params)
+            if any(n.kind == "Call" and final_name(n) == "GetResourceState" and n.args
+                   and n.args[0].kind == "Name" and n.args[0].name in params
+                   for n in walk(func.body)):
+                helpers.add(fname)
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for n in walk(f.ast):
+            if n.kind == "Call" and n.args and final_name(n) in helpers | {"GetResourceState"}:
+                name = string_value(n.args[0])
+                if name:
+                    names.add(name.lower())
+    return names
 
 
 _FW_LABEL = {"qbcore": "QBCore", "esx": "ESX", "qbox": "Qbox", "standalone": "Standalone"}

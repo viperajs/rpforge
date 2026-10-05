@@ -350,6 +350,27 @@ end)""")
                          if f["rule"] == "nui-html-injection"]
                 self.assertEqual(bool(found), flagged)
 
+    def test_runtime_detected_integrations_are_not_undeclared_dependencies(self):
+        # qb-gopostal hard-depended on darktrovx's `interact`; the server did
+        # not have it and FiveM refused to start the resource. An integration
+        # the code detects with GetResourceState first must stay out of
+        # dependencies, so the scanner must not ask for it.
+        def undeclared(client):
+            return [f["message"] for f in ss.scan(resource("print('ok')", client=client))
+                    if f["rule"] == "manifest-undeclared-dependency"]
+        self.assertEqual(undeclared("""if GetResourceState('ox_target') == 'started' then
+    exports.ox_target:addSphereZone({ coords = vec3(0, 0, 0), radius = 1.5 })
+end"""), [])
+        self.assertEqual(undeclared("""local function started(name) return GetResourceState(name) == 'started' end
+if started('qb-target') then exports['qb-target']:AddCircleZone('depot', vector3(0, 0, 0), 1.5, {}) end"""), [])
+        self.assertEqual(undeclared("exports.interact:AddInteraction({ coords = vec3(0, 0, 0) })"),
+                         ["exports['interact'] is used but 'interact' is not in dependencies."])
+        # Checking one resource does not excuse another.
+        self.assertEqual(len(undeclared("""if GetResourceState('ox_target') == 'started' then
+    exports.ox_target:addSphereZone({})
+end
+exports.interact:AddInteraction({})""")), 1)
+
     def test_funcref_type_checks(self):
         esx = "local ESX = exports['es_extended']:getSharedObject()\n"
         cases = {   # client source -> reported

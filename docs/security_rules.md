@@ -188,8 +188,8 @@ shared with the static validator). Findings never block delivery on their own.
 ## `manifest-undeclared-dependency`
 
 - **Severity:** low (stage: manifest)
-- **Detect:** exports['x'] / exports.x is used but x is not in dependencies or imported with @x/.
-- **Fix:** Add the resource to dependencies { ... } so it starts first.
+- **Detect:** exports['x'] / exports.x is used but x is not in dependencies or imported with @x/. Not reported when the code checks GetResourceState('x') first (directly or through a helper such as started('x')): an optional integration detected at runtime must stay out of dependencies, or the resource refuses to start without it.
+- **Fix:** Add the resource to dependencies { ... } so it starts first, or, if it is optional, use it only after GetResourceState('x') == 'started'.
 - **Source:** https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/
 
 ## `framework-funcref-type-check`
