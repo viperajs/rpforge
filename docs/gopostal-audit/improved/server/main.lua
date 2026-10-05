@@ -379,12 +379,27 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     end
 
     s.van = veh
+    -- Never culled while the route runs; endSession deletes it
+    pcall(SetEntityOrphanMode, veh, 2)
     local plate = ('GOPO%04d'):format(math.random(0, 9999))
     SetVehicleNumberPlateText(veh, plate)
     SetVehicleDoorsLocked(veh, 1)
     local keys = Config.vehicleKeys
     local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
-    if wants('qbx_vehiclekeys') then
+    if wants('qb-vehiclekeys') then
+        -- Once a client owns the van the plate has applied: re-set it if not, then key it from the server
+        CreateThread(function()
+            Wait(1500)
+            if sessions[src] ~= s or not DoesEntityExist(veh) then return end
+            local shown = (GetVehicleNumberPlateText(veh) or ''):gsub('^%s+', ''):gsub('%s+$', '')
+            if shown ~= plate then
+                print(('[qb-gopostal] van plate is "%s", expected "%s": setting it again'):format(shown, plate))
+                SetVehicleNumberPlateText(veh, plate)
+            end
+            local ok, err = pcall(function() exports['qb-vehiclekeys']:GiveKeys(src, plate) end)
+            print(('[qb-gopostal] qb-vehiclekeys keys for %s (player %s): %s'):format(plate, src, ok and 'given' or ('no server export, the client asks instead (' .. tostring(err) .. ')')))
+        end)
+    elseif wants('qbx_vehiclekeys') then
         local ok, err = pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
         if not ok then print(('[qb-gopostal] qbx_vehiclekeys GiveKeys failed: %s'):format(tostring(err))) end
     elseif wants('Renewed-Vehiclekeys') then

@@ -300,6 +300,7 @@ local function giveKeys(veh, plate)
     if shown ~= '' and shown ~= plates[1] then plates[#plates + 1] = shown end
     local keys = Config.vehicleKeys
     local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
+    print(('[qb-gopostal] keys for plate(s) %s, qb-vehiclekeys %s'):format(table.concat(plates, ' / '), GetResourceState('qb-vehiclekeys')))
     for _, p in ipairs(plates) do
         if p ~= '' then
             if wants('qb-vehiclekeys') then
