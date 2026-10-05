@@ -284,6 +284,24 @@ local function resolveVan()
     return 0
 end
 
+-- Keys for the job vehicle, through whichever key resource the server runs
+local function giveKeys(veh, plate)
+    if veh == 0 or not DoesEntityExist(veh) then return end
+    SetVehicleDoorsLocked(veh, 1)
+    plate = plate or GetVehicleNumberPlateText(veh)
+    local keys = Config.vehicleKeys
+    local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
+    if wants('qb-vehiclekeys') then
+        TriggerEvent('vehiclekeys:client:SetOwner', plate)
+    elseif wants('wasabi_carlock') then
+        safe(function() exports.wasabi_carlock:GiveKey(plate) end)
+    elseif wants('qs-vehiclekeys') then
+        safe(function() exports['qs-vehiclekeys']:GiveKeys(plate, GetEntityModel(veh), true) end)
+    elseif wants('MrNewbVehicleKeys') then
+        safe(function() exports.MrNewbVehicleKeys:GiveKeys(veh) end)
+    end
+end
+
 local function runProgress(duration, label)
     busy = true
     local ok = lib.progressCircle({
@@ -421,7 +439,6 @@ RegisterNetEvent('qb-gopostal:client:start', function(data)
     tracker.hidden = false
     startTrackerLoop()
     local gen = routeGen
-    if data.plate then TriggerEvent('vehiclekeys:client:SetOwner', data.plate) end
     CreateThread(function()
         local deadline = GetGameTimer() + 10000
         while GetGameTimer() < deadline do
@@ -430,6 +447,7 @@ RegisterNetEvent('qb-gopostal:client:start', function(data)
             Wait(100)
         end
         if routeGen ~= gen or not route then return end
+        giveKeys(route.van, data.plate)
         addStopInteractions()
     end)
 end)

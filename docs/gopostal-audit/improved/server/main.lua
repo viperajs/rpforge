@@ -381,6 +381,14 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     s.van = veh
     local plate = ('GOPO%04d'):format(math.random(0, 9999))
     SetVehicleNumberPlateText(veh, plate)
+    SetVehicleDoorsLocked(veh, 1)
+    local keys = Config.vehicleKeys
+    local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
+    if wants('qbx_vehiclekeys') then
+        pcall(function() exports.qbx_vehiclekeys:GiveKeys(src, veh) end)
+    elseif wants('Renewed-Vehiclekeys') then
+        pcall(function() exports['Renewed-Vehiclekeys']:addKey(src, plate) end)
+    end
     s.startedAt = os.time()
     s.baseline = GetVehicleBodyHealth(veh)
     s.status = 'active'

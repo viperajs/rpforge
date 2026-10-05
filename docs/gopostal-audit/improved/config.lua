@@ -12,6 +12,10 @@ Config.boxTruckSpawn = vec4(60.95, 124.80, 79.20, 160.0)
 Config.vehicles = { van = 'boxville2', boxTruck = 'mule' }
 Config.boxProp = 'hei_prop_heist_box'
 
+-- Vehicle keys: 'auto' finds qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock, qs-vehiclekeys,
+-- MrNewbVehicleKeys or Renewed-Vehiclekeys; or name one of them; 'none' only unlocks the doors
+Config.vehicleKeys = 'auto'
+
 -- Route generation
 Config.routeSize = { min = 5, max = 8 }
 Config.routeCooldown = 30          -- seconds between route starts (per character)
