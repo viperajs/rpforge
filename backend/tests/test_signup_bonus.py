@@ -154,6 +154,99 @@ class SignupBonusEndpointTest(unittest.TestCase):
         self.client.post("/auth/verify", params={"token": create_email_token(uid)})
         self.assertEqual(self._state(uid), (0, True, []))
 
+    # ── One free credit per signup IP ────────────────────────────────────────
+
+    def _set_ip(self, uid, ip):
+        with self.Session() as db:
+            db.get(User, uid).signup_ip = ip
+            db.commit()
+
+    def test_second_account_from_same_ip_gets_no_bonus(self):
+        first = self._register("first@gmail.com")
+        second = self._register("second@gmail.com")
+        self._set_ip(first, "78.154.15.11")
+        self._set_ip(second, "78.154.15.11")
+        self.client.post("/auth/verify", params={"token": create_email_token(first)})
+        res = self.client.post("/auth/verify", params={"token": create_email_token(second)})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["signup_bonus"], 0)
+        self.assertEqual(self._state(first), (1, True, [("signup_bonus", 1)]))
+        self.assertEqual(self._state(second), (0, True, []))  # verified, just no free credit
+
+    def test_email_link_page_does_not_promise_a_credit_on_a_claimed_ip(self):
+        first = self._register("first@gmail.com")
+        second = self._register("second@gmail.com")
+        self._set_ip(first, "78.154.15.11")
+        self._set_ip(second, "78.154.15.11")
+        self.client.get("/auth/verify", params={"token": create_email_token(first)})
+        res = self.client.get("/auth/verify", params={"token": create_email_token(second)})
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("credit added", res.text)
+        self.assertEqual(self._state(second), (0, True, []))
+
+    def test_different_ips_each_get_the_bonus(self):
+        first = self._register("first@gmail.com")
+        second = self._register("second@gmail.com")
+        self._set_ip(first, "78.154.15.11")
+        self._set_ip(second, "93.123.4.5")
+        for uid in (first, second):
+            self.client.post("/auth/verify", params={"token": create_email_token(uid)})
+            self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
+
+    def test_unknown_or_missing_ip_never_blocks(self):
+        """'unknown' (no peer address) and NULL (accounts from before the
+        column existed) are not a network — they must not share one bonus."""
+        for ip in ("unknown", None):
+            a = self._register(f"a-{ip}@gmail.com")
+            b = self._register(f"b-{ip}@gmail.com")
+            self._set_ip(a, ip)
+            self._set_ip(b, ip)
+            for uid in (a, b):
+                self.client.post("/auth/verify", params={"token": create_email_token(uid)})
+                self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
+
+    def test_unverified_account_on_the_ip_does_not_block_the_first_to_verify(self):
+        """The bonus goes to whichever account on the IP verifies first."""
+        early = self._register("early@gmail.com")
+        late = self._register("late@gmail.com")
+        self._set_ip(early, "78.154.15.11")
+        self._set_ip(late, "78.154.15.11")
+        self.client.post("/auth/verify", params={"token": create_email_token(late)})
+        self.client.post("/auth/verify", params={"token": create_email_token(early)})
+        self.assertEqual(self._state(late), (1, True, [("signup_bonus", 1)]))
+        self.assertEqual(self._state(early), (0, True, []))
+
+    def test_new_google_account_from_a_claimed_ip_gets_no_bonus(self):
+        first = self._register("first@gmail.com")
+        self.client.post("/auth/verify", params={"token": create_email_token(first)})
+        with self.Session() as db:
+            ip = db.get(User, first).signup_ip  # the TestClient's own address
+        self.assertTrue(ip and ip != "unknown")
+        claims = {"sub": "G9", "email": "other@gmail.com", "email_verified": True}
+        with patch.object(self.main, "verify_google_id_token", return_value=claims):
+            res = self.client.post("/auth/google", json={"credential": "tok"})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["user"]["credits"], 0)
+        self.assertEqual(self._state(res.json()["user"]["id"]), (0, True, []))
+
+    def test_deleting_the_rewarded_account_frees_the_ip(self):
+        from auth import get_current_user
+        first = self._register("first@gmail.com")
+        second = self._register("second@gmail.com")
+        self._set_ip(first, "78.154.15.11")
+        self._set_ip(second, "78.154.15.11")
+        self.client.post("/auth/verify", params={"token": create_email_token(first)})
+        with self.Session() as db:
+            admin = User(email="admin@test.io", password_hash="x", is_admin=True, email_verified=True)
+            db.add(admin)
+            db.commit()
+            db.refresh(admin)
+            db.expunge(admin)
+        self.main.app.dependency_overrides[get_current_user] = lambda: admin
+        self.assertEqual(self.client.delete(f"/admin/users/{first}").status_code, 200)
+        self.client.post("/auth/verify", params={"token": create_email_token(second)})
+        self.assertEqual(self._state(second), (1, True, [("signup_bonus", 1)]))
+
 
 class SignupBonusGateTest(unittest.TestCase):
     def setUp(self):
