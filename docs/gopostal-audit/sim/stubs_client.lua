@@ -53,6 +53,11 @@ function SetCurrentPedWeapon() end
 function StopAnimTask() end
 function DisableControlAction() end
 function IsControlJustPressed() return false end
+-- one wheel notch per SIM.scrollDown = true, read by the prompt's option selector
+function IsDisabledControlJustPressed(_, c)
+    if c == 14 and SIM.scrollDown then SIM.scrollDown = false; return true end
+    return false
+end
 function NetworkDoesNetworkIdExist() return true end
 function NetToVeh() return 200 end
 function GetModelDimensions() return vec3(-1.2, -3.4, -1.0), vec3(1.2, 3.4, 1.5) end

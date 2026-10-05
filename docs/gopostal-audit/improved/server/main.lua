@@ -139,21 +139,70 @@ local function pickRoute(level)
     return 'Standard'
 end
 
-local function buildStops()
-    local pool = {}
-    for i = 1, #Config.addresses do pool[i] = i end
-    for i = #pool, 2, -1 do
-        local j = math.random(i)
-        pool[i], pool[j] = pool[j], pool[i]
+-- Addresses: config.lua plus every door saved in-game with /gopostal_addstop (addresses.json)
+local ADDRESS_FILE = 'addresses.json'
+local addresses = {}
+local visited = {}    -- [citizenid] = { routes = n, [addressKey] = route number it was last used on }
+
+local function savedAddresses()
+    local raw = LoadResourceFile(GetCurrentResourceName(), ADDRESS_FILE)
+    if not raw or raw == '' then return {} end
+    local ok, list = pcall(json.decode, raw)
+    return (ok and type(list) == 'table') and list or {}
+end
+
+local function loadAddresses()
+    addresses = {}
+    for _, a in ipairs(Config.addresses) do addresses[#addresses + 1] = a end
+    for _, a in ipairs(savedAddresses()) do
+        if type(a) == 'table' and tonumber(a.x) and tonumber(a.y) and tonumber(a.z) then
+            addresses[#addresses + 1] = { coords = vec3(a.x + 0.0, a.y + 0.0, a.z + 0.0), label = tostring(a.label or 'Address') }
+        end
     end
-    local count = math.min(#pool, math.random(Config.routeSize.min, Config.routeSize.max))
+end
+loadAddresses()
+
+local function addressKey(a) return ('%s@%.1f,%.1f'):format(a.label, a.coords.x, a.coords.y) end
+
+-- Random stops, least recently visited first: a courier sees every address before any repeats
+local function buildStops(cid)
+    local count = math.min(#addresses, math.random(Config.routeSize.min, Config.routeSize.max))
+    local seen = visited[cid] or { routes = 0 }
+    visited[cid] = seen
+    seen.routes = seen.routes + 1
+    local order = {}
+    for i, a in ipairs(addresses) do order[i] = { i = i, last = seen[addressKey(a)] or 0, r = math.random() } end
+    table.sort(order, function(x, y)
+        if x.last ~= y.last then return x.last < y.last end
+        return x.r < y.r
+    end)
     local stops = {}
-    for i = 1, count do
-        local a = Config.addresses[pool[i]]
-        stops[i] = { coords = a.coords, label = a.label, broken = false }
+    for n = 1, count do
+        local a = addresses[order[n].i]
+        stops[n] = { coords = a.coords, label = a.label, broken = false }
+        seen[addressKey(a)] = seen.routes
     end
     return stops
 end
+
+-- Staff stand at a door and save it as a delivery address (ACE: command.gopostal_addstop)
+RegisterCommand('gopostal_addstop', function(src, args)
+    if src == 0 then return end
+    local ped = GetPlayerPed(src)
+    if ped == 0 then return end
+    local c = GetEntityCoords(ped)
+    local label = table.concat(args, ' '):gsub('[^%w%s%-\'%.]', ''):sub(1, 40)
+    if label == '' then label = ('Address %d'):format(#addresses + 1) end
+    local list = savedAddresses()
+    list[#list + 1] = { x = math.floor(c.x * 100 + 0.5) / 100, y = math.floor(c.y * 100 + 0.5) / 100,
+        z = math.floor(c.z * 100 + 0.5) / 100, label = label }
+    if not SaveResourceFile(GetCurrentResourceName(), ADDRESS_FILE, json.encode(list), -1) then
+        notify(src, 'Could not save the address file.', 'error')
+        return
+    end
+    loadAddresses()
+    notify(src, ('Saved "%s". %d delivery addresses now.'):format(label, #addresses), 'success')
+end, true)
 
 local function brokenCount(s)
     local n = 0
@@ -403,7 +452,7 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
         s.routeType = choice
     end
     s.name = charName(Player)
-    s.stops = buildStops()
+    s.stops = buildStops(cid)
 
     local spawn = s.routeType == 'Bulk' and Config.boxTruckSpawn or Config.vanSpawn
     s.model = joaat(s.routeType == 'Bulk' and Config.vehicles.boxTruck or Config.vehicles.van)

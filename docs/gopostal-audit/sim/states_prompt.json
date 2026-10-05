@@ -1,0 +1,4 @@
+{
+  "prompt-depot": {"messages": [{"action": "config", "accent": "#3b7cff"}, {"action": "promptShow", "options": ["Open Tablet", "Clock In & Start Route", "Collect Pending Pay", "Clock Out"], "selected": 2}], "clip": "#prompt"},
+  "prompt-single": {"messages": [{"action": "config", "accent": "#3b7cff"}, {"action": "promptShow", "options": ["Take Package"], "selected": 1}], "clip": "#prompt"}
+}

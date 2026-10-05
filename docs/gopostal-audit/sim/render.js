@@ -28,7 +28,7 @@ const backdrop = 'body.preview{background:linear-gradient(180deg,#7fa3c4 0%,#b9c
   await p.addStyleTag({ content: fontCss + backdrop });
   await p.evaluate(() => Promise.all([document.fonts.load('700 20px Manrope'), document.fonts.load('700 20px "Barlow Condensed"'), document.fonts.load('600 20px "Barlow Condensed"')])).catch(() => {});
   for (const [name, s] of Object.entries(states)) {
-    await p.evaluate(() => { window.postMessage({ action: 'trackerHide' }, '*'); window.postMessage({ action: 'tabletHide' }, '*'); });
+    await p.evaluate(() => { window.postMessage({ action: 'trackerHide' }, '*'); window.postMessage({ action: 'tabletHide' }, '*'); window.postMessage({ action: 'promptHide' }, '*'); });
     await p.waitForTimeout(300);
     for (const msg of s.messages) {
       await p.evaluate(m => window.postMessage(m, '*'), msg);

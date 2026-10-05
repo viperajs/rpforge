@@ -272,6 +272,10 @@ window.addEventListener('message', function (event) {
         }
     } else if (msg.action === 'trackerHide') {
         closePanel();
+    } else if (msg.action === 'promptShow') {
+        showPrompt(msg.options, msg.selected);
+    } else if (msg.action === 'promptHide') {
+        el('prompt').classList.remove('visible');
     } else if (msg.action === 'tabletShow') {
         openPad(msg.data);
     } else if (msg.action === 'tabletHide') {
@@ -279,6 +283,29 @@ window.addEventListener('message', function (event) {
     }
 });
 
+
+// ---------- Interaction prompt ----------
+function showPrompt(options, selected) {
+    var list = Array.isArray(options) ? options : [];
+    var sel = Math.max(1, Math.floor(num(selected, 1)));
+    var box = el('prompt-rows');
+    while (box.firstChild) { box.removeChild(box.firstChild); }
+    list.forEach(function (label, i) {
+        var row = document.createElement('div');
+        row.className = 'prompt-row' + (i + 1 === sel ? ' is-selected' : '');
+        var keycap = document.createElement('span');
+        keycap.className = 'keycap';
+        keycap.textContent = 'E';
+        var text = document.createElement('span');
+        text.className = 'prompt-label';
+        text.textContent = String(label);
+        row.appendChild(keycap);
+        row.appendChild(text);
+        box.appendChild(row);
+    });
+    el('prompt-hint').classList.toggle('hidden', list.length < 2);
+    el('prompt').classList.toggle('visible', list.length > 0);
+}
 
 // ---------- Tablet ----------
 var TABS = ['routes', 'profile', 'stats', 'board'];

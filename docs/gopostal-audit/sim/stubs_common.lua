@@ -74,6 +74,9 @@ end
 function RegisterCommand(name, fn) SIM.commands[name] = fn end
 function RegisterKeyMapping() end
 function GetCurrentResourceName() return 'qb-gopostal' end
+SIM.files = {}
+function LoadResourceFile(_, path) return SIM.files[path] end
+function SaveResourceFile(_, path, data) SIM.files[path] = data; return true end
 function joaat(s) return #tostring(s) * 7919 end
 GetHashKey = joaat
 

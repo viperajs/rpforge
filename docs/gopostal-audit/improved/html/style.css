@@ -1028,3 +1028,78 @@ kbd {
     from { opacity: 0; transform: translateY(calc(6 * var(--u))); }
     to { opacity: 1; transform: none; }
 }
+
+/* Interaction prompt: beside the crosshair, no focus */
+.prompt {
+    position: fixed;
+    top: 50%;
+    left: calc(50% + 44 * var(--u));
+    display: flex;
+    flex-direction: column;
+    gap: calc(6 * var(--u));
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(calc(-8 * var(--u)), -50%);
+    transition: opacity var(--tick) ease-out, transform var(--tick) ease-out;
+}
+
+.prompt.visible {
+    opacity: 1;
+    transform: translate(0, -50%);
+}
+
+.prompt-rows {
+    display: flex;
+    flex-direction: column;
+    gap: calc(5 * var(--u));
+}
+
+.prompt-row {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    padding: calc(7 * var(--u)) calc(14 * var(--u)) calc(7 * var(--u)) calc(7 * var(--u));
+    border-radius: calc(10 * var(--u));
+    background: rgba(12, 17, 31, 0.82);
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: calc(15 * var(--u));
+    font-weight: 700;
+    transition: background var(--tick) ease-out, color var(--tick) ease-out;
+}
+
+.prompt-row.is-selected {
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent);
+}
+
+.keycap {
+    display: grid;
+    place-items: center;
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+    border-radius: calc(7 * var(--u));
+    border: 1px solid var(--line);
+    color: transparent;
+    font-family: var(--font-num);
+    font-size: calc(17 * var(--u));
+    font-weight: 700;
+}
+
+.prompt-row.is-selected .keycap {
+    border-color: transparent;
+    background: var(--accent);
+    color: #fff;
+    box-shadow: inset 0 calc(-3 * var(--u)) 0 rgba(0, 0, 0, 0.25);
+}
+
+.prompt-hint {
+    padding-left: calc(8 * var(--u));
+    color: var(--muted);
+    font-size: calc(12 * var(--u));
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}

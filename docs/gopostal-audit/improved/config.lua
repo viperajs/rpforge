@@ -1,8 +1,9 @@
 Config = {}
 
 Config.jobName = 'gopostal'
--- 'auto': ox_target if started, else qb-target, else ox_lib's [E] text prompt (always available).
--- 'interact' uses darktrovx/interact; 'ox_target', 'qb-target' or 'textui' force one.
+-- 'auto': ox_target if started, else qb-target, else the job's own [E] prompt (scroll to pick an option).
+-- 'prompt' forces that prompt, 'textui' uses ox_lib's text UI, 'interact' darktrovx/interact,
+-- 'ox_target' / 'qb-target' force a target resource.
 Config.interaction = 'auto'
 Config.accentColor = '#3b7cff'    -- GoPostal blue; any #rrggbb
 Config.tabletKey = 'F7'           -- hides/shows the route tablet (players can rebind it; avoid E: interact + horn)
@@ -95,5 +96,8 @@ Config.addresses = {
     { coords = vec3(-174.60, 502.50, 137.40), label = 'Hillcrest Avenue' },
     { coords = vec3(346.60, 440.70, 147.70), label = 'Didion Drive' },
     { coords = vec3(-1150.70, -1520.80, 10.63), label = 'Magellan Avenue' },
-    { coords = vec3(-1896.30, 642.50, 130.20), label = 'Richman Glen' }
+    { coords = vec3(-1896.30, 642.50, 130.20), label = 'Richman Glen' },
+    { coords = vec3(1273.90, -1719.40, 54.77), label = 'Amarillo Vista' },
+    { coords = vec3(-817.60, 178.20, 72.22), label = 'Portola Drive' }
 }
+-- More doors: stand at one in game and run /gopostal_addstop <name> (saved to addresses.json)

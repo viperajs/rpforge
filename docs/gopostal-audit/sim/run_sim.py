@@ -12,7 +12,9 @@ Usage (from the repo root, backend requirements installed):
     python3 docs/gopostal-audit/sim/run_sim.py docs/gopostal-audit/improved [route types...]
 The scenarios target the improved resource; the original has no tablet and a hidden tracker.
 """
+import json
 import os
+import re
 import sys
 
 import lupa
@@ -76,6 +78,10 @@ class Sim:
         self.c = runtime("client")
         self.s = runtime("server")
         self.C, self.S = self.c.globals().SIM, self.s.globals().SIM
+        for rt in (self.c, self.s):  # FiveM's json global
+            rt.globals().json = to_lua(rt, {})
+            rt.globals().json.encode = lambda v, *_o, rt=rt: json.dumps(to_py(rt, v))
+            rt.globals().json.decode = lambda s, rt=rt: to_lua(rt, json.loads(s))
         # force the route type and the level
         w = self.s.globals().Config.missionWeights
         for k in list(w.keys()):
@@ -351,36 +357,60 @@ def run_choice_guards():
     return sim
 
 
-def press_e(sim, choose=None):
-    """One E press on the ox_lib text prompt; with several options, pick `choose` from the menu."""
+def press_e(sim):
+    """One E press on the prompt (it runs the highlighted option)."""
     sim.C.pressE = True
     sim.advance(100)
     sim.C.pressE = False
-    if choose:
-        ctx = sim.C.context
-        assert ctx is not None, "no menu opened"
-        for i in range(1, len(ctx.options) + 1):
-            if ctx.options[i].title == choose:
-                ctx.options[i].onSelect()
-                break
-        else:
-            raise AssertionError(f"menu has no {choose}")
-        sim.C.context = None
     sim.advance(600)
 
 
-def run_textui():
+def scroll(sim):
+    sim.C.scrollDown = True
+    sim.advance(100)
+
+
+def make_prompt_reader(sim, backend):
+    """What the prompt shows now: the highlighted label and the option count, for either backend."""
+    state = {"labels": [], "sel": 0}
+
+    def read():
+        if backend == "textui":
+            t = sim.C.text
+            if not t:
+                return None, 0
+            m = re.match(r"\[E\] (.+?)(?:   (\d+)/(\d+))?$", t)
+            return m.group(1), int(m.group(3) or 1)
+        for m in sim.nui():
+            if m.get("action") == "promptShow":
+                opts = m["options"]
+                state["labels"] = [opts[k] for k in sorted(opts)] if isinstance(opts, dict) else list(opts)
+                state["sel"] = m["selected"]
+            elif m.get("action") == "promptHide":
+                state["labels"], state["sel"] = [], 0
+        if not state["labels"]:
+            return None, 0
+        return state["labels"][state["sel"] - 1], len(state["labels"])
+    return read
+
+
+def run_prompt(backend):
     global FORCE_BACKEND
-    FORCE_BACKEND = "textui"
+    FORCE_BACKEND = backend
     try:
         sim = Sim("Standard")
     finally:
         FORCE_BACKEND = "interact"
+    shown = make_prompt_reader(sim, backend)
     depot = (78.86, 111.95, 81.17)
     sim.move(depot)
     sim.advance(300)
-    assert sim.C.text == "[E] GoPostal", sim.C.text
-    press_e(sim, "Clock In & Start Route")
+    label, n = shown()
+    assert label == "Open Tablet" and n >= 2, (label, n)
+    scroll(sim)
+    label, _ = shown()
+    assert label == "Clock In & Start Route", label
+    press_e(sim)
     sim.C.playerData.job.onduty = True
     sim.C.fire("QBCore:Player:SetPlayerData", sim.C.playerData)
     sim.advance(4000)  # keys wait up to 3 s for the plate before the stop interactions go up
@@ -391,18 +421,58 @@ def run_textui():
         sim.move(rear)
         sim.S.vanPos = sim.s.globals().vec3(70.0, 118.0, 79.0)
         sim.advance(300)
-        assert sim.C.text == "[E] Take Package", (i, sim.C.text)
+        assert shown() == ("Take Package", 1), (i, shown())
         press_e(sim)
-        assert sim.C.text != "[E] Take Package"
+        assert shown()[0] != "Take Package"
         sim.move((x, y, z))
         sim.advance(300)
-        assert sim.C.text == "[E] Deliver Package", (i, sim.C.text)
+        assert shown() == ("Deliver Package", 1), (i, shown())
         press_e(sim)
     d = last(sim.nui(), "trackerUpdate")["data"]
     assert d["mode"] == "done" and d["payState"] == "paid", (d["mode"], d["payState"])
-    print(f"  text prompts: {len(stops)} stops taken and delivered with E, paid {d['payout']}")
+    print(f"  {backend} prompts: depot menu by wheel, {len(stops)} stops taken and delivered with E, paid {d['payout']}")
     return sim
 
+
+def run_addresses():
+    """/gopostal_addstop saves a door, it joins the pool, and the next route avoids the previous one."""
+    sim = Sim("Standard")
+    g = sim.s.globals()
+    sim.s.execute("""
+        function SIM.findUpvalue(want)
+            local seen = {}
+            local function walk(f)
+                if type(f) ~= 'function' or seen[f] then return nil end
+                seen[f] = true
+                local i = 1
+                while true do
+                    local name, v = debug.getupvalue(f, i)
+                    if not name then return nil end
+                    if name == want then return v end
+                    local r = walk(v)
+                    if r then return r end
+                    i = i + 1
+                end
+            end
+            for _, list in pairs(SIM.handlers) do for _, fn in ipairs(list) do local r = walk(fn) if r then return r end end end
+            for _, fn in pairs(SIM.commands) do local r = walk(fn) if r then return r end end
+        end
+    """)
+    before = len(g.Config.addresses)
+    sim.s.eval("function(f, src, a, b, c) f(src, { a, b, c }) end")(sim.S.commands["gopostal_addstop"], 1, "Grove", "St", "3")
+    saved = json.loads(sim.S.files["addresses.json"])
+    assert saved[-1]["label"] == "Grove St 3", saved
+    build = sim.S.findUpvalue("buildStops")
+    assert build, "buildStops not reachable"
+    pool = before + 1
+    order = []
+    for _ in range(12):
+        r = build("CID1")
+        order += [r[i].label for i in range(1, len(r) + 1)]
+    first_lap = order[:pool]
+    assert len(set(first_lap)) == pool, first_lap  # every address once before any repeats
+    print(f"  /gopostal_addstop saved {saved[-1]['label']!r}; pool {pool}; the first {pool} stops over back-to-back routes are all different doors")
+    return sim
 
 if __name__ == "__main__":
     bad = 0
@@ -414,7 +484,8 @@ if __name__ == "__main__":
             missing = sorted(sim.c.eval("SIM.missing") or {}) + sorted(sim.s.eval("SIM.missing") or {})
             print("  runtime errors:", errs or "none", "| unstubbed natives:", missing or "none")
             bad += len(errs)
-    for name, fn in (("Tablet", run_tablet), ("Route choice guards", run_choice_guards), ("ox_lib [E] prompts", run_textui)):
+    for name, fn in (("Tablet", run_tablet), ("Route choice guards", run_choice_guards), ("Own NUI prompt", lambda: run_prompt("prompt")),
+                     ("ox_lib [E] prompts", lambda: run_prompt("textui")), ("Saved addresses", run_addresses)):
         print(name)
         sim = fn()
         errs = sim.errors()

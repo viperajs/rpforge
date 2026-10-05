@@ -31,7 +31,7 @@ Review these values in `config.lua` before going live:
 | `Config.jobName` | `'gopostal'` |  |
 | `Config.accentColor` | `'#3b7cff'` | GoPostal blue; any `#rrggbb` |
 | `Config.tabletKey` | `'F7'` | opens the tablet; players can rebind it |
-| `Config.interaction` | `'auto'` | ox_target, else qb-target, else an ox_lib `[E]` prompt; `'interact'` for darktrovx/interact |
+| `Config.interaction` | `'auto'` | ox_target, else qb-target, else the built-in GoPostal prompt (E, mouse wheel to choose); `'textui'` for ox_lib's `[E]` text, `'interact'` for darktrovx/interact |
 | `Config.vehicleSpawn` | `'client'` | the courier's game spawns the van like `/car`; `'server'` spawns it with CreateVehicleServerSetter |
 | `Config.vehicleKeys` | `'auto'` | qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock, qs-vehiclekeys, MrNewbVehicleKeys or Renewed-Vehiclekeys; the doors are unlocked either way |
 | `Config.allowRouteChoice` | `true` | `false`: the tablet starts a dispatch-assigned route |
@@ -71,6 +71,10 @@ The tracker docks on the right edge of the screen, vertically centred, clear of 
 - **Route complete** summary: the payout counting up, the payment status (paid, failed and collectable at the depot, or unknown), a breakdown (deliveries, route bonus, express bonus, damaged packages) and the XP earned, plus a GPS route back to the depot.
 
 Open `html/index.html` in a normal browser to preview the tracker with sample data, or `html/index.html#tablet` for the tablet.
+
+## Delivery Addresses
+
+`config.lua` ships 14 addresses. Add your own in game: stand at a front door and run `/gopostal_addstop Grove Street 3` (the label is optional). It is saved to `addresses.json` in the resource folder and used from the next route on, no restart needed. Give staff the ACE with `add_ace group.admin command.gopostal_addstop allow` in `server.cfg`. Each courier gets the addresses they have not visited for the longest first, so they see every door before any repeats; the more doors you save, the more varied routes get.
 
 ## Installation
 

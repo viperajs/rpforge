@@ -26,6 +26,7 @@ local points = {}
 local backend = nil
 local textLoopOn = false
 local shownText = nil
+local promptKey, promptSel = nil, 1
 
 local function pickBackend()
     if backend then return backend end
@@ -37,7 +38,7 @@ local function pickBackend()
     elseif GetResourceState('qb-target') == 'started' then
         backend = 'qb-target'
     else
-        backend = 'textui'
+        backend = 'prompt'
     end
     print(('[qb-gopostal] interactions through %s'):format(backend))
     return backend
@@ -89,26 +90,45 @@ local function startTextLoop()
                 end
             end
             if best then
-                local text = #bestOpts == 1 and ('[E] ' .. bestOpts[1].label) or '[E] GoPostal'
-                if shownText ~= text then
-                    lib.showTextUI(text)
-                    shownText = text
+                local labels = {}
+                for i, o in ipairs(bestOpts) do labels[i] = o.label end
+                local key = tostring(best.id) .. '|' .. table.concat(labels, '|')
+                local changed = promptKey ~= key
+                if changed then
+                    promptKey = key
+                    promptSel = 1
                 end
-                if IsControlJustReleased(0, 38) then
-                    if #bestOpts == 1 then
-                        bestOpts[1].action()
-                    else
-                        local items = {}
-                        for i, o in ipairs(bestOpts) do
-                            items[i] = { title = o.label, icon = o.icon, onSelect = o.action }
-                        end
-                        lib.registerContext({ id = 'gopostal_menu', title = 'GoPostal', options = items })
-                        lib.showContext('gopostal_menu')
+                if #bestOpts > 1 then
+                    -- the mouse wheel (or arrow keys) picks an option instead of switching weapons
+                    for _, c in ipairs({ 14, 15, 16, 17 }) do DisableControlAction(0, c, true) end
+                    local move = 0
+                    if IsDisabledControlJustPressed(0, 14) or IsControlJustPressed(0, 173) then move = 1 end
+                    if IsDisabledControlJustPressed(0, 15) or IsControlJustPressed(0, 172) then move = -1 end
+                    if move ~= 0 then
+                        promptSel = ((promptSel - 1 + move) % #bestOpts) + 1
+                        changed = true
                     end
                 end
-            elseif shownText then
-                lib.hideTextUI()
-                shownText = nil
+                if changed then
+                    if backend == 'textui' then
+                        local more = #labels > 1 and ('   %d/%d'):format(promptSel, #labels) or ''
+                        lib.showTextUI('[E] ' .. labels[promptSel] .. more)
+                        shownText = true
+                    else
+                        SendNUIMessage({ action = 'promptShow', options = labels, selected = promptSel })
+                    end
+                end
+                if IsControlJustReleased(0, 38) then
+                    (bestOpts[promptSel] or bestOpts[1]).action()
+                end
+            elseif promptKey then
+                promptKey = nil
+                if backend == 'textui' then
+                    lib.hideTextUI()
+                    shownText = nil
+                else
+                    SendNUIMessage({ action = 'promptHide' })
+                end
             end
             Wait(wait)
         end
@@ -147,6 +167,7 @@ end
 
 local function addPoint(id, p)
     removePoint(id)
+    p.id = id
     points[id] = p
     local b = pickBackend()
     local function allowed(o)
