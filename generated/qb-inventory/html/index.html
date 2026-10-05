@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>qb-inventory</title>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <symbol id="i-use" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+        <symbol id="i-give" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+        <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+        <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    </svg>
+
+    <section id="inventory" class="inventory hidden" aria-hidden="true">
+        <div id="panel" class="panel" role="dialog" aria-label="Inventory">
+            <div class="columns">
+                <div class="column">
+                    <header class="col-head">
+                        <h2 class="col-title">Inventory</h2>
+                        <span id="player-weight-text" class="weight-text">0.0 / 120.0 kg</span>
+                    </header>
+                    <div class="weight-track"><div id="player-weight-bar" class="weight-fill"></div></div>
+                    <div id="grid-player" class="grid"></div>
+                </div>
+                <div class="column">
+                    <header class="col-head">
+                        <h2 id="other-title" class="col-title">Ground</h2>
+                        <span id="other-weight-text" class="weight-text">0.0 / 1000.0 kg</span>
+                    </header>
+                    <div class="weight-track"><div id="other-weight-bar" class="weight-fill"></div></div>
+                    <div id="grid-other" class="grid"></div>
+                </div>
+            </div>
+            <footer class="amount-bar">
+                <label class="amount-label" for="amount">Amount</label>
+                <input id="amount" class="amount-input" type="number" min="0" step="1" value="0" inputmode="numeric">
+                <span class="amount-hint">0 moves the whole stack. Hold Shift while dragging to split it in half.</span>
+            </footer>
+        </div>
+    </section>
+
+    <div id="tooltip" class="tooltip hidden" role="tooltip">
+        <p id="tooltip-title" class="tooltip-title"></p>
+        <p id="tooltip-desc" class="tooltip-desc"></p>
+        <p id="tooltip-meta" class="tooltip-meta"></p>
+    </div>
+
+    <div id="context" class="context hidden" role="menu">
+        <button id="menu-use" class="context-item" type="button" role="menuitem" data-action="use"><svg class="icon"><use href="#i-use"/></svg><span>Use</span></button>
+        <button id="menu-give" class="context-item" type="button" role="menuitem" data-action="give"><svg class="icon"><use href="#i-give"/></svg><span>Give</span></button>
+        <button id="menu-drop" class="context-item" type="button" role="menuitem" data-action="drop"><svg class="icon"><use href="#i-drop"/></svg><span>Drop</span></button>
+    </div>
+
+    <div id="ghost" class="slot ghost hidden" aria-hidden="true"></div>
+    <div id="required" class="required hidden"></div>
+    <div id="itembox" class="itembox"></div>
+    <div id="hotbar" class="hotbar hidden" aria-label="Hotbar"></div>
+
+    <script src="script.js"></script>
+</body>
+</html>

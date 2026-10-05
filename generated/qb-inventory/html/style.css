@@ -1,0 +1,378 @@
+/* CLEAN MINIMAL: frosted dark glass panel, purposeful and calm. */
+:root {
+    --u: calc(100vh / 1080);
+
+    --bg: rgba(18, 20, 26, 0.96);
+    --bg-solid: #12141a;
+    --panel: #1c1f29;
+    --slot: #252836;
+    --slot-border: rgba(255, 255, 255, 0.06);
+    --text: #f5f5f7;
+    --muted: #9a9aa5;
+    --accent: #0a84ff;
+    --weight-safe: #0a84ff;
+    --weight-warning: #ff9f1a;
+    --weight-critical: #ff3b30;
+
+    --font: 'Manrope', 'Bahnschrift', 'Segoe UI', sans-serif;
+    --font-mono: 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+
+    --radius-panel: 10px;
+    --radius-slot: 6px;
+    --space: calc(8 * var(--u));
+    --slot-size: calc(84 * var(--u));
+    --hotbar-slot: calc(76 * var(--u));
+
+    --t-open: 180ms;
+    --t-flash: 120ms;
+    --t-weight: 200ms;
+    --t-hover: 120ms;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: var(--font);
+    font-weight: 500;
+    color: var(--text);
+    user-select: none;
+}
+
+body.preview { background: #6b6e76; }
+
+.hidden { display: none !important; }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Panel ------------------------------------------------------------------ */
+.inventory {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: calc(6 * var(--space));
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: calc(2 * var(--space));
+    padding: calc(2.5 * var(--space));
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 30%),
+        var(--bg);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-panel);
+    box-shadow: 0 calc(24 * var(--u)) calc(60 * var(--u)) rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    transform: scale(0.96);
+    transition: opacity var(--t-open) ease, transform var(--t-open) ease;
+}
+
+.inventory.visible .panel { opacity: 1; transform: scale(1); }
+
+.columns { display: flex; gap: calc(2 * var(--space)); }
+
+.column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space);
+    padding: calc(2 * var(--space));
+    background: var(--panel);
+    border-radius: var(--radius-slot);
+}
+
+.col-head { display: flex; align-items: baseline; justify-content: space-between; gap: calc(2 * var(--space)); }
+
+.col-title {
+    font-weight: 700;
+    font-size: calc(18 * var(--u));
+    letter-spacing: 0.01em;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    max-width: calc(300 * var(--u));
+}
+
+.weight-text {
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.weight-track {
+    height: calc(4 * var(--u));
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.weight-fill {
+    width: 100%;
+    height: 100%;
+    background: var(--weight-safe);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform var(--t-weight) ease, background-color var(--t-weight) ease;
+}
+.weight-fill.warn { background: var(--weight-warning); }
+.weight-fill.crit { background: var(--weight-critical); }
+
+/* Grid and slots ----------------------------------------------------------- */
+.grid {
+    display: grid;
+    grid-template-columns: repeat(6, var(--slot-size));
+    grid-auto-rows: var(--slot-size);
+    gap: var(--space);
+    max-height: calc(7 * var(--slot-size) + 6 * var(--space) + 4 * var(--u));
+    overflow-y: auto;
+    padding-top: calc(4 * var(--u));
+    padding-right: calc(4 * var(--u));
+}
+
+.grid::-webkit-scrollbar { width: calc(4 * var(--u)); }
+.grid::-webkit-scrollbar-thumb { background: var(--slot); border-radius: 2px; }
+
+.slot {
+    position: relative;
+    width: var(--slot-size);
+    height: var(--slot-size);
+    background: var(--slot);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-slot);
+    transition: transform var(--t-hover) ease;
+    outline: none;
+}
+
+.slot::before {
+    content: '';
+    position: absolute;
+    top: -1px;
+    left: -1px;
+    right: -1px;
+    height: 2px;
+    background: var(--accent);
+    border-radius: var(--radius-slot) var(--radius-slot) 0 0;
+    opacity: 0;
+    transition: opacity var(--t-hover) ease;
+}
+
+.inventory .slot:hover,
+.slot:focus-visible { transform: translateY(calc(-3 * var(--u))); }
+.inventory .slot:hover::before,
+.slot:focus-visible::before { opacity: 1; }
+.slot.dragging { opacity: 0.35; }
+.slot.drop-target::before { opacity: 1; }
+
+.slot-key {
+    position: absolute;
+    top: calc(5 * var(--u));
+    left: calc(7 * var(--u));
+    font-size: calc(13 * var(--u));
+    font-weight: 700;
+    color: var(--muted);
+}
+
+.slot-amount {
+    position: absolute;
+    top: calc(5 * var(--u));
+    right: calc(7 * var(--u));
+    font-size: calc(13 * var(--u));
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+.slot-amount.flash { animation: amount-flash var(--t-flash) ease-out; }
+
+@keyframes amount-flash {
+    from { color: var(--accent); }
+    to { color: var(--text); }
+}
+
+.slot-media {
+    position: absolute;
+    inset: calc(18 * var(--u)) calc(14 * var(--u)) calc(22 * var(--u));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+}
+
+.slot-img { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; }
+.slot-ph { width: 60%; height: 60%; }
+
+.slot-label {
+    position: absolute;
+    left: calc(6 * var(--u));
+    right: calc(6 * var(--u));
+    bottom: calc(5 * var(--u));
+    font-size: calc(13 * var(--u));
+    font-weight: 700;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ghost {
+    position: fixed;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    z-index: 30;
+    opacity: 0.92;
+    box-shadow: 0 calc(10 * var(--u)) calc(24 * var(--u)) rgba(0, 0, 0, 0.4);
+}
+
+/* Amount ------------------------------------------------------------------ */
+.amount-bar { display: flex; align-items: center; gap: calc(1.5 * var(--space)); }
+
+.amount-label {
+    font-size: calc(13 * var(--u));
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.amount-input {
+    width: calc(110 * var(--u));
+    height: calc(36 * var(--u));
+    padding: 0 var(--space);
+    background: var(--slot);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-slot);
+    color: var(--text);
+    font-family: var(--font);
+    font-weight: 500;
+    font-size: calc(15 * var(--u));
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+.amount-input:focus-visible { border-color: var(--accent); }
+.amount-input::-webkit-inner-spin-button { opacity: 0.4; }
+
+.amount-hint { font-size: calc(13 * var(--u)); color: var(--muted); }
+
+/* Context menu and tooltip --------------------------------------------------- */
+.context {
+    position: fixed;
+    z-index: 40;
+    min-width: calc(170 * var(--u));
+    padding: calc(4 * var(--u));
+    background: var(--panel);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-slot);
+    box-shadow: 0 calc(12 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, 0.45);
+}
+
+.context-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space);
+    width: 100%;
+    height: calc(38 * var(--u));
+    padding: 0 var(--space);
+    background: transparent;
+    border: none;
+    border-radius: calc(var(--radius-slot) - 2px);
+    color: var(--text);
+    font-family: var(--font);
+    font-weight: 700;
+    font-size: calc(14 * var(--u));
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+}
+.context-item:hover,
+.context-item:focus-visible { background: var(--slot); }
+.context-item:hover .icon,
+.context-item:focus-visible .icon { color: var(--accent); }
+.context-item:active { transform: translateY(1px); }
+.icon { width: calc(18 * var(--u)); height: calc(18 * var(--u)); color: var(--muted); flex: none; }
+
+.tooltip {
+    position: fixed;
+    z-index: 35;
+    max-width: calc(280 * var(--u));
+    padding: calc(1.5 * var(--space));
+    background: var(--panel);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-slot);
+    pointer-events: none;
+}
+.tooltip-title { font-weight: 700; font-size: calc(15 * var(--u)); }
+.tooltip-desc { margin-top: calc(4 * var(--u)); font-size: calc(13 * var(--u)); color: var(--muted); line-height: 1.4; }
+.tooltip-meta {
+    margin-top: var(--space);
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    white-space: pre-line;
+}
+
+/* Hotbar, item popups, required items ----------------------------------------- */
+.hotbar {
+    position: fixed;
+    left: 50%;
+    bottom: 3vh;
+    transform: translateX(-50%);
+    display: flex;
+    gap: var(--space);
+    padding: var(--space);
+    background: var(--bg);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-panel);
+}
+
+.hotbar .slot { width: var(--hotbar-slot); height: var(--hotbar-slot); }
+
+/* Popups sit beside the hotbar (added/removed/used to its right, required items
+   to its left) so they never cover the open inventory panel. */
+.itembox,
+.required {
+    position: fixed;
+    bottom: calc(3vh + var(--space) + 1px);
+    display: flex;
+    gap: var(--space);
+    pointer-events: none;
+}
+.itembox { left: calc(50% + 2.5 * var(--hotbar-slot) + 4 * var(--space)); }
+.required { right: calc(50% + 2.5 * var(--hotbar-slot) + 4 * var(--space)); flex-direction: row-reverse; }
+
+.ibox {
+    position: relative;
+    width: var(--hotbar-slot);
+    height: var(--hotbar-slot);
+    background: var(--bg);
+    border: 1px solid var(--slot-border);
+    border-radius: var(--radius-slot);
+    animation: ibox-in var(--t-open) ease-out;
+    transition: opacity var(--t-open) ease, transform var(--t-open) ease;
+}
+.ibox.out { opacity: 0; transform: translateY(calc(8 * var(--u))); }
+.ibox-tag {
+    position: absolute;
+    top: calc(5 * var(--u));
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: calc(13 * var(--u));
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+.ibox-add .ibox-tag { color: var(--accent); }
+.ibox-remove .ibox-tag { color: var(--weight-critical); }
+
+@keyframes ibox-in {
+    from { opacity: 0; transform: translateY(calc(8 * var(--u))); }
+    to { opacity: 1; transform: translateY(0); }
+}
