@@ -693,6 +693,10 @@ CreateThread(function()
     while true do
         Wait(Config.fragilePollMs)
         for src, s in pairs(sessions) do
+            if s.van and not s.vanGoneLogged and s.status ~= 'spawning' and not DoesEntityExist(s.van) then
+                s.vanGoneLogged = true
+                print(('[qb-gopostal] the van of player %s disappeared during the route; qb-gopostal did not delete it (another resource or the game did)'):format(src))
+            end
             if s.status == 'active' and s.routeType == 'Fragile' and s.van and DoesEntityExist(s.van) then
                 local health = GetVehicleBodyHealth(s.van)
                 local stop = s.stops[s.index]

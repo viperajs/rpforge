@@ -277,6 +277,10 @@ local function resolveVan()
         local veh = NetToVeh(route.vanNet)
         if veh ~= 0 and DoesEntityExist(veh) then
             route.van = veh
+            -- A job vehicle, not ambient traffic: the game's population cleanup must not take it
+            SetEntityAsMissionEntity(veh, true, true)
+            SetVehicleHasBeenOwnedByPlayer(veh, true)
+            SetVehicleNeedsToBeHotwired(veh, false)
             local minDim = GetModelDimensions(GetEntityModel(veh))
             route.rearOffset = vec3(0.0, minDim.y - 0.4, 0.2)
             return veh
