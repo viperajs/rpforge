@@ -62,6 +62,12 @@ _ECONOMIC_SIGNALS = (
     r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
     r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
     r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice",
+    # Civilian jobs pay their workers, so they are economic whatever UI they
+    # mention: "gopostal job with nui tablet" was UTILITY and "garbage job with
+    # a HUD tracker" DISPLAY-ONLY, whose template bans a server.lua.
+    r"go ?postal", r"postal", r"post ?op", r"courier", r"parcel", r"package deliver(?:y|ies)",
+    r"deliver(?:ing|ed|s)?", r"garbage", r"sanitation", r"trash", r"taxi", r"bus driver",
+    r"trucker", r"lumberjack", r"logging", r"miner", r"quarry", r"billing", r"paid",
 )
 
 _JOB_SIGNALS = (
@@ -208,14 +214,39 @@ write MUST state:
   BEFORE anything is granted: QBCore and Qbox return a boolean from
   RemoveMoney / RemoveItem, ESX returns nothing so the account balance is read
   and checked first. A payout that runs regardless is a duplication exploit.
-- A per-player cooldown in seconds, and a short anti-spam guard (150-300ms).
+- A per-player cooldown in seconds (keyed by citizenid/identifier, not the
+  server id), and a short anti-spam guard (150-300ms).
+- For EVERY server event that grants items or money: the server checks that
+  the player stands within a set distance (config.lua) of where that action
+  happens (the mine, the counter, the door). A cooldown alone does not stop a
+  modified client firing the event from anywhere on the map.
+- When items are taken to grant another item, the server checks the player
+  can carry the result (CanAddItem / inventory weight) BEFORE removing
+  anything, or gives the removed items back if the grant fails.
+- Only the steps that exist: if nothing is charged or removed, say "nothing is
+  removed"; never invent a removal check for a free action.
 - Whether prices/stock live in config.lua or need a database (only if state
   must survive a restart).
 - If the activity is illegal: a police ALERT with a chance % and a minimum cop
   count. An alert is not a permission check — do not gate the activity behind
   the police job unless the user explicitly requests that access restriction.
 - 2-3 edge cases (player disconnects mid-action, inventory full, double
-  trigger / spam clicking).""",
+  trigger / spam clicking).
+
+JOBS WITH A SHIFT OR ROUTE (delivery, courier, garbage, taxi, trucking, mining
+runs...) also state, in up to 100 extra words:
+- how the shift starts and ends (clock-in point, clock out, on-duty);
+- the work vehicle: spawn coord, keys given through the key resource the
+  server runs (qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock... detected)
+  for the plate the server set, deleted when the shift ends;
+- a GPS route to each stop and back to the depot;
+- pay computed on the server and paid once at the end, with a way to collect
+  it at the depot if the payment fails;
+- database tables created on resource start (CREATE TABLE IF NOT EXISTS), if
+  any, so a missed SQL import cannot block the job;
+- with a UI: an on-screen tracker (next action, next stop and its distance,
+  per-stop progress, money earned so far; timers only on timed runs) and an
+  end-of-shift summary with the breakdown.""",
 
     JOB_GATED: """RESOURCE TYPE: JOB-GATED (police, EMS, mechanic or other job tool).
 
@@ -275,8 +306,19 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
   one, write "Framework: QBCore (not specified — defaulting to QBCore)".
 - Invent concrete, sensible values only where the idea is genuinely vague.
   Never write "TBD", "up to you", or leave a placeholder.
-- Do not add unrequested scope: no rate limiting, coordinate bounds, log
-  retention or sanitisation regexes unless the user asked."""
+- Do not add unrequested scope: no rate limiting, map-bounds checks, log
+  retention or sanitisation regexes unless the user asked. This never drops
+  the server-side distance check a reward needs (see the type's rules).
+- Name ONE way to interact, never a list of alternatives ("ox_target or
+  qb-target or text UI" leaves the build to guess). A resource the user named
+  (interact, ox_target, qb-target) is used and listed as a required
+  dependency. Otherwise: ox_target when it is started, else qb-target, else
+  ox_lib's lib.showTextUI with E, detected at runtime so the resource starts
+  on any server.
+- A resource that uses a framework's API is never "standalone".
+- Every item and job the resource relies on must exist on the server: the
+  prompt asks the README for the entries to add (qb-core/shared/items.lua or
+  ox_inventory items, qb-core/shared/jobs.lua)."""
 
 
 OUTPUT_FORMAT_RULES = """Output every file with a === filename.ext === delimiter line above it.
@@ -378,7 +420,12 @@ has these dashed lines, each with concrete values (never just "modern",
 - Type: the Google Fonts family and weights for headings, numerals and body.
 - Shape: radius, cut or skew, border style, and 2-3 signature details.
 - Placement: where each element sits on screen (clear of the minimap,
-  bottom-left, unless anchored next to it) and when it hides.
+  bottom-left, unless anchored next to it) and when it hides. A tracker shown
+  while driving docks on the right edge, vertically centred (never top or
+  centre: the road), stays up for the whole shift, and a key only hides it;
+  that key is never E (the interact key and the vehicle horn).
+  A job for an in-game company uses that company's colours (GoPostal: blue and
+  white with red trim; PostOP: beige and brown).
 - Motion: durations and what animates (value changes, low-value warning,
   open and close).
 This block may add up to 110 words to the word limit."""

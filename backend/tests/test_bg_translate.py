@@ -149,6 +149,21 @@ class PreprocessIntegrationTest(unittest.TestCase):
         # And the model is told the values are already exact.
         self.assertTrue(any("Bulgarian" in h for h in pre["hints"]))
 
+    def test_bulgarian_job_words_reach_the_classifier(self):
+        # "куриерска работа ... колети" reached the classifier as "kurierska job ...
+        # koleti" and fell to UTILITY; "таблет" was not seen as a UI.
+        import ai_generator
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "ai"))
+        from prompt_builder_spec import ECONOMIC, classify_resource_type
+        for bg, words in (("куриерска работа, доставяш колети и ти плащат на колет, с таблет", ("courier", "parcels", "tablet")),
+                          ("работа за боклукчия с худ", ("garbage collector",)),
+                          ("работа доставчик с таблет", ("delivery driver", "tablet"))):
+            en = tr(bg)
+            for word in words:
+                self.assertIn(word, en)
+            self.assertEqual(classify_resource_type(en), ECONOMIC, en)
+            self.assertIs(ai_generator._needs_nui(en), True, en)
+
     def test_bulgarian_esx_request_still_detects_the_framework(self):
         pre = preprocess_description(
             "искам ESX скрипт с xPlayer.getAccount проверка", "QBCore")

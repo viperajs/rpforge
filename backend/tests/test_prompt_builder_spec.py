@@ -52,6 +52,22 @@ class ClassificationTest(unittest.TestCase):
                      "a staff spectate tool", "whitelist checker"):
             self.assertEqual(classify_resource_type(idea), UTILITY, idea)
 
+    def test_paid_civilian_jobs_are_economic(self):
+        # Ten of these were UTILITY, JOB-GATED or DISPLAY-ONLY (docs/gopostal-audit/
+        # PLANNER_CHECK.md): the plan then dropped the server-side pay rules, and
+        # for "garbage job with a HUD tracker" banned a server.lua outright.
+        for idea in ("QBCore gopostal job with nui tablet", "gopostal job",
+                     "postop job with a tablet",
+                     "courier job: deliver parcels to houses, get paid per parcel",
+                     "garbage collector job", "garbage job with a HUD tracker",
+                     "taxi job with NPC customers", "bus driver job with a route tracker UI",
+                     "lumberjack job", "mechanic job billing customers"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+        # A job word alone still leaves these where they were.
+        self.assertEqual(classify_resource_type("tow truck job"), JOB_GATED)
+        self.assertEqual(classify_resource_type("package tracker HUD"), DISPLAY_ONLY)
+        self.assertEqual(classify_resource_type("job center menu where players pick a job"), UTILITY)
+
     def test_police_hud_stays_display_only(self):
         # A job word must not turn a HUD into a job-gated resource — that is
         # how the police gate ended up on things that never needed one.
@@ -180,6 +196,30 @@ class TemplateTest(unittest.TestCase):
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
 
+    def test_economic_rewards_check_where_the_player_stands(self):
+        # A mining plan checked only a cooldown: a modified client could farm
+        # ore from anywhere on the map.
+        econ = self._sys(ECONOMIC)
+        self.assertIn("within a set distance (config.lua) of where that action", econ)
+        self.assertIn("A cooldown alone does not stop", econ)
+        self.assertIn("keyed by citizenid", econ)
+
+    def test_economic_checks_capacity_before_taking_items(self):
+        # Smelting 3 ore into 1 metal lost the ore when the inventory was full.
+        econ = self._sys(ECONOMIC)
+        self.assertIn("can carry the result (CanAddItem", econ)
+        self.assertIn("BEFORE removing", econ)
+        self.assertIn('say "nothing is\n  removed"', econ)
+
+    def test_economic_spells_out_shift_jobs(self):
+        # The GoPostal plan had no vehicle keys, no table creation, no GPS back
+        # and a tracker with no next stop: the build left all of them out.
+        econ = self._sys(ECONOMIC)
+        for needle in ("JOBS WITH A SHIFT OR ROUTE", "keys given through the key resource",
+                       "CREATE TABLE IF NOT EXISTS", "collect\n  it at the depot",
+                       "next stop and its distance", "end-of-shift summary"):
+            self.assertIn(needle, econ)
+
     def test_job_gated_requires_a_server_side_check(self):
         job = self._sys(JOB_GATED)
         self.assertIn("SERVER-SIDE on every action", job)
@@ -203,6 +243,19 @@ class TemplateTest(unittest.TestCase):
         for rtype in (DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY):
             self.assertTrue(self._sys(rtype).rstrip().endswith(OUTPUT_FORMAT_RULES))
 
+    def test_universal_rules_pick_one_interaction_and_register_items(self):
+        # A mining plan named four prompt systems ("ox_lib DrawTextUI or qb-target
+        # ... ox_target or drawTextUI") and called a QBCore resource standalone;
+        # the GoPostal job hard-required a resource the server did not have.
+        rules = " ".join(UNIVERSAL_RULES.split())
+        self.assertIn("Name ONE way to interact, never a list of alternatives", rules)
+        self.assertIn("ox_target when it is started, else qb-target, else ox_lib's lib.showTextUI", rules)
+        self.assertIn('never "standalone"', rules)
+        self.assertIn("qb-core/shared/items.lua", rules)
+        self.assertIn("qb-core/shared/jobs.lua", rules)
+        # The no-extra-scope rule must not read as "no distance checks".
+        self.assertIn("never drops the server-side distance check", rules)
+
     def test_universal_rules_are_shared_text(self):
         self.assertIn(UNIVERSAL_RULES, self._sys(ECONOMIC))
 
@@ -218,6 +271,14 @@ class LookAndFeelTest(unittest.TestCase):
             with_ui = build_system_prompt(rtype, "QBCore", nui=True)
             self.assertIn(LOOK_RULES, with_ui)
             self.assertIn("NEON ESPORTS", with_ui)
+
+    def test_job_trackers_sit_right_and_never_use_e(self):
+        # The GoPostal tracker sat top-centre over the road, hidden behind E.
+        look = " ".join(LOOK_RULES.split())
+        self.assertIn("docks on the right edge, vertically centred", look)
+        self.assertIn("stays up for the whole shift", look)
+        self.assertIn("never E (the interact key and the vehicle horn)", look)
+        self.assertIn("GoPostal: blue and white with red trim", look)
 
     def test_format_rules_still_end_the_prompt(self):
         prompt = build_system_prompt(DISPLAY_ONLY, "ESX", nui=True)
