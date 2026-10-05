@@ -21,7 +21,7 @@ Config.routeSize = { min = 5, max = 8 }
 Config.routeCooldown = 30          -- seconds between route starts (per character)
 Config.debounceMs = 200            -- server-side anti-spam per interact event
 Config.deliverRadius = 8.0         -- metres from the address coord
-Config.vanPickupRadius = 6.0       -- metres from the van
+Config.vanPickupRadius = 8.0       -- metres from the vehicle's centre (the box truck's rear doors are ~5-6 m from it)
 Config.pickupMs = 1500
 Config.deliverMs = 2500
 

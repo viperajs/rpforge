@@ -204,7 +204,8 @@ def run(route_type, add_money="ok"):
     for i, stop in enumerate(stops, 1):
         x, y, z = stop["coords"]["__vec"]
         sim.move((x + 12.0, y, z))
-        sim.S.vanPos = sim.s.globals().vec3(x + 14.0, y, z)
+        # the box truck's rear doors stand further from its centre than the van's
+        sim.S.vanPos = sim.s.globals().vec3(x + 12.0 + (7.5 if route_type == "Bulk" else 2.0), y, z)
         sim.advance(700)
         d = last(sim.nui(), "trackerUpdate")["data"]
         assert d["step"] == "pickup", (i, d["step"])

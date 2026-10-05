@@ -4,7 +4,7 @@ lua54 'yes'
 
 name 'qb-gopostal'
 description 'GoPostal delivery job for QBCore with a courier tablet and route tracker (interact + ox_lib + oxmysql)'
-version '1.2.4'
+version '1.2.5'
 
 -- Database schema: sql/install.sql (the tables are also created on start)
 

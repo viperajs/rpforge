@@ -453,7 +453,10 @@ RegisterNetEvent('qb-gopostal:server:pickup', function()
         notify(src, 'Your vehicle is gone.', 'error')
         return
     end
-    if #(GetEntityCoords(ped) - GetEntityCoords(s.van)) > Config.vanPickupRadius then return end
+    if #(GetEntityCoords(ped) - GetEntityCoords(s.van)) > Config.vanPickupRadius then
+        notify(src, 'Stand at the back of your vehicle.', 'error')
+        return
+    end
     s.carrying = true
     TriggerClientEvent('qb-gopostal:client:carry', src)
 end)
