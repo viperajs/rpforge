@@ -496,6 +496,99 @@ RULES: "dict[str, dict]" = {
         "source_url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Not_defined",
         "also": ["https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/"],
     },
+    # ─── real-server lessons (2026-10-05: qb-gopostal, qb-mining, qb-inventory) ───
+    "manifest-optional-dependency": {
+        "severity": "medium",
+        "stage": "manifest",
+        "title": "Optional resource listed as a hard dependency",
+        "detect": (
+            "A resource named in dependencies { } that the code itself treats as optional "
+            "(GetResourceState('x') is checked): FXServer refuses to start the resource on any "
+            "server without x, so the fallback can never run."
+        ),
+        "fix_hint": (
+            "Remove x from dependencies and keep the runtime GetResourceState check with its "
+            "fallback. List only resources the script cannot run without."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/#dependency",
+        "also": ["https://docs.fivem.net/natives/?_0x4039B485"],
+    },
+    "interaction-hard-dependency": {
+        "severity": "medium",
+        "stage": "manifest",
+        "title": "One interaction resource required, no fallback",
+        "detect": (
+            "dependencies { } requires an interaction library (interact, ox_target, qb-target, "
+            "qtarget) and the code has no runtime detection of another provider and no own prompt "
+            "(lib.showTextUI, DrawText/help text, a key press near the point). Servers without that "
+            "exact library cannot start the resource; a generated GoPostal job required the rare "
+            "`interact` and failed to start."
+        ),
+        "fix_hint": (
+            "Detect the provider at runtime: Config.interaction or ox_target -> qb-target -> an "
+            "ox_lib/own [E] prompt, each behind GetResourceState(...) == 'started'. Keep only the "
+            "resources the script cannot run without in dependencies."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/#dependency",
+        "also": ["https://overextended.dev/ox_target", "https://github.com/qbcore-framework/qb-target"],
+    },
+    "sql-tables-not-created": {
+        "severity": "medium",
+        "stage": "manifest",
+        "title": "Database tables only exist after a manual SQL import",
+        "detect": (
+            "A .sql file creates tables the server code reads or writes, but no server script runs "
+            "CREATE TABLE IF NOT EXISTS on start. Until someone imports the file by hand every query "
+            "fails; a generated job showed only 'Dispatch is unavailable' with nothing in the console."
+        ),
+        "fix_hint": (
+            "On resource start run MySQL.query.await('CREATE TABLE IF NOT EXISTS ...') for each table "
+            "(same schema as the .sql file), and print a clear console line if it fails."
+        ),
+        "source_url": "https://dev.mysql.com/doc/refman/8.0/en/create-table.html",
+        "also": ["https://overextended.dev/oxmysql"],
+    },
+    "vehicle-spawn-no-keys": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "Vehicle spawned for the player without keys",
+        "detect": (
+            "The resource spawns a vehicle (CreateVehicle, QBCore.Functions.SpawnVehicle, "
+            "ESX.Game.SpawnVehicle, qbx spawnVehicle) and never hands out keys or unlocks it. On "
+            "servers with a key system (qb-vehiclekeys, qbx_vehiclekeys, wasabi, qs, Renewed) the "
+            "player gets a locked vehicle they cannot drive. High on QBCore/Qbox, where a key "
+            "resource is standard; medium elsewhere. NPC-only spawns (CreatePedInsideVehicle) are "
+            "skipped."
+        ),
+        "fix_hint": (
+            "After the plate is set, give keys for the trimmed plate through the key resource that "
+            "is running (qb-vehiclekeys: TriggerEvent('vehiclekeys:client:SetOwner', plate); "
+            "qbx_vehiclekeys / Renewed / wasabi / qs exports, each behind GetResourceState), then "
+            "SetVehicleDoorsLocked(veh, 1)."
+        ),
+        "source_url": "https://github.com/qbcore-framework/qb-vehiclekeys",
+        "also": ["https://github.com/Qbox-project/qbx_vehiclekeys"],
+    },
+    "qb-inventory-contract": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "qb-inventory replacement without qb-inventory's exports",
+        "detect": (
+            "The resource is named qb-inventory (a drop-in replacement) but does not export everything "
+            "qb-core and common scripts call on it. qb-core calls LoadInventory when a character "
+            "loads ('No such export LoadInventory'), qb-shops calls CreateShop/OpenShop, police "
+            "search calls OpenInventoryById, QBCore.Functions.HasItem calls the client HasItem."
+        ),
+        "fix_hint": (
+            "Export the full set with qb-inventory's signatures — server: LoadInventory, SaveInventory, "
+            "AddItem, RemoveItem, HasItem, GetItemCount, CanAddItem, GetItemByName, GetItemsByName, "
+            "GetItemBySlot, GetFirstSlotByItem, GetSlotsByItem, GetSlots, GetTotalWeight, GetFreeWeight, "
+            "SetInventory, SetItemData, ClearInventory, UseItem, OpenInventory, OpenInventoryById, "
+            "CloseInventory, CreateShop, OpenShop; client: HasItem."
+        ),
+        "source_url": "https://github.com/qbcore-framework/qb-inventory",
+        "also": ["https://github.com/qbcore-framework/qb-core/blob/main/server/player.lua"],
+    },
 }
 
 for _rid, _rule in RULES.items():
@@ -2075,6 +2168,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                                     "`MySQL` is used but '@oxmysql/lib/MySQL.lua' is not in server_scripts."))
 
         declared = {d.lower() for d in manifest.dependencies}
+        optional = _optional_resources(lua_files)
         builtin = {"chat", "spawnmanager", "mapmanager", "sessionmanager", "baseevents", "hardcap",
                    "rconlog", "monitor", "webpack", "yarn", "screenshot-basic"}
         reported = set()
@@ -2089,6 +2183,8 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                     continue
                 if manifest.imports_resource(res):
                     continue
+                if res.lower() in optional:   # detected at runtime: a hard dependency would block startup
+                    continue
                 reported.add(res)
                 out.append(_finding("manifest-undeclared-dependency", f.name, n.line,
                                     f"exports['{res}'] is used but '{res}' is not in dependencies."))
@@ -2096,6 +2192,116 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
 
 
 _FW_LABEL = {"qbcore": "QBCore", "esx": "ESX", "qbox": "Qbox", "standalone": "Standalone"}
+
+
+# ─── real-server lessons ────────────────────────────────────────────────────
+# Each rule here is a failure a generated resource hit on a live server
+# (docs/gopostal-audit/ISSUES.md and the qb-mining / qb-inventory reviews).
+
+_RESOURCE_STATE_RE = re.compile(r"GetResourceState\(\s*['\"]([\w\-.]+)['\"]\s*\)")
+_INTERACTION_LIBS = ("interact", "ox_target", "qb-target", "qtarget")
+_OWN_PROMPT_RE = re.compile(r"lib\.showTextUI|BeginTextCommandDisplayHelp|DrawText3D|SetTextEntry|"
+                            r"AddTextEntry|IsControlJustReleased\(\s*0\s*,\s*38\s*\)|"
+                            r"IsControlJustPressed\(\s*0\s*,\s*38\s*\)")
+_VEHICLE_SPAWN_RE = re.compile(r"\bCreateVehicle(?:ServerSetter)?\s*\(|Functions\.SpawnVehicle\s*\(|"
+                               r"ESX\.Game\.SpawnVehicle\s*\(|qbx\.spawnVehicle\s*\(|"
+                               r"SpawnVehicle\s*\(")
+_VEHICLE_KEYS_RE = re.compile(r"vehiclekeys|GiveKeys|SetOwner|AcquireVehicleKeys|GiveTempKeys|"
+                              r"carlock|giveKey|AddKey|['\"]keys['\"]|SetVehicleDoorsLocked\s*\([^,]+,\s*[01]\s*\)",
+                              re.IGNORECASE)
+_SQL_CREATE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`'\"]?(\w+)", re.IGNORECASE)
+_EXPORT_DEF_RE = re.compile(r"\bexports\s*\(\s*['\"](\w+)['\"]")
+QB_INVENTORY_SERVER_EXPORTS = (
+    "LoadInventory", "SaveInventory", "AddItem", "RemoveItem", "HasItem", "GetItemCount", "CanAddItem",
+    "GetItemByName", "GetItemsByName", "GetItemBySlot", "GetFirstSlotByItem", "GetSlotsByItem", "GetSlots",
+    "GetTotalWeight", "GetFreeWeight", "SetInventory", "SetItemData", "ClearInventory", "UseItem",
+    "OpenInventory", "OpenInventoryById", "CloseInventory", "CreateShop", "OpenShop",
+)
+QB_INVENTORY_CLIENT_EXPORTS = ("HasItem",)
+
+
+def _optional_resources(lua_files: "list[LuaFile]") -> "set[str]":
+    """Resources the code checks with GetResourceState: integrations it can run without."""
+    out: "set[str]" = set()
+    for f in lua_files:
+        out.update(m.group(1).lower() for m in _RESOURCE_STATE_RE.finditer(f.content))
+    return out
+
+
+def _manifest_line(manifest: Manifest, needle: str) -> Optional[int]:
+    for i, line in enumerate(manifest.content.splitlines(), 1):
+        if re.search(r"['\"]" + re.escape(needle) + r"['\"]", line) and "depend" in manifest.content:
+            return i
+    return None
+
+
+def _lesson_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest: Optional[Manifest],
+                     framework: Optional[str], resource_name: Optional[str]) -> "list[dict]":
+    out: "list[dict]" = []
+    if manifest is None:
+        return out
+    code = "\n".join(f.content for f in lua_files)
+    deps = [d for d in manifest.dependencies]
+    optional = _optional_resources(lua_files)
+
+    # 1. a dependency the code treats as optional
+    for d in deps:
+        if d.lower() in optional:
+            out.append(_finding("manifest-optional-dependency", "fxmanifest.lua", _manifest_line(manifest, d),
+                                f"'{d}' is in dependencies, but the code checks GetResourceState('{d}') — servers "
+                                f"without it cannot start this resource, so that fallback never runs."))
+
+    # 2. one interaction library required, nothing else
+    required = [d for d in deps if d.lower() in _INTERACTION_LIBS and d.lower() not in optional]
+    others_detected = any(lib in optional for lib in _INTERACTION_LIBS)
+    if required and not others_detected and not _OWN_PROMPT_RE.search(code):
+        lib = required[0]
+        out.append(_finding("interaction-hard-dependency", "fxmanifest.lua", _manifest_line(manifest, lib),
+                            f"The resource only works with '{lib}' and will not start on servers that use another "
+                            f"interaction resource (ox_target, qb-target, interact) or none."))
+
+    # 3. SQL tables only created by a manual import
+    server_code = "\n".join(f.content for f in lua_files if f.server_side)
+    if "MySQL" in server_code and not _SQL_CREATE_RE.search(server_code):
+        for f in files or []:
+            name = f.get("name") or ""
+            if not name.lower().endswith(".sql"):
+                continue
+            tables = [t for t in _SQL_CREATE_RE.findall(f.get("content") or "")
+                      if re.search(r"\b" + re.escape(t) + r"\b", server_code)]
+            if tables:
+                out.append(_finding("sql-tables-not-created", name, None,
+                                    f"{', '.join(sorted(set(tables)))} only exist after a manual import of {name}; "
+                                    f"the server never creates them on start."))
+
+    # 4. a vehicle for the player, no keys
+    if _VEHICLE_SPAWN_RE.search(code) and not _VEHICLE_KEYS_RE.search(code) \
+            and "CreatePedInsideVehicle" not in code:
+        f = next((x for x in lua_files if _VEHICLE_SPAWN_RE.search(x.content)), None)
+        line = None
+        if f:
+            m = _VEHICLE_SPAWN_RE.search(f.content)
+            line = f.content.count("\n", 0, m.start()) + 1
+        fw = (framework or "").strip().lower()
+        out.append(_finding("vehicle-spawn-no-keys", f.name if f else None, line,
+                            "A vehicle is spawned but no keys are given and it is never unlocked — on servers with "
+                            "a key system the player cannot drive it.",
+                            None if fw in ("qbcore", "qbox") else "medium"))
+
+    # 5. a qb-inventory replacement must keep qb-inventory's exports
+    name = (manifest.name or resource_name or "").strip().lower()
+    if name == "qb-inventory":
+        server_exports = {m.group(1) for f in lua_files if f.role in ("server", "shared")
+                          for m in _EXPORT_DEF_RE.finditer(f.content)}
+        client_exports = {m.group(1) for f in lua_files if f.role in ("client", "shared")
+                          for m in _EXPORT_DEF_RE.finditer(f.content)}
+        missing = [e for e in QB_INVENTORY_SERVER_EXPORTS if e not in server_exports]
+        missing += [f"client {e}" for e in QB_INVENTORY_CLIENT_EXPORTS if e not in client_exports]
+        if missing:
+            out.append(_finding("qb-inventory-contract", "fxmanifest.lua", None,
+                                "A qb-inventory replacement is missing exports other resources call: "
+                                + ", ".join(missing) + "."))
+    return out
 
 
 # ─── cross-resource function references ─────────────────────────────────────
@@ -2509,6 +2715,7 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
     findings.extend(nui.pop("findings"))
     findings.extend(_webhook_findings(files, roles))
     findings.extend(_manifest_findings(files, lua_files, manifest, framework))
+    findings.extend(_lesson_findings(files, lua_files, manifest, framework, resource_name))
     try:
         findings.extend(_funcref_findings(lua_files))
     except Exception:
@@ -2625,7 +2832,10 @@ def render_rules_markdown() -> str:
         "- `lua-syntax-unloaded` (low) — a Lua file that does not compile on its own but that "
         "fxmanifest.lua never loads (and no script loads code by path), such as an items snippet to "
         "paste into another resource. It cannot stop the resource from starting, so it never blocks.",
-        "- `js-syntax-error` (high) — `node --check` rejects a NUI script (when Node is installed).",
+        "- `js-syntax-error` (high, **blocking**) — `node --check` rejects a NUI script (when Node is "
+        "installed). A page script that does not parse is a dead UI, so it is treated like Lua that does "
+        "not compile: corrected by the retry (or a repair of just the broken files when the first "
+        "attempt used most of the output budget), otherwise not delivered and not charged.",
         "- `json-invalid` (medium) — a .json file does not parse.",
         "- `selene:<lint>` (medium for selene errors, low for warnings) — selene lints, when "
         "`SELENE_PATH`/`selene` is available. Its parse errors are ignored (the compiler owns syntax).",

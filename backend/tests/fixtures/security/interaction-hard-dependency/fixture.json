@@ -1,0 +1,6 @@
+{
+  "rule": "interaction-hard-dependency",
+  "framework": "QBCore",
+  "severity": "medium",
+  "note": "A generated GoPostal job required the rare `interact` resource and would not start without it."
+}

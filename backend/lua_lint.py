@@ -268,7 +268,11 @@ def js_syntax(files: "list[dict]") -> dict:
                 findings.append(_finding(
                     "js-syntax-error", "high", f["name"], int(m.group(1)) if m else None,
                     f"NUI JavaScript does not parse: {reason}",
-                    "Fix the syntax — a NUI script that fails to parse leaves the UI dead.", _NODE_DOCS))
+                    "Fix the syntax — a NUI script that fails to parse leaves the UI dead.", _NODE_DOCS,
+                    # A page whose script does not parse is a dead UI (a generated qb-inventory
+                    # never opened over one missing `if` line): unusable, like Lua that does
+                    # not compile — corrected by the retry or never delivered/charged.
+                    blocking=True))
     return {"status": "ran", "tool": "node --check", "findings": findings, "note": ""}
 
 

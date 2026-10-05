@@ -48,6 +48,11 @@ shared with the static validator). Findings never block delivery on their own.
 | `nui-callback-missing` | high | nui | NUI page posts to a callback no client script registers |
 | `nui-focus-trap` | high | nui | SetNuiFocus(true) with no reachable release |
 | `nui-undeclared-identifier` | high | nui | NUI JavaScript reads a variable that is not declared |
+| `manifest-optional-dependency` | medium | manifest | Optional resource listed as a hard dependency |
+| `interaction-hard-dependency` | medium | manifest | One interaction resource required, no fallback |
+| `sql-tables-not-created` | medium | manifest | Database tables only exist after a manual SQL import |
+| `vehicle-spawn-no-keys` | high | manifest | Vehicle spawned for the player without keys |
+| `qb-inventory-contract` | high | manifest | qb-inventory replacement without qb-inventory's exports |
 
 ## `net-event-client-chosen-player`
 
@@ -232,13 +237,54 @@ shared with the static validator). Findings never block delivery on their own.
 - **Source:** https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Not_defined
 - **Also:** https://docs.fivem.net/docs/scripting-manual/nui-development/full-screen-nui/
 
+## `manifest-optional-dependency`
+
+- **Severity:** medium (stage: manifest)
+- **Detect:** A resource named in dependencies { } that the code itself treats as optional (GetResourceState('x') is checked): FXServer refuses to start the resource on any server without x, so the fallback can never run.
+- **Fix:** Remove x from dependencies and keep the runtime GetResourceState check with its fallback. List only resources the script cannot run without.
+- **Source:** https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/#dependency
+- **Also:** https://docs.fivem.net/natives/?_0x4039B485
+
+## `interaction-hard-dependency`
+
+- **Severity:** medium (stage: manifest)
+- **Detect:** dependencies { } requires an interaction library (interact, ox_target, qb-target, qtarget) and the code has no runtime detection of another provider and no own prompt (lib.showTextUI, DrawText/help text, a key press near the point). Servers without that exact library cannot start the resource; a generated GoPostal job required the rare `interact` and failed to start.
+- **Fix:** Detect the provider at runtime: Config.interaction or ox_target -> qb-target -> an ox_lib/own [E] prompt, each behind GetResourceState(...) == 'started'. Keep only the resources the script cannot run without in dependencies.
+- **Source:** https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/#dependency
+- **Also:** https://overextended.dev/ox_target
+- **Also:** https://github.com/qbcore-framework/qb-target
+
+## `sql-tables-not-created`
+
+- **Severity:** medium (stage: manifest)
+- **Detect:** A .sql file creates tables the server code reads or writes, but no server script runs CREATE TABLE IF NOT EXISTS on start. Until someone imports the file by hand every query fails; a generated job showed only 'Dispatch is unavailable' with nothing in the console.
+- **Fix:** On resource start run MySQL.query.await('CREATE TABLE IF NOT EXISTS ...') for each table (same schema as the .sql file), and print a clear console line if it fails.
+- **Source:** https://dev.mysql.com/doc/refman/8.0/en/create-table.html
+- **Also:** https://overextended.dev/oxmysql
+
+## `vehicle-spawn-no-keys`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** The resource spawns a vehicle (CreateVehicle, QBCore.Functions.SpawnVehicle, ESX.Game.SpawnVehicle, qbx spawnVehicle) and never hands out keys or unlocks it. On servers with a key system (qb-vehiclekeys, qbx_vehiclekeys, wasabi, qs, Renewed) the player gets a locked vehicle they cannot drive. High on QBCore/Qbox, where a key resource is standard; medium elsewhere. NPC-only spawns (CreatePedInsideVehicle) are skipped.
+- **Fix:** After the plate is set, give keys for the trimmed plate through the key resource that is running (qb-vehiclekeys: TriggerEvent('vehiclekeys:client:SetOwner', plate); qbx_vehiclekeys / Renewed / wasabi / qs exports, each behind GetResourceState), then SetVehicleDoorsLocked(veh, 1).
+- **Source:** https://github.com/qbcore-framework/qb-vehiclekeys
+- **Also:** https://github.com/Qbox-project/qbx_vehiclekeys
+
+## `qb-inventory-contract`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** The resource is named qb-inventory (a drop-in replacement) but does not export everything qb-core and common scripts call on it. qb-core calls LoadInventory when a character loads ('No such export LoadInventory'), qb-shops calls CreateShop/OpenShop, police search calls OpenInventoryById, QBCore.Functions.HasItem calls the client HasItem.
+- **Fix:** Export the full set with qb-inventory's signatures — server: LoadInventory, SaveInventory, AddItem, RemoveItem, HasItem, GetItemCount, CanAddItem, GetItemByName, GetItemsByName, GetItemBySlot, GetFirstSlotByItem, GetSlotsByItem, GetSlots, GetTotalWeight, GetFreeWeight, SetInventory, SetItemData, ClearInventory, UseItem, OpenInventory, OpenInventoryById, CloseInventory, CreateShop, OpenShop; client: HasItem.
+- **Source:** https://github.com/qbcore-framework/qb-inventory
+- **Also:** https://github.com/qbcore-framework/qb-core/blob/main/server/player.lua
+
 ## Pipeline findings that are not rules
 
 The verification pipeline (`backend/verify_pipeline.py`) also reports tool results in the same format:
 
 - `lua-syntax-error` (high, **blocking**) — the real Lua 5.4 compiler rejects a file after FiveM's CfxLua extensions are rewritten away. A resource that still does not compile after the correction retry is not delivered and not charged.
 - `lua-syntax-unloaded` (low) — a Lua file that does not compile on its own but that fxmanifest.lua never loads (and no script loads code by path), such as an items snippet to paste into another resource. It cannot stop the resource from starting, so it never blocks.
-- `js-syntax-error` (high) — `node --check` rejects a NUI script (when Node is installed).
+- `js-syntax-error` (high, **blocking**) — `node --check` rejects a NUI script (when Node is installed). A page script that does not parse is a dead UI, so it is treated like Lua that does not compile: corrected by the retry (or a repair of just the broken files when the first attempt used most of the output budget), otherwise not delivered and not charged.
 - `json-invalid` (medium) — a .json file does not parse.
 - `selene:<lint>` (medium for selene errors, low for warnings) — selene lints, when `SELENE_PATH`/`selene` is available. Its parse errors are ignored (the compiler owns syntax).
 - `fxserver-boot-error` (high) — console errors while a headless FXServer started the resource (opt-in: `RPFORGE_FXSERVER_BOOT=1`, `FXSERVER_IMAGE`, `FXSERVER_LICENSE_KEY`).

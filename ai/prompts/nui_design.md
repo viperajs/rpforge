@@ -103,6 +103,14 @@ These defaults make every generated UI look the same. Do not ship them:
   getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
 - Interactive panels: entrance and exit animation, hover, active and
   focus-visible states, keyboard navigation, ESC to close.
+- Numerals use tabular-nums in the UI font; never a Courier/Consolas fallback.
+- Interaction prompts: a styled keycap row ([E] + label) beside the crosshair,
+  several options chosen with scroll or arrows; never a bare grey text line.
+- Inventories and grids are full products: each slot shows image, amount,
+  weight and label with rarity tints (rare/epic/legendary); a selected-item
+  info box and labelled Use/Give/Drop buttons beside the grid; status and money
+  where they help; shops show prices, not a weight bar. No 3D tilt on panels
+  with text: CEF renders it blurry.
 - When restyling an existing UI, keep the ids and classes script.js uses.
 - Browser preview: when GetParentResourceName is undefined (index.html opened
   in a normal browser), show the UI with sample data over a mid-grey backdrop

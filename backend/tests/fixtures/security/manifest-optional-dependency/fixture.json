@@ -1,0 +1,6 @@
+{
+  "rule": "manifest-optional-dependency",
+  "framework": "QBCore",
+  "severity": "medium",
+  "note": "ox_target is detected at runtime with a fallback, yet listed in dependencies."
+}

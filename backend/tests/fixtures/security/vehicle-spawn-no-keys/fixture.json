@@ -1,0 +1,6 @@
+{
+  "rule": "vehicle-spawn-no-keys",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "A generated GoPostal job spawned the work van locked and without keys."
+}

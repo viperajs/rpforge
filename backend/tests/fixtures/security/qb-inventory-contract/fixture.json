@@ -1,0 +1,6 @@
+{
+  "rule": "qb-inventory-contract",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "A generated qb-inventory replacement lacked exports qb-core and qb-shops call; players could not load in."
+}

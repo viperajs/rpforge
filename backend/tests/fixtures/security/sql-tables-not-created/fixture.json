@@ -1,0 +1,6 @@
+{
+  "rule": "sql-tables-not-created",
+  "framework": "QBCore",
+  "severity": "medium",
+  "note": "A generated GoPostal job read its tables before anyone imported the .sql file."
+}

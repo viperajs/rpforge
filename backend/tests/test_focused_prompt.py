@@ -21,7 +21,20 @@ class FocusedPromptTest(unittest.TestCase):
             # engine commands. Its layout and stat-source rules live in the NUI
             # design module, which only UI builds pay for. Measured: ESX 11129,
             # QBCore 11126, Qbox 11055, Standalone 10907 bytes.
-            self.assertLess(len(prompt.encode()), 11200)
+            # 11200 -> 13000 (2026-10-05) for the live-server defect classes
+            # (qb-gopostal, qb-mining, qb-inventory): optional integrations
+            # detected at runtime, tables created on start, start-up logging,
+            # job vehicle spawn + keys, destination variety, container access,
+            # drop-in replacement contracts. Measured: ESX 12890, QBCore 12887,
+            # Qbox 12816, Standalone 12668 bytes.
+            self.assertLess(len(prompt.encode()), 13000)
+            self.assertIn("GetResourceState(x) == 'started'", prompt)
+            self.assertIn('never list\nthem in dependencies', prompt)
+            self.assertIn('CREATE TABLE IF NOT EXISTS', prompt)
+            self.assertIn('give keys for the trimmed plate', prompt)
+            self.assertIn('at least 3x the per-run count', prompt)
+            self.assertIn('purchase defaults to one unit', prompt)
+            self.assertIn('OpenInventoryById', prompt)
             self.assertIn("never write `onesync 'on'`", prompt)
             self.assertIn('var VIEWS', prompt)
             self.assertIn('generation counter', prompt)
@@ -120,7 +133,13 @@ class NuiDesignModuleTest(unittest.TestCase):
         # Raise deliberately, never to silence a failure. 6500 -> 6800
         # (2026-10-04): HUD layout and real stat sources moved here from the
         # common prompt (measured 6683).
-        self.assertLess(len(module.encode()), 6800)
+        # 6800 -> 7400 (2026-10-05): live-server UI lessons — no typewriter
+        # numerals, a styled interaction prompt, inventories that are not
+        # basic, no blurry 3D tilt (measured 7261).
+        self.assertLess(len(module.encode()), 7400)
+        for needle in ('never a Courier/Consolas fallback', 'styled keycap row', 'rarity tints',
+                       'labelled Use/Give/Drop buttons', 'CEF renders it blurry'):
+            self.assertIn(needle, module)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):

@@ -135,6 +135,32 @@ a periodic cleanup alone is insufficient. If leaving a zone/seat cancels a servi
 periodically revalidate active operations server-side as well as at completion.
 Document the sampling interval; do not claim continuous movement verification.
 
+## Proven on live servers
+Optional integrations (target, vehicle keys, inventory, phone) are detected at
+runtime with GetResourceState(x) == 'started' and have a fallback; never list
+them in dependencies. Interaction: a Config value, else ox_target -> qb-target ->
+an ox_lib or own [E] prompt. When an optional export errors or is missing, fall
+back to the framework call; never refuse the action because a helper failed.
+Create shipped SQL tables on start (CREATE TABLE IF NOT EXISTS) as well. Print
+one server console line when the resource starts and one when start-up work
+(tables, a spawn) fails; never fail silently.
+Player vehicles: spawn networked (framework SpawnVehicle on the client, report
+the net ID; the server checks model and distance) at clear coordinates, set the
+plate, SetEntityAsMissionEntity, give keys for the trimmed plate after it is
+applied via the running key resource (qb-vehiclekeys SetOwner, qbx_vehiclekeys,
+wasabi, qs, Renewed), then unlock. Points on a vehicle use its model dimensions
+(rear = min.y offset) and a radius that fits vans and trucks.
+Random destinations: at least 3x the per-run count, avoiding the player's
+recent picks. Stash/trunk/shop access belongs to the player who opened it and
+rechecks distance on every action; prices and stock stay server-side and a
+purchase defaults to one unit.
+A drop-in replacement keeps the replaced resource's whole export/event contract
+(qb-inventory: LoadInventory, SaveInventory, AddItem, RemoveItem, HasItem,
+GetItemCount, CanAddItem, GetItemByName, GetItemsByName, GetItemBySlot,
+SetInventory, SetItemData, ClearInventory, OpenInventory, OpenInventoryById,
+CloseInventory, CreateShop, OpenShop, UseItem, GetFreeWeight; client HasItem)
+plus its trunks, gloveboxes and shops.
+
 ## Final check
 Check requested features, server authority, lifecycle cleanup, manifest paths,
 Lua/JS syntax and complete file bodies. Keep the output focused enough to finish

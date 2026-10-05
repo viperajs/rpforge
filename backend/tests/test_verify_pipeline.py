@@ -13,6 +13,7 @@ Run directly:  python3 tests/test_verify_pipeline.py
 """
 import asyncio
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -290,13 +291,55 @@ class RetryLoopTest(unittest.TestCase):
         m.assert_not_called()
         self.assertFalse(out["verification"]["retried"])
         self.assertEqual(out["verification"]["counts"]["critical"], 1)
-        # Lua that does not compile still fails uncharged, as after a failed retry.
+        # Lua that does not compile, with no room left even for a repair of that
+        # one file, still fails uncharged, as after a failed retry.
         with mock.patch.object(ai_generator, "_claude_complete") as m, \
+                self.assertRaises(ai_generator.UnusableOutputError):
+            run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
+                                                 {"output_tokens": 126000}, framework="QBCore",
+                                                 description="job", model="claude-opus-5-5"))
+        m.assert_not_called()
+
+    def test_repair_rewrites_only_the_broken_files_within_the_budget(self):
+        # A first call over half the budget leaves no room for a full re-emit, but a
+        # resource that only fails in one file gets that file back (a generated
+        # qb-inventory shipped a dead NUI over one missing line).
+        server = next(f for f in ai_generator.parse_script_output(SECURE)[0] if f["name"] == "server.lua")
+        seen = {}
+
+        async def fake(messages, model=None, max_tokens=None):
+            seen["max_tokens"], seen["prompt"] = max_tokens, messages[-1]["content"]
+            return f"-- === server.lua ===\n{server['content']}", False, {"output_tokens": 900}
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake):
+            out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
+                                                       {"output_tokens": 70000}, framework="QBCore",
+                                                       description="job", model="claude-opus-5-5"))
+        self.assertEqual(seen["max_tokens"], 128000 - 70000)      # never past the generation's budget
+        self.assertIn("=== server.lua ===", seen["prompt"])
+        self.assertNotIn("=== client.lua ===", seen["prompt"])     # only the broken file is sent back
+        self.assertIn("Output ONLY the corrected server.lua", seen["prompt"])
+        self.assertEqual(verify_pipeline.blocking_errors(out["verification"]), [])
+        self.assertTrue(out["verification"]["retried"])
+        self.assertEqual(out["usage"]["output_tokens"], 70900)
+        self.assertIn("client.lua", [f["name"] for f in out["files"]])
+
+    def test_a_failed_repair_is_still_never_delivered(self):
+        async def fake(messages, model=None, max_tokens=None):
+            return BROKEN, False, {"output_tokens": 900}
+
+        with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake), \
                 self.assertRaises(ai_generator.UnusableOutputError):
             run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
                                                  {"output_tokens": 70000}, framework="QBCore",
                                                  description="job", model="claude-opus-5-5"))
-        m.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_nui_javascript_that_does_not_parse_is_blocking(self):
+        files = [{"name": "html/script.js", "content": "document.addEventListener('keydown', function (e) {\n"
+                                                         "    if (x) { return; }\n        go();\n    }\n});\n"}]
+        found = lua_lint.js_syntax(files)["findings"]
+        self.assertEqual([(f["rule"], f["blocking"]) for f in found], [("js-syntax-error", True)])
 
     def test_paste_in_snippet_is_delivered_without_a_retry(self):
         # A resource whose install/ snippet does not compile on its own but is

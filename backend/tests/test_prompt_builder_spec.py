@@ -256,6 +256,16 @@ class TemplateTest(unittest.TestCase):
         # The no-extra-scope rule must not read as "no distance checks".
         self.assertIn("never drops the server-side distance check", rules)
 
+    def test_universal_rules_keep_replacement_contracts_and_vary_destinations(self):
+        # A planned qb-inventory replacement had no trunks, shops or OpenInventoryById
+        # and players could not load in; a GoPostal route reused the same 12 doors.
+        rules = " ".join(UNIVERSAL_RULES.split())
+        self.assertIn("keeps that resource's name and its whole contract", rules)
+        for name in ("LoadInventory", "OpenInventoryById", "CreateShop", "OpenShop", "client HasItem",
+                     "vehicle trunks, gloveboxes, shops"):
+            self.assertIn(name, rules)
+        self.assertIn("at least three times longer than one run uses", rules)
+
     def test_universal_rules_are_shared_text(self):
         self.assertIn(UNIVERSAL_RULES, self._sys(ECONOMIC))
 

@@ -318,7 +318,19 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
 - A resource that uses a framework's API is never "standalone".
 - Every item and job the resource relies on must exist on the server: the
   prompt asks the README for the entries to add (qb-core/shared/items.lua or
-  ox_inventory items, qb-core/shared/jobs.lua)."""
+  ox_inventory items, qb-core/shared/jobs.lua).
+- A drop-in replacement for an existing resource (qb-inventory, a phone, a HUD
+  other scripts call) keeps that resource's name and its whole contract: list
+  every export and event other resources call and every feature they expect.
+  For qb-inventory: LoadInventory, SaveInventory, AddItem, RemoveItem, HasItem,
+  GetItemCount, CanAddItem, GetItemByName, GetItemsByName, GetItemBySlot,
+  SetInventory, SetItemData, ClearInventory, OpenInventory, OpenInventoryById,
+  CloseInventory, CreateShop, OpenShop, UseItem, GetFreeWeight and the client
+  HasItem export, plus vehicle trunks, gloveboxes, shops (server prices, buy one
+  by default) and stashes that stop working once the player walks away.
+- Random destinations (deliveries, routes, spawns) come from a list at least
+  three times longer than one run uses, and a run avoids the player's recent
+  picks."""
 
 
 OUTPUT_FORMAT_RULES = """Output every file with a === filename.ext === delimiter line above it.

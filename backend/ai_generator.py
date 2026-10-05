@@ -791,6 +791,41 @@ def _correction_message(errors: "list[str]", findings: "list[str]") -> str:
     return "\n\n".join(parts)
 
 
+# Thinking and delimiters on top of the files a repair re-emits.
+_REPAIR_HEADROOM = 4000
+
+
+def _repair_plan(files: "list[dict]", report: dict, errors: "list[str]", model: str,
+                 first_output_tokens: Optional[int]) -> "Optional[tuple[list[dict], int]]":
+    """(files to re-emit, max_tokens) for a repair of just the files that stop the resource
+    from running (Lua that does not compile, NUI JS that does not parse), or None.
+    Used only when the first call left no room for a full retry. Its output stays inside
+    the generation's output budget and its input is those files, never the whole first
+    output, so the worst case per tier is unchanged. Validation errors are resource-wide
+    (manifest, missing files) and are not repaired this way."""
+    if errors:
+        return None
+    names = {f.get("file") for f in report.get("findings", []) if f.get("blocking")}
+    broken = [f for f in files if f.get("name") in names]
+    if not broken or None in names:
+        return None
+    remaining = model_max_tokens(model) - (first_output_tokens or model_max_tokens(model))
+    need = int(sum(len(f.get("content") or "") for f in broken) / _CHARS_PER_TOKEN)
+    if remaining < need * 1.3 + _REPAIR_HEADROOM:
+        return None
+    return broken, remaining
+
+
+def _repair_message(problems: "list[str]", broken: "list[dict]") -> str:
+    blocks = "\n\n".join(f"=== {f['name']} ===\n{f.get('content') or ''}" for f in broken)
+    names = ", ".join(f["name"] for f in broken)
+    return ("Your resource is complete except for these files, which do not compile/parse:\n"
+            + "\n".join(f"- {p}" for p in problems)
+            + f"\n\nHere they are as you wrote them:\n\n{blocks}\n\n"
+            + f"Output ONLY the corrected {names} — every one complete, same '=== filename ===' delimiters, "
+              "same behaviour, nothing else changed. Do not output any other file.")
+
+
 async def _complete_validated(
     messages: list[dict],
     raw: str,
@@ -837,7 +872,35 @@ async def _complete_validated(
     first_report = None
     retry_budget = retry_max_tokens(model, (usage or {}).get("output_tokens"))
 
-    if (errors or blocking or findings) and not truncated and retry_budget is None:
+    repair = _repair_plan(files, report, errors, model, (usage or {}).get("output_tokens")) \
+        if blocking and not truncated and retry_budget is None else None
+
+    if repair:
+        # The first call used most of the output budget, so a full re-emit cannot fit, but the
+        # resource only fails in a few files: ask for just those (bounded input and output).
+        broken_files, repair_budget = repair
+        logger.warning("ScriptForge repairing %s only (first call used most of the output budget): %s",
+                       [f["name"] for f in broken_files], blocking)
+        repair_messages = messages + [{"role": "user", "content": _repair_message(blocking, broken_files)}]
+        rep_raw, rep_truncated, rep_usage = await _claude_complete(repair_messages, model=model,
+                                                                   max_tokens=repair_budget)
+        _add_usage(total_usage, rep_usage)
+        fixed = {f["name"]: f for f in parse_script_output(rep_raw)[0]}
+        wanted = {f["name"] for f in broken_files}
+        merged = [fixed[f["name"]] if f["name"] in wanted and f["name"] in fixed else f for f in files]
+        merged_errors = validate_script_files(merged, require_fxmanifest=require_fxmanifest, framework=framework,
+                                              description=description, external_files=external_files)
+        merged_report = await verify_pipeline.verify(merged, framework, merged_errors, title=title)
+        first_report = report
+        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
+        merged_score = _attempt_score(merged, False, merged_errors, merged_report, require_fxmanifest,
+                                      external_files)
+        if not rep_truncated and merged_score <= first_score:
+            files, errors, report = merged, merged_errors, merged_report
+            blocking = verify_pipeline.blocking_errors(report)
+        if errors or blocking:
+            logger.warning("ScriptForge validation still failing after the repair: %s", errors + blocking)
+    elif (errors or blocking or findings) and not truncated and retry_budget is None:
         logger.warning("ScriptForge output needs correction but the first call used most of the output budget "
                        "(no retry): errors=%s blocking=%s findings=%s", errors, blocking, findings)
     elif (errors or blocking or findings) and not truncated:
