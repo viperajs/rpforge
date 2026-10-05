@@ -147,8 +147,15 @@ class NuiDesignModuleTest(unittest.TestCase):
         # The direction catalog, the FiveM rendering facts and the craft rules.
         # Raise deliberately, never to silence a failure. 6500 -> 6800
         # (2026-10-04): HUD layout and real stat sources moved here from the
-        # common prompt (measured 6683).
-        self.assertLess(len(module.encode()), 6800)
+        # common prompt (measured 6683). 6800 -> 7600 (2026-10-05): store/list
+        # and vehicle-cluster patterns from public FiveM UI designs
+        # (docs/framework-research/README.md, "Designs"), measured 7465.
+        self.assertLess(len(module.encode()), 7600)
+        text = ' '.join(module.split())
+        self.assertIn('the primary button names the outcome and the number ("Buy for $28,000"), '
+                      'never "Confirm"', text)
+        self.assertIn('the last two in the critical color', text)
+        self.assertIn('dash lamps (engine, lights, seatbelt) lit only by real state', text)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):

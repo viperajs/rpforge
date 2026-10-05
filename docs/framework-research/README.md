@@ -99,3 +99,19 @@ is the verifier's bug, and so is any critical finding on correct code.
 What remains critical/high in the corpus is real: client-chosen prices and
 payouts, unchecked seizures and robberies, SQL built from client input, and
 library loaders using `load()`.
+
+## Designs
+
+Screenshots looked at (the cfx.re forum, Imgur, Tebex and Discord image hosts
+are blocked from the research environment, so these are the ones shipped in
+GitHub repositories, plus official UIs rendered headless with sample data):
+v-hud (apex and square themes), nexus-ui (garage, garage as a phone app,
+vehicle HUD), micaOS (phone, tablet, bank), gd_hud2, esx_progressbar,
+esx_textui. Patterns that made the strong ones read as premium went into
+`ai/prompts/nui_design.md` (Craft): a store header with the paying balance,
+an accent-tinted selected row, status pills, a primary button that names the
+outcome and the price ("Buy for $28,000"), a segmented RPM row whose last
+segments turn critical, a framed gear, E/F fuel bar, dash lamps lit only by
+real state, a tick-strip compass; and a lime accent option for CLEAN MINIMAL.
+The weak ones confirmed the defaults the module already bans: micaOS's
+violet-to-blue balance card, gd_hud2's indigo pill bars.
