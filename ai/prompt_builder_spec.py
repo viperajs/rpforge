@@ -227,6 +227,11 @@ write MUST state:
   anything, or gives the removed items back if the grant fails.
 - Only the steps that exist: if nothing is charged or removed, say "nothing is
   removed"; never invent a removal check for a free action.
+- Each timed action: its duration, its animation (dict + clip, or a scenario)
+  and any prop held, shown through the framework progress bar.
+- If the activity uses a vehicle: spawned by the server with a set plate, keys
+  through the key resource the server runs, fuel set, one per player, deleted
+  when the activity ends or the player leaves.
 - Whether prices/stock live in config.lua or need a database (only if state
   must survive a restart).
 - If the activity is illegal: a police ALERT with a chance % and a minimum cop
@@ -257,7 +262,8 @@ Access itself is the thing being protected. The prompt you write MUST state:
   SERVER-SIDE on every action — the client may hide the UI for convenience,
   but the server must never trust it.
 - What the tool actually does, step by step, and how it is triggered (command,
-  key, or target zone — name it).
+  key, or target zone — name it), with the animation (dict + clip, or a
+  scenario) and duration of each timed step.
 - Whether an on-duty check applies (QBCore/Qbox expose job.onduty; ESX Legacy
   exposes job.onDuty, checked as ~= false because older ESX has none).
 - What the target player sees, if the action affects someone else.

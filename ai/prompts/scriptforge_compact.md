@@ -61,6 +61,18 @@ resend config, values and visibility once the browser UI is actually listening.
 Do not rely on a fixed delay to establish NUI readiness. Invoke each NUI callback
 response (cb) exactly once, including error paths.
 
+## Activities, animations and vehicles
+A finished resource feels finished. Every timed player action (searching, crafting,
+repairing, picking up, delivering) runs the framework progress bar with a fitting
+animation (dict + clip, or a scenario) and a prop where natural; load the dict with a
+timeout, and on finish, cancel, death and resource stop clear the task, delete props
+and release the dict. The bar is UX only: the server still checks elapsed time,
+distance and state. When an activity needs a vehicle (delivery, tow, taxi, work van),
+spawn it on the server with the framework helper and a server-set plate, give keys
+through the key resource the server runs (detect it; none installed means none), set
+fuel, warp the player in or blip it, allow one per player, and delete it on shift end,
+disconnect and resource stop.
+
 ## Passive HUD versus interactive NUI
 Passive HUDs read local replicated player data, do not capture focus, and hide
 when logged out or paused if requested. No pointless server script for display.

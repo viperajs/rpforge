@@ -28,7 +28,13 @@ class FocusedPromptTest(unittest.TestCase):
             # to qb-banking, live data arrives as OnPlayerUpdated, the
             # lib.callback.await delay argument. Measured: QBCore 12422,
             # Qbox 12087, ESX 12004, Standalone 10922 bytes.
-            self.assertLess(len(prompt.encode()), 12500)
+            # 12500 -> 13700 (2026-10-05): builds came out bare — timed actions
+            # with no animation, jobs needing a car with no spawn or keys. The
+            # common section plus each profile's verified spawn/keys/progress
+            # calls. Measured: QBCore 13552, Qbox 13108, ESX 13129, Standalone 11750.
+            self.assertLess(len(prompt.encode()), 13700)
+            self.assertIn('## Activities, animations and vehicles', prompt)
+            self.assertIn('give keys\nthrough the key resource the server runs', prompt)
             # '/onesync' went next to qb-core even in ESX and Qbox builds.
             self.assertNotIn("'qb-core', '/onesync'", prompt)
             self.assertIn("never write `onesync 'on'`", prompt)
@@ -69,7 +75,12 @@ class FocusedPromptTest(unittest.TestCase):
                        "QBCore:Client:OnPlayerUpdated(key, val)",
                        "'qb-inventory:client:ItemBox'"):
             self.assertIn(needle, flat(qb), needle)
+        for needle in ("QBCore.Functions.CreateVehicle(src, model, 'automobile', coords, warp)",
+                       "exports['qb-vehiclekeys']:GiveKeys(src, plate)",
+                       "{animDict = d, anim = clip, flags = 49}"):
+            self.assertIn(needle, flat(qb), needle)
         qbox = generation_system_prompt('Qbox')
+        self.assertIn("anim = {dict, clip}", flat(qbox))
         for needle in ("bank has no floor", "compare player.PlayerData.money.bank >= price first",
                        "lib.callback.await(name, false, ...) - the second argument is a delay",
                        "exports.qbx_vehiclekeys:GiveKeys(source, vehicle) take the entity",
@@ -78,7 +89,9 @@ class FocusedPromptTest(unittest.TestCase):
         esx = generation_system_prompt('ESX')
         for needle in ("removeAccountMoney never checks the balance", "never 'cash'",
                        "check ESX.DoesJobExist(job, grade) before xPlayer.setJob",
-                       "ESX.Progressbar does not block"):
+                       "animation = {type = 'anim', dict = d, lib = clip}",
+                       "ESX.OneSync.SpawnVehicle(model, coords, heading, {plate = plate}",
+                       "ESX ships no key system"):
             self.assertIn(needle, flat(esx), needle)
         self.assertIn('ESX.GetPlayerFromId', esx)
         self.assertNotIn("exports['qb-core']:GetCoreObject()", esx)

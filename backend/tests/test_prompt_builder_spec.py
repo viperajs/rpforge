@@ -198,6 +198,9 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("balance is read and checked first", econ)
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
+        # Plans asked for no animation or vehicle handling and builds came out bare.
+        self.assertIn("its animation (dict + clip, or a scenario)", econ)
+        self.assertIn("keys\n  through the key resource the server runs", econ)
 
     def test_economic_rewards_check_where_the_player_stands(self):
         # A mining plan checked only a cooldown: a modified client could farm

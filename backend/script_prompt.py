@@ -33,8 +33,12 @@ as QBCore:Client:OnPlayerUpdated(key, val) (money, metadata, job); current qb-co
 sends QBCore:Player:SetPlayerData only on a full sync, so handle both. Server-only
 hooks: AddEventHandler('QBCore:Server:PlayerLoaded', function(Player)); the
 QBCore:Server:OnPlayerLoaded event is client-sent. Notify types: success, primary,
-warning, error. Keys: TriggerEvent('vehiclekeys:client:SetOwner', plate) on the
-client. Do not require qb-target, ox_lib, inventory or SQL resources unless used.""",
+warning, error. Vehicles: server QBCore.Functions.CreateVehicle(src, model,
+'automobile', coords, warp) returns the entity; set the plate, then
+exports['qb-vehiclekeys']:GiveKeys(src, plate). Progress (needs the progressbar
+resource): QBCore.Functions.Progressbar(name, label, ms, false, true,
+{disableMovement = true}, {animDict = d, anim = clip, flags = 49}, prop, {}, onDone,
+onCancel). Do not require qb-target, ox_lib, inventory or SQL resources unless used.""",
     "qbox": """Qbox only. There is no core object: server exports.qbx_core:GetPlayer(source),
 nil-check; pass source as a number (a string is read as a citizenid). Money:
 exports.qbx_core:AddMoney/RemoveMoney(source, 'cash'|'bank'|'crypto', amount,
@@ -52,7 +56,10 @@ ox_inventory/data/items.lua, register exports.qbx_core:CreateUseableItem(name,
 function(source, item)) and remove the item yourself with item.slot. Vehicles:
 pcall(qbx.spawnVehicle, {model, spawnSource, warp, props = {plate = plate}}) with
 '@qbx_core/modules/lib.lua'; keys exports.qbx_vehiclekeys:GiveKeys(source, vehicle)
-take the entity; fuel is Entity(vehicle).state.fuel. Society money:
+take the entity; fuel is Entity(vehicle).state.fuel. Progress: if
+lib.progressBar({duration, label, canCancel = true, anim = {dict, clip}, prop =
+{model, bone, pos, rot}, disable = {move = true, car = true}}) then ... end (false
+when cancelled). Society money:
 exports['Renewed-Banking'] addAccountMoney/removeAccountMoney in pcall
 (qbx_management has none). Never QBCore.Functions, qb-inventory or qb-target.""",
     "esx": """ESX only. shared_script '@es_extended/imports.lua' (global ESX) or
@@ -68,8 +75,12 @@ grade) before xPlayer.setJob (it ignores invalid jobs silently). Society:
 TriggerEvent('esx_addonaccount:getSharedAccount', 'society_'..job, cb), check
 account.money first. Callbacks: ESX.RegisterServerCallback(name, function(source,
 cb, ...)) calls cb on every path. Notify: xPlayer.showNotification(msg,
-'info'|'success'|'error'|'warning'). ESX.Progressbar does not block: act in
-options.onFinish. ESX.RegisterUsableItem callbacks remove the item themselves.
+'info'|'success'|'error'|'warning'). ESX.Progressbar(label, ms, {FreezePlayer =
+true, animation = {type = 'anim', dict = d, lib = clip}, onFinish = fn, onCancel =
+fn}) does not block: act in onFinish. Vehicles: server
+ESX.OneSync.SpawnVehicle(model, coords, heading, {plate = plate}, function(netId)
+end); ESX ships no key system, so give keys only through the key resource the
+server runs. ESX.RegisterUsableItem callbacks remove the item themselves.
 Client: ESX.GetPlayerData(), esx:playerLoaded, esx:onPlayerLogout,
 esx:setAccountMoney and esx:setJob. Hunger/thirst come only from esx_status:onTick
 (data[i].percent). Never TriggerServerEvent('esx:removeInventoryItem'): it drops a
