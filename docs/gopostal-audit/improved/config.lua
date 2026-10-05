@@ -1,6 +1,9 @@
 Config = {}
 
 Config.jobName = 'gopostal'
+-- 'auto': ox_target if started, else qb-target, else ox_lib's [E] text prompt (always available).
+-- 'interact' uses darktrovx/interact; 'ox_target', 'qb-target' or 'textui' force one.
+Config.interaction = 'auto'
 Config.accentColor = '#3b7cff'    -- GoPostal blue; any #rrggbb
 Config.tabletKey = 'F7'           -- hides/shows the route tablet (players can rebind it; avoid E: interact + horn)
 

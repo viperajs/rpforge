@@ -88,4 +88,9 @@ lib = {
     requestAnimDict = function() end,
     requestModel = function() end,
     callback = { await = function(name, delay, ...) return SIM.serverCallback(name, ...) end },
+    showTextUI = function(text) SIM.text = text end,
+    hideTextUI = function() SIM.text = nil end,
+    registerContext = function(ctx) SIM.context = ctx end,
+    showContext = function() end,
 }
+function IsControlJustReleased() return SIM.pressE == true end

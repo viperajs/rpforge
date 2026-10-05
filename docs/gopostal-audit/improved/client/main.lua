@@ -7,8 +7,6 @@ local carrying = false
 local busy = false
 local boxProp = nil
 local stopBlip, depotBlip = nil, nil
-local pickupInter = nil
-local deliverId = nil
 local tracker = { visible = false, hidden = false, payload = nil, expressEndsAt = nil, sentKey = nil }
 local pad = { open = false, opening = false, prop = nil }
 
@@ -19,6 +17,185 @@ local NEAR_STOP = 40.0 -- metres: closer than this, the tracker says to grab a p
 local function safe(fn)
     local ok, err = pcall(fn)
     if not ok then print(('[qb-gopostal] interact error: %s'):format(tostring(err))) end
+end
+
+-- Interactions through ox_target, qb-target, interact or ox_lib's text UI ([E]), whichever the
+-- server runs (Config.interaction). A point is { coords = vec3, radius } or { entity, offset (local) };
+-- its options are { label, icon, action, canInteract }.
+local points = {}
+local backend = nil
+local textLoopOn = false
+local shownText = nil
+
+local function pickBackend()
+    if backend then return backend end
+    local want = Config.interaction or 'auto'
+    if want ~= 'auto' then
+        backend = want
+    elseif GetResourceState('ox_target') == 'started' then
+        backend = 'ox_target'
+    elseif GetResourceState('qb-target') == 'started' then
+        backend = 'qb-target'
+    else
+        backend = 'textui'
+    end
+    print(('[qb-gopostal] interactions through %s'):format(backend))
+    return backend
+end
+
+local function pointCoords(p)
+    if p.entity then
+        if not DoesEntityExist(p.entity) then return nil end
+        local o = p.offset or vec3(0.0, 0.0, 0.0)
+        return GetOffsetFromEntityInWorldCoords(p.entity, o.x, o.y, o.z)
+    end
+    return p.coords
+end
+
+local function usable(p)
+    local list = {}
+    for _, o in ipairs(p.options) do
+        if not o.canInteract or o.canInteract() then list[#list + 1] = o end
+    end
+    return list
+end
+
+-- Entity points only count from where the point is (the van's rear doors), not the whole van
+local function atPoint(p)
+    local c = pointCoords(p)
+    return c ~= nil and #(GetEntityCoords(PlayerPedId()) - c) <= (p.radius or 1.6)
+end
+
+local function startTextLoop()
+    if textLoopOn then return end
+    textLoopOn = true
+    CreateThread(function()
+        while textLoopOn do
+            local wait = 500
+            local ped = PlayerPedId()
+            local best, bestDist, bestOpts = nil, nil, nil
+            if not IsPedInAnyVehicle(ped, false) and not pad.open and not IsEntityDead(ped) then
+                local pc = GetEntityCoords(ped)
+                for _, p in pairs(points) do
+                    local c = pointCoords(p)
+                    if c then
+                        local d = #(pc - c)
+                        if d < 15.0 then wait = 0 end
+                        if d <= (p.radius or 1.6) and (not bestDist or d < bestDist) then
+                            local opts = usable(p)
+                            if #opts > 0 then best, bestDist, bestOpts = p, d, opts end
+                        end
+                    end
+                end
+            end
+            if best then
+                local text = #bestOpts == 1 and ('[E] ' .. bestOpts[1].label) or '[E] GoPostal'
+                if shownText ~= text then
+                    lib.showTextUI(text)
+                    shownText = text
+                end
+                if IsControlJustReleased(0, 38) then
+                    if #bestOpts == 1 then
+                        bestOpts[1].action()
+                    else
+                        local items = {}
+                        for i, o in ipairs(bestOpts) do
+                            items[i] = { title = o.label, icon = o.icon, onSelect = o.action }
+                        end
+                        lib.registerContext({ id = 'gopostal_menu', title = 'GoPostal', options = items })
+                        lib.showContext('gopostal_menu')
+                    end
+                end
+            elseif shownText then
+                lib.hideTextUI()
+                shownText = nil
+            end
+            Wait(wait)
+        end
+    end)
+end
+
+local function removePoint(id)
+    local p = points[id]
+    if not p then return end
+    points[id] = nil
+    local b = pickBackend()
+    if b == 'ox_target' then
+        if p.entity then
+            local names = {}
+            for i in ipairs(p.options) do names[i] = id .. ':' .. i end
+            safe(function() exports.ox_target:removeLocalEntity(p.entity, names) end)
+        elseif p.handle then
+            safe(function() exports.ox_target:removeZone(p.handle) end)
+        end
+    elseif b == 'qb-target' then
+        if p.entity then
+            local labels = {}
+            for i, o in ipairs(p.options) do labels[i] = o.label end
+            safe(function() exports['qb-target']:RemoveTargetEntity(p.entity, labels) end)
+        else
+            safe(function() exports['qb-target']:RemoveZone(id) end)
+        end
+    elseif b == 'interact' then
+        if p.entity then
+            safe(function() exports.interact:RemoveLocalEntityInteraction(p.entity, id) end)
+        else
+            safe(function() exports.interact:RemoveInteraction(id) end)
+        end
+    end
+end
+
+local function addPoint(id, p)
+    removePoint(id)
+    points[id] = p
+    local b = pickBackend()
+    local function allowed(o)
+        return function() return (not p.entity or atPoint(p)) and (not o.canInteract or o.canInteract()) end
+    end
+    if b == 'ox_target' then
+        local opts = {}
+        for i, o in ipairs(p.options) do
+            opts[i] = { name = id .. ':' .. i, label = o.label, icon = 'fa-solid fa-' .. (o.icon or 'box'),
+                distance = 2.5, canInteract = allowed(o), onSelect = function() o.action() end }
+        end
+        if p.entity then
+            safe(function() exports.ox_target:addLocalEntity(p.entity, opts) end)
+        else
+            safe(function()
+                p.handle = exports.ox_target:addSphereZone({ coords = p.coords, radius = p.radius or 1.6, options = opts })
+            end)
+        end
+    elseif b == 'qb-target' then
+        local opts = {}
+        for i, o in ipairs(p.options) do
+            opts[i] = { label = o.label, icon = 'fas fa-' .. (o.icon or 'box'), canInteract = allowed(o),
+                action = function() o.action() end }
+        end
+        if p.entity then
+            safe(function() exports['qb-target']:AddTargetEntity(p.entity, { options = opts, distance = 2.5 }) end)
+        else
+            safe(function()
+                exports['qb-target']:AddCircleZone(id, p.coords, p.radius or 1.6, { name = id, debugPoly = false, useZ = true },
+                    { options = opts, distance = 2.5 })
+            end)
+        end
+    elseif b == 'interact' then
+        local opts = {}
+        for i, o in ipairs(p.options) do opts[i] = { label = o.label, action = o.action, canInteract = o.canInteract } end
+        if p.entity then
+            safe(function()
+                exports.interact:AddLocalEntityInteraction({ entity = p.entity, name = id, id = id, distance = 4.0,
+                    interactDst = 1.5, offset = p.offset, options = opts })
+            end)
+        else
+            safe(function()
+                exports.interact:AddInteraction({ coords = p.coords, distance = 8.0, interactDst = 1.5, id = id,
+                    name = id, options = opts })
+            end)
+        end
+    else
+        startTextLoop()
+    end
 end
 
 local function isGoPostal()
@@ -254,16 +431,8 @@ local function startCarry()
 end
 
 local function removeStopInteractions()
-    if pickupInter then
-        local p = pickupInter
-        safe(function() exports.interact:RemoveLocalEntityInteraction(p.entity, p.id) end)
-        pickupInter = nil
-    end
-    if deliverId then
-        local id = deliverId
-        safe(function() exports.interact:RemoveInteraction(id) end)
-        deliverId = nil
-    end
+    removePoint('gopostal_pickup')
+    removePoint('gopostal_deliver')
     if stopBlip then
         RemoveBlip(stopBlip)
         stopBlip = nil
@@ -358,25 +527,19 @@ local function addStopInteractions()
 
     local veh = resolveVan()
     if veh ~= 0 then
-        local id = 'gopostal_pickup_' .. i
-        safe(function()
-            exports.interact:AddLocalEntityInteraction({
-                entity = veh,
-                name = id,
-                id = id,
-                distance = 4.0,
-                interactDst = 1.5,
-                offset = route.rearOffset,
-                options = {
-                    {
-                        label = 'Take Package',
-                        action = function() CreateThread(function() takePackage(i) end) end,
-                        canInteract = function() return route ~= nil and route.index == i and not carrying and not busy end
-                    }
+        addPoint('gopostal_pickup', {
+            entity = veh,
+            offset = route.rearOffset,
+            radius = 2.0,
+            options = {
+                {
+                    label = 'Take Package',
+                    icon = 'box',
+                    action = function() CreateThread(function() takePackage(i) end) end,
+                    canInteract = function() return route ~= nil and route.index == i and not carrying and not busy end
                 }
-            })
-        end)
-        pickupInter = { entity = veh, id = id }
+            }
+        })
     else
         lib.notify({ title = 'GoPostal', description = 'Your vehicle is not nearby.', type = 'error' })
     end
@@ -385,6 +548,7 @@ local function addStopInteractions()
     if route.routeType == 'Signature' then
         options[#options + 1] = {
             label = 'Ring for Signature',
+            icon = 'bell',
             action = function()
                 if not route or route.index ~= i or route.signRequested then return end
                 route.signRequested = true
@@ -401,6 +565,7 @@ local function addStopInteractions()
     end
     options[#options + 1] = {
         label = 'Deliver Package',
+        icon = 'box-open',
         action = function() CreateThread(function() deliverPackage(i) end) end,
         canInteract = function()
             if not route or route.index ~= i or not carrying or busy then return false end
@@ -408,18 +573,7 @@ local function addStopInteractions()
         end
     }
 
-    deliverId = 'gopostal_deliver_' .. i
-    local id = deliverId
-    safe(function()
-        exports.interact:AddInteraction({
-            coords = stop.coords,
-            distance = 8.0,
-            interactDst = 1.5,
-            id = id,
-            name = id,
-            options = options
-        })
-    end)
+    addPoint('gopostal_deliver', { coords = stop.coords, radius = 2.0, options = options })
 
     stopBlip = AddBlipForCoord(stop.coords.x, stop.coords.y, stop.coords.z)
     SetBlipSprite(stopBlip, 478)
@@ -613,44 +767,45 @@ CreateThread(function()
     AddTextComponentSubstringPlayerName('GoPostal Depot')
     EndTextCommandSetBlipName(depotBlip)
 
-    safe(function()
-        exports.interact:AddInteraction({
+    addPoint('gopostal_clockin', {
             coords = Config.depotCoords,
-            distance = 8.0,
-            interactDst = 1.0,
-            id = 'gopostal_clockin',
-            name = 'gopostal_clockin',
+            radius = 2.0,
             options = {
                 {
                     label = 'Open Tablet',
+                    icon = 'tablet',
                     action = function() CreateThread(openPad) end,
                     canInteract = function() return isGoPostal() and not pad.open end
                 },
                 {
                     label = 'Clock In & Start Route',
+                    icon = 'clipboard-check',
                     action = function() TriggerServerEvent('qb-gopostal:server:clockIn') end,
                     canInteract = function() return isGoPostal() and route == nil end
                 },
                 {
                     label = 'Collect Pending Pay',
+                    icon = 'money-bill',
                     action = function() TriggerServerEvent('qb-gopostal:server:retryPay') end,
                     canInteract = function() return route ~= nil and route.payPending == true end
                 },
                 {
                     label = 'Clock Out',
+                    icon = 'right-from-bracket',
                     action = function() TriggerServerEvent('qb-gopostal:server:clockOut') end,
                     canInteract = function() return route ~= nil and not route.payPending end
                 }
             }
         })
-    end)
 end)
 
 AddEventHandler('onResourceStop', function(res)
     if res ~= GetCurrentResourceName() then return end
     removeStopInteractions()
     stopCarry()
-    safe(function() exports.interact:RemoveInteraction('gopostal_clockin') end)
+    removePoint('gopostal_clockin')
+    textLoopOn = false
+    if shownText then lib.hideTextUI() end
     if depotBlip then RemoveBlip(depotBlip) end
     if pad.open then
         SetNuiFocus(false, false)

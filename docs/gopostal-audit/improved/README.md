@@ -9,7 +9,6 @@ Make sure these resources are installed and started **before** this one:
 - `qb-core`
 - `ox_lib`
 - `oxmysql`
-- `interact`
 
 ## Server Requirements
 
@@ -32,6 +31,7 @@ Review these values in `config.lua` before going live:
 | `Config.jobName` | `'gopostal'` |  |
 | `Config.accentColor` | `'#3b7cff'` | GoPostal blue; any `#rrggbb` |
 | `Config.tabletKey` | `'F7'` | opens the tablet; players can rebind it |
+| `Config.interaction` | `'auto'` | ox_target, else qb-target, else an ox_lib `[E]` prompt; `'interact'` for darktrovx/interact |
 | `Config.vehicleSpawn` | `'client'` | the courier's game spawns the van like `/car`; `'server'` spawns it with CreateVehicleServerSetter |
 | `Config.vehicleKeys` | `'auto'` | qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock, qs-vehiclekeys, MrNewbVehicleKeys or Renewed-Vehiclekeys; the doors are unlocked either way |
 | `Config.allowRouteChoice` | `true` | `false`: the tablet starts a dispatch-assigned route |
@@ -83,7 +83,7 @@ Open `html/index.html` in a normal browser to preview the tracker with sample da
 ## Notes from the Generator
 
 INSTALLATION:
-Dependencies: qb-core, ox_lib, oxmysql, interact (darktrovx/interact), OneSync enabled.
+Dependencies: qb-core, ox_lib, oxmysql, OneSync enabled. Optional: ox_target, qb-target or darktrovx/interact for the prompts (see Config.interaction).
 
 1. Import sql/install.sql into your database.
 2. Make sure the QBCore job 'gopostal' exists in qb-core/shared/jobs.lua.
@@ -91,7 +91,6 @@ Dependencies: qb-core, ox_lib, oxmysql, interact (darktrovx/interact), OneSync e
    ensure oxmysql
    ensure ox_lib
    ensure qb-core
-   ensure interact
    ensure qb-gopostal
 4. Edit config.lua: depotCoords, vanSpawn, boxTruckSpawn, addresses (door coords), pay values, missionWeights, unlockLevels, xp tables, accentColor, tabletKey (default F7, opens the tablet; players can rebind it in Settings > Key Bindings > FiveM. Do not use E: it is the interact key and the vehicle horn. Players who bound the old default keep their binding until they change it), allowRouteChoice and the leaderboard size.
 5. Active routes are in-memory only: a resource or server restart cancels running routes without payout (XP/levels persist in gopostal_progress). Fragile damage is sampled every fragilePollMs (5 s), not continuously.

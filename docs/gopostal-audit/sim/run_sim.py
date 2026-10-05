@@ -31,11 +31,15 @@ def read(p):
         return fh.read()
 
 
+FORCE_BACKEND = "interact"
+
+
 def runtime(side):
     rt = LuaRuntime(unpack_returned_tuples=True)
     rt.execute(read(os.path.join(HERE, "stubs_common.lua")))
     rt.execute(read(os.path.join(HERE, f"stubs_{side}.lua")))
     rt.execute(lua_ast.to_lua54(read(os.path.join(RES, "config.lua"))))
+    rt.execute(f"Config.interaction = '{FORCE_BACKEND}'")
     rt.execute(lua_ast.to_lua54(read(os.path.join(RES, side, "main.lua"))))
     return rt
 
@@ -213,7 +217,7 @@ def run(route_type, add_money="ok"):
         sim.advance(700)
         d = last(sim.nui(), "trackerUpdate")["data"]
         assert d["step"] == "pickup", (i, d["step"])
-        sim.option("entityInteractions", f"gopostal_pickup_{i}", "Take Package")
+        sim.option("entityInteractions", "gopostal_pickup", "Take Package")
         sim.advance(400)
         d = last(sim.nui(), "trackerUpdate")["data"]
         want = "ring" if route_type == "Signature" else "deliver"
@@ -226,12 +230,12 @@ def run(route_type, add_money="ok"):
             assert d["track"][i - 1] == "now-dmg", d["track"]
             assert d["broken"] == 1
         if route_type == "Signature":
-            sim.option("interactions", f"gopostal_deliver_{i}", "Ring for Signature")
+            sim.option("interactions", "gopostal_deliver", "Ring for Signature")
             sim.advance(300)
             d = last(sim.nui(), "trackerUpdate")["data"]
             assert d["step"] == "signing", d["step"]
             sim.advance(9500)
-        sim.option("interactions", f"gopostal_deliver_{i}", "Deliver Package")
+        sim.option("interactions", "gopostal_deliver", "Deliver Package")
         sim.advance(600)
     msgs = sim.nui()
     d = last(msgs, "trackerUpdate")["data"]
@@ -347,6 +351,59 @@ def run_choice_guards():
     return sim
 
 
+def press_e(sim, choose=None):
+    """One E press on the ox_lib text prompt; with several options, pick `choose` from the menu."""
+    sim.C.pressE = True
+    sim.advance(100)
+    sim.C.pressE = False
+    if choose:
+        ctx = sim.C.context
+        assert ctx is not None, "no menu opened"
+        for i in range(1, len(ctx.options) + 1):
+            if ctx.options[i].title == choose:
+                ctx.options[i].onSelect()
+                break
+        else:
+            raise AssertionError(f"menu has no {choose}")
+        sim.C.context = None
+    sim.advance(600)
+
+
+def run_textui():
+    global FORCE_BACKEND
+    FORCE_BACKEND = "textui"
+    try:
+        sim = Sim("Standard")
+    finally:
+        FORCE_BACKEND = "interact"
+    depot = (78.86, 111.95, 81.17)
+    sim.move(depot)
+    sim.advance(300)
+    assert sim.C.text == "[E] GoPostal", sim.C.text
+    press_e(sim, "Clock In & Start Route")
+    sim.C.playerData.job.onduty = True
+    sim.C.fire("QBCore:Player:SetPlayerData", sim.C.playerData)
+    sim.advance(4000)  # keys wait up to 3 s for the plate before the stop interactions go up
+    stops = sim.stops
+    for i, stop in enumerate(stops, 1):
+        x, y, z = stop["coords"]["__vec"]
+        rear = (70.0, 114.0, 79.2)  # the stubbed rear-door offset of the van
+        sim.move(rear)
+        sim.S.vanPos = sim.s.globals().vec3(70.0, 118.0, 79.0)
+        sim.advance(300)
+        assert sim.C.text == "[E] Take Package", (i, sim.C.text)
+        press_e(sim)
+        assert sim.C.text != "[E] Take Package"
+        sim.move((x, y, z))
+        sim.advance(300)
+        assert sim.C.text == "[E] Deliver Package", (i, sim.C.text)
+        press_e(sim)
+    d = last(sim.nui(), "trackerUpdate")["data"]
+    assert d["mode"] == "done" and d["payState"] == "paid", (d["mode"], d["payState"])
+    print(f"  text prompts: {len(stops)} stops taken and delivered with E, paid {d['payout']}")
+    return sim
+
+
 if __name__ == "__main__":
     bad = 0
     for t in TYPES:
@@ -357,7 +414,7 @@ if __name__ == "__main__":
             missing = sorted(sim.c.eval("SIM.missing") or {}) + sorted(sim.s.eval("SIM.missing") or {})
             print("  runtime errors:", errs or "none", "| unstubbed natives:", missing or "none")
             bad += len(errs)
-    for name, fn in (("Tablet", run_tablet), ("Route choice guards", run_choice_guards)):
+    for name, fn in (("Tablet", run_tablet), ("Route choice guards", run_choice_guards), ("ox_lib [E] prompts", run_textui)):
         print(name)
         sim = fn()
         errs = sim.errors()
