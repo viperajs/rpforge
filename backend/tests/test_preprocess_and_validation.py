@@ -245,6 +245,19 @@ class ValidateScriptFilesTest(unittest.TestCase):
         errors = validate_script_files(files)
         self.assertTrue(any("gtav" in e and "gta5" in e for e in errors))
 
+    def test_manifest_call_form_accepted(self):
+        # esx_core's own manifests: game("gta5"), client_scripts({ ... }).
+        # A manifest is Lua, so the call form is the same declaration.
+        files = self._good()
+        files[0]["content"] = ('fx_version("cerulean")\ngame("gta5")\n'
+                               'client_scripts({ "config.lua", "client.lua" })\nserver_script("server.lua")\n')
+        self.assertEqual(validate_script_files(files), [])
+        files[0]["content"] += 'files({ "html/index.html" })\n'
+        errors = validate_script_files(files)
+        self.assertTrue(any("html/index.html" in e for e in errors))
+        files[0]["content"] = files[0]["content"].replace('game("gta5")', 'game("gtav")')
+        self.assertTrue(any("gtav" in e for e in validate_script_files(files)))
+
     def test_missing_game_line(self):
         files = self._good()
         files[0]["content"] = "fx_version 'cerulean'\nclient_script 'client.lua'\n"

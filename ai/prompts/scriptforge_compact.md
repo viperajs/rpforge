@@ -21,8 +21,8 @@ creates README.md; do not generate another README file.
 Use fx_version 'cerulean' and game 'gta5'. Declare every referenced script, NUI
 asset and required dependency. Include only actual dependencies. Use server and
 client natives on the correct side. OneSync: never write `onesync 'on'` (ignored
-metadata). When server code uses GetPlayerPed/GetEntityCoords, declare:
-dependencies { 'qb-core', '/onesync' }. Keep secrets
+metadata). When server code uses GetPlayerPed/GetEntityCoords, list '/onesync' in
+dependencies next to the framework resource. Keep secrets
 server-side, never in shared config or NUI. No external CDN or build step unless
 requested. Return all assets that are needed to run the resource.
 
@@ -60,6 +60,18 @@ A NUI-ready callback is lifecycle synchronization, not authentication: use it to
 resend config, values and visibility once the browser UI is actually listening.
 Do not rely on a fixed delay to establish NUI readiness. Invoke each NUI callback
 response (cb) exactly once, including error paths.
+
+## Activities, animations and vehicles
+A finished resource feels finished. Every timed player action (searching, crafting,
+repairing, picking up, delivering) runs the framework progress bar with a fitting
+animation (dict + clip, or a scenario) and a prop where natural; load the dict with a
+timeout, and on finish, cancel, death and resource stop clear the task, delete props
+and release the dict. The bar is UX only: the server still checks elapsed time,
+distance and state. When an activity needs a vehicle (delivery, tow, taxi, work van),
+spawn it on the server with the framework helper and a server-set plate, give keys
+through the key resource the server runs (detect it; none installed means none), set
+fuel, warp the player in or blip it, allow one per player, and delete it on shift end,
+disconnect and resource stop.
 
 ## Passive HUD versus interactive NUI
 Passive HUDs read local replicated player data, do not capture focus, and hide

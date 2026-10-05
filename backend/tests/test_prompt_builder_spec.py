@@ -192,9 +192,15 @@ class TemplateTest(unittest.TestCase):
         econ = self._sys(ECONOMIC)
         self.assertIn("result is checked", econ)
         self.assertIn("BEFORE anything is granted", econ)
-        self.assertIn("ESX returns nothing", econ)
+        # Bank goes negative in QBCore (-5000) and Qbox (no floor); ESX never
+        # checks: the plan asks for a balance read, not just the boolean.
+        self.assertIn("go negative instead of failing", econ)
+        self.assertIn("balance is read and checked first", econ)
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
+        # Plans asked for no animation or vehicle handling and builds came out bare.
+        self.assertIn("its animation (dict + clip, or a scenario)", econ)
+        self.assertIn("keys\n  through the key resource the server runs", econ)
 
     def test_economic_rewards_check_where_the_player_stands(self):
         # A mining plan checked only a cooldown: a modified client could farm

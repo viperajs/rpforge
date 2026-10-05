@@ -103,6 +103,11 @@ class DependenciesTest(unittest.TestCase):
         deps = extract_dependencies("dependency 'ox_target'\ngame 'gta5'")
         self.assertEqual(deps, ["ox_target"])
 
+    def test_dependency_call_form(self):
+        # esx_core's own manifests write dependencies({ ... }); a manifest is Lua.
+        manifest = 'game("gta5")\ndependencies({\n\t"es_extended",\n\t"oxmysql",\n})\ndependency("ox_lib")\n'
+        self.assertEqual(extract_dependencies(manifest), ["es_extended", "oxmysql", "ox_lib"])
+
     def test_runtime_constraints_are_not_installable_resources(self):
         manifest = ("dependencies { '/onesync', '/server:4500', 'ox_lib' }\n"
                     "dependency '/gameBuild:h4'\n"

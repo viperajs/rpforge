@@ -21,7 +21,22 @@ class FocusedPromptTest(unittest.TestCase):
             # engine commands. Its layout and stat-source rules live in the NUI
             # design module, which only UI builds pay for. Measured: ESX 11129,
             # QBCore 11126, Qbox 11055, Standalone 10907 bytes.
-            self.assertLess(len(prompt.encode()), 11200)
+            # 11200 -> 12500 (2026-10-05) for the framework profiles checked
+            # against each framework's source: bank goes negative in QBCore
+            # and Qbox, ESX removals never check the balance, qb-inventory's
+            # RemoveItem adds items for a negative count, society money moved
+            # to qb-banking, live data arrives as OnPlayerUpdated, the
+            # lib.callback.await delay argument. Measured: QBCore 12422,
+            # Qbox 12087, ESX 12004, Standalone 10922 bytes.
+            # 12500 -> 13700 (2026-10-05): builds came out bare — timed actions
+            # with no animation, jobs needing a car with no spawn or keys. The
+            # common section plus each profile's verified spawn/keys/progress
+            # calls. Measured: QBCore 13593, Qbox 13108, ESX 13151, Standalone 11750.
+            self.assertLess(len(prompt.encode()), 13700)
+            self.assertIn('## Activities, animations and vehicles', prompt)
+            self.assertIn('give keys\nthrough the key resource the server runs', prompt)
+            # '/onesync' went next to qb-core even in ESX and Qbox builds.
+            self.assertNotIn("'qb-core', '/onesync'", prompt)
             self.assertIn("never write `onesync 'on'`", prompt)
             self.assertIn('var VIEWS', prompt)
             self.assertIn('generation counter', prompt)
@@ -51,7 +66,35 @@ class FocusedPromptTest(unittest.TestCase):
         self.assertIn("exports['qb-core']:GetCoreObject()", qb)
         self.assertNotIn('ESX.GetPlayerFromId', qb)
         self.assertNotIn('exports.qbx_core:GetPlayer', qb)
+        # Verified against the frameworks' source (docs/framework-research/).
+        flat = lambda text: ' '.join(text.split())
+        for needle in ("exports['qb-banking']:AddMoney/ RemoveMoney/GetAccountBalance(jobName)",
+                       "qb-management has no money exports",
+                       "compare Player.PlayerData.money.bank >= price before a bank charge",
+                       "a negative amount ADDS items, so client counts must be >= 1",
+                       "QBCore:Client:OnPlayerUpdated(key, val)",
+                       "'qb-inventory:client:ItemBox'"):
+            self.assertIn(needle, flat(qb), needle)
+        for needle in ("QBCore.Functions.CreateVehicle(src, model, 'automobile', coords, warp)",
+                       "exports['qb-vehiclekeys']:GiveKeys(src, plate)",
+                       "{animDict = d, anim = clip, flags = 49}",
+                       # read as "the framework consumes it": items used forever
+                       "using does not consume it, so the callback must remove the item"):
+            self.assertIn(needle, flat(qb), needle)
+        qbox = generation_system_prompt('Qbox')
+        self.assertIn("anim = {dict, clip}", flat(qbox))
+        for needle in ("bank has no floor", "compare player.PlayerData.money.bank >= price first",
+                       "lib.callback.await(name, false, ...) - the second argument is a delay",
+                       "exports.qbx_vehiclekeys:GiveKeys(source, vehicle) take the entity",
+                       "pass source as a number"):
+            self.assertIn(needle, flat(qbox), needle)
         esx = generation_system_prompt('ESX')
+        for needle in ("removeAccountMoney never checks the balance", "never 'cash'",
+                       "check ESX.DoesJobExist(job, grade) before xPlayer.setJob",
+                       "animation = {type = 'anim', dict = d, lib = clip}",
+                       "ESX.OneSync.SpawnVehicle(model, coords, heading, {plate = plate}",
+                       "ESX ships no key system"):
+            self.assertIn(needle, flat(esx), needle)
         self.assertIn('ESX.GetPlayerFromId', esx)
         self.assertNotIn("exports['qb-core']:GetCoreObject()", esx)
         self.assertIn('esx_status:onTick', esx)
@@ -119,8 +162,15 @@ class NuiDesignModuleTest(unittest.TestCase):
         # The direction catalog, the FiveM rendering facts and the craft rules.
         # Raise deliberately, never to silence a failure. 6500 -> 6800
         # (2026-10-04): HUD layout and real stat sources moved here from the
-        # common prompt (measured 6683).
-        self.assertLess(len(module.encode()), 6800)
+        # common prompt (measured 6683). 6800 -> 7600 (2026-10-05): store/list
+        # and vehicle-cluster patterns from public FiveM UI designs
+        # (docs/framework-research/README.md, "Designs"), measured 7465.
+        self.assertLess(len(module.encode()), 7600)
+        text = ' '.join(module.split())
+        self.assertIn('the primary button names the outcome and the number ("Buy for $28,000"), '
+                      'never "Confirm"', text)
+        self.assertIn('the last two in the critical color', text)
+        self.assertIn('dash lamps (engine, lights, seatbelt) lit only by real state', text)
         for needle in ('NEON ESPORTS', 'CLEAN MINIMAL', 'TACTICAL', 'LUXURY', 'SYNTHWAVE',
                        'GTA NATIVE', 'Look & feel', 'backdrop-filter', 'TriggerScreenblurFadeOut',
                        'Bahnschrift', 'tabular-nums', 'GetParentResourceName', 'minimap'):

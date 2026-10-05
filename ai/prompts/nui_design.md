@@ -36,9 +36,10 @@ These defaults make every generated UI look the same. Do not ship them:
   on speed (a dim 0 in 085), small accent overline labels, a glowing accent
   bar under notifications, one word of a heading in the accent.
 - CLEAN MINIMAL (modern app): graphite rgba(20,22,26,.9), text #f5f5f7, muted
-  #9a9aa5, one brand accent (default #0a84ff). Manrope 700/500. Radius
-  14-18px, few large panels rather than a card per element, thin rings,
-  generous spacing, no glow. Phones, banks, shops.
+  #9a9aa5, one brand accent (default #0a84ff; lime #c6f432 with dark text on
+  it for a sharper store). Manrope 700/500. Radius 14-18px, few large panels
+  rather than a card per element, thin rings, generous spacing, no glow.
+  Phones, banks, shops, garages.
 - TACTICAL (field equipment): olive-black #10130d, sand #e6dfc8, amber
   #ffb000, alert #ff3b30. Chakra Petch 600, IBM Plex Mono 600 readouts. Square
   corners, corner brackets, faint scanlines. Police and EMS tools, MDTs,
@@ -103,6 +104,16 @@ These defaults make every generated UI look the same. Do not ship them:
   getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
 - Interactive panels: entrance and exit animation, hover, active and
   focus-visible states, keyboard navigation, ESC to close.
+- Stores and lists: title left, the balance that pays right (small label over
+  the value); the selected filter chip filled in the accent; the selected row
+  tinted with the accent plus a 1px accent border; status pills (OWNED,
+  LOCKED) in a semantic color; the primary button names the outcome and the
+  number ("Buy for $28,000"), never "Confirm".
+- Vehicle clusters: a segmented RPM row (lit segments in the accent, the last
+  two in the critical color, unlit dim), speed as the hero with a small unit,
+  the gear in a framed square, fuel as a thin bar with E and F ends, and dash
+  lamps (engine, lights, seatbelt) lit only by real state. A compass is a
+  top-centre strip of ticks with the heading in degrees.
 - When restyling an existing UI, keep the ids and classes script.js uses.
 - Browser preview: when GetParentResourceName is undefined (index.html opened
   in a normal browser), show the UI with sample data over a mid-grey backdrop

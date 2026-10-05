@@ -496,5 +496,577 @@ class RepoResourcesTest(unittest.TestCase):
                                   if f["severity"] in ("critical", "high")], [])
 
 
+class MoneyMovementTest(unittest.TestCase):
+    """Players moving their own money or items are not client-chosen prices,
+    and gifts of what the caller paid for need no permission. Run over 162
+    official QBCore/Qbox/ESX resources (2026-10-05), the analyser called
+    qb-banking's withdraw/deposit, esx_policejob's isPolice()-gated
+    confiscation and qbx_vehiclesales' sell-back critical; the flagged cases
+    below are the exploits those same shapes must still catch."""
+
+    RULES = {"client-trusted-value", "net-event-client-chosen-player", "command-no-permission",
+             "reward-no-distance-or-cooldown", "purchase-without-balance-check"}
+
+    def serious(self, server, framework="QBCore"):
+        return sorted({r for r, sev in rules(resource(server), framework)
+                       if sev in ("critical", "high") and r in self.RULES})
+
+    CLEAN = {
+        "give cash after a balance check": """RegisterNetEvent('a:give', function(targetId, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    amount = tonumber(amount)
+    if not Player or not Target or not amount or amount <= 0 then return end
+    if Player.PlayerData.money.cash < amount then return end
+    Player.Functions.RemoveMoney('cash', amount, 'give-cash')
+    Target.Functions.AddMoney('cash', amount, 'give-cash')
+end)""",
+        "esx transfer: balance read first, removal reports nothing": """RegisterNetEvent('a:transfer', function(targetId, amount)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    local xTarget = ESX.GetPlayerFromId(tonumber(targetId))
+    amount = math.floor(tonumber(amount) or 0)
+    if not xPlayer or not xTarget or amount <= 0 then return end
+    if xPlayer.getAccount('bank').money < amount then return end
+    xPlayer.removeAccountMoney('bank', amount, 'transfer')
+    xTarget.addAccountMoney('bank', amount, 'transfer')
+end)""",
+        "withdraw own bank money": """QBCore.Functions.CreateCallback('a:withdraw', function(source, cb, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    amount = tonumber(amount)
+    if not Player or not amount or amount <= 0 then return cb(false) end
+    if Player.PlayerData.money.bank < amount then return cb(false) end
+    if not Player.Functions.RemoveMoney('bank', amount, 'withdraw') then return cb(false) end
+    Player.Functions.AddMoney('cash', amount, 'withdraw')
+    cb(true)
+end)""",
+        "boss deposits into the society account": """RegisterNetEvent('a:deposit', function(amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    amount = tonumber(amount)
+    if not Player or not amount or amount <= 0 then return end
+    if not Player.PlayerData.job.isboss then return end
+    if not Player.Functions.RemoveMoney('cash', amount, 'society') then return end
+    exports['qb-banking']:AddMoney(Player.PlayerData.job.name, amount, 'deposit')
+end)""",
+        "boss withdraws from the society account": """RegisterNetEvent('a:withdraw', function(amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    amount = tonumber(amount)
+    if not Player or not amount or amount <= 0 then return end
+    if not Player.PlayerData.job.isboss then return end
+    if not exports['qb-banking']:RemoveMoney(Player.PlayerData.job.name, amount, 'withdraw') then return end
+    Player.Functions.AddMoney('cash', amount, 'society-withdraw')
+end)""",
+        "esx give item after a count check": """RegisterNetEvent('a:giveItem', function(targetId, item, count)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    local xTarget = ESX.GetPlayerFromId(tonumber(targetId))
+    count = math.floor(tonumber(count) or 0)
+    if not xPlayer or not xTarget or count <= 0 then return end
+    local inv = xPlayer.getInventoryItem(item)
+    if not inv or inv.count < count then return end
+    if not xTarget.canCarryItem(item, count) then return end
+    xPlayer.removeInventoryItem(item, count)
+    xTarget.addInventoryItem(item, count)
+end)""",
+        "ox_inventory gift via exports": """RegisterNetEvent('a:give', function(targetId, item, count)
+    local src = source
+    local target = exports.qbx_core:GetPlayer(tonumber(targetId))
+    count = math.floor(tonumber(count) or 0)
+    if not target or count <= 0 then return end
+    if exports.ox_inventory:GetItemCount(src, item) < count then return end
+    exports.ox_inventory:RemoveItem(src, item, count)
+    exports.ox_inventory:AddItem(target.PlayerData.source, item, count)
+end)""",
+        "price from a local lookup helper": """local function getPrice(item)
+    local entry = Config.Items[item]
+    return entry and entry.price
+end
+RegisterNetEvent('a:buy', function(item, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    amount = tonumber(amount)
+    if not Player or not amount or amount < 1 or amount > 10 then return end
+    local price = getPrice(item)
+    if not price then return end
+    if not Player.Functions.RemoveMoney('cash', price * amount, 'shop') then return end
+    Player.Functions.AddItem(item, amount)
+end)""",
+        "player from a local helper": """local function getPlayer(src)
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return nil end
+    return Player
+end
+RegisterNetEvent('a:withdraw', function(amount)
+    local src = source
+    local Player = getPlayer(src)
+    amount = tonumber(amount)
+    if not Player or not amount or amount <= 0 then return end
+    if Player.PlayerData.money.bank < amount then return end
+    Player.Functions.RemoveMoney('bank', amount, 'withdraw')
+    Player.Functions.AddMoney('cash', amount, 'withdraw')
+end)""",
+        "price from a database row looked up by id": """RegisterNetEvent('a:buyProperty', function(propertyId)
+    local src = source
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player then return end
+    local property = MySQL.single.await('SELECT owner, price FROM properties WHERE id = ?', { propertyId })
+    if not property or property.owner then return end
+    if player.PlayerData.money.bank < property.price then return end
+    if not exports.qbx_core:RemoveMoney(src, 'bank', property.price, 'property') then return end
+    MySQL.update.await('UPDATE properties SET owner = ? WHERE id = ?', { player.PlayerData.citizenid, propertyId })
+end)""",
+        "sell-back paid once the checked DELETE claimed the row": """RegisterNetEvent('a:sellBack', function(plate)
+    local src = source
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player then return end
+    local row = MySQL.single.await('SELECT vehicle FROM player_vehicles WHERE plate = ? AND citizenid = ?', { plate, player.PlayerData.citizenid })
+    if not row then return end
+    local price = Config.Prices[row.vehicle]
+    if not price then return end
+    local deleted = MySQL.update.await('DELETE FROM player_vehicles WHERE plate = ? AND citizenid = ?', { plate, player.PlayerData.citizenid })
+    if deleted < 1 then return end
+    exports.qbx_core:AddMoney(src, 'bank', math.floor(price * 0.5), 'sell-back')
+end)""",
+        "role check inside a predicate helper": """local function isPolice(xPlayer)
+    return xPlayer and xPlayer.getJob().name == 'police'
+end
+RegisterNetEvent('a:confiscate', function(target, amount)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    local xTarget = ESX.GetPlayerFromId(target)
+    amount = math.floor(tonumber(amount) or 0)
+    if not isPolice(xPlayer) or not xTarget or amount <= 0 then return end
+    if #(GetEntityCoords(GetPlayerPed(src)) - GetEntityCoords(GetPlayerPed(target))) > 3.0 then return end
+    if xTarget.getAccount('black_money').money < amount then return end
+    xTarget.removeAccountMoney('black_money', amount, 'confiscated')
+end)""",
+        "admin allowlist helper": """local function isAuthorized(citizenId)
+    for i = 1, #Config.AuthorizedIds do
+        if Config.AuthorizedIds[i] == citizenId then return true end
+    end
+    return false
+end
+lib.addCommand('hire', { help = 'hire', params = { { name = 'target', type = 'playerId' } } }, function(source, args)
+    local player = exports.qbx_core:GetPlayer(source)
+    if not player or not isAuthorized(player.PlayerData.citizenid) then return end
+    local target = exports.qbx_core:GetPlayer(args.target)
+    if target then target.Functions.SetJob('mechanic', 0) end
+end)""",
+        "esx command restricted by a config group": """ESX.RegisterCommand('bonus', Config.AdminGroups, function(xPlayer, args)
+    args.playerId.addAccountMoney('bank', args.amount, 'admin bonus')
+end, false, { help = 'bonus' })""",
+        "qbcore command restricted by a config permission": """QBCore.Commands.Add('bonus', 'bonus', { { name = 'id' }, { name = 'amount' } }, true, function(source, args)
+    local Target = QBCore.Functions.GetPlayer(tonumber(args[1]))
+    if Target then Target.Functions.AddMoney('bank', tonumber(args[2]), 'admin bonus') end
+end, Config.AdminPermission)""",
+        "givecash command funded by the caller": """QBCore.Commands.Add('givecash', 'Give cash', { { name = 'id' }, { name = 'amount' } }, true, function(source, args)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local Target = QBCore.Functions.GetPlayer(tonumber(args[1]))
+    local amount = tonumber(args[2])
+    if not Player or not Target or not amount or amount <= 0 then return end
+    if Player.PlayerData.money.cash < amount then return end
+    Player.Functions.RemoveMoney('cash', amount, 'give')
+    Target.Functions.AddMoney('cash', amount, 'give')
+end)""",
+        "esx boss withdraws from the shared account it checked": """local function hasBossAccess(xPlayer, society)
+    return xPlayer.job.name == society.name and xPlayer.job.grade_name == 'boss'
+end
+RegisterNetEvent('a:withdraw', function(societyName, amount)
+    local src = source
+    local society = Config.Societies[societyName]
+    if not society then return end
+    local xPlayer = ESX.GetPlayerFromId(src)
+    if not xPlayer then return end
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return end
+    if not hasBossAccess(xPlayer, society) then return end
+    TriggerEvent('esx_addonaccount:getSharedAccount', society.account, function(account)
+        if account and account.money >= amount then
+            account.removeMoney(amount)
+            xPlayer.addAccountMoney('money', amount, 'society withdraw')
+        end
+    end)
+end)""",
+    }
+
+    FLAGGED = {
+        # the client picks the price of goods
+        "client price for an item": ("""RegisterNetEvent('a:buy', function(item, price)
+    local Player = QBCore.Functions.GetPlayer(source)
+    price = tonumber(price)
+    if not Player or not price or price <= 0 then return end
+    if not Config.Items[item] then return end
+    if not Player.Functions.RemoveMoney('cash', price, 'shop') then return end
+    Player.Functions.AddItem(item, 1)
+end)""", "client-trusted-value"),
+        # nothing checks the caller had the money: the target is paid regardless
+        "unbounded, unchecked transfer": ("""RegisterNetEvent('a:give', function(targetId, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    if not Player or not Target then return end
+    Player.Functions.RemoveMoney('cash', amount, 'give')
+    Target.Functions.AddMoney('cash', amount, 'give')
+end)""", "net-event-client-chosen-player"),
+        # the TARGET's balance was checked, not the payer's
+        "someone else's balance checked": ("""RegisterNetEvent('a:give', function(targetId, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    amount = tonumber(amount)
+    if not Player or not Target or not amount or amount <= 0 then return end
+    if Target.PlayerData.money.cash < amount then return end
+    Player.Functions.RemoveMoney('cash', amount, 'give')
+    Target.Functions.AddMoney('cash', amount, 'give')
+end)""", "net-event-client-chosen-player"),
+        # the balance can be spent during the Wait; ESX then goes negative
+        "balance checked, then a yield, then an unchecked removal": ("""RegisterNetEvent('a:transfer', function(targetId, amount)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    local xTarget = ESX.GetPlayerFromId(tonumber(targetId))
+    amount = math.floor(tonumber(amount) or 0)
+    if not xPlayer or not xTarget or amount <= 0 then return end
+    if xPlayer.getAccount('bank').money < amount then return end
+    Wait(5000)
+    xPlayer.removeAccountMoney('bank', amount, 'transfer')
+    xTarget.addAccountMoney('bank', amount, 'transfer')
+end)""", "net-event-client-chosen-player"),
+        # any player empties the society account
+        "society withdrawal without a boss check": ("""RegisterNetEvent('a:withdraw', function(amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    amount = tonumber(amount)
+    if not Player or not amount or amount <= 0 then return end
+    if not exports['qb-banking']:RemoveMoney(Player.PlayerData.job.name, amount, 'withdraw') then return end
+    Player.Functions.AddMoney('cash', amount, 'society-withdraw')
+end)""", "client-trusted-value"),
+        # the count checked is another player's, and nobody may take it
+        "taking another player's items": ("""RegisterNetEvent('a:take', function(targetId, item, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    amount = tonumber(amount)
+    if not Player or not Target or not amount or amount <= 0 then return end
+    local have = Target.Functions.GetItemByName(item)
+    if not have or have.amount < amount then return end
+    Target.Functions.RemoveItem(item, amount)
+    Player.Functions.AddItem(item, amount)
+end)""", "net-event-client-chosen-player"),
+        # a helper nested inside the sink's arguments validates nothing
+        "client price passed through a helper": ("""local function pick(a, b) return a or b end
+RegisterNetEvent('a:buy', function(item, price)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player or not Config.Items[item] then return end
+    if not Player.Functions.RemoveMoney('cash', pick(price, 100), 'shop') then return end
+    Player.Functions.AddItem(item, 1)
+end)""", "client-trusted-value"),
+        # a helper returning a job field is not a role check
+        "robbery gated by a value helper": ("""local function bonusFor(Player)
+    return Player.PlayerData.job.payment * 2
+end
+RegisterNetEvent('a:rob', function(targetId)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Target or not Player then return end
+    Target.Functions.RemoveMoney('cash', bonusFor(Player), 'robbed')
+end)""", "net-event-client-chosen-player"),
+        # an unchecked insert claims nothing
+        "reward after an unchecked insert": ("""RegisterNetEvent('a:claim', function()
+    local src = source
+    MySQL.insert.await('INSERT INTO claims (src) VALUES (?)', { src })
+    exports.qbx_core:AddMoney(src, 'cash', 500, 'claim')
+end)""", "reward-no-distance-or-cooldown"),
+        # the boss passed, but the account checked is not the one emptied
+        "boss check, but another account's balance checked": ("""RegisterNetEvent('a:withdraw', function(amount)
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer or xPlayer.job.grade_name ~= 'boss' then return end
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return end
+    TriggerEvent('esx_addonaccount:getSharedAccount', 'society_police', function(police)
+        TriggerEvent('esx_addonaccount:getSharedAccount', 'society_ambulance', function(ems)
+            if police.money >= amount then
+                ems.removeMoney(amount)
+                xPlayer.addAccountMoney('money', amount, 'withdraw')
+            end
+        end)
+    end)
+end)""", "client-trusted-value"),
+    }
+
+    def test_players_moving_their_own_money_or_items_are_clean(self):
+        for name, server in self.CLEAN.items():
+            with self.subTest(name):
+                self.assertEqual(self.serious(server), [])
+
+    def test_the_exploits_those_shapes_resemble_stay_flagged(self):
+        for name, (server, rule) in self.FLAGGED.items():
+            with self.subTest(name):
+                self.assertIn(rule, self.serious(server))
+
+    def test_manifest_call_form_is_read(self):
+        # esx_core's own manifests: server_scripts({ ... }), game("gta5")
+        m = ss.Manifest('fx_version("cerulean")\ngame("gta5")\nshared_scripts({\n  "@es_extended/imports.lua",\n})\n'
+                        'server_scripts({\n  "@oxmysql/lib/MySQL.lua",\n  "server/*.lua",\n})\n')
+        self.assertTrue(m.has_import("@oxmysql/lib/MySQL.lua"))
+        self.assertTrue(m.imports_resource("es_extended"))
+        self.assertEqual(m.role_of("server/main.lua"), "server")
+        self.assertEqual(m.games, [("gta5", 2)])
+
+
+class PurchaseBalanceTest(unittest.TestCase):
+    """qbx_core only keeps cash and crypto from going negative (RemoveMoney on
+    'bank' always returns true), QBCore's bank goes to -5000 and ESX's
+    removeAccountMoney never checks: a purchase there must read the balance."""
+
+    def found(self, server):
+        return ("purchase-without-balance-check", "high") in rules(resource(server))
+
+    def test_bank_purchase_gated_on_the_boolean_alone(self):
+        self.assertTrue(self.found("""RegisterNetEvent('a:buy', function()
+    local src = source
+    if not exports.qbx_core:RemoveMoney(src, 'bank', Config.Price, 'shop') then return end
+    exports.ox_inventory:AddItem(src, 'phone', 1)
+end)"""))
+
+    def test_vehicle_row_bought_from_qbcore_bank(self):
+        self.assertTrue(self.found("""RegisterNetEvent('a:buyCar', function(model)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local price = Config.Cars[model]
+    if not Player or not price then return end
+    if not Player.Functions.RemoveMoney('bank', price, 'car') then return end
+    MySQL.insert.await('INSERT INTO player_vehicles (citizenid, vehicle) VALUES (?, ?)', { Player.PlayerData.citizenid, model })
+end)"""))
+
+    def test_bank_to_cash_on_the_boolean_mints_cash(self):
+        # Qbox: bank has no floor, so this ATM pays out cash forever
+        self.assertTrue(self.found("""RegisterNetEvent('a:atm', function(amount)
+    local src = source
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return end
+    if not exports.qbx_core:RemoveMoney(src, 'bank', amount, 'atm') then return end
+    exports.qbx_core:AddMoney(src, 'cash', amount, 'atm')
+end)"""))
+
+    def test_esx_purchase_without_a_balance_read(self):
+        self.assertTrue(self.found("""RegisterNetEvent('a:buy', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    xPlayer.removeAccountMoney('money', Config.Price, 'shop')
+    xPlayer.addInventoryItem('phone', 1)
+end)"""))
+
+    def test_balance_read_first_cash_or_no_grant_is_clean(self):
+        cases = {
+            "qbox bank, balance read": """RegisterNetEvent('a:buy', function()
+    local src = source
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player or player.PlayerData.money.bank < Config.Price then return end
+    if not exports.qbx_core:RemoveMoney(src, 'bank', Config.Price, 'shop') then return end
+    exports.ox_inventory:AddItem(src, 'phone', 1)
+end)""",
+            "esx getAccount read": """RegisterNetEvent('a:buy', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    local account = xPlayer.getAccount('bank')
+    if not account or account.money < Config.Price then return end
+    xPlayer.removeAccountMoney('bank', Config.Price, 'shop')
+    xPlayer.addInventoryItem('phone', 1)
+end)""",
+            # cash cannot go below zero in QBCore/Qbox: the boolean is enough
+            "qbcore cash on the boolean": """RegisterNetEvent('a:buy', function()
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    if not Player.Functions.RemoveMoney('cash', Config.Price, 'shop') then return end
+    Player.Functions.AddItem('phone', 1)
+end)""",
+            # a fine with nothing granted: going into debt is the design
+            "fine, no grant": """RegisterNetEvent('a:payFine', function()
+    exports.qbx_core:RemoveMoney(source, 'bank', 500, 'fine')
+end)""",
+            # ...and a hospital bill paid into the society account (qb-ambulancejob)
+            "bill paid to the society": """RegisterNetEvent('a:bill', function()
+    local Player = exports['qb-core']:GetPlayer(source)
+    Player.RemoveMoney('bank', Config.BillCost, 'hospital')
+    exports['qb-banking']:AddMoney('ambulance', Config.BillCost, 'treatment')
+end)""",
+        }
+        for name, server in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.found(server))
+
+
+class NegativeCountTest(unittest.TestCase):
+    """qb-inventory's RemoveItem checks `have < amount` and subtracts: -5
+    passes and adds five. Only a lower bound (>= 1) keeps a client count safe;
+    comparing it with what the player holds does not."""
+
+    SELL = """RegisterNetEvent('a:sell', function(item, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    local price = Config.Prices[item]
+    if not Player or not price then return end
+    amount = tonumber(amount)
+    if not amount then return end
+    %s
+    local have = Player.Functions.GetItemByName(item)
+    if not have or have.amount < amount then return end
+    if not Player.Functions.RemoveItem(item, amount) then return end
+    Player.Functions.AddMoney('cash', price * amount, 'sell')
+end)"""
+
+    def high(self, middle):
+        return [m for r, sev in rules(resource(self.SELL % middle))
+                for m in [r] if r == "client-trusted-value" and sev in ("critical", "high")]
+
+    def test_holding_check_alone_lets_negative_counts_through(self):
+        self.assertTrue(self.high("-- no lower bound"))
+
+    def test_esx_and_ox_inventory_refuse_negative_counts(self):
+        # removeInventoryItem raises below 1 (es_extended player.lua:521-535)
+        # and ox_inventory's RemoveItem returns false, 'negative_count': the
+        # missing bound is worth a note, not a retry.
+        for removal in ("xPlayer.removeInventoryItem(item, amount)",
+                        "exports.ox_inventory:RemoveItem(source, item, amount)"):
+            with self.subTest(removal):
+                server = f"""RegisterNetEvent('a:drop', function(item, amount)
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer or not Config.Items[item] then return end
+    {removal}
+end)"""
+                found = [(r, sev) for r, sev in rules(resource(server)) if r == "client-trusted-value"]
+                self.assertIn(("client-trusted-value", "medium"), found)
+                self.assertNotIn(("client-trusted-value", "high"), found)
+
+    def test_a_lower_bound_keeps_it_clean(self):
+        for bound in ("if amount < 1 then return end", "if amount <= 0 then return end",
+                      "if not (amount > 0) then return end", "amount = math.max(1, math.floor(amount))"):
+            with self.subTest(bound):
+                self.assertEqual(self.high(bound), [])
+
+
+class ReviewRegressionTest(unittest.TestCase):
+    """Cases a code review of the 2026-10-05 analyser changes found: missed
+    exploits first, then false criticals/highs on correct code."""
+
+    def found(self, server, framework="QBCore"):
+        return {(r, sev) for r, sev in rules(resource(server), framework)}
+
+    def test_item_validator_named_is_allowed_is_not_a_permission(self):
+        found = self.found("""local function isAllowedItem(i) return Config.Items[i] ~= nil end
+RegisterNetEvent('a:sell', function(item, price)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    if not isAllowedItem(item) then return end
+    Player.Functions.AddMoney('cash', price)
+end)""")
+        self.assertIn(("client-trusted-value", "critical"), found)
+
+    def test_helper_looping_over_a_client_count_is_not_server_data(self):
+        found = self.found("""local function payout(n) local t = 0 for i = 1, n do t = t + 100 end return t end
+RegisterNetEvent('a:finish', function(stops)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    Player.Functions.AddMoney('cash', payout(stops))
+end)""")
+        self.assertIn(("client-trusted-value", "critical"), found)
+
+    def test_balance_checked_inside_a_tested_helper(self):
+        found = self.found("""local function hasBank(src, price)
+    local p = QBCore.Functions.GetPlayer(src)
+    return p.PlayerData.money.bank >= price
+end
+RegisterNetEvent('a:buy', function()
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    if not hasBank(src, Config.Price) then return end
+    if not Player.Functions.RemoveMoney('bank', Config.Price) then return end
+    Player.Functions.AddItem('lockpick', 1)
+end)""")
+        self.assertNotIn(("purchase-without-balance-check", "high"), found)
+
+    def test_check_before_a_yield_carries_into_the_helper_that_removes(self):
+        found = self.found("""local function move(src, Target, amount)
+    local Player = QBCore.Functions.GetPlayer(src)
+    Player.Functions.RemoveMoney('cash', amount, 'give')
+    Target.Functions.AddMoney('cash', amount, 'give')
+end
+RegisterNetEvent('a:give', function(targetId, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))
+    amount = tonumber(amount)
+    if not Player or not Target or not amount or amount <= 0 then return end
+    local row = MySQL.single.await('SELECT 1 FROM players WHERE citizenid = ?', { Player.PlayerData.citizenid })
+    if not row then return end
+    if Player.PlayerData.money.cash < amount then return end
+    move(src, Target, amount)
+end)""")
+        self.assertNotIn(("net-event-client-chosen-player", "critical"), found)
+        self.assertNotIn(("client-trusted-value", "high"), found)
+
+    def test_qbox_player_remove_item_wraps_ox_inventory(self):
+        found = self.found("""RegisterNetEvent('a:sell', function(count)
+    local src = source
+    local player = exports.qbx_core:GetPlayer(src)
+    count = tonumber(count)
+    if not player or not count or count > 50 then return end
+    if not player.Functions.RemoveItem('fish', count) then return end
+    exports.qbx_core:AddMoney(src, 'cash', count * Config.FishPrice, 'fish')
+end)""", "Qbox")
+        self.assertNotIn(("client-trusted-value", "high"), found)
+
+    def test_fines_paid_into_a_society_or_logged_are_not_purchases(self):
+        cases = {
+            "esx shared account": ("""RegisterNetEvent('a:fine', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    xPlayer.removeAccountMoney('bank', 250)
+    TriggerEvent('esx_addonaccount:getSharedAccount', 'society_police', function(account) account.addMoney(250) end)
+end)""", "ESX"),
+            "qb-banking plus a log row": ("""RegisterNetEvent('a:bill', function()
+    local Player = exports['qb-core']:GetPlayer(source)
+    if not Player then return end
+    Player.RemoveMoney('bank', 250, 'bill')
+    exports['qb-banking']:AddMoney('police', 250, 'bill')
+    MySQL.insert('INSERT INTO bill_log (citizenid, amount) VALUES (?, ?)', { Player.PlayerData.citizenid, 250 })
+end)""", "QBCore"),
+        }
+        for name, (server, framework) in cases.items():
+            with self.subTest(name):
+                self.assertNotIn(("purchase-without-balance-check", "high"), self.found(server, framework))
+
+    def test_a_log_insert_is_not_a_once_only_claim(self):
+        found = self.found("""RegisterNetEvent('a:claim', function()
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    local id = MySQL.insert.await('INSERT INTO reward_log (cid) VALUES (?)', { Player.PlayerData.citizenid })
+    if id then Player.Functions.AddMoney('cash', 500) end
+end)""")
+        self.assertIn(("reward-no-distance-or-cooldown", "high"), found)
+
+    def test_an_untested_helper_check_guards_nothing(self):
+        server = """local pos = vector3(0.0, 0.0, 0.0)
+local function isNear(src) return #(GetEntityCoords(GetPlayerPed(src)) - pos) < 5.0 end
+RegisterNetEvent('a:pay', function()
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    %s
+    Player.Functions.AddMoney('cash', 500)
+end)"""
+        self.assertIn(("reward-no-distance-or-cooldown", "high"), self.found(server % "isNear(src)"))
+        # tested directly, or through a local tested later: the distance counts
+        for tested in ("if not isNear(src) then return end",
+                       "local near = isNear(src)\n    if not near then return end"):
+            with self.subTest(tested):
+                self.assertNotIn(("reward-no-distance-or-cooldown", "high"), self.found(server % tested))
+
+    def test_printing_the_balance_is_not_a_check(self):
+        found = self.found("""RegisterNetEvent('a:buy', function()
+    local xPlayer = ESX.GetPlayerFromId(source)
+    if not xPlayer then return end
+    print(xPlayer.getAccount('bank').money)
+    xPlayer.removeAccountMoney('bank', 500)
+    xPlayer.addInventoryItem('lockpick', 1)
+end)""", "ESX")
+        self.assertIn(("purchase-without-balance-check", "high"), found)
+
+
 if __name__ == "__main__":
     unittest.main()

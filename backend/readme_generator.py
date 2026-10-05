@@ -37,8 +37,10 @@ def _all_lua_code(files: "list[dict]") -> str:
 
 # ─── Dependencies (fxmanifest.lua) ───────────────────────────────────────────
 
-_DEPS_BLOCK_RE = re.compile(r"^\s*dependencies\s*\{(.*?)\}", re.MULTILINE | re.DOTALL)
-_DEP_LINE_RE = re.compile(r"^\s*dependency\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
+# Both the table form and the call form a manifest may use: dependencies { ... }
+# and dependencies({ ... }) (esx_core's own manifests), dependency 'x' and dependency('x').
+_DEPS_BLOCK_RE = re.compile(r"^\s*dependencies\s*\(?\s*\{(.*?)\}", re.MULTILINE | re.DOTALL)
+_DEP_LINE_RE = re.compile(r"^\s*dependency\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 # '@ox_lib/init.lua' style imports also pin a dependency even when the
 # dependencies block forgot to list it.

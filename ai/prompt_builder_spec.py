@@ -212,8 +212,10 @@ write MUST state:
   QBCore and Qbox; money / bank / black_money on ESX), with any chance in %.
 - That the charge or item removal is SERVER-SIDE and its result is checked
   BEFORE anything is granted: QBCore and Qbox return a boolean from
-  RemoveMoney / RemoveItem, ESX returns nothing so the account balance is read
-  and checked first. A payout that runs regardless is a duplication exploit.
+  RemoveMoney / RemoveItem, but a bank payment there (QBCore to -5000, Qbox
+  with no floor) and every ESX account go negative instead of failing, so the
+  balance is read and checked first. A payout that runs regardless is a
+  duplication exploit. Client counts are whole numbers of at least 1.
 - A per-player cooldown in seconds (keyed by citizenid/identifier, not the
   server id), and a short anti-spam guard (150-300ms).
 - For EVERY server event that grants items or money: the server checks that
@@ -225,6 +227,11 @@ write MUST state:
   anything, or gives the removed items back if the grant fails.
 - Only the steps that exist: if nothing is charged or removed, say "nothing is
   removed"; never invent a removal check for a free action.
+- Each timed action: its duration, its animation (dict + clip, or a scenario)
+  and any prop held, shown through the framework progress bar.
+- If the activity uses a vehicle: spawned by the server with a set plate, keys
+  through the key resource the server runs, fuel set, one per player, deleted
+  when the activity ends or the player leaves.
 - Whether prices/stock live in config.lua or need a database (only if state
   must survive a restart).
 - If the activity is illegal: a police ALERT with a chance % and a minimum cop
@@ -255,9 +262,10 @@ Access itself is the thing being protected. The prompt you write MUST state:
   SERVER-SIDE on every action — the client may hide the UI for convenience,
   but the server must never trust it.
 - What the tool actually does, step by step, and how it is triggered (command,
-  key, or target zone — name it).
-- Whether an on-duty check applies (QBCore/Qbox expose job.onduty; vanilla ESX
-  has no on-duty field — say so rather than inventing one).
+  key, or target zone — name it), with the animation (dict + clip, or a
+  scenario) and duration of each timed step.
+- Whether an on-duty check applies (QBCore/Qbox expose job.onduty; ESX Legacy
+  exposes job.onDuty, checked as ~= false because older ESX has none).
 - What the target player sees, if the action affects someone else.
 - config.lua entries for the job name, minimum grade and any coordinates.
 - 2-3 edge cases (target player disconnects, actor changes job mid-action,
