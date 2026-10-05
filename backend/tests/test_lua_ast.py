@@ -34,6 +34,9 @@ VALID = {
     "compound ops": "local x = 1\nx += 2\nx -= 1\nx *= 3\nx /= 2\nx ^= 2\nx &= 3\nx |= 4\nx <<= 1\nx >>= 1",
     "compound on index": "local t = {a={b=1}}\nt.a.b += 5\nt['a'].b <<= 1\nlocal function f() return t end\nf().a.b += 1",
     "safe navigation": "local t\nprint(t?.a?.b)\nlocal v = t?.x",
+    # qbx_core, ox_inventory, ox_doorlock and qb-target all ship `?[`; it was
+    # once reported as Lua that does not compile, blocking a working resource.
+    "safe index": "local t\nprint(t?[1]?[2])\nif not t.grades?[g] then end\nlocal v = t?['k']?.x or 1",
     "local in": "local t = {a=1,b=2}\nlocal a, b in t\nprint(a, b)",
     "set constructor": "local s = { .a, .b, c = 1 }",
     "c comment": "local x = 1 /* inline */ + 2\n/* multi\nline */\nprint(x)",
@@ -152,12 +155,14 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(lua_ast.to_lua54("x += 1"), "x = x + 1")
         self.assertEqual(lua_ast.to_lua54("t.a[`k`] *= 2"), "t.a[0] = t.a[0] * 2")
         self.assertEqual(lua_ast.to_lua54("print(a?.b)"), "print(a.b)")
+        self.assertEqual(lua_ast.to_lua54("print(a?[1]?.b)"), "print(a[1].b)")
+        self.assertEqual(lua_ast.to_lua54("t?[k] += 1"), "t[k] = t[k] + 1")
         self.assertEqual(lua_ast.to_lua54("local a, b in t"), "local a, b = t")
         self.assertEqual(lua_ast.to_lua54("for k in pairs(t) do end"), "for k in pairs(t) do end")
         self.assertEqual(lua_ast.to_lua54("local s = { .a }"), "local s = { a = true }")
 
     def test_strings_and_comments_untouched(self):
-        src = "local s = 'x += `y` ?. z' -- a += b\nlocal t = [[ `q` ]]"
+        src = "local s = 'x += `y` ?. z ?[' -- a += b ?[\nlocal t = [[ `q` ]]"
         self.assertEqual(lua_ast.to_lua54(src), src)
 
 

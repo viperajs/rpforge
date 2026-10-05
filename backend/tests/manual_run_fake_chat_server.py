@@ -9,7 +9,9 @@ FAKE_BUILD_SECONDS=30 stretches every build/convert to about that long — enoug
 to leave the page mid-build and come back to the "still building" state.
 FAKE_VARIANT=insecure builds a server.lua that pays a client-supplied amount, so
 the real verification pipeline (which runs on every fake build) has findings
-to show in the files card and the README.
+to show in the files card and the README. FAKE_VARIANT=transfer builds a correct
+give-cash resource (call-form manifest, CfxLua `?[`, a balance-checked transfer)
+that the pipeline must pass without a critical/high finding.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -62,6 +64,31 @@ if os.getenv("FAKE_VARIANT") == "insecure":
                 "RegisterNetEvent('lab:process', function(amount)\n"
                 "    local Player = QBCore.Functions.GetPlayer(source)\n"
                 "    Player.Functions.AddMoney('cash', amount, 'lab')\n"
+                "end)\n")
+elif os.getenv("FAKE_VARIANT") == "transfer":
+    # A correct give-cash resource in shapes the verifier once got wrong: a
+    # call-form manifest (esx_core's style), CfxLua `?[` safe indexing, and a
+    # player-funded transfer behind a balance check — all should pass clean.
+    FILES[0] = ("fxmanifest.lua", 'fx_version("cerulean")\ngame("gta5")\n\n'
+                'client_scripts({ "client.lua" })\nserver_scripts({ "server.lua" })\n'
+                'dependencies({ "qb-core" })\n')
+    FILES[1] = ("client.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
+                "RegisterCommand('givecash', function(_, args)\n"
+                "    local amount = tonumber(args?[2])\n"
+                "    TriggerServerEvent('lab:giveCash', tonumber(args?[1]), amount)\n"
+                "end)\n")
+    FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
+                "RegisterNetEvent('lab:giveCash', function(targetId, amount)\n"
+                "    local src = source\n"
+                "    local Player = QBCore.Functions.GetPlayer(src)\n"
+                "    local Target = QBCore.Functions.GetPlayer(tonumber(targetId))\n"
+                "    amount = tonumber(amount)\n"
+                "    if not Player or not Target or not amount or amount <= 0 then return end\n"
+                "    local targetPed = GetPlayerPed(Target.PlayerData.source)\n"
+                "    if #(GetEntityCoords(GetPlayerPed(src)) - GetEntityCoords(targetPed)) > 3.0 then return end\n"
+                "    if Player.PlayerData.money.cash < amount then return end\n"
+                "    Player.Functions.RemoveMoney('cash', amount, 'give-cash')\n"
+                "    Target.Functions.AddMoney('cash', amount, 'give-cash')\n"
                 "end)\n")
 
 

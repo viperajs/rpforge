@@ -74,8 +74,9 @@ def validate_generation_contract(files: list[dict], description: str = "") -> li
     return errors
 
 # game 'gta5' / game "gta5" — anything else (or absent) fails.
-_GAME_GTA5_RE = re.compile(r"^\s*game\s+['\"]gta5['\"]", re.MULTILINE)
-_GAME_ANY_RE = re.compile(r"^\s*game\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
+# Also the call form game("gta5"), which esx_core's own manifests use.
+_GAME_GTA5_RE = re.compile(r"^\s*game\s*\(?\s*['\"]gta5['\"]", re.MULTILINE)
+_GAME_ANY_RE = re.compile(r"^\s*game\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 # Module-level framework-object declarations that must appear at most once.
 _DUP_LOCAL_RE = re.compile(
@@ -183,7 +184,7 @@ _MANIFEST_FILE_DIRECTIVES = (
     "ui_page",
 )
 _MANIFEST_DIRECTIVE_RE = re.compile(
-    r"^\s*(%s)\s*(\{.*?\}|['\"][^'\"]*['\"])"
+    r"^\s*(%s)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])"
     % "|".join(_MANIFEST_FILE_DIRECTIVES),
     re.MULTILINE | re.DOTALL,
 )

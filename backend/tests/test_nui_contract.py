@@ -297,7 +297,9 @@ function hud() {}
         self.assertEqual([x for x in rules(resource(lua, js)) if x[0] == "nui-message-unhandled"], [])
 
     def test_unparsable_client_lua_stays_silent(self):
-        lua = OPEN_LUA % "type = 'open'" + "\nlocal x = drawColor?[1]\n"
+        # `drawColor?[1]` used to stand in for unparsable Lua here, but it is
+        # CfxLua safe indexing (qb-target ships it); '@' is no Lua token.
+        lua = OPEN_LUA % "type = 'open'" + "\nlocal x = drawColor@[1]\n"
         js = "'use strict';\nwindow.addEventListener('message', (e) => { switch (e.data.type) { case 'open': break; } });"
         result = ss.analyse(resource(lua, js), "Standalone")
         self.assertEqual([f for f in result["findings"] if f["stage"] == "nui"], [])

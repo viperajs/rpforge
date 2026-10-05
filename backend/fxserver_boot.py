@@ -119,7 +119,7 @@ def availability() -> "tuple[bool, str]":
 
 _EXPORT_CALL_RE = re.compile(r"exports\s*(?:\[\s*['\"]([\w-]+)['\"]\s*\]|\.([\w]+))\s*:\s*(\w+)")
 _IMPORT_RE = re.compile(r"['\"]@([\w-]+)/([^'\"]+)['\"]")
-_DEPS_RE = re.compile(r"^\s*dependenc(?:y|ies)\s*(\{.*?\}|['\"][^'\"]*['\"])", re.M | re.S)
+_DEPS_RE = re.compile(r"^\s*dependenc(?:y|ies)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])", re.M | re.S)
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.\-\[\]]+$")
 

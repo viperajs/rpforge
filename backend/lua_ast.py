@@ -2,7 +2,7 @@
 
 FiveM runs Lua 5.4 with a few "CfxLua" extensions that stock Lua tooling
 rejects: backtick hash literals (`WEAPON_PISTOL`), compound assignment
-(x += 1, also -= *= /= ^= <<= >>= &= |=), safe navigation (a?.b),
+(x += 1, also -= *= /= ^= <<= >>= &= |=), safe navigation (a?.b, a?[k]),
 `local a, b in t` unpacking, set constructors ({ .a }) and C-style comments.
 The grammar here accepts all of them, so the security rules can analyse the
 code FiveM actually runs.
@@ -29,7 +29,7 @@ KEYWORDS = frozenset(
 
 _OPS3 = ("...", "<<=", ">>=")
 _OPS2 = ("..", "==", "~=", "<=", ">=", "<<", ">>", "//", "::",
-         "+=", "-=", "*=", "/=", "^=", "&=", "|=", "?.")
+         "+=", "-=", "*=", "/=", "^=", "&=", "|=", "?.", "?[")
 _OPS1 = frozenset("+-*/%^#&~|<>=(){}[];:,.")
 
 # CfxLua compound assignment operator -> the binary operator it applies.
@@ -693,11 +693,11 @@ class Parser:
                     e = Node("Index", t.line, obj=e, key=Node("String", kt.line, value=self.name()),
                              dot=True, safe=t.value == "?.")
                     continue
-                if t.value == "[":
+                if t.value in ("[", "?["):
                     self.pos += 1
                     key = self.expr()
                     self.expect("]")
-                    e = Node("Index", t.line, obj=e, key=key, dot=False, safe=False)
+                    e = Node("Index", t.line, obj=e, key=key, dot=False, safe=t.value == "?[")
                     continue
                 if t.value == ":":
                     self.pos += 1
@@ -865,7 +865,7 @@ def _matching_open(tokens: "list[Token]", close_index: int) -> int:
             continue
         if t.value == closer:
             depth += 1
-        elif t.value == want:
+        elif t.value == want or (want == "[" and t.value == "?["):
             depth -= 1
             if depth == 0:
                 return k
@@ -917,14 +917,14 @@ def to_lua54(src: str) -> str:
     for idx, t in enumerate(code):
         if t.type == "hash":
             replace[t.start] = "0"
-        elif t.type == "op" and t.value == "?.":
-            replace[t.start] = "."
+        elif t.type == "op" and t.value in ("?.", "?["):
+            replace[t.start] = t.value[1]
         elif t.type == "op" and t.value in COMPOUND_OPS:
             first = _lhs_start(code, idx)
             if first < 0:
                 continue  # leave it; the compiler reports the error
             lhs = src[code[first].start:code[idx - 1].end]
-            lhs = re.sub(r"`[^`\n]*`", "0", lhs).replace("?.", ".")
+            lhs = re.sub(r"`[^`\n]*`", "0", lhs).replace("?.", ".").replace("?[", "[")
             replace[t.start] = f"= {lhs} {COMPOUND_OPS[t.value]}"
         elif t.type == "kw" and t.value == "in":
             # local a, b in t  ->  local a, b = t   (not the generic `for ... in`)
