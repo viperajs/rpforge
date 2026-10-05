@@ -1,0 +1,6 @@
+{
+  "rule": "purchase-without-balance-check",
+  "framework": "Qbox",
+  "severity": "high",
+  "note": "Bank purchase gated only on RemoveMoney's boolean, which is always true for Qbox bank (qbx_properties' buyProperty has this shape); safe version reads the balance first."
+}

@@ -109,6 +109,28 @@ RULES: "dict[str, dict]" = {
         "also": ["https://github.com/qbcore-framework/qb-storerobbery/pull/34",
                  "https://github.com/qbcore-framework/qb-storerobbery/issues/42"],
     },
+    "purchase-without-balance-check": {
+        "severity": "high",
+        "stage": "security",
+        "title": "Purchase charged to an account that can go negative, with no balance read first",
+        "detect": (
+            "A client-reachable handler charges the calling player and then grants money, an item, "
+            "a weapon, a job or a database row, without reading that player's balance first, on an "
+            "account the framework lets go below zero: Qbox 'bank' (qbx_core's dontAllowMinus only "
+            "covers cash and crypto, so RemoveMoney on bank always returns true), QBCore 'bank' (down "
+            "to MinusLimit, -5000 by default) and every ESX account (removeAccountMoney/removeMoney "
+            "subtract without checking). Gating on RemoveMoney's boolean does not stop it there."
+        ),
+        "fix_hint": (
+            "Read the balance first and refuse when it is short: Player.PlayerData.money.bank < price "
+            "(QBCore/Qbox, or exports.qbx_core:GetMoney(src, 'bank')), xPlayer.getAccount('bank').money "
+            "< price (ESX). Then remove the money, check RemoveMoney's boolean where it returns one, "
+            "and grant only after both."
+        ),
+        "source_url": "https://github.com/Qbox-project/qbx_core/blob/main/config/server.lua",
+        "also": ["https://github.com/qbcore-framework/qb-core/blob/main/config.lua",
+                 "https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/server/classes/player.lua"],
+    },
     "exec-command-injection": {
         "severity": "critical",
         "stage": "security",
@@ -921,6 +943,9 @@ class _Analysis:
         self.yield_seen_at: Optional[int] = bindings["yield"] if bindings else None
         self.last_yield: Optional[int] = bindings.get("last_yield") if bindings else None
         self.held_at: "dict[str, int]" = {}   # client value -> when it was checked against a holding
+        self.held_other: "dict[str, tuple[str, int]]" = {}   # ... against another account: (its base, when)
+        self.money_read_at: Optional[int] = None   # first read of the caller's own balance
+        self.db_writes: "list[int]" = []           # orders of INSERT/UPDATE/DELETE calls
         self.source_after_yield: "list[int]" = []
         self.execute_commands: "list[tuple[Node, set]]" = []
         self.loads: "list[tuple[Node, bool]]" = []
@@ -995,6 +1020,17 @@ class _Analysis:
             return None
         return self._origin_of(n.args[idx])
 
+    def _caller_money_read(self, n: Node) -> bool:
+        """n reads the calling player's own balance: PlayerData.money.bank,
+        xPlayer.getAccount('bank').money, GetMoney('bank'), getMoney()."""
+        if n.kind == "Index":
+            key = n.key.value if n.key is not None and n.key.kind == "String" else None
+            if key not in ("money", "balance"):
+                return False
+        elif not (is_call(n) and final_name(n) in ("GetMoney", "getMoney", "getAccount")):
+            return False
+        return self._holder_origin(n) == "source"
+
     def _holder_origin(self, e: Optional[Node], depth: int = 0) -> Optional[str]:
         """Whose balance or stock an expression reads ('source' for the calling
         player): Player.PlayerData.money.cash, xPlayer.getAccount('bank').money,
@@ -1034,13 +1070,22 @@ class _Analysis:
         for n in walk(cond):
             if n.kind == "BinOp" and n.op in ("<", ">", "<=", ">="):
                 for side, other in ((n.left, n.right), (n.right, n.left)):
-                    held = self._holder_origin(other) == "source"
+                    holder = self._holder_origin(other)
+                    lower = _small_number(other)
                     for name in names_in(side) & self.tainted:
                         self.validated.setdefault(name, set()).add("bounded")
-                        if held:
+                        if lower:
+                            # amount > 0 / amount < 1 / 0 >= amount: no negatives
+                            self.validated[name].add("positive")
+                        if holder == "source":
                             # compared against the caller's own balance/stock
                             self.validated[name].add("held")
                             self.held_at[name] = self.order
+                        elif holder is not None and base_name(other):
+                            # against another account (a society's): it pays
+                            # only for a removal from that same account by a
+                            # role/permission-checked caller
+                            self.held_other[name] = (base_name(other), self.order)
             elif n.kind == "BinOp" and n.op in ("==", "~="):
                 sides = (n.left, n.right)
                 if any(s.kind == "Call" and final_name(s) == "type" for s in sides):
@@ -1202,6 +1247,9 @@ class _Analysis:
                         self.validated.setdefault(name, set()).update(self.validated[s])
                 if is_call(value) and final_name(value) in ("min", "max", "clamp"):
                     self.validated.setdefault(name, set()).add("bounded")
+                if is_call(value) and (final_name(value) == "abs" or (
+                        final_name(value) in ("max", "clamp") and any(_small_number(x) for x in value.args))):
+                    self.validated.setdefault(name, set()).add("positive")
             elif name in self.tainted and name not in self.client_args:
                 self.tainted.discard(name)
             if is_call(value) and final_name(value) in _PLAYER_LOOKUPS | {"Player"} and value.args:
@@ -1233,6 +1281,8 @@ class _Analysis:
         for n in walk(body):
             self.order += 1
             k = n.kind
+            if self.money_read_at is None and k in ("Index", "Call", "Method") and self._caller_money_read(n):
+                self.money_read_at = self.order
             if k == "Local":
                 self._assign(n.names, n.values)
             elif k == "Assign":
@@ -1298,7 +1348,10 @@ class _Analysis:
         for s in sub.sinks:
             s["order"] = self.order
             s["analysis"] = sub
+            s["money_read"] = s.get("money_read") or self.money_read_at is not None
             self.sinks.append(s)
+        if sub.db_writes:
+            self.db_writes.append(self.order)
         self.uses_source = self.uses_source or sub.uses_source
         self.source_after_yield.extend(sub.source_after_yield)
         self.execute_commands.extend(sub.execute_commands)
@@ -1340,6 +1393,17 @@ class _Analysis:
             info["paid_for"] = set(self.paid_for)
             info["defs"] = dict(self.defs)
             info["target_origin"] = self._origin_of(info["target"]) if info["target"] is not None else None
+            if info["category"] in _REMOVAL_CATEGORIES and not self._removal_target_is_caller(n, info) \
+                    and (self.guards["role"] is not None or self.guards["permission"] is not None):
+                held = names_in(info["amount"]) & self.tainted if info["amount"] is not None else set()
+                target = base_name(info["target"]) if info["target"] is not None else None
+                if held and target and all(
+                        self.held_other.get(x, (None, 0))[0] == target
+                        and (self.last_yield is None or self.held_other[x][1] > self.last_yield)
+                        for x in held):
+                    # a boss taking from the society account it just checked
+                    self.paid_for |= held
+                    info["paid_for"] = set(self.paid_for)
             if info["category"] in _REMOVAL_CATEGORIES and self._removal_target_is_caller(n, info):
                 held = names_in(info["amount"]) & self.tainted if info["amount"] is not None else set()
                 if held and all("held" in self.validated.get(x, ()) for x in held) and (
@@ -1351,8 +1415,11 @@ class _Analysis:
                     if info["category"] == "remove_item" and info["item"] is not None:
                         self.paid_for |= names_in(info["item"]) & self.tainted
                     info["paid_for"] = set(self.paid_for)
+            info["money_read"] = self.money_read_at is not None
             info["analysis"] = self
             self.sinks.append(info)
+        if _is_db_grant(n):
+            self.db_writes.append(self.order)
         if fname == "ExecuteCommand" and n.args:
             self.execute_commands.append((n, self.taint_of(n.args[0])))
         if fname in ("load", "loadstring", "dofile", "loadfile") and n.kind == "Call" and n.args:
@@ -1472,10 +1539,13 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
                 out.append(_finding("client-trusted-value", fname, s["line"],
                                     f"{h.label} sets a client-chosen job grade via {s['name']}.", "critical"))
         if cat == "remove_item":
-            if is_tainted(amount) and "bounded" not in flags(amount):
+            if is_tainted(amount) and "positive" not in flags(amount):
+                # qb-inventory's RemoveItem subtracts whatever it is given: a
+                # count of -5 passes its "enough items" check and ADDS five
                 out.append(_finding("client-trusted-value", fname, s["line"],
-                                    f"{h.label} removes a client-supplied count via {s['name']} with "
-                                    "no bounds check (negative or zero counts).", "medium"))
+                                    f"{h.label} removes a client-supplied count via {s['name']} without "
+                                    "requiring it to be at least 1 — a negative count adds items "
+                                    "(qb-inventory) instead of removing them.", "high"))
 
         if s["target_origin"] == "client" and cat in _PRIVILEGED and not _paid_grant(s):
             out.append(_finding("net-event-client-chosen-player", fname, s["line"],
@@ -1516,6 +1586,32 @@ def _handler_findings(a: _Analysis, location_bound: bool) -> "list[dict]":
                 out.append(_finding("reward-no-distance-or-cooldown", fname, first["line"],
                                     f"{h.label} pays via {first['name']} without checking the player "
                                     "is at the job location server-side.", "medium"))
+
+    # purchases on an account that can go negative, with no balance read
+    for s in a.sinks:
+        if s["category"] != "remove_money" or s["target_origin"] != "source" or s.get("money_read"):
+            continue
+        account = string_value(s["item"]) if s["item"] is not None else None
+        if s["name"] == "RemoveMoney":
+            negative = account == "bank"            # QBCore -5000, Qbox unlimited
+        elif s["name"] in ("removeAccountMoney", "removeMoney"):
+            negative = True                          # ESX never checks the balance
+        else:
+            negative = False
+        if not negative:
+            continue
+        # Goods, money to a player (a transfer or a withdrawal to cash) or a
+        # row; a bill or fine paid into a society account is debt by design.
+        granted = any(o is not s and o["order"] >= s["order"] and (
+            o["category"] in ("add_item", "give_weapon", "set_job")
+            or (o["category"] == "add_money" and o["target_origin"] is not None))
+            for o in a.sinks) or any(w >= s["order"] for w in a.db_writes)
+        if granted:
+            where = f"'{account}'" if account else "the account"
+            out.append(_finding("purchase-without-balance-check", fname, s["line"],
+                                f"{h.label} charges {where} via {s['name']} and then grants something, "
+                                "without reading the player's balance first — that account can go "
+                                "negative, so a broke player still gets it.", "high"))
 
     # ExecuteCommand / load / SaveResourceFile with client data
     for call, kinds in a.execute_commands:
@@ -1637,6 +1733,20 @@ def _chain_words(e: Node) -> str:
     return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", w) for w in reversed(words))
 
 
+def _small_number(e: Optional[Node]) -> bool:
+    """A numeric literal 0 or 1 (or -0): what a lower-bound check compares to."""
+    while e is not None and e.kind == "Paren":
+        e = e.expr
+    if e is None:
+        return False
+    if e.kind != "Number":
+        return False
+    try:
+        return 0 <= float(str(e.value).replace("_", "")) <= 1
+    except ValueError:
+        return False
+
+
 def _client_in(e: Optional[Node], tainted: "set[str]") -> bool:
     """Whether a value carries one of `tainted` (the taint_of rules: a table
     looked up BY a client key is server data, a comparison is a boolean)."""
@@ -1708,6 +1818,19 @@ def _is_db_write(n: Optional[Node]) -> bool:
         return False
     q = n.args[0]
     return q.kind == "String" and bool(_DB_WRITE_SQL.match(q.value))
+
+
+_DB_GRANT_SQL = re.compile(   # the SET clause only: `WHERE citizenid = ?` changes no owner
+    r"^\s*(?:INSERT\b|UPDATE\b[^;]*?\bSET\b(?:(?!\bWHERE\b)[^;])*?\b(?:owner|citizenid|identifier|license)\s*=)",
+    re.I)
+
+
+def _is_db_grant(n: Optional[Node]) -> bool:
+    """A database write that hands the player something: a new row (a bought
+    vehicle, a property, a license) or an ownership change."""
+    if not _is_db_write(n):
+        return False
+    return bool(_DB_GRANT_SQL.match(n.args[0].value))
 
 
 def _dynamic_query(e: Optional[Node]) -> bool:

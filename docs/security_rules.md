@@ -28,6 +28,7 @@ shared with the static validator). Findings never block delivery on their own.
 | `net-event-client-chosen-player` | critical | security | Client-reachable handler acts on a player the client chose |
 | `client-trusted-value` | critical | security | Money/item amount, price or item name taken from the client |
 | `reward-no-distance-or-cooldown` | high | security | Reward handler without a server-side distance or cooldown/state check |
+| `purchase-without-balance-check` | high | security | Purchase charged to an account that can go negative, with no balance read first |
 | `exec-command-injection` | critical | security | ExecuteCommand built from client input |
 | `dynamic-code-load` | critical | security | load()/loadstring()/dofile() on non-constant code |
 | `sql-string-concat` | critical | security | SQL query built by string concatenation |
@@ -75,6 +76,15 @@ shared with the static validator). Findings never block delivery on their own.
 - **Source:** https://docs.fivem.net/docs/developers/server-security/
 - **Also:** https://github.com/qbcore-framework/qb-storerobbery/pull/34
 - **Also:** https://github.com/qbcore-framework/qb-storerobbery/issues/42
+
+## `purchase-without-balance-check`
+
+- **Severity:** high (stage: security)
+- **Detect:** A client-reachable handler charges the calling player and then grants money, an item, a weapon, a job or a database row, without reading that player's balance first, on an account the framework lets go below zero: Qbox 'bank' (qbx_core's dontAllowMinus only covers cash and crypto, so RemoveMoney on bank always returns true), QBCore 'bank' (down to MinusLimit, -5000 by default) and every ESX account (removeAccountMoney/removeMoney subtract without checking). Gating on RemoveMoney's boolean does not stop it there.
+- **Fix:** Read the balance first and refuse when it is short: Player.PlayerData.money.bank < price (QBCore/Qbox, or exports.qbx_core:GetMoney(src, 'bank')), xPlayer.getAccount('bank').money < price (ESX). Then remove the money, check RemoveMoney's boolean where it returns one, and grant only after both.
+- **Source:** https://github.com/Qbox-project/qbx_core/blob/main/config/server.lua
+- **Also:** https://github.com/qbcore-framework/qb-core/blob/main/config.lua
+- **Also:** https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/server/classes/player.lua
 
 ## `exec-command-injection`
 
