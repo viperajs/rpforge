@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>GoPostal Tablet</title>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5"/><path d="M12 18v.5"/></symbol>
+    </svg>
+
+    <div id="tablet" class="tablet" aria-live="polite">
+        <header class="head">
+            <div>
+                <div class="overline"><svg class="icon"><use href="#i-box"/></svg>GoPostal</div>
+                <h1 id="route-name" class="route-name">Route</h1>
+            </div>
+            <div class="lvl"><span class="label">LVL</span> <span id="level" class="num">1</span></div>
+        </header>
+
+        <section id="view-route" class="view">
+            <div class="hero">
+                <span id="remaining" class="hero-value num">0</span>
+                <span id="total" class="hero-total num">/ 0</span>
+            </div>
+            <div class="label">Stops remaining</div>
+            <div id="express" class="row express hidden">
+                <span class="label"><svg class="icon"><use href="#i-clock"/></svg>Express window</span>
+                <span id="timer" class="timer num">0:00</span>
+            </div>
+            <div id="broken-row" class="row hidden">
+                <span class="label"><svg class="icon"><use href="#i-alert"/></svg>Damaged packages</span>
+                <span id="broken" class="stat num">0</span>
+            </div>
+        </section>
+
+        <section id="view-done" class="view hidden">
+            <div class="label">Route complete</div>
+            <div id="payout" class="hero-value pay num">$0</div>
+            <div id="pay-status" class="pay-status">Paid to bank</div>
+        </section>
+
+        <footer class="xp">
+            <div class="xp-head">
+                <span class="label">Experience</span>
+                <span id="xp-text" class="xp-text num">0 / 0 XP</span>
+            </div>
+            <div class="xp-track"><div id="xp-fill" class="xp-fill"></div></div>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,603 @@
+local QBCore = exports['qb-core']:GetCoreObject()
+
+local PlayerData = {}
+local route = nil
+local routeGen = 0
+local carrying = false
+local busy = false
+local boxProp = nil
+local stopBlip, depotBlip = nil, nil
+local pickupInter = nil
+local deliverId = nil
+local tracker = { visible = false, hidden = false, payload = nil, expressEndsAt = nil, sentKey = nil }
+local pad = { open = false, opening = false, prop = nil }
+
+local CARRY_DICT, CARRY_ANIM = 'anim@heists@box_carry@', 'idle'
+local PAD_DICT, PAD_ANIM, PAD_PROP = 'amb@code_human_in_bus_passenger_idles@female@tablet@base', 'base', 'prop_cs_tablet'
+local NEAR_STOP = 40.0 -- metres: closer than this, the tracker says to grab a package instead of driving
+
+local function safe(fn)
+    local ok, err = pcall(fn)
+    if not ok then print(('[qb-gopostal] interact error: %s'):format(tostring(err))) end
+end
+
+local function isGoPostal()
+    return PlayerData.job ~= nil and PlayerData.job.name == Config.jobName
+end
+
+local function signatureReady()
+    return route ~= nil and route.signReadyAt ~= nil and GetGameTimer() >= route.signReadyAt
+end
+
+-- Rounded so the tracker only re-renders when the shown distance changes
+local function roundDistance(d)
+    if d >= 1000.0 then return math.floor(d / 100.0 + 0.5) * 100 end
+    if d >= 100.0 then return math.floor(d / 10.0 + 0.5) * 10 end
+    return math.floor(d + 0.5)
+end
+
+-- What the player should do next, and where
+local function objective()
+    local pc = GetEntityCoords(PlayerPedId())
+    if route.index == 0 then
+        local step = route.payPending and 'collect' or 'return'
+        return step, 'GoPostal Depot', roundDistance(#(pc - Config.depotCoords))
+    end
+    local stop = route.stops[route.index]
+    if not stop then return nil, nil, nil end
+    local dist = #(pc - stop.coords)
+    local step
+    if carrying then
+        if route.routeType == 'Signature' and not signatureReady() then
+            step = route.signRequested and 'signing' or 'ring'
+        else
+            step = 'deliver'
+        end
+    elseif dist > NEAR_STOP then
+        step = 'drive'
+    else
+        step = 'pickup'
+    end
+    return step, stop.label, roundDistance(dist)
+end
+
+local function nuiPayload()
+    local src = tracker.payload
+    if not src or not route then return nil end
+    local out = {}
+    for k, v in pairs(src) do out[k] = v end
+    out.step, out.place, out.distance = objective()
+    if tracker.expressEndsAt then
+        out.expressRemaining = math.max(0, math.floor((tracker.expressEndsAt - GetGameTimer()) / 1000))
+    else
+        out.expressRemaining = nil
+    end
+    return out
+end
+
+local function hideTracker()
+    tracker.sentKey = nil
+    if not tracker.visible then return end
+    tracker.visible = false
+    SendNUIMessage({ action = 'trackerHide' })
+end
+
+local function trackerWanted()
+    return route ~= nil and tracker.payload ~= nil and not tracker.hidden and not pad.open and isGoPostal()
+        and PlayerData.job.onduty == true and not IsPauseMenuActive()
+end
+
+-- Opens, closes or refreshes the route tracker; NUI only hears about values that changed
+local function syncTracker(force)
+    if not trackerWanted() then
+        hideTracker()
+        return
+    end
+    local data = nuiPayload()
+    if not data then return end
+    local key = ('%s|%s|%s'):format(tostring(data.step), tostring(data.place), tostring(data.distance))
+    if tracker.visible and not force and key == tracker.sentKey then return end
+    tracker.sentKey = key
+    SendNUIMessage({ action = tracker.visible and 'trackerUpdate' or 'trackerShow', data = data })
+    tracker.visible = true
+end
+
+-- Tablet (full screen menu with NUI focus)
+local function padBlocked()
+    local ped = PlayerPedId()
+    local meta = PlayerData.metadata or {}
+    if IsEntityDead(ped) or IsPauseMenuActive() or meta.isdead or meta.inlaststand or meta.ishandcuffed then
+        return 'You cannot use the tablet right now.'
+    end
+    if carrying then return 'Deliver the package first.' end
+    local veh = GetVehiclePedIsIn(ped, false)
+    if veh ~= 0 and GetPedInVehicleSeat(veh, -1) == ped and GetEntitySpeed(veh) > 2.0 then
+        return 'Stop the vehicle to use the tablet.'
+    end
+    return nil
+end
+
+local function padProp(on)
+    local ped = PlayerPedId()
+    if not on then
+        if pad.prop and DoesEntityExist(pad.prop) then
+            DetachEntity(pad.prop, true, true)
+            DeleteEntity(pad.prop)
+        end
+        pad.prop = nil
+        if IsEntityPlayingAnim(ped, PAD_DICT, PAD_ANIM, 3) then StopAnimTask(ped, PAD_DICT, PAD_ANIM, 1.0) end
+        return
+    end
+    if IsPedInAnyVehicle(ped, false) then return end
+    pcall(lib.requestAnimDict, PAD_DICT)
+    local model = joaat(PAD_PROP)
+    pcall(lib.requestModel, model)
+    local c = GetEntityCoords(ped)
+    pad.prop = CreateObject(model, c.x, c.y, c.z + 0.2, true, true, false)
+    SetModelAsNoLongerNeeded(model)
+    if pad.prop and DoesEntityExist(pad.prop) then
+        AttachEntityToEntity(pad.prop, ped, GetPedBoneIndex(ped, 60309), 0.03, 0.002, -0.0, 10.0, 160.0, 0.0, true, false, false, false, 2, true)
+    end
+    TaskPlayAnim(ped, PAD_DICT, PAD_ANIM, 3.0, 3.0, -1, 49, 0, false, false, false)
+end
+
+local function closePad()
+    if not pad.open then return end
+    pad.open = false
+    SetNuiFocus(false, false)
+    SendNUIMessage({ action = 'tabletHide' })
+    TriggerScreenblurFadeOut(250)
+    padProp(false)
+    if route then syncTracker(true) end
+end
+
+local function openPad()
+    if pad.open or pad.opening then return end
+    if not isGoPostal() then
+        lib.notify({ title = 'GoPostal', description = 'You do not work for GoPostal.', type = 'error' })
+        return
+    end
+    local blocked = padBlocked()
+    if blocked then
+        lib.notify({ title = 'GoPostal', description = blocked, type = 'error' })
+        return
+    end
+    pad.opening = true
+    local data = lib.callback.await('qb-gopostal:server:tablet', false)
+    pad.opening = false
+    if type(data) ~= 'table' then
+        lib.notify({ title = 'GoPostal', description = 'The tablet could not connect. Try again.', type = 'error' })
+        return
+    end
+    if padBlocked() or not isGoPostal() then return end
+    local pc = GetEntityCoords(PlayerPedId())
+    local toDepot = #(pc - Config.depotCoords)
+    data.atDepot = toDepot <= Config.depotRadius
+    data.depotDistance = roundDistance(toDepot)
+    data.tracker = not tracker.hidden
+    if type(data.active) == 'table' and type(data.active.stops) == 'table' and route then
+        for i, stop in ipairs(data.active.stops) do
+            local own = route.stops[i]
+            if own then stop.distance = roundDistance(#(pc - own.coords)) end
+        end
+    end
+    pad.open = true
+    hideTracker()
+    SetNuiFocus(true, true)
+    SendNUIMessage({ action = 'tabletShow', data = data })
+    TriggerScreenblurFadeIn(250)
+    padProp(true)
+    CreateThread(function()
+        while pad.open do
+            local ped = PlayerPedId()
+            local meta = PlayerData.metadata or {}
+            if IsEntityDead(ped) or meta.isdead or meta.inlaststand or meta.ishandcuffed or not isGoPostal() then
+                closePad()
+            end
+            Wait(250)
+        end
+    end)
+end
+
+local function startTrackerLoop()
+    local gen = routeGen
+    CreateThread(function()
+        while route and routeGen == gen do
+            syncTracker(false)
+            Wait(500)
+        end
+    end)
+end
+
+local function stopCarry()
+    carrying = false
+    if boxProp and DoesEntityExist(boxProp) then
+        DetachEntity(boxProp, true, true)
+        DeleteEntity(boxProp)
+    end
+    boxProp = nil
+    local ped = PlayerPedId()
+    if IsEntityPlayingAnim(ped, CARRY_DICT, CARRY_ANIM, 3) then
+        StopAnimTask(ped, CARRY_DICT, CARRY_ANIM, 1.0)
+    end
+end
+
+local function startCarry()
+    if carrying then return end
+    local ped = PlayerPedId()
+    SetCurrentPedWeapon(ped, `WEAPON_UNARMED`, true)
+    pcall(lib.requestAnimDict, CARRY_DICT)
+    local model = joaat(Config.boxProp)
+    pcall(lib.requestModel, model)
+    local c = GetEntityCoords(ped)
+    boxProp = CreateObject(model, c.x, c.y, c.z + 0.2, true, true, false)
+    SetModelAsNoLongerNeeded(model)
+    if boxProp and DoesEntityExist(boxProp) then
+        AttachEntityToEntity(boxProp, ped, GetPedBoneIndex(ped, 60309), 0.025, 0.08, 0.255, -145.0, 290.0, 0.0, true, true, false, true, 1, true)
+    end
+    carrying = true
+    CreateThread(function()
+        while carrying do
+            local p = PlayerPedId()
+            if not IsEntityPlayingAnim(p, CARRY_DICT, CARRY_ANIM, 3) then
+                TaskPlayAnim(p, CARRY_DICT, CARRY_ANIM, 8.0, -8.0, -1, 49, 0, false, false, false)
+            end
+            DisableControlAction(0, 21, true)
+            DisableControlAction(0, 22, true)
+            DisableControlAction(0, 23, true)
+            DisableControlAction(0, 24, true)
+            DisableControlAction(0, 25, true)
+            Wait(0)
+        end
+    end)
+end
+
+local function removeStopInteractions()
+    if pickupInter then
+        local p = pickupInter
+        safe(function() exports.interact:RemoveLocalEntityInteraction(p.entity, p.id) end)
+        pickupInter = nil
+    end
+    if deliverId then
+        local id = deliverId
+        safe(function() exports.interact:RemoveInteraction(id) end)
+        deliverId = nil
+    end
+    if stopBlip then
+        RemoveBlip(stopBlip)
+        stopBlip = nil
+    end
+end
+
+local function resolveVan()
+    if not route then return 0 end
+    if route.van and route.van ~= 0 and DoesEntityExist(route.van) then return route.van end
+    if NetworkDoesNetworkIdExist(route.vanNet) then
+        local veh = NetToVeh(route.vanNet)
+        if veh ~= 0 and DoesEntityExist(veh) then
+            route.van = veh
+            local minDim = GetModelDimensions(GetEntityModel(veh))
+            route.rearOffset = vec3(0.0, minDim.y - 0.4, 0.2)
+            return veh
+        end
+    end
+    return 0
+end
+
+local function runProgress(duration, label)
+    busy = true
+    local ok = lib.progressCircle({
+        duration = duration,
+        label = label,
+        position = 'bottom',
+        useWhileDead = false,
+        canCancel = true,
+        disable = { move = true, car = true, combat = true }
+    })
+    busy = false
+    return ok
+end
+
+local function takePackage(i)
+    if busy or carrying or not route or route.index ~= i then return end
+    if runProgress(Config.pickupMs, 'Grabbing package') and route and route.index == i then
+        TriggerServerEvent('qb-gopostal:server:pickup')
+    end
+end
+
+local function deliverPackage(i)
+    if busy or not carrying or not route or route.index ~= i then return end
+    if runProgress(Config.deliverMs, 'Delivering package') and route and route.index == i then
+        TriggerServerEvent('qb-gopostal:server:deliver')
+    end
+end
+
+local function addStopInteractions()
+    removeStopInteractions()
+    if not route then return end
+    local i = route.index
+    local stop = route.stops[i]
+    if not stop then return end
+
+    local veh = resolveVan()
+    if veh ~= 0 then
+        local id = 'gopostal_pickup_' .. i
+        safe(function()
+            exports.interact:AddLocalEntityInteraction({
+                entity = veh,
+                name = id,
+                id = id,
+                distance = 4.0,
+                interactDst = 1.5,
+                offset = route.rearOffset,
+                options = {
+                    {
+                        label = 'Take Package',
+                        action = function() CreateThread(function() takePackage(i) end) end,
+                        canInteract = function() return route ~= nil and route.index == i and not carrying and not busy end
+                    }
+                }
+            })
+        end)
+        pickupInter = { entity = veh, id = id }
+    else
+        lib.notify({ title = 'GoPostal', description = 'Your vehicle is not nearby.', type = 'error' })
+    end
+
+    local options = {}
+    if route.routeType == 'Signature' then
+        options[#options + 1] = {
+            label = 'Ring for Signature',
+            action = function()
+                if not route or route.index ~= i or route.signRequested then return end
+                route.signRequested = true
+                local gen = routeGen
+                TriggerServerEvent('qb-gopostal:server:signature')
+                SetTimeout(3000, function()
+                    if route and routeGen == gen and route.index == i and not route.signReadyAt then
+                        route.signRequested = false
+                    end
+                end)
+            end,
+            canInteract = function() return route ~= nil and route.index == i and carrying and not route.signRequested end
+        }
+    end
+    options[#options + 1] = {
+        label = 'Deliver Package',
+        action = function() CreateThread(function() deliverPackage(i) end) end,
+        canInteract = function()
+            if not route or route.index ~= i or not carrying or busy then return false end
+            return route.routeType ~= 'Signature' or signatureReady()
+        end
+    }
+
+    deliverId = 'gopostal_deliver_' .. i
+    local id = deliverId
+    safe(function()
+        exports.interact:AddInteraction({
+            coords = stop.coords,
+            distance = 8.0,
+            interactDst = 1.5,
+            id = id,
+            name = id,
+            options = options
+        })
+    end)
+
+    stopBlip = AddBlipForCoord(stop.coords.x, stop.coords.y, stop.coords.z)
+    SetBlipSprite(stopBlip, 478)
+    SetBlipColour(stopBlip, 17)
+    SetBlipRoute(stopBlip, true)
+    SetBlipRouteColour(stopBlip, 17)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentSubstringPlayerName('Delivery: ' .. stop.label)
+    EndTextCommandSetBlipName(stopBlip)
+end
+
+local function clearRoute()
+    routeGen = routeGen + 1
+    removeStopInteractions()
+    stopCarry()
+    busy = false
+    route = nil
+    hideTracker()
+    tracker.payload = nil
+    tracker.expressEndsAt = nil
+    if depotBlip then SetBlipRoute(depotBlip, false) end
+end
+
+-- Server events
+RegisterNetEvent('qb-gopostal:client:start', function(data)
+    if type(data) ~= 'table' or type(data.stops) ~= 'table' then return end
+    clearRoute()
+    route = {
+        routeType = data.routeType,
+        stops = data.stops,
+        vanNet = data.vanNet,
+        van = 0,
+        index = 1,
+        payPending = false
+    }
+    tracker.hidden = false
+    startTrackerLoop()
+    local gen = routeGen
+    if data.plate then TriggerEvent('vehiclekeys:client:SetOwner', data.plate) end
+    CreateThread(function()
+        local deadline = GetGameTimer() + 10000
+        while GetGameTimer() < deadline do
+            if routeGen ~= gen or not route then return end
+            if resolveVan() ~= 0 then break end
+            Wait(100)
+        end
+        if routeGen ~= gen or not route then return end
+        addStopInteractions()
+    end)
+end)
+
+RegisterNetEvent('qb-gopostal:client:carry', function()
+    if not route then return end
+    startCarry()
+    syncTracker(false)
+end)
+
+RegisterNetEvent('qb-gopostal:client:delivered', function(nextIndex)
+    if not route then return end
+    stopCarry()
+    removeStopInteractions()
+    route.signReadyAt = nil
+    route.signRequested = false
+    if type(nextIndex) == 'number' and nextIndex > 0 then
+        route.index = nextIndex
+        addStopInteractions()
+    else
+        route.index = 0
+        if depotBlip then
+            SetBlipRoute(depotBlip, true)
+            SetBlipRouteColour(depotBlip, 17)
+        end
+    end
+    syncTracker(false)
+end)
+
+RegisterNetEvent('qb-gopostal:client:signature', function(netId, totalMs)
+    if not route or type(totalMs) ~= 'number' then return end
+    route.signRequested = true
+    route.signReadyAt = GetGameTimer() + totalMs
+    pcall(lib.requestAnimDict, Config.signature.dict)
+    lib.notify({ title = 'GoPostal', description = 'The recipient is coming to sign.', type = 'inform' })
+    syncTracker(false)
+end)
+
+RegisterNetEvent('qb-gopostal:client:update', function(p)
+    if type(p) ~= 'table' or not route then return end
+    tracker.payload = p
+    route.payPending = p.payPending == true
+    if type(p.expressRemaining) == 'number' then
+        tracker.expressEndsAt = GetGameTimer() + p.expressRemaining * 1000
+    else
+        tracker.expressEndsAt = nil
+    end
+    syncTracker(true)
+end)
+
+RegisterNetEvent('qb-gopostal:client:ended', function()
+    clearRoute()
+end)
+
+-- Framework state
+RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
+    PlayerData = QBCore.Functions.GetPlayerData()
+end)
+
+RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
+    closePad()
+    clearRoute()
+    PlayerData = {}
+end)
+
+RegisterNetEvent('QBCore:Player:SetPlayerData', function(val)
+    if type(val) ~= 'table' then return end
+    PlayerData = val
+    if route then syncTracker(false) end
+end)
+
+-- Tablet: opens anywhere; starting a route still needs the depot (checked by the server)
+RegisterCommand('gopostal_tablet', function()
+    if pad.open then
+        closePad()
+    else
+        CreateThread(openPad)
+    end
+end, false)
+RegisterKeyMapping('gopostal_tablet', 'GoPostal: open tablet', 'keyboard', Config.tabletKey)
+
+-- Route tracker: shown for the whole route; the tablet's switch or /gopostalhud hides it
+RegisterCommand('gopostalhud', function()
+    if not route or not tracker.payload then return end
+    tracker.hidden = not tracker.hidden
+    syncTracker(true)
+end, false)
+
+RegisterNUICallback('tabletClose', function(_, cb)
+    closePad()
+    cb('ok')
+end)
+
+RegisterNUICallback('startRoute', function(data, cb)
+    cb('ok')
+    local choice = type(data) == 'table' and type(data.type) == 'string' and data.type or nil
+    closePad()
+    if route then return end
+    TriggerServerEvent('qb-gopostal:server:clockIn', choice)
+end)
+
+RegisterNUICallback('tracker', function(data, cb)
+    tracker.hidden = not (type(data) == 'table' and data.visible == true)
+    cb('ok')
+end)
+
+RegisterNUICallback('uiReady', function(_, cb)
+    SendNUIMessage({ action = 'config', accent = Config.accentColor, closeKey = Config.tabletKey })
+    tracker.visible = false
+    syncTracker(true)
+    cb('ok')
+end)
+
+-- Depot
+CreateThread(function()
+    if LocalPlayer.state.isLoggedIn then PlayerData = QBCore.Functions.GetPlayerData() end
+
+    depotBlip = AddBlipForCoord(Config.depotCoords.x, Config.depotCoords.y, Config.depotCoords.z)
+    SetBlipSprite(depotBlip, 67)
+    SetBlipColour(depotBlip, 17)
+    SetBlipScale(depotBlip, 0.8)
+    SetBlipAsShortRange(depotBlip, true)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentSubstringPlayerName('GoPostal Depot')
+    EndTextCommandSetBlipName(depotBlip)
+
+    safe(function()
+        exports.interact:AddInteraction({
+            coords = Config.depotCoords,
+            distance = 8.0,
+            interactDst = 1.0,
+            id = 'gopostal_clockin',
+            name = 'gopostal_clockin',
+            options = {
+                {
+                    label = 'Open Tablet',
+                    action = function() CreateThread(openPad) end,
+                    canInteract = function() return isGoPostal() and not pad.open end
+                },
+                {
+                    label = 'Clock In & Start Route',
+                    action = function() TriggerServerEvent('qb-gopostal:server:clockIn') end,
+                    canInteract = function() return isGoPostal() and route == nil end
+                },
+                {
+                    label = 'Collect Pending Pay',
+                    action = function() TriggerServerEvent('qb-gopostal:server:retryPay') end,
+                    canInteract = function() return route ~= nil and route.payPending == true end
+                },
+                {
+                    label = 'Clock Out',
+                    action = function() TriggerServerEvent('qb-gopostal:server:clockOut') end,
+                    canInteract = function() return route ~= nil and not route.payPending end
+                }
+            }
+        })
+    end)
+end)
+
+AddEventHandler('onResourceStop', function(res)
+    if res ~= GetCurrentResourceName() then return end
+    removeStopInteractions()
+    stopCarry()
+    safe(function() exports.interact:RemoveInteraction('gopostal_clockin') end)
+    if depotBlip then RemoveBlip(depotBlip) end
+    if pad.open then
+        SetNuiFocus(false, false)
+        TriggerScreenblurFadeOut(0)
+    end
+    padProp(false)
+end)

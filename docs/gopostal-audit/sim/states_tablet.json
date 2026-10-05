@@ -1,0 +1,1006 @@
+{
+ "tablet-routes": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "config",
+    "accent": "#3b7cff",
+    "closeKey": "F7"
+   },
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ]
+ },
+ "tablet-routes-away-from-depot": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": false,
+     "depotDistance": 1300,
+     "tracker": true
+    }
+   }
+  ]
+ },
+ "tablet-routes-cooldown": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 21,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ]
+ },
+ "tablet-active-route": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true,
+     "active": {
+      "route": "Express Route",
+      "routeType": "Express",
+      "mode": "route",
+      "remaining": 4,
+      "total": 7,
+      "earned": 255,
+      "expressRemaining": 388,
+      "stops": [
+       {
+        "label": "Forum Drive",
+        "state": "done"
+       },
+       {
+        "label": "Grove Street",
+        "state": "done"
+       },
+       {
+        "label": "Mirror Park Blvd",
+        "state": "done-dmg"
+       },
+       {
+        "label": "Nikola Avenue",
+        "state": "now",
+        "distance": 640
+       },
+       {
+        "label": "Didion Drive",
+        "state": "todo",
+        "distance": 2100
+       },
+       {
+        "label": "Hillcrest Avenue",
+        "state": "todo",
+        "distance": 2900
+       },
+       {
+        "label": "Richman Glen",
+        "state": "todo",
+        "distance": 5300
+       }
+      ]
+     }
+    }
+   }
+  ]
+ },
+ "tablet-profile": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ],
+  "clicks": [
+   "[data-tab=profile]"
+  ]
+ },
+ "tablet-statistics": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ],
+  "clicks": [
+   "[data-tab=stats]"
+  ]
+ },
+ "tablet-leaderboard": {
+  "clip": ".pad-bezel",
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ],
+  "clicks": [
+   "[data-tab=board]"
+  ]
+ },
+ "tablet-fullscreen": {
+  "full": true,
+  "messages": [
+   {
+    "action": "tabletShow",
+    "data": {
+     "name": "Tony Delgado",
+     "level": 4,
+     "xp": 520,
+     "xpInto": 70,
+     "xpNeed": 250,
+     "routes": [
+      {
+       "type": "Standard",
+       "label": "Standard Route",
+       "info": "Door-to-door parcels around the city.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Fragile",
+       "label": "Fragile Route",
+       "info": "Crashing the van damages the next package and cuts its pay.",
+       "unlock": 1,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Express",
+       "label": "Express Route",
+       "info": "Beat the clock for an express bonus.",
+       "unlock": 3,
+       "unlocked": true,
+       "truck": false
+      },
+      {
+       "type": "Signature",
+       "label": "Signature Route",
+       "info": "The recipient comes out to sign for each parcel.",
+       "unlock": 5,
+       "unlocked": false,
+       "truck": false
+      },
+      {
+       "type": "Bulk",
+       "label": "Bulk Freight",
+       "info": "Heavy freight in a box truck.",
+       "unlock": 8,
+       "unlocked": false,
+       "truck": true
+      }
+     ],
+     "choice": true,
+     "pay": {
+      "perPackage": 85,
+      "routeBonus": 250,
+      "expressBonus": 300,
+      "expressSeconds": 600,
+      "fragileCut": 50,
+      "minStops": 5,
+      "maxStops": 8
+     },
+     "stats": {
+      "routes": 23,
+      "packages": 151,
+      "damaged": 9,
+      "earned": 19860
+     },
+     "statsOk": true,
+     "rank": 4,
+     "board": [
+      {
+       "name": "Maria Santos",
+       "level": 10,
+       "xp": 3120,
+       "routes": 88
+      },
+      {
+       "name": "Dwayne Fox",
+       "level": 8,
+       "xp": 1910,
+       "routes": 61
+      },
+      {
+       "name": "Lena Petrova",
+       "level": 7,
+       "xp": 1420,
+       "routes": 47
+      },
+      {
+       "name": "Tony Delgado",
+       "level": 4,
+       "xp": 520,
+       "routes": 23,
+       "you": true
+      },
+      {
+       "name": "Sam Okafor",
+       "level": 3,
+       "xp": 300,
+       "routes": 12
+      },
+      {
+       "name": "Courier",
+       "level": 2,
+       "xp": 180,
+       "routes": 6
+      }
+     ],
+     "cooldown": 0,
+     "atDepot": true,
+     "depotDistance": 2,
+     "tracker": true
+    }
+   }
+  ],
+  "clicks": [
+   "[data-tab=routes]"
+  ]
+ }
+}

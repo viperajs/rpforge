@@ -1,0 +1,337 @@
+{
+ "tracker-drive-express": {
+  "messages": [
+   {
+    "action": "config",
+    "accent": "#3b7cff"
+   },
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Express Route",
+     "routeType": "Express",
+     "mode": "route",
+     "remaining": 5,
+     "total": 7,
+     "track": [
+      "done",
+      "done",
+      "now",
+      "todo",
+      "todo",
+      "todo",
+      "todo"
+     ],
+     "earned": 170,
+     "level": 3,
+     "xpInto": 120,
+     "xpNeed": 200,
+     "payState": "pending",
+     "step": "drive",
+     "place": "Mirror Park Blvd",
+     "distance": 640,
+     "expressRemaining": 412
+    }
+   }
+  ]
+ },
+ "tracker-pickup": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Fragile Route",
+     "routeType": "Fragile",
+     "mode": "route",
+     "remaining": 5,
+     "total": 6,
+     "track": [
+      "done",
+      "now",
+      "todo",
+      "todo",
+      "todo",
+      "todo"
+     ],
+     "earned": 85,
+     "level": 2,
+     "xpInto": 40,
+     "xpNeed": 150,
+     "payState": "pending",
+     "step": "pickup",
+     "place": "Grove Street South",
+     "distance": 18
+    }
+   }
+  ]
+ },
+ "tracker-fragile-damaged": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Fragile Route",
+     "routeType": "Fragile",
+     "mode": "route",
+     "remaining": 4,
+     "total": 6,
+     "track": [
+      "done",
+      "done-dmg",
+      "now-dmg",
+      "todo",
+      "todo",
+      "todo"
+     ],
+     "earned": 127,
+     "level": 2,
+     "xpInto": 60,
+     "xpNeed": 150,
+     "broken": 2,
+     "payState": "pending",
+     "step": "deliver",
+     "place": "Forum Drive West",
+     "distance": 4
+    }
+   }
+  ]
+ },
+ "tracker-signature": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Signature Route",
+     "routeType": "Signature",
+     "mode": "route",
+     "remaining": 3,
+     "total": 8,
+     "track": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "now",
+      "todo",
+      "todo"
+     ],
+     "earned": 425,
+     "level": 6,
+     "xpInto": 210,
+     "xpNeed": 350,
+     "payState": "pending",
+     "step": "signing",
+     "place": "Didion Drive",
+     "distance": 3
+    }
+   }
+  ]
+ },
+ "tracker-express-critical": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Express Route",
+     "routeType": "Express",
+     "mode": "route",
+     "remaining": 2,
+     "total": 7,
+     "track": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "now",
+      "todo"
+     ],
+     "earned": 425,
+     "level": 3,
+     "xpInto": 170,
+     "xpNeed": 200,
+     "payState": "pending",
+     "step": "drive",
+     "place": "Whispymound Drive",
+     "distance": 1350,
+     "expressRemaining": 42
+    }
+   }
+  ]
+ },
+ "tracker-route-complete": {
+  "wait": 200,
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Express Route",
+     "routeType": "Express",
+     "mode": "route",
+     "remaining": 1,
+     "total": 7,
+     "track": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "now"
+     ],
+     "earned": 510,
+     "level": 3,
+     "xpInto": 190,
+     "xpNeed": 200,
+     "payState": "pending",
+     "step": "deliver",
+     "place": "Richman Glen",
+     "distance": 2,
+     "expressRemaining": 95
+    }
+   },
+   {
+    "action": "trackerUpdate",
+    "data": {
+     "route": "Express Route",
+     "routeType": "Express",
+     "mode": "done",
+     "remaining": 0,
+     "total": 7,
+     "track": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done"
+     ],
+     "earned": 595,
+     "level": 4,
+     "xpInto": 50,
+     "xpNeed": 250,
+     "xpGained": 120,
+     "payout": 1145,
+     "breakdown": {
+      "deliveries": 595,
+      "lost": 0,
+      "routeBonus": 250,
+      "expressBonus": 300
+     },
+     "payState": "paid",
+     "step": "return",
+     "place": "GoPostal Depot",
+     "distance": 2300
+    }
+   }
+  ]
+ },
+ "tracker-payment-failed": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Fragile Route",
+     "routeType": "Fragile",
+     "mode": "done",
+     "remaining": 0,
+     "total": 6,
+     "track": [
+      "done",
+      "done-dmg",
+      "done",
+      "done",
+      "done-dmg",
+      "done"
+     ],
+     "earned": 425,
+     "level": 2,
+     "xpInto": 140,
+     "xpNeed": 150,
+     "xpGained": 60,
+     "payout": 675,
+     "breakdown": {
+      "deliveries": 425,
+      "lost": 85,
+      "routeBonus": 250
+     },
+     "payState": "failed",
+     "step": "collect",
+     "place": "GoPostal Depot",
+     "distance": 860
+    }
+   }
+  ]
+ },
+ "tracker-payment-unknown": {
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Bulk Freight",
+     "routeType": "Bulk",
+     "mode": "done",
+     "remaining": 0,
+     "total": 5,
+     "track": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done"
+     ],
+     "earned": 425,
+     "level": 9,
+     "xpInto": 300,
+     "xpNeed": 500,
+     "xpGained": 50,
+     "payout": 675,
+     "breakdown": {
+      "deliveries": 425,
+      "lost": 0,
+      "routeBonus": 250
+     },
+     "payState": "unknown",
+     "step": "return",
+     "place": "GoPostal Depot",
+     "distance": 140
+    }
+   }
+  ]
+ },
+ "tracker-fullscreen": {
+  "full": true,
+  "messages": [
+   {
+    "action": "trackerShow",
+    "data": {
+     "route": "Express Route",
+     "routeType": "Express",
+     "mode": "route",
+     "remaining": 5,
+     "total": 7,
+     "track": [
+      "done",
+      "done",
+      "now",
+      "todo",
+      "todo",
+      "todo",
+      "todo"
+     ],
+     "earned": 170,
+     "level": 3,
+     "xpInto": 120,
+     "xpNeed": 200,
+     "payState": "pending",
+     "step": "drive",
+     "place": "Mirror Park Blvd",
+     "distance": 640,
+     "expressRemaining": 412
+    }
+   }
+  ]
+ }
+}

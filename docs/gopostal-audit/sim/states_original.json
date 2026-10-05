@@ -1,0 +1,73 @@
+{
+ "before-route": {
+  "clip": "#tablet",
+  "messages": [
+   {
+    "action": "close"
+   },
+   {
+    "action": "open",
+    "data": {
+     "route": "Express Route",
+     "mode": "route",
+     "remaining": 4,
+     "total": 7,
+     "level": 3,
+     "xpInto": 120,
+     "xpNeed": 200,
+     "broken": 0,
+     "payout": 0,
+     "payPending": false,
+     "expressRemaining": 95
+    }
+   }
+  ]
+ },
+ "before-route-complete": {
+  "clip": "#tablet",
+  "messages": [
+   {
+    "action": "close"
+   },
+   {
+    "action": "open",
+    "data": {
+     "route": "Express Route",
+     "mode": "done",
+     "remaining": 0,
+     "total": 7,
+     "level": 4,
+     "xpInto": 20,
+     "xpNeed": 300,
+     "broken": 0,
+     "payout": 1145,
+     "payPending": false
+    }
+   }
+  ]
+ },
+ "before-fullscreen": {
+  "full": true,
+  "messages": [
+   {
+    "action": "close"
+   },
+   {
+    "action": "open",
+    "data": {
+     "route": "Express Route",
+     "mode": "route",
+     "remaining": 4,
+     "total": 7,
+     "level": 3,
+     "xpInto": 120,
+     "xpNeed": 200,
+     "broken": 0,
+     "payout": 0,
+     "payPending": false,
+     "expressRemaining": 95
+    }
+   }
+  ]
+ }
+}
