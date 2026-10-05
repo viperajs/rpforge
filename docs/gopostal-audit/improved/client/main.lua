@@ -285,14 +285,22 @@ local function resolveVan()
 end
 
 -- Keys for the job vehicle, through whichever key resource the server runs
+local function trim(text) return (tostring(text or ''):gsub('^%s+', ''):gsub('%s+$', '')) end
+
 local function giveKeys(veh, plate)
     if veh == 0 or not DoesEntityExist(veh) then return end
     SetVehicleDoorsLocked(veh, 1)
-    plate = plate or GetVehicleNumberPlateText(veh)
+    -- The server sets the plate; wait until it reaches this client, then key the plate the van really has
+    local deadline = GetGameTimer() + 3000
+    while trim(GetVehicleNumberPlateText(veh)) ~= trim(plate) and GetGameTimer() < deadline do Wait(100) end
+    local actual = trim(GetVehicleNumberPlateText(veh))
+    if actual == '' then actual = trim(plate) end
+    plate = actual
     local keys = Config.vehicleKeys
     local function wants(res) return (keys == 'auto' or keys == res) and GetResourceState(res) == 'started' end
     if wants('qb-vehiclekeys') then
         TriggerEvent('vehiclekeys:client:SetOwner', plate)
+        TriggerServerEvent('qb-vehiclekeys:server:AcquireVehicleKeys', plate)
     elseif wants('wasabi_carlock') then
         safe(function() exports.wasabi_carlock:GiveKey(plate) end)
     elseif wants('qs-vehiclekeys') then
