@@ -106,6 +106,37 @@ class ClassificationTest(unittest.TestCase):
         for idea in ("police hud showing only speed", "ems status hud", "HUD showing your job"):
             self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
 
+    def test_paid_civilian_jobs_are_economic(self):
+        # qb-gopostal: "QBCore gopostal job with nui tablet" was planned as a
+        # UTILITY (no server-side payout check) and "garbage job with a HUD
+        # tracker" as DISPLAY-ONLY, whose template forbids a server.lua.
+        for idea in ("QBCore gopostal job with nui tablet", "garbage job with a HUD tracker",
+                     "a GoPostal delivery job with a tablet", "Post OP job", "postal job",
+                     "courier job", "parcel delivery with a van", "taxi job with a meter HUD",
+                     "bus driver job", "trash route with a tracker", "lumberjack job",
+                     "fisherman job", "hot dog stand job", "tow job",
+                     # Any other "<noun> job" is civilian work too.
+                     "ESX electrician job", "electrician job with a HUD tracker",
+                     "side job HUD", "nightclub job with tracker hud"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_job_words_that_are_not_a_paid_job(self):
+        for idea, rtype in (
+                # A nearest-postal HUD shows map postcodes.
+                ("nearest postal HUD", DISPLAY_ONLY),
+                # The player's job as a displayed value.
+                ("HUD showing your job", DISPLAY_ONLY), ("player's job HUD", DISPLAY_ONLY),
+                ("HUD with cash bank job and gang", DISPLAY_ONLY), ("job HUD", DISPLAY_ONLY),
+                ("HUD showing the job name", DISPLAY_ONLY), ("second job HUD", DISPLAY_ONLY),
+                ("HUD showing job for each player", DISPLAY_ONLY),
+                ("a HUD that shows job and grade", DISPLAY_ONLY),
+                # Service jobs stay job tools; job administration is a utility.
+                ("police job", JOB_GATED), ("mechanic job with repair kits", JOB_GATED),
+                ("boss menu for the mechanic job", JOB_GATED), ("whitelisted job menu", JOB_GATED),
+                ("QBCore job center", UTILITY), ("multi job system", UTILITY),
+                ("a job for everyone", UTILITY), ("admin job menu", UTILITY)):
+            self.assertEqual(classify_resource_type(idea), rtype, idea)
+
     def test_word_boundaries(self):
         # "workshop" must not fire the shop signal, "copy" must not fire "cop".
         self.assertNotEqual(classify_resource_type("a copy of the tuning menu"), JOB_GATED)
@@ -180,6 +211,18 @@ class TemplateTest(unittest.TestCase):
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
 
+    def test_economic_plans_a_paid_job_on_the_server(self):
+        # qb-gopostal required a `gopostal` job the server did not have, and
+        # a paid job's payouts are only safe when the server owns the route.
+        econ = " ".join(self._sys(ECONOMIC).split())
+        self.assertIn("RESOURCE TYPE: ECONOMIC (shop, paid job or route,", econ)
+        self.assertIn("the server spawns any work vehicle and owns the route (stops, progress, earnings)", econ)
+        self.assertIn("only when the player is at the server's current stop", econ)
+        self.assertIn("the client never sends an amount", econ)
+        self.assertIn("A required framework job is a config value (false lets anyone work)", econ)
+        for other in (DISPLAY_ONLY, JOB_GATED, UTILITY):
+            self.assertNotIn("owns the route", self._sys(other), other)
+
     def test_job_gated_requires_a_server_side_check(self):
         job = self._sys(JOB_GATED)
         self.assertIn("SERVER-SIDE on every action", job)
@@ -206,6 +249,17 @@ class TemplateTest(unittest.TestCase):
     def test_universal_rules_are_shared_text(self):
         self.assertIn(UNIVERSAL_RULES, self._sys(ECONOMIC))
 
+    def test_no_type_plans_a_less_common_interaction_resource(self):
+        # qb-gopostal hard-depended on darktrovx's `interact`, which the test
+        # server did not have, so FiveM never started the resource.
+        rules = " ".join(UNIVERSAL_RULES.split())
+        self.assertIn("A target zone uses whichever of ox_target / qb-target the server runs, "
+                      "with a key-prompt fallback", rules)
+        self.assertIn("Never require an interaction resource (such as interact) the user did not name",
+                      rules)
+        for rtype in (DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY):
+            self.assertIn(UNIVERSAL_RULES, self._sys(rtype), rtype)
+
 
 class LookAndFeelTest(unittest.TestCase):
     """A plan for a resource with an on-screen UI fixes its look — direction,
@@ -223,6 +277,16 @@ class LookAndFeelTest(unittest.TestCase):
         prompt = build_system_prompt(DISPLAY_ONLY, "ESX", nui=True)
         self.assertTrue(prompt.rstrip().endswith(OUTPUT_FORMAT_RULES))
         self.assertLess(prompt.index('"Look & feel:"'), prompt.index("END THE PROMPT WITH"))
+
+    def test_job_trackers_get_their_place_and_their_company_colors(self):
+        # qb-gopostal: the build implements the plan's placement exactly, and
+        # its tracker sat top-centre over the road, hidden until E was pressed,
+        # in an orange that has nothing to do with GoPostal.
+        rules = " ".join(LOOK_RULES.split())
+        self.assertIn("A job or route tracker sits at the right edge, vertically centred", rules)
+        self.assertIn("stays up from the start of the route to its summary, with no key to show it", rules)
+        self.assertIn("A job for an in-game company takes that company's colors", rules)
+        self.assertIn("GoPostal: blue and white with a red stripe", rules)
 
     def test_directions_come_from_the_build_catalog(self):
         directions = nui_directions()
@@ -386,6 +450,19 @@ class BulgarianEndToEndTest(unittest.TestCase):
         # request must not acquire on its way through the pipeline.
         self.assertIn('an "Items involved" section — HUD elements', system)
         self.assertIn("any server-side validation", system)
+
+    def test_bulgarian_paid_jobs_classify_economic(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+
+        for idea in ("QBCore работа за куриер с таблет", "работа за боклук с хъд",
+                     "работа като пощальон с таблет", "такси работа с хъд",
+                     # An unknown profession is transliterated; "job for X" still counts.
+                     "работа за електротехник с хъд"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), ECONOMIC, f"{idea} -> {english}")
+        english = to_english("хъд който показва работата ми")["text"]
+        self.assertEqual(classify_resource_type(english), DISPLAY_ONLY, english)
 
 
 if __name__ == "__main__":

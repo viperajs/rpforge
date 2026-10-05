@@ -13,7 +13,9 @@ right specification for a shop have almost nothing in common. So classification
 happens here, in Python, before the model is called — deterministic, testable,
 and impossible for the model to get wrong — and only the winning type's template
 is injected into its system prompt. The model fills a template; it never picks
-one.
+one. The classifier has to know the domain for that: a paid job with a tracker
+or a tablet (a GoPostal or garbage route) once came out as a HUD or a utility,
+so its plan never asked the server to check the payouts.
 
 Pure string analysis: no I/O beyond reading the ScriptForge system prompt for
 the framework API reference, no model calls. Unit-tested in
@@ -52,6 +54,22 @@ _DISPLAY_SIGNALS = (
     r"thirst bar", r"voice indicator", r"radio indicator", r"scoreboard",
 )
 
+# Paid civilian work: each finished task pays out, so a route job is as
+# economic as a shop. Without these, "QBCore gopostal job with nui tablet" fell
+# through to UTILITY (no server-side payout check) and "garbage job with a HUD
+# tracker" to DISPLAY-ONLY, whose template forbids a server.lua. "postal" alone
+# stays out: a nearest-postal HUD shows map postcodes.
+_PAID_JOB_SIGNALS = (
+    r"go ?postal", r"post ?op", r"postal (?:job|route|van|truck|worker|deliver(?:y|ies))",
+    r"post(?:man|men)", r"mail ?(?:man|men)", r"mail (?:delivery|route|carrier)",
+    r"courier", r"parcel", r"package (?:job|route|delivery)",
+    r"garbage", r"trash", r"rubbish", r"sanitation", r"recycl(?:e|ing)",
+    r"taxi", r"cab ?driver", r"cabbie", r"rideshare", r"chauffeur",
+    r"bus (?:job|driver|route)", r"trucker", r"truck driver",
+    r"lumberjack", r"wood ?cutt(?:er|ing)", r"miner", r"fisherm[ae]n", r"hunter", r"farmer",
+    r"paper ?boy", r"hot ?dog (?:job|stand|vendor|cart)", r"vineyard", r"salvage", r"janitor",
+)
+
 _ECONOMIC_SIGNALS = (
     r"shop", r"store", r"market", r"sell(?:ing|s)?", r"buy(?:ing|s)?",
     r"purchase", r"price", r"cost", r"pay(?:out|check|ment)?", r"salary",
@@ -60,9 +78,9 @@ _ECONOMIC_SIGNALS = (
     r"drug", r"weed", r"cocaine", r"meth", r"lsd", r"dealer", r"dealing",
     r"casino", r"gambl(?:e|ing)", r"lottery", r"bet(?:ting)?",
     r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
-    r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
+    r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"deliveries", r"trucking",
     r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice",
-)
+) + _PAID_JOB_SIGNALS
 
 _JOB_SIGNALS = (
     r"police", r"cop", r"officer", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
@@ -121,6 +139,48 @@ _JOB_ACCESS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Any other "<noun> job" (electrician job, pilot job) is civilian work that
+# pays per task, like the list above. Not when the noun is a service job
+# (police, EMS: JOB-GATED), a displayed value or a determiner ("HUD showing
+# your job", "cash bank job"), or the phrase is job administration ("job
+# center", "job grades").
+_NOUN_JOB_RE = re.compile(
+    r"\b([a-z][a-z'-]*)[- ]jobs?\b"
+    r"(?![- ](?:cent(?:er|re)|listings?|lists?|board|selector|selection|creator|builder"
+    r"|systems?|manager|management|applications?|grades?|names?|labels?|titles?|icons?"
+    r"|info|changer|switcher)\b)",
+    re.IGNORECASE,
+)
+# Bulgarian word order puts the noun after the job: "работа за куриер" reaches
+# the classifier as "job for courier".
+_JOB_FOR_RE = re.compile(r"\bjobs?\s+for\s+(?:an?\s+|the\s+)?([a-z][a-z'-]*)", re.IGNORECASE)
+
+_NOT_A_JOB_NOUN = frozenset("""
+    a an the this that these those my your our their his her its any every each
+    some no one own whose which what and or of for with without in on at by to
+    from about per plus than as into via vs then show shows showing shown display
+    displays displaying displayed set sets setting change changes changing select
+    selects selecting choose chooses pick picks get gets getting give gives giving
+    take takes taking is are be has have current active assigned selected required
+    allowed whitelist whitelisted restricted gated locked new old main primary first
+    second secondary other another multiple multi dual previous next good great nice
+    best player players character cash bank money health armor armour hunger thirst
+    stamina stress oxygen fuel speed gang grade id name voice radio level rank status
+    time date street location zone qbcore qb esx qbox qbx standalone fivem framework
+    legacy core server all everyone everybody anyone anybody people users admin
+    admins staff moderator mod dev developer debug test testing members citizens
+    civilians
+""".split())
+
+
+def _civilian_job(text: str) -> bool:
+    for match in (*_NOUN_JOB_RE.finditer(text), *_JOB_FOR_RE.finditer(text)):
+        noun = re.sub(r"'s?$", "", match.group(1).lower())
+        if (len(noun) > 2 and noun not in _NOT_A_JOB_NOUN
+                and not _JOB_RE.fullmatch(noun) and not _DISPLAY_RE.fullmatch(noun)):
+            return True
+    return False
+
 
 def classify_resource_type(idea: str) -> str:
     """Classify a rough idea into exactly one resource type.
@@ -129,13 +189,14 @@ def classify_resource_type(idea: str) -> str:
     take priority over the display template; an incidental "police HUD" does
     not imply a restriction. Actual economic flows retain their charge and
     reward safeguards, including when a job restriction is also requested.
+    A paid civilian job is an economic flow even when it has a HUD or tracker.
     """
     text = idea or ""
     display = bool(_DISPLAY_RE.search(text))
     economic = bool(_ECONOMIC_RE.search(text))
     job = bool(_JOB_RE.search(text))
     utility = bool(_UTILITY_RE.search(text))
-    stake = bool(_STAKE_RE.search(text))
+    stake = bool(_STAKE_RE.search(text)) or _civilian_job(text)
 
     if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake):
         return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
@@ -194,7 +255,7 @@ This type MUST NOT include, and the prompt must not ask for:
 - a database, oxmysql, or any persistence
 - a job or grade restriction (a "police HUD" is still just a HUD)""",
 
-    ECONOMIC: """RESOURCE TYPE: ECONOMIC (shop, job payout, heist, selling, crafting for profit).
+    ECONOMIC: """RESOURCE TYPE: ECONOMIC (shop, paid job or route, heist, selling, crafting for profit).
 
 Money or items change hands, so the server decides everything. The prompt you
 write MUST state:
@@ -208,6 +269,11 @@ write MUST state:
   BEFORE anything is granted: QBCore and Qbox return a boolean from
   RemoveMoney / RemoveItem, ESX returns nothing so the account balance is read
   and checked first. A payout that runs regardless is a duplication exploit.
+- For a paid job (deliveries, routes, collection, fares): the server spawns
+  any work vehicle and owns the route (stops, progress, earnings), and pays
+  each stop from config only when the player is at the server's current stop;
+  the client never sends an amount. A required framework job is a config
+  value (false lets anyone work).
 - A per-player cooldown in seconds, and a short anti-spam guard (150-300ms).
 - Whether prices/stock live in config.lua or need a database (only if state
   must survive a restart).
@@ -268,6 +334,9 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
 - Preserve explicit job, grade and on-duty access restrictions, including
   for overlays and shops. A mere mention of police or a police alert does
   not create an access restriction.
+- A target zone uses whichever of ox_target / qb-target the server runs, with
+  a key-prompt fallback. Never require an interaction resource (such as
+  interact) the user did not name.
 - Carry every concrete value the user gave into the prompt VERBATIM — key
   names, amounts, cooldowns, item names, job names, command names, percentages.
   Never round them, rename them, or swap them for your own.
@@ -373,12 +442,16 @@ has these dashed lines, each with concrete values (never just "modern",
   for one. HUDs, speedometers and status bars default to NEON ESPORTS;
   otherwise pick the direction that fits the resource's theme. If the user
   described a style, colors, a brand or a reference, follow theirs instead.
+  A job for an in-game company takes that company's colors (GoPostal: blue
+  and white with a red stripe; Downtown Cab Co.: taxi yellow and black).
 - Palette: background, panel, text, muted and accent as hex, plus one hex for
   each displayed value that has its own color (health, armor, ...).
 - Type: the Google Fonts family and weights for headings, numerals and body.
 - Shape: radius, cut or skew, border style, and 2-3 signature details.
 - Placement: where each element sits on screen (clear of the minimap,
-  bottom-left, unless anchored next to it) and when it hides.
+  bottom-left, unless anchored next to it) and when it hides. A job or route
+  tracker sits at the right edge, vertically centred, and stays up from the
+  start of the route to its summary, with no key to show it.
 - Motion: durations and what animates (value changes, low-value warning,
   open and close).
 This block may add up to 110 words to the word limit."""

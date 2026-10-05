@@ -81,6 +81,21 @@ class TranslationTest(unittest.TestCase):
         self.assertIn("minimum grade", tr("минимален ранг"))
         self.assertIn("progress bar", tr("прогрес бар"))
 
+    def test_paid_job_words(self):
+        # The Prompt Builder classifies these jobs as ECONOMIC; transliterated
+        # ("kurier", "bokluk") they reached it as unknown words.
+        self.assertEqual(tr("работа за куриер с таблет"), "job for courier with tablet")
+        self.assertIn("garbage", tr("работа за боклук"))
+        self.assertIn("parcels", tr("колетите"))
+        self.assertIn("postman", tr("пощальон"))
+        self.assertIn("garbage collection", tr("събиране на боклук"))
+        self.assertIn("taxi driver", tr("шофьор на такси"))
+        # "такси" (taxi) and "такса" (fee) share a stem; "бус" is a van.
+        self.assertEqual(tr("таксито"), "taxi")
+        self.assertEqual(tr("таксата"), "fee")
+        self.assertEqual(tr("бусът"), "van")
+        self.assertEqual(tr("таблетка"), "pill")
+
     def test_unknown_words_are_transliterated_not_dropped(self):
         out = tr("искам скрипт за Мездра")
         self.assertNotRegex(out, r"[Ѐ-ӿ]")
