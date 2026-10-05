@@ -10,6 +10,13 @@ local tabletTick = {}    -- [src] = GetGameTimer() of the last tablet request
 local board = { at = -math.huge, rows = {} }
 local sessionCounter = 0
 
+local PROGRESS_TABLE = [[CREATE TABLE IF NOT EXISTS `gopostal_progress` (
+    `citizenid` VARCHAR(50) NOT NULL,
+    `xp` INT UNSIGNED NOT NULL DEFAULT 0,
+    `level` INT UNSIGNED NOT NULL DEFAULT 1,
+    PRIMARY KEY (`citizenid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]]
+
 local STATS_TABLE = [[CREATE TABLE IF NOT EXISTS `gopostal_stats` (
     `citizenid` VARCHAR(50) NOT NULL,
     `name` VARCHAR(64) NOT NULL DEFAULT '',
@@ -324,6 +331,7 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     if not okDb then
         sessions[src] = nil
         lastStart[cid] = prevStart
+        print(('[qb-gopostal] reading gopostal_progress failed: %s'):format(tostring(row)))
         notify(src, 'Dispatch is unavailable, try again later.', 'error')
         return
     end
@@ -365,6 +373,7 @@ RegisterNetEvent('qb-gopostal:server:clockIn', function(choice)
     if not veh or veh == 0 or not DoesEntityExist(veh) then
         sessions[src] = nil
         lastStart[cid] = prevStart
+        print(('[qb-gopostal] vehicle spawn failed at %s (is OneSync on?)'):format(tostring(spawn)))
         notify(src, 'Could not spawn your vehicle.', 'error')
         return
     end
@@ -641,10 +650,13 @@ lib.callback.register('qb-gopostal:server:tablet', function(src)
     }
 end)
 
+-- Both tables are created on start, so a missing sql/install.sql import cannot block routes
 CreateThread(function()
-    local ok, err = pcall(MySQL.query.await, STATS_TABLE)
-    if not ok then
-        print(('[qb-gopostal] could not create gopostal_stats, import sql/install.sql: %s'):format(tostring(err)))
+    for _, sql in ipairs({ PROGRESS_TABLE, STATS_TABLE }) do
+        local ok, err = pcall(MySQL.query.await, sql)
+        if not ok then
+            print(('[qb-gopostal] could not create a table, import sql/install.sql: %s'):format(tostring(err)))
+        end
     end
 end)
 
