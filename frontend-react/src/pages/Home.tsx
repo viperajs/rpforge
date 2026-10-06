@@ -91,46 +91,45 @@ export default function Home() {
 
   return (
     <>
-      {/* HERO */}
-      <section className="relative overflow-hidden border-b border-line">
+      {/* HERO — fills the screen below the 4rem navbar; grows past it when the content is taller */}
+      <section className="relative flex min-h-[calc(100svh-4rem)] flex-col overflow-hidden border-b border-line">
         <div
           className="pointer-events-none absolute inset-0"
           aria-hidden="true"
           style={{ background: 'radial-gradient(ellipse 70% 60% at 85% 0%, rgba(249,115,22,0.10), transparent 60%)' }}
         />
-        <div className="page relative grid gap-12 py-14 sm:py-20 lg:grid-cols-[1.05fr_1fr] lg:items-center">
-          <div>
-            <div className="eyebrow mb-5">FiveM script generator</div>
-            <h1 className="h-display">
-              Describe a FiveM script.<br />
-              <span className="text-gradient">Get every file.</span>
-            </h1>
-            <p className="lead mt-5 max-w-xl">
-              RP Forge writes complete resources for QBCore, ESX, Qbox or Standalone — checked automatically, with a
-              README, ready to install. Already have a script? Convert it to another framework.
-            </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
-              <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
-            </div>
-            <p className="mt-4 text-sm text-subtle">{t('home.hero.note')}</p>
-          </div>
-          <ScriptPreview />
-        </div>
-      </section>
-
-      {/* FRAMEWORKS */}
-      <section className="page section-tight">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {FRAMEWORKS.map((fw) => (
-            <div key={fw} className="card-quiet flex items-center gap-3 !p-4">
-              <FrameworkMark framework={fw} size={26} />
-              <div className="min-w-0">
-                <div className="font-display font-semibold leading-tight">{fw}</div>
-                <div className="mono text-xs text-subtle">{FRAMEWORK_NOTE[fw]}</div>
+        <div className="page relative flex flex-1 flex-col justify-center gap-12 py-12 sm:py-16">
+          <div className="grid gap-12 lg:grid-cols-[1.05fr_1fr] lg:items-center">
+            <div>
+              <div className="eyebrow mb-5">FiveM script generator</div>
+              <h1 className="h-display">
+                Describe a FiveM script.<br />
+                <span className="text-gradient">Get every file.</span>
+              </h1>
+              <p className="lead mt-5 max-w-xl">
+                RP Forge writes complete resources for QBCore, ESX, Qbox or Standalone — checked automatically, with a
+                README, ready to install. Already have a script? Convert it to another framework.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
+                <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
               </div>
+              <p className="mt-4 text-sm text-subtle">{t('home.hero.note')}</p>
             </div>
-          ))}
+            <ScriptPreview />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {FRAMEWORKS.map((fw) => (
+              <div key={fw} className="card-quiet flex items-center gap-3 !p-4">
+                <FrameworkMark framework={fw} size={26} />
+                <div className="min-w-0">
+                  <div className="font-display font-semibold leading-tight">{fw}</div>
+                  <div className="mono text-xs text-subtle">{FRAMEWORK_NOTE[fw]}</div>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

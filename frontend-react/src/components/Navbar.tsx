@@ -5,15 +5,30 @@ import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
 
-const LINKS: { to: string; label: string; end?: boolean; neverActive?: boolean }[] = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/scriptforge', label: 'ScriptForge' },
-  // Opens the chat in Convert mode — the converter has no page of its own. The
-  // chat drops ?mode= once it has switched, so the URL can't tell the modes
-  // apart: ScriptForge stays the highlighted link in both.
-  { to: '/scriptforge?mode=convert', label: 'Convert', neverActive: true },
-  { to: '/pricing', label: 'Pricing' },
+type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
+
+const isConvert = (search: string) => new URLSearchParams(search).get('mode') === 'convert';
+
+// Convert opens the chat in Convert mode — the converter has no page of its
+// own. The chat keeps ?mode=convert in the URL while that mode is on, so
+// exactly one of ScriptForge / Convert is highlighted.
+const LINKS: NavItem[] = [
+  { to: '/', label: 'Home', active: (p) => p === '/' },
+  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !isConvert(s) },
+  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && isConvert(s) },
+  { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
 ];
+
+/** A top-level link, highlighted by its own rule rather than NavLink's path match. */
+function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
+  const { pathname, search } = useLocation();
+  const on = item.active(pathname, search);
+  return (
+    <Link to={item.to} className={`${cls} ${on ? 'active' : ''}`} aria-current={on ? 'page' : undefined}>
+      {item.label}
+    </Link>
+  );
+}
 
 /** The signed-in user's menu: Account, Admin (admins only), Log out. */
 function AccountMenu() {
@@ -73,7 +88,6 @@ export default function Navbar() {
   // Route change closes the drawer — otherwise it stays over the new page.
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
-  const tabCls = ({ isActive }: { isActive: boolean }) => `nav-tab ${isActive ? 'active' : ''}`;
   const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
 
   return (
@@ -91,7 +105,7 @@ export default function Navbar() {
           <div className="hidden md:flex self-stretch items-stretch">
             <span className="my-auto mr-3 h-6 w-px bg-line-strong" aria-hidden="true" />
             {LINKS.map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.end} className={l.neverActive ? 'nav-tab' : tabCls}>{l.label}</NavLink>
+              <NavItemLink key={l.to} item={l} cls="nav-tab" />
             ))}
           </div>
 
@@ -130,7 +144,7 @@ export default function Navbar() {
           <div id="mobile-nav" className="md:hidden border-t border-line bg-bg">
             <div className="page py-3 flex flex-col gap-1">
               {LINKS.map((l) => (
-                <NavLink key={l.to} to={l.to} end={l.end} className={l.neverActive ? 'mobile-nav-link' : mobileCls}>{l.label}</NavLink>
+                <NavItemLink key={l.to} item={l} cls="mobile-nav-link" />
               ))}
               <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">
                 {user ? (

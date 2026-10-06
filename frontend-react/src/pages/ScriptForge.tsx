@@ -61,7 +61,14 @@ export default function ScriptForge() {
   const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
   const [tier, setTier] = useState<Tier>('standard');
   const [planOn, setPlanOn] = useState(false);
-  const [mode, setMode] = useState<ComposerMode>(() => (params.get('mode') === 'convert' ? 'convert' : 'build'));
+  // The mode lives in the URL (?mode=convert), so the navbar can tell
+  // ScriptForge and Convert apart and a reload keeps it.
+  const mode: ComposerMode = params.get('mode') === 'convert' ? 'convert' : 'build';
+  const setMode = useCallback((next: ComposerMode) => {
+    const q = new URLSearchParams(window.location.search);
+    if (next === 'convert') q.set('mode', 'convert'); else q.delete('mode');
+    setParams(q, { replace: true });
+  }, [setParams]);
   const [text, setText] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
@@ -87,15 +94,6 @@ export default function ScriptForge() {
     Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k]).map((k) => [k, tiers[k]])), credits, trial) : null;
 
   useEffect(() => { saveLastFramework(framework); }, [framework]);
-
-  // ?mode=convert (landing page, old /converter links) opens Convert mode once.
-  useEffect(() => {
-    if (params.get('mode')) {
-      setMode(params.get('mode') === 'convert' ? 'convert' : 'build');
-      params.delete('mode');
-      setParams(params, { replace: true });
-    }
-  }, [params, setParams]);
 
   const refreshList = useCallback((q = query) => {
     if (!token) { setConversations([]); setHasMore(false); return; }
