@@ -49,7 +49,14 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
-              "- Police alert on processing\n- All values in config.lua")
+              "- Police alert on processing\n- All values in config.lua\n\n"
+              "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+              "Events: lab:process (client -> server), lab:alert (server -> client)\n"
+              "Config options: Config.Cooldown = 300, Config.AlertChance = 20\n"
+              "Dependencies: qb-core, ox_lib\n\n"
+              "Output every file with a === filename.ext === delimiter line above it.\n"
+              "fxmanifest.lua must declare game 'gta5' (never 'gtav').\n"
+              "No markdown code fences anywhere in the output.")
     async for chunk in _type(body):
         yield "chunk", chunk
     yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}

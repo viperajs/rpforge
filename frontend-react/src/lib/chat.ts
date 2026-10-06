@@ -93,24 +93,6 @@ export function sendMessage(id: number, body: SendBody): AsyncGenerator<SSEEvent
   return streamSSE(`/chat/conversations/${id}/message`, body);
 }
 
-export type DayGroup = 'today' | 'yesterday' | 'earlier';
-
-export function groupByDay(
-  convs: ConversationSummary[],
-  now: Date = new Date(),
-): { key: DayGroup; items: ConversationSummary[] }[] {
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startYesterday = startToday - 86_400_000;
-  const buckets: Record<DayGroup, ConversationSummary[]> = { today: [], yesterday: [], earlier: [] };
-  for (const c of convs) {
-    const ts = new Date(c.updated_at).getTime();
-    buckets[ts >= startToday ? 'today' : ts >= startYesterday ? 'yesterday' : 'earlier'].push(c);
-  }
-  return (['today', 'yesterday', 'earlier'] as DayGroup[])
-    .filter((k) => buckets[k].length > 0)
-    .map((k) => ({ key: k, items: buckets[k] }));
-}
-
 // Same rules as backend zip_extract.extract_zip_files: skip OS/VCS junk,
 // whitelist extensions, drop unsafe paths. The zip is unpacked here and sent
 // as '=== filename ===' text through the normal convert stream — the server

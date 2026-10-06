@@ -8,8 +8,8 @@ import DeployButton from '../DeployButton';
 import VerificationPanel from './VerificationPanel';
 import FeedbackBar from './FeedbackBar';
 import { useToast } from '../../lib/toast';
-import { useT } from '../../lib/i18n';
 import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
+import { DISCORD_URL } from '../../lib/scriptforge';
 import type { ChatFile } from '../../lib/chat';
 import type { VerificationReport } from '../../lib/verification';
 import type { GenerationFeedback } from '../../lib/feedback';
@@ -29,9 +29,12 @@ function saveBlob(name: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A built or converted resource: file tabs, highlighted code, copy/download,
- * whole-resource zip, Deploy to Server, the automated checks, and the "did it
- * work?" rating. Used by the chat and the Dashboard's history. */
+const isReadme = (f: ChatFile) => f.name.toLowerCase() === 'readme.md';
+
+/** A built or converted resource: the automated checks, file tabs (README
+ * first), highlighted code, copy/download, the whole-resource zip, Deploy to
+ * Server, the generation ID for bug reports, and the "did it work?" rating.
+ * Used by ScriptForge, the Converter and the Account history. */
 export default function FilesCard({
   files, title, generationId, framework, resourceName, verification, feedback, onFeedbackSaved,
 }: {
@@ -47,19 +50,20 @@ export default function FilesCard({
   feedback?: GenerationFeedback | null;
   onFeedbackSaved?: (fb: GenerationFeedback) => void;
 }) {
-  const t = useT();
   const { show } = useToast();
+  // README first: it is where install steps and the check results live.
+  const ordered = [...files.filter(isReadme), ...files.filter((f) => !isReadme(f))];
   const [active, setActive] = useState(0);
-  const file = files[Math.min(active, files.length - 1)];
+  const file = ordered[Math.min(active, ordered.length - 1)];
 
   if (!file) return null;
 
-  async function copy() {
+  async function copy(text: string, done: string) {
     try {
-      await copyToClipboard(file.content);
-      show(t('chat.copied'), 'success');
+      await copyToClipboard(text);
+      show(done, 'success');
     } catch {
-      show(t('chat.copyFailed'), 'error');
+      show("Couldn't copy — select it and copy it by hand.", 'error');
     }
   }
 
@@ -72,22 +76,40 @@ export default function FilesCard({
   }
 
   return (
-    <div className="chat-files">
-      <div className="chat-files-head">
-        <span className="chat-files-title">
-          <Icon name="code" /> <span className="truncate">{title || t('chat.filesTitle')}</span>
-          {framework && <span className={`fw-badge ${fwClass(framework)}`}>{framework}</span>}
-        </span>
+    <div className="result">
+      <div className="result-head">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="h-card truncate">{title || 'Your resource'}</h3>
+            {framework && <span className={`fw-badge ${fwClass(framework)}`}>{framework}</span>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
+            <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
+            {resourceName && <span className="mono">resources/{resourceName}</span>}
+            {generationId !== null && (
+              <button
+                type="button"
+                className="mono inline-flex items-center gap-1 hover:text-ink"
+                title="Copy the generation ID"
+                onClick={() => copy(String(generationId), 'Generation ID copied')}
+              >
+                ID #{generationId} <Icon name="clipboard" />
+              </button>
+            )}
+          </div>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="chat-icon-btn" onClick={downloadZip}>
-            <Icon name="download" /> {t('chat.downloadZip')}
+          <button type="button" className="btn-primary btn-sm" onClick={downloadZip}>
+            <Icon name="download" /> Download .zip
           </button>
           {generationId !== null && <DeployButton generationId={generationId} compact />}
         </div>
       </div>
+
       {verification?.stages?.length ? <VerificationPanel report={verification} /> : null}
-      <div className="chat-files-tabs" role="tablist">
-        {files.map((f, i) => (
+
+      <div className="result-tabs" role="tablist" aria-label="Files">
+        {ordered.map((f, i) => (
           <button
             key={`${f.name}-${i}`}
             type="button"
@@ -96,15 +118,25 @@ export default function FilesCard({
             className={`chat-file-tab ${i === active ? 'is-active' : ''}`}
             onClick={() => setActive(i)}
           >
-            {f.name}
+            {isReadme(f) ? <><Icon name="info" /> README</> : f.name}
           </button>
         ))}
       </div>
       <CodeView
         file={file}
-        onCopy={copy}
+        onCopy={() => copy(file.content, 'Copied')}
         onDownload={() => saveBlob(file.name, new Blob([file.content], { type: 'text/plain' }))}
       />
+
+      {generationId !== null && (
+        <p className="result-bug">
+          <Icon name="flag" />
+          <span>
+            Something wrong with this script? Post <strong className="mono">#{generationId}</strong> in{' '}
+            <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="link">#bug-reports on our Discord</a>.
+          </span>
+        </p>
+      )}
       {generationId !== null && (
         <FeedbackBar key={generationId} generationId={generationId} feedback={feedback} onSaved={onFeedbackSaved} />
       )}
@@ -113,8 +145,8 @@ export default function FilesCard({
 }
 
 function CodeView({ file, onCopy, onDownload }: { file: ChatFile; onCopy: () => void; onDownload: () => void }) {
-  const t = useT();
   const ref = useRef<HTMLElement>(null);
+  const lines = file.content.split('\n').length;
 
   useEffect(() => {
     if (!ref.current) return;
@@ -126,10 +158,10 @@ function CodeView({ file, onCopy, onDownload }: { file: ChatFile; onCopy: () => 
   return (
     <div className="chat-code">
       <div className="chat-code-head">
-        <span className="font-mono text-xs text-gray-500 truncate">{file.name}</span>
-        <div className="flex gap-1.5">
-          <button type="button" className="chat-icon-btn" onClick={onDownload}>{t('chat.download')}</button>
-          <button type="button" className="chat-icon-btn" onClick={onCopy}>{t('chat.copy')}</button>
+        <span className="mono text-xs text-subtle truncate">{file.name} · {lines} lines</span>
+        <div className="flex gap-1">
+          <button type="button" className="chat-icon-btn" onClick={onCopy}><Icon name="clipboard" /> Copy</button>
+          <button type="button" className="chat-icon-btn" onClick={onDownload}><Icon name="download" /> File</button>
         </div>
       </div>
       <pre className="hljs-pre"><code ref={ref} className={`language-${file.language || 'lua'}`} /></pre>
