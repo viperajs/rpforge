@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { trialText, useCredits } from '../lib/credits';
 import { useT } from '../lib/i18n';
 
-/** Credit balance badge — links to the pricing page to top up. Trial credits
+/** Credit balance pill — links to the pricing page to top up. Trial credits
  *  (Standard-only, expiring) are shown next to the paid balance, never added to it. */
 export default function UsageBadge({ compact = false }: { compact?: boolean }) {
   const { credits, trial } = useCredits();
@@ -18,26 +18,26 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
     <Link
       to="/pricing"
       title={empty
-        ? 'You’re out of credits — buy a pack'
-        : `${trial ? `${trialLabel} · ${t('credits.trialStandardOnly')} · ` : ''}ScriptForge: Standard 1 credit · Advanced 4 credits · RPForge 2.0 8 credits per generation`}
-      className={`usage-badge gap-1.5 rounded-xl border text-sm transition-colors ${
-        compact ? 'px-3 py-1.5' : 'px-4 py-2'
+        ? 'You have no credits left. Buy a pack on Pricing.'
+        : `Your credit balance${trial ? ` · ${trialLabel} · ${t('credits.trialStandardOnly')}` : ''}`}
+      className={`usage-badge gap-1.5 rounded-full border text-sm transition-colors ${
+        compact ? 'px-3 min-h-[36px]' : 'px-4 min-h-[40px]'
       } ${
         empty
           ? 'bg-red-500/10 border-red-500/30 hover:border-red-500/50'
-          : 'bg-[#111] border-white/[0.07] hover:border-amber-500/40'
+          : 'bg-surface-2 border-line-strong hover:border-accent/50'
       }`}
     >
-      <span className={empty ? 'text-red-400' : 'text-amber-400'}><Icon name="credits" /></span>
-      <span className={`font-bold ${empty ? 'text-red-400' : 'text-amber-400'}`}>{credits}</span>
-      <span className="text-gray-400">{credits === 1 ? t('common.credit') : t('common.credits')}</span>
+      <span className={empty ? 'text-red-400' : 'text-accent'}><Icon name="credits" /></span>
+      <span className="font-semibold tabular-nums text-ink">{credits}</span>
+      <span className="text-muted hidden xs:inline">{credits === 1 ? 'credit' : 'credits'}</span>
       {trial && (
-        <span className="text-sky-400 border-l border-white/[0.1] pl-2 ml-0.5 whitespace-nowrap">
+        <span className="text-sky-400 border-l border-line-strong pl-2 ml-0.5 whitespace-nowrap">
           <span className="hidden sm:inline">{trialLabel}</span>
           <span className="sm:hidden">{t('credits.trialShort').replace('{n}', String(trial.credits))}</span>
         </span>
       )}
-      {empty && <span className="text-red-400 font-semibold ml-1">{t('common.topUp')}</span>}
+      {empty && <span className="text-red-400 font-medium ml-0.5 hidden sm:inline">Top up</span>}
     </Link>
   );
 }
