@@ -107,3 +107,31 @@ export default function FrameworkPicker({
     </div>
   );
 }
+
+/** Small pick-one chips with the same marks — the chat's controls row. */
+export function FrameworkChips({
+  value, onChange, disabled = [], label,
+}: {
+  value: Framework | null;
+  onChange: (f: Framework) => void;
+  disabled?: Framework[];
+  label: string;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      {FRAMEWORKS.map((fw) => (
+        <button
+          key={fw}
+          type="button"
+          className="fw-chip"
+          aria-pressed={value === fw}
+          disabled={disabled.includes(fw)}
+          onClick={() => onChange(fw)}
+        >
+          <FrameworkMark framework={fw} size={16} />
+          {fw}
+        </button>
+      ))}
+    </div>
+  );
+}

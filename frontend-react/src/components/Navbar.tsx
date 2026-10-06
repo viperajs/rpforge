@@ -5,11 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
 
-const LINKS: { to: string; label: string }[] = [
+const LINKS: { to: string; label: string; end?: boolean }[] = [
   { to: '/scriptforge', label: 'ScriptForge' },
-  { to: '/converter', label: 'Converter' },
+  // Opens the chat in Convert mode — the converter has no page of its own.
+  { to: '/scriptforge?mode=convert', label: 'Convert', end: true },
   { to: '/pricing', label: 'Pricing' },
-  { to: '/docs', label: 'Docs' },
 ];
 
 /** The signed-in user's menu: Account, Admin (admins only), Log out. */
@@ -87,7 +87,7 @@ export default function Navbar() {
           {/* Full nav from md up; below that it lives in the drawer. */}
           <div className="hidden md:flex items-center gap-1">
             {LINKS.map((l) => (
-              <NavLink key={l.to} to={l.to} className={navCls}>{l.label}</NavLink>
+              <NavLink key={l.to} to={l.to} className={l.end ? () => 'nav-link' : navCls}>{l.label}</NavLink>
             ))}
           </div>
 
@@ -126,7 +126,7 @@ export default function Navbar() {
           <div id="mobile-nav" className="md:hidden border-t border-line bg-bg">
             <div className="page py-3 flex flex-col gap-1">
               {LINKS.map((l) => (
-                <NavLink key={l.to} to={l.to} className={mobileCls}>{l.label}</NavLink>
+                <NavLink key={l.to} to={l.to} className={l.end ? () => 'mobile-nav-link' : mobileCls}>{l.label}</NavLink>
               ))}
               <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">
                 {user ? (

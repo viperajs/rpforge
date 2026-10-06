@@ -41,9 +41,8 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
     title: 'Product',
     links: [
       { to: '/scriptforge', label: 'ScriptForge' },
-      { to: '/converter', label: 'Converter' },
+      { to: '/scriptforge?mode=convert', label: 'Converter' },
       { to: '/pricing', label: 'Pricing' },
-      { to: '/docs', label: 'Docs' },
     ],
   },
   {
