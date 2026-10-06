@@ -383,6 +383,19 @@ has these dashed lines, each with concrete values (never just "modern",
   open and close).
 This block may add up to 110 words to the word limit."""
 
+# The four lines the user reads to check a plan before paying for the build
+# (the ScriptForge Plan step, 2026-10 redesign). The build reads them too, so
+# they also pin the file list, event names and config keys it implements.
+SUMMARY_RULES = """AFTER THE BULLETS AND ANY OTHER BLOCK, ADD A SUMMARY of exactly these four
+lines so the user can check the plan at a glance. Real names only,
+comma-separated; write "none" when there are none, and never list a file,
+event or dependency the bullets do not need:
+Files: every file the resource ships, fxmanifest.lua first
+Events: every net event and server callback by its exact name, with its direction (client -> server or server -> client)
+Config options: every config.lua key with its default value
+Dependencies: the resources that must start first (framework core, ox_lib, oxmysql, a target or inventory resource)
+These four lines may add up to 80 words to the word limit."""
+
 _directions_cache: "list[str]" = []
 
 
@@ -429,7 +442,8 @@ def build_system_prompt(resource_type: str, framework: Optional[str] = None,
     """Assemble the Prompt Builder's system prompt for one classified idea:
     role → the winning type's template → universal rules → that framework's
     verified API signatures → (when the resource has an on-screen UI) the
-    Look & feel rules → the output-format rules to end the prompt with."""
+    Look & feel rules → the Files/Events/Config/Dependencies summary → the
+    output-format rules to end the prompt with."""
     template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
     api = framework_api_reference(framework)
 
@@ -441,6 +455,7 @@ def build_system_prompt(resource_type: str, framework: Optional[str] = None,
         )
     if nui:
         parts.append(look_rules())
+    parts.append(SUMMARY_RULES)
     parts.append(
         "END THE PROMPT WITH THESE THREE LINES, VERBATIM:\n\n" + OUTPUT_FORMAT_RULES
     )

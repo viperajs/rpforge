@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
 
 from prompt_builder_spec import (  # noqa: E402
     DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY,
-    LOOK_RULES, OUTPUT_FORMAT_RULES, TYPE_LABELS, UNIVERSAL_RULES,
+    LOOK_RULES, OUTPUT_FORMAT_RULES, RESOURCE_TYPES, SUMMARY_RULES, TYPE_LABELS, UNIVERSAL_RULES,
     build_system_prompt, build_user_message, classify_resource_type,
     ensure_output_format, framework_api_reference, nui_directions,
 )
@@ -386,6 +386,28 @@ class BulgarianEndToEndTest(unittest.TestCase):
         # request must not acquire on its way through the pipeline.
         self.assertIn('an "Items involved" section — HUD elements', system)
         self.assertIn("any server-side validation", system)
+
+
+
+class PlanSummaryTest(unittest.TestCase):
+    """The ScriptForge Plan step shows a short plan the user checks before
+    paying: every plan ends with Files / Events / Config options /
+    Dependencies lines, before the output-format tail."""
+
+    def test_every_type_asks_for_the_four_summary_lines(self):
+        for rtype in RESOURCE_TYPES:
+            for nui in (False, True):
+                with self.subTest(rtype=rtype, nui=nui):
+                    prompt = build_system_prompt(rtype, "QBCore", nui=nui)
+                    self.assertIn(SUMMARY_RULES, prompt)
+                    for line in ("Files:", "Events:", "Config options:", "Dependencies:"):
+                        self.assertIn(f"\n{line}", SUMMARY_RULES)
+                    self.assertLess(prompt.index(SUMMARY_RULES), prompt.index("END THE PROMPT WITH"))
+                    self.assertTrue(prompt.rstrip().endswith(OUTPUT_FORMAT_RULES))
+
+    def test_summary_comes_after_the_look_and_feel_rules(self):
+        prompt = build_system_prompt(DISPLAY_ONLY, "ESX", nui=True)
+        self.assertLess(prompt.index('"Look & feel:"'), prompt.index(SUMMARY_RULES))
 
 
 if __name__ == "__main__":

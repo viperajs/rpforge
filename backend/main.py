@@ -273,6 +273,10 @@ class ExpandPromptRequest(BaseModel):
     idea: str = Field(max_length=4000)
     framework: str = Field(default="QBCore", max_length=40)
 
+# An edited plan sent back with a build. Planner output is capped at 4096
+# tokens (~16k characters); a hand-edited plan gets the same room.
+MAX_PLAN_CHARS = 16000
+
 class ConversationCreateRequest(BaseModel):
     framework: str = Field(default="QBCore", max_length=40)
     model: str = Field(default="standard", max_length=20)   # tier key
@@ -291,8 +295,12 @@ class ChatSendRequest(BaseModel):
     # refused before any credits are held — never charge more than was shown.
     expected_credits: Optional[int] = Field(default=None, ge=0)
     fresh: bool = False                                             # build: ignore the thread's last build
+    # build: the plan exactly as the user edited it (Plan on). It replaces the
+    # thread's latest plan as the spec. With Plan off the client sends `text`
+    # instead: the description itself is then the spec.
+    plan: Optional[str] = Field(default="", max_length=MAX_PLAN_CHARS)
 
-    @field_validator("text", "code", "from_framework", "framework")
+    @field_validator("text", "code", "from_framework", "framework", "plan")
     @classmethod
     def _strip_nul(cls, v):
         # Postgres text can't hold NUL; one in a note used to fail the flush
@@ -1384,6 +1392,20 @@ def _owned_conversation_or_404(db: Session, user: User, conversation_id: int) ->
     return conv
 
 
+@app.get("/chat/plan-status", tags=["chat"])
+async def chat_plan_status(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """How many free plans the user has left, so the Plan switch can say it
+    before it is used. Both rolling windows count; `left` is the tighter one."""
+    hourly, daily = chat_store.plan_hourly_limit(), chat_store.plan_daily_limit()
+    used_hour = chat_store.plans_used_this_hour(db, current_user.id)
+    used_day = chat_store.plans_used_today(db, current_user.id)
+    return {
+        "hourly_limit": hourly, "used_this_hour": used_hour,
+        "daily_limit": daily, "used_today": used_day,
+        "left": max(0, min(hourly - used_hour, daily - used_day)),
+    }
+
+
 @app.get("/chat/conversations", tags=["chat"])
 async def chat_list(limit: int = 100, offset: int = 0,
                     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -1587,11 +1609,22 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     text = (req.text or "").strip()
     if len(text) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    hourly = chat_store.plan_hourly_limit()
+    if chat_store.plans_used_this_hour(db, user.id) >= hourly:
+        raise HTTPException(status_code=429, detail={
+            "error": "plan_limit",
+            "window": "hour",
+            "message": (f"You've made {hourly} free plans in the last hour. Turn Plan off to generate "
+                        "straight from your description, or plan again in a little while. "
+                        "Nothing was charged."),
+            "limit": hourly,
+        })
     limit = chat_store.plan_daily_limit()
     if chat_store.plans_used_today(db, user.id) >= limit:
         raise HTTPException(status_code=429, detail={
             "error": "plan_limit",
-            "message": (f"You've used today's {limit} free plan messages. Building and converting "
+            "window": "day",
+            "message": (f"You've used today's {limit} free plans. Generating and converting "
                         "still work — free plans unlock again within 24 hours."),
             "limit": limit,
         })
@@ -1631,20 +1664,46 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
                              media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
+def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optional[str], list]":
+    """What a build is built from, and the messages that record it (written
+    only once the hold is taken, so a refused build leaves the thread as it was).
+
+    - `plan` (Plan on): the plan as the user edited it before building.
+    - `text` (Plan off): the description is the spec. After a build in the same
+      thread, it is a change to that build: the latest spec plus the change.
+    - neither: the thread's latest plan, as the chat always did."""
+    edited = (req.plan or "").strip()
+    text = (req.text or "").strip()
+    latest = chat_store.latest_plan(msgs)
+    if edited:
+        record = [] if edited == (latest or "").strip() else [("user", "plan", edited)]
+        return edited, record
+    if text:
+        if latest and chat_store.latest_files(db, msgs):
+            spec = f"{latest.rstrip()}\n\nRequested change: {text}"
+        else:
+            spec = text
+        return spec, [("user", "text", text), ("user", "plan", spec)]
+    return latest, []
+
+
 def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str):
-    plan = chat_store.latest_plan(msgs)
+    plan, record = _build_spec(db, msgs, req)
     if not plan:
         raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
+    if len(plan) < 3:
+        raise HTTPException(status_code=400, detail="Describe your script in a few words first.")
     # _build_user_prompt lets a framework the plan's text commits to override
     # the dropdown — building would charge for a resource in a framework the
     # user didn't pick. Refuse instead, before any hold.
     plan_fw = chat_store.plan_framework(plan)
     if plan_fw and plan_fw != req.framework:
+        what = "Your description asks" if (req.text or "").strip() and not (req.plan or "").strip() \
+            else "This plan is written"
         raise HTTPException(status_code=409, detail={
             "error": "framework_mismatch",
-            "message": (f"This plan is written for {plan_fw}. Switch the framework back to {plan_fw} to "
-                        f"build it, or ask for the change (for example \"make it {req.framework}\") to "
-                        "update the plan — plans are free. Nothing was charged."),
+            "message": (f"{what} for {plan_fw}, but {req.framework} is picked. Pick {plan_fw} to build "
+                        f"it, or describe it for {req.framework} instead. Nothing was charged."),
             "plan_framework": plan_fw,
         })
     model = tier_model(tier)
@@ -1671,6 +1730,10 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     # release it on completion, so an exception here must refund by hand.
     pending_id = None
     try:
+        for role, kind, content in record:
+            if kind == "text":
+                _set_title_if_new(conv, content)
+            chat_store.add_message(db, conv.id, role, kind, content)
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model)
