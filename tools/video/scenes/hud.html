@@ -1,0 +1,479 @@
+<!doctype html>
+<!--
+  ESX HUD showcase — 16 s, 1080x1920, narrated. Rendered by ../frames.js.
+
+  The HUD is the one in promo/nui-demos/esx-hud-components.webp (a generated
+  resource, captured in game). Each component is rebuilt here as vectors at
+  its own pixel size and scaled up, so it stays sharp at 1080 wide and can
+  move: cash counts up, the rings fill, the needle sweeps, the compass turns.
+  The end card shows the real screenshot.
+
+  Timeline (seconds):
+    0.00–3.60  HOOK     speedometer revs; "This full ESX HUD? Built with RP Forge."
+    3.60–5.60  CARD     "Player card. Job, cash and bank."
+    5.60–8.65  STATUS   "Health, armor, hunger, thirst, stamina, stress and voice."
+    8.65–10.85 DRIVE    "A street compass. A live speedometer."
+    10.85–12.55 NOTIFY  "And notifications to match."
+    12.55–16.0 END      the real screenshot; "Describe yours at rpforge.co."
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#06070f}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#eef0ff}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.center{left:0;right:0;text-align:center}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.blue{color:#5b6cff}
+.sect{font-family:Outfit;font-weight:800;font-size:46px;letter-spacing:.06em;color:#5b6cff;text-transform:uppercase}
+.sect small{display:block;font-size:26px;letter-spacing:.22em;color:#8b93c9;margin-top:10px;font-weight:700}
+
+/* game ground behind the HUD */
+#ground{left:-60px;top:-60px;width:1200px;height:2040px}
+#shade{inset:0;background:radial-gradient(80% 60% at 50% 45%,rgba(6,7,15,.45) 0%,rgba(6,7,15,.9) 100%)}
+#scan{inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.14) 0 2px,transparent 2px 4px)}
+#flash{inset:0;background:#2f4dfe;mix-blend-mode:screen}
+.hs{position:absolute;transform-origin:0 0}
+
+/* ---------- HUD: shared ---------- */
+.panel{background:rgba(12,14,27,.94);border:1.5px solid rgba(84,111,211,.22);border-radius:6px;position:relative;
+  box-shadow:0 10px 40px rgba(0,0,0,.55)}
+.panel:before{content:"";position:absolute;left:-1px;top:-2px;width:70px;height:3px;background:#2f4dfe;box-shadow:0 0 12px #2f4dfe}
+.lbl{font-family:Outfit;font-weight:800;letter-spacing:.24em;text-transform:uppercase}
+.skew{display:inline-flex;align-items:center;justify-content:center;background:#2f4dfe;color:#fff;transform:skewX(-12deg);
+  box-shadow:0 0 18px rgba(47,77,254,.75);font-family:Outfit;font-weight:900}
+.skew>span{transform:skewX(12deg)}
+
+/* player card (native 480x290) */
+#pc{width:480px;height:290px;padding:30px 32px}
+#pc .srv{font-size:16px;color:#546fd3;margin-top:14px}
+#pc .id{position:absolute;right:32px;top:30px;height:40px;padding:0 18px;font-size:21px}
+#pc .job{font-family:Outfit;font-weight:900;font-size:31px;letter-spacing:.03em;margin-top:18px}
+#pc .row{display:flex;align-items:center;height:66px;border-top:1.5px solid rgba(84,111,211,.2)}
+#pc .row:first-of-type{margin-top:16px}
+#pc .row .k{font-size:16px;color:#8b90a8;margin-left:16px}
+#pc .row .v{margin-left:auto;font-family:Outfit;font-weight:900;font-size:36px;letter-spacing:-.01em}
+
+/* status bars (native 330x290) */
+#bars{width:330px;padding:12px 18px}
+.brow{display:flex;align-items:center;height:38.5px;gap:12px}
+.brow .segs{display:flex;gap:2.5px}
+.brow .segs i{display:block;width:10.5px;height:9px;border-radius:1px}
+.brow .n{margin-left:auto;font-family:Outfit;font-weight:800;font-size:17px;width:34px;text-align:right}
+
+/* hexagons */
+.hex{position:absolute;width:96px}
+.hex .val{margin:6px auto 0;width:52px;height:32px;border-radius:3px;background:#0c0e1b;display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:21px;border-bottom:3px solid}
+
+/* speed side panel (native 370x195) */
+#side{width:370px;height:195px;padding:22px 26px}
+.srow{display:flex;align-items:center;height:46px;gap:16px}
+.srow .segs{display:flex;gap:3px}
+.srow .segs i{display:block;width:12px;height:13px;border-radius:1px}
+.srow .n{margin-left:auto;font-family:Outfit;font-weight:800;font-size:21px}
+
+/* compass (native 780x190) */
+#comp{width:780px;height:190px;background:linear-gradient(180deg,rgba(11,13,26,.94),rgba(11,13,26,.8));border-radius:6px;overflow:hidden;
+  border:1.5px solid rgba(84,111,211,.18)}
+#tape{position:absolute;left:30px;right:30px;top:0;height:96px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
+#street{position:absolute;left:40px;right:40px;top:112px;height:62px;display:flex;align-items:center;gap:22px;
+  background:rgba(12,14,27,.9);border:1.5px solid rgba(84,111,211,.25);border-radius:5px;padding-left:14px}
+
+/* notifications (native 540x120) */
+.nt{width:540px;height:118px;display:flex;align-items:center;gap:20px;padding:0 22px 6px 16px}
+.nt:before{background:var(--c);box-shadow:0 0 12px var(--c)}
+.nt .bx{width:68px;height:68px;border:1.5px solid var(--c);border-radius:4px;display:flex;align-items:center;justify-content:center;
+  background:color-mix(in srgb,var(--c) 10%,transparent);flex:none}
+.nt .tt{font-size:18px;color:var(--c)}
+.nt .msg{font-family:Outfit;font-weight:600;font-size:21px;margin-top:6px;line-height:1.3}
+.nt .ln{position:absolute;left:0;right:22px;bottom:0;height:3.5px;background:var(--c);box-shadow:0 0 14px var(--c);transform-origin:left}
+
+/* end */
+#shot{left:40px;width:1000px;border-radius:22px;border:3px solid rgba(91,108,255,.45);box-shadow:0 30px 120px rgba(0,0,0,.7),0 0 70px rgba(47,77,254,.25)}
+#cta{left:0;right:0;top:1440px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:30px 60px;font-family:Outfit;font-weight:800;font-size:60px}
+#logo{width:150px;height:150px;mix-blend-mode:lighten}
+
+#cap{left:60px;right:60px;top:1690px;text-align:center;font-family:Outfit;font-weight:800;font-size:54px;line-height:1.2}
+#cap .w{display:inline-block;margin:0 .14em;color:rgba(238,240,255,.36)}
+#cap .w.on{color:#fff}
+#cap .w.now{color:#7b8aff}
+#bar{left:0;top:0;height:8px;background:linear-gradient(90deg,#2f4dfe,#8b5cf6)}
+</style>
+
+<canvas class="abs" id="ground" width="600" height="1020"></canvas>
+<div class="abs" id="shade"></div>
+
+<!-- HOOK -->
+<div class="scene" id="hook">
+  <div class="abs center display" id="h1" style="top:190px;font-size:96px">THIS FULL</div>
+  <div class="abs center display" id="h2" style="top:290px;font-size:190px"><span class="blue">ESX</span> HUD?</div>
+  <div class="hs" id="speedHook"></div>
+  <div class="abs center display" id="h3" style="top:1330px;font-size:84px;letter-spacing:-.02em">Built with</div>
+  <div class="abs center display" id="h4" style="top:1425px;font-size:150px">RP <span class="grad">FORGE</span></div>
+</div>
+
+<!-- CARD -->
+<div class="scene" id="cardS">
+  <div class="abs center sect" id="cKick" style="top:330px">Player card<small>job · cash · bank · ID</small></div>
+  <div class="hs" id="pcWrap"></div>
+</div>
+
+<!-- STATUS -->
+<div class="scene" id="statS">
+  <div class="abs center sect" id="sKick" style="top:200px">Status<small>hexagon or bars</small></div>
+  <div class="hs" id="hexWrap"></div>
+  <div class="hs" id="barsWrap"></div>
+</div>
+
+<!-- DRIVE -->
+<div class="scene" id="driveS">
+  <div class="abs center sect" id="dKick" style="top:170px">Compass + speedometer</div>
+  <div class="hs" id="compWrap"></div>
+  <div class="hs" id="speedWrap"></div>
+  <div class="hs" id="sideWrap"></div>
+</div>
+
+<!-- NOTIFY -->
+<div class="scene" id="notS">
+  <div class="abs center sect" id="nKick" style="top:220px">Notifications</div>
+  <div class="hs" id="notWrap"></div>
+</div>
+
+<!-- END -->
+<div class="scene" id="endS">
+  <div class="abs center sect" id="eKick" style="top:150px">The real thing, in game<small>generated by RP Forge</small></div>
+  <img class="abs" id="shot" src="../../../promo/nui-demos/esx-hud-components.webp" style="top:340px">
+  <div class="abs center" id="eRow" style="top:1120px;display:flex;justify-content:center;align-items:center;gap:30px">
+    <img id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="display" style="font-size:130px">RP <span class="grad">FORGE</span></div>
+  </div>
+  <div class="abs center" id="eTag" style="top:1320px;font-size:42px;color:#a1a1aa;font-weight:500">Describe your HUD. Get the resource.</div>
+  <div class="abs" id="cta"><span>rpforge.co
+    <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+</div>
+
+<div class="abs" id="cap"></div>
+<div class="abs" id="scan"></div>
+<div class="abs" id="flash"></div>
+<div class="abs" id="bar"></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 16.0, fps: 30 };
+
+// ---------- narration (voice.py, am_fenrir @ 1.15; d = measured) ----------
+window.VO = { voice: 'am_fenrir', speed: 1.15, lines: [
+  { t: 0.15, d: 3.313, say: 'This full E S X HUD? Built with RP Forge.' },
+  { t: 3.70, d: 1.679, say: 'Player card. Job, cash and bank.' },
+  { t: 5.70, d: 2.726, say: 'Health, armor, hunger, thirst, stamina, stress and voice.' },
+  { t: 8.75, d: 1.919, say: 'A street compass. A live speedometer.' },
+  { t: 10.95, d: 1.337, say: 'And notifications to match.' },
+  { t: 12.65, d: 2.258, say: 'Describe yours at RP Forge dot co.' },
+] };
+// Word landmarks (absolute s), from the lines' energy envelopes.
+const T = { built: 2.13, card: 3.70, job: 4.64, cash: 4.85, bank: 5.20,
+  stat: [5.70, 6.15, 6.42, 6.73, 7.00, 7.55, 8.00], compass: 8.75, speedo: 9.61,
+  notify: 10.95, end: 12.65, site: 13.75 };
+const CAPS = [
+  [3.70, 4.59, 'Player card.'], [4.64, 5.38, 'Job, cash and bank.'],
+  [5.70, 8.43, 'Health, armor, hunger, thirst, stamina, stress and voice.'],
+  [8.75, 9.56, 'A street compass.'], [9.61, 10.67, 'A live speedometer.'],
+  [10.95, 12.29, 'And notifications to match.'],
+];
+
+// ---------- the ground: grey-beige asphalt, deterministic value noise ----------
+{
+  const c = $('ground'), g = c.getContext('2d'), W = c.width, H = c.height, img = g.createImageData(W, H);
+  const vn = (x, y, s) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const h = (a, b) => hash(a * 157 + b * 311 + s * 17); const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v); };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = .5 * vn(x / 90, y / 90, 1) + .3 * vn(x / 22, y / 22, 2) + .2 * vn(x / 5, y / 5, 3);
+    const grain = hash(x * 1.31 + y * 7.77) * .22;
+    const l = 70 + 95 * (n * .78 + grain), i = (y * W + x) * 4;
+    img.data[i] = l * 1.04; img.data[i + 1] = l; img.data[i + 2] = l * .9; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+// ---------- icons (24x24) ----------
+const IC = {
+  heart: c => `<path fill="${c}" d="M12 21s-7.5-4.6-9.6-9.3A5.4 5.4 0 0 1 12 6.4a5.4 5.4 0 0 1 9.6 5.3C19.5 16.4 12 21 12 21z"/>`,
+  shield: c => `<path fill="${c}" d="M12 2.5 20 5.5v6.2c0 5-3.4 8.6-8 10.3-4.6-1.7-8-5.3-8-10.3V5.5z"/>`,
+  burger: c => `<path fill="${c}" d="M3.5 10.5a8.5 6 0 0 1 17 0z"/><rect x="3" y="12" width="18" height="2.6" rx="1.3" fill="${c}"/><path fill="${c}" d="M4 16.2h16a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 16.2z"/>`,
+  drop: c => `<path fill="${c}" d="M12 2.5s6.8 7.6 6.8 12.6a6.8 6.8 0 0 1-13.6 0C5.2 10.1 12 2.5 12 2.5z"/>`,
+  bolt: c => `<path fill="${c}" d="M13.5 2 4.5 13.5h6.5L10 22l9.5-12h-6.6z"/>`,
+  pulse: c => `<path fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M2 12h5l2.2-5 4.3 10 2.3-5H22"/>`,
+  mic: c => `<rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="${c}"/><path fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>`,
+  cash: c => `<rect x="2" y="6" width="20" height="12" rx="1.5" fill="${c}"/><circle cx="12" cy="12" r="3" fill="#0c0e1b"/><rect x="4.5" y="10.8" width="2.4" height="2.4" fill="#0c0e1b"/><rect x="17.1" y="10.8" width="2.4" height="2.4" fill="#0c0e1b"/>`,
+  bank: c => `<path fill="${c}" d="M12 2.5 2.5 7.5v2h19v-2z"/><rect x="4" y="11" width="2.6" height="7" fill="${c}"/><rect x="8.5" y="11" width="2.6" height="7" fill="${c}"/><rect x="12.9" y="11" width="2.6" height="7" fill="${c}"/><rect x="17.4" y="11" width="2.6" height="7" fill="${c}"/><rect x="2.5" y="19.5" width="19" height="2.2" fill="${c}"/>`,
+  fuel: c => `<rect x="4" y="3" width="10" height="18" rx="1.5" fill="${c}"/><rect x="6" y="5" width="6" height="5" fill="#0c0e1b"/><path fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" d="M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V17a1.5 1.5 0 0 0 3 0V8l-3-3"/>`,
+  engine: c => `<path fill="${c}" d="M3 9h2V7h4V5h5v2h3l2 3h2v6h-2l-2 3H9l-2-3H5v-2H3z"/>`,
+  belt: c => `<circle cx="12" cy="4" r="2.6" fill="${c}"/><path fill="${c}" d="M8.5 8h7v7h-2v7h-3v-7h-2z"/>`,
+  gauge: c => `<path fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round" d="M3.5 17a8.5 8.5 0 0 1 17 0M12 17l4-5"/>`,
+  lights: c => `<path fill="${c}" d="M13 5h2a7 7 0 0 1 0 14h-2z"/><path fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" d="M3 7h7M3 12h7M3 17h7"/>`,
+};
+const svg = (name, col, size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24">${IC[name](col)}</svg>`;
+
+// ---------- status data (from the screenshot) ----------
+const STATS = [
+  { ic: 'heart', c: '#ff2d55', v: 82, fill: '#ff2d55', icc: '#fff' },
+  { ic: 'shield', c: '#3b82f6', v: 40 },
+  { ic: 'burger', c: '#ff9f1a', v: 64 },
+  { ic: 'drop', c: '#f43f5e', v: 18, fill: '#5a1630' },
+  { ic: 'bolt', c: '#a3ff1a', v: 100 },
+  { ic: 'pulse', c: '#c13cff', v: 35 },
+  { ic: 'mic', c: '#5b6cff', v: null },
+];
+
+// ---------- component renderers: (state) → HTML ----------
+const money = n => '$' + Math.round(n).toLocaleString('en-US');
+function playerCard(job, cash, bank, idp) {
+  return `<div class="panel" id="pc">
+    <div class="lbl srv">My ESX Server</div>
+    <div class="skew id" style="opacity:${idp};transform:translateX(${(1 - idp) * 40}px) skewX(-12deg)"><span>ID 10</span></div>
+    <div class="job">${job}</div>
+    <div class="row">${svg('cash', '#28c671', 26)}<span class="lbl k">Cash</span><span class="v" style="color:#3be27c">${money(cash)}</span></div>
+    <div class="row">${svg('bank', '#5b8cff', 26)}<span class="lbl k">Bank</span><span class="v" style="color:#4a86ff">${money(bank)}</span></div>
+  </div>`;
+}
+// Flat-top hexagon ring, drawn clockwise from top centre so a dasharray reads as a gauge.
+const HEX = 'M50 12 L72 12 L94 50 L72 88 L28 88 L6 50 L28 12 Z';
+function hexagon(s, v, glow) {
+  const ring = s.v === null ? 0 : v;
+  return `<svg width="96" height="96" viewBox="0 0 100 100" style="overflow:visible">
+    <path d="${HEX}" fill="${s.fill || '#141a33'}" stroke="#1e2650" stroke-width="7" stroke-linejoin="round"/>
+    <path d="${HEX}" fill="none" stroke="${s.c}" stroke-width="7" stroke-linejoin="round" pathLength="100"
+      stroke-dasharray="${ring} 100" style="filter:drop-shadow(0 0 ${4 + glow * 10}px ${s.c})"/>
+    <g transform="translate(32 32) scale(1.5)">${IC[s.ic](s.icc || s.c)}</g></svg>
+    ${s.v === null ? `<div class="val" style="border:none;background:#0c0e1b;width:60px;height:22px;margin-top:10px;gap:4px">
+      ${[1, 1, 0].map(o => `<i style="display:block;width:13px;height:6px;background:${o ? s.c : '#1e2650'}"></i>`).join('')}</div>`
+    : `<div class="val" style="border-color:${s.c}">${Math.round(v)}</div>`}`;
+}
+function segs(n, v, c, off = '#1c2444') {
+  return Array.from({ length: n }, (_, i) => `<i style="background:${(i + 1) / n <= v / 100 + 1e-6 ? c : off};
+    ${(i + 1) / n <= v / 100 + 1e-6 ? `box-shadow:0 0 5px ${c}88` : ''}"></i>`).join('');
+}
+function statusBars(vals) {
+  return `<div class="panel" id="bars">${STATS.map((s, i) => `<div class="brow">${svg(s.ic, s.c, 20)}
+    <div class="segs">${s.v === null ? segs(14, 0, s.c) : segs(14, vals[i], s.c)}</div>
+    <span class="n" style="color:${s.v === null ? s.c : '#d6d9ee'}">${s.v === null ? '▬▬' : Math.round(vals[i])}</span></div>`).join('')}</div>`;
+}
+function speedometer(kmh, gear, rpm) {
+  const R = 118, C = 2 * Math.PI * R, sweep = .75, MAX = 220;
+  const p = clamp(kmh / MAX), arc = C * sweep * p;
+  const ticks = Array.from({ length: 40 }, (_, i) => {
+    const a = 135 + 270 * i / 39, on = i / 39 <= rpm;
+    return `<rect x="147" y="4" width="6" height="18" rx="2" fill="${on ? '#f1f3ff' : '#2a3150'}" transform="rotate(${a + 90} 150 150)"
+      style="${on ? 'filter:drop-shadow(0 0 3px #fff8)' : ''}"/>`; }).join('');
+  const minor = Array.from({ length: 11 }, (_, i) => `<rect x="149" y="52" width="2.5" height="9" fill="#55608f"
+      transform="rotate(${135 + 27 * i + 90} 150 150)"/>`).join('');
+  const s = String(Math.round(kmh)).padStart(3, '0'), lead = s.match(/^0*/)[0].slice(0, 2);
+  return `<svg width="300" height="300" viewBox="0 0 300 300" style="overflow:visible">
+    <defs><radialGradient id="disc"><stop offset="0" stop-color="#151a33"/><stop offset="1" stop-color="#090b16"/></radialGradient></defs>
+    <circle cx="150" cy="150" r="146" fill="rgba(9,11,22,.75)"/>
+    ${ticks}
+    <circle cx="150" cy="150" r="${R}" fill="none" stroke="#141a38" stroke-width="16" stroke-dasharray="${C * sweep} ${C}" transform="rotate(135 150 150)"/>
+    <circle cx="150" cy="150" r="${R}" fill="none" stroke="#2f4dfe" stroke-width="16" stroke-dasharray="${arc} ${C}" transform="rotate(135 150 150)"
+      style="filter:drop-shadow(0 0 8px #2f4dfe)"/>
+    <circle cx="150" cy="150" r="100" fill="url(#disc)"/>
+    ${minor}
+  </svg>
+  <div style="position:absolute;left:0;top:74px;width:300px;text-align:center">
+    <span class="skew" style="height:40px;width:58px;font-size:26px"><span>${gear}</span></span></div>
+  <div style="position:absolute;left:0;top:120px;width:300px;text-align:center;font-family:Outfit;font-weight:900;font-size:76px;letter-spacing:-.02em">
+    <span style="color:#3a405c">${lead}</span>${s.slice(lead.length)}</div>
+  <div class="lbl" style="position:absolute;left:0;top:206px;width:300px;text-align:center;font-size:15px;color:#8b90a8">km/h</div>`;
+}
+function sidePanel(fuel, eng) {
+  return `<div class="panel" id="side">
+    <div class="srow">${svg('fuel', '#9aa0bd', 22)}<div class="segs">${segs(12, fuel, '#ff9f1a')}</div><span class="n">${Math.round(fuel)}%</span></div>
+    <div class="srow">${svg('engine', '#9aa0bd', 22)}<div class="segs">${segs(12, eng, '#a3ff1a')}</div><span class="n">${Math.round(eng)}%</span></div>
+    <div style="height:1.5px;background:rgba(84,111,211,.2);margin:12px 0 14px"></div>
+    <div style="display:flex;gap:26px;align-items:center">${svg('belt', '#a3ff1a', 26)}${svg('gauge', '#56607f', 26)}${svg('lights', '#a3ff1a', 26)}</div>
+  </div>`;
+}
+const CARD = d => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((d % 360) + 360) % 360) / 45) % 8];
+function compass(h) {
+  const PX = 9.7, cx = 360;
+  let tape = '';
+  for (let d = Math.floor((h - 45) / 5) * 5; d <= h + 45; d += 5) {
+    const x = cx + (d - h) * PX, n = ((d % 360) + 360) % 360;
+    if (n % 15 === 0) {
+      const named = n % 45 === 0;
+      tape += `<div style="position:absolute;left:${x}px;top:${named ? 14 : 18}px;transform:translateX(-50%);font-family:Outfit;
+        font-weight:${named ? 900 : 700};font-size:${named ? 30 : 22}px;color:${named ? '#fff' : '#b9bdd6'}">${named ? CARD(n) : n}</div>
+        <div style="position:absolute;left:${x - 1.5}px;top:62px;width:3px;height:20px;background:#c9cce0"></div>`;
+    } else tape += `<div style="position:absolute;left:${x - 1}px;top:70px;width:2px;height:12px;background:#59607e"></div>`;
+  }
+  tape += `<div style="position:absolute;left:${cx - 1.5}px;top:16px;width:3px;height:72px;background:#2f4dfe;box-shadow:0 0 10px #2f4dfe"></div>
+    <div style="position:absolute;left:${cx - 11}px;top:2px;border:11px solid transparent;border-top:15px solid #2f4dfe;border-bottom:none"></div>`;
+  const hd = Math.round(((h % 360) + 360) % 360);
+  return `<div id="comp" class="panel" style="position:relative"><div id="tape">${tape}</div>
+    <div id="street"><span class="skew" style="height:46px;padding:0 22px;font-size:24px"><span>${hd}° ${CARD(hd)}</span></span>
+      <span style="font-family:Outfit;font-weight:900;font-size:27px;letter-spacing:.04em">ATLEE ST / SINNER ST</span>
+      <span class="lbl" style="font-size:19px;color:#8b90a8;letter-spacing:.16em">Mission Row</span></div></div>`;
+}
+const NOTES = [
+  ['#428ef9', 'Dispatch', 'Dispatch: 10-31 in progress at Legion Square.',
+    `<span style="font-family:Georgia,serif;font-weight:700;font-size:34px;color:#428ef9">i</span>`],
+  ['#f0a632', 'Warning', 'Fuel is running low.', `<span style="font-family:Outfit;font-weight:900;font-size:34px;color:#f0a632">!</span>`],
+  ['#f4385c', 'Shop', 'You cannot afford this item.',
+    `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#f4385c" stroke-width="2.4" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>`],
+  ['#abfb1a', 'Success', 'Seatbelt fastened',
+    `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#abfb1a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`],
+];
+function note([c, title, msg, glyph], line) {
+  return `<div class="panel nt" style="--c:${c}"><div class="bx">${glyph}</div>
+    <div><div class="lbl tt">${title}</div><div class="msg">${msg}</div></div>
+    <div class="ln" style="transform:scaleX(${line})"></div></div>`;
+}
+
+// Place a native-size component: left/top in frame px, scale, plus extra transform.
+function put(id, html, x, y, s, extra = '', opacity = 1) {
+  const el = $(id); el.innerHTML = html;
+  style(el, { left: x + 'px', top: y + 'px', transform: `${extra} scale(${s})`, opacity });
+}
+
+// ---------- sound ----------
+const BEAT = .5, BAR0 = 3.6;
+const CH = [[164.81, 246.94, 329.63], [130.81, 196, 261.63], [146.83, 220, 293.66], [123.47, 185, 246.94]]; // Em C D Bm
+const RT = [82.41, 65.41, 73.42, 61.74];
+const bars = []; for (let t = BAR0, i = 0; t < 15.9; t += 4 * BEAT, i++) bars.push([t, i % 4]);
+window.SFX = [
+  { t: 0.0, k: 'rev', d: 2.15, shifts: [0.75, 1.4] }, { t: 0.0, k: 'thump' },
+  { t: T.built, k: 'impact' }, { t: T.built + .05, k: 'glitch' },
+  { t: 3.45, k: 'whoosh' }, { t: T.job, k: 'pop' }, { t: T.cash, k: 'blip', n: 2 }, { t: T.bank, k: 'blip', n: 4 },
+  ...Array.from({ length: 6 }, (_, i) => ({ t: T.cash + .05 + i * .06, k: 'key' })),
+  { t: 5.5, k: 'whoosh' }, ...T.stat.map((t, i) => ({ t, k: 'blip', n: i })),
+  { t: 8.55, k: 'whoosh' }, { t: T.compass, k: 'thump' }, { t: T.speedo, k: 'rev', d: 1.0 }, { t: T.speedo, k: 'thump' },
+  { t: 10.78, k: 'whoosh' }, ...[0, 1, 2, 3].map(i => ({ t: T.notify + i * .22, k: 'pop' })),
+  { t: 12.45, k: 'riser', d: .2 }, { t: 12.62, k: 'hit' }, { t: T.site, k: 'chime' },
+  { k: 'beat', t: BAR0, end: 12.5, bpm: 120 }, { k: 'beat', t: 12.65, end: 15.9, bpm: 120 },
+  ...bars.map(([t, c]) => ({ t, k: 'pad', d: 2.3, f: CH[c], g: .03 })),
+  ...bars.flatMap(([t, c]) => [0, 1, 2, 3].map(b => ({ t: t + b * BEAT, k: 'bass', f: RT[c] * 2 }))).filter(e => e.t < 15.8),
+];
+
+// =====================================================================
+const pop = (t, a, d = .3, s = 1.6) => (t < a ? 0 : easeOutBack(prog(t, a, a + d), s));
+const fin = (t, a, d = .3) => easeOutCubic(prog(t, a, a + d));
+function sceneIO(id, t, a, b, dir = 1) {
+  if (!show($(id), t, a, b)) return false;
+  const i = fin(t, a, .25), o = easeInCubic(prog(t, b - .25, b));
+  style($(id), { opacity: i * (1 - o), transform: `translateX(${(1 - i) * 260 * dir - o * 260 * dir}px)` });
+  return true;
+}
+function kicker(id, t, a) {
+  const k = easeOutExpo(prog(t, a, a + .4)); style($(id), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+}
+function captions(t) {
+  const ph = CAPS.find(([a, b]) => t >= a - .05 && t < b + .2);
+  if (!ph) { $('cap').innerHTML = ''; return; }
+  const [a, b, text] = ph, words = text.split(' '), total = words.reduce((n, w) => n + w.length + 1, 0);
+  let acc = 0;
+  $('cap').innerHTML = words.map(w => {
+    const ws = a + (b - a) * acc / total; acc += w.length + 1; const we = a + (b - a) * acc / total;
+    return `<span class="w ${t >= we ? 'on' : t >= ws ? 'on now' : ''}">${esc(w)}</span>`; }).join('');
+  style($('cap'), { opacity: fin(t, a - .05, .2) });
+}
+
+window.render = function (t) {
+  style($('bar'), { width: `${t / SCENE.duration * 1080}px` });
+  style($('ground'), { transform: `translate(${-noise(t * .3, 4) * 24}px,${t * -3}px)`,
+    filter: `blur(${t < 12.55 ? 1.5 : 6}px) brightness(${t < 12.55 ? .55 : .35})` });
+  // flash on the big hits
+  style($('flash'), { opacity: .5 * Math.max(t >= T.built ? Math.exp(-(t - T.built) * 12) : 0, t >= 12.6 ? .6 * Math.exp(-(t - 12.6) * 12) : 0) });
+  captions(t);
+
+  // ---------------- HOOK 0–3.60 ----------------
+  if (sceneIO('hook', t, 0, 3.6)) {
+    // Engine revs to the red line twice (gear changes), then settles to 85 on "Built".
+    const shifts = [0, .75, 1.4, 2.15];
+    let kmh, gear, rpm;
+    if (t < 2.15) {
+      const g = shifts.findIndex((s, i) => t >= s && t < shifts[i + 1]), p = prog(t, shifts[g], shifts[g + 1]);
+      kmh = [0, 62, 118][g] + [62, 56, 70][g] * easeOutCubic(p); gear = g + 1; rpm = .25 + .72 * Math.pow(p, .7);
+    } else { const p = easeOutCubic(prog(t, 2.15, 2.7)); kmh = lerp(188, 85, p); gear = p < .5 ? 4 : 3; rpm = lerp(.97, .62, p); }
+    const sh = t < 2.15 ? 3 + 6 * rpm : 3 + 30 * Math.exp(-(t - T.built) * 8);
+    const s = 2.55 + .12 * easeOutCubic(prog(t, 0, 2.2));
+    put('speedHook', speedometer(kmh, gear, rpm), 540 - 150 * s + noise(t * 30, 1) * sh, 920 - 150 * s + noise(t * 30, 2) * sh, s);
+    const a = pop(t, .15, .3, 1.4), b = pop(t, .62, .3, 1.4);
+    style($('h1'), { opacity: clamp(a * 2), transform: `scale(${lerp(1.6, 1, a)})` });
+    style($('h2'), { opacity: clamp(b * 2), transform: `scale(${lerp(1.8, 1, b)})` });
+    const c = pop(t, T.built, .25, 1.3), d = pop(t, T.built + .32, .32, 1.6);
+    style($('h3'), { opacity: clamp(c * 2), transform: `translateY(${(1 - c) * 60}px)` });
+    style($('h4'), { opacity: clamp(d * 2), transform: `scale(${lerp(2, 1, d)})` });
+  }
+
+  // ---------------- CARD 3.60–5.60 ----------------
+  if (sceneIO('cardS', t, 3.45, 5.6)) {
+    kicker('cKick', t, 3.6);
+    const job = 'UNEMPLOYED', jn = Math.round(job.length * prog(t, T.job, T.job + .3));
+    const cash = 120000 * easeOutExpo(prog(t, T.cash, T.cash + .5)), bank = 338238 * easeOutExpo(prog(t, T.bank, T.bank + .45));
+    const p = fin(t, 3.6, .45), s = 2.05;
+    put('pcWrap', playerCard(job.slice(0, jn) || '&nbsp;', cash, bank, fin(t, 3.95, .3)), 540 - 240 * s, 640 - (1 - p) * 120, s,
+      `perspective(1400px) rotateX(${(1 - p) * 30}deg)`, p);
+  }
+
+  // ---------------- STATUS 5.60–8.65 ----------------
+  if (sceneIO('statS', t, 5.5, 8.65)) {
+    kicker('sKick', t, 5.6);
+    const vals = STATS.map((s, i) => (s.v || 0) * easeOutCubic(prog(t, T.stat[i], T.stat[i] + .45)));
+    const hs = 1.75, html = STATS.map((s, i) => {
+      const p = pop(t, T.stat[i], .3, 2), row = i < 4 ? 0 : 1, col = i < 4 ? i : i - 4 + .5;
+      const glow = t >= T.stat[i] ? Math.exp(-(t - T.stat[i]) * 4) : 0;
+      return `<div class="hex" style="left:${col * 130}px;top:${row * 160}px;opacity:${clamp(p * 2)};transform:scale(${.4 + .6 * p})">${hexagon(s, vals[i], glow)}</div>`;
+    }).join('');
+    put('hexWrap', `<div style="position:relative;width:506px;height:300px">${html}</div>`, 540 - 253 * hs, 380, hs);
+    const bp = fin(t, 5.75, .4), bs = 2.25;
+    put('barsWrap', statusBars(vals), 540 - 165 * bs, 960 + (1 - bp) * 80, bs, '', bp);
+  }
+
+  // ---------------- DRIVE 8.65–10.85 ----------------
+  if (sceneIO('driveS', t, 8.55, 10.85)) {
+    kicker('dKick', t, 8.65);
+    const h = lerp(52, 79, easeInOut(prog(t, T.compass, T.compass + 1.4))) + noise(t * 2, 7) * 1.5;
+    const cp = fin(t, T.compass - .05, .35), cs = 1.3;
+    put('compWrap', compass(h), 540 - 390 * cs, 300, cs, `translateY(${(1 - cp) * -60}px)`, cp);
+    const sp = pop(t, T.speedo - .2, .4, 1.4), ss = 1.9;
+    const kmh = 85 * easeOutCubic(prog(t, T.speedo, T.speedo + .7)), rpm = .2 + .45 * easeOutCubic(prog(t, T.speedo, T.speedo + .6));
+    put('speedWrap', speedometer(kmh, kmh > 60 ? 3 : kmh > 25 ? 2 : 1, rpm), 540 - 150 * ss, 600, ss, `scale(${.6 + .4 * sp})`, clamp(sp * 2));
+    const fp = fin(t, T.speedo + .25, .35), fs = 2.1;
+    put('sideWrap', sidePanel(64 * fp, 92 * fp), 540 - 185 * fs, 1230 + (1 - fp) * 60, fs, '', fp);
+  }
+
+  // ---------------- NOTIFY 10.85–12.55 ----------------
+  if (sceneIO('notS', t, 10.78, 12.55)) {
+    kicker('nKick', t, 10.85);
+    const ns = 1.85;
+    const html = NOTES.map((n, i) => {
+      const a = T.notify - .05 + i * .22, p = pop(t, a, .35, 1.3);
+      return `<div style="margin-bottom:22px;opacity:${clamp(p * 2)};transform:translateX(${(1 - p) * 640}px)">${note(n, fin(t, a + .15, .5))}</div>`;
+    }).join('');
+    put('notWrap', html, 540 - 270 * ns, 380, ns);
+  }
+
+  // ---------------- END 12.55–16.0 ----------------
+  if (show($('endS'), t, 12.55, 99)) {
+    style($('endS'), { opacity: fin(t, 12.55, .2) });
+    kicker('eKick', t, 12.6);
+    const p = fin(t, 12.6, .6), drift = .015 * prog(t, 13.2, 16);
+    style($('shot'), { opacity: p, transform: `perspective(1600px) rotateX(${(1 - p) * 35}deg) scale(${(.85 + .15 * p) * (1 + drift)})` });
+    const r = easeOutExpo(prog(t, T.site - .15, T.site + .35));
+    style($('eRow'), { opacity: r, transform: `translateY(${(1 - r) * 60}px)` });
+    style($('logo'), { transform: `rotate(${lerp(-30, 0, r)}deg)` });
+    const g = fin(t, 14.2, .4);
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 30}px)` });
+    const c = prog(t, T.site + .1, T.site + .5), pulse = t > 15 ? .5 + .5 * Math.sin((t - 15) * 6) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < T.site + .1 ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>

@@ -54,6 +54,16 @@ const VOICES = {
     for (const f of e.f) for (const dt of [-.6, .6]) for (let h = 1; h <= 3; h++)
       y += Math.sin(2 * Math.PI * (f + dt) * h * x + h) / (h * h);
     return (e.g || .035) * a * y; } },
+  // Мотор, който вдига обороти: e.d секунди, честотата расте и пада при всяка
+  // смяна на скоростта (e.shifts = моменти в секунди от началото).
+  rev: { len: 6, fn: (x, e) => { if (x > e.d) return null;
+    const sh = (e.shifts || []).filter(s => s <= x), x0 = sh.length ? sh[sh.length - 1] : 0;
+    const p = Math.min(1, (x - x0) / ((e.d - x0) || 1) * (sh.length ? 1.6 : 1));
+    const f = 42 + 70 * Math.pow(p, .7) - (sh.length ? 6 : 0);
+    e._ph = (e._ph || 0) + 2 * Math.PI * f / SR;
+    let y = 0; for (let h = 1; h <= 6; h++) y += Math.sin(e._ph * h + h * h) / h;
+    const a = Math.min(1, x / .08) * Math.min(1, (e.d - x) / .15) * (1 - .45 * Math.exp(-(x - x0) * 18) * (sh.length ? 1 : 0));
+    return .16 * a * y * (1 + .25 * Math.sin(e._ph * .5)); } },
   // Бас нота на удара: e.f = честота.
   bass: { len: .5, fn: (x, e) => .32 * (Math.sin(2 * Math.PI * e.f * x) + .25 * Math.sin(4 * Math.PI * e.f * x)) * env(x, .004, .16) },
 };

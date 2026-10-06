@@ -69,6 +69,13 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 „failed builds are free“ → „I built this so your server's best ideas never wait
 on a developer“ → No subscription, rpforge.co. Изход: `promo/rpforge-pitch.mp4`.
 
+`scenes/hud.html` — 16 s, с глас: ESX HUD-ът от
+`promo/nui-demos/esx-hud-components.webp`. Всеки компонент (player card,
+статус шестоъгълници и ленти, компас, скоростомер, нотификации) е пресъздаден
+като вектор в собствения си размер и увеличен — остава остър на 1080 и се
+движи (парите броят, пръстените се пълнят, стрелката мери). Финалът показва
+истинския screenshot. Изход: `promo/rpforge-esx-hud.mp4`.
+
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
 ## Глас зад кадър (`voice.py`)
