@@ -300,8 +300,6 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     background: var(--surface-2);
     border: 1px solid var(--line);
   }
-  .card-hover { transition: border-color 0.2s ease, background-color 0.2s ease; }
-  .card-hover:hover { border-color: var(--accent-line); }
   .card-link { @apply block; transition: border-color 0.2s ease, background-color 0.2s ease; }
   .card-link:hover { border-color: var(--accent-line); background: #101017; }
   .card-accent { border-color: var(--accent-line); box-shadow: inset 0 1px 0 rgba(249,115,22,0.25); }
@@ -328,27 +326,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   }
   .step-num.is-done { color: #fff; background: var(--accent); border-color: var(--accent); }
 
-  /* ── Pick-one controls. aria-pressed / aria-checked carry the state. */
-  .seg {
-    @apply inline-flex w-full p-1 gap-1;
-    border-radius: 12px;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-  }
-  .seg-btn {
-    @apply flex-1 inline-flex flex-col items-center justify-center px-3 py-2 text-sm font-medium transition-colors;
-    min-height: 52px;
-    border-radius: 9px;
-    color: var(--muted);
-    border: 1px solid transparent;
-  }
-  .seg-btn:hover { color: var(--text); }
-  .seg-btn[aria-pressed="true"] {
-    color: var(--text);
-    background: var(--surface-3);
-    border-color: var(--accent-line);
-  }
-
+  /* ── On/off switch; aria-checked carries the state. */
   .switch {
     @apply relative inline-flex flex-shrink-0 items-center transition-colors;
     width: 44px; height: 26px;
@@ -366,32 +344,6 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   }
   .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
   .switch[aria-checked="true"]::after { transform: translate(18px, -50%); background: #fff; }
-
-  /* Framework picker card (ScriptForge + Converter). */
-  .fw-card {
-    @apply relative flex flex-col items-start gap-3 p-4 text-left transition-colors;
-    min-height: 112px;
-    border-radius: var(--radius);
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    color: var(--text);
-  }
-  .fw-card:hover { border-color: rgba(255,255,255,0.25); background: #101017; }
-  .fw-card[aria-pressed="true"] {
-    border-color: var(--accent);
-    background: linear-gradient(180deg, rgba(249,115,22,0.10), rgba(249,115,22,0.03));
-    box-shadow: 0 0 0 1px var(--accent) inset;
-  }
-  .fw-card:disabled { opacity: 0.4; cursor: not-allowed; }
-  .fw-card-check {
-    @apply absolute inline-flex items-center justify-center text-xs;
-    top: 10px; right: 10px;
-    width: 22px; height: 22px; border-radius: 99px;
-    border: 1px solid var(--line-strong);
-    color: transparent;
-  }
-  .fw-card[aria-pressed="true"] .fw-card-check { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .fw-card-small { min-height: 0; padding: 0.75rem; gap: 0.5rem; flex-direction: row; align-items: center; }
 
   /* Clickable example prompt. */
   .chip {
@@ -416,23 +368,6 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .notice-error { border-color: rgba(239,68,68,0.3);   background: rgba(239,68,68,0.08);   color: #fca5a5; }
   .notice-ok    { border-color: rgba(52,211,153,0.3);  background: rgba(52,211,153,0.07);  color: #a7f3d0; }
   .notice-accent { border-color: var(--accent-line);   background: var(--accent-soft);     color: #fed7aa; }
-
-  /* Upload drop zone (Converter). */
-  .dropzone {
-    @apply flex flex-col items-center justify-center gap-2 px-4 py-8 text-center transition-colors;
-    border-radius: var(--radius);
-    border: 1.5px dashed var(--line-strong);
-    background: var(--surface);
-    color: var(--muted);
-  }
-  .dropzone:hover, .dropzone.is-over { border-color: var(--accent); background: rgba(249,115,22,0.04); }
-
-  /* Price line under a primary action. */
-  .cost {
-    @apply inline-flex items-center gap-1.5 text-sm;
-    color: var(--muted);
-  }
-  .cost strong { color: var(--text); font-weight: 600; }
 
   /* Definition-style row list (Docs, Account). */
   .kv { @apply flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3 text-sm; border-bottom: 1px solid var(--line); }
@@ -535,14 +470,6 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   pre.hljs-pre { font-size: 0.7rem; padding: 12px; line-height: 1.55; }
   .table-scroll > table { min-width: 560px; }
 }
-
-/* ── Legacy (old Home/Pricing markup) — removed once those pages are redone. */
-.hero-gradient { position: relative; }
-.text-gradient-subtle { color: var(--text); }
-.plan-featured { border-color: var(--accent-line) !important; position: relative; }
-.feature-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: 12px; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(249,115,22,0.22); }
-.step-number { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 10px; color: #fff; background: var(--accent); font-family: 'Outfit', sans-serif; font-weight: 700; }
-.glow-pulse { }
 
 /* ── ScriptForge run + result (2026-10 redesign) ─────────────────────────────
    Live progress while a plan or build streams, and the result card
