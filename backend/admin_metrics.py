@@ -1,4 +1,4 @@
-"""Admin panel metrics: time on site and real profit.
+"""Admin panel metrics: the overview tab, time on site and real profit.
 
 Pure math over plain rows — no I/O, no DB session — so it stays unit-testable.
 main.py queries the rows and passes them in.
@@ -14,6 +14,11 @@ Profit: real EUR revenue from paid purchases, minus estimated Stripe fees
 generation's recorded token usage (model_tiers.usage_cost_usd), converted with
 USD_TO_EUR. Failed generations and free chat plans are included in the cost —
 they were never charged, but Anthropic still billed the tokens.
+
+Overview (overview()): the admin panel's first tab — cards per period, the
+daily series behind its charts, framework split, failure/retry rates and the
+per-tier cost table with its red alerts (COST_ALERTS). Free chat plans are
+charged to the build they led to (_attribute_plans).
 """
 from __future__ import annotations
 
@@ -21,9 +26,9 @@ import os
 import re
 from datetime import datetime, timedelta
 from statistics import median
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from model_tiers import TIERS, tier_for_model, usage_cost_usd
+from model_tiers import PRICING, TIERS, tier_for_model, usage_cost_usd
 from pricing import STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
 
 HEARTBEAT_INTERVAL = 30
@@ -281,4 +286,268 @@ def visit_journey(
         "last_event": ({"kind": last_event[0], "label": last_event[1]} if ended and last_event else None),
         # The visit ended right after an error: the most likely reason it did.
         "left_after_error": bool(ended and events and events[-1][0] == "error"),
+    }
+
+
+# ─── Overview: the admin panel's first tab ────────────────────────────────────
+#
+# Cards per period, the daily series behind its charts, the framework split,
+# failure/retry rates and the per-tier cost table, all in EUR. main.py queries
+# the rows (GenFact / PurchaseFact) and passes them in.
+
+class GenFact(NamedTuple):
+    """One generation row, reduced to what the overview reads. `failed` = no
+    output (never charged); `retried` = the delivered output needed the one
+    correction retry; `framework` is the build's framework or a convert's
+    target; `conversation_id` ties a chat build to the free plans before it."""
+    id: int
+    created_at: datetime
+    user_id: int
+    type: str
+    model: Optional[str]
+    usage: Optional[dict]
+    credits_charged: int
+    failed: bool
+    retried: bool
+    framework: Optional[str]
+    conversation_id: Optional[int]
+
+
+class PurchaseFact(NamedTuple):
+    """One paid purchase: when it was paid, what was charged (EUR cents), the
+    pack's credits, everything granted (pack + launch bonus), and the buyer."""
+    paid_at: datetime
+    amount_cents: int
+    credits_purchased: int
+    credits_granted: int
+    user_id: int
+
+
+# Red cost alerts in the tier table (owner's rule, 2026-10-06). The measure is
+# the most expensive real paid generation of the tier — its own API cost plus
+# the free plan calls that led to it. Standard is judged per credit (€0.30 is
+# pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest pack
+# price); RPForge 2.0 per generation. Advanced has no alert.
+COST_ALERTS = {
+    "standard": {"limit_eur": 0.30, "basis": "per_credit"},
+    "pro": {"limit_eur": 1.20, "basis": "per_generation"},
+}
+
+# The pipeline makes at most one correction retry, so one generation is at most
+# two model calls.
+MAX_ATTEMPTS = 2
+
+FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
+_FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
+
+
+def normalize_framework(name: Optional[str]) -> Optional[str]:
+    """'esx' → 'ESX', 'qb-core' → 'QBCore'; anything else non-empty → 'Other'."""
+    if not name or not str(name).strip():
+        return None
+    key = re.sub(r"[\s_-]", "", str(name).strip().lower())
+    return _FRAMEWORK_KEYS.get(key, "Other")
+
+
+def output_ceiling_usd(tier: str, plan_ceiling_usd: float = 0.0) -> float:
+    """The most one generation of `tier` can cost in output tokens: every
+    attempt runs to the tier's max_tokens at its model's output price, plus one
+    plan call. Input tokens come on top, so the real maximum is a bit higher."""
+    cfg = TIERS[tier]
+    price = PRICING.get(cfg["model"], {}).get("output", 0.0)
+    return MAX_ATTEMPTS * cfg["max_tokens"] * price / 1_000_000 + plan_ceiling_usd
+
+
+def _round(value: Optional[float], places: int = 4) -> Optional[float]:
+    return None if value is None else round(value, places)
+
+
+def _attribute_plans(window: List[GenFact], cost: Dict[int, float], plan_type: str):
+    """Free plan calls are charged to the chat build they led to: the next
+    delivered build in the same conversation takes every plan made since the
+    previous one. A failed build takes none (the user builds again). Returns
+    ({build id: plan cost}, plan calls, plan cost, plans attributed)."""
+    pending: Dict[int, List[float]] = {}
+    attributed: Dict[int, float] = {}
+    calls, total, used = 0, 0.0, 0
+    for g in sorted(window, key=lambda g: (g.created_at, g.id)):
+        if g.type == plan_type:
+            calls += 1
+            total += cost[g.id]
+            if g.conversation_id is not None:
+                pending.setdefault(g.conversation_id, []).append(cost[g.id])
+        elif (g.type == "script" and not g.failed and g.conversation_id is not None
+              and pending.get(g.conversation_id)):
+            plans = pending.pop(g.conversation_id)
+            attributed[g.id] = sum(plans)
+            used += len(plans)
+    return attributed, calls, total, used
+
+
+def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
+               plan_type: str, usd_to_eur: float, plan_ceiling_usd: float) -> List[dict]:
+    rows = []
+    for key, cfg in TIERS.items():
+        runs = [g for g in window if g.type != plan_type and tier_for_model(g.model) == key]
+        paid = [g for g in runs if not g.failed]
+        spend = sum(cost[g.id] for g in runs) + sum(attributed.get(g.id, 0.0) for g in paid)
+        per_gen = [(cost[g.id] + attributed.get(g.id, 0.0), g.id) for g in paid]
+        worst, worst_id = max(per_gen) if per_gen else (None, None)
+        per_credit = worst / cfg["credits"] if worst is not None else None
+        alert = COST_ALERTS.get(key)
+        measure = None
+        if alert and worst is not None:
+            measure = per_credit if alert["basis"] == "per_credit" else worst
+        rows.append({
+            "tier": key,
+            "label": cfg["label"],
+            "model": cfg["model"],
+            "credits": cfg["credits"],
+            "generations": len(paid),
+            "failed": len(runs) - len(paid),
+            "api_cost_eur": _round(spend),
+            "avg_cost_eur": _round(spend / len(paid)) if paid else None,
+            "worst_cost_eur": _round(worst),
+            "worst_generation_id": worst_id,
+            "worst_per_credit_eur": _round(per_credit),
+            "ceiling_eur": _round(output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur),
+            "limit_eur": alert["limit_eur"] if alert else None,
+            "limit_basis": alert["basis"] if alert else None,
+            "over_limit": bool(measure is not None and measure > alert["limit_eur"]),
+        })
+    return rows
+
+
+def _outcomes(gens: List[GenFact]) -> Tuple[int, int, int]:
+    """(delivered on the first try, delivered after the retry, failed)."""
+    first = sum(1 for g in gens if not g.failed and not g.retried)
+    retried = sum(1 for g in gens if not g.failed and g.retried)
+    return first, retried, sum(1 for g in gens if g.failed)
+
+
+def overview(
+    purchases: Iterable[PurchaseFact],
+    generations: Iterable[GenFact],
+    users: Iterable[Tuple[Optional[datetime], bool]],
+    now: datetime,
+    days: int = 30,
+    usd_to_eur: float = USD_TO_EUR,
+    plan_type: str = "chat_plan",
+    plan_ceiling_usd: float = 0.0,
+) -> dict:
+    """The admin overview, all money in EUR.
+
+    `users` are (created_at, is_admin) rows. Periods (today / 7d / 30d) feed
+    the cards; `days` (the last N calendar days, UTC, today included) is the
+    window for the daily series, the framework split, failure/retry rates and
+    the tier cost table. A generation is "delivered" when it has output — what
+    the user was charged for. API cost always counts every call: failed runs
+    and free plans included, because Anthropic bills them all."""
+    purchases = list(purchases)
+    gens = list(generations)
+    users = list(users)
+    cost = {g.id: usage_cost_usd(g.model, g.usage) * usd_to_eur for g in gens}
+    real = lambda g: g.type != plan_type  # noqa: E731 — a generation, not a free plan
+
+    periods = []
+    for key, label, since in _periods(now)[:3]:
+        p = [x for x in purchases if x.paid_at >= since]
+        g = [x for x in gens if x.created_at >= since]
+        revenue = sum(x.amount_cents for x in p) / 100
+        fees = sum(stripe_fee_cents(x.amount_cents) for x in p) / 100
+        api = sum(cost[x.id] for x in g)
+        profit = revenue - fees - api
+        periods.append({
+            "key": key,
+            "label": label,
+            "since": since.isoformat(),
+            "revenue_eur": round(revenue, 2),
+            "stripe_fees_eur": round(fees, 2),
+            "api_cost_eur": round(api, 2),
+            "profit_eur": round(profit, 2),
+            "margin_pct": round(profit / revenue * 100, 1) if revenue > 0 else None,
+            "purchases": len(p),
+            "new_users": sum(1 for created, is_admin in users
+                             if created is not None and created >= since and not is_admin),
+            "paying_users": len({x.user_id for x in p}),
+            "credits_sold": sum(x.credits_purchased for x in p),
+            "credits_used": sum(x.credits_charged for x in g),
+            "generations": sum(1 for x in g if real(x) and not x.failed),
+        })
+
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    window = [g for g in gens if g.created_at >= start]
+    runs = [g for g in window if real(g)]
+
+    gens_by_day: Dict[object, List[GenFact]] = {}
+    for g in window:
+        gens_by_day.setdefault(g.created_at.date(), []).append(g)
+    revenue_by_day: Dict[object, int] = {}
+    for x in purchases:
+        revenue_by_day[x.paid_at.date()] = revenue_by_day.get(x.paid_at.date(), 0) + x.amount_cents
+
+    daily = []
+    for i in range(days):
+        day = (start + timedelta(days=i)).date()
+        on_day = gens_by_day.get(day, [])
+        delivered = [g for g in on_day if real(g) and not g.failed]
+        first, retried, failed = _outcomes([g for g in on_day if real(g)])
+        by_tier = {key: 0 for key in TIERS}
+        for g in delivered:
+            tier = tier_for_model(g.model)
+            if tier in by_tier:
+                by_tier[tier] += 1
+        daily.append({
+            "date": day.isoformat(),
+            "revenue_eur": round(revenue_by_day.get(day, 0) / 100, 2),
+            "api_cost_eur": round(sum(cost[g.id] for g in on_day), 4),
+            "by_tier": by_tier,
+            "other": len(delivered) - sum(by_tier.values()),
+            "ok_first_try": first,
+            "ok_after_retry": retried,
+            "failed": failed,
+        })
+
+    split: Dict[str, int] = {}
+    for g in runs:
+        fw = normalize_framework(g.framework)
+        if fw and not g.failed:
+            split[fw] = split.get(fw, 0) + 1
+    total_split = sum(split.values())
+    frameworks = [{"framework": fw, "generations": n, "share": round(n / total_split, 4)}
+                  for fw, n in sorted(split.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+    first, retried, failed = _outcomes(runs)
+    delivered = first + retried
+    reliability = {
+        "attempts": len(runs),
+        "delivered": delivered,
+        "retried": retried,
+        "failed": failed,
+        "failure_rate": round(failed / len(runs), 4) if runs else None,
+        "retry_rate": round(retried / delivered, 4) if delivered else None,
+    }
+
+    attributed, calls, plan_cost, used = _attribute_plans(window, cost, plan_type)
+    plans = {
+        "calls": calls,
+        "cost_eur": _round(plan_cost),
+        "avg_cost_eur": _round(plan_cost / calls) if calls else None,
+        "attributed": used,
+        "unattributed": calls - used,
+        "unattributed_cost_eur": _round(plan_cost - sum(attributed.values())),
+    }
+
+    return {
+        "currency": "EUR",
+        "usd_to_eur": usd_to_eur,
+        "generated_at": now.isoformat(),
+        "days": days,
+        "window_start": start.isoformat(),
+        "periods": periods,
+        "daily": daily,
+        "frameworks": frameworks,
+        "reliability": reliability,
+        "tiers": _tier_rows(window, cost, attributed, plan_type, usd_to_eur, plan_ceiling_usd),
+        "plans": plans,
     }

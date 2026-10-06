@@ -1,8 +1,9 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool, field_validator
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Literal, Optional
@@ -41,10 +42,10 @@ from ai_generator import (
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     classify_description, build_optimized_prompt, generate_from_prompt,
-    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL,
+    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
-from resource_name import resource_name
+from resource_name import resource_name, script_title
 from stripe_handler import create_credit_checkout, handle_webhook
 from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
@@ -2920,36 +2921,217 @@ async def admin_list_users(
     ]
 
 
-@app.get("/admin/generations", tags=["admin"])
-async def admin_generations(
-    limit: int = 50,
-    offset: int = 0,
+# The verification report's retry flag, read in SQL so a list or the overview
+# never loads a generation's files. json.dumps writes it exactly like this.
+_RETRIED_SQL = '%"retried": true%'
+
+
+def _json_dict(text: Optional[str]) -> dict:
+    try:
+        value = json.loads(text) if text else {}
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFact]":
+    """Every generation since `since`, as the overview reads it — token usage,
+    outcome, retry flag, framework and chat — without the output payload."""
+    rows = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
+                     Generation.model, Generation.token_usage, Generation.credits_charged,
+                     Generation.output.is_(None).label("failed"),
+                     Generation.output.like(_RETRIED_SQL).label("retried"),
+                     Generation.input_params)
+            .filter(Generation.created_at >= since).all())
+    facts = []
+    for r in rows:
+        params = _json_dict(r.input_params)
+        conversation_id = params.get("conversation_id")
+        facts.append(admin_metrics.GenFact(
+            id=r.id, created_at=r.created_at, user_id=r.user_id, type=r.type, model=r.model,
+            usage=_json_dict(r.token_usage) or None, credits_charged=r.credits_charged or 0,
+            failed=bool(r.failed), retried=bool(r.retried) and not r.failed,
+            framework=params.get("framework") or params.get("to_framework"),
+            conversation_id=conversation_id if isinstance(conversation_id, int) else None,
+        ))
+    return facts
+
+
+def _paid_purchase_facts(db: Session, since: datetime) -> "list[admin_metrics.PurchaseFact]":
+    facts = []
+    for p in db.query(Purchase).filter(Purchase.payment_status == "paid").all():
+        paid_at = p.purchased_at or p.granted_at or p.created_at
+        if paid_at is None or paid_at < since:
+            continue
+        facts.append(admin_metrics.PurchaseFact(
+            paid_at=paid_at, amount_cents=p.amount_paid if p.amount_paid is not None else p.amount,
+            credits_purchased=p.credits_purchased or 0,
+            credits_granted=p.credits_granted or p.credits_purchased or 0, user_id=p.user_id))
+    return facts
+
+
+@app.get("/admin/overview", tags=["admin"])
+async def admin_overview(
+    days: int = Query(30, ge=1, le=365),
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
-    rows = (
-        db.query(Generation, User)
-        .join(User, Generation.user_id == User.id)
-        .order_by(Generation.created_at.desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
+    """The admin panel's first tab, all in EUR: cards for today / 7 days / 30
+    days, the daily series behind the charts, the framework split, failure and
+    retry rates, and the per-tier cost table (free plan calls counted with the
+    build they led to). See admin_metrics.overview."""
+    now = datetime.utcnow()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    since = min(today - timedelta(days=days - 1), now - timedelta(days=30))
+    users = db.query(User.created_at, User.is_admin).filter(User.created_at >= since).all()
+    return admin_metrics.overview(
+        _paid_purchase_facts(db, since), _generation_facts(db, since),
+        [(u.created_at, bool(u.is_admin)) for u in users], now, days=days,
+        plan_type=chat_store.PLAN_GENERATION_TYPE,
+        plan_ceiling_usd=usage_cost_usd(PLAN_MODEL, {"output_tokens": PLAN_MAX_TOKENS}),
     )
-    return [
-        {
-            "id": g.id,
-            "user_id": g.user_id,
-            "user_email": u.email,
-            "type": g.type,
-            "input_params": json.loads(g.input_params),
-            "output": json.loads(g.output) if g.output else None,
-            "model": g.model,
-            "tier": tier_for_model(g.model),
-            "credits_charged": g.credits_charged or 0,
-            "created_at": g.created_at.isoformat(),
-        }
-        for g, u in rows
-    ]
+
+
+def _user_id_query(needle: str) -> Optional[int]:
+    """'user:42' → 42 (the admin lists' way to search one account by id)."""
+    if needle.lower().startswith("user:") and needle[5:].strip().isdigit():
+        return int(needle[5:].strip())
+    return None
+
+
+_GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt"}
+
+
+def _generation_title(gen_type: str, params: dict) -> str:
+    if gen_type == "convert":
+        src, dst = params.get("from_framework"), params.get("to_framework")
+        return f"Convert {src} → {dst}" if src and dst else "Convert"
+    text = params.get("description") or params.get("text") or params.get("idea") or ""
+    if not text and isinstance(params.get("messages"), list) and params["messages"]:
+        text = (params["messages"][-1] or {}).get("content", "")
+    if text:
+        return script_title(text)
+    return gen_type.replace("_", " ").capitalize()
+
+
+@app.get("/admin/generations", tags=["admin"])
+async def admin_generations(
+    q: Optional[str] = Query(None, max_length=200),
+    type: Optional[str] = Query(None, max_length=40),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="^(ok|failed)$"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Recent generations, newest first, for the admin list. `q` searches:
+    '#123' a generation id, 'user:7' an account id, plain digits either, and
+    anything else the email (contains, any case). Free chat plans only appear
+    with type=chat_plan. Rows carry the API cost in EUR, never the output."""
+    query = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
+                      Generation.model, Generation.token_usage, Generation.credits_charged,
+                      Generation.input_params, Generation.output.is_(None).label("failed"),
+                      Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
+             .join(User, User.id == Generation.user_id))
+    if type:
+        query = query.filter(Generation.type == type)
+    else:
+        query = query.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE)
+    if status_filter == "failed":
+        query = query.filter(Generation.output.is_(None))
+    elif status_filter == "ok":
+        query = query.filter(Generation.output.isnot(None))
+    needle = (q or "").strip()
+    user_id = _user_id_query(needle)
+    if needle.startswith("#") and needle[1:].isdigit():
+        query = query.filter(Generation.id == int(needle[1:]))
+    elif user_id is not None:
+        query = query.filter(Generation.user_id == user_id)
+    elif needle.isdigit():
+        query = query.filter(or_(Generation.id == int(needle), Generation.user_id == int(needle)))
+    elif needle:
+        query = query.filter(User.email.icontains(needle, autoescape=True))
+    rows = (query.order_by(Generation.created_at.desc(), Generation.id.desc())
+            .offset(offset).limit(limit + 1).all())
+    items = []
+    for r in rows[:limit]:
+        params = _json_dict(r.input_params)
+        tier = tier_for_model(r.model)
+        kind = _GENERATION_KINDS.get(r.type) or (
+            ("Update" if params.get("edit") else "Build") if r.type == "script" else r.type.capitalize())
+        items.append({
+            "id": r.id,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "user_id": r.user_id,
+            "user_email": r.email,
+            "type": r.type,
+            "kind": kind,
+            "title": _generation_title(r.type, params),
+            "tier": tier,
+            "tier_label": TIERS.get(tier, {}).get("label") if tier else None,
+            "model": r.model,
+            "framework": admin_metrics.normalize_framework(params.get("framework") or params.get("to_framework")),
+            "status": "failed" if r.failed else "ok",
+            "retried": bool(r.retried) and not r.failed,
+            "credits_charged": r.credits_charged or 0,
+            "api_cost_eur": round(usage_cost_usd(r.model, _json_dict(r.token_usage) or None)
+                                  * admin_metrics.USD_TO_EUR, 4),
+            "conversation_id": params.get("conversation_id"),
+        })
+    return {"items": items, "has_more": len(rows) > limit}
+
+
+@app.get("/admin/payments", tags=["admin"])
+async def admin_payments(
+    q: Optional[str] = Query(None, max_length=200),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="^(paid|pending)$"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Checkouts, newest first: paid ones and ones opened but never paid
+    (pending). `q` searches 'user:7', an email (contains, any case), a purchase
+    id (prefix) or a Stripe checkout session / payment intent id. EUR."""
+    query = db.query(Purchase, User.email).outerjoin(User, User.id == Purchase.user_id)
+    if status_filter:
+        query = query.filter(Purchase.payment_status == status_filter)
+    needle = (q or "").strip()
+    user_id = _user_id_query(needle)
+    if user_id is not None:
+        query = query.filter(Purchase.user_id == user_id)
+    elif needle:
+        query = query.filter(or_(
+            User.email.icontains(needle, autoescape=True),
+            Purchase.id.startswith(needle, autoescape=True),
+            Purchase.stripe_session_id == needle,
+            Purchase.stripe_payment_intent_id == needle,
+        ))
+    rows = (query.order_by(Purchase.created_at.desc(), Purchase.id.desc())
+            .offset(offset).limit(limit + 1).all())
+    items = []
+    for p, email in rows[:limit]:
+        paid_cents = p.amount_paid if p.amount_paid is not None else p.amount
+        items.append({
+            "id": p.id,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "paid_at": (p.purchased_at or p.granted_at).isoformat() if (p.purchased_at or p.granted_at) else None,
+            "user_id": p.user_id,
+            "user_email": email,
+            "pack": p.pack,
+            "pack_label": CREDIT_PACKS.get(p.pack, {}).get("label", p.pack),
+            "credits_purchased": p.credits_purchased,
+            "bonus_credits": p.bonus_credits or 0,
+            "credits_granted": p.credits_granted or 0,
+            "amount_eur": round((paid_cents or 0) / 100, 2),
+            "currency": (p.paid_currency or p.currency or "").upper(),
+            "presentment": ({"amount": p.presentment_amount, "currency": (p.presentment_currency or "").upper()}
+                            if p.presentment_amount is not None else None),
+            "status": p.payment_status,
+            "stripe_session_id": p.stripe_session_id,
+            "stripe_payment_intent_id": p.stripe_payment_intent_id,
+        })
+    return {"items": items, "has_more": len(rows) > limit}
 
 
 @app.get("/admin/feedback", tags=["admin"])
