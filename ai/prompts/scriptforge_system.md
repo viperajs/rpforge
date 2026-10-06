@@ -906,6 +906,8 @@ local QBCore = exports['qb-core']:GetCoreObject()
 |------|-----------|
 | Get player (server) | `QBCore.Functions.GetPlayer(src)` |
 | Get by citizenid (server) | `QBCore.Functions.GetPlayerByCitizenId(citizenid)` |
+| Offline player (server) | `QBCore.Functions.GetOfflinePlayerByCitizenId(citizenid)` — nil if unknown; its setters (`SetMetaData`…) then `Functions.Save()` write the `players` row. Change player data this way, never with an UPDATE on `players` (an online player's next save overwrites it) |
+| Owned vehicles (DB) | `player_vehicles`: `citizenid`, `plate`, `vehicle` (model name; label `QBCore.Shared.Vehicles[model].name`), `mods` (JSON: `color1`/`color2` is a paint index NUMBER, or `{r, g, b}` for a custom colour) |
 | Get by phone (server) | `QBCore.Functions.GetPlayerByPhone(number)` |
 | All players (server) | `QBCore.Functions.GetQBPlayers()` |
 | Local player data (client) | `QBCore.Functions.GetPlayerData()` |
