@@ -1,6 +1,6 @@
 """In-memory fixed-window rate limiting.
 
-No external dependency (keeps the stack minimal and Python 3.9-compatible). The
+No external dependency (keeps the stack minimal). The
 counters live in-process, so they:
   - reset on restart (acceptable for launch — abuse windows are short), and
   - are per-worker (run a single worker, or move to Redis, for hard multi-worker

@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
 from urllib.parse import urlsplit
+from contextlib import asynccontextmanager
 import io
 import json
 import logging
@@ -94,7 +95,14 @@ LAUNCH_BONUS_CREDITS = int(os.getenv("LAUNCH_BONUS_CREDITS", "3"))
 
 load_dotenv()
 
-app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs")
+@asynccontextmanager
+async def lifespan(_app):
+    """Startup: create new tables and run the additive migrations (models.py)."""
+    create_tables()
+    yield
+
+
+app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs", lifespan=lifespan)
 
 # Localhost dev origins are only allowed outside production. In production
 # (RPFORGE_ENV != "development") CORS is restricted to the explicit CORS_ORIGINS
@@ -176,6 +184,15 @@ class BodySizeLimit:
 # headers from the layers around it.
 app.add_middleware(BodySizeLimit)
 
+def _route_path(request: Request) -> str:
+    """The path the request was routed by. Every path-based check here reads
+    this, never request.url.path: Starlette rebuilds request.url from the Host
+    header, so a client could make it say /health while the router serves
+    another route (the "BadHost" advisory, fixed in Starlette 1.3 — this keeps
+    the checks safe whatever the version)."""
+    return request.scope.get("path") or "/"
+
+
 # Not counted by the per-IP API limit: the liveness probe and Stripe's webhook
 # deliveries (their own retries must never be refused).
 _RATE_LIMIT_EXEMPT = frozenset({"/health", "/stripe/webhook"})
@@ -186,7 +203,7 @@ async def api_rate_limit(request: Request, call_next):
     """Every request, per IP (rate_limit.api_limiter): a ceiling under the
     specific login/signup/generation limits. Looked up on rate_limit at call
     time so tests can swap the limiter."""
-    if request.method != "OPTIONS" and request.url.path not in _RATE_LIMIT_EXEMPT:
+    if request.method != "OPTIONS" and _route_path(request) not in _RATE_LIMIT_EXEMPT:
         ok, retry = rate_limit.api_limiter.check(f"ip:{client_ip(request)}")
         if not ok:
             return JSONResponse(status_code=429, headers={"Retry-After": str(retry)},
@@ -225,7 +242,7 @@ def _origin_allowed(origin: str) -> bool:
 
 @app.middleware("http")
 async def csrf_origin_guard(request: Request, call_next):
-    if request.method in _STATE_CHANGING and request.url.path not in _CSRF_EXEMPT:
+    if request.method in _STATE_CHANGING and _route_path(request) not in _CSRF_EXEMPT:
         origin = request.headers.get("origin")
         if origin is None and request.headers.get("referer"):
             origin = _origin_of(request.headers["referer"])
@@ -261,11 +278,12 @@ async def security_headers(request: Request, call_next):
     h["X-XSS-Protection"] = "0"
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     h["Cross-Origin-Opener-Policy"] = "same-origin"
-    if request.url.path not in _DOCS_PATHS:
+    path = _route_path(request)
+    if path not in _DOCS_PATHS:
         h["Content-Security-Policy"] = _API_CSP
     if not _is_dev or request.url.scheme == "https":
         h["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
-    if request.url.path.startswith(_NO_STORE_PREFIXES) and "cache-control" not in h:
+    if path.startswith(_NO_STORE_PREFIXES) and "cache-control" not in h:
         h["Cache-Control"] = "no-store"
     return response
 
@@ -294,10 +312,6 @@ async def health():
     """
     return {"ok": True}
 
-
-@app.on_event("startup")
-async def startup():
-    create_tables()
 
 
 # Generation guard: per-user + per-IP rate limit, then require a verified email.
@@ -2951,7 +2965,8 @@ def _require_admin(
             {AdminSession.last_seen_at: now}, synchronize_session=False)
     request.state.admin_session = session
     if request.method == "GET":
-        line = f"GET {request.url.path}" + (f"?{request.url.query}" if request.url.query else "")
+        query = request.scope.get("query_string", b"").decode("latin-1")
+        line = f"GET {_route_path(request)}" + (f"?{query}" if query else "")
         _log_admin_action(db, request, current_user.id, "view", reason=line[:500])
     db.commit()
     return current_user

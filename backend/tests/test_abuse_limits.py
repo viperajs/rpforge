@@ -207,6 +207,15 @@ class ApiRateLimitTest(_ApiCase):
             self.get("/credits/packs")
         self.assertEqual(self.get("/credits/packs", ip="198.51.100.4").status_code, 200)
 
+    def test_a_forged_host_header_cannot_dress_a_request_up_as_health(self):
+        # Starlette rebuilds request.url from the Host header (the "BadHost"
+        # advisory); the exemption must follow the path the request was routed by.
+        for host in ("testserver/health?", "testserver/health#", "x/stripe/webhook?"):
+            rate_limit.api_limiter.reset()
+            codes = [self.client.get("/credits/packs", headers={"CF-Connecting-IP": "203.0.113.7", "Host": host}).status_code
+                     for _ in range(4)]
+            self.assertEqual(codes[3], 429, (host, codes))
+
     def test_health_webhook_and_preflight_are_never_limited(self):
         for _ in range(6):
             self.assertEqual(self.get("/health").status_code, 200)
