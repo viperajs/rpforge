@@ -1,0 +1,65 @@
+/** Number formatting and chart scales for the admin panel. Pure — no imports —
+ * so tests/adminFormat.test.mjs can load it straight into node. */
+
+const MINUS = '−';
+
+/** Euros: cents for whole amounts, a third decimal below €1 (per-generation
+ * costs like €0.153 would otherwise all read €0.15). */
+export function eur(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  const abs = Math.abs(value);
+  const digits = abs > 0 && abs < 1 ? 3 : 2;
+  const text = abs.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${value < 0 ? MINUS : ''}€${text}`;
+}
+
+/** A percentage already in 0–100, one decimal. */
+export function pct(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  return `${value.toFixed(1)}%`;
+}
+
+/** A 0–1 share as a whole percent. */
+export function share(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  return `${Math.round(value * 100)}%`;
+}
+
+export function num(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  return value.toLocaleString('en-US');
+}
+
+/** A y-axis from 0 to just above `maxValue` in round steps (1/2/5 × 10ⁿ), at
+ * most six intervals. `integer` keeps steps whole (counts never get 0.5). */
+export function niceScale(maxValue: number, integer = false): { max: number; ticks: number[] } {
+  if (!(maxValue > 0)) return integer ? { max: 1, ticks: [0, 1] } : { max: 1, ticks: [0, 0.5, 1] };
+  let step = Math.pow(10, Math.floor(Math.log10(maxValue))) / 10;
+  const multipliers = [1, 2, 5];
+  let i = 0;
+  while (Math.ceil(maxValue / (step * multipliers[i % 3])) > 6 || (integer && step * multipliers[i % 3] < 1)) {
+    i += 1;
+    if (i % 3 === 0) step *= 10;
+  }
+  const size = step * multipliers[i % 3];
+  const decimals = Math.max(0, -Math.floor(Math.log10(size) + 1e-9));
+  const count = Math.ceil(maxValue / size - 1e-9);
+  const ticks = Array.from({ length: count + 1 }, (_, k) => Number((k * size).toFixed(decimals)));
+  return { max: ticks[ticks.length - 1], ticks };
+}
+
+/** Which day indexes get an x-axis label: the first and last always, evenly
+ * spaced in between, never more than `max`. */
+export function dayTicks(days: string[], max: number): number[] {
+  const n = days.length;
+  if (n <= max) return days.map((_, i) => i);
+  const step = (n - 1) / (max - 1);
+  return Array.from(new Set(Array.from({ length: max }, (_, i) => Math.round(i * step))));
+}
+
+/** '2026-10-06' → 'Oct 6'. The date is a UTC calendar day from the server;
+ * read it as such so no timezone moves it to the day before. */
+export function shortDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}

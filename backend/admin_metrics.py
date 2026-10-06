@@ -528,6 +528,24 @@ def overview(
         "retry_rate": round(retried / delivered, 4) if delivered else None,
     }
 
+    # Where the window's API money went: delivered runs per tier, failed runs,
+    # free plans. Disjoint buckets, biggest first, empty ones left out.
+    sources: Dict[str, float] = {}
+    for g in window:
+        if g.type == plan_type:
+            key = "plans"
+        elif g.failed:
+            key = "failed"
+        else:
+            key = tier_for_model(g.model) or "other"
+        sources[key] = sources.get(key, 0.0) + cost[g.id]
+    source_labels = {**{k: cfg["label"] for k, cfg in TIERS.items()},
+                     "failed": "Failed runs", "plans": "Free plans", "other": "Other models"}
+    spent = sum(sources.values())
+    cost_split = [{"key": k, "label": source_labels.get(k, k), "cost_eur": _round(v),
+                   "share": round(v / spent, 4) if spent else 0.0}
+                  for k, v in sorted(sources.items(), key=lambda kv: -kv[1]) if v > 0]
+
     attributed, calls, plan_cost, used = _attribute_plans(window, cost, plan_type)
     plans = {
         "calls": calls,
@@ -548,6 +566,7 @@ def overview(
         "daily": daily,
         "frameworks": frameworks,
         "reliability": reliability,
+        "cost_split": cost_split,
         "tiers": _tier_rows(window, cost, attributed, plan_type, usd_to_eur, plan_ceiling_usd),
         "plans": plans,
     }

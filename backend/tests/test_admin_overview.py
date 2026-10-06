@@ -242,6 +242,21 @@ class SeriesAndSplitTest(unittest.TestCase):
         split = {r["framework"]: r["generations"] for r in overview(gens=gens)["frameworks"]}
         self.assertEqual(split, {"QBCore": 2, "ESX": 1, "Qbox": 1, "Other": 1})
 
+    def test_api_cost_split_by_source(self):
+        t = NOW - timedelta(days=1)
+        gens = [gen(t, out=10_000),                                   # Standard, delivered: €0.09
+                gen(t, out=5_000, failed=True),                       # a failed run: €0.045
+                gen(t, model=OPUS55, out=50_000, credits=8),          # RPForge 2.0: €0.90
+                plan(t, conv=1)]                                      # a free plan: €0.027
+        rows = overview(gens=gens)["cost_split"]
+        self.assertEqual([r["key"] for r in rows], ["pro", "standard", "failed", "plans"])   # biggest first
+        split = {r["key"]: r["cost_eur"] for r in rows}
+        self.assertAlmostEqual(split["pro"], 0.90, places=4)
+        self.assertAlmostEqual(split["standard"], 0.09, places=4)
+        self.assertAlmostEqual(split["failed"], 0.045, places=4)
+        self.assertAlmostEqual(split["plans"], 0.027, places=4)
+        self.assertAlmostEqual(sum(r["share"] for r in rows), 1.0, places=3)
+
     def test_failure_and_retry_rates(self):
         t = NOW - timedelta(days=1)
         gens = [gen(t), gen(t), gen(t), gen(t, retried=True), gen(t, failed=True), plan(t, conv=2)]
