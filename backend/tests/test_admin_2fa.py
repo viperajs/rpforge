@@ -26,6 +26,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -98,6 +99,20 @@ class SecretAtRestTest(unittest.TestCase):
 
     def test_unreadable_secret_is_none(self):
         self.assertIsNone(sec.decrypt_secret("not-a-fernet-token"))
+
+    def test_any_long_random_admin_mfa_key_works_and_is_its_own_key(self):
+        secret = sec.new_totp_secret()
+        with mock.patch.dict(os.environ, {"ADMIN_MFA_KEY": "Kq3v" * 10}):   # e.g. Render's generateValue
+            stored = sec.encrypt_secret(secret)
+            self.assertEqual(sec.decrypt_secret(stored), secret)
+        with mock.patch.dict(os.environ, {"ADMIN_MFA_KEY": "Zt9w" * 10}):
+            self.assertIsNone(sec.decrypt_secret(stored))                   # another key can't read it
+        self.assertIsNone(sec.decrypt_secret(stored))                       # nor the JWT_SECRET-derived one
+
+    def test_short_admin_mfa_key_is_refused(self):
+        with mock.patch.dict(os.environ, {"ADMIN_MFA_KEY": "too-short"}):
+            with self.assertRaises(RuntimeError):
+                sec.encrypt_secret(sec.new_totp_secret())
 
 
 class BackupCodeTest(unittest.TestCase):

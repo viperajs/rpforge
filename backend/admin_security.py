@@ -123,17 +123,14 @@ def qr_svg_data_uri(text: str) -> str:
 # ─── Keys: the secret at rest, backup-code HMACs ─────────────────────────────
 
 def _master_key() -> bytes:
+    """ADMIN_MFA_KEY — any random string of 32+ characters (Render's
+    generateValue, or `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`)
+    — else JWT_SECRET. Either way it is hashed into the key material."""
     explicit = os.getenv("ADMIN_MFA_KEY")
     if explicit:
-        try:
-            raw = base64.urlsafe_b64decode(explicit.encode())
-        except (ValueError, TypeError) as exc:
-            raise RuntimeError("ADMIN_MFA_KEY must be a urlsafe-base64 32-byte key "
-                               "(python3 -c \"from cryptography.fernet import Fernet; "
-                               "print(Fernet.generate_key().decode())\")") from exc
-        if len(raw) != 32:
-            raise RuntimeError("ADMIN_MFA_KEY must decode to 32 bytes")
-        return raw
+        if len(explicit) < 32:
+            raise RuntimeError("ADMIN_MFA_KEY must be a random string of at least 32 characters")
+        return hashlib.sha256(b"rpforge-admin-mfa-key:" + explicit.encode()).digest()
     from auth import JWT_SECRET
     return hashlib.sha256(b"rpforge-admin-mfa-v1:" + JWT_SECRET.encode()).digest()
 

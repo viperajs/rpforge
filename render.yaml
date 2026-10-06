@@ -51,6 +51,15 @@ services:
         value: https://rpforge-backend.onrender.com
       - key: CORS_ORIGINS
         value: https://rpforge-frontend.onrender.com
+      # Cloudflare (in front of every onrender.com service) sends the visitor's
+      # real IP here; per-IP limits and the audit log use it. Check it in
+      # Admin → Security → Connection check after a deploy.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Encrypts the admins' authenticator secrets. Must exist before the first
+      # admin turns 2FA on (see backend/.env.example).
+      - key: ADMIN_MFA_KEY
+        generateValue: true
       # --- secrets: pasted on first apply -------------------------------------
       - key: ANTHROPIC_API_KEY
         sync: false
