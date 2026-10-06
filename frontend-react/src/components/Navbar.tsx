@@ -5,10 +5,13 @@ import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
 
-const LINKS: { to: string; label: string; end?: boolean }[] = [
+const LINKS: { to: string; label: string; end?: boolean; neverActive?: boolean }[] = [
+  { to: '/', label: 'Home', end: true },
   { to: '/scriptforge', label: 'ScriptForge' },
-  // Opens the chat in Convert mode — the converter has no page of its own.
-  { to: '/scriptforge?mode=convert', label: 'Convert', end: true },
+  // Opens the chat in Convert mode — the converter has no page of its own. The
+  // chat drops ?mode= once it has switched, so the URL can't tell the modes
+  // apart: ScriptForge stays the highlighted link in both.
+  { to: '/scriptforge?mode=convert', label: 'Convert', neverActive: true },
   { to: '/pricing', label: 'Pricing' },
 ];
 
@@ -70,7 +73,7 @@ export default function Navbar() {
   // Route change closes the drawer — otherwise it stays over the new page.
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
-  const navCls = ({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'active' : ''}`;
+  const tabCls = ({ isActive }: { isActive: boolean }) => `nav-tab ${isActive ? 'active' : ''}`;
   const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
 
   return (
@@ -78,16 +81,17 @@ export default function Navbar() {
       <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
         <div className="page flex h-16 items-center gap-3">
           <Link to="/" className="brand-link flex items-center gap-2 min-w-0 mr-2" aria-label="RP Forge home">
-            <span className="font-bold text-lg sm:text-xl tracking-tight text-gradient font-display whitespace-nowrap">
+            <span className="font-bold text-xl sm:text-[22px] tracking-tight text-gradient font-display whitespace-nowrap">
               RP Forge
             </span>
             <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>
           </Link>
 
           {/* Full nav from md up; below that it lives in the drawer. */}
-          <div className="hidden md:flex items-center gap-1">
+          <div className="hidden md:flex self-stretch items-stretch">
+            <span className="my-auto mr-3 h-6 w-px bg-line-strong" aria-hidden="true" />
             {LINKS.map((l) => (
-              <NavLink key={l.to} to={l.to} className={l.end ? () => 'nav-link' : navCls}>{l.label}</NavLink>
+              <NavLink key={l.to} to={l.to} end={l.end} className={l.neverActive ? 'nav-tab' : tabCls}>{l.label}</NavLink>
             ))}
           </div>
 
@@ -126,7 +130,7 @@ export default function Navbar() {
           <div id="mobile-nav" className="md:hidden border-t border-line bg-bg">
             <div className="page py-3 flex flex-col gap-1">
               {LINKS.map((l) => (
-                <NavLink key={l.to} to={l.to} className={l.end ? () => 'mobile-nav-link' : mobileCls}>{l.label}</NavLink>
+                <NavLink key={l.to} to={l.to} end={l.end} className={l.neverActive ? 'mobile-nav-link' : mobileCls}>{l.label}</NavLink>
               ))}
               <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">
                 {user ? (
