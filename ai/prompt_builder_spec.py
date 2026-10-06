@@ -270,6 +270,15 @@ Access itself is the thing being protected. The prompt you write MUST state:
 - config.lua entries for the job name, minimum grade and any coordinates.
 - 2-3 edge cases (target player disconnects, actor changes job mid-action,
   two officers acting on the same target).
+- For a records tool (MDT, dispatch, case files): read people and vehicles
+  from the framework's own tables, which hold offline players too (QBCore and
+  Qbox `players` charinfo/metadata and `player_vehicles`; ESX `users` and
+  `owned_vehicles`), never a copy seeded on spawn; list every table the
+  resource creates on start; give every field it shows a write path and who
+  may use it; make "only one" records a unique key (a check-then-insert in a
+  transaction lets two concurrent inserts both pass); have each write answer
+  the client with its result; and render every stored value as text in the
+  NUI, never as HTML.
 
 Only include an "Items involved" section if the tool genuinely gives or takes
 inventory items. Only require money handling if money genuinely moves.""",

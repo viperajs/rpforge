@@ -93,6 +93,8 @@ class DetectFrameworkTest(unittest.TestCase):
 class DetectNeedsTest(unittest.TestCase):
     def test_nui_keyword(self):
         self.assertTrue(detect_needs("a menu to pick vehicles")["nui"])
+        # An MDT is always a panel: "police mdt" once planned with no Look & feel.
+        self.assertTrue(detect_needs("make a police mdt")["nui"])
 
     def test_no_nui_wins_over_keyword(self):
         needs = detect_needs("a vehicle menu but no NUI, chat command only")
