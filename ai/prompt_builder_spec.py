@@ -306,9 +306,16 @@ Small and self-contained. The prompt you write MUST state:
   `provide 'chat'`, keeps its API (`chat:addMessage`, `chat:addSuggestion(s)`,
   `chat:removeSuggestion`, `chat:addTemplate`, `chat:clear`, the cancelable
   `chatMessage` server event, typed /commands run with ExecuteCommand, and
-  suggestions for every registered command) so other resources keep working,
-  and says to stop `chat`. Say which, who sees plain text typed without a /,
-  and that every message is rendered as text, never HTML.
+  suggestions for every registered command the player may run, i.e.
+  restricted ones filtered by `IsPlayerAceAllowed(src, 'command.' .. name)`)
+  so other resources keep working, and says to replace `ensure chat` with it
+  in server.cfg. Say which, who sees plain text typed without a /, that
+  listeners cancel `chatMessage` with CancelEvent() (checked with
+  WasEventCanceled(), never a return value), that a spam limit applies only
+  to plain text and the resource's own commands, that `chat:addTemplate`
+  markup is rendered as given while every argument is escaped, and that
+  every message is otherwise rendered as text, never HTML. The chat box sits
+  top-left like the default chat, never bottom-left (the minimap).
 
 Do not add an "Items involved" section, money handling, a job gate, or
 server-side validation unless the command actually moves money or items or

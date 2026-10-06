@@ -53,7 +53,10 @@ class ClassificationTest(unittest.TestCase):
         # on IsPlayerAceAllowed('group.admin'), a principal, not an ace.
         prompt = " ".join(build_system_prompt(UTILITY, "QBCore").split())
         for needle in ("`provide 'chat'`", "`chat_theme`", "who sees plain text typed without a /",
-                       "never test `'group.admin'`", "qb-core registers `/ooc`"):
+                       "never test `'group.admin'`", "qb-core registers `/ooc`",
+                       "cancel `chatMessage` with CancelEvent()", "replace `ensure chat`",
+                       "only to plain text and the resource's own commands",
+                       "never bottom-left (the minimap)"):
             self.assertIn(needle, prompt)
 
     def test_tablet_ui_holding_animation(self):
