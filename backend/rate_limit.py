@@ -82,6 +82,9 @@ heartbeat_limiter = RateLimiter(_int_env("RL_HEARTBEAT_MAX", 60), _int_env("RL_H
 # link's token is the only credential — so per-IP. Answering takes two calls;
 # 30/hour leaves room for retries and a shared network.
 survey_limiter = RateLimiter(_int_env("RL_SURVEY_MAX", 30), _int_env("RL_SURVEY_WINDOW", 3600), "survey")
+# Admin 2FA (setup, unlock, re-auth): per IP, on top of the per-admin lockout
+# (lockout.py) that refuses codes after repeated wrong ones.
+admin_2fa_limiter = RateLimiter(_int_env("RL_ADMIN_2FA_MAX", 30), _int_env("RL_ADMIN_2FA_WINDOW", 600), "admin-2fa")
 
 
 def _deny(retry_after: int, scope: str):
@@ -132,6 +135,12 @@ def limit_survey(request: Request) -> None:
     ok, retry = survey_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "survey requests")
+
+
+def limit_admin_2fa(request: Request) -> None:
+    ok, retry = admin_2fa_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "two-factor attempts")
 
 
 def make_deploy_limiter():

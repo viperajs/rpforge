@@ -1,9 +1,106 @@
-import { apiFetch } from './api';
+import { ApiError, apiFetch } from './api';
 
-/** Every admin API call goes through here, so the admin session (2FA) header
- * has one place to live. */
-export function adminFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  return apiFetch<T>(path, init);
+// ─── Admin session (two-factor) ──────────────────────────────────────────────
+//
+// /admin routes need, next to the login token, an admin session opened with an
+// authenticator code (backend main._require_admin). Its token lives in
+// sessionStorage — this tab only, gone when the tab closes — and travels as
+// X-Admin-Session. The server ends it after 15 idle minutes or 8 hours.
+
+const SESSION_KEY = 'rpforge_admin_session';
+type LockListener = (reason: 'required' | 'expired') => void;
+const lockListeners = new Set<LockListener>();
+let reauthHandler: (() => Promise<boolean>) | null = null;
+
+export function adminToken(): string | null {
+  try { return sessionStorage.getItem(SESSION_KEY); } catch { return null; }
+}
+
+export function setAdminToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(SESSION_KEY, token);
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch { /* private mode: the session simply lasts as long as this page */ }
+}
+
+/** Called when the server says the admin session is missing or over. */
+export function onAdminLocked(fn: LockListener): () => void {
+  lockListeners.add(fn);
+  return () => { lockListeners.delete(fn); };
+}
+
+/** The panel registers how to ask for a fresh code (the re-auth dialog). */
+export function setReauthHandler(fn: (() => Promise<boolean>) | null): void {
+  reauthHandler = fn;
+}
+
+function errorCode(err: unknown): string | undefined {
+  return err instanceof ApiError ? err.body?.detail?.error : undefined;
+}
+
+/** Every admin API call goes through here: it sends the admin session, locks
+ * the panel when the server ends the session, and — for money and access
+ * actions — asks for a fresh code once and retries. */
+export async function adminFetch<T = any>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const token = adminToken();
+  try {
+    return await apiFetch<T>(path, {
+      ...init,
+      headers: { ...(init.headers || {}), ...(token ? { 'X-Admin-Session': token } : {}) },
+    });
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === 'admin_2fa_required' || code === 'admin_session_expired') {
+      setAdminToken(null);
+      lockListeners.forEach((fn) => fn(code === 'admin_session_expired' ? 'expired' : 'required'));
+    } else if (code === 'reauth_required' && !retried && reauthHandler && (await reauthHandler())) {
+      return adminFetch<T>(path, init, true);
+    }
+    throw err;
+  }
+}
+
+/** Close the admin session on the server too (lock button, logging out). */
+export async function endAdminSession(): Promise<void> {
+  if (!adminToken()) return;
+  try { await adminFetch('/admin/2fa/logout', { method: 'POST' }); } catch { /* already over */ }
+  setAdminToken(null);
+}
+
+export interface TwoFactorStatus {
+  enrolled: boolean;
+  enrolled_at: string | null;
+  readable: boolean;
+  backup_codes_left: number;
+  session: { expires_at: string; idle_expires_at: string; reauth_until: string | null } | null;
+  idle_minutes: number;
+  max_hours: number;
+  reauth_minutes: number;
+}
+
+export interface AdminAuditRow {
+  id: number;
+  actor_id: number;
+  actor_email: string | null;
+  target_user_id: number | null;
+  target_email: string | null;
+  action: string;
+  amount: number | null;
+  reason: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string | null;
+}
+
+export interface AdminSessionRow {
+  id: number;
+  current: boolean;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  idle_expires_at: string;
 }
 
 // ─── /admin/overview ─────────────────────────────────────────────────────────

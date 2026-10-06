@@ -21,10 +21,12 @@ logging.basicConfig(level=logging.INFO)
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
-    GenerationFeedback, ProductSurvey,
+    GenerationFeedback, ProductSurvey, AdminMfa, AdminSession,
     get_db, create_tables,
 )
 import admin_metrics
+import admin_security
+import lockout
 import chat_store
 import feedback_store
 from auth import (
@@ -53,6 +55,7 @@ from security import is_valid_email, is_disposable_email, normalize_email, clien
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
+    limit_admin_2fa,
 )
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
@@ -125,7 +128,8 @@ app.add_middleware(
     allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Stripe-Signature"],
+    # X-Admin-Session: the admin panel's 2FA session (see _require_admin).
+    allow_headers=["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"],
 )
 
 
@@ -2651,10 +2655,66 @@ async def survey_answer(
 
 # ─── Admin ────────────────────────────────────────────────────────────────────
 
-def _require_admin(current_user: User = Depends(get_current_user)):
+def _require_admin_user(current_user: User = Depends(get_current_user)) -> User:
+    """An admin account, before its 2FA: what the /admin/2fa/* sign-in steps need."""
     if not current_user.is_admin:
         raise HTTPException(status_code=403, detail="Admin only")
     return current_user
+
+
+def admin_session(request: Request, db: Session = Depends(get_db)) -> Optional[AdminSession]:
+    """The admin session the X-Admin-Session header names, or None. A separate
+    dependency so tests can stand in a session for their overridden admin."""
+    token = (request.headers.get("x-admin-session") or "").strip()
+    if not token or len(token) > 200:
+        return None
+    return (db.query(AdminSession)
+            .filter(AdminSession.token_hash == admin_security.hash_token(token)).first())
+
+
+def _admin_denied(error: str, message: str):
+    raise HTTPException(status_code=401, detail={"error": error, "message": message})
+
+
+def _require_admin(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session=Depends(admin_session),
+    db: Session = Depends(get_db),
+) -> User:
+    """Every /admin route: an admin account AND a live 2FA admin session that
+    belongs to it. A session ends after admin_security.IDLE_MINUTES without an
+    admin request or MAX_HOURS after it opened; each request moves the idle
+    clock. Page reads are written to the audit log ("view"); changes log their
+    own, more specific action."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    if session is None or session.user_id != current_user.id:
+        _admin_denied("admin_2fa_required", "Enter the code from your authenticator app to open the admin panel.")
+    now = admin_security.utcnow()
+    if admin_security.session_state(session.created_at, session.last_seen_at, now) != "ok":
+        if session.id is not None:
+            db.query(AdminSession).filter(AdminSession.id == session.id).delete(synchronize_session=False)
+            db.commit()
+        _admin_denied("admin_session_expired", "Your admin session timed out. Enter a new code to continue.")
+    if session.id is not None:
+        db.query(AdminSession).filter(AdminSession.id == session.id).update(
+            {AdminSession.last_seen_at: now}, synchronize_session=False)
+    request.state.admin_session = session
+    if request.method == "GET":
+        line = f"GET {request.url.path}" + (f"?{request.url.query}" if request.url.query else "")
+        _log_admin_action(db, request, current_user.id, "view", reason=line[:500])
+    db.commit()
+    return current_user
+
+
+def _require_admin_reauth(request: Request, admin: User = Depends(_require_admin)) -> User:
+    """Money and access actions (credit grants and corrections, trials, admin
+    rights, deleting a user, resetting 2FA) also need a code entered in the
+    last admin_security.REAUTH_MINUTES — a stolen session alone can't do them."""
+    if not admin_security.reauth_fresh(request.state.admin_session.reauth_at, admin_security.utcnow()):
+        _admin_denied("reauth_required", "Enter a fresh code from your authenticator app to confirm this.")
+    return admin
 
 
 class AddCreditsRequest(BaseModel):
@@ -2678,19 +2738,24 @@ class SurveySendRequest(BaseModel):
 
 def _log_admin_action(
     db: Session,
+    request: Optional[Request],
     actor_id: int,
     action: str,
     target_user_id: Optional[int] = None,
     amount: Optional[int] = None,
     reason: Optional[str] = None,
 ):
-    """Append an immutable audit record for a privileged admin mutation."""
+    """Append an immutable audit record: who (`actor_id`), what (`action`,
+    target, amount, reason), when, and from where (the request's IP and user
+    agent). The caller commits."""
     db.add(AdminAction(
         actor_id=actor_id,
         target_user_id=target_user_id,
         action=action,
         amount=amount,
         reason=(reason or None),
+        ip=client_ip(request) if request is not None else None,
+        user_agent=((request.headers.get("user-agent") or "")[:300] or None) if request is not None else None,
     ))
 
 
@@ -3183,6 +3248,7 @@ async def admin_survey(
 @app.post("/admin/survey/send", tags=["admin"])
 async def admin_survey_send(
     req: SurveySendRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_admin: User = Depends(_require_admin),
 ):
@@ -3216,7 +3282,7 @@ async def admin_survey_send(
             db.commit()
             failed.append(user_id)
             continue
-        _log_admin_action(db, actor_id=admin_id, action="send_survey", target_user_id=user_id)
+        _log_admin_action(db, request, admin_id, "send_survey", target_user_id=user_id)
         db.commit()
         sent.append(user_id)
     return {"sent": sent, "skipped": skipped, "failed": failed}
@@ -3225,17 +3291,16 @@ async def admin_survey_send(
 @app.post("/admin/add-credits", tags=["admin"])
 async def admin_add_credits(
     req: AddCreditsRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(_require_admin),
+    current_admin: User = Depends(_require_admin_reauth),
 ):
     user = db.query(User).filter(User.id == req.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.credits = max(0, (user.credits or 0) + req.credits)
-    _log_admin_action(
-        db, actor_id=current_admin.id, action="add_credits",
-        target_user_id=user.id, amount=req.credits, reason=req.reason,
-    )
+    _log_admin_action(db, request, current_admin.id, "add_credits",
+                      target_user_id=user.id, amount=req.credits, reason=req.reason)
     db.commit()
     return {"ok": True, "user_id": user.id, "credits": user.credits}
 
@@ -3243,8 +3308,9 @@ async def admin_add_credits(
 @app.post("/admin/grant-trial", tags=["admin"])
 async def admin_grant_trial(
     req: GrantTrialRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(_require_admin),
+    current_admin: User = Depends(_require_admin_reauth),
 ):
     """Give a tester a trial bucket: `credits` (1–10, default 5) Standard-only
     credits that expire after `days` (default 7). Once per user, ever — a second
@@ -3272,10 +3338,8 @@ async def admin_grant_trial(
         })
     note = f"{req.days} day{'s' if req.days != 1 else ''}, expires {expires_at.isoformat(timespec='minutes')} UTC"
     reason = (req.reason or "").strip()
-    _log_admin_action(
-        db, actor_id=current_admin.id, action="grant_trial",
-        target_user_id=user.id, amount=req.credits, reason=f"{note} — {reason}" if reason else note,
-    )
+    _log_admin_action(db, request, current_admin.id, "grant_trial", target_user_id=user.id,
+                      amount=req.credits, reason=f"{note} — {reason}" if reason else note)
     db.commit()
     return {"ok": True, "user_id": user.id, "email": user.email,
             "trial_credits": req.credits, "trial_expires_at": expires_at.isoformat()}
@@ -3284,8 +3348,9 @@ async def admin_grant_trial(
 @app.post("/admin/toggle-admin", tags=["admin"])
 async def admin_toggle_admin(
     req: ToggleAdminRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(_require_admin),
+    current_admin: User = Depends(_require_admin_reauth),
 ):
     if req.user_id == current_admin.id:
         raise HTTPException(status_code=400, detail="Cannot modify your own admin status")
@@ -3293,10 +3358,11 @@ async def admin_toggle_admin(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.is_admin = not user.is_admin
-    _log_admin_action(
-        db, actor_id=current_admin.id, action="toggle_admin",
-        target_user_id=user.id, amount=int(user.is_admin), reason=req.reason,
-    )
+    if not user.is_admin:
+        # Losing admin rights ends their admin sessions at once.
+        db.query(AdminSession).filter(AdminSession.user_id == user.id).delete(synchronize_session=False)
+    _log_admin_action(db, request, current_admin.id, "toggle_admin",
+                      target_user_id=user.id, amount=int(user.is_admin), reason=req.reason)
     db.commit()
     return {"ok": True, "user_id": user.id, "is_admin": user.is_admin}
 
@@ -3304,9 +3370,10 @@ async def admin_toggle_admin(
 @app.delete("/admin/users/{user_id}", tags=["admin"])
 async def admin_delete_user(
     user_id: int,
-    reason: str = "",
+    request: Request,
+    reason: str = Query("", max_length=500),
     db: Session = Depends(get_db),
-    current_admin: User = Depends(_require_admin),
+    current_admin: User = Depends(_require_admin_reauth),
 ):
     if user_id == current_admin.id:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
@@ -3334,43 +3401,362 @@ async def admin_delete_user(
     if visit_ids:
         db.query(SiteEvent).filter(SiteEvent.session_id.in_(visit_ids)).delete(synchronize_session=False)
     db.query(SiteSession).filter(SiteSession.user_id == user_id).delete(synchronize_session=False)
+    # An admin's authenticator and sessions go with the account.
+    db.query(AdminMfa).filter(AdminMfa.user_id == user_id).delete(synchronize_session=False)
+    db.query(AdminSession).filter(AdminSession.user_id == user_id).delete(synchronize_session=False)
     db.delete(user)
-    _log_admin_action(
-        db, actor_id=current_admin.id, action="delete_user",
-        target_user_id=user_id, reason=reason,
-    )
+    _log_admin_action(db, request, current_admin.id, "delete_user", target_user_id=user_id, reason=reason)
     db.commit()
     return {"ok": True}
 
 
 @app.get("/admin/actions", tags=["admin"])
 async def admin_actions(
-    limit: int = 100,
-    offset: int = 0,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    kind: Optional[str] = Query(None, pattern="^(changes|security|views)$"),
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
-    """Read the admin audit trail, most recent first."""
-    limit = max(1, min(limit, 500))
-    rows = (
-        db.query(AdminAction)
-        .order_by(AdminAction.created_at.desc())
-        .offset(max(0, offset))
-        .limit(limit)
-        .all()
-    )
+    """The admin audit trail, newest first: who did what, when, from which IP.
+    `kind`: changes (everything but page reads and sign-in steps), security
+    (2FA and re-auth events) or views (page reads); all of it when omitted."""
+    query = db.query(AdminAction)
+    security_actions = AdminAction.action.like("2fa%") | AdminAction.action.like("reauth%")
+    if kind == "views":
+        query = query.filter(AdminAction.action == "view")
+    elif kind == "security":
+        query = query.filter(security_actions)
+    elif kind == "changes":
+        query = query.filter(AdminAction.action != "view", ~security_actions)
+    rows = query.order_by(AdminAction.id.desc()).offset(offset).limit(limit).all()
+    ids = {a.actor_id for a in rows} | {a.target_user_id for a in rows if a.target_user_id is not None}
+    emails = dict(db.query(User.id, User.email).filter(User.id.in_(ids)).all()) if ids else {}
     return [
         {
             "id": a.id,
             "actor_id": a.actor_id,
+            "actor_email": emails.get(a.actor_id),
             "target_user_id": a.target_user_id,
+            "target_email": emails.get(a.target_user_id),
             "action": a.action,
             "amount": a.amount,
             "reason": a.reason,
+            "ip": a.ip,
+            "user_agent": a.user_agent,
             "created_at": a.created_at.isoformat() if a.created_at else None,
         }
         for a in rows
     ]
+
+
+# ─── Admin two-factor authentication ──────────────────────────────────────────
+#
+# Setting up: POST /admin/2fa/setup with the account password → secret + QR;
+# POST /admin/2fa/confirm with the first code → backup codes (shown once) and
+# an admin session. After that every visit unlocks with POST /admin/2fa/verify.
+# The browser keeps the session token in sessionStorage and sends it as
+# X-Admin-Session. See admin_security for the rules and timeouts.
+
+class TwoFactorPasswordRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class TwoFactorCodeRequest(BaseModel):
+    code: Optional[str] = Field(default=None, max_length=16)
+    backup_code: Optional[str] = Field(default=None, max_length=32)
+
+
+class TwoFactorResetRequest(BaseModel):
+    user_id: int
+
+
+_ADMIN_LOCK_RULES = [
+    (admin_security.MAX_FAILURES, timedelta(minutes=admin_security.LOCK_MINUTES)),
+    (admin_security.DAILY_MAX_FAILURES, timedelta(days=1)),
+]
+
+
+def _refuse_if_locked(db: Session, kind: str, user: User, now: datetime) -> None:
+    wait = lockout.retry_after(db, kind, str(user.id), now, _ADMIN_LOCK_RULES)
+    if wait:
+        raise HTTPException(status_code=429, headers={"Retry-After": str(wait)}, detail={
+            "error": "locked",
+            "message": f"Too many wrong attempts. Try again in {max(1, round(wait / 60))} minute(s).",
+            "retry_after": wait,
+        })
+
+
+def _wrong(db: Session, request: Request, user: User, kind: str, action: str, now: datetime, message: str):
+    lockout.record_failure(db, kind, str(user.id), client_ip(request), now)
+    _log_admin_action(db, request, user.id, action)
+    db.commit()
+    raise HTTPException(status_code=401, detail={"error": "wrong_code", "message": message})
+
+
+def _session_view(session: AdminSession, now: datetime) -> dict:
+    hard_end, idle_end = admin_security.session_deadlines(session.created_at, session.last_seen_at)
+    fresh = admin_security.reauth_fresh(session.reauth_at, now)
+    reauth_until = session.reauth_at + timedelta(minutes=admin_security.REAUTH_MINUTES) if fresh else None
+    return {
+        "expires_at": hard_end.isoformat(),
+        "idle_expires_at": idle_end.isoformat(),
+        "reauth_until": reauth_until.isoformat() if reauth_until else None,
+    }
+
+
+def _start_admin_session(db: Session, request: Request, user: User, now: datetime) -> dict:
+    """Open an admin session (a fresh code counts as re-auth too) and drop this
+    admin's expired ones. Returns what the browser needs."""
+    for old in db.query(AdminSession).filter(AdminSession.user_id == user.id).all():
+        if admin_security.session_state(old.created_at, old.last_seen_at, now) != "ok":
+            db.delete(old)
+    token = admin_security.new_session_token()
+    session = AdminSession(user_id=user.id, token_hash=admin_security.hash_token(token), created_at=now,
+                           last_seen_at=now, reauth_at=now, ip=client_ip(request),
+                           user_agent=(request.headers.get("user-agent") or "")[:300] or None)
+    db.add(session)
+    return {"admin_token": token, "session": _session_view(session, now)}
+
+
+def _check_second_factor(db: Session, request: Request, user: User, mfa: AdminMfa,
+                         req: TwoFactorCodeRequest, now: datetime, failed_action: str) -> str:
+    """Accept an authenticator code or a backup code, each only once — the
+    conditional UPDATEs are what stop two requests using the same one. Returns
+    "code" or "backup_code"; raises 401 (counted toward the lockout) otherwise."""
+    if req.backup_code:
+        stored = json.loads(mfa.backup_codes or "[]")
+        left = admin_security.use_backup_code(stored, req.backup_code)
+        if left is not None and db.query(AdminMfa).filter(
+                AdminMfa.id == mfa.id, AdminMfa.backup_codes == mfa.backup_codes,
+        ).update({AdminMfa.backup_codes: json.dumps(left)}, synchronize_session=False):
+            return "backup_code"
+        _wrong(db, request, user, "admin_2fa", failed_action, now, "That backup code is not valid or was already used.")
+    secret = admin_security.decrypt_secret(mfa.secret_enc)
+    step = admin_security.verify_totp(secret, req.code, admin_security.unix_now(), mfa.last_step) if secret else None
+    if step is not None and db.query(AdminMfa).filter(
+            AdminMfa.id == mfa.id,
+            (AdminMfa.last_step == None) | (AdminMfa.last_step < step),  # noqa: E711
+    ).update({AdminMfa.last_step: step}, synchronize_session=False):
+        return "code"
+    _wrong(db, request, user, "admin_2fa", failed_action, now,
+           "That code is not right. Check the time on your phone and use the newest code.")
+    return ""  # unreachable: _wrong raises
+
+
+@app.get("/admin/2fa/status", tags=["admin"])
+async def admin_2fa_status(
+    current_user: User = Depends(_require_admin_user),
+    session=Depends(admin_session),
+    db: Session = Depends(get_db),
+):
+    """Where this admin stands: set up or not, and the open admin session (if
+    the request carries a live one) with its deadlines."""
+    mfa = db.query(AdminMfa).filter(AdminMfa.user_id == current_user.id).first()
+    enrolled = bool(mfa and mfa.confirmed_at)
+    now = admin_security.utcnow()
+    live = None
+    if (session is not None and session.user_id == current_user.id
+            and admin_security.session_state(session.created_at, session.last_seen_at, now) == "ok"):
+        live = _session_view(session, now)
+    return {
+        "enrolled": enrolled,
+        "enrolled_at": mfa.confirmed_at.isoformat() if enrolled else None,
+        # A secret the current key can't read (JWT_SECRET or ADMIN_MFA_KEY
+        # changed): only tools/admin_2fa_reset.py gets this admin back in.
+        "readable": mfa is None or admin_security.decrypt_secret(mfa.secret_enc) is not None,
+        "backup_codes_left": len(json.loads(mfa.backup_codes or "[]")) if enrolled else 0,
+        "session": live,
+        "idle_minutes": admin_security.IDLE_MINUTES,
+        "max_hours": admin_security.MAX_HOURS,
+        "reauth_minutes": admin_security.REAUTH_MINUTES,
+    }
+
+
+@app.post("/admin/2fa/setup", tags=["admin"])
+async def admin_2fa_setup(
+    req: TwoFactorPasswordRequest,
+    request: Request,
+    current_user: User = Depends(_require_admin_user),
+    _: None = Depends(limit_admin_2fa),
+    db: Session = Depends(get_db),
+):
+    """Step 1 of turning 2FA on: the account password again (a stolen login
+    token alone can't attach an attacker's phone), then a new secret and its QR
+    code. Refused once 2FA is on — reset it first."""
+    now = admin_security.utcnow()
+    _refuse_if_locked(db, "admin_password", current_user, now)
+    mfa = db.query(AdminMfa).filter(AdminMfa.user_id == current_user.id).first()
+    if mfa is not None and mfa.confirmed_at is not None:
+        raise HTTPException(status_code=409, detail={
+            "error": "already_enrolled",
+            "message": "Two-factor is already on for this account. Reset it first to move to a new phone.",
+        })
+    ok = bool(current_user.password_hash) and await run_in_threadpool(
+        verify_password, req.password, current_user.password_hash)
+    if not ok:
+        lockout.record_failure(db, "admin_password", str(current_user.id), client_ip(request), now)
+        _log_admin_action(db, request, current_user.id, "2fa_password_failed")
+        db.commit()
+        raise HTTPException(status_code=401, detail={
+            "error": "wrong_password",
+            "message": ("That password is not right. Signed in with Google and never set a password? "
+                        "Log out, use “Forgot password” to set one, then come back."),
+        })
+    secret = admin_security.new_totp_secret()
+    if mfa is None:
+        mfa = AdminMfa(user_id=current_user.id, secret_enc=admin_security.encrypt_secret(secret))
+        db.add(mfa)
+    else:
+        mfa.secret_enc = admin_security.encrypt_secret(secret)
+        mfa.last_step = None
+        mfa.backup_codes = None
+    lockout.clear_failures(db, "admin_password", str(current_user.id))
+    _log_admin_action(db, request, current_user.id, "2fa_setup_started")
+    db.commit()
+    uri = admin_security.otpauth_uri(secret, current_user.email)
+    return {"secret": secret, "otpauth_uri": uri, "qr_svg": admin_security.qr_svg_data_uri(uri)}
+
+
+@app.post("/admin/2fa/confirm", tags=["admin"])
+async def admin_2fa_confirm(
+    req: TwoFactorCodeRequest,
+    request: Request,
+    current_user: User = Depends(_require_admin_user),
+    _: None = Depends(limit_admin_2fa),
+    db: Session = Depends(get_db),
+):
+    """Step 2: the first code from the app turns 2FA on. Returns the 10 backup
+    codes — shown this once, stored only as HMACs — and opens an admin session."""
+    now = admin_security.utcnow()
+    _refuse_if_locked(db, "admin_2fa", current_user, now)
+    mfa = db.query(AdminMfa).filter(AdminMfa.user_id == current_user.id).first()
+    if mfa is None or mfa.confirmed_at is not None:
+        raise HTTPException(status_code=409, detail={
+            "error": "no_setup_in_progress", "message": "Start the two-factor setup first."})
+    _check_second_factor(db, request, current_user, mfa, TwoFactorCodeRequest(code=req.code), now, "2fa_failed")
+    codes, hashes = admin_security.new_backup_codes()
+    mfa.confirmed_at = now
+    mfa.backup_codes = json.dumps(hashes)
+    payload = _start_admin_session(db, request, current_user, now)
+    lockout.clear_failures(db, "admin_2fa", str(current_user.id))
+    _log_admin_action(db, request, current_user.id, "2fa_enrolled")
+    db.commit()
+    return {**payload, "backup_codes": codes}
+
+
+@app.post("/admin/2fa/verify", tags=["admin"])
+async def admin_2fa_verify(
+    req: TwoFactorCodeRequest,
+    request: Request,
+    current_user: User = Depends(_require_admin_user),
+    _: None = Depends(limit_admin_2fa),
+    db: Session = Depends(get_db),
+):
+    """Unlock the admin panel with a code from the app or a backup code. Wrong
+    ones count toward a lockout that refuses even the right code for a while."""
+    now = admin_security.utcnow()
+    _refuse_if_locked(db, "admin_2fa", current_user, now)
+    mfa = db.query(AdminMfa).filter(AdminMfa.user_id == current_user.id).first()
+    if mfa is None or mfa.confirmed_at is None:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_enrolled", "message": "Set up two-factor first."})
+    used = _check_second_factor(db, request, current_user, mfa, req, now, "2fa_failed")
+    payload = _start_admin_session(db, request, current_user, now)
+    lockout.clear_failures(db, "admin_2fa", str(current_user.id))
+    _log_admin_action(db, request, current_user.id,
+                      "2fa_backup_code_used" if used == "backup_code" else "2fa_login")
+    db.commit()
+    return payload
+
+
+@app.post("/admin/2fa/reauth", tags=["admin"])
+async def admin_2fa_reauth(
+    req: TwoFactorCodeRequest,
+    request: Request,
+    admin: User = Depends(_require_admin),
+    _: None = Depends(limit_admin_2fa),
+    db: Session = Depends(get_db),
+):
+    """A fresh code inside an open admin session: unlocks money and access
+    actions for admin_security.REAUTH_MINUTES."""
+    now = admin_security.utcnow()
+    _refuse_if_locked(db, "admin_2fa", admin, now)
+    mfa = db.query(AdminMfa).filter(AdminMfa.user_id == admin.id).first()
+    if mfa is None or mfa.confirmed_at is None:
+        raise HTTPException(status_code=409, detail={"error": "not_enrolled", "message": "Set up two-factor first."})
+    used = _check_second_factor(db, request, admin, mfa, req, now, "reauth_failed")
+    session = request.state.admin_session
+    if session.id is not None:
+        db.query(AdminSession).filter(AdminSession.id == session.id).update(
+            {AdminSession.reauth_at: now}, synchronize_session=False)
+    lockout.clear_failures(db, "admin_2fa", str(admin.id))
+    _log_admin_action(db, request, admin.id, "reauth_backup_code" if used == "backup_code" else "reauth")
+    db.commit()
+    until = now + timedelta(minutes=admin_security.REAUTH_MINUTES)
+    return {"ok": True, "reauth_until": until.isoformat()}
+
+
+@app.post("/admin/2fa/logout", tags=["admin"])
+async def admin_2fa_logout(request: Request, admin: User = Depends(_require_admin),
+                           db: Session = Depends(get_db)):
+    """Close this admin session (the panel's lock button, and logging out)."""
+    session = request.state.admin_session
+    if session.id is not None:
+        db.query(AdminSession).filter(AdminSession.id == session.id).delete(synchronize_session=False)
+    _log_admin_action(db, request, admin.id, "2fa_logout")
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/2fa/sessions", tags=["admin"])
+async def admin_2fa_sessions(request: Request, admin: User = Depends(_require_admin),
+                             db: Session = Depends(get_db)):
+    """This admin's open sessions — where and when — so a stranger's shows up."""
+    now = admin_security.utcnow()
+    current = getattr(request.state.admin_session, "id", None)
+    rows = (db.query(AdminSession).filter(AdminSession.user_id == admin.id)
+            .order_by(AdminSession.last_seen_at.desc()).all())
+    return [
+        {"id": s.id, "current": s.id == current, "ip": s.ip, "user_agent": s.user_agent,
+         "created_at": s.created_at.isoformat(), "last_seen_at": s.last_seen_at.isoformat(),
+         **_session_view(s, now)}
+        for s in rows
+        if admin_security.session_state(s.created_at, s.last_seen_at, now) == "ok"
+    ]
+
+
+@app.post("/admin/2fa/sessions/end-others", tags=["admin"])
+async def admin_2fa_end_other_sessions(request: Request, admin: User = Depends(_require_admin),
+                                       db: Session = Depends(get_db)):
+    """Close every admin session of this admin except the one asking."""
+    current = getattr(request.state.admin_session, "id", None)
+    ended = (db.query(AdminSession)
+             .filter(AdminSession.user_id == admin.id, AdminSession.id != current)
+             .delete(synchronize_session=False))
+    _log_admin_action(db, request, admin.id, "2fa_sessions_ended", amount=ended)
+    db.commit()
+    return {"ok": True, "ended": ended}
+
+
+@app.post("/admin/2fa/reset", tags=["admin"])
+async def admin_2fa_reset(
+    req: TwoFactorResetRequest,
+    request: Request,
+    admin: User = Depends(_require_admin_reauth),
+    db: Session = Depends(get_db),
+):
+    """Turn off an admin's 2FA (a lost phone, or moving to a new one — your own
+    included): deletes the authenticator and every admin session of theirs. The
+    next visit sets it up again. Needs a fresh code."""
+    target = db.query(User).filter(User.id == req.user_id).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    db.query(AdminMfa).filter(AdminMfa.user_id == target.id).delete(synchronize_session=False)
+    db.query(AdminSession).filter(AdminSession.user_id == target.id).delete(synchronize_session=False)
+    _log_admin_action(db, request, admin.id, "2fa_reset", target_user_id=target.id)
+    db.commit()
+    return {"ok": True}
 
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+from admin_session import trust_admin_session  # noqa: E402  (tests/ is on sys.path when run directly)
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -325,6 +326,7 @@ class TrialApiBase(unittest.TestCase):
 
         main.app.dependency_overrides[get_db] = override_db
         main.app.dependency_overrides[get_current_user] = lambda: self.db.get(User, self.acting_id)
+        trust_admin_session(main)
         self.client = TestClient(main.app)
         from rate_limit import generate_user_limiter, generate_ip_limiter
         generate_user_limiter.reset()

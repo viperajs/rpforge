@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+from admin_session import trust_admin_session  # noqa: E402  (tests/ is on sys.path when run directly)
 
 from sqlalchemy.exc import IntegrityError
 
@@ -28,6 +29,7 @@ class SignupBonusEndpointTest(unittest.TestCase):
     def setUp(self):
         self.client, self.Session, self.main = _client()
         self.main.app.dependency_overrides[self.main.limit_register] = lambda: None
+        trust_admin_session(self.main)
         self.main.verification_resend_limiter.reset()
         login_limiter.reset()
         self._old = self.main.SIGNUP_FREE_CREDITS

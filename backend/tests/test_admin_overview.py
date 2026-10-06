@@ -24,6 +24,7 @@ import unittest
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+from admin_session import trust_admin_session  # noqa: E402  (tests/ is on sys.path when run directly)
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -285,6 +286,7 @@ class EndpointTestCase(unittest.TestCase):
             yield self.db
         main.app.dependency_overrides[get_db] = override_db
         main.app.dependency_overrides[get_current_user] = lambda: self.admin
+        trust_admin_session(main)
         self.client = TestClient(main.app)
 
     def tearDown(self):

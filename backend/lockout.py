@@ -1,0 +1,52 @@
+"""Temporary lockouts after repeated failed sign-in steps (2026-10-06).
+
+A failure is one row in auth_failures (kind, subject, ip, when). A subject is
+locked while it has at least `max_failures` failures inside the last `window`;
+the lock lifts as the oldest of them ages out — there is no separate "locked"
+flag to get stuck. Attempts made while locked are refused without being
+counted, so a lock always ends `window` after the failure that started it.
+
+Kept in the database rather than in memory so a restart or a second worker
+doesn't forget a lock. Callers pass `now`, so admin 2FA can run on
+admin_security's clock and tests can move time.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Iterable, Optional, Tuple
+
+from sqlalchemy.orm import Session
+
+from models import AuthFailure
+
+KEEP_DAYS = 2
+
+
+def retry_after(db: Session, kind: str, subject: str, now: datetime,
+                rules: Iterable[Tuple[int, timedelta]]) -> int:
+    """Seconds until `subject` may try again (0 = not locked). Each rule is
+    (max_failures, window): locked while that many failures fall inside it."""
+    wait = 0
+    for max_failures, window in rules:
+        rows = (db.query(AuthFailure.created_at)
+                .filter(AuthFailure.kind == kind, AuthFailure.subject == subject,
+                        AuthFailure.created_at > now - window)
+                .order_by(AuthFailure.created_at.desc())
+                .limit(max_failures).all())
+        if len(rows) >= max_failures:
+            oldest = rows[-1].created_at
+            wait = max(wait, int((oldest + window - now).total_seconds()) + 1)
+    return wait
+
+
+def record_failure(db: Session, kind: str, subject: str, ip: Optional[str], now: datetime) -> None:
+    """Add one failure (the caller commits) and drop rows too old to matter."""
+    db.query(AuthFailure).filter(AuthFailure.created_at < now - timedelta(days=KEEP_DAYS)) \
+        .delete(synchronize_session=False)
+    db.add(AuthFailure(kind=kind, subject=subject, ip=ip, created_at=now))
+
+
+def clear_failures(db: Session, kind: str, subject: str) -> None:
+    """A success wipes the slate for that subject (the caller commits)."""
+    db.query(AuthFailure).filter(AuthFailure.kind == kind, AuthFailure.subject == subject) \
+        .delete(synchronize_session=False)

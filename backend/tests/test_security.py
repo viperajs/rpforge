@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+from admin_session import trust_admin_session  # noqa: E402  (tests/ is on sys.path when run directly)
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
@@ -351,6 +352,7 @@ class AdminAuditTest(unittest.TestCase):
         db.commit()
         self.admin_id, self.target_id = self.admin.id, self.target.id
         db.close()
+        trust_admin_session(self.main)
 
     def tearDown(self):
         self.main.app.dependency_overrides.clear()
