@@ -33,6 +33,10 @@ class PurchaseEvidenceTest(unittest.TestCase):
         main.app.dependency_overrides[main.get_current_user] = lambda: self.user
         self.old_limit = main.LAUNCH_BONUS_LIMIT
         main.LAUNCH_BONUS_LIMIT = 0
+        # The checkout return URLs below must be on our frontend
+        # (main._is_frontend_url); this deployment's frontend is example.com.
+        self._frontend = patch.dict(os.environ, {"APP_FRONTEND_URL": "https://example.com"})
+        self._frontend.start()
         # Pin the launch promo as ended so these run on regular prices whatever
         # today's date is (tests/test_pricing.py covers the launch-price path).
         self.old_promo_end = pricing.LAUNCH_PROMO_ENDS_AT
@@ -45,6 +49,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
     def tearDown(self):
         main.app.dependency_overrides.clear()
         main.LAUNCH_BONUS_LIMIT = self.old_limit
+        self._frontend.stop()
         pricing.LAUNCH_PROMO_ENDS_AT = self.old_promo_end
         self.db.close()
         self.engine.dispose()

@@ -2,15 +2,17 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, Up
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, StrictBool, field_validator
-from sqlalchemy import or_
+from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator
+from sqlalchemy import case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
+from urllib.parse import urlsplit
 import io
 import json
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
@@ -123,6 +125,57 @@ if not _allowed_origins and not _origin_regex:
         os.environ.get("RPFORGE_ENV"),
     )
 
+# ─── Request guards (outermost first: CORS → security headers → CSRF origin
+# check → per-IP limit → body size cap → the routes) ─────────────────────────
+
+# Request bodies: 2 MB is several times the largest legitimate JSON body (a
+# 250k-character convert paste, escaped). The zip upload gets its 15 MB file
+# plus multipart overhead. Checked against Content-Length first, then counted
+# as the body streams in, so a request that doesn't declare its size can't slip
+# past it either.
+MAX_BODY_BYTES = 2_000_000
+MAX_ZIP_UPLOAD_BYTES = 16_000_000
+_BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES}
+
+
+class BodySizeLimit:
+    """Plain ASGI middleware (it has to wrap `receive`): 413 for an oversized body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = _BODY_LIMITS.get(scope.get("path", ""), MAX_BODY_BYTES)
+        message = f"Request body too large (over {limit} bytes)."
+        for name, value in scope.get("headers") or []:
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    declared = 0
+                if declared > limit:
+                    return await JSONResponse(status_code=413, content={"detail": message})(scope, receive, send)
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            msg = await receive()
+            if msg["type"] == "http.request":
+                seen += len(msg.get("body") or b"")
+                if seen > limit:
+                    # Raised while a route reads its body: FastAPI turns it into the 413.
+                    raise HTTPException(status_code=413, detail=message)
+            return msg
+
+        await self.app(scope, counted, send)
+
+
+# Added first, so it sits innermost: its 413 still gets the security and CORS
+# headers from the layers around it.
+app.add_middleware(BodySizeLimit)
+
 # Not counted by the per-IP API limit: the liveness probe and Stripe's webhook
 # deliveries (their own retries must never be refused).
 _RATE_LIMIT_EXEMPT = frozenset({"/health", "/stripe/webhook"})
@@ -141,17 +194,79 @@ async def api_rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
+# CSRF. Logins travel in the Authorization header, never in a cookie, so a
+# browser never attaches them to a forged request — and JSON endpoints refuse a
+# body that isn't sent as JSON, which a plain HTML form can't do. On top of
+# that, a state-changing request from a page on another origin is refused
+# outright. Non-browser callers (the FiveM companion, curl) send no Origin and
+# pass. Stripe's webhook is authenticated by its signature instead.
+_STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_CSRF_EXEMPT = frozenset({"/stripe/webhook"})
+
+
+def _origin_of(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "null"
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else "null"
+
+
+def _origin_allowed(origin: str) -> bool:
+    """The CORS allowlist (CORS_ORIGINS, the dev origins, CORS_ORIGIN_REGEX) and
+    the API's own origin (APP_BASE_URL: /docs). 'null' never is."""
+    if origin in _allowed_origins:
+        return True
+    if _origin_regex and re.fullmatch(_origin_regex, origin):
+        return True
+    own = os.getenv("APP_BASE_URL")
+    return bool(own) and _origin_of(own) == origin
+
+
+@app.middleware("http")
+async def csrf_origin_guard(request: Request, call_next):
+    if request.method in _STATE_CHANGING and request.url.path not in _CSRF_EXEMPT:
+        origin = request.headers.get("origin")
+        if origin is None and request.headers.get("referer"):
+            origin = _origin_of(request.headers["referer"])
+        if origin is not None and not _origin_allowed(origin.strip().lower()):
+            return JSONResponse(status_code=403, content={"detail": {
+                "error": "bad_origin",
+                "message": "This request came from a page that isn't RP Forge, so it was refused.",
+            }})
+    return await call_next(request)
+
+
+# The API serves JSON (and one tiny HTML page, /auth/verify): nothing may load
+# from it, frame it or submit a form to it. Swagger UI (/docs) loads its own
+# scripts from a CDN and keeps the browser default.
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+_DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
+# Responses about an account (or the admin panel) must not sit in a cache.
+_NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
+                      "/generate/", "/convert/", "/deploy/", "/survey/")
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    """Baseline hardening headers on every response. HSTS is only emitted when
-    the request arrived over HTTPS (harmless, and avoids breaking local http)."""
+    """Hardening headers on every response. HSTS goes out in production even
+    when the request reached the app as plain http from the TLS-terminating
+    proxy (and on any https request); browsers ignore it over http, so it
+    can't break local development."""
     response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["X-XSS-Protection"] = "0"
-    if request.url.scheme == "https":
-        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    h = response.headers
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-Frame-Options"] = "DENY"
+    h["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    h["X-XSS-Protection"] = "0"
+    h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    if request.url.path not in _DOCS_PATHS:
+        h["Content-Security-Policy"] = _API_CSP
+    if not _is_dev or request.url.scheme == "https":
+        h["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    if request.url.path.startswith(_NO_STORE_PREFIXES) and "cache-control" not in h:
+        h["Cache-Control"] = "no-store"
     return response
 
 
@@ -216,6 +331,47 @@ def require_verified(current_user: User = Depends(_generation_rate_limit)) -> Us
 # be inflated into a huge (and expensive) model call. Short dropdown-style fields
 # get tight caps; long free-text fields get generous but finite ones.
 
+# Frameworks a request may name. Any case and spacing is accepted and stored as
+# the canonical name; anything else is a 422 — the value goes into the model's
+# prompt, so it must never be free text.
+FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
+_FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
+
+
+def canonical_framework(value: str) -> str:
+    key = re.sub(r"[\s_-]", "", (value or "").strip().lower())
+    if key not in _FRAMEWORK_KEYS:
+        raise ValueError(f"framework must be one of: {', '.join(FRAMEWORKS)}")
+    return _FRAMEWORK_KEYS[key]
+
+
+def _canonical_framework_or_empty(value: str) -> str:
+    return canonical_framework(value) if (value or "").strip() else ""
+
+
+Framework = Annotated[str, Field(max_length=40), AfterValidator(canonical_framework)]
+OptionalFramework = Annotated[str, Field(max_length=40), AfterValidator(_canonical_framework_or_empty)]
+
+# The legacy prompt-builder's free-form `context`: a handful of short entries.
+MAX_CONTEXT_ENTRIES = 20
+MAX_CONTEXT_VALUE_CHARS = 2000
+
+
+def _bounded_context(value: dict) -> dict:
+    if len(value) > MAX_CONTEXT_ENTRIES:
+        raise ValueError(f"context: at most {MAX_CONTEXT_ENTRIES} entries")
+    for key, item in value.items():
+        if len(str(key)) > 60 or len(json.dumps(item, default=str)) > MAX_CONTEXT_VALUE_CHARS:
+            raise ValueError("context: an entry is too long")
+    return value
+
+
+Context = Annotated[dict, AfterValidator(_bounded_context)]
+
+# The legacy multi-turn chat endpoint: the whole history, not just each message.
+MAX_CHAT_HISTORY_CHARS = 30000
+
+
 class RegisterRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=200)
@@ -258,7 +414,7 @@ class BusinessRequest(BaseModel):
 
 class ScriptRequest(BaseModel):
     description: str = Field(max_length=6000)
-    framework: str = Field(max_length=40)      # QBCore | ESX | Qbox | Standalone
+    framework: Framework                       # QBCore | ESX | Qbox | Standalone
     features: Optional[str] = Field(default="", max_length=2000)  # comma-separated hints
     model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
 
@@ -269,18 +425,25 @@ MAX_CONVERT_CHARS = 250000
 
 class ConvertRequest(BaseModel):
     code: str = Field(max_length=MAX_CONVERT_CHARS)
-    from_framework: str = Field(max_length=40)
-    to_framework: str = Field(max_length=40)
+    from_framework: Framework
+    to_framework: Framework
 
 class ChatMessageReq(BaseModel):
     role: str = Field(max_length=20)           # "user" | "assistant"
     content: str = Field(max_length=8000)
 
 class ScriptChatRequest(BaseModel):
-    framework: str = Field(max_length=40)
+    framework: Framework
     features: Optional[str] = Field(default="", max_length=2000)
     messages: list[ChatMessageReq] = Field(max_length=40)
     model: str = Field(default="standard", max_length=20)  # tier: "standard" | "advanced"
+
+    @field_validator("messages")
+    @classmethod
+    def _bounded_history(cls, v):
+        if sum(len(m.content) for m in v) > MAX_CHAT_HISTORY_CHARS:
+            raise ValueError(f"the conversation is over {MAX_CHAT_HISTORY_CHARS} characters")
+        return v
 
 class ClassifyRequest(BaseModel):
     description: str = Field(max_length=6000)
@@ -288,24 +451,24 @@ class ClassifyRequest(BaseModel):
 class BuildPromptRequest(BaseModel):
     description: str = Field(max_length=6000)
     content_type: str = Field(max_length=60)
-    context: dict = {}
+    context: Context = {}
 
 class FromPromptRequest(BaseModel):
     prompt: str = Field(max_length=8000)
     content_type: str = Field(default="mixed", max_length=60)
     length: str = Field(default="standard", max_length=40)
-    context: dict = {}
+    context: Context = {}
 
 class ExpandPromptRequest(BaseModel):
     idea: str = Field(max_length=4000)
-    framework: str = Field(default="QBCore", max_length=40)
+    framework: Framework = "QBCore"
 
 # An edited plan sent back with a build. Planner output is capped at 4096
 # tokens (~16k characters); a hand-edited plan gets the same room.
 MAX_PLAN_CHARS = 16000
 
 class ConversationCreateRequest(BaseModel):
-    framework: str = Field(default="QBCore", max_length=40)
+    framework: Framework = "QBCore"
     model: str = Field(default="standard", max_length=20)   # tier key
 
 class ConversationUpdateRequest(BaseModel):
@@ -315,8 +478,8 @@ class ChatSendRequest(BaseModel):
     action: str = Field(max_length=10)                              # plan | build | convert
     text: Optional[str] = Field(default="", max_length=6000)
     code: Optional[str] = Field(default="", max_length=MAX_CONVERT_CHARS)  # convert only (paste or unzipped)
-    from_framework: Optional[str] = Field(default="", max_length=40)  # convert only
-    framework: str = Field(default="QBCore", max_length=40)         # target framework
+    from_framework: OptionalFramework = ""                          # convert only
+    framework: Framework = "QBCore"                                 # target framework
     model: str = Field(default="standard", max_length=20)           # tier key
     # The price the button showed. A build/convert whose real price differs is
     # refused before any credits are held — never charge more than was shown.
@@ -607,7 +770,7 @@ def _apply_verification(token: str, db: Session) -> Optional[int]:
 
 
 @app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
-async def verify_email_page(token: str, db: Session = Depends(get_db)):
+async def verify_email_page(token: str = Query(..., max_length=2000), db: Session = Depends(get_db)):
     """Clickable target for the link in the verification email."""
     granted = _apply_verification(token, db)
     if granted is not None:
@@ -625,7 +788,7 @@ async def verify_email_page(token: str, db: Session = Depends(get_db)):
 
 
 @app.post("/auth/verify", tags=["auth"])
-async def verify_email(token: str, db: Session = Depends(get_db)):
+async def verify_email(token: str = Query(..., max_length=2000), db: Session = Depends(get_db)):
     """Programmatic verification (used by the frontend / API clients)."""
     granted = _apply_verification(token, db)
     if granted is None:
@@ -1434,6 +1597,10 @@ async def gen_convert_zip(
     entirely in memory (zip_extract.extract_zip_files) — same extension
     whitelist and size caps as the deploy companion's filesystem-safety
     boundary, since this is the analogous untrusted-upload surface here."""
+    try:
+        from_framework, to_framework = canonical_framework(from_framework), canonical_framework(to_framework)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     data = await file.read()
     try:
         extracted = extract_zip_files(data)
@@ -2342,6 +2509,21 @@ async def launch_bonus_status(db: Session = Depends(get_db)):
     }
 
 
+def _is_frontend_url(url: str) -> bool:
+    """A checkout return address on our own frontend: http(s), no user:password
+    part, and an origin the CORS allowlist (or APP_FRONTEND_URL) names — never
+    a link that sends a paying customer somewhere else."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
+        return False
+    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    frontend = os.getenv("APP_FRONTEND_URL")
+    return _origin_allowed(origin) or (bool(frontend) and _origin_of(frontend) == origin)
+
+
 @app.post("/credits/purchase", tags=["credits"])
 async def credits_purchase(
     req: PurchaseRequest,
@@ -2355,6 +2537,8 @@ async def credits_purchase(
     pack = CREDIT_PACKS.get(req.pack)
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown credit pack.")
+    if not (_is_frontend_url(req.success_url) and _is_frontend_url(req.cancel_url)):
+        raise HTTPException(status_code=400, detail="Checkout can only return to the RP Forge site.")
     # The server decides launch vs regular. A page loaded before the deadline and
     # submitted after it sends the stale launch amount and gets a 409 here.
     amount = current_price_cents(req.pack)
@@ -2782,10 +2966,22 @@ def _require_admin_reauth(request: Request, admin: User = Depends(_require_admin
     return admin
 
 
+MAX_ADMIN_CREDIT_CHANGE = 10_000
+
+
 class AddCreditsRequest(BaseModel):
     user_id: int
-    credits: int   # negative values allowed for corrections/refund reversals
+    # Negative values remove credits (corrections, refund reversals). Bounded so
+    # a typo can't mint a fortune; never zero.
+    credits: int = Field(ge=-MAX_ADMIN_CREDIT_CHANGE, le=MAX_ADMIN_CREDIT_CHANGE)
     reason: Optional[str] = Field(default="", max_length=500)
+
+    @field_validator("credits")
+    @classmethod
+    def _not_zero(cls, v):
+        if v == 0:
+            raise ValueError("credits must not be 0")
+        return v
 
 class GrantTrialRequest(BaseModel):
     email: str = Field(max_length=320)
@@ -3360,14 +3556,20 @@ async def admin_add_credits(
     db: Session = Depends(get_db),
     current_admin: User = Depends(_require_admin_reauth),
 ):
+    """Add (or, negative, remove) paid credits. One UPDATE computed in the
+    database — `credits = MAX(credits + change, 0)` — so a generation charging
+    the same account at the same moment can't be overwritten by a stale read."""
     user = db.query(User).filter(User.id == req.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    user.credits = max(0, (user.credits or 0) + req.credits)
+    new_balance = User.credits + req.credits
+    db.query(User).filter(User.id == user.id).update(
+        {User.credits: case((new_balance < 0, 0), else_=new_balance)}, synchronize_session=False)
     _log_admin_action(db, request, current_admin.id, "add_credits",
                       target_user_id=user.id, amount=req.credits, reason=req.reason)
     db.commit()
-    return {"ok": True, "user_id": user.id, "credits": user.credits}
+    balance = db.query(User.credits).filter(User.id == user.id).scalar()
+    return {"ok": True, "user_id": user.id, "credits": balance}
 
 
 @app.post("/admin/grant-trial", tags=["admin"])

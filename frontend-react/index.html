@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <meta charset="UTF-8" />
+    <!-- The build puts the Content-Security-Policy <meta> here, before any
+         script (csp.ts). Editing the inline script below changes its hash —
+         the build recomputes it. -->
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-4PGB2RM2KB"></script>
     <script>
@@ -12,7 +16,6 @@
       // password-reset (?token=) links carry credentials there.
       gtag('config', 'G-4PGB2RM2KB', { page_location: location.origin + location.pathname });
     </script>
-    <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox</title>
     <meta
