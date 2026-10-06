@@ -1,34 +1,35 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import FilesCard from './FilesCard';
-import { useT } from '../../lib/i18n';
 import type { ChatMessage, StreamState } from '../../lib/chat';
+import { joinPlan, splitPlan } from '../../lib/scriptforge';
+
+/** What the latest plan's buttons need from the page. */
+export interface PlanActions {
+  framework: string;
+  onUseFramework: (fw: string) => void;
+  /** "Generate · 1 credit" — the price is the selected tier's. */
+  generateLabel: string;
+  canGenerate: boolean;
+  /** Generate the plan as it is, or as the user edited it. */
+  onGenerate: (editedPlan?: string) => void;
+}
 
 interface Props {
   messages: ChatMessage[];
   stream: StreamState | null;
-  framework: string;
-  onFramework: (f: string) => void;
-  buildLabel: string;
-  hasBuild: boolean;
-  canBuild: boolean;
-  /** Set when the balance can't cover the build — shown next to the button.
-   * `trialOnly`: trial credits exist but this tier can't take them.
-   * `switchTo`: the tier the balance (trial included) does cover, offered as
-   * a one-click switch instead of a dead end. */
-  shortBy: { required: number; balance: number; trialOnly: boolean;
-    switchTo: { tier: string; label: string } | null } | null;
-  onTier: (tier: string) => void;
-  onBuild: (fresh: boolean) => void;
+  actions: PlanActions;
   resourceTitle: string;
 }
 
-/** The thread: user bubbles on the right, assistant replies as plain text on
- * the left, the Build button under the latest plan, and a live row while a
- * stream is open. */
-export default function MessageList({ messages, stream, resourceTitle, ...build }: Props) {
+/** The thread: user bubbles on the right; plans, files and errors on the left;
+ * a live row while a stream is open. Only the newest plan with nothing built
+ * from it yet gets Generate / Edit. */
+export default function MessageList({ messages, stream, actions, resourceTitle }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
-  const latestPlanId = [...messages].reverse().find((m) => m.kind === 'plan')?.id ?? null;
+  const lastPlanIdx = messages.reduce((acc, m, i) => (m.role === 'assistant' && m.kind === 'plan' ? i : acc), -1);
+  const builtAfter = lastPlanIdx >= 0 && messages.slice(lastPlanIdx + 1).some((m) => m.kind === 'build' || m.kind === 'pending');
+  const activePlanId = lastPlanIdx >= 0 && !builtAfter ? messages[lastPlanIdx].id : null;
 
   useEffect(() => {
     // Smooth-scrolling on every streamed frame queues animations on top of
@@ -38,11 +39,12 @@ export default function MessageList({ messages, stream, resourceTitle, ...build 
 
   return (
     <div className="chat-messages">
-      {messages.map((m) => (
+      {messages.map((m, i) => (
         <MessageRow
           key={m.id}
           m={m}
-          build={m.id === latestPlanId ? build : null}
+          prev={messages[i - 1]}
+          actions={m.id === activePlanId ? actions : null}
           resourceTitle={resourceTitle}
         />
       ))}
@@ -52,16 +54,27 @@ export default function MessageList({ messages, stream, resourceTitle, ...build 
   );
 }
 
-type BuildProps = Omit<Props, 'messages' | 'stream' | 'resourceTitle'>;
-
 // Memoized: while a stream is open the list re-renders every frame, and
 // without this every FilesCard in the thread re-rendered with it.
-const MessageRow = memo(function MessageRow({ m, build, resourceTitle }: {
+const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }: {
   m: ChatMessage;
-  build: BuildProps | null;
+  prev?: ChatMessage;
+  actions: PlanActions | null;
   resourceTitle: string;
 }) {
-  const t = useT();
+  if (m.role === 'user' && m.kind === 'plan') {
+    // The spec a build used. A description or a change already shows as its
+    // own bubble; only a plan the user edited by hand is worth showing.
+    if (prev?.role !== 'assistant' || prev.kind !== 'plan') return null;
+    return (
+      <div className="chat-row chat-row-user">
+        <details className="chat-bubble-user chat-edited">
+          <summary><Icon name="pencil" /> Edited the plan</summary>
+          <div className="chat-plan mt-2">{splitPlan(m.content).body}</div>
+        </details>
+      </div>
+    );
+  }
   if (m.role === 'user') {
     return (
       <div className="chat-row chat-row-user">
@@ -72,29 +85,18 @@ const MessageRow = memo(function MessageRow({ m, build, resourceTitle }: {
   if (m.kind === 'error') {
     return (
       <div className="chat-row">
-        <div className="chat-error" role="alert"><Icon name="warning" /> <span>{m.content}</span></div>
+        <div className="notice notice-error" role="alert"><Icon name="warning" /> <span>{m.content}</span></div>
       </div>
     );
   }
   if (m.kind === 'pending') {
     return (
       <div className="chat-row" aria-live="polite">
-        <div className="chat-assistant">
-          <div className="chat-status"><span className="chat-dot" /> {t('chat.stillRunning')}</div>
-        </div>
+        <div className="chat-status"><span className="chat-dot" /> Still running — this started earlier and shows up here when it finishes.</div>
       </div>
     );
   }
-  if (m.kind === 'plan') {
-    return (
-      <div className="chat-row">
-        <div className="chat-assistant">
-          <div className="chat-plan">{m.content}</div>
-          {build && <BuildControls plan={m} {...build} />}
-        </div>
-      </div>
-    );
-  }
+  if (m.kind === 'plan') return <PlanCard m={m} actions={actions} />;
   return (
     <div className="chat-row">
       <div className="chat-assistant">
@@ -112,46 +114,67 @@ const MessageRow = memo(function MessageRow({ m, build, resourceTitle }: {
   );
 });
 
-function BuildControls({ plan, framework, onFramework, buildLabel, hasBuild, canBuild, shortBy, onBuild, onTier }:
-  BuildProps & { plan: ChatMessage }) {
-  const t = useT();
-  // Building a plan in another framework than the one its text is written for
-  // is refused by the server; say so before the click instead.
-  const planFw = plan.framework && plan.framework !== framework ? plan.framework : null;
+function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null }) {
+  const { body, tail } = splitPlan(m.content);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(body);
+  // Building a plan in another framework than its text is written for is
+  // refused by the server; say so before the click instead.
+  const planFw = actions && m.framework && m.framework !== actions.framework ? m.framework : null;
+
   return (
-    <div className="mt-4">
-      {planFw && (
-        <p className="chat-warning" role="alert">
-          ⚠ {t('chat.planFramework').replace(/\{fw\}/g, planFw)}{' '}
-          <button type="button" className="chat-icon-btn" onClick={() => onFramework(planFw)}>
-            {t('chat.useFramework').replace('{fw}', planFw)}
-          </button>
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2 mt-2">
-        <button type="button" className="btn-primary text-sm" disabled={!canBuild || !!planFw} onClick={() => onBuild(false)}>
-          <Icon name="sparkles" /> {buildLabel}
-        </button>
-        {hasBuild && (
-          <button type="button" className="chat-icon-btn" disabled={!canBuild || !!planFw} onClick={() => onBuild(true)}>
-            {t('chat.buildFresh')}
-          </button>
+    <div className="chat-row">
+      <div className="chat-plan-card">
+        <div className="chat-plan-head">
+          <span className="badge badge-amber">Plan</span>
+          <span className="text-xs text-subtle">Free · {actions ? 'edit it or generate it' : 'not charged'}</span>
+        </div>
+        {editing ? (
+          <textarea
+            className="input-dark text-[0.9rem]"
+            rows={12}
+            maxLength={15000}
+            value={draft}
+            aria-label="Edit the plan"
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        ) : (
+          <div className="chat-plan">{body}</div>
+        )}
+        {actions && (
+          <div className="mt-4">
+            {planFw && (
+              <p className="notice notice-warn mb-3" role="alert">
+                <Icon name="warning" />
+                <span>
+                  This plan is written for {planFw}.{' '}
+                  <button type="button" className="link" onClick={() => actions.onUseFramework(planFw)}>Use {planFw}</button>
+                </span>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={!actions.canGenerate || !!planFw || (editing && draft.trim().length < 3)}
+                onClick={() => actions.onGenerate(editing && draft.trim() !== body ? joinPlan(draft, tail) : undefined)}
+              >
+                <Icon name="sparkles" /> {actions.generateLabel}
+              </button>
+              {editing ? (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
+              ) : (
+                <button type="button" className="btn-ghost btn-sm" disabled={!actions.canGenerate} onClick={() => setEditing(true)}>
+                  <Icon name="pencil" /> Edit
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-subtle mt-2">
+              {editing ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
+            </p>
+          </div>
         )}
       </div>
-      {shortBy && (
-        <p className="text-xs text-gray-500 mt-2">
-          {shortBy.trialOnly && <span className="text-sky-400">{t('credits.trialStandardOnly')} </span>}
-          {t('chat.needsCredits').replace('{required}', String(shortBy.required)).replace('{balance}', String(shortBy.balance))}
-          {shortBy.switchTo && (
-            <>
-              {' '}
-              <button type="button" className="chat-icon-btn" onClick={() => onTier(shortBy.switchTo!.tier)}>
-                {t('chat.useTier').replace('{tier}', shortBy.switchTo.label)}
-              </button>
-            </>
-          )}
-        </p>
-      )}
     </div>
   );
 }
@@ -161,24 +184,30 @@ function tail(text: string, lines = 12): string {
 }
 
 function StreamingRow({ stream }: { stream: StreamState }) {
-  const t = useT();
-  const label = stream.kind === 'plan' ? t('chat.planning')
-    : stream.kind === 'build' ? t('chat.building') : t('chat.converting');
+  const label = stream.kind === 'plan' ? 'Writing a plan…'
+    : stream.kind === 'build' ? 'Generating your script…' : 'Converting…';
   return (
     <div className="chat-row" aria-live="polite">
       <div className="chat-assistant">
         <div className="chat-status"><span className="chat-dot" /> {label}</div>
         {stream.kind === 'plan' ? (
-          stream.text && <div className="chat-plan">{stream.text}</div>
+          stream.text && <div className="chat-plan-card"><div className="chat-plan">{splitPlan(stream.text).body}</div></div>
         ) : (
           <>
             {stream.files.length > 0 && (
               <ul className="chat-file-progress">
-                {stream.files.map((f, i) => <li key={`${f}-${i}`}><Icon name="code" /> {t('chat.writingFile')} {f}</li>)}
+                {stream.files.map((f, i) => (
+                  <li key={`${f}-${i}`} className="flex items-center gap-2">
+                    <Icon name={i < stream.files.length - 1 ? 'check' : 'code'} /> <span className="mono">{f}</span>
+                  </li>
+                ))}
               </ul>
             )}
             {stream.text && <pre className="chat-live-tail">{tail(stream.text)}</pre>}
-            <p className="text-xs text-gray-500 mt-2">{t('chat.stayOnPage')}</p>
+            <p className="text-xs text-subtle mt-3">
+              The files are checked automatically when they're done; if a check fails, the draft is corrected once.
+              You can keep using the site. Closing the tab cancels it, and nothing is charged then.
+            </p>
           </>
         )}
       </div>

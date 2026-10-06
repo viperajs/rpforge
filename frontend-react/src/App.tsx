@@ -40,6 +40,8 @@ export default function App() {
             <Route path="/pricing"      element={<Pricing />} />
             <Route path="/generator"    element={<Navigate to="/scriptforge" replace />} />
             <Route path="/scriptforge"  element={<ScriptForge />} />
+            {/* The converter lives inside the ScriptForge chat (Convert mode). */}
+            <Route path="/converter"    element={<Navigate to="/scriptforge?mode=convert" replace />} />
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
             <Route path="/reset-password" element={<ResetPassword />} />

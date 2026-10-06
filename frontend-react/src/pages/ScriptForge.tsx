@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
@@ -6,114 +6,134 @@ import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
-import Composer from '../components/chat/Composer';
+import Composer, { type ComposerMode } from '../components/chat/Composer';
+import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
-import { affordableTier, covers, useCredits, notifyCreditsChanged } from '../lib/credits';
+import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import { useT } from '../lib/i18n';
-import { ApiError, apiFetch, type SSEEvent } from '../lib/api';
+import { ApiError, type SSEEvent } from '../lib/api';
 import { trackEvent } from '../lib/presence';
 import {
-  CONVERSATIONS_PAGE, convertTier, createConversation, deleteConversation, getConversation, listConversations,
-  localMessage, renameConversation, sendMessage,
-  type ChatAction, type ChatMessage, type ConversationSummary, type StreamState,
+  CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
+  localMessage, renameConversation,
+  type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
-import type { ModelTiers } from '../types';
+import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import {
+  EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
+  usePlanStatus, useTiers,
+} from '../lib/scriptforge';
 
-// Shown until /models/tiers answers; the backend (model_tiers.py) is the truth.
-const FALLBACK_TIERS: ModelTiers = {
-  standard: { credits: 1, label: 'Standard', model: 'claude-sonnet-5-5', trial: true },
-  advanced: { credits: 4, label: 'Advanced', model: 'claude-opus-4-8', trial: false },
-  pro: { credits: 8, label: 'RPForge 2.0', model: 'claude-opus-5-5', trial: false },
-};
-const EXAMPLES = ['chat.example.1', 'chat.example.2', 'chat.example.3', 'chat.example.4'];
+type Tier = (typeof SCRIPT_TIERS)[number];
+
 // How often a thread with a build still running elsewhere (another tab, or
 // started before the page was left) is re-read until the build lands.
 const RUNNING_POLL_MS = 4000;
 
-interface RunInput {
-  action: ChatAction;
-  text?: string;
-  code?: string;
-  from_framework?: string;
-  fresh?: boolean;
-}
-
 /** `trialOnly`: the user has trial credits, but this tier can't take them. */
 interface Shortfall { required: number; balance: number; trialOnly: boolean }
 
-/** A build whose chat message couldn't be saved still reaches the user: the
- * done event then carries the result, and this renders it until a reload. */
-function messageFromDone(evt: SSEEvent): ChatMessage | null {
-  const files = evt.result?.files;
-  if (!Array.isArray(files) || !files.length || typeof evt.generation_id !== 'number') return null;
-  return {
-    ...localMessage('assistant', 'build', ''),
-    generation_id: evt.generation_id,
-    files,
-    title: evt.result.title ?? null,
-    framework: evt.result.to_framework ?? evt.result.framework ?? null,
-  };
-}
+const asTier = (t: string): Tier => ((SCRIPT_TIERS as readonly string[]).includes(t) ? t as Tier : 'standard');
 
-/** ScriptForge chat (2026-09-26): replaces the old form page + Prompt Builder.
- * Typing = free plan; "Build script" / "Convert to X" are the only paid actions. */
+/** ScriptForge chat (2026-10 redesign): history on the left, the thread, and
+ * an input bar whose controls (framework, model, Plan) say what a message will
+ * do and cost. Plan off: a message generates (the first) or changes (later)
+ * the script. Plan on: a message gets a free plan with Generate / Edit.
+ * Convert mode rewrites an attached resource for another framework in the
+ * same chat. Every paid turn is priced on its button before it is sent. */
 export default function ScriptForge() {
   const t = useT();
   const { token } = useAuth();
   const { credits, trial } = useCredits();
-  const [tiers, setTiers] = useState<ModelTiers>(FALLBACK_TIERS);
+  const { tiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
+  const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
+  const { live, queue, reset: resetLive } = useLiveStream();
+  const [params, setParams] = useSearchParams();
+
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [listLoading, setListLoading] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<number | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [stream, setStream] = useState<StreamState | null>(null);
-  const [framework, setFramework] = useState('QBCore');
-  const [tier, setTier] = useState('standard');
+  const [streamKind, setStreamKind] = useState<ChatAction | null>(null);
+  const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
+  const [tier, setTier] = useState<Tier>('standard');
+  const [planOn, setPlanOn] = useState(false);
+  const [mode, setMode] = useState<ComposerMode>(() => (params.get('mode') === 'convert' ? 'convert' : 'build'));
+  const [text, setText] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [shortfall, setShortfall] = useState<Shortfall | null>(null);
-  // Remounts the Composer when the user switches threads, so a half-typed
-  // message or an attached zip never follows them into another chat.
+  // Remounts the Composer when the user switches threads, so an attached zip
+  // never follows them into another chat.
   const [composerKey, setComposerKey] = useState(0);
-  const busy = stream !== null;
-  // The conversation on screen, readable inside async callbacks after an
-  // await (state in their closure is the value from when they started).
+
+  const busy = streamKind !== null;
+  const stream: StreamState | null = streamKind ? { kind: streamKind, ...live } : null;
+  // The conversation on screen, readable inside async callbacks after an await.
   const activeIdRef = useRef<number | null>(null);
-  // Synchronous double-submit guard for the moment before `stream` renders.
+  // Synchronous double-submit guard for the moment before `streamKind` renders.
   const inFlight = useRef(false);
-  // Streamed text is buffered and applied once per frame — one state update
-  // per chunk re-rendered the whole page hundreds of times a second.
-  const pendingChunk = useRef<{ text: string; files: string[] }>({ text: '', files: [] });
-  const frame = useRef<number | null>(null);
 
-  // A paid build/convert still running for this thread outside this page.
   const running = messages.some((m) => m.kind === 'pending');
+  const hasBuild = messages.some((m) => m.kind === 'build');
+  const cost = tiers?.[tier]?.credits ?? null;
+  const trialOk = !!tiers?.[tier]?.trial;
+  const outOfCredits = !!token && credits === 0 && !trial;
+  const short = !!token && credits !== null && cost !== null && !covers(credits, trial, cost, trialOk);
+  const switchTo = short && tiers ? affordableTier(
+    Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k]).map((k) => [k, tiers[k]])), credits, trial) : null;
 
+  useEffect(() => { saveLastFramework(framework); }, [framework]);
+
+  // ?mode=convert (landing page, old /converter links) opens Convert mode once.
   useEffect(() => {
-    apiFetch<ModelTiers>('/models/tiers').then(setTiers).catch(() => { /* keep fallback */ });
-  }, []);
+    if (params.get('mode')) {
+      setMode(params.get('mode') === 'convert' ? 'convert' : 'build');
+      params.delete('mode');
+      setParams(params, { replace: true });
+    }
+  }, [params, setParams]);
 
-  const refreshList = useCallback(() => {
+  const refreshList = useCallback((q = query) => {
     if (!token) { setConversations([]); setHasMore(false); return; }
-    listConversations().then((page) => {
+    setListLoading(true);
+    listConversations(0, q).then((page) => {
       setConversations(page);
       setHasMore(page.length === CONVERSATIONS_PAGE);
-    }).catch(() => { /* sidebar stays stale */ });
-  }, [token]);
+    }).catch(() => { /* sidebar stays stale */ }).finally(() => setListLoading(false));
+  }, [token, query]);
 
-  useEffect(() => { refreshList(); }, [refreshList]);
+  // Search as you type, a beat after the last key.
+  useEffect(() => {
+    const id = window.setTimeout(() => refreshList(query), query ? 250 : 0);
+    return () => window.clearTimeout(id);
+  }, [query, refreshList]);
 
   async function loadMore() {
     try {
-      const page = await listConversations(conversations.length);
+      const page = await listConversations(conversations.length, query);
       setConversations((c) => [...c, ...page.filter((p) => !c.some((x) => x.id === p.id))]);
       setHasMore(page.length === CONVERSATIONS_PAGE);
     } catch { /* keep what is shown */ }
   }
 
+  function setActive(id: number | null) {
+    activeIdRef.current = id;
+    setActiveId(id);
+    // The open chat lives in the URL, so a reload comes back to it.
+    const next = new URLSearchParams(window.location.search);
+    if (id === null) next.delete('c'); else next.set('c', String(id));
+    setParams(next, { replace: true });
+  }
+
   useEffect(() => {
-    if (!token) { setActive(null); setMessages([]); }
+    if (!token) { activeIdRef.current = null; setActiveId(null); setMessages([]); return; }
+    const c = Number(new URLSearchParams(window.location.search).get('c'));
+    if (Number.isInteger(c) && c > 0 && activeIdRef.current === null) void openConversation(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   // While a build started elsewhere is running here, re-read the thread until
@@ -132,39 +152,35 @@ export default function ScriptForge() {
     return () => window.clearInterval(timer);
   }, [running, busy, activeId, refreshList]);
 
-  function setActive(id: number | null) {
-    activeIdRef.current = id;
-    setActiveId(id);
-  }
-
   async function openConversation(id: number) {
     if (busy || inFlight.current) return;
     setSidebarOpen(false);
     setActive(id);
     setMessages([]);
+    setText('');
     setComposerKey((k) => k + 1);
     setLoadingThread(true);
     try {
       const c = await getConversation(id);
-      // Clicked another chat (or New chat) while this one loaded: a late
-      // answer must not paint this thread — and its framework/tier — under
-      // a different selection.
+      // Clicked another chat (or New chat) while this one loaded.
       if (activeIdRef.current !== id) return;
       setMessages(c.messages);
-      setFramework(c.framework);
-      setTier(c.tier);
+      if (isFramework(c.framework)) setFramework(c.framework);
+      setTier(asTier(c.tier));
     } catch {
-      if (activeIdRef.current === id) setMessages([]);
+      if (activeIdRef.current === id) { setActive(null); setMessages([]); }
     } finally {
       if (activeIdRef.current === id) setLoadingThread(false);
     }
   }
 
-  function newChat() {
+  function newChat(nextMode: ComposerMode = 'build') {
     if (busy || inFlight.current) return;
     setActive(null);
     setMessages([]);
     setLoadingThread(false);
+    setText('');
+    setMode(nextMode);
     setComposerKey((k) => k + 1);
     setSidebarOpen(false);
   }
@@ -180,108 +196,70 @@ export default function ScriptForge() {
     refreshList();
   }
 
-  const tierCost = tiers[tier]?.credits ?? 1;
-  const tierTrialOk = !!tiers[tier]?.trial;
-  const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
-  // Only a build is ever edited — a convert is never an "Update script" base.
-  const hasBuild = messages.some((m) => m.kind === 'build');
-  const buildLabel = `${hasBuild ? t('chat.rebuild') : t('chat.build')} · ${creditsText(tierCost)}`;
-
-  function flushChunks() {
-    frame.current = null;
-    const { text, files } = pendingChunk.current;
-    if (!text && !files.length) return;
-    pendingChunk.current = { text: '', files: [] };
-    setStream((s) => s && { ...s, text: s.text + text, files: [...s.files, ...files] });
-  }
-
-  function queueChunk(text: string, file?: string) {
-    pendingChunk.current.text += text;
-    if (file) pendingChunk.current.files.push(file);
-    if (frame.current === null) frame.current = requestAnimationFrame(flushChunks);
-  }
-
-  function errorText(e: unknown): string {
-    return e instanceof ApiError ? e.message : t('chat.connectionLost');
-  }
-
   /** Runs one turn. Resolves true once the server accepted it (the stream
    * opened) — false tells the Composer to give the user their input back. */
-  async function run(input: RunInput, opts: { userText?: string; cost: number; trialOk?: boolean }): Promise<boolean> {
-    // Journey label for the admin panel — fixed words, never the user's text.
-    const what = input.action === 'build' ? `Build · ${tiers[tier]?.label ?? tier}`
-      : input.action === 'convert' ? 'Convert' : 'Plan';
-    if (!token) { trackEvent('action', `${what}: asked to sign up`); setAuthMode('register'); return false; }
-    if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, !!opts.trialOk)) {
+  async function run(body: Omit<SendBody, 'framework' | 'model'> & { model?: string },
+    opts: { userText?: string; cost: number; trialOk: boolean; label: string }): Promise<boolean> {
+    const { label } = opts;
+    if (!token) { trackEvent('action', `${label}: asked to sign up`); setAuthMode('register'); return false; }
+    if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, opts.trialOk)) {
       const trialOnly = !opts.trialOk && trial !== null;
-      // Not an error: the user is shown the credit packs (and, under the
-      // Build button, the tier their balance does cover).
-      trackEvent('action', `${what}: showed credit packs — ${trialOnly
-        ? 'trial credits only pay for Standard' : 'not enough credits'} (costs ${opts.cost}, has ${credits})`);
+      trackEvent('action', `${label}: showed credit packs (costs ${opts.cost}, has ${credits})`);
       setShortfall({ required: opts.cost, balance: credits, trialOnly });
       return false;
     }
     if (inFlight.current) return false;
     inFlight.current = true;
-    trackEvent('action', what);
+    trackEvent('action', label);
+    resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
     // conversation even exists, so a click elsewhere can't race this turn.
-    setStream({ kind: input.action, text: '', files: [] });
+    setStreamKind(body.action);
 
     let id: number;
     try {
       id = activeIdRef.current ?? (await createConversation(framework, tier)).id;
     } catch (e) {
-      setStream(null);
+      setStreamKind(null);
       inFlight.current = false;
-      setMessages((m) => [...m, localMessage('assistant', 'error', errorText(e))]);
+      setMessages((m) => [...m, localMessage('assistant', 'error', errorMessage(e))]);
       return false;
     }
     if (activeIdRef.current === null) setActive(id);
 
     if (opts.userText) setMessages((m) => [...m, localMessage('user', 'text', opts.userText!)]);
     let accepted = false;
-    let sawTerminal = false;
     let done: SSEEvent | null = null;
     let localError: ChatMessage | null = null;
     try {
-      const body = { ...input, framework, model: tier, ...(opts.cost > 0 ? { expected_credits: opts.cost } : {}) };
-      for await (const evt of sendMessage(id, body)) {
-        accepted = true;
-        if (evt.type === 'chunk') queueChunk(evt.text);
-        else if (evt.type === 'file_start') queueChunk('', evt.name);
-        else if (evt.type === 'done') { sawTerminal = true; done = evt; trackEvent('action', `${what} finished`); }
-        else if (evt.type === 'error') {
-          sawTerminal = true;
-          trackEvent('error', `${what} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
-        }
-      }
-      if (!sawTerminal) localError = localMessage('assistant', 'error', t('chat.connectionLost'));
+      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue);
+      accepted = true;
+      if (evt?.type === 'done') { done = evt; trackEvent('action', `${label} finished`); }
+      else if (evt?.type === 'error') trackEvent('error', `${label} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
+      else localError = localMessage('assistant', 'error', 'Connection lost — no credits were charged.');
     } catch (e) {
+      const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       if (e instanceof ApiError && e.status === 402) {
-        const detail = e.body?.detail ?? {};
         const trialOnly = detail.error === 'trial_standard_only';
-        trackEvent('action', `${what}: showed credit packs — ${trialOnly
-          ? 'trial credits only pay for Standard' : 'not enough credits'}`);
+        trackEvent('action', `${label}: showed credit packs`);
         setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
       } else {
-        localError = localMessage('assistant', 'error', errorText(e));
+        if (detail.error === 'price_changed') reloadTiers();
+        localError = localMessage('assistant', 'error', errorMessage(e));
       }
     } finally {
-      if (localError) trackEvent('error', `${what} failed: ${localError.content}`);
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-      frame.current = null;
-      pendingChunk.current = { text: '', files: [] };
-      setStream(null);
+      if (localError) trackEvent('error', `${label} failed: ${localError.content}`);
+      resetLive();
+      setStreamKind(null);
       inFlight.current = false;
       notifyCreditsChanged();
+      refreshPlanStatus();
       refreshList();
       const fallback = done && !done.chat_message ? messageFromDone(done) : null;
       try {
         const c = await getConversation(id);
-        // Only apply the reload if the user is still on this conversation —
-        // otherwise this stream's completion would clobber whatever thread
-        // they've since switched to.
+        // Only if the user is still on this chat — otherwise this stream's
+        // completion would clobber whatever thread they've switched to.
         if (activeIdRef.current === id) {
           let next = c.messages;
           if (fallback && !next.some((m) => m.generation_id === fallback.generation_id)) next = [...next, fallback];
@@ -295,12 +273,49 @@ export default function ScriptForge() {
     return accepted;
   }
 
-  const plan = (text: string) => run({ action: 'plan', text }, { userText: text, cost: 0 });
+  function send(message: string): Promise<boolean> {
+    if (planOn) {
+      return run({ action: 'plan', text: message }, { userText: message, cost: 0, trialOk: true, label: 'Plan' });
+    }
+    return run({ action: 'build', text: message, expected_credits: cost ?? undefined },
+      { userText: message, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}` });
+  }
 
-  // Stable across renders so memoized message rows don't re-render per chunk.
-  const buildRef = useRef<(fresh: boolean) => void>(() => {});
-  buildRef.current = (fresh) => { void run({ action: 'build', fresh }, { cost: tierCost, trialOk: tierTrialOk }); };
-  const onBuild = useCallback((fresh: boolean) => buildRef.current(fresh), []);
+  function generateFromPlan(editedPlan?: string) {
+    if (cost === null) return;
+    void run({ action: 'build', expected_credits: cost, ...(editedPlan ? { plan: editedPlan } : {}) },
+      { cost, trialOk, label: `Build from plan · ${tiers?.[tier]?.label ?? tier}` });
+  }
+
+  function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {
+    return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: convertCost },
+      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: convertCost,
+        trialOk: !!tiers?.[tierKey]?.trial, label: 'Convert' });
+  }
+
+  const tierLabel = tiers?.[tier]?.label ?? tier;
+  const empty = messages.length === 0 && !stream;
+  const creditNote = !token ? null : outOfCredits ? (
+    <div className="notice notice-accent">
+      <Icon name="credits" />
+      <span>
+        You're out of credits. Plans are still free — turn Plan on to shape an idea.
+        To generate or convert, pick a credit pack; credits never expire. <Link to="/pricing" className="link">See pricing</Link>
+      </span>
+    </div>
+  ) : short && mode === 'build' && !planOn ? (
+    <div className="notice notice-warn">
+      <Icon name="credits" />
+      <span>
+        {tierLabel} costs {creditsText(cost!)} — you have {credits}.{' '}
+        {!trialOk && trial ? `${t('credits.trialStandardOnly')} ` : ''}
+        {switchTo && switchTo.tier !== tier && (
+          <button type="button" className="link" onClick={() => setTier(switchTo.tier as Tier)}>Use {switchTo.label}</button>
+        )}{' '}
+        <Link to="/pricing" className="link">Buy credits</Link>
+      </span>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -311,11 +326,14 @@ export default function ScriptForge() {
             activeId={activeId}
             open={sidebarOpen}
             busy={busy}
+            query={query}
+            onQuery={setQuery}
+            loading={listLoading}
             hasMore={hasMore}
             onLoadMore={loadMore}
             onClose={() => setSidebarOpen(false)}
             onSelect={openConversation}
-            onNew={newChat}
+            onNew={() => newChat()}
             onRename={onRename}
             onDelete={onDelete}
           />
@@ -324,82 +342,99 @@ export default function ScriptForge() {
           {token && (
             <div className="chat-topbar md:hidden">
               <button type="button" className="chat-icon-btn" onClick={() => setSidebarOpen(true)}>
-                <Icon name="menu" /> {t('chat.sidebar.open')}
+                <Icon name="menu" /> History
+              </button>
+              <button type="button" className="chat-icon-btn" disabled={busy} onClick={() => newChat()}>
+                <Icon name="plus" /> New chat
               </button>
             </div>
           )}
           <div className="chat-scroll">
-            {!token ? (
-              <div className="chat-empty">
-                <h1 className="chat-empty-title">{t('chat.signIn.title')}</h1>
-                <p className="chat-empty-body">{t('chat.signIn.body')}</p>
-                <button type="button" className="btn-primary mt-6" onClick={() => setAuthMode('login')}>
-                  {t('chat.signIn.cta')}
-                </button>
-              </div>
-            ) : loadingThread ? (
+            {loadingThread ? (
               <div className="chat-empty" aria-live="polite">
                 <div className="flex justify-center"><Spinner size={28} /></div>
-                <p className="chat-empty-body">{t('common.loading')}</p>
+                <p className="chat-empty-body">Loading the chat…</p>
               </div>
-            ) : messages.length === 0 && !stream ? (
+            ) : empty ? (
               <div className="chat-empty">
-                <h1 className="chat-empty-title">{t('chat.empty.title')}</h1>
-                <p className="chat-empty-body">{t('chat.empty.body')}</p>
+                <h1 className="chat-empty-title">What are we building?</h1>
+                <p className="chat-empty-body">
+                  Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
+                </p>
+                {!token && (
+                  <p className="mt-3 text-sm text-subtle">
+                    <button type="button" className="link" onClick={() => setAuthMode('register')}>Sign up</button> or{' '}
+                    <button type="button" className="link" onClick={() => setAuthMode('login')}>log in</button> to generate. Your chats are saved to your account.
+                  </p>
+                )}
                 <div className="chat-examples">
-                  {EXAMPLES.map((key) => (
-                    <button key={key} type="button" className="chat-example" onClick={() => plan(t(key))}>
-                      {t(key)}
+                  {EXAMPLES.map((ex) => (
+                    <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
+                      {ex}
                     </button>
                   ))}
                 </div>
+                <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
+                  <span className="icon-tile"><Icon name="convert" /></span>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-semibold text-ink">Convert an existing script</span>
+                    <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
+                  </span>
+                  <span className="text-subtle" aria-hidden="true">→</span>
+                </button>
+                {creditNote && <div className="mt-5 text-left">{creditNote}</div>}
               </div>
             ) : (
-              <MessageList
-                messages={messages}
-                stream={stream}
-                framework={framework}
-                onFramework={setFramework}
-                buildLabel={buildLabel}
-                hasBuild={hasBuild}
-                canBuild={!busy && !running}
-                shortBy={credits !== null && !covers(credits, trial, tierCost, tierTrialOk)
-                  ? { required: tierCost, balance: credits, trialOnly: !tierTrialOk && trial !== null,
-                      switchTo: affordableTier(tiers, credits, trial) }
-                  : null}
-                onTier={setTier}
-                onBuild={onBuild}
-                resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
-              />
+              <>
+                <MessageList
+                  messages={messages}
+                  stream={stream}
+                  resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
+                  actions={{
+                    framework,
+                    onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
+                    generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
+                    canGenerate: !busy && !running && cost !== null && !short,
+                    onGenerate: generateFromPlan,
+                  }}
+                />
+                {creditNote && !busy && <div className="chat-messages !pt-0">{creditNote}</div>}
+              </>
             )}
           </div>
-          {token && (
-            <div className="chat-composer-wrap">
-              <Composer
-                key={composerKey}
-                framework={framework}
-                onFramework={setFramework}
-                tier={tier}
-                onTier={setTier}
-                tiers={tiers}
-                busy={busy || loadingThread}
-                paidLocked={running}
-                credits={credits}
-                trial={trial}
-                onPlan={plan}
-                onConvert={(code, from, note, cost) => run(
-                  { action: 'convert', code, from_framework: from, text: note },
-                  { userText: `${t('chat.convertTo')} ${framework}${note ? `: ${note}` : ''}`, cost,
-                    trialOk: !!tiers[convertTier(code)]?.trial },
-                )}
-              />
-            </div>
-          )}
-          <nav className="chat-legal" aria-label="Legal">
-            <Link to="/terms">Terms</Link>
-            <Link to="/privacy">Privacy</Link>
-            <Link to="/refund-policy">Refund Policy</Link>
-          </nav>
+          <div className="chat-composer-wrap">
+            {tiersFailed && (
+              <p className="chat-warning text-center mb-2">
+                Couldn't load prices. <button type="button" className="link" onClick={reloadTiers}>Try again</button>
+              </p>
+            )}
+            <Composer
+              key={composerKey}
+              mode={mode}
+              onMode={setMode}
+              framework={framework}
+              onFramework={setFramework}
+              tier={tier}
+              onTier={setTier}
+              tiers={tiers}
+              planOn={planOn}
+              onPlanOn={setPlanOn}
+              plansLeft={planStatus?.left ?? null}
+              text={text}
+              onText={setText}
+              hasBuild={hasBuild}
+              busy={busy || loadingThread}
+              paidLocked={running}
+              blocked={mode === 'build' ? !planOn && short : outOfCredits}
+              onSend={send}
+              onConvert={convert}
+            />
+            {token && credits !== null && !outOfCredits && (
+              <p className="chat-hint text-center">
+                Balance: {creditsText(credits)}{trial ? ` · ${trialText(t, trial)}` : ''} · failed generations are never charged
+              </p>
+            )}
+          </div>
         </section>
       </div>
       <AuthModal mode={authMode} onClose={() => setAuthMode(null)} onSwitchMode={setAuthMode} />

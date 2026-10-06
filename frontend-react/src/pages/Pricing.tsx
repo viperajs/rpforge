@@ -1,7 +1,6 @@
 import Icon from '../components/Icon';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
@@ -9,11 +8,10 @@ import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
-import LaunchCountdown from '../components/LaunchCountdown';
-
-import { parseCatalog, type PackKey, type Catalog } from '../lib/catalog';
+import { parseCatalog, PACK_KEYS, type PackKey, type Catalog } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
+import { creditsText, useTiers } from '../lib/scriptforge';
 
 interface LaunchBonusStatus {
   active: boolean;
@@ -22,80 +20,20 @@ interface LaunchBonusStatus {
   limit: number;
 }
 
-interface PackDef {
-  key: PackKey;
-  name: string;
-  credits: number;
-  blurb: string;
-  featured?: boolean;
-  features: { ok: boolean; text: React.ReactNode }[];
-}
-
 // Prices are not defined here: they come from GET /credits/packs (backend
 // pricing.py), which also decides whether launch or regular pricing applies.
-const PACKS: PackDef[] = [
-  {
-    key: 'starter',
-    name: 'Starter',
-    credits: 10,
-    blurb: 'Try the full toolkit on a real project.',
-    features: [
-      { ok: true, text: <><strong className="text-white">10 credits</strong> — 10 Standard generations</> },
-      { ok: true, text: 'All generators unlocked' },
-      { ok: true, text: 'ScriptForge with auto-validation' },
-      { ok: true, text: 'Credits never expire' },
-    ],
-  },
-  {
-    key: 'builder',
-    name: 'Builder',
-    credits: 50,
-    blurb: 'For servers that ship new scripts every week.',
-    featured: true,
-    features: [
-      { ok: true, text: <><strong className="text-white">50 credits</strong> — 50 Standard generations</> },
-      { ok: true, text: 'All generators unlocked' },
-      { ok: true, text: 'ScriptForge with auto-validation' },
-      { ok: true, text: 'Credits never expire' },
-    ],
-  },
-  {
-    key: 'studio',
-    name: 'Studio',
-    credits: 150,
-    blurb: 'For networks and professional RP studios.',
-    features: [
-      { ok: true, text: <><strong className="text-white">150 credits</strong> — 150 Standard generations</> },
-      { ok: true, text: 'All generators unlocked' },
-      { ok: true, text: 'ScriptForge with auto-validation' },
-      { ok: true, text: 'Credits never expire' },
-    ],
-  },
-];
-
-// `key` items are translated (lib/i18n.tsx `<key>.q` / `<key>.a`); the others
-// are English-only for now.
-const FAQS: ({ q: string; a: string } | { key: string })[] = [
-  {
-    q: 'How do credits work?',
-    a: 'ScriptForge costs 1 credit per generation with Standard, 4 with Advanced, or 8 with RPForge 2.0. Planning your script in the chat is free — you only pay when you build or convert. Buy a pack once and spend it whenever — there is no subscription and credits never expire.',
-  },
-  {
-    q: 'What if a generation fails?',
-    a: 'Failed generations are free — credits are only spent when you actually receive output.',
-  },
-  {
-    q: 'What happened to the monthly plans?',
-    a: 'We replaced subscriptions with prepaid credits. If you had an active plan, your unused monthly generations were automatically converted into credits.',
-  },
-  { key: 'pricing.faq.trial' },
-];
+const PACKS: Record<PackKey, { name: string; blurb: string }> = {
+  starter: { name: 'Starter', blurb: 'Try it on a real project.' },
+  builder: { name: 'Builder', blurb: 'For servers that ship new scripts every week.' },
+  studio: { name: 'Studio', blurb: 'For networks and RP studios.' },
+};
 
 export default function Pricing() {
   const t = useT();
   const { token } = useAuth();
   const { credits } = useCredits();
   const { show } = useToast();
+  const { tiers } = useTiers();
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [selectedPack, setSelectedPack] = useState<PackKey | null>(null);
@@ -123,13 +61,23 @@ export default function Pricing() {
       .catch(() => setLaunchBonus(null));
   }, [params]);
 
-  // Also re-run when the countdown hits zero: the server has switched to regular
-  // prices, so the page re-reads them rather than guessing client-side.
   const loadCatalog = useCallback(() => {
     apiFetch<unknown>('/credits/packs').then((data) => { setCatalog(parseCatalog(data)); setCatalogError(false); })
       .catch(() => setCatalogError(true));
   }, []);
   useEffect(loadCatalog, [loadCatalog]);
+
+  // When launch pricing ends while the page is open, the server has switched
+  // to regular prices: re-read them rather than guessing client-side. No
+  // countdown is shown — just the date.
+  useEffect(() => {
+    if (!catalog?.promo.active) return;
+    const skew = Date.parse(catalog.promo.server_now) - Date.now();
+    const left = Date.parse(catalog.promo.ends_at) - (Date.now() + skew);
+    if (left <= 0 || left > 2_147_000_000) return;
+    const id = window.setTimeout(loadCatalog, left + 1000);
+    return () => window.clearTimeout(id);
+  }, [catalog, loadCatalog]);
 
   function selectPack(pack: PackKey) {
     setSelectedPack(pack);
@@ -183,186 +131,161 @@ export default function Pricing() {
     const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
     return Math.round((1 - per(key) / per('starter')) * 100);
   };
+  const promoEnds = catalog?.promo.active
+    ? new Date(catalog.promo.ends_at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
+    : null;
+
+  const costRows: { what: string; cost: string }[] = tiers ? [
+    ...(['standard', 'advanced', 'pro'] as const).filter((k) => tiers[k]).map((k) => ({
+      what: `Generate or change a script · ${tiers[k].label}`, cost: creditsText(tiers[k].credits),
+    })),
+    ...(tiers.standard ? [{ what: 'Convert a single file', cost: creditsText(tiers.standard.credits) }] : []),
+    ...(tiers.advanced ? [{ what: `Convert a whole resource (${tiers.advanced.label})`, cost: creditsText(tiers.advanced.credits) }] : []),
+    { what: 'Plan (Plan on)', cost: 'Free' },
+    { what: 'A generation that fails', cost: 'Free' },
+  ] : [];
 
   return (
     <>
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45 }}
-        className="pt-16 pb-12 px-4 text-center relative overflow-hidden"
-      >
-        <div className="inline-flex items-center gap-2 bg-orange-500/10 border border-orange-500/20 rounded-full px-4 py-1.5 text-orange-400 text-xs font-semibold mb-6 uppercase tracking-wide font-display">
-          One-time credit packs · Secure checkout
+      <section className="page pt-12 sm:pt-16 pb-4">
+        <div className="max-w-2xl">
+          <div className="eyebrow mb-3">Pricing</div>
+          <h1 className="h-page">Buy credits once. Spend them when you build.</h1>
+          <p className="lead mt-4">No subscription and credits never expire. Every button in ScriptForge shows its price before you click it.</p>
         </div>
-        <h1 className="text-4xl sm:text-5xl font-black mb-4 tracking-tight font-display">
-          Pay As You Build
-        </h1>
-        <p className="text-[#71717a] text-lg max-w-xl mx-auto">
-          No subscription. Credits never expire. ScriptForge costs 1 credit with Standard, 4 with Advanced, or 8 with RPForge 2.0 per generation.
-        </p>
-        {launchBonus?.active && (
-          <div className="mt-6 inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 rounded-full px-4 py-2 text-amber-300 text-sm font-semibold">
-            <Icon name="gift" /> First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits
-            <span className="text-amber-500">— {launchBonus.remaining} left</span>
-          </div>
-        )}
-        {typeof credits === 'number' && (
-          <p className="mt-4 text-sm text-gray-400">
-            Your balance: <span className="text-amber-400 font-bold"><Icon name="credits" /> {credits}</span>{' '}
-            {credits === 1 ? 'credit' : 'credits'}
-          </p>
-        )}
-        <p className="mt-4 text-xs text-gray-600">
-          Prices in EUR. You may be charged in your local currency.
-        </p>
-      </motion.section>
+        <div className="mt-6 flex flex-wrap gap-2">
+          {typeof credits === 'number' && (
+            <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
+              <Icon name="credits" />&nbsp;Your balance: {creditsText(credits)}
+            </span>
+          )}
+          {launchBonus?.active && (
+            <span className="badge badge-amber !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
+              <Icon name="gift" />&nbsp;First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits · {launchBonus.remaining} left
+            </span>
+          )}
+          {promoEnds && (
+            <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
+              Launch prices until {promoEnds}
+            </span>
+          )}
+        </div>
+      </section>
 
-      <section className="py-12 px-4 max-w-5xl mx-auto">
-        {catalog?.promo.active && (
-          <LaunchCountdown key={catalog.promo.ends_at} promo={catalog.promo} onExpire={loadCatalog} />
-        )}
-        <div className="grid sm:grid-cols-3 gap-6">
-          {PACKS.map((p, i) => (
-            <motion.div
-              key={p.key}
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: 0.05 + i * 0.1 }}
-              whileHover={{ y: -4 }}
-              className={`card-hover bg-[#0d0d13] border rounded-2xl p-7 flex flex-col relative ${
-                p.featured ? 'plan-featured' : 'border-white/[0.07]'
-              }`}
-            >
-              {p.featured && (
-                <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-10">
-                  <span className="bg-amber-500 text-black text-xs font-black px-4 py-1.5 rounded-full shadow-lg whitespace-nowrap">
-                    <Icon name="star" /> {t('pricing.bestValue')}
+      <section className="page py-8">
+        <div className="grid gap-4 md:grid-cols-3">
+          {PACK_KEYS.map((key) => {
+            const pack = catalog?.[key];
+            const cheaper = cheaperThanStarter(key);
+            const isSelected = selectedPack === key;
+            return (
+              <div key={key} className={`card flex flex-col ${isSelected ? 'card-accent' : ''}`}>
+                <div className="font-display text-lg font-semibold">{PACKS[key].name}</div>
+                <p className="text-sm text-subtle mt-1 sm:min-h-[2.5rem]">{PACKS[key].blurb}</p>
+                <div className="mt-6 flex flex-wrap items-end gap-x-2">
+                  <span className="font-display text-4xl font-bold tabular-nums">
+                    {pack ? euro(pack.amount_cents, pack.currency) : '—'}
                   </span>
+                  <span className="pb-1.5 text-sm text-subtle">one-time</span>
                 </div>
-              )}
-              <div>
-                <div
-                  className={`font-bold text-xs tracking-widest uppercase mb-2 ${
-                    p.featured ? 'text-amber-400' : 'text-gray-400'
-                  }`}
-                >
-                  {p.name}
+                <div className="mt-1 min-h-[1.25rem] text-sm text-subtle">
+                  {pack?.launch_cents != null ? `Launch price · ${euro(pack.regular_cents, pack.currency)} after launch` : ' '}
                 </div>
-                {catalog?.[p.key].discount_pct ? (
-                  <span className="inline-block mb-2 text-green-400 text-xs font-bold bg-green-500/10 border border-green-500/20 rounded-full px-2 py-0.5">
-                    -{catalog[p.key].discount_pct}%
-                  </span>
-                ) : null}
-                <div className="flex flex-wrap items-end gap-1 mb-1">
-                  <span className="text-3xl lg:text-4xl font-black text-white">
-                    {catalog ? euro(catalog[p.key].amount_cents, catalog[p.key].currency) : '—'}
-                  </span>
-                  <span className="text-gray-500 text-sm pb-2">one-time</span>
-                </div>
-                {catalog?.[p.key].launch_cents != null && (
-                  <div className="text-gray-500 text-sm mb-1">
-                    {euro(catalog[p.key].regular_cents, catalog[p.key].currency)} after launch
-                  </div>
-                )}
-                <div className="text-gray-400 text-sm mb-1">
-                  {catalog ? `${money(catalog[p.key].amount_cents / catalog[p.key].credits, catalog[p.key].currency)} / credit` : '\u00a0'}
-                </div>
-                <p className="text-gray-500 text-sm mb-6">{p.blurb}</p>
-                <hr className="border-white/[0.07] mb-6" />
-                <ul className="space-y-3 mb-6">
-                  {[
-                    ...p.features.slice(0, 1),
-                    ...(cheaperThanStarter(p.key) > 0
-                      ? [{ ok: true, text: <><strong className="text-white">{cheaperThanStarter(p.key)}% cheaper</strong> per credit than Starter</> }]
-                      : []),
-                    ...p.features.slice(1),
-                  ].map((f, idx) => (
-                    <li
-                      key={idx}
-                      className={`flex items-start gap-2.5 text-sm ${
-                        f.ok ? 'text-gray-300' : 'text-gray-500'
-                      }`}
-                    >
-                      <span
-                        className={`mt-0.5 flex-shrink-0 ${
-                          f.ok ? 'text-amber-400' : 'text-gray-700'
-                        }`}
-                      >
-                        {f.ok ? <Icon name="check" /> : <Icon name="close" />}
-                      </span>
-                      <span>{f.text}</span>
-                    </li>
-                  ))}
+                <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
+                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                    <span><strong className="text-ink">{pack?.credits ?? '—'} credits</strong>{pack ? ` · ${euro(pack.amount_cents / pack.credits, pack.currency)} per credit` : ''}</span></li>
+                  {cheaper > 0 && (
+                    <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>{cheaper}% cheaper per credit than Starter</span></li>
+                  )}
+                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Every model and the Converter</span></li>
+                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Credits never expire</span></li>
                 </ul>
+                <button
+                  onClick={() => selectPack(key)}
+                  disabled={busy !== null || !catalog}
+                  className={`${isSelected ? 'btn-primary' : 'btn-outline'} btn-block mt-6`}
+                >
+                  {isSelected ? <><Icon name="check" /> Selected</> : `Choose ${PACKS[key].name}`}
+                </button>
               </div>
-              <button
-                onClick={() => selectPack(p.key)}
-                disabled={busy !== null || !catalog}
-                className={`${p.featured ? 'btn-primary' : 'btn-outline'} mt-auto w-full justify-center`}
-              >
-                {selectedPack === p.key ? 'Selected' : t('pricing.getCredits').replace('{n}', String(p.credits))}
-              </button>
-            </motion.div>
-          ))}
+            );
+          })}
         </div>
-
         {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
-        <div id="purchase-review" className="scroll-mt-24 mt-10 max-w-2xl mx-auto bg-[#0d0d13] border border-white/[0.07] rounded-2xl p-5 sm:p-7">
-          <h2 className="text-xl font-bold font-display text-white mb-3">{selected ? 'Review your purchase' : 'About your credits'}</h2>
-          {selected && (
-            <div aria-live="polite" className="mb-5 text-gray-300 space-y-1">
-              <p className="font-semibold text-white">{selected.label}</p>
-              <p>{selected.credits} RPForge Credits for AI generation within RPForge.</p>
-              <p className="text-lg text-amber-400 font-bold">Total: {money(selected.amount_cents, selected.currency)} · One-time payment</p>
-              <p className="text-sm text-gray-400">If you choose a local currency in Stripe, review its converted total before paying.</p>
-            </div>
-          )}
-          <p className="text-sm text-gray-300 leading-relaxed">{CREDIT_DISCLOSURE}</p>
-          <p className="text-sm text-gray-300 mt-2">Credits never expire. Generation costs vary by tool and model tier. Email verification is required to use generation features.</p>
-          <p className="text-sm text-gray-400 mt-3">Read our <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Terms of Service</Link>, <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Refund Policy</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Privacy Policy</Link>. Support: <SupportContact /></p>
-          {selected && (
-            <form className="mt-6" onSubmit={event => { event.preventDefault(); void checkout(); }}>
-              <div className="flex items-start gap-3">
-                <input id="purchase-consent" type="checkbox" required checked={accepted}
-                  disabled={busy !== null} onChange={event => setAccepted(event.target.checked)}
-                  className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
-                <label htmlFor="purchase-consent" className="text-sm text-gray-300 leading-relaxed">
-                  I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="text-amber-400 underline">Refund Policy</Link>{CONSENT_END}
-                </label>
-              </div>
-              <button type="submit" disabled={!accepted || busy !== null} className="btn-primary w-full justify-center mt-5">
-                {busy ? 'Opening checkout…' : token ? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'}
-              </button>
-            </form>
-          )}
-        </div>
 
-        <div className="mt-20 max-w-2xl mx-auto">
-          <h2 className="text-2xl font-black text-center mb-8 tracking-tight font-display">
-            Frequently Asked Questions
-          </h2>
-          <div className="space-y-3">
-            {FAQS.map((f, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, y: 10 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: '-40px' }}
-                transition={{ duration: 0.35, delay: i * 0.05 }}
-                className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5"
-              >
-                <div className="font-bold text-[#f0f0f5] mb-1.5 font-display">{'key' in f ? t(`${f.key}.q`) : f.q}</div>
-                <p className="text-[#71717a] text-sm">{'key' in f ? t(`${f.key}.a`) : f.a}</p>
-              </motion.div>
-            ))}
+        <div id="purchase-review" className="scroll-mt-24 mt-8 grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+          <div className="card">
+            <h2 className="h-card">{selected ? 'Review your purchase' : 'About your credits'}</h2>
+            {selected && (
+              <div aria-live="polite" className="mt-3 space-y-1 text-muted">
+                <p className="font-semibold text-ink">{selected.label}</p>
+                <p>{selected.credits} RPForge Credits for AI generation within RPForge.</p>
+                <p className="text-lg font-semibold text-accent">Total: {money(selected.amount_cents, selected.currency)} · One-time payment</p>
+                <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
+              </div>
+            )}
+            <p className="mt-4 text-sm text-muted leading-relaxed">{CREDIT_DISCLOSURE}</p>
+            <p className="mt-2 text-sm text-muted">Credits never expire. Generation costs vary by tool and model tier. Email verification is required to use generation features.</p>
+            <p className="mt-3 text-sm text-subtle">Read our <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link>, <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="link">Privacy Policy</Link>. Support: <SupportContact /></p>
+            {selected ? (
+              <form className="mt-6" onSubmit={event => { event.preventDefault(); void checkout(); }}>
+                <div className="flex items-start gap-3">
+                  <input id="purchase-consent" type="checkbox" required checked={accepted}
+                    disabled={busy !== null} onChange={event => setAccepted(event.target.checked)}
+                    className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
+                  <label htmlFor="purchase-consent" className="text-sm text-muted leading-relaxed">
+                    I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link>{CONSENT_END}
+                  </label>
+                </div>
+                <button type="submit" disabled={!accepted || busy !== null} className="btn-primary btn-block btn-lg mt-5">
+                  {busy ? 'Opening checkout…' : token ? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'}
+                </button>
+              </form>
+            ) : (
+              <p className="mt-5 text-sm text-subtle">Choose a pack above to continue.</p>
+            )}
+            <p className="mt-4 text-xs text-faint">Prices in EUR. You may be charged in your local currency.</p>
+          </div>
+
+          <div className="card">
+            <h2 className="h-card">What a credit buys</h2>
+            <div className="mt-3">
+              {costRows.length ? costRows.map((r) => (
+                <div key={r.what} className="kv">
+                  <span className="text-muted">{r.what}</span>
+                  <span className="font-semibold tabular-nums">{r.cost}</span>
+                </div>
+              )) : <p className="text-sm text-subtle">Loading…</p>}
+            </div>
           </div>
         </div>
+      </section>
 
-        <div className="mt-16 text-center">
-          <Link to="/scriptforge" className="btn-ghost text-sm">
-            Explore ScriptForge first →
-          </Link>
+      <section className="page-narrow py-12">
+        <h2 className="h-section text-center">Questions</h2>
+        <div className="mt-8 flex flex-col gap-3">
+          <details className="card !p-5">
+            <summary className="cursor-pointer font-semibold">How do credits work?</summary>
+            <p className="mt-3 text-sm text-muted">
+              Each message that generates or changes a script costs the price of the model you picked; the button shows it
+              before you send. Plans are free. Buy a pack once and spend it whenever — no subscription, credits never expire.
+            </p>
+          </details>
+          <details className="card !p-5">
+            <summary className="cursor-pointer font-semibold">What if a generation fails?</summary>
+            <p className="mt-3 text-sm text-muted">It's free. Credits are only spent when you actually receive a working result.</p>
+          </details>
+          <details className="card !p-5">
+            <summary className="cursor-pointer font-semibold">{t('pricing.faq.trial.q')}</summary>
+            <p className="mt-3 text-sm text-muted">{t('pricing.faq.trial.a')}</p>
+          </details>
+          <details className="card !p-5">
+            <summary className="cursor-pointer font-semibold">What happened to the monthly plans?</summary>
+            <p className="mt-3 text-sm text-muted">We replaced subscriptions with prepaid credits. If you had an active plan, your unused monthly generations were converted into credits.</p>
+          </details>
+        </div>
+        <div className="mt-10 text-center">
+          <Link to="/scriptforge" className="btn-outline">Open ScriptForge</Link>
         </div>
       </section>
 

@@ -1,158 +1,155 @@
 import Icon from './Icon';
 import { NavLink, Link, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../lib/auth';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
-import LangToggle from './LangToggle';
-import { useT } from '../lib/i18n';
 
-const LINKS: { to: string; key: string; end?: boolean; adminOnly?: boolean }[] = [
-  { to: '/', key: 'nav.home', end: true },
-  { to: '/pricing', key: 'nav.pricing' },
-  { to: '/scriptforge', key: 'nav.scriptforge' },
-  { to: '/dashboard', key: 'nav.dashboard' },
-  { to: '/admin', key: 'nav.admin', adminOnly: true },
+const LINKS: { to: string; label: string; end?: boolean }[] = [
+  { to: '/scriptforge', label: 'ScriptForge' },
+  // Opens the chat in Convert mode — the converter has no page of its own.
+  { to: '/scriptforge?mode=convert', label: 'Convert', end: true },
+  { to: '/pricing', label: 'Pricing' },
 ];
+
+/** The signed-in user's menu: Account, Admin (admins only), Log out. */
+function AccountMenu() {
+  const { user, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+
+  useEffect(() => { setOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  if (!user) return null;
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="nav-link gap-2"
+      >
+        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface-3 text-sm text-ink">
+          <Icon name="user" />
+        </span>
+        <span className="hidden lg:inline max-w-[140px] truncate">{user.email.split('@')[0]}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          <div className="px-3 py-2 text-xs text-subtle truncate">{user.email}</div>
+          <Link to="/dashboard" role="menuitem" className="menu-item"><Icon name="user" /> Account</Link>
+          <Link to="/dashboard#history" role="menuitem" className="menu-item"><Icon name="history" /> My scripts</Link>
+          {user.is_admin && <Link to="/admin" role="menuitem" className="menu-item"><Icon name="shield" /> Admin</Link>}
+          <div className="my-1 border-t border-line" />
+          <button type="button" role="menuitem" className="menu-item" onClick={logout}>Log out</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
-  const t = useT();
 
   // Route change closes the drawer — otherwise it stays over the new page.
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
-  const navCls = ({ isActive }: { isActive: boolean }) =>
-    `nav-link ${isActive ? 'active' : ''}`;
-  const mobileCls = ({ isActive }: { isActive: boolean }) =>
-    `mobile-nav-link ${isActive ? 'active' : ''}`;
-
-  const links = LINKS.filter((l) => !l.adminOnly || user?.is_admin);
+  const navCls = ({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'active' : ''}`;
+  const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
 
   return (
     <>
-      <motion.nav
-        initial={{ y: -20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.4 }}
-        className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#07070b]/80 backdrop-blur-xl"
-      >
-        <div className="max-w-6xl mx-auto px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between gap-2">
-          <Link to="/" className="brand-link flex items-center gap-2 min-w-0">
-            <span className="font-black text-lg sm:text-xl tracking-tight text-gradient font-display whitespace-nowrap">
+      <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
+        <div className="page flex h-16 items-center gap-3">
+          <Link to="/" className="brand-link flex items-center gap-2 min-w-0 mr-2" aria-label="RP Forge home">
+            <span className="font-bold text-lg sm:text-xl tracking-tight text-gradient font-display whitespace-nowrap">
               RP Forge
             </span>
-            <span className="badge badge-amber hidden xs:inline-block">BETA</span>
+            <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>
           </Link>
 
           {/* Full nav from md up; below that it lives in the drawer. */}
-          <div className="hidden md:flex items-center gap-0.5">
-            {links.map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.end} className={navCls}>
-                {t(l.key)}
-              </NavLink>
+          <div className="hidden md:flex items-center gap-1">
+            {LINKS.map((l) => (
+              <NavLink key={l.to} to={l.to} className={l.end ? () => 'nav-link' : navCls}>{l.label}</NavLink>
             ))}
           </div>
 
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="ml-auto flex items-center gap-2 min-w-0">
             {user ? (
               <>
                 {/* Credit balance stays visible at every width. */}
                 <UsageBadge compact />
-                <Link to="/dashboard" className="nav-link hidden lg:inline-flex">
-                  {user.email.split('@')[0]}
-                </Link>
-                <button onClick={logout} className="btn-ghost text-sm hidden md:inline-flex">
-                  {t('nav.logout')}
-                </button>
+                <div className="hidden md:block"><AccountMenu /></div>
               </>
             ) : (
               <>
-                <button
-                  onClick={() => setModalMode('login')}
-                  className="btn-ghost text-sm hidden sm:inline-flex"
-                >
-                  {t('nav.login')}
+                <button onClick={() => setModalMode('login')} className="nav-link hidden sm:inline-flex">
+                  Log in
                 </button>
-                <button
-                  onClick={() => setModalMode('register')}
-                  className="btn-primary text-sm py-2 px-4"
-                >
-                  {t('nav.signup')}
+                <button onClick={() => setModalMode('register')} className="btn-primary btn-sm">
+                  Sign up
                 </button>
               </>
             )}
 
-            <LangToggle className="hidden sm:inline-flex" />
-
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
-              aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
               aria-controls="mobile-nav"
-              className="icon-btn md:hidden border border-white/[0.12]"
+              className="icon-btn md:hidden text-lg"
             >
-              <span className="text-lg leading-none">{menuOpen ? <Icon name="close" /> : <Icon name="menu" />}</span>
+              {menuOpen ? <Icon name="close" /> : <Icon name="menu" />}
             </button>
           </div>
         </div>
 
-        <AnimatePresence>
-          {menuOpen && (
-            <motion.div
-              id="mobile-nav"
-              key="mobile-nav"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="md:hidden overflow-hidden border-t border-white/[0.07] bg-[#07070b]/95"
-            >
-              <div className="px-4 py-3 flex flex-col gap-1">
-                {links.map((l) => (
-                  <NavLink key={l.to} to={l.to} end={l.end} className={mobileCls}>
-                    {t(l.key)}
-                  </NavLink>
-                ))}
-                <div className="mt-2 pt-2 border-t border-white/[0.07] flex flex-col gap-1">
-                  {user ? (
-                    <>
-                      <span className="mobile-nav-link text-gray-500">{user.email}</span>
-                      <button
-                        onClick={() => { setMenuOpen(false); logout(); }}
-                        className="mobile-nav-link text-left"
-                      >
-                        {t('nav.logout')}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() => { setMenuOpen(false); setModalMode('login'); }}
-                      className="mobile-nav-link text-left"
-                    >
-                      {t('nav.login')}
+        {menuOpen && (
+          <div id="mobile-nav" className="md:hidden border-t border-line bg-bg">
+            <div className="page py-3 flex flex-col gap-1">
+              {LINKS.map((l) => (
+                <NavLink key={l.to} to={l.to} className={l.end ? () => 'mobile-nav-link' : mobileCls}>{l.label}</NavLink>
+              ))}
+              <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">
+                {user ? (
+                  <>
+                    <span className="px-3 py-1 text-xs text-subtle truncate">{user.email}</span>
+                    <NavLink to="/dashboard" className={mobileCls}>Account</NavLink>
+                    {user.is_admin && <NavLink to="/admin" className={mobileCls}>Admin</NavLink>}
+                    <button onClick={() => { setMenuOpen(false); logout(); }} className="mobile-nav-link text-left">
+                      Log out
                     </button>
-                  )}
-                  <div className="sm:hidden pt-1">
-                    <LangToggle />
-                  </div>
-                </div>
+                  </>
+                ) : (
+                  <button onClick={() => { setMenuOpen(false); setModalMode('login'); }} className="mobile-nav-link text-left">
+                    Log in
+                  </button>
+                )}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.nav>
+            </div>
+          </div>
+        )}
+      </nav>
 
-      <AuthModal
-        mode={modalMode}
-        onClose={() => setModalMode(null)}
-        onSwitchMode={setModalMode}
-      />
+      <AuthModal mode={modalMode} onClose={() => setModalMode(null)} onSwitchMode={setModalMode} />
     </>
   );
 }

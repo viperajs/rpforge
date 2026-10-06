@@ -21,6 +21,7 @@ from script_preprocess import detect_framework
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_LEN = 60
 _DEFAULT_PLAN_DAILY_LIMIT = 20
+_DEFAULT_PLAN_HOURLY_LIMIT = 10
 PLAN_GENERATION_TYPE = "chat_plan"
 
 # A paid build/convert is represented by an assistant placeholder with this
@@ -50,29 +51,49 @@ def conversation_title(text: str) -> str:
     return cut.rstrip() + "…"
 
 
-def plan_daily_limit() -> int:
+def _env_limit(name: str, default: int) -> int:
     try:
-        return max(0, int(os.getenv("PLAN_DAILY_LIMIT", str(_DEFAULT_PLAN_DAILY_LIMIT))))
+        return max(0, int(os.getenv(name, str(default))))
     except ValueError:
-        return _DEFAULT_PLAN_DAILY_LIMIT
+        return default
 
 
-def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
-    """Free plan messages in the rolling last 24h. Counted from the generations
-    table (not an in-memory limiter) so a server restart cannot reset the cap.
-    Plans that failed after the model started writing count too — they still
-    cost Anthropic spend. A plan the provider never started (an outage) leaves
-    no row: main._chat_plan_sse deletes it."""
-    now = now or datetime.utcnow()
+def plan_daily_limit() -> int:
+    return _env_limit("PLAN_DAILY_LIMIT", _DEFAULT_PLAN_DAILY_LIMIT)
+
+
+def plan_hourly_limit() -> int:
+    """Free plans per user per rolling hour (2026-10 redesign: the Plan step
+    is a switch in front of Generate, so a burst is the thing to cap). The
+    daily cap still applies on top."""
+    return _env_limit("PLAN_HOURLY_LIMIT", _DEFAULT_PLAN_HOURLY_LIMIT)
+
+
+def plans_used_since(db: Session, user_id: int, since: datetime) -> int:
+    """Free plan messages created at or after `since`. Counted from the
+    generations table (not an in-memory limiter) so a server restart cannot
+    reset a cap. Plans that failed after the model started writing count too —
+    they still cost Anthropic spend. A plan the provider never started (an
+    outage) leaves no row: main._chat_plan_sse deletes it."""
     return (
         db.query(Generation)
         .filter(
             Generation.user_id == user_id,
             Generation.type == PLAN_GENERATION_TYPE,
-            Generation.created_at >= now - timedelta(hours=24),
+            Generation.created_at >= since,
         )
         .count()
     )
+
+
+def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
+    """Free plan messages in the rolling last 24h."""
+    return plans_used_since(db, user_id, (now or datetime.utcnow()) - timedelta(hours=24))
+
+
+def plans_used_this_hour(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
+    """Free plan messages in the rolling last hour."""
+    return plans_used_since(db, user_id, (now or datetime.utcnow()) - timedelta(hours=1))
 
 
 def get_owned_conversation(db: Session, user_id: int, conversation_id: int) -> Optional[Conversation]:
@@ -159,27 +180,32 @@ def first_user_text(msgs) -> Optional[str]:
 
 
 def latest_plan(msgs) -> Optional[str]:
-    return next((m.content for m in reversed(msgs) if m.role == "assistant" and m.kind == "plan"), None)
+    """The spec the next build is built from: the latest message of kind
+    "plan". The planner writes them as the assistant; the user writes one by
+    editing a plan before building, or — with Plan off — by building straight
+    from a description, which is then the spec."""
+    return next((m.content for m in reversed(msgs) if m.kind == "plan"), None)
 
 
 def plan_idea(msgs) -> Optional[str]:
-    """The idea a revision should be built from: the content of the user
-    message immediately before the FIRST assistant message with kind == "plan".
-    Anchoring on the first successful plan (not the thread's overall first user
-    message) means a failed first attempt, or an unrelated convert earlier in
-    the thread, doesn't get silently revised instead of the idea that actually
-    produced a plan. None if no plan exists yet in the thread."""
+    """The idea a revision should be built from: the user's text right before
+    the FIRST plan in the thread. Anchoring on the first plan (not the
+    thread's overall first user message) means a failed first attempt, or an
+    unrelated convert earlier in the thread, doesn't get silently revised
+    instead of the idea that actually produced a plan. None if no plan exists
+    yet in the thread."""
     for i, m in enumerate(msgs):
-        if m.role == "assistant" and m.kind == "plan":
-            return next((p.content for p in reversed(msgs[:i]) if p.role == "user"), None)
+        if m.kind == "plan":
+            return next((p.content for p in reversed(msgs[:i]) if p.role == "user" and p.kind != "plan"), None)
     return None
 
 
 def plan_requests(msgs) -> "list[str]":
-    """The user messages that produced each successful plan, oldest first: the
-    idea, then every revision that went through."""
+    """The user messages that produced each plan, oldest first: the idea, then
+    every revision or change that went through. A plan the user edited by
+    hand follows the plan it edits, not a request, so it adds nothing."""
     return [msgs[i - 1].content for i, m in enumerate(msgs)
-            if i and m.role == "assistant" and m.kind == "plan" and msgs[i - 1].role == "user"]
+            if i and m.kind == "plan" and msgs[i - 1].role == "user" and msgs[i - 1].kind == "text"]
 
 
 def plan_framework(plan: str) -> Optional[str]:

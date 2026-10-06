@@ -69,8 +69,10 @@ export interface StreamState {
 /** The server returns at most this many per page. */
 export const CONVERSATIONS_PAGE = 100;
 
-export const listConversations = (offset = 0) =>
-  apiFetch<ConversationSummary[]>(`/chat/conversations?limit=${CONVERSATIONS_PAGE}&offset=${offset}`);
+/** Newest first. `q` searches titles (server-side, own chats only). */
+export const listConversations = (offset = 0, q = '') =>
+  apiFetch<ConversationSummary[]>(`/chat/conversations?limit=${CONVERSATIONS_PAGE}&offset=${offset}${
+    q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`);
 
 export const createConversation = (framework: string, model: string) =>
   apiFetch<ConversationSummary>('/chat/conversations', {
@@ -93,7 +95,7 @@ export function sendMessage(id: number, body: SendBody): AsyncGenerator<SSEEvent
   return streamSSE(`/chat/conversations/${id}/message`, body);
 }
 
-export type DayGroup = 'today' | 'yesterday' | 'earlier';
+export type DayGroup = 'Today' | 'Yesterday' | 'Earlier';
 
 export function groupByDay(
   convs: ConversationSummary[],
@@ -101,12 +103,12 @@ export function groupByDay(
 ): { key: DayGroup; items: ConversationSummary[] }[] {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startYesterday = startToday - 86_400_000;
-  const buckets: Record<DayGroup, ConversationSummary[]> = { today: [], yesterday: [], earlier: [] };
+  const buckets: Record<DayGroup, ConversationSummary[]> = { Today: [], Yesterday: [], Earlier: [] };
   for (const c of convs) {
     const ts = new Date(c.updated_at).getTime();
-    buckets[ts >= startToday ? 'today' : ts >= startYesterday ? 'yesterday' : 'earlier'].push(c);
+    buckets[ts >= startToday ? 'Today' : ts >= startYesterday ? 'Yesterday' : 'Earlier'].push(c);
   }
-  return (['today', 'yesterday', 'earlier'] as DayGroup[])
+  return (['Today', 'Yesterday', 'Earlier'] as DayGroup[])
     .filter((k) => buckets[k].length > 0)
     .map((k) => ({ key: k, items: buckets[k] }));
 }

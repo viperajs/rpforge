@@ -20,7 +20,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, Conversation, ChatMessage
+from models import Base, User, Generation, Conversation, ChatMessage, CreditLedger
 import chat_store
 
 
@@ -1250,6 +1250,329 @@ class AdminDeleteUserChatCleanupTest(unittest.TestCase):
         stats = self.client.get("/admin/stats").json()
         self.assertEqual(stats["total_generations"], 1)
         self.assertEqual(stats["type_breakdown"]["chat_plan"], 1)
+
+
+
+async def fake_plan_with_usage(idea, framework, previous_plan=None, revision=None, classify_from=None):
+    yield "chunk", "Framework: QBCore. "
+    yield "done", {"prompt": "Framework: QBCore. Files: fxmanifest.lua", "model": "claude-sonnet-4-6",
+                   "usage": {"input_tokens": 2400, "output_tokens": 380}}
+
+
+class PlanStepTest(ChatEndpointBase):
+    """The ScriptForge Plan switch (2026-10 redesign): the plan is free, capped
+    at PLAN_HOURLY_LIMIT per user per rolling hour (default 10) on top of the
+    daily cap, its Anthropic spend is recorded for /admin/costs, and credits
+    move only on Generate."""
+
+    def _old_plans(self, n, age):
+        for _ in range(n):
+            self.db.add(Generation(user_id=self.user_id, type="chat_plan", input_params="{}",
+                                   model="claude-sonnet-4-6", credits_charged=0,
+                                   created_at=datetime.utcnow() - age))
+        self.db.commit()
+
+    def _plan_rows(self):
+        return self.db.query(Generation).filter(Generation.type == "chat_plan").count()
+
+    # ── rate limit ──────────────────────────────────────────────────────────
+    def test_default_hourly_limit_is_ten(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PLAN_HOURLY_LIMIT", None)
+            self.assertEqual(chat_store.plan_hourly_limit(), 10)
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "junk"}):
+            self.assertEqual(chat_store.plan_hourly_limit(), 10)
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "3"}):
+            self.assertEqual(chat_store.plan_hourly_limit(), 3)
+
+    def test_eleventh_plan_in_an_hour_is_refused(self):
+        os.environ.pop("PLAN_HOURLY_LIMIT", None)
+        self._old_plans(9, timedelta(minutes=30))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))            # the 10th
+            r = self.send(action="plan", text="add a cooldown")              # the 11th
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()["detail"]["error"], "plan_limit")
+        self.assertEqual(r.json()["detail"]["window"], "hour")
+        self.assertEqual(r.json()["detail"]["limit"], 10)
+        self.assertEqual(self._plan_rows(), 10)          # the refused plan wrote no row
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_hourly_window_is_rolling(self):
+        os.environ.pop("PLAN_HOURLY_LIMIT", None)
+        self._old_plans(10, timedelta(minutes=61))       # outside the hour, inside the day
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "done")
+
+    def test_hourly_cap_is_per_user(self):
+        other = make_user(self.db, email="other-plan@test.io")
+        for _ in range(10):
+            self.db.add(Generation(user_id=other.id, type="chat_plan", input_params="{}",
+                                   created_at=datetime.utcnow()))
+        self.db.commit()
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10"}), \
+             mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "done")
+
+    def test_daily_cap_still_applies_under_the_hourly_one(self):
+        self._old_plans(3, timedelta(hours=5))
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10", "PLAN_DAILY_LIMIT": "3"}):
+            r = self.send(action="plan", text="drug lab")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()["detail"]["window"], "day")
+
+    def test_plan_status_reports_what_is_left(self):
+        self._old_plans(4, timedelta(minutes=10))
+        self._old_plans(2, timedelta(hours=3))
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10", "PLAN_DAILY_LIMIT": "20"}):
+            body = self.client.get("/chat/plan-status").json()
+        self.assertEqual(body, {"hourly_limit": 10, "used_this_hour": 4,
+                                "daily_limit": 20, "used_today": 6, "left": 6})
+
+    # ── never charged ───────────────────────────────────────────────────────
+    def _assert_untouched(self, credits=5, trial=0):
+        u = self.reload_user()
+        self.assertEqual(u.credits, credits)
+        self.assertEqual(u.trial_credits or 0, trial)
+        self.assertTrue(all((g.credits_charged or 0) == 0 for g in
+                            self.db.query(Generation).filter(Generation.type == "chat_plan")))
+        self.assertEqual(self.db.query(CreditLedger).count(), 0)
+
+    def test_plan_never_deducts_credits_on_any_outcome(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))
+        self._assert_untouched()
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_fail):
+            self.events(self.send(action="plan", text="weed farm"))
+        self._assert_untouched()
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_disconnect):
+            self.send(action="plan", text="garage")
+        self._assert_untouched()
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "1"}):
+            self.assertEqual(self.send(action="plan", text="pawn shop").status_code, 429)
+        self._assert_untouched()
+
+    def test_plan_with_zero_credits_and_a_trial_bucket_spends_neither(self):
+        u = self.reload_user()
+        u.credits = 0
+        u.trial_credits = 3
+        u.trial_expires_at = datetime.utcnow() + timedelta(days=3)
+        self.db.commit()
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="drug lab", model="pro"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self._assert_untouched(credits=0, trial=3)
+
+    def test_plan_spend_is_recorded_for_admin_costs(self):
+        from model_tiers import usage_cost_usd
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_with_usage):
+            self.events(self.send(action="plan", text="drug lab"))
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        self.assertEqual(gen.model, "claude-sonnet-4-6")
+        self.assertEqual(json.loads(gen.token_usage), {"input_tokens": 2400, "output_tokens": 380})
+        self.assertGreater(usage_cost_usd(gen.model, json.loads(gen.token_usage)), 0)
+        self.assertEqual(gen.credits_charged, 0)
+
+    def test_credit_is_charged_only_on_generate(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(self.reload_user().credits, 5)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1))
+        self.assertEqual(ev[-1]["credits_charged"], 1)
+        self.assertEqual(self.reload_user().credits, 4)
+
+    # ── Generate with Plan off / with an edited plan ────────────────────────
+    def test_plan_off_builds_straight_from_the_description(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", text="drug lab with 3 stations"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_build_ok.calls, ["drug lab with 3 stations"])
+        self.assertEqual(self.reload_user().credits, 4)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual([(m.role, m.kind) for m in msgs],
+                         [("user", "text"), ("user", "plan"), ("assistant", "build")])
+        self.assertEqual(self.db.get(Conversation, self.cid).title, "drug lab with 3 stations")
+        self.assertEqual(self._plan_rows(), 0)           # no planner call at all
+
+    def test_plan_off_refused_build_records_nothing(self):
+        r = self.send(action="build", model="pro", text="drug lab")       # 8 > 5
+        self.assertEqual(r.status_code, 402)
+        self.assertEqual(chat_store.messages_for(self.db, self.cid), [])
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_plan_off_description_in_another_framework_is_refused_uncharged(self):
+        r = self.send(action="build", model="standard", framework="QBCore", text="an ESX pawn shop")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "framework_mismatch")
+        self.assertIn("Your description asks for ESX", r.json()["detail"]["message"])
+        self.assertEqual(chat_store.messages_for(self.db, self.cid), [])
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_edited_plan_is_what_gets_built(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", plan="PLAN v1 with 5 stations"))
+        self.assertEqual(fake_build_ok.calls, ["PLAN v1 with 5 stations"])
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual((msgs[2].role, msgs[2].kind, msgs[2].content), ("user", "plan", "PLAN v1 with 5 stations"))
+        self.assertEqual(chat_store.latest_plan(msgs), "PLAN v1 with 5 stations")
+
+    def test_unedited_plan_is_not_recorded_twice(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", plan="PLAN v1"))
+        kinds = [m.kind for m in chat_store.messages_for(self.db, self.cid)]
+        self.assertEqual(kinds, ["text", "plan", "build"])
+
+    def test_change_after_a_plan_off_build_edits_it(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="drug lab"))
+        with mock.patch.object(main, "stream_edit_script", fake_edit_ok):
+            ev = self.events(self.send(action="build", model="standard", text="add a 10 min cooldown"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_edit_ok.calls[0]["plan"], "drug lab\n\nRequested change: add a 10 min cooldown")
+        self.assertEqual(self.reload_user().credits, 3)
+
+    def test_planning_after_a_plan_off_build_revises_the_description(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="drug lab"))
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add police alert"))
+        self.assertEqual(fake_plan_ok.calls[-1],
+                         {"idea": "drug lab", "previous_plan": "drug lab", "revision": "add police alert"})
+
+
+
+class ChatOwnershipTest(ChatEndpointBase):
+    """A user can only ever reach their own chats — every /chat route checks
+    ownership, and another user's chat looks exactly like one that doesn't exist."""
+
+    def _as(self, user_id):
+        self.user_id = user_id
+
+    def test_other_users_cannot_read_list_search_or_touch_a_chat(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="secret drug lab"))
+        owner = self.user_id
+        intruder = make_user(self.db, credits=50, email="intruder@test.io").id
+        self._as(intruder)
+        self.assertEqual(self.client.get("/chat/conversations").json(), [])
+        self.assertEqual(self.client.get("/chat/conversations", params={"q": "secret"}).json(), [])
+        self.assertEqual(self.client.get(f"/chat/conversations/{self.cid}").status_code, 404)
+        self.assertEqual(self.client.patch(f"/chat/conversations/{self.cid}", json={"title": "mine"}).status_code, 404)
+        self.assertEqual(self.client.delete(f"/chat/conversations/{self.cid}").status_code, 404)
+        for body in ({"action": "plan", "text": "add a cooldown"},
+                     {"action": "build", "model": "standard", "text": "add a cooldown"},
+                     {"action": "convert", "code": "print(1)", "from_framework": "ESX", "framework": "QBCore"}):
+            self.assertEqual(self.send(**body).status_code, 404, body)
+        self.assertEqual(self.db.get(User, intruder).credits, 50)
+        self._as(owner)
+        conv = self.client.get(f"/chat/conversations/{self.cid}").json()
+        self.assertEqual(conv["title"], "secret drug lab")
+        self.assertEqual(len(conv["messages"]), 3)
+
+    def test_a_message_never_shows_another_users_generation(self):
+        other = make_user(self.db, email="other-gen@test.io")
+        gen = Generation(user_id=other.id, type="script", input_params="{}", credits_charged=1,
+                         output=json.dumps({"title": "theirs", "files": [{"name": "a.lua", "language": "lua",
+                                                                          "content": "secret"}]}))
+        self.db.add(gen)
+        self.db.commit()
+        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=gen.id)
+        msgs = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+        self.assertNotIn("files", msgs[0])
+
+
+class ChatSearchAndFollowUpTest(ChatEndpointBase):
+    def test_search_matches_titles_case_insensitively_and_literally(self):
+        for title in ("Drug Lab", "Weed farm", "100% heist", "pawn_shop"):
+            self.client.patch(f"/chat/conversations/{self.create()['id']}", json={"title": title})
+        titles = lambda q: sorted(c["title"] for c in self.client.get("/chat/conversations", params={"q": q}).json())
+        self.assertEqual(titles("drug"), ["Drug Lab"])
+        self.assertEqual(titles("%"), ["100% heist"])
+        self.assertEqual(titles("_"), ["pawn_shop"])
+        self.assertEqual(len(titles("")), 5)          # the setUp chat too
+
+    def test_text_after_a_plan_with_plan_off_builds_the_plan_with_the_change(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="make it 5 stations"))
+        self.assertEqual(fake_build_ok.calls, ["PLAN v1\n\nRequested change: make it 5 stations"])
+
+
+class ChatHistoryPersistsTest(unittest.TestCase):
+    """History lives in the database, not the page: after a "reload" — a new
+    client and fresh sessions on the same database file — the sidebar lists the
+    chat and opening it returns every message with its files and checks."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}/history.db",
+                                    connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        with self.Session() as s:
+            user = User(email="history@test.io", password_hash="x", credits=10, generations_used=0,
+                        email_verified=True)
+            s.add(user)
+            s.commit()
+            self.user_id = user.id
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.engine.dispose()
+        self.tmp.cleanup()
+
+    def _client(self):
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        def current_user():
+            with self.Session() as s:
+                user = s.get(User, self.user_id)
+                s.expunge(user)
+                return user
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        return TestClient(main.app)
+
+    def test_chat_and_files_survive_a_reload(self):
+        client = self._client()
+        cid = client.post("/chat/conversations", json={"framework": "ESX", "model": "standard"}).json()["id"]
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok), \
+             mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            client.post(f"/chat/conversations/{cid}/message",
+                        json={"action": "plan", "text": "drug lab", "framework": "ESX"})
+            client.post(f"/chat/conversations/{cid}/message",
+                        json={"action": "build", "model": "standard", "framework": "ESX", "expected_credits": 1})
+        client.close()
+
+        reloaded = self._client()
+        listed = reloaded.get("/chat/conversations").json()
+        self.assertEqual([(c["id"], c["title"], c["framework"]) for c in listed], [(cid, "drug lab", "ESX")])
+        conv = reloaded.get(f"/chat/conversations/{cid}").json()
+        self.assertEqual([(m["role"], m["kind"]) for m in conv["messages"]],
+                         [("user", "text"), ("assistant", "plan"), ("assistant", "build")])
+        build = conv["messages"][-1]
+        self.assertIsInstance(build["generation_id"], int)
+        self.assertEqual([f["name"] for f in build["files"]], ["fxmanifest.lua", "client.lua"])
+        self.assertEqual(build["credits_charged"], 1)
+        self.assertTrue(build["resource_name"])
+        with self.Session() as s:
+            self.assertEqual(s.get(User, self.user_id).credits, 9)
 
 
 if __name__ == "__main__":

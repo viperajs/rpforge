@@ -1,65 +1,84 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
-import { useT } from '../../lib/i18n';
+import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
-import { convertTier, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
-import { covers, type TrialBalance } from '../../lib/credits';
+import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
+import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
 import type { ModelTiers } from '../../types';
 
-const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'];
+export type ComposerMode = 'build' | 'convert';
+type Tier = (typeof SCRIPT_TIERS)[number];
 
 interface Props {
-  framework: string;
-  onFramework: (f: string) => void;
-  tier: string;
-  onTier: (t: string) => void;
-  tiers: ModelTiers;
+  mode: ComposerMode;
+  onMode: (m: ComposerMode) => void;
+  framework: Framework;
+  onFramework: (f: Framework) => void;
+  tier: Tier;
+  onTier: (t: Tier) => void;
+  tiers: ModelTiers | null;
+  planOn: boolean;
+  onPlanOn: (on: boolean) => void;
+  /** Free plans left (both windows), null when unknown. */
+  plansLeft: number | null;
+  text: string;
+  onText: (t: string) => void;
+  /** The thread already has a build — a message is then a change to it. */
+  hasBuild: boolean;
   busy: boolean;
   /** A paid build/convert is still running in this thread elsewhere. */
   paidLocked: boolean;
-  credits: number | null;
-  /** Active trial bucket — pays only for tiers marked `trial` in `tiers`. */
-  trial: TrialBalance | null;
-  /** Both resolve true once the server accepted the turn; false gives the
+  /** Send is blocked on credits (the page shows why above the composer). */
+  blocked: boolean;
+  /** Each resolves true once the server accepted the turn; false gives the
    * user their input back (sign-in needed, too few credits, plan limit…). */
-  onPlan: (text: string) => Promise<boolean>;
-  onConvert: (code: string, fromFramework: string, note: string, cost: number) => Promise<boolean>;
+  onSend: (text: string) => Promise<boolean>;
+  onConvert: (code: string, from: Framework, note: string, cost: number, tierKey: string) => Promise<boolean>;
 }
 
-/** Bottom input. Text alone = a free plan message. With code attached (zip or
- * paste) the send button becomes an explicit priced "Convert to X". */
-export default function Composer({
-  framework, onFramework, tier, onTier, tiers, busy, paidLocked, credits, trial, onPlan, onConvert,
-}: Props) {
-  const t = useT();
+/** Bottom input. Above it, the controls a message uses: framework, model and
+ * the Plan switch — or, in Convert mode, From → To. The send button always
+ * says what it costs before anything is sent. */
+export default function Composer(p: Props) {
   const { show } = useToast();
-  const [text, setText] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [codeLabel, setCodeLabel] = useState('');
   const [pasting, setPasting] = useState(false);
   // No default: converting from the wrong framework is charged all the same,
   // so the source is always the user's explicit pick.
-  const [from, setFrom] = useState('');
+  const [from, setFrom] = useState<Framework | null>(null);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Read after an await, to see whether the user typed/attached again since.
-  const textRef = useRef(text);
-  textRef.current = text;
   const codeRef = useRef(code);
   codeRef.current = code;
+  const textRef = useRef(p.text);
+  textRef.current = p.text;
 
-  const converting = code !== null;
-  const convertCost = converting ? tiers[convertTier(code)]?.credits ?? 1 : 0;
-  const convertTrialOk = converting && !!tiers[convertTier(code)]?.trial;
-  const canSend = !busy && (converting
-    ? code.trim().length > 0 && from !== '' && from !== framework && !paidLocked
-    : text.trim().length >= 3);
+  const converting = p.mode === 'convert';
+  // Convert needs From picked, so its controls open even where they fold away.
+  useEffect(() => { if (converting) setControlsOpen(true); }, [converting]);
+  const hasCode = !!code && code.trim().length > 0;
+  const convertKey = hasCode ? convertTier(code!) : null;
+  const convertCost = convertKey ? p.tiers?.[convertKey]?.credits ?? null : null;
+  const cost = p.tiers?.[p.tier]?.credits ?? null;
+  const planning = !converting && p.planOn;
+
+  const canSend = !p.busy && (converting
+    ? hasCode && !!from && from !== p.framework && !p.paidLocked && convertCost !== null && !p.blocked
+    : p.text.trim().length >= 3 && (planning ? p.plansLeft !== 0 : cost !== null && !p.paidLocked && !p.blocked));
+
+  const sendLabel = converting
+    ? `Convert to ${p.framework}${convertCost !== null ? ` · ${creditsText(convertCost)}` : ''}`
+    : planning ? 'Plan · free'
+    : `${p.hasBuild ? 'Update' : 'Generate'} · ${cost !== null ? creditsText(cost) : '…'}`;
 
   function autoGrow() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }
 
   function clearCode() {
@@ -68,30 +87,23 @@ export default function Composer({
     setPasting(false);
   }
 
-  function startPaste() {
-    setPasting(true);
-    setCode('');
-    setCodeLabel(t('chat.pastedCode'));
-  }
-
   async function submit() {
     if (!canSend) return;
-    const snapshot = { text, code, codeLabel, pasting };
-    const note = text.trim();
-    setText('');
+    const snapshot = { text: p.text, code, codeLabel, pasting };
+    p.onText('');
     requestAnimationFrame(autoGrow);
     let accepted: boolean;
     if (converting) {
       clearCode();
-      accepted = await onConvert(snapshot.code!, from, note, convertCost);
+      accepted = await p.onConvert(snapshot.code!, from!, snapshot.text.trim(), convertCost!, convertKey!);
     } else {
-      accepted = await onPlan(note);
+      accepted = await p.onSend(snapshot.text.trim());
     }
     if (accepted) return;
     // Nothing was sent — hand the input back, unless they've typed or
     // attached something new in the meantime.
     if (!textRef.current) {
-      setText(snapshot.text);
+      p.onText(snapshot.text);
       requestAnimationFrame(autoGrow);
     }
     if (snapshot.code !== null && codeRef.current === null) {
@@ -101,53 +113,145 @@ export default function Composer({
     }
   }
 
-  async function onZip(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  async function onFile(file: File) {
     try {
-      const { code: blocks, count, tooLarge } = await zipToBlocks(file);
-      if (!count) { show(t('chat.noCodeFiles'), 'error'); return; }
-      if (tooLarge) { show(t('chat.tooLarge'), 'error'); return; }
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const { code: blocks, count, tooLarge } = await zipToBlocks(file);
+        if (!count) { show('No supported code files found in that zip.', 'error'); return; }
+        if (tooLarge) { show(`That resource is too large to convert in one go (max ${MAX_CONVERT_CHARS.toLocaleString()} characters).`, 'error'); return; }
+        setCode(blocks);
+        setCodeLabel(`${file.name} · ${count} ${count === 1 ? 'file' : 'files'}`);
+      } else {
+        const text = await file.text();
+        if (text.length > MAX_CONVERT_CHARS) { show('That file is too large to convert.', 'error'); return; }
+        setCode(text);
+        setCodeLabel(file.name);
+      }
       setPasting(false);
-      setCode(blocks);
-      setCodeLabel(`${file.name} · ${count} ${t('chat.filesAttached')}`);
     } catch {
-      show(t('chat.noCodeFiles'), 'error');
+      show("Couldn't read that file. Is it a valid .zip?", 'error');
     }
   }
 
-  const creditsText = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
-  const shortForConvert = converting && credits !== null && !covers(credits, trial, convertCost, convertTrialOk);
+  const tierLabel = p.tiers?.[p.tier]?.label ?? p.tier;
+  const summary = converting
+    ? `${from ?? 'From ?'} → ${p.framework}`
+    : `${tierLabel} · ${cost !== null ? creditsText(cost) : '…'} · Plan ${p.planOn ? 'on' : 'off'}`;
 
   return (
     <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      {pasting && (
-        <textarea
-          className="chat-paste"
-          rows={6}
-          maxLength={MAX_CONVERT_CHARS}
-          placeholder={t('chat.pastePlaceholder')}
-          value={code ?? ''}
-          onChange={(e) => { setCode(e.target.value); setCodeLabel(t('chat.pastedCode')); }}
-          aria-label={t('chat.pasteCode')}
-        />
-      )}
-      {converting && !pasting && (
-        <div className="chat-attachment">
-          <Icon name="code" /> <span className="truncate flex-1">{codeLabel}</span>
-          <button type="button" className="chat-icon-btn" onClick={clearCode}>{t('chat.removeCode')}</button>
+      {!converting && (
+        // The framework is the one choice that is always on screen, on every width.
+        <div className="composer-fw">
+          <span className="composer-label hidden md:inline">Framework</span>
+          <FrameworkChips value={p.framework} onChange={p.onFramework} label="Framework" />
         </div>
       )}
+
+      {/* Below md the rest folds into one summary row to keep the thread visible. */}
+      <button
+        type="button"
+        className="composer-summary md:hidden"
+        aria-expanded={controlsOpen}
+        aria-controls="composer-controls"
+        onClick={() => setControlsOpen((v) => !v)}
+      >
+        <Icon name="sliders" /> <span className="truncate">{summary}</span>
+        <svg className={`ml-auto transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+      </button>
+
+      <div id="composer-controls" className={`composer-controls ${controlsOpen ? 'is-open' : ''}`}>
+        {converting ? (
+          <>
+            <div className="composer-control">
+              <span className="composer-label">From</span>
+              <FrameworkChips value={from} onChange={setFrom} label="Convert from" />
+            </div>
+            <div className="composer-control">
+              <span className="composer-label">To</span>
+              <FrameworkChips value={p.framework} onChange={p.onFramework} label="Convert to" disabled={from ? [from] : []} />
+            </div>
+          </>
+        ) : (
+          <div className="composer-control composer-control-row">
+            <div className="mini-seg" role="group" aria-label="Model">
+              {SCRIPT_TIERS.filter((key) => !p.tiers || p.tiers[key]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={p.tier === key}
+                  title={p.tiers?.[key] ? `${p.tiers[key].label} · ${creditsText(p.tiers[key].credits)} per message` : undefined}
+                  onClick={() => p.onTier(key)}
+                >
+                  {p.tiers?.[key]?.label ?? key}
+                  <span className="mini-seg-cost">
+                    <Icon name="credits" />{p.tiers?.[key] ? p.tiers[key].credits : '…'}
+                    <span className="sr-only"> {p.tiers?.[key]?.credits === 1 ? 'credit' : 'credits'}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <label className="plan-toggle">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={p.planOn}
+                className="switch"
+                onClick={() => p.onPlanOn(!p.planOn)}
+              />
+              <span>
+                Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
+              </span>
+            </label>
+          </div>
+        )}
+      </div>
+
+      {converting && (
+        pasting ? (
+          <textarea
+            className="chat-paste"
+            rows={6}
+            maxLength={MAX_CONVERT_CHARS}
+            placeholder="-- paste one file here"
+            value={code ?? ''}
+            onChange={(e) => { setCode(e.target.value); setCodeLabel('Pasted code'); }}
+            aria-label="Paste code"
+          />
+        ) : hasCode ? (
+          <div className="chat-attachment">
+            <Icon name="archive" /> <span className="truncate flex-1">{codeLabel}</span>
+            <span className="text-xs text-subtle whitespace-nowrap">{countFileBlocks(code!) >= 2 ? 'Whole resource' : 'Single file'}</span>
+            <button type="button" className="chat-icon-btn" onClick={clearCode}><Icon name="close" /> Remove</button>
+          </div>
+        ) : (
+          <div className="chat-attach-row">
+            <button type="button" className="btn-outline btn-sm" disabled={p.busy} onClick={() => fileRef.current?.click()}>
+              <Icon name="paperclip" /> Attach .zip
+            </button>
+            <button type="button" className="chat-icon-btn" disabled={p.busy} onClick={() => { setPasting(true); setCode(''); setCodeLabel('Pasted code'); }}>
+              or paste a single file
+            </button>
+          </div>
+        )
+      )}
+      <input ref={fileRef} type="file" accept=".zip,.lua,.js" className="hidden" onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = '';
+        if (f) void onFile(f);
+      }} />
+
       <textarea
         ref={inputRef}
-        rows={1}
+        rows={converting ? 1 : 2}
         className="chat-input"
-        value={text}
-        maxLength={6000}
-        placeholder={converting ? t('chat.placeholderCode') : t('chat.placeholder')}
-        aria-label={t('chat.placeholder')}
-        onChange={(e) => { setText(e.target.value); autoGrow(); }}
+        value={p.text}
+        maxLength={converting ? 2000 : 6000}
+        placeholder={converting ? 'Anything to keep in mind? (optional)'
+          : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
+          : 'Describe your script — English or Bulgarian'}
+        aria-label={converting ? 'Note for the conversion' : 'Message'}
+        onChange={(e) => { p.onText(e.target.value); autoGrow(); }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -155,80 +259,28 @@ export default function Composer({
           }
         }}
       />
+
       <div className="chat-composer-bar">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <button type="button" className="chat-icon-btn" disabled={busy} onClick={() => fileRef.current?.click()}>
-            <Icon name="upload" /> {t('chat.attachZip')}
+        <div className="mode-toggle" role="group" aria-label="Mode">
+          <button type="button" aria-pressed={!converting} disabled={p.busy} onClick={() => p.onMode('build')}>
+            <Icon name="sparkles" /> Generate
           </button>
-          <input ref={fileRef} type="file" accept=".zip" className="hidden" onChange={onZip} />
-          <button
-            type="button"
-            className="chat-icon-btn"
-            disabled={busy}
-            onClick={() => (pasting ? clearCode() : startPaste())}
-          >
-            {pasting ? t('chat.removeCode') : t('chat.pasteCode')}
+          <button type="button" aria-pressed={converting} disabled={p.busy} onClick={() => p.onMode('convert')}>
+            <Icon name="convert" /> Convert
           </button>
-          {converting && (
-            <label className="chat-select-label is-labeled">
-              {t('chat.from')}
-              <select
-                className="chat-select"
-                value={from}
-                aria-label={t('chat.from')}
-                required
-                onChange={(e) => setFrom(e.target.value)}
-              >
-                <option value="" disabled>{t('chat.fromPick')}</option>
-                {FRAMEWORKS.map((f) => <option key={f} value={f}>{f}</option>)}
-              </select>
-            </label>
-          )}
-          <label className={`chat-select-label ${converting ? 'is-labeled' : ''}`}>
-            {converting ? t('chat.convertTo') : t('chat.framework')}
-            <select
-              className="chat-select"
-              value={framework}
-              aria-label={converting ? t('chat.convertTo') : t('chat.framework')}
-              onChange={(e) => onFramework(e.target.value)}
-            >
-              {FRAMEWORKS.map((f) => <option key={f} value={f}>{f}</option>)}
-            </select>
-          </label>
-          {!converting && (
-            <label className="chat-select-label">
-              {t('chat.model')}
-              <select
-                className="chat-select"
-                value={tier}
-                aria-label={t('chat.model')}
-                onChange={(e) => onTier(e.target.value)}
-              >
-                {Object.entries(tiers).map(([key, opt]) => (
-                  <option key={key} value={key}>
-                    {opt.label} · {creditsText(opt.credits)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
-        <button type="submit" className="btn-primary text-sm" disabled={!canSend}>
-          {converting
-            ? `${t('chat.convertTo')} ${framework} · ${creditsText(convertCost)}`
-            : <><Icon name="sparkles" /> {t('chat.send')}</>}
+        <button type="submit" className="btn-primary btn-sm" disabled={!canSend}>
+          {sendLabel}
         </button>
       </div>
-      {converting && from === '' && <p className="chat-warning">⚠ {t('chat.pickFrom')}</p>}
-      {converting && from !== '' && from === framework && <p role="alert" className="chat-warning">⚠ {t('chat.sameFramework')}</p>}
-      {converting && paidLocked && <p className="chat-warning">⚠ {t('chat.stillRunning')}</p>}
-      {shortForConvert && (
-        <p className="chat-warning">
-          {!convertTrialOk && trial && `${t('credits.trialStandardOnly')} `}
-          {t('chat.needsCredits').replace('{required}', String(convertCost)).replace('{balance}', String(credits))}
-        </p>
+
+      {converting && !hasCode && !pasting && <p className="chat-hint">Convert rewrites a script for another framework. Attach the resource, pick From and To.</p>}
+      {converting && hasCode && !from && <p className="chat-warning">Pick the framework the code is written for (From).</p>}
+      {converting && p.tiers?.standard && p.tiers?.advanced && (
+        <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
       )}
-      {!converting && <p className="chat-hint">{t('chat.planFree')}</p>}
+      {!converting && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}
+      {p.paidLocked && <p className="chat-warning">A build is still running in this chat.</p>}
     </form>
   );
 }

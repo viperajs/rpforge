@@ -3,7 +3,11 @@ import {
 } from 'react';
 
 /**
- * UI language. English is the default and always the fallback.
+ * UI language. The site is English-only since the 2026-10 redesign: the
+ * language toggle is gone and every visitor gets EN, whatever an older visit
+ * stored under rpforge_lang. The BG dictionary stays so it can come back
+ * without re-translating. Bulgarian *requests* are still understood — that is
+ * the backend's job (bg_translate.py), not the UI's.
  *
  * This translates *chrome* only — labels, buttons, errors, empty states. It
  * deliberately does not touch anything the models produce: a Bulgarian request
@@ -512,7 +516,7 @@ const I18nContext = createContext<I18nValue>({
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(readStoredLang);
+  const [lang, setLangState] = useState<Lang>('en');
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);

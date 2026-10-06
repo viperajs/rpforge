@@ -36,25 +36,35 @@ const socials: { label: string; href: string; icon: ReactNode }[] = [
   },
 ];
 
+const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
+  {
+    title: 'Product',
+    links: [
+      { to: '/scriptforge', label: 'ScriptForge' },
+      { to: '/scriptforge?mode=convert', label: 'Converter' },
+      { to: '/pricing', label: 'Pricing' },
+    ],
+  },
+  {
+    title: 'Legal',
+    links: [
+      { to: '/terms', label: 'Terms' },
+      { to: '/privacy', label: 'Privacy' },
+      { to: '/refund-policy', label: 'Refund policy' },
+    ],
+  },
+];
+
 export default function Footer() {
   return (
-    <footer className="border-t border-white/[0.06] py-12 px-4 mt-10 relative z-10">
-      <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
+    <footer className="relative z-10 mt-16 border-t border-line">
+      <div className="page py-12 grid gap-10 sm:grid-cols-[1.4fr_1fr_1fr]">
         <div>
-          <div className="text-xl font-black text-gradient font-display mb-1">RP Forge</div>
-          <div className="text-[#3f3f50] text-xs">AI that writes complete FiveM resources — QBCore, ESX, Qbox.</div>
-        </div>
-        <nav className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[#71717a]">
-          <Link to="/" className="footer-link">Home</Link>
-          <Link to="/pricing" className="footer-link">Pricing</Link>
-          <Link to="/scriptforge" className="footer-link">ScriptForge</Link>
-          <Link to="/dashboard" className="footer-link">Dashboard</Link>
-          <Link to="/terms" className="footer-link">Terms</Link>
-          <Link to="/privacy" className="footer-link">Privacy</Link>
-          <Link to="/refund-policy" className="footer-link">Refund Policy</Link>
-        </nav>
-        <div className="flex flex-col items-center sm:items-end gap-2">
-          <div className="flex items-center gap-1">
+          <div className="text-xl font-bold text-gradient font-display mb-2">RP Forge</div>
+          <p className="text-sm text-subtle max-w-xs">
+            Describe a FiveM resource and get the files. Convert scripts between QBCore, ESX and Qbox.
+          </p>
+          <div className="mt-4 -ml-2.5 flex flex-wrap items-center gap-0.5">
             {socials.map(({ label, href, icon }) => (
               <a
                 key={label}
@@ -63,7 +73,7 @@ export default function Footer() {
                 rel="noopener noreferrer"
                 aria-label={`RP Forge on ${label}`}
                 title={label}
-                className="icon-btn text-[#71717a]"
+                className="icon-btn"
               >
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
                   {icon}
@@ -71,11 +81,19 @@ export default function Footer() {
               </a>
             ))}
           </div>
-          <div className="text-[#3f3f50] text-xs text-center">
-            © 2026 RP Forge · Built with RPForge AI
-          </div>
         </div>
+        {COLUMNS.map((col) => (
+          <nav key={col.title} aria-label={col.title}>
+            <div className="field-label mb-3">{col.title}</div>
+            <ul className="flex flex-col gap-1.5">
+              {col.links.map((l) => (
+                <li key={l.to}><Link to={l.to} className="footer-link">{l.label}</Link></li>
+              ))}
+            </ul>
+          </nav>
+        ))}
       </div>
+      <div className="page pb-8 text-xs text-faint">© 2026 RP Forge</div>
     </footer>
   );
 }
