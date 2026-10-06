@@ -34,6 +34,14 @@ curl -s -X POST http://localhost:8010/auth/register -H 'Content-Type: applicatio
   -d '{"email":"claude-verify-<date>@test.io","password":"verify123"}'
 ```
 
+The admin panel (`/admin`) also needs two-factor: an `is_admin` account with a
+real password (`auth.hash_password`), then set it up in the page — the secret is
+the `<code>` under the QR, and `admin_security.totp_at(secret, int(time.time() // 30))`
+gives the code (wait for the next 30 s step before reusing one). Clear
+`admin_mfa`/`admin_sessions`/`auth_failures` in a throwaway DB to start over. Use
+a throwaway SQLite DB (`DATABASE_URL=sqlite:////abs/path/demo.db`) rather than
+the shared dev DB, and Python 3.10+ for the backend.
+
 ## Driving
 
 Python Playwright works (chromium cached in ~/Library/Caches/ms-playwright).

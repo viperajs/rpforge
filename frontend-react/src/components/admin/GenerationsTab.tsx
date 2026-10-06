@@ -1,0 +1,120 @@
+import { useEffect, useState } from 'react';
+import Icon from '../Icon';
+import Spinner from '../Spinner';
+import Hint from './Hint';
+import { useDebounced, usePagedList } from './usePagedList';
+import { listQuery } from '../../lib/admin';
+import type { AdminGenerationRow } from '../../lib/admin';
+import { eur } from '../../lib/adminFormat';
+import { formatShortDate } from '../../lib/format';
+
+const PAGE = 50;
+
+export function Outcome({ status, retried }: { status: 'ok' | 'failed'; retried: boolean }) {
+  if (status === 'failed') return <span className="status-pill is-bad"><Icon name="close" /> Failed</span>;
+  if (retried) return <span className="status-pill is-warn"><Icon name="history" /> After retry</span>;
+  return <span className="status-pill is-ok"><Icon name="check" /> First try</span>;
+}
+
+/** Admin → Generations: the newest first, searchable by email, account id
+ * ("user:7") or generation id ("#123"). The search lives in the URL so a link
+ * from the cost table opens straight on the generation. */
+export default function GenerationsTab({ query, onQueryChange }: { query: string; onQueryChange: (q: string) => void }) {
+  const [text, setText] = useState(query);
+  const [type, setType] = useState('');
+  const [status, setStatus] = useState('');
+  const q = useDebounced(text.trim());
+
+  // The URL echoes every search typed here back as `query`; only a change made
+  // elsewhere (a link from the cost table) replaces what is being typed.
+  useEffect(() => { if (query !== q) setText(query); }, [query]);
+  useEffect(() => { if (q !== query) onQueryChange(q); }, [q]);
+
+  const list = usePagedList<AdminGenerationRow>(
+    (offset) => `/admin/generations${listQuery({ q, type, status, limit: PAGE, offset })}`,
+    `${q}|${type}|${status}`,
+  );
+
+  return (
+    <section className="panel mt-6" aria-labelledby="gens-title">
+      <div className="panel-head">
+        <div>
+          <h2 id="gens-title" className="panel-title">
+            Generations
+            <Hint text="Builds, updates and conversions, newest first. Free chat plans only show with the Plans filter." />
+          </h2>
+          <p className="panel-note">Search an email, user:ID for one account, or #ID for one generation.</p>
+        </div>
+        <div className="filter-row">
+          <label className="search-field">
+            <Icon name="search" />
+            <input type="search" value={text} onChange={(e) => setText(e.target.value)} maxLength={200}
+                   placeholder="Email, user:7 or #123" aria-label="Search generations" />
+          </label>
+          <select className="input-dark" value={type} onChange={(e) => setType(e.target.value)} aria-label="Kind">
+            <option value="">All kinds</option>
+            <option value="script">Builds and updates</option>
+            <option value="convert">Conversions</option>
+            <option value="chat_plan">Free plans</option>
+          </select>
+          <select className="input-dark" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Outcome">
+            <option value="">Any outcome</option>
+            <option value="ok">Delivered</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+      </div>
+
+      {list.error && <div className="px-5 pt-4"><div className="notice notice-error"><Icon name="warning" /> {list.error}</div></div>}
+      {list.loading && list.items.length === 0 && <div className="flex justify-center py-12"><Spinner size={28} /></div>}
+      {!list.loading && list.items.length === 0 && !list.error && <div className="panel-empty">No generations match.</div>}
+
+      {list.items.length > 0 && (
+        <div className="table-scroll" style={{ opacity: list.loading ? 0.55 : 1 }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>User</th>
+                <th>What</th>
+                <th>Tier</th>
+                <th>Framework</th>
+                <th><span>Outcome <Hint text="First try: delivered as written. After retry: the one automatic correction fixed it. Failed: nothing delivered, nothing charged." /></span></th>
+                <th className="num"><span>Credits <Hint text="Credits charged. Failed runs and free plans are 0." /></span></th>
+                <th className="num"><span>API cost <Hint text="What Anthropic billed for this generation's calls, in euros." /></span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.items.map((g) => (
+                <tr key={g.id}>
+                  <td className="whitespace-nowrap">{formatShortDate(g.created_at)}</td>
+                  <td>
+                    <button type="button" className="cell-link" onClick={() => setText(`user:${g.user_id}`)}
+                            title="Show only this account's generations">{g.user_email}</button>
+                    <div className="sub mono-id">user:{g.user_id}</div>
+                  </td>
+                  <td style={{ minWidth: 220 }}>
+                    <div className="cell-strong">{g.title}</div>
+                    <div className="sub">{g.kind} · <span className="mono-id">#{g.id}</span></div>
+                  </td>
+                  <td className="whitespace-nowrap">{g.tier_label ?? '—'}</td>
+                  <td>{g.framework ?? '—'}</td>
+                  <td><Outcome status={g.status} retried={g.retried} /></td>
+                  <td className="num">{g.credits_charged}</td>
+                  <td className="num">{eur(g.api_cost_eur)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {list.hasMore && (
+        <div className="panel-foot">
+          <button type="button" className="btn-ghost" onClick={() => void list.loadMore()} disabled={list.loading}>
+            {list.loading ? 'Loading…' : `Load ${PAGE} more`}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

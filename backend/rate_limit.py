@@ -1,6 +1,6 @@
 """In-memory fixed-window rate limiting.
 
-No external dependency (keeps the stack minimal and Python 3.9-compatible). The
+No external dependency (keeps the stack minimal). The
 counters live in-process, so they:
   - reset on restart (acceptable for launch — abuse windows are short), and
   - are per-worker (run a single worker, or move to Redis, for hard multi-worker
@@ -61,6 +61,15 @@ def _int_env(name: str, default: int) -> int:
 login_limiter = RateLimiter(_int_env("RL_LOGIN_MAX", 10), _int_env("RL_LOGIN_WINDOW", 300), "login")
 register_limiter = RateLimiter(_int_env("RL_REGISTER_MAX", 5), _int_env("RL_REGISTER_WINDOW", 3600), "register")
 forgot_limiter = RateLimiter(_int_env("RL_FORGOT_MAX", 5), _int_env("RL_FORGOT_WINDOW", 3600), "forgot-password")
+# Reset emails per ADDRESS, whatever the network — stops someone flooding a
+# victim's inbox from many IPs. Over the limit the request still answers ok
+# (no account enumeration); the email just isn't sent.
+forgot_email_limiter = RateLimiter(_int_env("RL_FORGOT_EMAIL_MAX", 3), _int_env("RL_FORGOT_EMAIL_WINDOW", 3600), "forgot-password-email")
+# Every request, per IP, as a ceiling under the specific limits — a flood of
+# cheap endpoints (listing chats, /auth/me, the pack catalog) stops here. 600 a
+# minute leaves room for CORS preflights, heartbeats and an office behind one
+# NAT. /health, the Stripe webhook and preflights are not counted (main.py).
+api_limiter = RateLimiter(_int_env("RL_API_MAX", 600), _int_env("RL_API_WINDOW", 60), "api")
 generate_user_limiter = RateLimiter(_int_env("RL_GEN_USER_MAX", 30), _int_env("RL_GEN_USER_WINDOW", 60), "generate-user")
 generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GEN_IP_WINDOW", 60), "generate-ip")
 # Deploy: companion polls ~every 30s, so the per-token budget is generous enough
@@ -82,6 +91,9 @@ heartbeat_limiter = RateLimiter(_int_env("RL_HEARTBEAT_MAX", 60), _int_env("RL_H
 # link's token is the only credential — so per-IP. Answering takes two calls;
 # 30/hour leaves room for retries and a shared network.
 survey_limiter = RateLimiter(_int_env("RL_SURVEY_MAX", 30), _int_env("RL_SURVEY_WINDOW", 3600), "survey")
+# Admin 2FA (setup, unlock, re-auth): per IP, on top of the per-admin lockout
+# (lockout.py) that refuses codes after repeated wrong ones.
+admin_2fa_limiter = RateLimiter(_int_env("RL_ADMIN_2FA_MAX", 30), _int_env("RL_ADMIN_2FA_WINDOW", 600), "admin-2fa")
 
 
 def _deny(retry_after: int, scope: str):
@@ -132,6 +144,12 @@ def limit_survey(request: Request) -> None:
     ok, retry = survey_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "survey requests")
+
+
+def limit_admin_2fa(request: Request) -> None:
+    ok, retry = admin_2fa_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "two-factor attempts")
 
 
 def make_deploy_limiter():

@@ -2,7 +2,8 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt  # PyJWT — HS256 tokens only; decode always names the one allowed algorithm
+from jwt import PyJWTError as JWTError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -169,6 +170,10 @@ async def get_current_user(
     )
     try:
         payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[ALGORITHM])
+        # Email-verification and password-reset links are signed with the same
+        # key: each opens its one page and is never a login.
+        if payload.get("purpose"):
+            raise exc
         user_id_str: Optional[str] = payload.get("sub")
         if user_id_str is None:
             raise exc

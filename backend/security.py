@@ -50,19 +50,74 @@ def is_disposable_email(email: str) -> bool:
     return email_domain(email) in _DISPOSABLE_DOMAINS
 
 
-def client_ip(request) -> str:
-    """Best-effort client IP.
+def _valid_ip(value: Optional[str]) -> Optional[str]:
+    import ipaddress
 
-    Trusts the FIRST hop in X-Forwarded-For only when the app sits behind a
-    known reverse proxy (set TRUST_PROXY=1). Otherwise uses the socket peer so a
-    client cannot spoof its IP by sending a header. Returns 'unknown' if
-    unavailable.
-    """
+    try:
+        return str(ipaddress.ip_address((value or "").strip()))
+    except ValueError:
+        return None
+
+
+def _trusted_hops() -> int:
     import os
 
-    if os.getenv("TRUST_PROXY") == "1":
-        fwd = request.headers.get("x-forwarded-for")
-        if fwd:
-            return fwd.split(",")[0].strip()
+    try:
+        hops = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+    except ValueError:
+        hops = 0
+    if hops <= 0 and os.getenv("TRUST_PROXY") == "1":
+        hops = 1  # the old switch, now read safely: one proxy, its own entry
+    return max(0, hops)
+
+
+def client_ip(request) -> str:
+    """The client's IP, as far as the deployment lets us know it. Every per-IP
+    limit, the signup-bonus-per-network rule and the admin audit log use it.
+
+    - CLIENT_IP_HEADER (e.g. ``cf-connecting-ip``): a header the edge sets and
+      overwrites itself — Cloudflare, which fronts Render, sends CF-Connecting-IP.
+      Used when it holds a valid IP.
+    - TRUSTED_PROXY_HOPS=N (TRUST_PROXY=1 means 1): X-Forwarded-For counted from
+      the RIGHT — each proxy appends the address it saw, so the Nth entry from
+      the end is the one our first trusted proxy wrote. Entries further left
+      were written by the client and are never trusted. (Taking the first entry,
+      as this did before, let anyone pick their IP.)
+    - Otherwise the socket peer. Behind uvicorn with FORWARDED_ALLOW_IPS='*'
+      that is X-Forwarded-For's first entry again, so production should set one
+      of the two above — Admin → Security → Connection shows what arrives.
+
+    Returns 'unknown' when nothing usable is there."""
+    import os
+
+    header = os.getenv("CLIENT_IP_HEADER", "").strip().lower()
+    if header:
+        found = _valid_ip(request.headers.get(header))
+        if found:
+            return found
+    hops = _trusted_hops()
+    if hops:
+        chain = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+        if len(chain) >= hops:
+            found = _valid_ip(chain[-hops])
+            if found:
+                return found
     client = getattr(request, "client", None)
     return getattr(client, "host", None) or "unknown"
+
+
+def connection_report(request) -> dict:
+    """What the server sees of a request's origin, for Admin → Security."""
+    import os
+
+    names = ("x-forwarded-for", "cf-connecting-ip", "true-client-ip", "x-real-ip", "x-forwarded-proto")
+    client = getattr(request, "client", None)
+    return {
+        "ip": client_ip(request),
+        "peer": getattr(client, "host", None),
+        "headers": {n: request.headers.get(n) for n in names},
+        "config": {
+            "client_ip_header": os.getenv("CLIENT_IP_HEADER", "").strip().lower() or None,
+            "trusted_proxy_hops": _trusted_hops(),
+        },
+    }

@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { eur, pct, niceScale, dayTicks, shortDay } from '../src/lib/adminFormat.ts';
+
+test('eur: whole amounts get cents and thousands separators', () => {
+  assert.equal(eur(1234.5), '€1,234.50');
+  assert.equal(eur(3.49), '€3.49');
+});
+
+test('eur: costs under one euro keep a third decimal', () => {
+  assert.equal(eur(0.153), '€0.153');
+  assert.equal(eur(0.0449), '€0.045');
+});
+
+test('eur: negative amounts carry a real minus sign', () => {
+  assert.equal(eur(-0.09), '−€0.090');
+  assert.equal(eur(-12), '−€12.00');
+});
+
+test('eur: no value reads as a dash', () => {
+  assert.equal(eur(null), '—');
+  assert.equal(eur(undefined), '—');
+});
+
+test('pct: one decimal, a dash when there is nothing to divide', () => {
+  assert.equal(pct(88.825), '88.8%');
+  assert.equal(pct(null), '—');
+});
+
+test('niceScale: round tick steps that cover the maximum', () => {
+  assert.deepEqual(niceScale(0), { max: 1, ticks: [0, 0.5, 1] });
+  assert.deepEqual(niceScale(7), { max: 8, ticks: [0, 2, 4, 6, 8] });
+  assert.deepEqual(niceScale(19.48), { max: 20, ticks: [0, 5, 10, 15, 20] });
+  assert.deepEqual(niceScale(0.45), { max: 0.5, ticks: [0, 0.1, 0.2, 0.3, 0.4, 0.5] });
+});
+
+test('dayTicks: first and last day always, evenly spaced between, at most max', () => {
+  const days = Array.from({ length: 30 }, (_, i) => `2026-09-${String(i + 1).padStart(2, '0')}`);
+  const ticks = dayTicks(days, 5);
+  assert.equal(ticks[0], 0);
+  assert.equal(ticks[ticks.length - 1], 29);
+  assert.ok(ticks.length <= 5);
+  assert.deepEqual(dayTicks(days.slice(0, 3), 5), [0, 1, 2]);
+});
+
+test('shortDay: a calendar date without a timezone shift', () => {
+  assert.equal(shortDay('2026-10-06'), 'Oct 6');
+});

@@ -79,9 +79,33 @@ verify your sending domain, create an API key → that's `RESEND_API_KEY`, and s
    If it doesn't: Stripe → Webhooks → your endpoint → check delivery attempts
    for errors (usually a URL typo or a mismatched `whsec_`).
 
+## Step 9 — Security settings (admin two-factor, client IP)
+Set these on `rpforge-backend` **before** the first admin opens `/admin` after
+the 2026-10 security release:
+- `ADMIN_MFA_KEY` — any random string of 32+ characters
+  (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`). It
+  encrypts the admins' authenticator secrets; adding or changing it after an
+  admin has set up 2FA makes that setup unreadable (fix: run
+  `python3 tools/admin_2fa_reset.py --email you@example.com` in the Render Shell
+  and set 2FA up again).
+- `CLIENT_IP_HEADER=cf-connecting-ip` — the visitor's real IP from Cloudflare,
+  for every per-IP limit and the audit log. After deploying, open Admin →
+  Security → **Connection check**: "Your IP as the server sees it" must be your
+  own IP.
+- The backend now needs Python 3.10+ (`PYTHON_VERSION` 3.12.8 already is).
+
+Then open `/admin`: confirm your password, scan the QR code with an
+authenticator app (Google Authenticator, 1Password, Authy…), enter the code,
+and store the 10 backup codes somewhere safe. Every later visit asks for a
+code; credit grants, trials, admin rights and deletions ask for a fresh one.
+
 ## Ongoing notes
 - **Custom domain**: add it on both Render services, then update the three URL
   vars + the Stripe webhook URL to the custom domain and redeploy.
+- **Lost authenticator**: unlock with one of your backup codes, then Admin →
+  Security → **Replace authenticator** and scan the new QR code. No backup
+  codes left: run `python3 tools/admin_2fa_reset.py --email …` in the Render
+  Shell.
 - **Refunds/disputes** reduce your Stripe balance but do **not** auto-remove
   granted credits — handle those manually (admin panel) if needed.
 - Keep `sk_live_` keys out of the repo and out of screenshots.

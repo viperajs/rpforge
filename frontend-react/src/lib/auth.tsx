@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
 import { apiFetch } from './api';
+import { endAdminSession } from './admin';
 import { trackEvent } from './presence';
 
 export interface User {
@@ -85,6 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    // Close the admin session first: its request still needs the login token.
+    void endAdminSession();
     localStorage.removeItem('rpforge_token');
     localStorage.removeItem('rpforge_user');
     setToken(null);

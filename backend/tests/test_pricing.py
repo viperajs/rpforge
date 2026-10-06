@@ -1,4 +1,5 @@
 """Pack pricing: per-credit ladder, cost floor, and the server-decided launch promo."""
+import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -101,10 +102,15 @@ class CheckoutUsesServerPriceTest(unittest.TestCase):
         main.app.dependency_overrides[main.get_current_user] = lambda: self.user
         self.old_limit, self.old_end = main.LAUNCH_BONUS_LIMIT, pricing.LAUNCH_PROMO_ENDS_AT
         main.LAUNCH_BONUS_LIMIT = 0
+        # The checkout return URLs below must be on our frontend
+        # (main._is_frontend_url); this deployment's frontend is example.com.
+        self._frontend = patch.dict(os.environ, {"APP_FRONTEND_URL": "https://example.com"})
+        self._frontend.start()
 
     def tearDown(self):
         main.app.dependency_overrides.clear()
         main.LAUNCH_BONUS_LIMIT, pricing.LAUNCH_PROMO_ENDS_AT = self.old_limit, self.old_end
+        self._frontend.stop()
         self.db.close()
         self.engine.dispose()
 

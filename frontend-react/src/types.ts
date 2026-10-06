@@ -54,15 +54,6 @@ export interface Generation<T = any> {
   feedback?: GenerationFeedback | null;  // the user's own rating; null = not rated
 }
 
-export interface AdminStats {
-  total_users: number;
-  total_generations: number;
-  today_generations: number;
-  failed_generations: number;
-  credits_outstanding: number;
-  type_breakdown: Record<string, number>;
-}
-
 export interface AdminUser {
   id: number;
   email: string;
@@ -73,36 +64,6 @@ export interface AdminUser {
   generations_used: number;
   is_admin: boolean;
   created_at: string | null;
-}
-
-export interface AdminGeneration extends Generation {
-  user_id: number;
-  user_email: string;
-  credits_charged?: number;
-}
-
-export interface AdminTierCost {
-  tier: string;
-  model: string;
-  label: string;
-  generations: number;
-  successes: number;
-  failures: number;
-  credits_charged: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
-  usd_cost: number;
-  usd_cost_per_generation: number;
-  revenue_eur: number;
-  gross_margin_eur: number;
-}
-
-export interface AdminCosts {
-  price_per_credit_eur: number;
-  note: string;
-  tiers: AdminTierCost[];
 }
 
 export interface EngagementPeriod {
@@ -156,39 +117,6 @@ export interface AdminVisit {
   exit_page_seconds: number | null;
   last_event: { kind: 'action' | 'error'; label: string } | null;
   left_after_error: boolean;
-}
-
-export interface ProfitPeriod {
-  key: string;
-  label: string;
-  purchases: number;
-  revenue_eur: number;
-  stripe_fees_eur: number;
-  ai_cost_eur: number;
-  profit_eur: number;
-  generations: number;
-  credits_sold: number;
-  credits_spent: number;
-  generation_earned_eur: number;
-  generation_profit_eur: number;
-}
-
-export interface ProfitTier {
-  tier: string;
-  label: string;
-  generations: number;
-  credits_spent: number;
-  ai_cost_eur: number;
-  avg_cost_eur: number;
-  earned_eur: number;
-  profit_eur: number;
-}
-
-export interface AdminProfit {
-  usd_to_eur: number;
-  net_per_credit_eur: number;
-  periods: ProfitPeriod[];
-  tiers: ProfitTier[];
 }
 
 export interface CreditPack {

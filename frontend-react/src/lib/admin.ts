@@ -1,0 +1,244 @@
+import { ApiError, apiFetch } from './api';
+
+// ─── Admin session (two-factor) ──────────────────────────────────────────────
+//
+// /admin routes need, next to the login token, an admin session opened with an
+// authenticator code (backend main._require_admin). Its token lives in
+// sessionStorage — this tab only, gone when the tab closes — and travels as
+// X-Admin-Session. The server ends it after 15 idle minutes or 8 hours.
+
+const SESSION_KEY = 'rpforge_admin_session';
+type LockListener = (reason: 'required' | 'expired') => void;
+const lockListeners = new Set<LockListener>();
+let reauthHandler: (() => Promise<boolean>) | null = null;
+
+export function adminToken(): string | null {
+  try { return sessionStorage.getItem(SESSION_KEY); } catch { return null; }
+}
+
+export function setAdminToken(token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(SESSION_KEY, token);
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch { /* private mode: the session simply lasts as long as this page */ }
+}
+
+/** Called when the server says the admin session is missing or over. */
+export function onAdminLocked(fn: LockListener): () => void {
+  lockListeners.add(fn);
+  return () => { lockListeners.delete(fn); };
+}
+
+/** The panel registers how to ask for a fresh code (the re-auth dialog). */
+export function setReauthHandler(fn: (() => Promise<boolean>) | null): void {
+  reauthHandler = fn;
+}
+
+function errorCode(err: unknown): string | undefined {
+  return err instanceof ApiError ? err.body?.detail?.error : undefined;
+}
+
+/** Every admin API call goes through here: it sends the admin session, locks
+ * the panel when the server ends the session, and — for money and access
+ * actions — asks for a fresh code once and retries. */
+export async function adminFetch<T = any>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const token = adminToken();
+  try {
+    return await apiFetch<T>(path, {
+      ...init,
+      headers: { ...(init.headers || {}), ...(token ? { 'X-Admin-Session': token } : {}) },
+    });
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === 'admin_2fa_required' || code === 'admin_session_expired') {
+      setAdminToken(null);
+      lockListeners.forEach((fn) => fn(code === 'admin_session_expired' ? 'expired' : 'required'));
+    } else if (code === 'reauth_required' && !retried && reauthHandler && (await reauthHandler())) {
+      return adminFetch<T>(path, init, true);
+    }
+    throw err;
+  }
+}
+
+/** Close the admin session on the server too (lock button, logging out). */
+export async function endAdminSession(): Promise<void> {
+  if (!adminToken()) return;
+  try { await adminFetch('/admin/2fa/logout', { method: 'POST' }); } catch { /* already over */ }
+  setAdminToken(null);
+}
+
+export interface TwoFactorStatus {
+  enrolled: boolean;
+  enrolled_at: string | null;
+  readable: boolean;
+  backup_codes_left: number;
+  session: { expires_at: string; idle_expires_at: string; reauth_until: string | null } | null;
+  idle_minutes: number;
+  max_hours: number;
+  reauth_minutes: number;
+}
+
+export interface AdminAuditRow {
+  id: number;
+  actor_id: number;
+  actor_email: string | null;
+  target_user_id: number | null;
+  target_email: string | null;
+  action: string;
+  amount: number | null;
+  reason: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string | null;
+}
+
+export interface AdminSessionRow {
+  id: number;
+  current: boolean;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  idle_expires_at: string;
+}
+
+// ─── /admin/overview ─────────────────────────────────────────────────────────
+
+export interface OverviewPeriod {
+  key: 'today' | '7d' | '30d';
+  label: string;
+  since: string;
+  revenue_eur: number;
+  stripe_fees_eur: number;
+  api_cost_eur: number;
+  profit_eur: number;
+  margin_pct: number | null;
+  purchases: number;
+  new_users: number;
+  paying_users: number;
+  credits_sold: number;
+  credits_used: number;
+  generations: number;
+}
+
+export type TierKey = 'standard' | 'advanced' | 'pro';
+
+export interface OverviewDay {
+  date: string;
+  revenue_eur: number;
+  api_cost_eur: number;
+  by_tier: Record<TierKey, number>;
+  other: number;
+  ok_first_try: number;
+  ok_after_retry: number;
+  failed: number;
+}
+
+export interface TierCostRow {
+  tier: TierKey;
+  label: string;
+  model: string;
+  credits: number;
+  generations: number;
+  failed: number;
+  api_cost_eur: number | null;
+  avg_cost_eur: number | null;
+  worst_cost_eur: number | null;
+  worst_generation_id: number | null;
+  worst_per_credit_eur: number | null;
+  ceiling_eur: number | null;
+  limit_eur: number | null;
+  limit_basis: 'per_credit' | 'per_generation' | null;
+  over_limit: boolean;
+}
+
+export interface Overview {
+  currency: 'EUR';
+  usd_to_eur: number;
+  generated_at: string;
+  days: number;
+  window_start: string;
+  periods: OverviewPeriod[];
+  daily: OverviewDay[];
+  frameworks: { framework: string; generations: number; share: number }[];
+  reliability: {
+    attempts: number;
+    delivered: number;
+    retried: number;
+    failed: number;
+    failure_rate: number | null;
+    retry_rate: number | null;
+  };
+  cost_split: { key: string; label: string; cost_eur: number; share: number }[];
+  tiers: TierCostRow[];
+  plans: {
+    calls: number;
+    cost_eur: number | null;
+    avg_cost_eur: number | null;
+    attributed: number;
+    unattributed: number;
+    unattributed_cost_eur: number | null;
+  };
+}
+
+// ─── Lists ───────────────────────────────────────────────────────────────────
+
+export interface AdminGenerationRow {
+  id: number;
+  created_at: string | null;
+  user_id: number;
+  user_email: string;
+  type: string;
+  kind: string;
+  title: string;
+  tier: TierKey | null;
+  tier_label: string | null;
+  model: string | null;
+  framework: string | null;
+  status: 'ok' | 'failed';
+  retried: boolean;
+  credits_charged: number;
+  api_cost_eur: number;
+  conversation_id: number | null;
+}
+
+export interface AdminPaymentRow {
+  id: string;
+  created_at: string | null;
+  paid_at: string | null;
+  user_id: number;
+  user_email: string | null;
+  pack: string;
+  pack_label: string;
+  credits_purchased: number;
+  bonus_credits: number;
+  credits_granted: number;
+  amount_eur: number;
+  currency: string;
+  presentment: { amount: number; currency: string } | null;
+  status: 'paid' | 'pending' | string;
+  stripe_session_id: string | null;
+  stripe_payment_intent_id: string | null;
+}
+
+export interface Page<T> {
+  items: T[];
+  has_more: boolean;
+}
+
+export function listQuery(params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== null && v !== undefined && v !== '') q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+export const TIER_ORDER: TierKey[] = ['standard', 'advanced', 'pro'];
+export const TIER_COLORS: Record<TierKey, string> = {
+  standard: 'var(--viz-tier-standard)',
+  advanced: 'var(--viz-tier-advanced)',
+  pro: 'var(--viz-tier-pro)',
+};

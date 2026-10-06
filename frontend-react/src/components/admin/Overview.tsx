@@ -1,0 +1,315 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import Icon from '../Icon';
+import Spinner from '../Spinner';
+import Hint from './Hint';
+import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from './charts';
+import type { Series } from './charts';
+import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
+import type { Overview as OverviewData, OverviewPeriod, TierCostRow } from '../../lib/admin';
+import { eur, num, pct, share } from '../../lib/adminFormat';
+
+type PeriodKey = OverviewPeriod['key'];
+const PERIODS: { key: PeriodKey; label: string }[] = [
+  { key: 'today', label: 'Today' },
+  { key: '7d', label: '7 days' },
+  { key: '30d', label: '30 days' },
+];
+const RANGES = [7, 30, 90];
+
+/** Axis ticks: whole euros once the scale passes €5, cents below it. */
+const axisEur = (max: number) => (n: number) => `€${n.toFixed(max >= 5 ? 0 : max >= 1 ? 1 : 2)}`;
+const count = (n: number) => num(Math.round(n));
+
+/** Admin → Overview: the cards, the trend charts and the per-tier cost table.
+ * Everything below the "Trends" control follows its day range. */
+export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: number) => void }) {
+  const [period, setPeriod] = useState<PeriodKey>('7d');
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    adminFetch<OverviewData>(`/admin/overview?days=${days}`)
+      .then((d) => { if (!cancelled) { setData(d); setError(null); } })
+      .catch((e) => { if (!cancelled) setError(e?.message || 'Could not load the overview.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [days]);
+
+  if (!data) {
+    return error
+      ? <div className="notice notice-error mt-6"><Icon name="warning" /> {error}</div>
+      : <div className="flex justify-center py-20"><Spinner size={32} /></div>;
+  }
+
+  const p = data.periods.find((x) => x.key === period) ?? data.periods[0];
+  return (
+    <div className="mt-6 space-y-10">
+      <section aria-labelledby="glance-title">
+        <div className="section-head">
+          <h2 id="glance-title" className="section-title">
+            At a glance
+            <Hint text="Today starts at midnight UTC. 7 and 30 days count back from now. Amounts are in euros." />
+          </h2>
+          <div className="mini-seg" role="group" aria-label="Period shown on the cards">
+            {PERIODS.map((x) => (
+              <button key={x.key} type="button" aria-pressed={period === x.key} onClick={() => setPeriod(x.key)}>{x.label}</button>
+            ))}
+          </div>
+        </div>
+        <Cards p={p} fx={data.usd_to_eur} />
+      </section>
+
+      <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
+        <div className="section-head">
+          <h2 id="trends-title" className="section-title">
+            Trends
+            <Hint text="Charts and the cost table below cover the last N days (UTC calendar days, today included)." />
+          </h2>
+          <div className="mini-seg" role="group" aria-label="Days shown in the charts and the cost table">
+            {RANGES.map((n) => (
+              <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>
+            ))}
+          </div>
+        </div>
+        {error && <div className="notice notice-error mb-3"><Icon name="warning" /> {error}</div>}
+        <Charts data={data} />
+        <TierCosts data={data} onOpenGeneration={onOpenGeneration} />
+      </section>
+    </div>
+  );
+}
+
+function Kpi({ label, hint, value, sub }: { label: string; hint: string; value: string; sub: ReactNode }) {
+  return (
+    <div className="kpi">
+      <div className="kpi-label">{label} <Hint text={hint} /></div>
+      <div className="kpi-value">{value}</div>
+      <div className="kpi-sub">{sub}</div>
+    </div>
+  );
+}
+
+function Cards({ p, fx }: { p: OverviewPeriod; fx: number }) {
+  const loss = p.profit_eur < 0;
+  return (
+    <div className="grid gap-3 grid-cols-1 xs:grid-cols-2 lg:grid-cols-3">
+      <Kpi label="Revenue" value={eur(p.revenue_eur)}
+           hint="What customers paid for credit packs, before Stripe's fee. Checkouts that were opened but never paid are not counted."
+           sub={`${num(p.purchases)} purchase${p.purchases === 1 ? '' : 's'} · Stripe fees ${eur(p.stripe_fees_eur)}`} />
+      <Kpi label="API cost" value={eur(p.api_cost_eur)}
+           hint={`What Anthropic billed for every Claude call: paid builds, failed runs and free plans. Converted at $1 = €${fx} (USD_TO_EUR).`}
+           sub="Paid, failed and free calls" />
+      <Kpi label="Margin" value={pct(p.margin_pct)}
+           hint="Profit as a share of revenue. Profit = revenue − Stripe fees (1.4% + €0.25 per purchase, estimated) − API cost."
+           sub={p.margin_pct === null
+             ? 'No revenue in this period'
+             : loss
+               ? <span className="status-pill is-bad"><Icon name="warning" /> Loss of {eur(-p.profit_eur)}</span>
+               : `Profit ${eur(p.profit_eur)}`} />
+      <Kpi label="New users" value={num(p.new_users)}
+           hint="Accounts created in this period, verified or not. Admin accounts are left out."
+           sub="Sign-ups" />
+      <Kpi label="Paying users" value={num(p.paying_users)}
+           hint="Different people who paid for at least one pack in this period. Someone who bought twice counts once."
+           sub={`${num(p.purchases)} purchase${p.purchases === 1 ? '' : 's'}`} />
+      <Kpi label="Credits sold / used" value={`${num(p.credits_sold)} / ${num(p.credits_used)}`}
+           hint="Sold: pack credits customers paid for (launch bonus not included). Used: credits charged for generations, whether they came from a pack, the signup bonus or a tester trial."
+           sub={`${num(p.generations)} paid generation${p.generations === 1 ? '' : 's'}`} />
+    </div>
+  );
+}
+
+function Charts({ data }: { data: OverviewData }) {
+  const days = data.daily.map((d) => d.date);
+  const money: Series[] = [
+    { key: 'revenue', label: 'Revenue', color: 'var(--viz-revenue)', values: data.daily.map((d) => d.revenue_eur) },
+    { key: 'cost', label: 'API cost', color: 'var(--viz-cost)', values: data.daily.map((d) => d.api_cost_eur) },
+  ];
+  const moneyMax = Math.max(0, ...money.flatMap((s) => s.values));
+  const totalRevenue = money[0].values.reduce((a, b) => a + b, 0);
+  const totalCost = money[1].values.reduce((a, b) => a + b, 0);
+  const tierLabels: Record<string, string> = Object.fromEntries(data.tiers.map((t) => [t.tier, t.label]));
+  const tiers: Series[] = TIER_ORDER.map((t) => ({
+    key: t, label: tierLabels[t] ?? t, color: TIER_COLORS[t], values: data.daily.map((d) => d.by_tier[t] ?? 0),
+  }));
+  const outcomes: Series[] = [
+    { key: 'first', label: 'First try', color: 'var(--viz-good)', icon: 'check', values: data.daily.map((d) => d.ok_first_try) },
+    { key: 'retry', label: 'After retry', color: 'var(--viz-warning)', icon: 'history', values: data.daily.map((d) => d.ok_after_retry) },
+    { key: 'failed', label: 'Failed', color: 'var(--viz-critical)', icon: 'close', values: data.daily.map((d) => d.failed) },
+  ];
+  const r = data.reliability;
+
+  return (
+    <div className="chart-grid">
+      <div style={{ gridColumn: '1 / -1' }}>
+        <ChartCard
+          title="Revenue vs API cost"
+          hint="Per UTC day. Revenue: packs paid that day. API cost: every Claude call made that day, failed runs and free plans included."
+          note={<>Last {data.days} days: revenue {eur(totalRevenue)} · API cost {eur(totalCost)}</>}
+          legend={<Legend shape="line" items={money.map((s) => ({ label: s.label, color: s.color }))} />}
+          chart={<LineChart days={days} series={money} format={axisEur(moneyMax)} valueFormat={eur}
+                            label={`Revenue and API cost per day, last ${data.days} days`} />}
+          table={<DayTable days={days} columns={[
+            { label: 'Revenue', values: money[0].values.map(eur) },
+            { label: 'API cost', values: money[1].values.map(eur) },
+            { label: 'Revenue − cost', values: money[0].values.map((v, i) => eur(v - money[1].values[i])) },
+          ]} />}
+        />
+      </div>
+      <ChartCard
+        title="Generations per day, by tier"
+        hint="Paid generations delivered each day — builds, updates and conversions — by model tier. Failed runs and free plans are not counted here."
+        legend={<Legend items={tiers.map((s) => ({ label: s.label, color: s.color }))} />}
+        chart={<StackedColumns days={days} series={tiers} format={count} label={`Generations per day by tier, last ${data.days} days`} />}
+        table={<DayTable days={days} columns={[
+          ...tiers.map((s) => ({ label: s.label, values: s.values.map(count) })),
+          { label: 'Total', values: days.map((_, i) => count(tiers.reduce((a, s) => a + s.values[i], 0))) },
+        ]} />}
+      />
+      <ChartCard
+        title="Outcomes"
+        hint="Every build and conversion attempt. After retry: the first answer had errors and the one automatic correction fixed it. Failed runs were never charged."
+        note={<>
+          Failed {share(r.failure_rate)} ({num(r.failed)} of {num(r.attempts)}) · needed the retry {share(r.retry_rate)} ({num(r.retried)} of {num(r.delivered)} delivered)
+        </>}
+        legend={<Legend items={outcomes.map((s) => ({ label: s.label, color: s.color, icon: s.icon }))} />}
+        chart={<StackedColumns days={days} series={outcomes} format={count} totalLabel="Attempts" label={`Outcomes per day, last ${data.days} days`} />}
+        table={<DayTable days={days} columns={outcomes.map((s) => ({ label: s.label, values: s.values.map(count) }))} />}
+      />
+      <ChartCard
+        title="Framework split"
+        hint="Delivered generations by framework. A conversion counts for the framework it converted to."
+        chart={data.frameworks.length
+          ? <BarList rows={data.frameworks.map((f) => ({ label: f.framework, value: f.generations, note: share(f.share) }))} format={count} />
+          : <div className="panel-empty">No delivered generations in this window.</div>}
+        table={
+          <table className="data-table">
+            <thead><tr><th>Framework</th><th className="num">Generations</th><th className="num">Share</th></tr></thead>
+            <tbody>
+              {data.frameworks.map((f) => (
+                <tr key={f.framework}><td>{f.framework}</td><td className="num">{num(f.generations)}</td><td className="num">{share(f.share)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        }
+      />
+      <ChartCard
+        title="Where the API money goes"
+        hint="The window's whole API cost, split: delivered runs per tier, failed runs (never charged) and free plans."
+        note={<>Last {data.days} days: {eur(totalCost)}</>}
+        chart={data.cost_split.length
+          ? <BarList color="var(--viz-cost)" format={eur}
+                     rows={data.cost_split.map((c) => ({ label: c.label, value: c.cost_eur, note: share(c.share) }))} />
+          : <div className="panel-empty">No API calls in this window.</div>}
+        table={
+          <table className="data-table">
+            <thead><tr><th>Source</th><th className="num">API cost</th><th className="num">Share</th></tr></thead>
+            <tbody>
+              {data.cost_split.map((c) => (
+                <tr key={c.key}><td>{c.label}</td><td className="num">{eur(c.cost_eur)}</td><td className="num">{share(c.share)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        }
+      />
+    </div>
+  );
+}
+
+function limitText(t: TierCostRow): string {
+  if (t.limit_eur === null) return 'No limit';
+  return `${eur(t.limit_eur)} ${t.limit_basis === 'per_credit' ? 'per credit' : 'per generation'}`;
+}
+
+function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGeneration: (id: number) => void }) {
+  const over = data.tiers.filter((t) => t.over_limit);
+  const plans = data.plans;
+  const head = (label: string, hint: string, numeric = true) => (
+    <th className={numeric ? 'num' : undefined}><span>{label} <Hint text={hint} /></span></th>
+  );
+  return (
+    <section className="panel mt-3" aria-labelledby="tier-cost-title">
+      <div className="panel-head">
+        <div>
+          <h3 id="tier-cost-title" className="panel-title">
+            Cost per generation, by tier
+            <Hint text="Real Anthropic cost of each paid generation in the last N days, including the free plan calls made for it in the same chat. Failed runs are in the average because they cost money too." />
+          </h3>
+          <p className="panel-note">Last {data.days} days · $1 = €{data.usd_to_eur}</p>
+        </div>
+      </div>
+      {over.length > 0 && (
+        <div className="px-5 pt-4">
+          <div className="notice notice-error" role="alert">
+            <Icon name="warning" />
+            <div className="space-y-1">
+              {over.map((t) => (
+                <p key={t.tier}>
+                  <strong>{t.label}:</strong> the most expensive real generation cost {eur(t.worst_cost_eur)}
+                  {t.limit_basis === 'per_credit' ? ` (${eur(t.worst_per_credit_eur)} per credit)` : ''} — over the {limitText(t)} limit.{' '}
+                  {t.worst_generation_id !== null && (
+                    <button type="button" className="link" onClick={() => onOpenGeneration(t.worst_generation_id as number)}>
+                      Open #{t.worst_generation_id}
+                    </button>
+                  )}
+                </p>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              {head('Tier', 'The model tier the user picked. Older models that used to run a tier are counted with it.', false)}
+              {head('Paid', 'Generations delivered and charged on this tier in the window.')}
+              {head('Failed', 'Attempts that failed and were not charged. Their API cost is still in the average.')}
+              {head('Average', 'Everything this tier cost — paid runs, failed runs and the plan calls before them — divided by the paid generations.')}
+              {head('Worst case', 'The most expensive single paid generation: its own cost plus the free plan calls that led to it.')}
+              {head('Per credit', "The worst case divided by the tier's price in credits.")}
+              {head('Limit', 'The worst case turns red past this. Standard: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0: €1.20 per generation. Advanced has none.')}
+              {head('Ceiling', "The most one generation can cost in output tokens: both attempts using the tier's whole token limit, plus one plan call. Input tokens come on top.")}
+            </tr>
+          </thead>
+          <tbody>
+            {data.tiers.map((t) => (
+              <tr key={t.tier} className={t.over_limit ? 'is-alert' : undefined}>
+                <td>
+                  <div className="cell-strong">{t.label}</div>
+                  <div className="sub mono-id whitespace-nowrap">{t.model} · {t.credits} credit{t.credits === 1 ? '' : 's'}</div>
+                </td>
+                <td className="num">{num(t.generations)}</td>
+                <td className="num">{num(t.failed)}</td>
+                <td className="num">{eur(t.avg_cost_eur)}</td>
+                <td className="num">
+                  {t.worst_generation_id !== null
+                    ? <button type="button" className="cell-link" onClick={() => onOpenGeneration(t.worst_generation_id as number)}
+                              title={`Open generation #${t.worst_generation_id}`}>{eur(t.worst_cost_eur)}</button>
+                    : '—'}
+                  {t.over_limit && <div className="sub"><span className="status-pill is-bad"><Icon name="warning" /> Over limit</span></div>}
+                </td>
+                <td className="num">{eur(t.worst_per_credit_eur)}</td>
+                <td className="num">{limitText(t)}</td>
+                <td className="num">{eur(t.ceiling_eur)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="panel-foot" style={{ justifyContent: 'flex-start' }}>
+        <p className="text-sm text-muted">
+          <span className="cell-strong">Free plans:</span> {num(plans.calls)} call{plans.calls === 1 ? '' : 's'} cost {eur(plans.cost_eur)}
+          {plans.calls > 0 && <> (avg {eur(plans.avg_cost_eur)})</>}. {num(plans.attributed)} are counted with the build they led to;{' '}
+          {num(plans.unattributed)} never led to a build ({eur(plans.unattributed_cost_eur)}).{' '}
+          <Hint text="A plan is charged to the next delivered build in the same chat. Plans after the last build of a chat stay overhead: they are in the API cost card but in no tier's average." />
+        </p>
+      </div>
+    </section>
+  );
+}

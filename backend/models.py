@@ -140,17 +140,74 @@ class CreditLedger(Base):
 
 
 class AdminAction(Base):
-    """Audit trail for privileged admin mutations (credit grants, admin-toggle,
-    user deletion). Append-only — one row per action, never updated."""
+    """Audit trail of everything an admin does: every change (credit grants,
+    trials, admin rights, deletions, surveys), every 2FA event (set up, unlock,
+    wrong code, re-auth, reset, logout) and every admin page read ("view",
+    reason = the request line). Who (`actor_id`), what, when and from where
+    (`ip`, `user_agent`; added by _migrate_admin_audit). Append-only — one row
+    per action, never updated."""
     __tablename__ = "admin_actions"
 
     id = Column(Integer, primary_key=True, index=True)
     actor_id = Column(Integer, nullable=False, index=True)       # admin who acted
     target_user_id = Column(Integer, nullable=True, index=True)  # user acted upon
-    action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user | send_survey
+    action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user | send_survey | 2fa_* | reauth* | view
     amount = Column(Integer, nullable=True)                      # e.g. credit delta
     reason = Column(Text, nullable=True)
+    ip = Column(String, nullable=True)
+    user_agent = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AdminMfa(Base):
+    """An admin's authenticator app (TOTP, 2026-10-06). `secret_enc` is the
+    secret encrypted by admin_security; `confirmed_at` stays NULL until the
+    first code proves the app was set up. `last_step` is the last code's time
+    step — a code is never accepted twice. `backup_codes` is a JSON list of the
+    HMACs of the unused backup codes. One row per admin; a 2FA reset deletes it.
+    Brand-new table — created by create_all, no migration."""
+    __tablename__ = "admin_mfa"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, unique=True, nullable=False, index=True)
+    secret_enc = Column(Text, nullable=False)
+    confirmed_at = Column(DateTime, nullable=True)
+    last_step = Column(Integer, nullable=True)
+    backup_codes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AdminSession(Base):
+    """An admin session opened with an authenticator code: the browser sends
+    the token as X-Admin-Session next to the login token. Only its SHA-256 is
+    stored. It ends after admin_security.IDLE_MINUTES without an admin request
+    or MAX_HOURS after it started; `reauth_at` is the last fresh code, which
+    money and access actions need within REAUTH_MINUTES. Brand-new table —
+    created by create_all, no migration."""
+    __tablename__ = "admin_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    token_hash = Column(String, unique=True, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    reauth_at = Column(DateTime, nullable=True)
+    ip = Column(String, nullable=True)
+    user_agent = Column(String, nullable=True)
+
+
+class AuthFailure(Base):
+    """One failed sign-in step, for temporary lockouts (lockout.py): `kind`
+    "login" (subject = the normalized email), "admin_2fa" or "admin_password"
+    (subject = the user id). Rows older than lockout.KEEP_DAYS are pruned as new
+    ones arrive. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "auth_failures"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=False, index=True)
+    ip = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class Generation(Base):
@@ -374,6 +431,24 @@ def create_tables():
     _migrate_generation_tiers(engine)
     _migrate_google(engine)
     _migrate_trial_credits(engine)
+    _migrate_admin_audit(engine)
+
+
+def _migrate_admin_audit(target_engine):
+    """Additive migration for the admin audit log (2026-10-06): `ip` and
+    `user_agent` on a pre-existing admin_actions table. Each column is added
+    only if absent, so this is safe to re-run; older rows keep NULL there."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "admin_actions" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("admin_actions")]
+    with target_engine.begin() as conn:
+        if "ip" not in columns:
+            conn.execute(text("ALTER TABLE admin_actions ADD COLUMN ip VARCHAR"))
+        if "user_agent" not in columns:
+            conn.execute(text("ALTER TABLE admin_actions ADD COLUMN user_agent VARCHAR"))
 
 
 def _migrate_credits(target_engine):

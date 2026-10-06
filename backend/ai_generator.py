@@ -177,7 +177,7 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
         nui = bool(_needs_nui(previous_plan or ""))
     kwargs = dict(
         model=PLAN_MODEL,
-        max_tokens=4096,
+        max_tokens=PLAN_MAX_TOKENS,
         system=spec.build_system_prompt(resource_type, framework, nui=nui),
         messages=[{"role": "user", "content": user}],
     )
@@ -238,6 +238,8 @@ _SCRIPTFORGE_MODEL = tier_model("standard")
 # would share the planner's 4096-token budget (truncating plans) and add spend to
 # a free action. Sonnet 4.6 still accepts temperature, but the planner never sends it.
 PLAN_MODEL = "claude-sonnet-4-6"
+# The planner's output ceiling (also the admin cost table's plan-call ceiling).
+PLAN_MAX_TOKENS = 4096
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a

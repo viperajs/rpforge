@@ -11,6 +11,8 @@ backend/.env.*
 *.sqlite
 *.sqlite3
 backend/rpforge.db
+# Exports of the user table (emails) — never commit them.
+users*.csv
 
 # ─── Python ───────────────────────────────────────────────────────────────────
 __pycache__/

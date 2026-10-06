@@ -1,5 +1,12 @@
+"""Resending the verification email: login required, throttled, token never
+in the response. Run directly:  python3 tests/test_verification_resend.py"""
+import os
+import sys
 import unittest
 from unittest.mock import AsyncMock, patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+sys.path.insert(0, os.path.dirname(__file__))
 from test_google_login import _client
 from models import User
 from auth import create_access_token
@@ -77,3 +84,7 @@ class VerificationTest(unittest.TestCase):
         with patch.object(self.main, 'verify_google_id_token', return_value=claims):
             response = self.client.post('/auth/google', json={'credential': 'mock'})
         self.assertFalse(response.json()['user']['email_verified'])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
