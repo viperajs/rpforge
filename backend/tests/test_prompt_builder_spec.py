@@ -54,6 +54,9 @@ class ClassificationTest(unittest.TestCase):
         prompt = " ".join(build_system_prompt(JOB_GATED, "QBCore").split())
         for needle in ("never a copy seeded on spawn", "`players` charinfo/metadata and `player_vehicles`",
                        "`users` and `owned_vehicles`", "a unique key",
+                       "never an UPDATE on its table (an online player's next save overwrites it",
+                       "GetPlayerByCitizenId or GetOfflinePlayerByCitizenId, then Save()",
+                       "cleared by DELETE so the key frees", "like stolen, gets its own",
                        "render every stored value as text in the NUI, never as HTML"):
             self.assertIn(needle, prompt)
 

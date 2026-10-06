@@ -274,9 +274,14 @@ Access itself is the thing being protected. The prompt you write MUST state:
   from the framework's own tables, which hold offline players too (QBCore and
   Qbox `players` charinfo/metadata and `player_vehicles`; ESX `users` and
   `owned_vehicles`), never a copy seeded on spawn; list every table the
-  resource creates on start; give every field it shows a write path and who
-  may use it; make "only one" records a unique key (a check-then-insert in a
-  transaction lets two concurrent inserts both pass); have each write answer
+  resource creates on start (a flag those tables lack, like stolen, gets its
+  own); give every field it shows a write path and who may use it; write a
+  player's data through the framework's player object, never an UPDATE on
+  its table (an online player's next save overwrites it; QBCore:
+  GetPlayerByCitizenId or GetOfflinePlayerByCitizenId, then Save()); make
+  "only one" records a unique key with INSERT IGNORE and the affected rows
+  (a check-then-insert in a transaction lets two concurrent inserts both
+  pass), cleared by DELETE so the key frees; have each write answer
   the client with its result; and render every stored value as text in the
   NUI, never as HTML.
 
