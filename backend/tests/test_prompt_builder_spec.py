@@ -47,6 +47,16 @@ class ClassificationTest(unittest.TestCase):
                      "mdt for the sheriff department"):
             self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
 
+    def test_job_gated_records_rules(self):
+        # An MDT plan seeded its own citizens table on spawn (missing everyone
+        # who had not logged in since) and deduplicated warrants by a
+        # check-then-insert, which two concurrent inserts both pass.
+        prompt = " ".join(build_system_prompt(JOB_GATED, "QBCore").split())
+        for needle in ("never a copy seeded on spawn", "`players` charinfo/metadata and `player_vehicles`",
+                       "`users` and `owned_vehicles`", "a unique key",
+                       "render every stored value as text in the NUI, never as HTML"):
+            self.assertIn(needle, prompt)
+
     def test_utility(self):
         for idea in ("/teleport admin command", "chat prefix for admins",
                      "a staff spectate tool", "whitelist checker"):
