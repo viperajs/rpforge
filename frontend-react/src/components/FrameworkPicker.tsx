@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Icon from './Icon';
 
 export const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'] as const;
@@ -7,17 +8,31 @@ export function isFramework(v: unknown): v is Framework {
   return typeof v === 'string' && (FRAMEWORKS as readonly string[]).includes(v);
 }
 
-// The frameworks' own logos (public/frameworks/, from their GitHub
-// organisations). Standalone has no logo, so it gets a simple mark.
-const LOGOS: Partial<Record<Framework, string>> = {
-  QBCore: '/frameworks/qbcore.png',
-  ESX: '/frameworks/esx.png',
-  Qbox: '/frameworks/qbox.png',
+/** Simple original marks — shapes that hint at each framework, not their logos. */
+const MARKS: Record<Framework, ReactNode> = {
+  // A cube: the "core" everything plugs into.
+  QBCore: <><path d="M12 2.8 20.2 7.4v9.2L12 21.2l-8.2-4.6V7.4L12 2.8Z" /><path d="M3.8 7.4 12 12l8.2-4.6M12 12v9.2" /></>,
+  // Stacked layers: an extended base.
+  ESX: <><path d="m12 3.2 8.8 4.4L12 12 3.2 7.6 12 3.2Z" /><path d="m3.2 12 8.8 4.4 8.8-4.4" /><path d="m3.2 16.4 8.8 4.4 8.8-4.4" /></>,
+  // A box with its lid.
+  Qbox: <><path d="M3 4.5h18v4H3z" /><path d="M4.5 8.5v11h15v-11" /><path d="M10 12.5h4" /></>,
+  // One node, nothing around it.
+  Standalone: <><circle cx="12" cy="12" r="3.6" /><circle cx="12" cy="12" r="8.6" strokeDasharray="2.4 3" /></>,
 };
 
-// The Qbox logo is a drawing on a transparent background; it reads best on light.
-const LOGO_BG: Partial<Record<Framework, string>> = {
-  Qbox: '#f4f1ea',
+const COLOR: Record<Framework, string> = {
+  QBCore: 'var(--fw-qbcore)',
+  ESX: 'var(--fw-esx)',
+  Qbox: 'var(--fw-qbox)',
+  Standalone: 'var(--fw-standalone)',
+};
+
+// The same hues as the fw-* badges, as RGB so the tile can tint them.
+const RGB: Record<Framework, string> = {
+  QBCore: '52,211,153',
+  ESX: '96,165,250',
+  Qbox: '251,191,36',
+  Standalone: '167,139,250',
 };
 
 const NOTE: Record<Framework, string> = {
@@ -27,33 +42,22 @@ const NOTE: Record<Framework, string> = {
   Standalone: 'No framework',
 };
 
-/** One node, nothing around it — the Standalone mark. */
-function StandaloneMark({ size }: { size: number }) {
+export function FrameworkMark({ framework, size = 26 }: { framework: Framework; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="var(--fw-standalone)"
-      strokeWidth={1.6} strokeLinecap="round" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="3.6" />
-      <circle cx="12" cy="12" r="8.6" strokeDasharray="2.4 3" />
-    </svg>
-  );
-}
-
-/** A framework's logo in a square tile. Decorative: the name is always next to it. */
-export function FrameworkLogo({ framework, size = 44 }: { framework: Framework; size?: number }) {
-  const src = LOGOS[framework];
-  return (
-    <span
-      className="inline-flex flex-shrink-0 items-center justify-center overflow-hidden rounded-xl"
-      style={{
-        width: size, height: size,
-        background: src ? LOGO_BG[framework] ?? 'transparent' : 'rgba(167,139,250,0.1)',
-        border: src ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(167,139,250,0.28)',
-      }}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={COLOR[framework]}
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
     >
-      {src
-        ? <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" className="h-full w-full object-cover" />
-        : <StandaloneMark size={Math.round(size * 0.55)} />}
-    </span>
+      {MARKS[framework]}
+    </svg>
   );
 }
 
@@ -82,7 +86,16 @@ export default function FrameworkPicker({
             onClick={() => onChange(fw)}
             className={`fw-card ${compact ? 'fw-card-small' : ''}`}
           >
-            <FrameworkLogo framework={fw} size={compact ? 36 : 44} />
+            <span
+              className="inline-flex items-center justify-center rounded-xl"
+              style={{
+                width: compact ? 36 : 44, height: compact ? 36 : 44,
+                background: `rgba(${RGB[fw]},0.1)`,
+                border: `1px solid rgba(${RGB[fw]},0.28)`,
+              }}
+            >
+              <FrameworkMark framework={fw} size={compact ? 20 : 24} />
+            </span>
             <span className="min-w-0">
               <span className="block font-display font-semibold text-base leading-tight">{fw}</span>
               <span className="block mono text-xs text-subtle mt-0.5">{NOTE[fw]}</span>
