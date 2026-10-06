@@ -1445,5 +1445,135 @@ class PlanStepTest(ChatEndpointBase):
                          {"idea": "drug lab", "previous_plan": "drug lab", "revision": "add police alert"})
 
 
+
+class ChatOwnershipTest(ChatEndpointBase):
+    """A user can only ever reach their own chats — every /chat route checks
+    ownership, and another user's chat looks exactly like one that doesn't exist."""
+
+    def _as(self, user_id):
+        self.user_id = user_id
+
+    def test_other_users_cannot_read_list_search_or_touch_a_chat(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="secret drug lab"))
+        owner = self.user_id
+        intruder = make_user(self.db, credits=50, email="intruder@test.io").id
+        self._as(intruder)
+        self.assertEqual(self.client.get("/chat/conversations").json(), [])
+        self.assertEqual(self.client.get("/chat/conversations", params={"q": "secret"}).json(), [])
+        self.assertEqual(self.client.get(f"/chat/conversations/{self.cid}").status_code, 404)
+        self.assertEqual(self.client.patch(f"/chat/conversations/{self.cid}", json={"title": "mine"}).status_code, 404)
+        self.assertEqual(self.client.delete(f"/chat/conversations/{self.cid}").status_code, 404)
+        for body in ({"action": "plan", "text": "add a cooldown"},
+                     {"action": "build", "model": "standard", "text": "add a cooldown"},
+                     {"action": "convert", "code": "print(1)", "from_framework": "ESX", "framework": "QBCore"}):
+            self.assertEqual(self.send(**body).status_code, 404, body)
+        self.assertEqual(self.db.get(User, intruder).credits, 50)
+        self._as(owner)
+        conv = self.client.get(f"/chat/conversations/{self.cid}").json()
+        self.assertEqual(conv["title"], "secret drug lab")
+        self.assertEqual(len(conv["messages"]), 3)
+
+    def test_a_message_never_shows_another_users_generation(self):
+        other = make_user(self.db, email="other-gen@test.io")
+        gen = Generation(user_id=other.id, type="script", input_params="{}", credits_charged=1,
+                         output=json.dumps({"title": "theirs", "files": [{"name": "a.lua", "language": "lua",
+                                                                          "content": "secret"}]}))
+        self.db.add(gen)
+        self.db.commit()
+        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=gen.id)
+        msgs = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+        self.assertNotIn("files", msgs[0])
+
+
+class ChatSearchAndFollowUpTest(ChatEndpointBase):
+    def test_search_matches_titles_case_insensitively_and_literally(self):
+        for title in ("Drug Lab", "Weed farm", "100% heist", "pawn_shop"):
+            self.client.patch(f"/chat/conversations/{self.create()['id']}", json={"title": title})
+        titles = lambda q: sorted(c["title"] for c in self.client.get("/chat/conversations", params={"q": q}).json())
+        self.assertEqual(titles("drug"), ["Drug Lab"])
+        self.assertEqual(titles("%"), ["100% heist"])
+        self.assertEqual(titles("_"), ["pawn_shop"])
+        self.assertEqual(len(titles("")), 5)          # the setUp chat too
+
+    def test_text_after_a_plan_with_plan_off_builds_the_plan_with_the_change(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            self.events(self.send(action="build", model="standard", text="make it 5 stations"))
+        self.assertEqual(fake_build_ok.calls, ["PLAN v1\n\nRequested change: make it 5 stations"])
+
+
+class ChatHistoryPersistsTest(unittest.TestCase):
+    """History lives in the database, not the page: after a "reload" — a new
+    client and fresh sessions on the same database file — the sidebar lists the
+    chat and opening it returns every message with its files and checks."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.tmp.name}/history.db",
+                                    connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        with self.Session() as s:
+            user = User(email="history@test.io", password_hash="x", credits=10, generations_used=0,
+                        email_verified=True)
+            s.add(user)
+            s.commit()
+            self.user_id = user.id
+        from rate_limit import generate_user_limiter, generate_ip_limiter
+        generate_user_limiter.reset()
+        generate_ip_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.engine.dispose()
+        self.tmp.cleanup()
+
+    def _client(self):
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        def current_user():
+            with self.Session() as s:
+                user = s.get(User, self.user_id)
+                s.expunge(user)
+                return user
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        return TestClient(main.app)
+
+    def test_chat_and_files_survive_a_reload(self):
+        client = self._client()
+        cid = client.post("/chat/conversations", json={"framework": "ESX", "model": "standard"}).json()["id"]
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok), \
+             mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            client.post(f"/chat/conversations/{cid}/message",
+                        json={"action": "plan", "text": "drug lab", "framework": "ESX"})
+            client.post(f"/chat/conversations/{cid}/message",
+                        json={"action": "build", "model": "standard", "framework": "ESX", "expected_credits": 1})
+        client.close()
+
+        reloaded = self._client()
+        listed = reloaded.get("/chat/conversations").json()
+        self.assertEqual([(c["id"], c["title"], c["framework"]) for c in listed], [(cid, "drug lab", "ESX")])
+        conv = reloaded.get(f"/chat/conversations/{cid}").json()
+        self.assertEqual([(m["role"], m["kind"]) for m in conv["messages"]],
+                         [("user", "text"), ("assistant", "plan"), ("assistant", "build")])
+        build = conv["messages"][-1]
+        self.assertIsInstance(build["generation_id"], int)
+        self.assertEqual([f["name"] for f in build["files"]], ["fxmanifest.lua", "client.lua"])
+        self.assertEqual(build["credits_charged"], 1)
+        self.assertTrue(build["resource_name"])
+        with self.Session() as s:
+            self.assertEqual(s.get(User, self.user_id).credits, 9)
+
+
 if __name__ == "__main__":
     unittest.main()

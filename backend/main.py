@@ -1407,12 +1407,18 @@ async def chat_plan_status(current_user: User = Depends(get_current_user), db: S
 
 
 @app.get("/chat/conversations", tags=["chat"])
-async def chat_list(limit: int = 100, offset: int = 0,
+async def chat_list(limit: int = 100, offset: int = 0, q: Optional[str] = None,
                     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Newest first, a page at a time (the sidebar asks for more at the end)."""
+    """Newest first, a page at a time (the sidebar asks for more at the end).
+    `q` filters by title, case-insensitively — only ever within the caller's
+    own chats."""
+    query = db.query(Conversation).filter(Conversation.user_id == current_user.id)
+    needle = (q or "").strip()[:100]
+    if needle:
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.filter(Conversation.title.ilike(f"%{escaped}%", escape="\\"))
     convs = (
-        db.query(Conversation)
-        .filter(Conversation.user_id == current_user.id)
+        query
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
         .offset(max(0, offset))
         .limit(max(1, min(limit, 100)))
@@ -1669,8 +1675,9 @@ def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optiona
     only once the hold is taken, so a refused build leaves the thread as it was).
 
     - `plan` (Plan on): the plan as the user edited it before building.
-    - `text` (Plan off): the description is the spec. After a build in the same
-      thread, it is a change to that build: the latest spec plus the change.
+    - `text` (Plan off): the first message's description is the spec. Any later
+      message is a change to it: the latest spec (a plan, or the description
+      an earlier build used) plus the change.
     - neither: the thread's latest plan, as the chat always did."""
     edited = (req.plan or "").strip()
     text = (req.text or "").strip()
@@ -1679,10 +1686,7 @@ def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optiona
         record = [] if edited == (latest or "").strip() else [("user", "plan", edited)]
         return edited, record
     if text:
-        if latest and chat_store.latest_files(db, msgs):
-            spec = f"{latest.rstrip()}\n\nRequested change: {text}"
-        else:
-            spec = text
+        spec = f"{latest.rstrip()}\n\nRequested change: {text}" if latest else text
         return spec, [("user", "text", text), ("user", "plan", spec)]
     return latest, []
 
