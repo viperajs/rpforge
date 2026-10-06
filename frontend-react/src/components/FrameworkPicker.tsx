@@ -20,11 +20,13 @@ const MARKS: Record<Framework, ReactNode> = {
   Standalone: <><circle cx="12" cy="12" r="3.6" /><circle cx="12" cy="12" r="8.6" strokeDasharray="2.4 3" /></>,
 };
 
+// Literal hex (the --fw-* tokens' values): Safari ignores var() inside SVG
+// presentation attributes such as stroke, which left the marks invisible there.
 const COLOR: Record<Framework, string> = {
-  QBCore: 'var(--fw-qbcore)',
-  ESX: 'var(--fw-esx)',
-  Qbox: 'var(--fw-qbox)',
-  Standalone: 'var(--fw-standalone)',
+  QBCore: '#34d399',
+  ESX: '#60a5fa',
+  Qbox: '#fbbf24',
+  Standalone: '#a78bfa',
 };
 
 // The same hues as the fw-* badges, as RGB so the tile can tint them.

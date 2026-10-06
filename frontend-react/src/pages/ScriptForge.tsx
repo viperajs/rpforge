@@ -33,7 +33,7 @@ const RUNNING_POLL_MS = 4000;
 /** `trialOnly`: the user has trial credits, but this tier can't take them. */
 interface Shortfall { required: number; balance: number; trialOnly: boolean }
 
-const asTier = (t: string): Tier => (t === 'pro' ? 'pro' : 'standard');
+const asTier = (t: string): Tier => ((SCRIPT_TIERS as readonly string[]).includes(t) ? t as Tier : 'standard');
 
 /** ScriptForge chat (2026-10 redesign): history on the left, the thread, and
  * an input bar whose controls (framework, model, Plan) say what a message will
@@ -293,7 +293,7 @@ export default function ScriptForge() {
         trialOk: !!tiers?.[tierKey]?.trial, label: 'Convert' });
   }
 
-  const tierLabel = tiers?.[tier]?.label ?? (tier === 'pro' ? 'RPForge 2.0' : 'Standard');
+  const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
   const creditNote = !token ? null : outOfCredits ? (
     <div className="notice notice-accent">

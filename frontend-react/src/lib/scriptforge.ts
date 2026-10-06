@@ -8,9 +8,8 @@ import { isFramework, type Framework } from '../components/FrameworkPicker';
 
 export const DISCORD_URL = 'https://discord.gg/rfcWARKgpc';
 
-/** The two tiers ScriptForge offers. Advanced still exists (a whole-resource
- * conversion runs on it) but is not a choice here. */
-export const SCRIPT_TIERS = ['standard', 'pro'] as const;
+/** The model tiers a ScriptForge build can pick, cheapest first. */
+export const SCRIPT_TIERS = ['standard', 'advanced', 'pro'] as const;
 
 export const EXAMPLES = [
   'Drug lab with 3 stations and police alerts',

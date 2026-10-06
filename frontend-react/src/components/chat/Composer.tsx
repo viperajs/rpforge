@@ -133,14 +133,22 @@ export default function Composer(p: Props) {
     }
   }
 
-  const tierLabel = p.tiers?.[p.tier]?.label ?? (p.tier === 'pro' ? 'RPForge 2.0' : 'Standard');
+  const tierLabel = p.tiers?.[p.tier]?.label ?? p.tier;
   const summary = converting
     ? `${from ?? 'From ?'} → ${p.framework}`
-    : `${p.framework} · ${tierLabel} · Plan ${p.planOn ? 'on' : 'off'}`;
+    : `${tierLabel} · ${cost !== null ? creditsText(cost) : '…'} · Plan ${p.planOn ? 'on' : 'off'}`;
 
   return (
     <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      {/* Below md the controls fold into one summary row to keep the thread visible. */}
+      {!converting && (
+        // The framework is the one choice that is always on screen, on every width.
+        <div className="composer-fw">
+          <span className="composer-label hidden md:inline">Framework</span>
+          <FrameworkChips value={p.framework} onChange={p.onFramework} label="Framework" />
+        </div>
+      )}
+
+      {/* Below md the rest folds into one summary row to keep the thread visible. */}
       <button
         type="button"
         className="composer-summary md:hidden"
@@ -165,34 +173,37 @@ export default function Composer(p: Props) {
             </div>
           </>
         ) : (
-          <>
-            <div className="composer-control">
-              <span className="composer-label">Framework</span>
-              <FrameworkChips value={p.framework} onChange={p.onFramework} label="Framework" />
-            </div>
-            <div className="composer-control composer-control-row">
-              <div className="mini-seg" role="group" aria-label="Model">
-                {SCRIPT_TIERS.map((key) => (
-                  <button key={key} type="button" aria-pressed={p.tier === key} onClick={() => p.onTier(key)}>
-                    {p.tiers?.[key]?.label ?? (key === 'pro' ? 'RPForge 2.0' : 'Standard')}
-                    <span className="mini-seg-cost">{p.tiers?.[key] ? creditsText(p.tiers[key].credits) : '…'}</span>
-                  </button>
-                ))}
-              </div>
-              <label className="plan-toggle">
+          <div className="composer-control composer-control-row">
+            <div className="mini-seg" role="group" aria-label="Model">
+              {SCRIPT_TIERS.filter((key) => !p.tiers || p.tiers[key]).map((key) => (
                 <button
+                  key={key}
                   type="button"
-                  role="switch"
-                  aria-checked={p.planOn}
-                  className="switch"
-                  onClick={() => p.onPlanOn(!p.planOn)}
-                />
-                <span>
-                  Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
-                </span>
-              </label>
+                  aria-pressed={p.tier === key}
+                  title={p.tiers?.[key] ? `${p.tiers[key].label} · ${creditsText(p.tiers[key].credits)} per message` : undefined}
+                  onClick={() => p.onTier(key)}
+                >
+                  {p.tiers?.[key]?.label ?? key}
+                  <span className="mini-seg-cost">
+                    <Icon name="credits" />{p.tiers?.[key] ? p.tiers[key].credits : '…'}
+                    <span className="sr-only"> {p.tiers?.[key]?.credits === 1 ? 'credit' : 'credits'}</span>
+                  </span>
+                </button>
+              ))}
             </div>
-          </>
+            <label className="plan-toggle">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={p.planOn}
+                className="switch"
+                onClick={() => p.onPlanOn(!p.planOn)}
+              />
+              <span>
+                Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
+              </span>
+            </label>
+          </div>
         )}
       </div>
 
