@@ -164,7 +164,7 @@ class NuiDesignModuleTest(unittest.TestCase):
         # (2026-10-04): HUD layout and real stat sources moved here from the
         # common prompt (measured 6683). 6800 -> 7600 (2026-10-05): store/list
         # and vehicle-cluster patterns from public FiveM UI designs
-        # (docs/framework-research/README.md, "Designs"), measured 7465.
+        # (docs/framework-research/README.md, "Designs"), measured 7465; 7574 with the tablet holding animation.
         self.assertLess(len(module.encode()), 7600)
         text = ' '.join(module.split())
         self.assertIn('the primary button names the outcome and the number ("Buy for $28,000"), '

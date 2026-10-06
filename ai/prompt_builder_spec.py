@@ -451,7 +451,10 @@ has these dashed lines, each with concrete values (never just "modern",
   A job for an in-game company uses that company's colours (GoPostal: blue and
   white with red trim; PostOP: beige and brown).
 - Motion: durations and what animates (value changes, low-value warning,
-  open and close).
+  open and close). A tablet, laptop or phone UI also names the character's
+  holding animation and prop while it is open (tablet: dict
+  amb@code_human_in_bus_passenger_idles@female@tablet@base, clip base, prop
+  prop_cs_tablet), removed on every close path.
 This block may add up to 110 words to the word limit."""
 
 _directions_cache: "list[str]" = []

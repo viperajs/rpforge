@@ -47,6 +47,12 @@ class ClassificationTest(unittest.TestCase):
                      "mdt for the sheriff department"):
             self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
 
+    def test_tablet_ui_holding_animation(self):
+        # A generated MDT opened with no animation: the officer stood still.
+        prompt = " ".join(build_system_prompt(JOB_GATED, "QBCore", nui=True).split())
+        self.assertIn("holding animation and prop while it is open", prompt)
+        self.assertIn("prop_cs_tablet", prompt)
+
     def test_job_gated_records_rules(self):
         # An MDT plan seeded its own citizens table on spawn (missing everyone
         # who had not logged in since) and deduplicated warrants by a

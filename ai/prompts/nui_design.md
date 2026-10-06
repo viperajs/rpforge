@@ -104,6 +104,8 @@ These defaults make every generated UI look the same. Do not ship them:
   getProximityRange). Hide a stat with no source; never show '--' or a fake 0.
 - Interactive panels: entrance and exit animation, hover, active and
   focus-visible states, keyboard navigation, ESC to close.
+- A tablet, laptop or phone UI: a holding animation and prop while open,
+  both removed on every close path.
 - Stores and lists: title left, the balance that pays right (small label over
   the value); the selected filter chip filled in the accent; the selected row
   tinted with the accent plus a 1px accent border; status pills (OWNED,
