@@ -46,6 +46,16 @@ const VOICES = {
   kick: { len: .35, fn: x => { const ph = 2 * Math.PI * (48 * x + 110 * (1 - Math.exp(-x * 35)) / 35);
     return .5 * Math.sin(ph) * env(x, .001, .1); } },
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
+  // Акорд-подложка: e.f = честоти, e.d = продължителност. Всяка нота е два
+  // леко разстроени тона с 3 хармоника — топло, без да се бие с гласа.
+  pad: { len: 20, fn: (x, e) => { if (x > e.d) return null;
+    const a = Math.min(1, x / .5) * Math.min(1, (e.d - x) / .6);
+    let y = 0;
+    for (const f of e.f) for (const dt of [-.6, .6]) for (let h = 1; h <= 3; h++)
+      y += Math.sin(2 * Math.PI * (f + dt) * h * x + h) / (h * h);
+    return (e.g || .035) * a * y; } },
+  // Бас нота на удара: e.f = честота.
+  bass: { len: .5, fn: (x, e) => .32 * (Math.sin(2 * Math.PI * e.f * x) + .25 * Math.sin(4 * Math.PI * e.f * x)) * env(x, .004, .16) },
 };
 
 function synth(cues, duration) {

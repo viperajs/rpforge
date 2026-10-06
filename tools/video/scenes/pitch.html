@@ -1,0 +1,450 @@
+<!doctype html>
+<!--
+  RP Forge pitch — 16 s, 1080x1920, narrated. What we sell and why.
+  Rendered frame by frame by ../frames.js (window.render(t), no CSS animation,
+  no timers — every frame is a pure function of t).
+
+  window.VO is the narration (../voice.py, Kokoro TTS); every cut and caption
+  below is timed to its measured word gaps, so changing a line means
+  re-measuring it (frames.js refuses a line that overruns its slot).
+
+  Timeline (seconds):
+    0.00–1.70  HOOK        "Stop writing Lua by hand."
+    1.70–5.45  DESCRIBE    "Just describe it. RP Forge builds the whole FiveM script."
+    5.45–9.20  FRAMEWORKS  "ESX, QBCore, or Qbox. And failed builds are free."
+    9.20–13.15 WHY         "I built this so your server's best ideas never wait on a developer."
+    13.15–16.0 END         "No subscription. rpforge.co"
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.kicker{display:inline-flex;align-items:center;gap:14px;background:rgba(249,115,22,.1);border:2px solid rgba(249,115,22,.28);
+  color:#fb923c;border-radius:999px;padding:12px 28px;font-family:Outfit;font-weight:800;font-size:28px;letter-spacing:.18em;text-transform:uppercase}
+.kicker i{width:12px;height:12px;border-radius:50%;background:#fb923c;display:block}
+
+/* ---------- HOOK ---------- */
+#hook{background:#0b0306}
+#errwall{left:-10px;right:-10px;top:0;font-size:25px;line-height:1.55;white-space:pre;color:#ff5a4f}
+#errwall .dim{color:#7a2a2a}
+#errwall .warn{color:#f59e0b}
+#hookVignette{inset:0;background:radial-gradient(70% 55% at 50% 48%,rgba(11,3,6,.35) 0%,rgba(11,3,6,.95) 78%)}
+#redflash{inset:0;background:#ef4444;mix-blend-mode:screen}
+.slam{left:0;right:0;text-align:center;text-shadow:0 10px 60px rgba(0,0,0,.8)}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .grad{text-shadow:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.8))}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+#scan{inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 2px,transparent 2px 5px)}
+#wipe{top:-400px;height:2800px;width:1700px;left:0;background:linear-gradient(90deg,#ef4444,#f97316 45%,#fdba74 50%,#f97316 55%,#07070b 56%)}
+
+/* ---------- shared product background ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:260px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.17) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- DESCRIBE ---------- */
+#chat{left:70px;right:70px;top:620px;padding:40px 44px 36px}
+#chatText{font-size:48px;line-height:1.3;font-weight:500;min-height:124px}
+#chatText .ph{color:#3f3f50}
+.caret{display:inline-block;width:5px;height:54px;background:#f97316;vertical-align:-10px;margin-left:4px}
+#chatRow{display:flex;align-items:center;gap:16px;margin-top:28px}
+.chip{border:2px solid rgba(255,255,255,.1);background:#13131a;border-radius:18px;padding:12px 20px;font-size:27px;font-weight:600;color:#a1a1aa}
+.chip b{color:#f0f0f5;font-weight:700}
+#send{margin-left:auto;width:100px;height:100px;border-radius:28px;background:linear-gradient(135deg,#f97316,#ef4444);
+  display:flex;align-items:center;justify-content:center}
+#sendRing{border-radius:38px;border:6px solid #f97316}
+#tiles{left:70px;right:70px;top:640px;display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.tile{height:118px;border-radius:26px;background:#0f0f16;border:2px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:20px;padding:0 26px}
+.tile .ic{width:58px;height:58px;border-radius:16px;flex:none;display:flex;align-items:center;justify-content:center;font-family:Outfit;font-weight:800;font-size:20px}
+.tile .nm{font-size:29px;font-weight:600}
+#ready{left:0;right:0;top:1340px;text-align:center}
+#ready span{display:inline-flex;align-items:center;gap:18px;background:rgba(34,197,94,.12);border:3px solid rgba(74,222,128,.5);color:#4ade80;
+  border-radius:999px;padding:20px 40px;font-family:Outfit;font-weight:800;font-size:44px}
+
+/* ---------- FRAMEWORKS ---------- */
+.fw{left:110px;right:110px;height:210px;border-radius:40px;display:flex;align-items:center;justify-content:center;gap:30px;
+  font-family:Outfit;font-weight:900;font-size:120px;letter-spacing:-.03em;background:#0f0f16;border:3px solid rgba(249,115,22,.4);
+  box-shadow:0 30px 90px rgba(0,0,0,.6),inset 0 0 80px rgba(249,115,22,.08)}
+#failHead{font-size:128px}
+#zero{left:0;right:0;text-align:center}
+#zero span{display:inline-block;border:10px solid #4ade80;color:#4ade80;border-radius:28px;padding:10px 46px;
+  font-family:Outfit;font-weight:900;font-size:110px;letter-spacing:.04em;background:rgba(7,7,11,.6);box-shadow:0 0 80px rgba(74,222,128,.25)}
+
+/* ---------- WHY ---------- */
+.why{font-size:132px}
+.why .w{display:inline-block;margin:0 .1em}
+.bubble{max-width:820px;border-radius:40px;padding:30px 40px;font-size:40px;line-height:1.35;font-weight:500}
+#bDev{left:80px;top:1130px;background:#1a1a22;border:2px solid rgba(255,255,255,.08);border-bottom-left-radius:10px;color:#a1a1aa}
+#bDev b{color:#d4d4d8;font-weight:700}
+#strike{left:60px;top:1190px;height:14px;width:900px;background:#ef4444;border-radius:7px;transform-origin:left center;box-shadow:0 0 30px rgba(239,68,68,.7)}
+#bForge{right:80px;top:1390px;background:linear-gradient(135deg,#f97316,#ef4444);border-bottom-right-radius:10px;color:#fff;font-weight:600}
+
+/* ---------- END ---------- */
+#logo{width:400px;height:400px;left:340px;top:560px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#cta{left:0;right:0;top:1380px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:32px 62px;font-family:Outfit;font-weight:800;font-size:60px;letter-spacing:-.01em}
+#rays{left:-460px;top:-200px;width:2000px;height:2000px;
+  background:repeating-conic-gradient(from 0deg,rgba(249,115,22,.07) 0 6deg,transparent 6deg 18deg);
+  -webkit-mask-image:radial-gradient(circle,#000 0%,transparent 60%)}
+
+/* ---------- captions ---------- */
+#cap{left:60px;right:60px;top:1660px;text-align:center;font-family:Outfit;font-weight:800;font-size:56px;line-height:1.2;letter-spacing:-.01em}
+#cap .w{display:inline-block;margin:0 .14em;color:rgba(240,240,245,.38)}
+#cap .w.on{color:#fff}
+#cap .w.now{color:#fb923c}
+#bar{left:0;top:0;height:8px;background:linear-gradient(90deg,#f97316,#ef4444)}
+</style>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs mono" id="errwall"></div>
+  <div class="abs" id="hookVignette"></div>
+  <div class="abs display slam" id="slam1" style="top:470px;font-size:300px"></div>
+  <div class="abs display slam" id="slam2" style="top:820px;font-size:150px"></div>
+  <div class="abs" id="scan"></div>
+  <div class="abs" id="redflash"></div>
+</div>
+
+<!-- ======================= PRODUCT ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- DESCRIBE -->
+  <div class="scene" id="describe">
+    <div class="abs center" id="dKicker" style="top:200px"><span class="kicker"><i></i>ScriptForge</span></div>
+    <div class="abs center display" id="dHead" style="top:310px;font-size:140px"></div>
+    <div class="abs card" id="chat">
+      <div id="chatText"></div>
+      <div id="chatRow">
+        <div class="chip">Framework <b>QBCore</b></div>
+        <div class="chip">Standard · <b>1 credit</b></div>
+        <div id="send"><svg width="50" height="50" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div>
+      </div>
+    </div>
+    <div class="abs" id="sendRing"></div>
+    <div class="abs" id="tiles"></div>
+    <div class="abs" id="ready"><span>
+      <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      police_mdt is ready</span></div>
+  </div>
+
+  <!-- FRAMEWORKS -->
+  <div class="scene" id="frameworks">
+    <div class="abs center" id="fKicker" style="top:220px"><span class="kicker"><i></i>Your framework</span></div>
+    <div class="abs fw" id="fw0" style="top:400px">ESX</div>
+    <div class="abs fw" id="fw1" style="top:650px"><span><span class="grad">QB</span>Core</span></div>
+    <div class="abs fw" id="fw2" style="top:900px">Qbox</div>
+    <div class="abs center display" id="failHead" style="top:1200px">Build failed?</div>
+    <div class="abs" id="zero" style="top:1360px"><span>0 CREDITS</span></div>
+  </div>
+
+  <!-- WHY -->
+  <div class="scene" id="whyS">
+    <div class="abs center" id="wKicker" style="top:200px"><span class="kicker"><i></i>Why I built RP Forge</span></div>
+    <div class="abs center display why" id="why1" style="top:340px"></div>
+    <div class="abs center display why" id="why2" style="top:480px"></div>
+    <div class="abs center display why" id="why3" style="top:640px"></div>
+    <div class="abs center display why" id="why4" style="top:780px"></div>
+    <div class="abs bubble" id="bDev"><b>Dev:</b> can't start your script until next month…</div>
+    <div class="abs" id="strike"></div>
+    <div class="abs bubble" id="bForge">RP Forge: ✓ built. Drop it on your server.</div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <div class="abs" id="rays"></div>
+    <div class="abs center display" id="eNo" style="top:250px;font-size:128px">No <span class="grad">subscription.</span></div>
+    <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="abs center display" id="eName" style="top:1010px;font-size:150px">RP <span class="grad">FORGE</span></div>
+    <div class="abs center" id="eTag" style="top:1190px;font-size:42px;color:#a1a1aa;font-weight:500">AI scripts for your FiveM server · from 1 credit</div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+
+  <div class="abs" id="cap"></div>
+</div>
+
+<div class="abs" id="wipe"></div>
+<div class="abs" id="bar"></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 16.0, fps: 30 };
+
+// ---------- narration (measured: voice.py, am_fenrir @ 1.15) ----------
+// `say` is what the TTS reads (spelled for the phonemiser: "ESX" alone comes
+// out as one syllable); captions show the real names.
+window.VO = { voice: 'am_fenrir', speed: 1.15, lines: [
+  { t: 0.12, d: 1.336, say: 'Stop writing Lua by hand.' },
+  { t: 1.75, d: 3.532, say: 'Just describe it. RP Forge builds the whole FiveM script.' },
+  { t: 5.55, d: 3.515, say: 'E S X, QBCore, or Qbox. And failed builds are free.' },
+  { t: 9.30, d: 3.673, say: "I built this so your server's best ideas never wait on a developer." },
+  { t: 13.30, d: 2.264, say: 'No subscription. RP Forge dot co.' },
+] };
+// Word-gap landmarks inside the lines (absolute seconds), from the VO's
+// energy envelope — every slam below lands on one of these.
+const T = {
+  stop: 0.12, writing: 0.51,
+  describe: 1.75, forge: 2.73, whole: 3.55,
+  esx: 5.55, qbcore: 6.27, qbox: 7.12, failed: 7.81, free: 8.75,
+  built: 9.30, ideas: 9.70, never: 10.77, dev: 11.67,
+  noSub: 13.30, site: 14.24,
+};
+// Captions: phrases with their own start/end; words inside a phrase are
+// spread by length. Only where the picture doesn't already say the words.
+const CAPS = [
+  [1.75, 2.56, 'Just describe it.'],
+  [2.73, 3.51, 'RP Forge builds'],
+  [3.55, 5.28, 'the whole FiveM script.'],
+  [5.55, 6.22, 'ESX,'], [6.27, 7.08, 'QBCore,'], [7.12, 7.70, 'or Qbox.'],
+  [7.81, 9.06, 'And failed builds are free.'],
+];
+
+// ---------- HOOK: error wall ----------
+const ERRORS = [
+  ['SCRIPT ERROR: @police_mdt/server/main.lua:42: attempt to index a nil value (global \'QBCore\')', ''],
+  ['> handler (@police_mdt/server/main.lua:42)', 'dim'],
+  ['[   script:police_mdt] Error loading script server/main.lua in resource police_mdt', ''],
+  ['Couldn\'t start resource police_mdt.', 'warn'],
+  ['SCRIPT ERROR: attempt to call a nil value (field \'GetPlayer\')', ''],
+  ['Warning: could not find file `html/app.js` (defined in fxmanifest.lua)', 'warn'],
+  ['> fn (@police_mdt/client/main.lua:17)', 'dim'],
+  ['SCRIPT ERROR: @police_mdt/client/main.lua:88: unexpected symbol near \'end\'', ''],
+  ['[ citizen-server-impl] Couldn\'t load resource police_mdt.', 'warn'],
+  ['SCRIPT ERROR: attempt to index a nil value (local \'Player\')', ''],
+];
+$('errwall').innerHTML = Array.from({ length: 150 }, (_, i) => {
+  const [txt, cls] = ERRORS[(i * 7) % ERRORS.length]; return `<div class="${cls}">${esc(txt)}</div>`; }).join('');
+const SLAMS = [['slam1', 'STOP', T.stop, 'grad'], ['slam2', 'WRITING LUA<br>BY HAND.', T.writing, '']];
+for (const [id, txt, , cls] of SLAMS)
+  $(id).innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="${cls}" style="position:relative">${txt}</span>`;
+
+// ---------- DESCRIBE ----------
+const PROMPT = 'Police MDT — warrants, fines, tablet UI';
+const TYPE_A = 1.95, TYPE_B = 2.6, SEND_T = T.forge;
+const FILES = [
+  ['fxmanifest.lua', 'LUA', '#fb923c'], ['config.lua', 'LUA', '#fb923c'],
+  ['client/main.lua', 'LUA', '#fb923c'], ['server/main.lua', 'LUA', '#fb923c'],
+  ['html/index.html', 'HTML', '#f472b6'], ['html/style.css', 'CSS', '#60a5fa'],
+  ['html/app.js', 'JS', '#facc15'], ['README.md', 'MD', '#a1a1aa'],
+];
+const FILE_T0 = 3.05, FILE_DT = 0.2, READY_T = 4.85;
+const fileT = i => FILE_T0 + i * FILE_DT;
+
+// ---------- WHY ----------
+const WHY = [['why1', 'Your server’s', T.ideas, ''], ['why2', 'best ideas', T.ideas + .32, 'grad'],
+             ['why3', 'never wait', T.never, ''], ['why4', 'on a developer.', T.dev, '']];
+for (const [id, txt, , cls] of WHY) $(id).innerHTML = `<span class="${cls}">${txt}</span>`;
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 24 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+// ---------- sound (sfx.js) ----------
+// A-minor loop, one chord per bar (2 s at 120 bpm): Am F C G.
+const CHORDS = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 261.63, 329.63], [196, 246.94, 293.66]];
+const ROOTS = [110, 87.31, 130.81, 98];
+const BAR0 = 1.70, BPM = 120, BEAT = 60 / BPM;
+const bars = []; for (let t = BAR0, i = 0; t < 15.9; t += 4 * BEAT, i++) bars.push([t, i % 4]);
+window.SFX = [
+  { t: T.stop, k: 'impact' }, { t: T.writing, k: 'impact' }, { t: 0.95, k: 'glitch' },
+  { t: 1.2, k: 'riser', d: 0.5 }, { t: 1.62, k: 'whoosh' },
+  ...Array.from({ length: PROMPT.length }, (_, i) => ({ t: TYPE_A + (TYPE_B - TYPE_A) * i / PROMPT.length, k: 'key' }))
+    .filter((_, i) => PROMPT[i] !== ' ' && i % 2 === 0),
+  { t: SEND_T, k: 'pop' }, { t: 2.9, k: 'whoosh' },
+  ...FILES.map((_, i) => ({ t: fileT(i) + .1, k: 'blip', n: i })),
+  { t: READY_T, k: 'chime' },
+  { t: 5.42, k: 'whoosh' }, { t: T.esx, k: 'thump' }, { t: T.qbcore, k: 'thump' }, { t: T.qbox, k: 'thump' },
+  { t: T.failed, k: 'glitch' }, { t: T.free, k: 'stamp' }, { t: T.free + .02, k: 'chime' },
+  { t: 9.12, k: 'whoosh' }, { t: T.never, k: 'stamp' }, { t: T.never + .05, k: 'glitch' }, { t: 11.05, k: 'pop' },
+  { t: 13.08, k: 'riser', d: 0.22 }, { t: T.noSub, k: 'hit' }, { t: T.site, k: 'impact' }, { t: T.site + .3, k: 'chime' },
+  // Music: driving beat under the product, beat drops out for the "why"
+  // (pad + bass only), full again for the end card.
+  { k: 'beat', t: BAR0, end: 9.2, bpm: BPM },
+  { k: 'beat', t: T.noSub, end: 15.9, bpm: BPM },
+  ...bars.map(([t, c]) => ({ t, k: 'pad', d: 4 * BEAT + .3, f: CHORDS[c], g: t >= 9.2 && t < 13.2 ? .05 : .03 })),
+  ...bars.flatMap(([t, c]) => [0, 1, 2, 3].map(b => ({ t: t + b * BEAT, k: 'bass', f: ROOTS[c] })))
+    .filter(e => e.t < 15.8 && !(e.t > 9.2 && e.t < 13.2 && Math.round((e.t - BAR0) / BEAT) % 2)),
+];
+
+// =====================================================================
+// Smoothed punch: 0 → 1 with overshoot over `d` seconds starting at `a`.
+const pop = (t, a, d = .3, s = 1.6) => (t < a ? 0 : easeOutBack(prog(t, a, a + d), s));
+const fadeIn = (t, a, d = .3) => easeOutCubic(prog(t, a, a + d));
+
+function captions(t) {
+  const ph = CAPS.find(([a, b]) => t >= a - .05 && t < b + .25);
+  if (!ph) { $('cap').innerHTML = ''; return; }
+  const [a, b, text] = ph, words = text.split(' ');
+  const total = words.reduce((n, w) => n + w.length + 1, 0);
+  let acc = 0;
+  $('cap').innerHTML = words.map(w => {
+    const ws = a + (b - a) * acc / total; acc += w.length + 1;
+    const we = a + (b - a) * acc / total;
+    const cls = t >= we ? 'on' : t >= ws ? 'on now' : '';
+    const sc = t >= ws && t < we ? 1.08 : 1;
+    return `<span class="w ${cls}" style="transform:scale(${sc})">${esc(w)}</span>`;
+  }).join('');
+  const p = fadeIn(t, a - .05, .2);
+  style($('cap'), { opacity: p, transform: `translateY(${(1 - p) * 30}px)` });
+}
+
+window.render = function (t) {
+  // Progress bar along the top — a Short's viewer can see it's short.
+  style($('bar'), { width: `${t / SCENE.duration * 1080}px` });
+
+  // ---------------- HOOK 0–1.70 ----------------
+  if (show($('hook'), t, 0, 1.72)) {
+    const kick = Math.max(t >= T.stop ? Math.exp(-(t - T.stop) * 9) : 0, t >= T.writing ? Math.exp(-(t - T.writing) * 9) : 0,
+      t >= .95 ? .5 * Math.exp(-(t - .95) * 14) : 0);
+    const amp = 5 + 40 * kick;
+    const zoom = 1 + t * .05 + easeInCubic(prog(t, 1.3, 1.72)) * .3;
+    style($('hook'), { transform: `translate(${noise(t * 28, 1) * amp}px,${noise(t * 28, 2) * amp}px) scale(${zoom})` });
+    style($('errwall'), { transform: `translateY(${-t * 700 - 60}px)` });
+    style($('redflash'), { opacity: .55 * Math.max(t >= T.stop ? Math.exp(-(t - T.stop) * 14) : 0,
+      t >= T.writing ? Math.exp(-(t - T.writing) * 14) : 0) });
+    for (const [id, , t0] of SLAMS) {
+      const el = $(id), p = prog(t, t0, t0 + .22);
+      if (t < t0) { el.style.opacity = 0; continue; }
+      const split = 28 * (1 - easeOutCubic(prog(t, t0, t0 + .35))) + (t > .95 && t < 1.1 ? 22 * Math.abs(noise(t * 40, 5)) : 0);
+      style(el, { opacity: 1, transform: `scale(${lerp(2.4, 1, easeOutBack(p, 1.3))})` });
+      style(el.children[0], { transform: `translateX(${-split}px)`, opacity: .85 });
+      style(el.children[1], { transform: `translateX(${split}px)`, opacity: .85 });
+    }
+  }
+
+  // ---------------- WIPE 1.42–1.98 (cut at 1.70) ----------------
+  {
+    const p = prog(t, 1.42, 1.98);
+    style($('wipe'), { display: p > 0 && p < 1 ? 'block' : 'none', transform: `translateX(${lerp(-1900, 1300, easeInOut(p))}px) rotate(14deg)` });
+  }
+
+  if (!show($('product'), t, 1.70, 99)) return;
+  style($('bgGlow'), { transform: `translate(${noise(t * .4, 9) * 60}px,${noise(t * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+  DOTS.forEach((d, i) => {
+    const y = ((d.y - t * d.sp) % 1920 + 1920) % 1920;
+    style($('d' + i), { left: d.x + Math.sin(t * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+      opacity: d.o * (.6 + .4 * Math.sin(t * 2 + d.ph)) });
+  });
+  captions(t);
+
+  // ---------------- DESCRIBE 1.70–5.45 ----------------
+  if (show($('describe'), t, 1.70, 5.45)) {
+    const out = easeInCubic(prog(t, 5.15, 5.45));
+    style($('describe'), { opacity: 1 - out, transform: `translateX(${-out * 300}px)` });
+    const k = easeOutExpo(prog(t, 1.75, 2.15));
+    style($('dKicker'), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+    // Headline flips on the VO's "RP Forge builds…".
+    const flip = t >= T.forge;
+    $('dHead').innerHTML = flip ? 'We <span class="grad">build</span><br>it all.' : 'Just <span class="grad">describe</span><br>it.';
+    const h = prog(t, flip ? T.forge : 1.72, (flip ? T.forge : 1.72) + .3);
+    style($('dHead'), { opacity: clamp(h * 3), transform: `scale(${lerp(1.35, 1, easeOutBack(h, 1.4))})` });
+
+    // Chat card: in, typed, sent — then it shrinks away and the files take its place.
+    const c = fadeIn(t, 1.85, .35), gone = easeInCubic(prog(t, SEND_T + .12, SEND_T + .4));
+    style($('chat'), { opacity: c * (1 - gone), transform: `translateY(${(1 - c) * 140 - gone * 120}px) scale(${1 - gone * .25})` });
+    const n = Math.round(PROMPT.length * prog(t, TYPE_A, TYPE_B));
+    $('chatText').innerHTML = t < TYPE_A
+      ? `<span class="ph">Describe your script…</span>`
+      : esc(PROMPT.slice(0, n)) + (t < SEND_T ? '<span class="caret"></span>' : '');
+    const pr = t < SEND_T ? 0 : t < SEND_T + .08 ? prog(t, SEND_T, SEND_T + .08) : 1 - easeOutBack(prog(t, SEND_T + .08, SEND_T + .35), 2.4);
+    const glow = t > TYPE_B ? .5 + .5 * Math.sin((t - TYPE_B) * 16) : 0;
+    style($('send'), { transform: `scale(${1 - .14 * pr})`, boxShadow: `0 0 ${20 + glow * 40}px rgba(249,115,22,${.25 + glow * .45})` });
+    const rb = $('send').getBoundingClientRect(), rp = prog(t, SEND_T, SEND_T + .45);
+    style($('sendRing'), { left: rb.left - 8 + 'px', top: rb.top - 8 + 'px', width: rb.width + 16 + 'px', height: rb.height + 16 + 'px',
+      opacity: rp > 0 && rp < 1 ? 1 - rp : 0, transform: `scale(${1 + rp * 1.4})` });
+
+    // File tiles fly out of where the send button was.
+    $('tiles').innerHTML = FILES.map(([nm, tag, col], i) => {
+      const a = fileT(i), p = pop(t, a, .32, 1.5);
+      if (t < a) return '<div class="tile" style="opacity:0"></div>';
+      const dx = (1 - p) * (i % 2 ? -260 : 260) * .6, dy = (1 - p) * 240;
+      const lit = clamp(1 - (t - a) * 2.5);
+      return `<div class="tile" style="opacity:${clamp(p * 2)};transform:translate(${dx}px,${dy}px) scale(${.6 + .4 * p});
+        border-color:rgba(249,115,22,${.08 + lit * .6});box-shadow:0 0 ${lit * 50}px rgba(249,115,22,${lit * .5})">
+        <div class="ic" style="background:${col}22;color:${col}">${tag}</div><span class="nm mono">${nm}</span></div>`;
+    }).join('');
+    const r = pop(t, READY_T, .35, 2.2);
+    style($('ready'), { opacity: clamp(r * 3), transform: `scale(${lerp(.4, 1, r)})` });
+  }
+
+  // ---------------- FRAMEWORKS 5.45–9.20 ----------------
+  if (show($('frameworks'), t, 5.40, 9.20)) {
+    const inn = fadeIn(t, 5.40, .25), out = easeInCubic(prog(t, 8.95, 9.2));
+    style($('frameworks'), { opacity: inn * (1 - out), transform: `translateX(${(1 - inn) * 300}px) scale(${1 + out * .1})` });
+    const k = easeOutExpo(prog(t, 5.45, 5.85));
+    style($('fKicker'), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+    [T.esx, T.qbcore, T.qbox].forEach((a, i) => {
+      const p = pop(t, a, .28, 1.7), side = i % 2 ? 1 : -1;
+      // Each badge lights up on its word, then settles; once "failed" starts they shrink up.
+      const hot = t >= a ? Math.exp(-(t - a) * 4) : 0, up = easeInOut(prog(t, T.failed - .1, T.failed + .3));
+      style($('fw' + i), { opacity: clamp(p * 2), transform: `translate(${(1 - p) * side * 900}px,${-up * 140}px) scale(${(.8 + .2 * p) * (1 - up * .22)}) rotate(${(1 - p) * side * 8}deg)`,
+        borderColor: `rgba(249,115,22,${.4 + hot * .6})`, boxShadow: `0 30px 90px rgba(0,0,0,.6),0 0 ${hot * 90}px rgba(249,115,22,${hot * .6})` });
+    });
+    const f = prog(t, T.failed, T.failed + .25);
+    const jit = t > T.failed && t < T.failed + .35 ? noise(t * 50, 3) * 18 : 0;
+    style($('failHead'), { opacity: clamp(f * 3), transform: `translate(${jit}px,${(1 - easeOutCubic(f)) * 80}px)`,
+      top: lerp(1200, 1140, easeInOut(prog(t, T.failed - .1, T.failed + .3))) + 'px' });
+    const z = prog(t, T.free, T.free + .16);
+    style($('zero'), { opacity: t >= T.free ? 1 : 0, transform: `scale(${lerp(2.2, 1, easeOutCubic(z))}) rotate(${lerp(-12, -4, z)}deg)` });
+  }
+
+  // ---------------- WHY 9.20–13.15 ----------------
+  if (show($('whyS'), t, 9.12, 13.15)) {
+    const inn = fadeIn(t, 9.12, .3), out = easeInCubic(prog(t, 12.95, 13.15));
+    style($('whyS'), { opacity: inn * (1 - out), transform: `scale(${lerp(1.08, 1, inn) * (1 + out * .15)})` });
+    const k = easeOutExpo(prog(t, T.built, T.built + .4));
+    style($('wKicker'), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+    WHY.forEach(([id, , a], i) => {
+      const p = prog(t, a, a + .3), e = easeOutExpo(p);
+      const hit = i === 2 && t >= a ? Math.exp(-(t - a) * 6) : 0;
+      style($(id), { opacity: clamp(p * 3), transform: `translateY(${(1 - e) * 60}px) scale(${1 + hit * .12})`,
+        filter: `blur(${(1 - e) * 14}px)`, color: i === 2 ? (t >= a ? '#fff' : '') : '' });
+    });
+    // The developer's "next month" bubble — struck through and knocked away on "never wait".
+    const b = fadeIn(t, T.ideas + .05, .35), knock = easeInCubic(prog(t, T.never + .3, T.never + .7));
+    style($('bDev'), { opacity: b * (1 - knock), transform: `translate(${(1 - b) * -120 - knock * 900}px,${knock * 120}px) rotate(${-knock * 18}deg)` });
+    const s = easeOutCubic(prog(t, T.never, T.never + .16));
+    style($('strike'), { opacity: (t >= T.never ? 1 : 0) * (1 - knock), transform: `scaleX(${s}) rotate(-3deg) translate(${-knock * 900}px,${knock * 120}px)` });
+    const g = pop(t, 11.05, .35, 2);
+    style($('bForge'), { opacity: clamp(g * 3), transform: `translateY(${(1 - g) * 120}px) scale(${lerp(.6, 1, g)})`,
+      top: lerp(1390, 1170, easeInOut(prog(t, T.never + .5, T.never + .9))) + 'px' });
+  }
+
+  // ---------------- END 13.15–16.0 ----------------
+  if (show($('end'), t, 13.10, 99)) {
+    const inn = fadeIn(t, 13.1, .2);
+    style($('end'), { opacity: inn });
+    style($('rays'), { transform: `rotate(${t * 12}deg)`, opacity: fadeIn(t, T.site, .5) });
+    const n = prog(t, T.noSub, T.noSub + .28);
+    style($('eNo'), { opacity: clamp(n * 3), transform: `scale(${lerp(1.8, 1, easeOutBack(n, 1.3))})` });
+    const l = prog(t, 13.75, 14.3);
+    const breathe = 1 + .025 * Math.sin((t - 14.3) * 4) * (t > 14.3 ? 1 : 0);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6)) * breathe}) rotate(${lerp(-25, 0, easeOutCubic(l))}deg)` });
+    const e = easeOutExpo(prog(t, T.site - .1, T.site + .4));
+    style($('eName'), { opacity: e, transform: `translateY(${(1 - e) * 70}px)`, letterSpacing: `${lerp(.12, -.035, e)}em` });
+    const g = fadeIn(t, 14.6, .4);
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const c = prog(t, T.site, T.site + .4), pulse = t > 15 ? .5 + .5 * Math.sin((t - 15) * 6) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < T.site ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>

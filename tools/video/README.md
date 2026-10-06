@@ -64,7 +64,30 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 блъска в „YOUR SERVER: QBCORE“ → „WON'T START.“, после двете половини се
 отварят като врати към продукта; всеки ESX ред се „разбърква“ в QBCore реда си.
 
+`scenes/pitch.html` — 16 s, **с глас зад кадър**: какво продаваме и защо.
+„Stop writing Lua by hand“ → описание → файловете → ESX/QBCore/Qbox →
+„failed builds are free“ → „I built this so your server's best ideas never wait
+on a developer“ → No subscription, rpforge.co. Изход: `promo/rpforge-pitch.mp4`.
+
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
+
+## Глас зад кадър (`voice.py`)
+
+```bash
+tools/video/setup.sh --voice      # Kokoro TTS модел (~350 MB, bin/kokoro/) + pip пакетите
+```
+
+Сцена с `window.VO = { voice, speed, lines: [{ t, d, say }] }` получава глас:
+`frames.js` вика `voice.py` (Kokoro — отворен модел, Apache-2.0, офлайн),
+слага всеки ред на `t`, снишава SFX/музиката под гласа (sidechain) и
+нормализира до -14 LUFS. `d` е измерената дължина на реда — надписите и
+срязванията са синхронизирани по нея, затова ред, който излезе по-дълъг от
+слота си, спира рендера вместо да се застъпи. `say` е текстът за модела:
+„ESX“ се чете като една сричка, затова се пише „E S X“.
+
+Защо Kokoro: платеният TTS от `promo/HOW-TO-ADD-SOUND.md` не е достъпен от
+тук, а Edge гласовете и HuggingFace са блокирани от мрежовата политика;
+моделът на Kokoro е GitHub release.
 
 ## Как е устроено
 
@@ -79,6 +102,6 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 ## Ограничения
 
-- **Без звук.** Клиповете излизат тихи, както и предишните. Слагай музика при
-  качване — библиотеката на YouTube избягва copyright claim-ове.
+- `build.sh` клиповете излизат тихи. Сцените на `frames.js` имат синтезиран
+  саундтрак (`sfx.js`, вкл. акорди и бас), а `pitch.html` — и глас.
 - `bin/ffmpeg` е в `.gitignore` (80 MB). Пускай `setup.sh` при нов контейнер.

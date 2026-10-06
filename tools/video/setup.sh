@@ -32,6 +32,20 @@ PY
   echo "шрифтове: $F"
 }
 fetch_fonts
+
+# Narration (voice.py): Kokoro TTS model + its runtime. Only with --voice — the
+# model is ~350 MB and silent scenes don't need it. GitHub release, not
+# HuggingFace: HF is blocked by this environment's network policy.
+fetch_voice() {
+  local K="$DIR/bin/kokoro"; mkdir -p "$K"
+  local U="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+  for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+    [ -s "$K/$f" ] || curl -sSL -o "$K/$f" "$U/$f"
+  done
+  python3 -c "import kokoro_onnx, soundfile" 2>/dev/null || pip3 install -q kokoro-onnx soundfile
+  echo "глас: $K"
+}
+[ "${1:-}" = "--voice" ] && fetch_voice
 if [ -x "$DIR/bin/ffmpeg" ]; then echo "ffmpeg вече е тук: $DIR/bin/ffmpeg"; exit 0; fi
 TMP="$(mktemp -d)"
 ( cd "$TMP" && npm i ffmpeg-static --no-audit --no-fund --silent >/dev/null 2>&1 )
