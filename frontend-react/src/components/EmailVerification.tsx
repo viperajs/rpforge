@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useAuth, type User } from '../lib/auth';
 import { apiFetch } from '../lib/api';
 
-export default function EmailVerification({ compact = false }: { compact?: boolean }) {
+/** Shown only while the signed-in user's email is unverified: generating
+ * needs a verified email (and verifying grants the signup credit). */
+export default function EmailVerification() {
   const { token, user, refreshUser } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  if (!token || !user || (compact && user.email_verified === true)) return null;
+  if (!token || !user || user.email_verified === true) return null;
 
   async function act(resend: boolean) {
     setBusy(true);
@@ -30,15 +32,19 @@ export default function EmailVerification({ compact = false }: { compact?: boole
   }
 
   return (
-    <section aria-label="Email verification" className="mx-auto max-w-6xl px-4 py-4">
-      <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
-        <p className="font-semibold">{user.email_verified === true ? 'Email verified' : user.email_verified === false ? 'Verify your email to generate content' : 'Check your email verification status'}</p>
-        {user.email_verified !== true && <p className="mt-1 text-gray-400">Use the link sent to {user.email}. After opening it, check your status below.</p>}
-        <div className="mt-3 flex flex-wrap gap-3">
-          {user.email_verified !== true && <button type="button" disabled={busy} className="btn-primary disabled:opacity-50" onClick={() => void act(true)}>Resend verification email</button>}
-          <button type="button" disabled={busy} className="btn-secondary disabled:opacity-50" onClick={() => void act(false)}>{busy ? 'Please wait…' : 'Check verification status'}</button>
+    <section aria-label="Email verification" className="page py-3">
+      <div className="notice notice-accent flex-col sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-ink">
+            {user.email_verified === false ? 'Verify your email to start generating' : 'Check your email verification status'}
+          </p>
+          <p className="mt-0.5 text-muted">Open the link we sent to {user.email}, then check your status here.</p>
+          {message && <p role="status" className="mt-1 text-ink">{message}</p>}
         </div>
-        <p role="status" className="mt-2 text-gray-300">{message}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy} className="btn-primary btn-sm" onClick={() => void act(true)}>Resend email</button>
+          <button type="button" disabled={busy} className="btn-outline btn-sm" onClick={() => void act(false)}>{busy ? 'Please wait…' : 'Check status'}</button>
+        </div>
       </div>
     </section>
   );

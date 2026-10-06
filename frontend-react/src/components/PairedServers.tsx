@@ -60,20 +60,20 @@ export default function PairedServers() {
   }
 
   return (
-    <div id="servers" className="bg-[#0d0d13] border border-white/[0.07] rounded-xl overflow-hidden mb-8 scroll-mt-24">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[#1e1e1e]">
-        <div>
-          <h2 className="font-bold text-white">Paired Servers</h2>
-          <p className="text-gray-500 text-xs mt-0.5">
+    <div id="servers" className="bg-surface border border-line rounded-[14px] overflow-hidden scroll-mt-24">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-line">
+        <div className="min-w-0">
+          <h2 className="h-card">Deploy to Server</h2>
+          <p className="text-subtle text-xs mt-0.5">
             Deploy generated scripts straight to your FiveM server with the <code className="text-gray-400">rpforge_deploy</code> resource.
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <a href={companionDownloadUrl()} download className="btn-ghost text-sm">
-            <Icon name="download" /> Download Companion
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={companionDownloadUrl()} download className="btn-ghost">
+            <Icon name="download" /> Download companion
           </a>
-          <button onClick={openPairingModal} className="btn-primary text-sm">
-            Pair New Server
+          <button onClick={openPairingModal} className="btn-primary btn-sm">
+            Pair a server
           </button>
         </div>
       </div>
