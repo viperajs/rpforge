@@ -274,9 +274,16 @@ Access itself is the thing being protected. The prompt you write MUST state:
   from the framework's own tables, which hold offline players too (QBCore and
   Qbox `players` charinfo/metadata and `player_vehicles`; ESX `users` and
   `owned_vehicles`), never a copy seeded on spawn; list every table the
-  resource creates on start; give every field it shows a write path and who
-  may use it; make "only one" records a unique key (a check-then-insert in a
-  transaction lets two concurrent inserts both pass); have each write answer
+  resource creates on start (a flag those tables lack, like stolen, gets its
+  own); give every field it shows a write path and who may use it; write a
+  player's data through the framework's player object, never an UPDATE on
+  its table (an online player's next save overwrites it; QBCore:
+  GetPlayerByCitizenId or GetOfflinePlayerByCitizenId, then Save()); make
+  "only one" records a unique key with INSERT IGNORE and the affected rows
+  (a check-then-insert in a transaction lets two concurrent inserts both
+  pass), cleared by DELETE so the key frees, while a value that is set or
+  toggled is a plain upsert (INSERT ... ON DUPLICATE KEY UPDATE, never with
+  IGNORE, and its row count is no error signal); have each write answer
   the client with its result; and render every stored value as text in the
   NUI, never as HTML.
 
@@ -294,6 +301,21 @@ Small and self-contained. The prompt you write MUST state:
   ONLY if the request genuinely needs values to survive a server restart.
 - 2-3 edge cases (bad or missing arguments, target player offline, command
   spammed).
+- For a chat replacement: either a theme on the default `chat` resource
+  (`chat_theme` in the fxmanifest), or a full replacement that declares
+  `provide 'chat'`, keeps its API (`chat:addMessage`, `chat:addSuggestion(s)`,
+  `chat:removeSuggestion`, `chat:addTemplate`, `chat:clear`, the cancelable
+  `chatMessage` server event, typed /commands run with ExecuteCommand, and
+  suggestions for every registered command the player may run, i.e.
+  restricted ones filtered by `IsPlayerAceAllowed(src, 'command.' .. name)`)
+  so other resources keep working, and says to replace `ensure chat` with it
+  in server.cfg. Say which, who sees plain text typed without a /, that
+  listeners cancel `chatMessage` with CancelEvent() (checked with
+  WasEventCanceled(), never a return value), that a spam limit applies only
+  to plain text and the resource's own commands, that `chat:addTemplate`
+  markup is rendered as given while every argument is escaped, and that
+  every message is otherwise rendered as text, never HTML. The chat box sits
+  top-left like the default chat, never bottom-left (the minimap).
 
 Do not add an "Items involved" section, money handling, a job gate, or
 server-side validation unless the command actually moves money or items or
@@ -444,7 +466,10 @@ has these dashed lines, each with concrete values (never just "modern",
   A job for an in-game company uses that company's colours (GoPostal: blue and
   white with red trim; PostOP: beige and brown).
 - Motion: durations and what animates (value changes, low-value warning,
-  open and close).
+  open and close). A tablet, laptop or phone UI also names the character's
+  holding animation and prop while it is open (tablet: dict
+  amb@code_human_in_bus_passenger_idles@female@tablet@base, clip base, prop
+  prop_cs_tablet), removed on every close path.
 This block may add up to 110 words to the word limit."""
 
 _directions_cache: "list[str]" = []

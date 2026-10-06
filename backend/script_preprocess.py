@@ -101,7 +101,7 @@ _NUI_NO = re.compile(
 )
 _NUI_YES = re.compile(
     r"\bnui\b|\bhud\b|\bmenu\b|\binterface\b|\bui\b|\boverlay\b|\bhtml\b"
-    r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b|\bmdts?\b",
+    r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b|\bmdts?\b|\bchat ?box\b|\bchat (?:ui|theme|window)\b",
     re.IGNORECASE,
 )
 _DB_NO = re.compile(
