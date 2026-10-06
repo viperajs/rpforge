@@ -281,7 +281,9 @@ Access itself is the thing being protected. The prompt you write MUST state:
   GetPlayerByCitizenId or GetOfflinePlayerByCitizenId, then Save()); make
   "only one" records a unique key with INSERT IGNORE and the affected rows
   (a check-then-insert in a transaction lets two concurrent inserts both
-  pass), cleared by DELETE so the key frees; have each write answer
+  pass), cleared by DELETE so the key frees, while a value that is set or
+  toggled is a plain upsert (INSERT ... ON DUPLICATE KEY UPDATE, never with
+  IGNORE, and its row count is no error signal); have each write answer
   the client with its result; and render every stored value as text in the
   NUI, never as HTML.
 

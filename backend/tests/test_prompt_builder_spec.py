@@ -57,6 +57,7 @@ class ClassificationTest(unittest.TestCase):
                        "never an UPDATE on its table (an online player's next save overwrites it",
                        "GetPlayerByCitizenId or GetOfflinePlayerByCitizenId, then Save()",
                        "cleared by DELETE so the key frees", "like stolen, gets its own",
+                       "a plain upsert (INSERT ... ON DUPLICATE KEY UPDATE, never with IGNORE",
                        "render every stored value as text in the NUI, never as HTML"):
             self.assertIn(needle, prompt)
 
