@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import or_
@@ -51,7 +51,8 @@ from resource_name import resource_name, script_title
 from stripe_handler import create_credit_checkout, handle_webhook
 from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
-from security import is_valid_email, is_disposable_email, normalize_email, client_ip
+from security import is_valid_email, is_disposable_email, normalize_email, client_ip, connection_report
+import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
@@ -122,15 +123,22 @@ if not _allowed_origins and not _origin_regex:
         os.environ.get("RPFORGE_ENV"),
     )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_origin_regex=_origin_regex,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    # X-Admin-Session: the admin panel's 2FA session (see _require_admin).
-    allow_headers=["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"],
-)
+# Not counted by the per-IP API limit: the liveness probe and Stripe's webhook
+# deliveries (their own retries must never be refused).
+_RATE_LIMIT_EXEMPT = frozenset({"/health", "/stripe/webhook"})
+
+
+@app.middleware("http")
+async def api_rate_limit(request: Request, call_next):
+    """Every request, per IP (rate_limit.api_limiter): a ceiling under the
+    specific login/signup/generation limits. Looked up on rate_limit at call
+    time so tests can swap the limiter."""
+    if request.method != "OPTIONS" and request.url.path not in _RATE_LIMIT_EXEMPT:
+        ok, retry = rate_limit.api_limiter.check(f"ip:{client_ip(request)}")
+        if not ok:
+            return JSONResponse(status_code=429, headers={"Retry-After": str(retry)},
+                                content={"detail": f"Too many requests. Try again in {retry}s."})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -145,6 +153,20 @@ async def security_headers(request: Request, call_next):
     if request.url.scheme == "https":
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
     return response
+
+
+# CORS goes on last, so it wraps every middleware above: a preflight is answered
+# before any limit counts it, and a 429 still carries the Access-Control headers
+# the browser needs to read it.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_origin_regex=_origin_regex,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    # X-Admin-Session: the admin panel's 2FA session (see _require_admin).
+    allow_headers=["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"],
+)
 
 
 @app.get("/health", tags=["meta"])
@@ -394,20 +416,55 @@ async def register(
     }
 
 
+_dummy_password_hash: Optional[str] = None
+
+
+def _dummy_hash() -> str:
+    """A real bcrypt hash nobody knows the password of, checked when the email
+    has no account so the answer takes as long as a real check."""
+    global _dummy_password_hash
+    if _dummy_password_hash is None:
+        _dummy_password_hash = hash_password(secrets.token_urlsafe(24))
+    return _dummy_password_hash
+
+
 @app.post("/auth/login", tags=["auth"])
 async def login(
     req: LoginRequest,
+    request: Request,
     _: None = Depends(limit_login),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.email == normalize_email(req.email)).first()
+    """Password sign-in. Repeated wrong passwords lock the email for a while —
+    5 from one network or 20 from anywhere within 15 minutes (lockout.py) —
+    and while locked even the right password is refused. An email without an
+    account is treated exactly the same, so neither the answer nor its timing
+    tells whether an account exists."""
+    email = normalize_email(req.email)
+    ip = client_ip(request)
+    subject = lockout.login_subject(email, ip)
+    now = lockout.now()
+    wait = max(lockout.retry_after(db, "login_ip", subject, now, lockout.LOGIN_IP_RULES),
+               lockout.retry_after(db, "login", email, now, lockout.LOGIN_EMAIL_RULES))
+    if wait:
+        raise HTTPException(status_code=429, headers={"Retry-After": str(wait)}, detail={
+            "error": "locked",
+            "message": (f"Too many failed sign-ins for this email. Try again in {max(1, round(wait / 60))} "
+                        "minute(s), or reset your password."),
+            "retry_after": wait,
+        })
+    user = db.query(User).filter(User.email == email).first()
     # bcrypt is CPU-bound and blocks the event loop; run it off-thread so a slow
     # verify (Render's shared CPU) can't stall every other request in flight.
-    password_ok = user is not None and await run_in_threadpool(
-        verify_password, req.password, user.password_hash
-    )
-    if not password_ok:
+    password_ok = await run_in_threadpool(
+        verify_password, req.password, (user.password_hash if user else None) or _dummy_hash())
+    if user is None or not password_ok:
+        lockout.record_failure(db, "login_ip", subject, ip, now)
+        lockout.record_failure(db, "login", email, ip, now)
+        db.commit()
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    lockout.clear_failures(db, "login_ip", subject)
+    db.commit()
 
     token = create_access_token({"sub": user.id})
     return {
@@ -590,9 +647,15 @@ async def forgot_password(
     email = normalize_email(req.email)
     user = db.query(User).filter(User.email == email).first()
     if user:
-        token = create_password_reset_token(user.id)
-        emailed = await send_password_reset_email(user.email, token)
-        logger.info("password-reset email sent=%s for user %s", emailed, user.id)
+        # A few per address per hour, from any network: a flood of reset
+        # emails can't be aimed at someone's inbox. The answer stays the same.
+        allowed, _retry = rate_limit.forgot_email_limiter.check(f"email:{email}")
+        if allowed:
+            token = create_password_reset_token(user.id)
+            emailed = await send_password_reset_email(user.email, token)
+            logger.info("password-reset email sent=%s for user %s", emailed, user.id)
+        else:
+            logger.info("password-reset email skipped (per-address limit) for user %s", user.id)
     return {"ok": True}
 
 
@@ -608,6 +671,8 @@ async def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db
     if user is None:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
     user.password_hash = hash_password(req.new_password)
+    # The link proved the inbox: a sign-in lockout on this email ends here.
+    lockout.clear_login_failures(db, normalize_email(user.email))
     db.commit()
     return {"ok": True}
 
@@ -3757,6 +3822,14 @@ async def admin_2fa_reset(
     _log_admin_action(db, request, admin.id, "2fa_reset", target_user_id=target.id)
     db.commit()
     return {"ok": True}
+
+
+@app.get("/admin/security/connection", tags=["admin"])
+async def admin_connection(request: Request, _: User = Depends(_require_admin)):
+    """What the server sees of this request's origin — the IP every per-IP
+    limit and the audit log use, and the proxy headers it came with — so the
+    deployment's CLIENT_IP_HEADER / TRUSTED_PROXY_HOPS can be checked."""
+    return connection_report(request)
 
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────

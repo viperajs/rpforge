@@ -21,6 +21,29 @@ from models import AuthFailure
 
 KEEP_DAYS = 2
 
+# /auth/login: wrong passwords per email from one network, and per email from
+# anywhere (a distributed guess). Either locks that email for the window.
+LOGIN_IP_RULES = [(5, timedelta(minutes=15))]
+LOGIN_EMAIL_RULES = [(20, timedelta(minutes=15))]
+
+
+def now() -> datetime:
+    """The clock sign-in lockouts read (tests move it)."""
+    return datetime.utcnow()
+
+
+def login_subject(email: str, ip: str) -> str:
+    return f"{email}|{ip}"
+
+
+def clear_login_failures(db: Session, email: str) -> None:
+    """A password reset proves the inbox: forget every failed sign-in of that
+    email, from every network (the caller commits)."""
+    db.query(AuthFailure).filter(
+        ((AuthFailure.kind == "login") & (AuthFailure.subject == email))
+        | ((AuthFailure.kind == "login_ip") & AuthFailure.subject.startswith(f"{email}|", autoescape=True))
+    ).delete(synchronize_session=False)
+
 
 def retry_after(db: Session, kind: str, subject: str, now: datetime,
                 rules: Iterable[Tuple[int, timedelta]]) -> int:

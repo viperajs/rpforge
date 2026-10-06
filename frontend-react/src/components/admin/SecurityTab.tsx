@@ -39,6 +39,67 @@ const KINDS = [
   { key: '', label: 'Everything' },
 ];
 
+interface Connection {
+  ip: string;
+  peer: string | null;
+  headers: Record<string, string | null>;
+  config: { client_ip_header: string | null; trusted_proxy_hops: number };
+}
+
+/** What the server sees of this browser's request: the IP every per-IP limit
+ * and the audit log use, and the proxy headers it arrived with. */
+function ConnectionCheck() {
+  const [c, setC] = useState<Connection | null>(null);
+  useEffect(() => { adminFetch<Connection>('/admin/security/connection').then(setC).catch(() => {}); }, []);
+  if (!c) return null;
+  const configured = Boolean(c.config.client_ip_header) || c.config.trusted_proxy_hops > 0;
+  const cf = c.headers['cf-connecting-ip'];
+  return (
+    <section className="panel" aria-labelledby="conn-title">
+      <div className="panel-head">
+        <div>
+          <h2 id="conn-title" className="panel-title">
+            Connection check
+            <Hint text="Per-IP limits (sign-in, signup, generation, the API ceiling), the free-credit-per-network rule and this audit log all use the IP below. It must be your real IP, not one a visitor could type into a header." />
+          </h2>
+          <p className="panel-note">Your IP as the server sees it: <span className="mono text-ink">{c.ip}</span></p>
+        </div>
+      </div>
+      <div className="panel-body space-y-3">
+        {!configured && cf && (
+          <div className="notice notice-warn">
+            <Icon name="warning" />
+            <span>
+              Cloudflare sends your real IP ({cf}). Set <span className="mono">CLIENT_IP_HEADER=cf-connecting-ip</span> on
+              the backend so every limit uses it — without it the server takes the first X-Forwarded-For entry,
+              which a visitor can fake.
+            </span>
+          </div>
+        )}
+        {configured && (
+          <div className="notice notice-ok">
+            <Icon name="check" />
+            <span>
+              Using {c.config.client_ip_header
+                ? <span className="mono">{c.config.client_ip_header}</span>
+                : `${c.config.trusted_proxy_hops} trusted proxy hop(s)`}. If the IP above is not yours, change the setting.
+            </span>
+          </div>
+        )}
+        <div className="table-scroll">
+          <table className="data-table">
+            <tbody>
+              {[['socket peer', c.peer] as const, ...Object.entries(c.headers)].map(([name, value]) => (
+                <tr key={name}><td className="mono-id whitespace-nowrap">{name}</td><td className="mono text-xs break-all">{value ?? '—'}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** Admin → Security: this admin's two-factor, open admin sessions, and the
  * audit log of everything admins did — who, what, when, from which IP. */
 export default function SecurityTab({ meId, onLock, onReset }: { meId?: number; onLock: () => void; onReset: () => void }) {
@@ -168,6 +229,8 @@ export default function SecurityTab({ meId, onLock, onReset }: { meId?: number; 
           </table>
         </div>
       </section>
+
+      <ConnectionCheck />
 
       <section className="panel" aria-labelledby="audit-title">
         <div className="panel-head">

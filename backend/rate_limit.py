@@ -61,6 +61,15 @@ def _int_env(name: str, default: int) -> int:
 login_limiter = RateLimiter(_int_env("RL_LOGIN_MAX", 10), _int_env("RL_LOGIN_WINDOW", 300), "login")
 register_limiter = RateLimiter(_int_env("RL_REGISTER_MAX", 5), _int_env("RL_REGISTER_WINDOW", 3600), "register")
 forgot_limiter = RateLimiter(_int_env("RL_FORGOT_MAX", 5), _int_env("RL_FORGOT_WINDOW", 3600), "forgot-password")
+# Reset emails per ADDRESS, whatever the network — stops someone flooding a
+# victim's inbox from many IPs. Over the limit the request still answers ok
+# (no account enumeration); the email just isn't sent.
+forgot_email_limiter = RateLimiter(_int_env("RL_FORGOT_EMAIL_MAX", 3), _int_env("RL_FORGOT_EMAIL_WINDOW", 3600), "forgot-password-email")
+# Every request, per IP, as a ceiling under the specific limits — a flood of
+# cheap endpoints (listing chats, /auth/me, the pack catalog) stops here. 600 a
+# minute leaves room for CORS preflights, heartbeats and an office behind one
+# NAT. /health, the Stripe webhook and preflights are not counted (main.py).
+api_limiter = RateLimiter(_int_env("RL_API_MAX", 600), _int_env("RL_API_WINDOW", 60), "api")
 generate_user_limiter = RateLimiter(_int_env("RL_GEN_USER_MAX", 30), _int_env("RL_GEN_USER_WINDOW", 60), "generate-user")
 generate_ip_limiter = RateLimiter(_int_env("RL_GEN_IP_MAX", 60), _int_env("RL_GEN_IP_WINDOW", 60), "generate-ip")
 # Deploy: companion polls ~every 30s, so the per-token budget is generous enough
