@@ -2,7 +2,8 @@
 
 Covers, one section per fix:
   C2  JWT secret fail-closed (no fallback, weak values rejected)
-  H1  email validation, disposable blocklist, verification token + gate
+  H1  email validation, disposable blocklist, verification token + gate;
+      verification and reset tokens are never logins (2026-10-06)
   H2  rate limiting (login / register / generation)
   H3  input length caps on prompt fields
   M1  error responses do not leak internal exception text
@@ -337,6 +338,36 @@ class VerifiedGateTest(unittest.TestCase):
             "name": "x", "zone": "y", "style": "z", "tone": "w"})
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["detail"]["error"], "email_unverified")
+
+
+class SingleUseTokenTest(unittest.TestCase):
+    """Email-verification and password-reset links carry signed tokens too.
+    Each opens its one page and is never a login: a verification link sits in
+    a backend URL (access logs, mail scanners) for 24 hours."""
+
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        db = self.Session()
+        user = User(email="links@gmail.com", password_hash="x", credits=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        self.uid = user.id
+        db.close()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def bearer(self, token):
+        return self.client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+
+    def test_link_tokens_are_not_logins(self):
+        from auth import create_email_token, create_password_reset_token
+        self.assertEqual(self.bearer(create_email_token(self.uid)), 401)
+        self.assertEqual(self.bearer(create_password_reset_token(self.uid)), 401)
+
+    def test_a_login_token_still_works(self):
+        from auth import create_access_token
+        self.assertEqual(self.bearer(create_access_token({"sub": self.uid})), 200)
 
 
 class AdminAuditTest(unittest.TestCase):

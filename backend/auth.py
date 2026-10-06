@@ -170,6 +170,10 @@ async def get_current_user(
     )
     try:
         payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[ALGORITHM])
+        # Email-verification and password-reset links are signed with the same
+        # key: each opens its one page and is never a login.
+        if payload.get("purpose"):
+            raise exc
         user_id_str: Optional[str] = payload.get("sub")
         if user_id_str is None:
             raise exc

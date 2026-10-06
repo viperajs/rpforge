@@ -6,7 +6,8 @@ Covers:
     replay protection, backup codes (one use each), the secret encrypted at
     rest, session idle/absolute expiry, the re-auth window
   - every /admin route needs a 2FA admin session bound to the same user
-  - enrolment: password first, then a code; backup codes shown once
+  - enrolment: password first, then a code; backup codes shown once; a burst
+    of password guesses sent at once gets no more tries than one at a time
   - unlocking: wrong codes counted, lockout after repeated failures (even for
     the right code), a code can't be replayed, a backup code works once
   - sessions expire when idle and after the absolute limit; logout ends them
@@ -18,18 +19,21 @@ Covers:
 
 Run directly:  python3 tests/test_admin_2fa.py
 """
+import asyncio
 import base64
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -295,6 +299,57 @@ class EnrolmentTest(AdminTwoFactorTestCase):
         self.enroll()
         r = self.client.post("/admin/2fa/setup", json={"password": PASSWORD}, headers=self.auth(self.admin))
         self.assertEqual(r.status_code, 409)
+
+
+class ParallelSetupPasswordTest(AdminTwoFactorTestCase):
+    """Setup's password check is slow (bcrypt off-thread): a burst of guesses
+    sent with a stolen login token gets no more tries than one at a time. One
+    event loop like the single uvicorn worker; a file database like production."""
+
+    def setUp(self):
+        super().setUp()
+        self.db.close()
+        self.dir = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.dir.name}/setup.db",
+                                    connect_args={"check_same_thread": False, "timeout": 30})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        self.db = self.Session()
+        self.admin = self._user("owner@rpforge.co", is_admin=True)
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+        main.app.dependency_overrides[get_db] = override_db
+        real_verify = main.verify_password
+
+        def slow_verify(plain, hashed):
+            time.sleep(0.3)  # a busy server's bcrypt: the rest of the burst arrives meanwhile
+            return real_verify(plain, hashed)
+        self.slow = mock.patch.object(main, "verify_password", slow_verify)
+        self.slow.start()
+
+    def tearDown(self):
+        self.slow.stop()
+        super().tearDown()
+        self.engine.dispose()
+        self.dir.cleanup()
+
+    def test_a_burst_of_wrong_passwords_gets_five_guesses(self):
+        headers = self.auth(self.admin)
+
+        async def send_all():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                return await asyncio.gather(*(
+                    client.post("/admin/2fa/setup", json={"password": "wrong-pass-1"}, headers=headers)
+                    for _ in range(8)))
+        codes = sorted(r.status_code for r in asyncio.run(send_all()))
+        self.assertEqual(codes, [401] * 5 + [429] * 3)
+        self.assertEqual(len(self.actions("2fa_password_failed")), 5)
 
 
 class UnlockTest(AdminTwoFactorTestCase):

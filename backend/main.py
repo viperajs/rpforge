@@ -630,16 +630,17 @@ async def login(
                         "minute(s), or reset your password."),
             "retry_after": wait,
         })
+    # Counted as failed before the check below yields to other requests; a
+    # right password takes it back.
+    held = lockout.count_attempt(db, [("login_ip", subject), ("login", email)], ip, now)
     user = db.query(User).filter(User.email == email).first()
     # bcrypt is CPU-bound and blocks the event loop; run it off-thread so a slow
     # verify (Render's shared CPU) can't stall every other request in flight.
     password_ok = await run_in_threadpool(
         verify_password, req.password, (user.password_hash if user else None) or _dummy_hash())
     if user is None or not password_ok:
-        lockout.record_failure(db, "login_ip", subject, ip, now)
-        lockout.record_failure(db, "login", email, ip, now)
-        db.commit()
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    lockout.forget(db, held)
     lockout.clear_failures(db, "login_ip", subject)
     db.commit()
 
@@ -3874,10 +3875,12 @@ async def admin_2fa_setup(
             "error": "already_enrolled",
             "message": "Two-factor is already on for this account. Reset it first to move to a new phone.",
         })
+    # Counted before bcrypt yields to other requests (as in /auth/login); the
+    # success path below clears it with the rest.
+    lockout.count_attempt(db, [("admin_password", str(current_user.id))], client_ip(request), now)
     ok = bool(current_user.password_hash) and await run_in_threadpool(
         verify_password, req.password, current_user.password_hash)
     if not ok:
-        lockout.record_failure(db, "admin_password", str(current_user.id), client_ip(request), now)
         _log_admin_action(db, request, current_user.id, "2fa_password_failed")
         db.commit()
         raise HTTPException(status_code=401, detail={

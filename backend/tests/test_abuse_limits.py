@@ -8,7 +8,8 @@ Covers:
   - /auth/login lockout: 5 wrong passwords per email+IP or 20 per email in 15
     minutes lock it for 15 minutes — even the right password; unknown emails
     lock the same way (no account enumeration); a success clears the IP's
-    count; a password reset clears the lock
+    count; a password reset clears the lock; a burst sent at once gets no
+    more guesses than one at a time
   - the global per-IP API limit: 429 with Retry-After and CORS headers, never
     for /health, the Stripe webhook or CORS preflights
   - generate, plan, convert (chat and the direct endpoints) share the
@@ -18,8 +19,11 @@ Covers:
 
 Run directly:  python3 tests/test_abuse_limits.py
 """
+import asyncio
 import os
 import sys
+import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -28,6 +32,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 from admin_session import trust_admin_session  # noqa: E402  (tests/ is on sys.path when run directly)
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -37,7 +42,7 @@ import lockout
 import rate_limit
 import security
 from auth import create_password_reset_token, get_current_user, hash_password
-from models import Base, User, get_db
+from models import AuthFailure, Base, User, get_db
 from rate_limit import RateLimiter
 import main
 
@@ -179,6 +184,67 @@ class LoginLockoutTest(_ApiCase):
                                                            "new_password": "brand-new-pass-2"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.login("brand-new-pass-2").status_code, 200)
+
+
+class ParallelLoginTest(_ApiCase):
+    """Sign-ins sent at once, on one event loop like the single uvicorn worker.
+    The password check is slow (bcrypt off-thread), so the lock has to count
+    an attempt before it, or a burst gets every guess in before the first
+    failure lands. A file database: separate connections, like production."""
+
+    def setUp(self):
+        super().setUp()
+        self.db.close()
+        self.dir = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.dir.name}/login.db",
+                                    connect_args={"check_same_thread": False, "timeout": 30})
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        self.db = self.Session()
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+        main.app.dependency_overrides[get_db] = override_db
+        self.user("player@gmail.com")
+        real_verify = main.verify_password
+
+        def slow_verify(plain, hashed):
+            time.sleep(0.3)  # a busy server's bcrypt: the rest of the burst arrives meanwhile
+            return real_verify(plain, hashed)
+        self.slow = mock.patch.object(main, "verify_password", slow_verify)
+        self.slow.start()
+
+    def tearDown(self):
+        self.slow.stop()
+        super().tearDown()
+        self.engine.dispose()
+        self.dir.cleanup()
+
+    def burst(self, n, password):
+        async def send_all():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                return await asyncio.gather(*(
+                    client.post("/auth/login", json={"email": "player@gmail.com", "password": password},
+                                headers={"CF-Connecting-IP": "203.0.113.7"})
+                    for _ in range(n)))
+        return sorted(r.status_code for r in asyncio.run(send_all()))
+
+    def failures(self):
+        with self.Session() as db:
+            return {kind: db.query(AuthFailure).filter_by(kind=kind).count() for kind in ("login_ip", "login")}
+
+    def test_a_burst_of_wrong_passwords_gets_five_guesses(self):
+        self.assertEqual(self.burst(10, "nope-nope-1"), [401] * 5 + [429] * 5)
+        self.assertEqual(self.failures(), {"login_ip": 5, "login": 5})
+
+    def test_right_passwords_sent_at_once_leave_no_failure_behind(self):
+        self.assertEqual(self.burst(3, PASSWORD), [200] * 3)
+        self.assertEqual(self.failures(), {"login_ip": 0, "login": 0})
 
 
 class ApiRateLimitTest(_ApiCase):

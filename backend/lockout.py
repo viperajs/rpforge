@@ -5,6 +5,8 @@ locked while it has at least `max_failures` failures inside the last `window`;
 the lock lifts as the oldest of them ages out — there is no separate "locked"
 flag to get stuck. Attempts made while locked are refused without being
 counted, so a lock always ends `window` after the failure that started it.
+A password attempt is counted before bcrypt runs (`count_attempt`) and taken
+back if it was right (`forget`), so a burst sent at once gets no extra guesses.
 
 Kept in the database rather than in memory so a restart or a second worker
 doesn't forget a lock. Callers pass `now`, so admin 2FA can run on
@@ -13,7 +15,7 @@ admin_security's clock and tests can move time.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Iterable, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -62,11 +64,33 @@ def retry_after(db: Session, kind: str, subject: str, now: datetime,
     return wait
 
 
-def record_failure(db: Session, kind: str, subject: str, ip: Optional[str], now: datetime) -> None:
+def record_failure(db: Session, kind: str, subject: str, ip: Optional[str], now: datetime) -> AuthFailure:
     """Add one failure (the caller commits) and drop rows too old to matter."""
     db.query(AuthFailure).filter(AuthFailure.created_at < now - timedelta(days=KEEP_DAYS)) \
         .delete(synchronize_session=False)
-    db.add(AuthFailure(kind=kind, subject=subject, ip=ip, created_at=now))
+    row = AuthFailure(kind=kind, subject=subject, ip=ip, created_at=now)
+    db.add(row)
+    return row
+
+
+def count_attempt(db: Session, subjects: Iterable[Tuple[str, str]], ip: Optional[str],
+                  now: datetime) -> List[int]:
+    """Count an attempt as failed BEFORE its slow check (bcrypt runs off-thread,
+    so other requests are served meanwhile — counted afterwards, a burst would
+    all pass the lock check before the first failure landed). Commits, so every
+    connection sees it; returns the row ids for `forget` if the check passes.
+    `subjects` are (kind, subject) pairs."""
+    rows = [record_failure(db, kind, subject, ip, now) for kind, subject in subjects]
+    db.flush()
+    ids = [row.id for row in rows]
+    db.commit()
+    return ids
+
+
+def forget(db: Session, ids: Iterable[int]) -> None:
+    """Take back an attempt `count_attempt` counted once its check passed (the
+    caller commits). Rows a reset or another success already removed are fine."""
+    db.query(AuthFailure).filter(AuthFailure.id.in_(list(ids))).delete(synchronize_session=False)
 
 
 def clear_failures(db: Session, kind: str, subject: str) -> None:
