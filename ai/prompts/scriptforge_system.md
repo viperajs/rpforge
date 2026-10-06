@@ -908,6 +908,8 @@ local QBCore = exports['qb-core']:GetCoreObject()
 | Get by citizenid (server) | `QBCore.Functions.GetPlayerByCitizenId(citizenid)` |
 | Offline player (server) | `QBCore.Functions.GetOfflinePlayerByCitizenId(citizenid)` — nil if unknown; its setters (`SetMetaData`…) then `Functions.Save()` write the `players` row. Change player data this way, never with an UPDATE on `players` (an online player's next save overwrites it) |
 | Owned vehicles (DB) | `player_vehicles`: `citizenid`, `plate`, `vehicle` (model name; label `QBCore.Shared.Vehicles[model].name`), `mods` (JSON: `color1`/`color2` is a paint index NUMBER, or for a custom colour an ARRAY `{ r, g, b }` — read `c[1]`, `c[2]`, `c[3]`, there are no `.r/.g/.b` keys) |
+| Permission (server) | `QBCore.Functions.HasPermission(src, 'admin')` or a list `{ 'god', 'admin' }` — QBCore's groups are the aces `god`, `admin`, `mod`; never test `'group.admin'` with `IsPlayerAceAllowed` |
+| Commands it already has | qb-core registers `/ooc` (20-unit proximity) and `/me` (3D text); qb-adminmenu registers `/report`. Registering the same name again replaces theirs: say so, or pick another name |
 | Get by phone (server) | `QBCore.Functions.GetPlayerByPhone(number)` |
 | All players (server) | `QBCore.Functions.GetQBPlayers()` |
 | Local player data (client) | `QBCore.Functions.GetPlayerData()` |

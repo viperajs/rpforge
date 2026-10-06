@@ -301,6 +301,14 @@ Small and self-contained. The prompt you write MUST state:
   ONLY if the request genuinely needs values to survive a server restart.
 - 2-3 edge cases (bad or missing arguments, target player offline, command
   spammed).
+- For a chat replacement: either a theme on the default `chat` resource
+  (`chat_theme` in the fxmanifest), or a full replacement that declares
+  `provide 'chat'`, keeps its API (`chat:addMessage`, `chat:addSuggestion(s)`,
+  `chat:removeSuggestion`, `chat:addTemplate`, `chat:clear`, the cancelable
+  `chatMessage` server event, typed /commands run with ExecuteCommand, and
+  suggestions for every registered command) so other resources keep working,
+  and says to stop `chat`. Say which, who sees plain text typed without a /,
+  and that every message is rendered as text, never HTML.
 
 Do not add an "Items involved" section, money handling, a job gate, or
 server-side validation unless the command actually moves money or items or

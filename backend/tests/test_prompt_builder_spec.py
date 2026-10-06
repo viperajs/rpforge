@@ -47,6 +47,15 @@ class ClassificationTest(unittest.TestCase):
                      "mdt for the sheriff department"):
             self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
 
+    def test_chat_replacement_and_qbcore_commands(self):
+        # A chat plan "replaced qb-chat" (QBCore has none; the chat is cfx's
+        # `chat`), re-registered qb-core's /ooc and /me, and gated /report
+        # on IsPlayerAceAllowed('group.admin'), a principal, not an ace.
+        prompt = " ".join(build_system_prompt(UTILITY, "QBCore").split())
+        for needle in ("`provide 'chat'`", "`chat_theme`", "who sees plain text typed without a /",
+                       "never test `'group.admin'`", "qb-core registers `/ooc`"):
+            self.assertIn(needle, prompt)
+
     def test_tablet_ui_holding_animation(self):
         # A generated MDT opened with no animation: the officer stood still.
         prompt = " ".join(build_system_prompt(JOB_GATED, "QBCore", nui=True).split())
