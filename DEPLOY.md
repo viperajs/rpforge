@@ -102,8 +102,9 @@ code; credit grants, trials, admin rights and deletions ask for a fresh one.
 ## Ongoing notes
 - **Custom domain**: add it on both Render services, then update the three URL
   vars + the Stripe webhook URL to the custom domain and redeploy.
-- **Lost authenticator**: another admin can reset your two-factor in Admin →
-  Security, or run `python3 tools/admin_2fa_reset.py --email …` in the Render
+- **Lost authenticator**: unlock with one of your backup codes, then Admin →
+  Security → **Replace authenticator** and scan the new QR code. No backup
+  codes left: run `python3 tools/admin_2fa_reset.py --email …` in the Render
   Shell.
 - **Refunds/disputes** reduce your Stripe balance but do **not** auto-remove
   granted credits — handle those manually (admin panel) if needed.
