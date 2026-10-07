@@ -352,6 +352,29 @@ class LaunchBonusTest(unittest.TestCase):
         self.assertEqual(user.credits, 13)              # pack + bonus exactly once
         self.assertEqual(db.query(LaunchBonus).count(), 1)
 
+    def test_purchase_status_tells_only_the_buyer_about_the_bonus(self):
+        from fastapi.testclient import TestClient
+        from auth import get_current_user
+        from models import get_db
+        db, _ = make_session()
+        buyer = make_user(db, credits=0, email="buyer@test.io")
+        other = make_user(db, credits=0, email="other@test.io")
+        main._apply_credit_purchase(db, checkout_event(buyer.id, 10, event_id="evt_st"))
+        current = {"user": buyer}
+        main.app.dependency_overrides[get_db] = lambda: db
+        main.app.dependency_overrides[get_current_user] = lambda: current["user"]
+        try:
+            client = TestClient(main.app)
+            res = client.get("/credits/purchase-status", params={"session_id": "cs_evt_st"})
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertEqual(res.json(), {"granted": True, "credits": 10, "bonus_credits": 3})
+            current["user"] = other                     # someone else's session id
+            res = client.get("/credits/purchase-status", params={"session_id": "cs_evt_st"})
+            self.assertEqual(res.status_code, 404)
+        finally:
+            main.app.dependency_overrides.pop(get_db, None)
+            main.app.dependency_overrides.pop(get_current_user, None)
+
     def test_promo_off_grants_pack_only(self):
         db, _ = make_session()
         main.LAUNCH_BONUS_CREDITS = 0                   # switched off via config

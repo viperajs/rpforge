@@ -13,11 +13,10 @@ import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
 import { creditsText, useTiers } from '../lib/scriptforge';
 
-interface LaunchBonusStatus {
-  active: boolean;
-  remaining: number;
+interface PurchaseStatus {
+  granted: boolean;
+  credits: number;
   bonus_credits: number;
-  limit: number;
 }
 
 // Prices are not defined here: they come from GET /credits/packs (backend
@@ -43,25 +42,38 @@ export default function Pricing() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState<PackKey | null>(null);
-  const [launchBonus, setLaunchBonus] = useState<LaunchBonusStatus | null>(null);
 
   useEffect(() => {
     if (params.get('success') === '1') {
       trackEvent('action', 'Returned from checkout');
       show('Returned from checkout. Your balance updates after payment confirmation.', 'info');
       notifyCreditsChanged();
+      const sessionId = params.get('session_id');
       params.delete('success');
+      params.delete('session_id');
       setParams(params, { replace: true });
+      if (sessionId && token) watchPurchase(sessionId);
     }
-  }, [params, setParams, show]);
+  }, [params, setParams, show, token]);
 
-  // Launch promo: "first N customers get +M bonus credits". Re-fetched when a
-  // payment just succeeded so a used-up slot disappears without a manual reload.
-  useEffect(() => {
-    apiFetch<LaunchBonusStatus>('/credits/launch-bonus')
-      .then(setLaunchBonus)
-      .catch(() => setLaunchBonus(null));
-  }, [params]);
+  // The webhook usually lands a few seconds after Stripe sends the buyer back:
+  // poll their own purchase until it is granted, then say what it brought —
+  // the launch bonus is only mentioned to a buyer who actually got it.
+  function watchPurchase(sessionId: string) {
+    let tries = 0;
+    const check = () => {
+      apiFetch<PurchaseStatus>(`/credits/purchase-status?session_id=${encodeURIComponent(sessionId)}`)
+        .then((p) => {
+          if (!p.granted) { if (++tries < 10) window.setTimeout(check, 3000); return; }
+          notifyCreditsChanged();
+          show(p.bonus_credits > 0
+            ? `Payment confirmed: +${p.credits} credits, plus +${p.bonus_credits} launch bonus credits.`
+            : `Payment confirmed: +${p.credits} credits.`, 'success');
+        })
+        .catch(() => { /* the balance badge still refreshes on its own */ });
+    };
+    window.setTimeout(check, 2000);
+  }
 
   const loadCatalog = useCallback(() => {
     apiFetch<unknown>('/credits/packs').then((data) => { setCatalog(parseCatalog(data)); setCatalogError(false); })
@@ -108,7 +120,7 @@ export default function Pricing() {
           amount: catalog[pack].amount_cents,
           credits: catalog[pack].credits,
           currency: catalog[pack].currency,
-          success_url: `${window.location.origin}/pricing?success=1`,
+          success_url: `${window.location.origin}/pricing?success=1&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${window.location.origin}/pricing`,
         }),
       });
@@ -159,11 +171,6 @@ export default function Pricing() {
           {typeof credits === 'number' && (
             <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
               <Icon name="credits" />&nbsp;Your balance: {creditsText(credits)}
-            </span>
-          )}
-          {launchBonus?.active && (
-            <span className="badge badge-amber !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
-              <Icon name="gift" />&nbsp;First {launchBonus.limit} customers get +{launchBonus.bonus_credits} bonus credits · {launchBonus.remaining} left
             </span>
           )}
           {promoEnds && (
