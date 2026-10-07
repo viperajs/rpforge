@@ -3,3 +3,5 @@ node_modules/
 # videos); the root .gitignore ignores every out/, so re-include this one.
 !/out/
 out/stills/
+# The Kokoro model and voices the voice script downloads (npm run voice).
+.cache/

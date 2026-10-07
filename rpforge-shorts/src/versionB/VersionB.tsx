@@ -4,24 +4,17 @@ import {Background} from '../components/Background';
 import {CTA} from '../components/CTA';
 import {SafeZoneOverlay, Scene} from '../components/Layout';
 import {Music} from '../components/Music';
-import {MUSIC, PROMO_CODES} from '../config';
+import {Voiceover} from '../components/Voiceover';
+import {PROMO_CODES} from '../config';
 import {FontGate} from '../fonts';
-import {sec} from '../lib/anim';
+import {B_SCENES} from '../timeline';
 import type {VersionProps} from '../versionA/VersionA';
 import {BuilderCardB} from './BuilderCard';
 import {CreditListB} from './CreditList';
 import {HookB} from './Hook';
 import {NoSubscriptionB} from './NoSubscription';
 
-/** Version B — "Price-first / speed". Scene lengths in frames. */
-export const B_SCENES = {
-  hook: sec(2),
-  list: sec(13),
-  noSubscription: sec(7),
-  builder: sec(5),
-  cta: sec(3),
-};
-export const B_DURATION = Object.values(B_SCENES).reduce((a, b) => a + b, 0);
+export {B_SCENES, B_DURATION} from '../timeline';
 
 export const VersionB: React.FC<VersionProps> = ({showSafeZones}) => (
   <AbsoluteFill>
@@ -53,6 +46,7 @@ export const VersionB: React.FC<VersionProps> = ({showSafeZones}) => (
       </Series>
       {showSafeZones && <SafeZoneOverlay />}
     </FontGate>
-    <Music file={MUSIC.VersionB.file} volume={MUSIC.VersionB.volume} duration={B_DURATION} />
+    <Voiceover version="VersionB" />
+    <Music version="VersionB" />
   </AbsoluteFill>
 );

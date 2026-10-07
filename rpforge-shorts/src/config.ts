@@ -15,6 +15,9 @@
  *  promo/ kit) is www.rpforge.co. Change it here if that is wrong. */
 export const CTA_URL = 'rpforge.co';
 
+/** How the voiceover says CTA_URL: change the two together. */
+export const SPOKEN_URL = 'RP Forge dot co';
+
 /** Wordmark next to the logo on the last screen (the site's navbar text). */
 export const BRAND_NAME = 'RP Forge';
 
@@ -165,6 +168,72 @@ export const MUSIC = {
   VersionB: {file: '', volume: 0.7},
   fadeInSeconds: 0.3,
   fadeOutSeconds: 1.2,
+  /** Music volume while the voice speaks, relative to `volume`. */
+  underVoice: 0.3,
+};
+
+// ─── Voiceover ───────────────────────────────────────────────────────────────
+
+/**
+ * The narration, one line per beat. `at` is when the line starts, in seconds
+ * from the start of the video, timed to the picture. After changing anything
+ * here run `npm run voice`: it regenerates the audio, speeds up a line that
+ * would run into the next one, and reports any that still don't fit. A render
+ * stops with an error if the audio is older than these lines.
+ *
+ * Write lines the way they are said: "four ninety-nine", not "€4.99".
+ * "RP" is read as the letters R-P.
+ */
+export const VOICE = {
+  /** A Kokoro voice. af_heart is its most natural; also af_bella (US female),
+   *  am_michael and am_fenrir (US male), bf_emma and bm_george (British). */
+  voice: 'af_heart',
+  /** Voice level in the mix. The mono clips land at -3 dB in each stereo
+   *  channel; 1.3 makes the video about -14 LUFS with peaks near -2 dBTP. */
+  volume: 1.3,
+  /** A line squeezed into its slot never gets faster than this. */
+  maxSpeed: 1.3,
+  VersionA: {
+    enabled: true,
+    /** 1 = the voice's natural pace. */
+    speed: 1.0,
+    lines: [
+      {at: 0.1, text: 'Still writing RP scripts by hand?'},
+      {at: 3.05, text: 'Hours of Lua.'},
+      {at: 4.78, text: 'Broken resources.'},
+      {at: 6.5, text: 'Monthly subscriptions.'},
+      {at: 8.55, text: `Meet ${BRAND_NAME}.`},
+      {at: 10.4, text: 'Describe the script you need.'},
+      {at: 12.6, text: 'Every button shows its price before you click.'},
+      {at: 15.3, text: 'A standard script is one credit.'},
+      {at: 17.5, text: "And if a build fails, it's free."},
+      {at: 20.15, text: 'Buy credits once. No subscription. Credits never expire.'},
+      // Starter's price, said aloud.
+      {at: 24.2, text: 'Packs start at four ninety-nine.'},
+      {at: 26.7, text: `Go to ${SPOKEN_URL}. Use code ${spokenCode(PROMO_CODES.VersionA)}.`},
+    ],
+  },
+  VersionB: {
+    enabled: true,
+    speed: 1.1,
+    lines: [
+      // Ends on VERSION_B.hook.price, said aloud.
+      {at: 0.05, text: 'One credit, one script. Forty cents.'},
+      {at: 2.3, text: 'Standard: one credit.'},
+      {at: 3.85, text: 'Advanced: four.'},
+      // The rows land every 1.5 s, too quick for "RP Forge two point oh",
+      // so this line starts a beat early and the next one a beat late.
+      {at: 5.2, text: 'The two point oh model: eight.'},
+      {at: 7.05, text: 'Convert a file: one.'},
+      {at: 8.9, text: 'Failed build? Free.'},
+      {at: 11.15, text: 'Every button shows its price before you click.'},
+      {at: 15.1, text: 'No subscription. Credits never expire.'},
+      {at: 17.7, text: 'Buy once, use them whenever you want.'},
+      {at: 22.15, text: 'Builder: fifty credits for nineteen ninety-nine.'},
+      {at: 24.9, text: "That's forty cents a credit."},
+      {at: 26.7, text: `Go to ${SPOKEN_URL}. Use code ${spokenCode(PROMO_CODES.VersionB)}.`},
+    ],
+  },
 };
 
 // ─── Code shown on screen ────────────────────────────────────────────────────
@@ -243,4 +312,12 @@ function highlightPack() {
 function perCreditText() {
   const p = highlightPack();
   return `${CURRENCY}${(p.price / p.credits).toFixed(2)}`;
+}
+
+/** "SHORTS-A" → "shorts A", so the voice reads the code, not "shorts uh". */
+function spokenCode(code: string) {
+  return code
+    .split(/[-_\s]+/)
+    .map((part) => (part.length === 1 ? part.toUpperCase() : part.toLowerCase()))
+    .join(' ');
 }

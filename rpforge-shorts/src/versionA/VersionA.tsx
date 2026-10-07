@@ -4,23 +4,16 @@ import {Background} from '../components/Background';
 import {CTA} from '../components/CTA';
 import {SafeZoneOverlay, Scene} from '../components/Layout';
 import {Music} from '../components/Music';
-import {MUSIC, PROMO_CODES} from '../config';
+import {Voiceover} from '../components/Voiceover';
+import {PROMO_CODES} from '../config';
 import {FontGate} from '../fonts';
-import {sec} from '../lib/anim';
+import {A_SCENES} from '../timeline';
 import {FixA} from './Fix';
 import {HookA} from './Hook';
 import {OfferA} from './Offer';
 import {PainA} from './Pain';
 
-/** Version A — "Pain → solution". Scene lengths in frames. */
-export const A_SCENES = {
-  hook: sec(3),
-  pain: sec(7),
-  fix: sec(10),
-  offer: sec(7),
-  cta: sec(3),
-};
-export const A_DURATION = Object.values(A_SCENES).reduce((a, b) => a + b, 0);
+export {A_SCENES, A_DURATION} from '../timeline';
 
 export type VersionProps = {showSafeZones: boolean};
 
@@ -52,6 +45,7 @@ export const VersionA: React.FC<VersionProps> = ({showSafeZones}) => (
       </Series>
       {showSafeZones && <SafeZoneOverlay />}
     </FontGate>
-    <Music file={MUSIC.VersionA.file} volume={MUSIC.VersionA.volume} duration={A_DURATION} />
+    <Voiceover version="VersionA" />
+    <Music version="VersionA" />
   </AbsoluteFill>
 );

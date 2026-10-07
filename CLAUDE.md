@@ -115,6 +115,17 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   change. `npm run render` → `out/VersionA.mp4`, `out/VersionB.mp4` (committed).
   In the cloud container Remotion can't download its Chrome; pass
   `--browser-executable=$(ls -d /opt/pw-browsers/chromium_headless_shell-*/chrome-linux/headless_shell)`.
+  Voiceover: `VOICE` in `src/config.ts` (lines + start seconds) → `npm run voice`
+  (`scripts/voice.ts`: espeak phonemes via `phonemizer` → Kokoro-82M q8 on
+  `onnxruntime-node`, levelled + look-ahead-limited to about -16.5 LUFS per
+  track; `VOICE.volume` 1.3 puts the video at about -14 LUFS, true peak about
+  -2 dBTP) → committed `public/voice/*.wav` + `manifest.json`. A render throws
+  if the manifest doesn't match the lines. `.npmrc` skips onnxruntime-node's
+  CUDA download. The script fetches the model and voice from Hugging Face,
+  which this container blocks: seed `.cache/kokoro/model_quantized.onnx` from
+  the npm package `kokoro-q8-shards` (6 parts, `cat` them; sha256 `fbae9257…`,
+  as pinned in the script) and `.cache/kokoro/voices/` from `kokoro-js`'s
+  `voices/` (`npm pack` both, no install).
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

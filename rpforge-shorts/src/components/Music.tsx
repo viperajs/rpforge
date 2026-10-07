@@ -1,25 +1,42 @@
 import React from 'react';
-import {Html5Audio, interpolate, staticFile} from 'remotion';
+import {Html5Audio, interpolate, staticFile, useVideoConfig} from 'remotion';
 import {MUSIC} from '../config';
 import {sec} from '../lib/anim';
+import type {VersionId} from '../timeline';
+import {voiceClips} from './Voiceover';
 
-/** The optional music bed: nothing when `file` is '', otherwise the track
- *  from public/ (or a URL), looped, faded in and out. */
-export const Music: React.FC<{file: string; volume: number; duration: number}> = ({file, volume, duration}) => {
+const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
+/** Frames the music takes to dip under the voice and to come back. */
+const DUCK_RAMP = 6;
+
+/** The optional music bed: nothing when the version's `file` is '', otherwise
+ *  the track from public/ (or a URL), looped, faded in and out, and dipped
+ *  under the voiceover while it speaks. */
+export const Music: React.FC<{version: VersionId}> = ({version}) => {
+  const {fps, durationInFrames} = useVideoConfig();
+  const {file, volume} = MUSIC[version];
   if (!file) return null;
+
   const fadeIn = Math.max(1, sec(MUSIC.fadeInSeconds));
   const fadeOut = Math.max(1, sec(MUSIC.fadeOutSeconds));
-  const src = /^https?:\/\//.test(file) ? file : staticFile(file);
+  const speech = voiceClips(version).map((c) => {
+    const from = Math.round(c.at * fps);
+    return [from, Math.max(from + 1, Math.round((c.at + c.duration) * fps))];
+  });
+  const duck = (f: number) =>
+    speech.reduce((g, [from, to]) => {
+      const inside = interpolate(f, [from - DUCK_RAMP, from, to, to + DUCK_RAMP], [0, 1, 1, 0], clamp);
+      return Math.min(g, 1 - (1 - MUSIC.underVoice) * inside);
+    }, 1);
+
   return (
     <Html5Audio
-      src={src}
+      src={/^https?:\/\//.test(file) ? file : staticFile(file)}
       loop
       volume={(f) =>
         volume *
-        interpolate(f, [0, fadeIn, duration - fadeOut, duration], [0, 1, 1, 0], {
-          extrapolateLeft: 'clamp',
-          extrapolateRight: 'clamp',
-        })
+        duck(f) *
+        interpolate(f, [0, fadeIn, durationInFrames - fadeOut, durationInFrames], [0, 1, 1, 0], clamp)
       }
     />
   );
