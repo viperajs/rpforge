@@ -1,0 +1,5 @@
+node_modules/
+# The renders in out/ are committed on purpose (the repo keeps finished promo
+# videos); the root .gitignore ignores every out/, so re-include this one.
+!/out/
+out/stills/

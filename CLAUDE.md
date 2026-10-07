@@ -108,6 +108,13 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
   to the first one's format.
+- `rpforge-shorts/` (repo root, not `tools/`) — Remotion project for the A/B
+  Shorts: `VersionA` (pain → solution) and `VersionB` (price first), 1080×1920,
+  30 fps, 30 s. Every on-screen word and price is in `src/config.ts`, copied by
+  hand from `backend/pricing.py` and the tier credits — update it after a pricing
+  change. `npm run render` → `out/VersionA.mp4`, `out/VersionB.mp4` (committed).
+  In the cloud container Remotion can't download its Chrome; pass
+  `--browser-executable=$(ls -d /opt/pw-browsers/chromium_headless_shell-*/chrome-linux/headless_shell)`.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.
