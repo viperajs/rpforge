@@ -2524,6 +2524,27 @@ async def launch_bonus_status(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/credits/purchase-status", tags=["credits"])
+async def purchase_status(
+    session_id: str = Query(..., min_length=1, max_length=255),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The caller's own checkout after Stripe sends them back (`session_id` is
+    Stripe's {CHECKOUT_SESSION_ID}), so the pricing page can say what it granted —
+    including a launch bonus — only to the buyer who got it. 404 for anyone else's."""
+    purchase = db.query(Purchase).filter(
+        Purchase.stripe_session_id == session_id, Purchase.user_id == current_user.id,
+    ).first()
+    if not purchase:
+        raise HTTPException(status_code=404, detail="Purchase not found")
+    return {
+        "granted": purchase.granted_at is not None,
+        "credits": purchase.credits_purchased,
+        "bonus_credits": purchase.bonus_credits or 0,
+    }
+
+
 def _is_frontend_url(url: str) -> bool:
     """A checkout return address on our own frontend: http(s), no user:password
     part, and an origin the CORS allowlist (or APP_FRONTEND_URL) names — never
