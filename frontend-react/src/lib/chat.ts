@@ -2,20 +2,44 @@ import JSZip from 'jszip';
 import { apiFetch, streamSSE, type SSEEvent } from './api';
 import type { VerificationReport } from './verification';
 import type { GenerationFeedback } from './feedback';
+import type { FixChange } from './fix';
+import type { Screenshot } from './imageApi';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
 
-export type ChatAction = 'plan' | 'build' | 'convert';
+export type ChatAction = 'plan' | 'build' | 'convert' | 'fix';
 
-export interface ChatFile { name: string; language: string; content: string }
+export interface ChatFile { name: string; language: string; content: string; encoding?: string }
+
+/** A Fix my script request as the thread shows it (message kind fix_request). */
+export interface FixRequestInfo {
+  source: string;
+  error: string;
+  note: string;
+  framework: string;
+  files: number;
+  other_files: number;
+  code_bytes: number;
+}
+
+/** A finished fix (message kind fix): the summary, the per-file diffs and
+ * what was left as it was. Its files are the whole fixed code. */
+export interface FixInfo {
+  summary: { wrong: string[]; changed: string[] } | null;
+  changes: FixChange[] | null;
+  unchanged_count: number | null;
+  other_files_count: number | null;
+  source_name: string | null;
+  notes_file: string | null;
+}
 
 export interface ChatMessage {
   id: number;
   role: 'user' | 'assistant';
   /** `pending` = a paid build/convert still streaming (possibly started in
    * another tab, or before the page was left). */
-  kind: 'text' | 'plan' | 'build' | 'convert' | 'error' | 'pending';
+  kind: 'text' | 'plan' | 'build' | 'convert' | 'fix' | 'fix_request' | 'error' | 'pending';
   content: string;
   generation_id: number | null;
   created_at: string;
@@ -32,6 +56,12 @@ export interface ChatMessage {
   /** Messages with files: the user's own rating of that resource, null if
    * not rated yet. */
   feedback?: GenerationFeedback | null;
+  /** fix: what was wrong, what changed, the diffs. */
+  fix?: FixInfo;
+  /** fix_request: the user's fix request. */
+  fix_request?: FixRequestInfo;
+  /** User messages: the screenshots sent with it (kept 24 h). */
+  images?: Screenshot[];
 }
 
 export interface ConversationSummary {
@@ -57,6 +87,16 @@ export interface SendBody {
   expected_credits?: number;
   /** build: start over from the plan instead of editing the last build. */
   fresh?: boolean;
+  /** build: the plan as the user edited it. */
+  plan?: string;
+  /** plan/build: screenshots uploaded to /uploads/images. */
+  image_ids?: number[];
+  /** fix: the resource's code files, its other files' names, the console
+   * error and where the code came from. */
+  files?: { name: string; content: string; encoding: string }[];
+  other_files?: string[];
+  error_text?: string;
+  source_name?: string;
 }
 
 /** What the page shows while a stream is open. */

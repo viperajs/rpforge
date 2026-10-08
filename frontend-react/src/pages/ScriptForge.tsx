@@ -6,7 +6,7 @@ import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
-import Composer, { type ComposerMode } from '../components/chat/Composer';
+import Composer, { type ComposerMode, type FixTurn } from '../components/chat/Composer';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
 import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
@@ -19,6 +19,7 @@ import {
   type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { rememberFixSource, type FixSource } from '../lib/fix';
 import {
   EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
@@ -61,12 +62,13 @@ export default function ScriptForge() {
   const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
   const [tier, setTier] = useState<Tier>('standard');
   const [planOn, setPlanOn] = useState(false);
-  // The mode lives in the URL (?mode=convert), so the navbar can tell
-  // ScriptForge and Convert apart and a reload keeps it.
-  const mode: ComposerMode = params.get('mode') === 'convert' ? 'convert' : 'build';
+  // The mode lives in the URL (?mode=convert, ?mode=fix), so the navbar can
+  // tell ScriptForge, Convert and Fix apart and a reload keeps it.
+  const urlMode = params.get('mode');
+  const mode: ComposerMode = urlMode === 'convert' || urlMode === 'fix' ? urlMode : 'build';
   const setMode = useCallback((next: ComposerMode) => {
     const q = new URLSearchParams(window.location.search);
-    if (next === 'convert') q.set('mode', 'convert'); else q.delete('mode');
+    if (next === 'build') q.delete('mode'); else q.set('mode', next);
     setParams(q, { replace: true });
   }, [setParams]);
   const [text, setText] = useState('');
@@ -197,7 +199,8 @@ export default function ScriptForge() {
   /** Runs one turn. Resolves true once the server accepted it (the stream
    * opened) — false tells the Composer to give the user their input back. */
   async function run(body: Omit<SendBody, 'framework' | 'model'> & { model?: string },
-    opts: { userText?: string; cost: number; trialOk: boolean; label: string }): Promise<boolean> {
+    opts: { userText?: string; userMessage?: ChatMessage; cost: number; trialOk: boolean; label: string;
+      fixSource?: FixSource }): Promise<boolean> {
     const { label } = opts;
     if (!token) { trackEvent('action', `${label}: asked to sign up`); setAuthMode('register'); return false; }
     if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, opts.trialOk)) {
@@ -225,14 +228,20 @@ export default function ScriptForge() {
     }
     if (activeIdRef.current === null) setActive(id);
 
-    if (opts.userText) setMessages((m) => [...m, localMessage('user', 'text', opts.userText!)]);
+    const shown = opts.userMessage ?? (opts.userText ? localMessage('user', 'text', opts.userText) : null);
+    if (shown) setMessages((m) => [...m, shown]);
     let accepted = false;
     let done: SSEEvent | null = null;
     let localError: ChatMessage | null = null;
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue);
       accepted = true;
-      if (evt?.type === 'done') { done = evt; trackEvent('action', `${label} finished`); }
+      if (evt?.type === 'done') {
+        done = evt;
+        trackEvent('action', `${label} finished`);
+        // The fixed resource is rebuilt from the user's zip, which only this tab has.
+        if (opts.fixSource && typeof evt.generation_id === 'number') rememberFixSource(evt.generation_id, opts.fixSource);
+      }
       else if (evt?.type === 'error') trackEvent('error', `${label} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
       else localError = localMessage('assistant', 'error', 'Connection lost — no credits were charged.');
     } catch (e) {
@@ -271,12 +280,33 @@ export default function ScriptForge() {
     return accepted;
   }
 
-  function send(message: string): Promise<boolean> {
+  function send(message: string, imageIds: number[] = []): Promise<boolean> {
+    const images = imageIds.length ? { image_ids: imageIds } : {};
+    const userMessage = {
+      ...localMessage('user', 'text', message),
+      ...(imageIds.length ? { images: imageIds.map((id) => ({ id, media_type: '', width: 0, height: 0, available: true, expires_at: null })) } : {}),
+    };
+    const shots = imageIds.length ? ` + ${imageIds.length} screenshot${imageIds.length === 1 ? '' : 's'}` : '';
     if (planOn) {
-      return run({ action: 'plan', text: message }, { userText: message, cost: 0, trialOk: true, label: 'Plan' });
+      return run({ action: 'plan', text: message, ...images },
+        { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
-    return run({ action: 'build', text: message, expected_credits: cost ?? undefined },
-      { userText: message, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}` });
+    return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images },
+      { userMessage, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}${shots}` });
+  }
+
+  function fix(turn: FixTurn): Promise<boolean> {
+    const { source } = turn;
+    const userMessage: ChatMessage = {
+      ...localMessage('user', 'fix_request', turn.errorText),
+      fix_request: { source: source.label, error: turn.errorText, note: turn.note, framework,
+        files: source.files.length, other_files: source.otherFiles.length, code_bytes: source.codeBytes },
+    };
+    return run({
+      action: 'fix', model: turn.tier, text: turn.note, error_text: turn.errorText, source_name: source.label,
+      files: source.files, other_files: source.otherFiles, expected_credits: turn.cost,
+    }, { userMessage, cost: turn.cost, trialOk: !!tiers?.[turn.tier]?.trial,
+      label: `Fix · ${tiers?.[turn.tier]?.label ?? turn.tier}`, fixSource: source });
   }
 
   function generateFromPlan(editedPlan?: string) {
@@ -380,6 +410,14 @@ export default function ScriptForge() {
                   </span>
                   <span className="text-subtle" aria-hidden="true">→</span>
                 </button>
+                <button type="button" className="card card-link chat-convert-card !mt-3" onClick={() => setMode('fix')}>
+                  <span className="icon-tile"><Icon name="wrench" /></span>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-semibold text-ink">Fix a broken script</span>
+                    <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
+                  </span>
+                  <span className="text-subtle" aria-hidden="true">→</span>
+                </button>
                 {creditNote && <div className="mt-5 text-left">{creditNote}</div>}
               </div>
             ) : (
@@ -426,6 +464,8 @@ export default function ScriptForge() {
               blocked={mode === 'build' ? !planOn && short : outOfCredits}
               onSend={send}
               onConvert={convert}
+              onFix={fix}
+              signedIn={!!token}
             />
             {token && credits !== null && !outOfCredits && (
               <p className="chat-hint text-center">

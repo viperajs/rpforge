@@ -136,10 +136,16 @@ export interface OverviewDay {
 }
 
 export interface TierCostRow {
-  tier: TierKey;
+  /** A tier key for its builds; 'fix:<tier>' / 'screenshot:<tier>' for its
+   * Fix my script runs and its builds sent with screenshots. */
+  tier: TierKey | string;
+  kind?: 'build' | 'fix' | 'screenshot';
   label: string;
   model: string;
   credits: number;
+  /** '1 credit', or '1–2 credits' for a fix (priced by code size). */
+  credits_label?: string;
+  images?: number;
   generations: number;
   failed: number;
   api_cost_eur: number | null;

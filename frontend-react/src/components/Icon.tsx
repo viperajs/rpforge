@@ -39,6 +39,9 @@ const icons = {
   thumbUp: <path d="M7 10v11m0-11 3.6-6.6a1.9 1.9 0 0 1 3.4 1.5L13 9h5.6a2 2 0 0 1 2 2.4l-1.4 7.1A3 3 0 0 1 16.3 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" />,
   // The same hand, turned upside down.
   thumbDown: <path transform="rotate(180 12 12)" d="M7 10v11m0-11 3.6-6.6a1.9 1.9 0 0 1 3.4 1.5L13 9h5.6a2 2 0 0 1 2 2.4l-1.4 7.1A3 3 0 0 1 16.3 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" />,
+  // Fix my script: a wrench. Screenshots: a picture.
+  wrench: <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z" />,
+  image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m21 16-5-5L5 20" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

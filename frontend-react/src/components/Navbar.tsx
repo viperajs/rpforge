@@ -7,15 +7,16 @@ import UsageBadge from './UsageBadge';
 
 type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
 
-const isConvert = (search: string) => new URLSearchParams(search).get('mode') === 'convert';
+const chatMode = (search: string) => new URLSearchParams(search).get('mode');
 
-// Convert opens the chat in Convert mode — the converter has no page of its
-// own. The chat keeps ?mode=convert in the URL while that mode is on, so
-// exactly one of ScriptForge / Convert is highlighted.
+// Convert and Fix open the chat in their mode — neither has a page of its
+// own. The chat keeps ?mode=convert / ?mode=fix in the URL while that mode is
+// on, so exactly one of ScriptForge / Convert / Fix is highlighted.
 const LINKS: NavItem[] = [
   { to: '/', label: 'Home', active: (p) => p === '/' },
-  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !isConvert(s) },
-  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && isConvert(s) },
+  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !['convert', 'fix'].includes(chatMode(s) ?? '') },
+  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'convert' },
+  { to: '/scriptforge?mode=fix', label: 'Fix', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'fix' },
   { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
 ];
 

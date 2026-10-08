@@ -125,7 +125,7 @@ export function decodeText(bytes: Uint8Array): { text: string; encoding: TextEnc
 
 /** The bytes of a file in its own encoding. A windows-1252 file that gained a
  * character that encoding can't hold is written as UTF-8 instead. */
-export function encodeText(text: string, encoding: string = 'utf-8'): Uint8Array {
+export function encodeText(text: string, encoding: string = 'utf-8'): Uint8Array<ArrayBuffer> {
   if (encoding === 'windows-1252') {
     const out = new Uint8Array(text.length);
     for (let i = 0; i < text.length; i++) {
@@ -318,9 +318,9 @@ export function fixPrice(tiers: Record<string, { fix?: FixBracket[] | null }> | 
 
 // ─── The fixed resource ─────────────────────────────────────────────────────
 
-async function zipBlob(zip: JSZip): Promise<Blob> {
+export async function zipBlob(zip: JSZip): Promise<Blob> {
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
-  return new Blob([bytes], { type: 'application/zip' });
+  return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
 }
 
 /** The fixed resource as a zip, rebuilt from the original: every entry the fix

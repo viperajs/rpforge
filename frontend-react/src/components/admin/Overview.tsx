@@ -272,9 +272,9 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               {head('Failed', 'Attempts that failed and were not charged. Their API cost is still in the average.')}
               {head('Average', 'Everything this tier cost — paid runs, failed runs and the plan calls before them — divided by the paid generations.')}
               {head('Worst case', 'The most expensive single paid generation: its own cost plus the free plan calls that led to it.')}
-              {head('Per credit', "The worst case divided by the tier's price in credits.")}
-              {head('Limit', 'The worst case turns red past this. Standard: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0: €1.20 per generation. Advanced has none.')}
-              {head('Ceiling', "The most one generation can cost in output tokens: both attempts using the tier's whole token limit, plus one plan call. Input tokens come on top.")}
+              {head('Per credit', 'The worst case divided by the credits it was charged (a fix costs more credits for more code).')}
+              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0 builds: €1.20 per generation. Advanced has none. Screenshot builds use their tier\'s limit.')}
+              {head('Ceiling', "The most one generation can cost in output tokens: the tier's whole output budget (shared by the first try and the correction), plus one plan call. Input tokens come on top.")}
             </tr>
           </thead>
           <tbody>
@@ -282,7 +282,10 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               <tr key={t.tier} className={t.over_limit ? 'is-alert' : undefined}>
                 <td>
                   <div className="cell-strong">{t.label}</div>
-                  <div className="sub mono-id whitespace-nowrap">{t.model} · {t.credits} credit{t.credits === 1 ? '' : 's'}</div>
+                  <div className="sub mono-id whitespace-nowrap">
+                    {t.model} · {t.credits_label ?? `${t.credits} credit${t.credits === 1 ? '' : 's'}`}
+                    {t.images ? ` · ${t.images} screenshot${t.images === 1 ? '' : 's'}` : ''}
+                  </div>
                 </td>
                 <td className="num">{num(t.generations)}</td>
                 <td className="num">{num(t.failed)}</td>

@@ -27,6 +27,9 @@ export interface ModelTier {
   label: string;
   model: string;
   trial?: boolean;   // tester-trial credits can pay for this tier (Standard only)
+  /** Fix my script's price on this tier by code size, smallest first; null =
+   * no fix on this tier (backend model_tiers.FIX_TIERS). */
+  fix?: { max_bytes: number; credits: number }[] | null;
 }
 export type ModelTiers = Record<string, ModelTier>;
 

@@ -10,6 +10,7 @@ import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
 import FilesCard from '../components/chat/FilesCard';
+import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { GenerationFeedback } from '../lib/feedback';
@@ -17,11 +18,11 @@ import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />,
-  script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />,
+  script: <Icon name="code" />, convert: <Icon name="convert" />, fix: <Icon name="wrench" />, from_prompt: <Icon name="sparkles" />,
   script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />,
 };
 const TYPE_LABELS: Record<string, string> = {
-  lore: 'Gang lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Conversion',
+  lore: 'Gang lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Conversion', fix: 'Fix',
   from_prompt: 'AI generated', script_prompt: 'Script prompt', chat_plan: 'Plan',
 };
 // Older generations load a page at a time ("Show more").
@@ -288,7 +289,23 @@ function DetailModal({ gen, onClose, onFeedbackSaved }: {
           <button onClick={onClose} aria-label="Close" className="icon-btn flex-shrink-0"><Icon name="close" /></button>
         </div>
 
-        {files.length > 0 && (
+        {files.length > 0 && gen.type === 'fix' && (
+          <FixCard
+            files={files}
+            title={result.title || ''}
+            generationId={gen.id}
+            framework={result.framework}
+            resourceName={gen.resource_name}
+            fix={{ summary: result.summary ?? null, changes: result.changes ?? null,
+              unchanged_count: result.unchanged_count ?? null, other_files_count: result.other_files_count ?? null,
+              source_name: result.source_name ?? null, notes_file: result.notes_file ?? null }}
+            verification={result.verification}
+            feedback={gen.feedback}
+            onFeedbackSaved={(fb) => onFeedbackSaved(gen.id, fb)}
+          />
+        )}
+
+        {files.length > 0 && gen.type !== 'fix' && (
           <FilesCard
             files={files}
             title={result.title || ''}

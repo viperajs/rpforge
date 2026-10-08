@@ -1,6 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import FilesCard from './FilesCard';
+import FixCard from './FixCard';
+import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { joinPlan, splitPlan } from '../../lib/scriptforge';
 
@@ -75,10 +77,14 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
       </div>
     );
   }
+  if (m.role === 'user' && m.kind === 'fix_request') return <FixRequestBubble m={m} />;
   if (m.role === 'user') {
     return (
       <div className="chat-row chat-row-user">
-        <div className="chat-bubble-user">{m.content}</div>
+        <div className="chat-bubble-user">
+          {m.images?.length ? <ImageThumbs images={m.images} /> : null}
+          {m.content}
+        </div>
       </div>
     );
   }
@@ -97,6 +103,24 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
     );
   }
   if (m.kind === 'plan') return <PlanCard m={m} actions={actions} />;
+  if (m.kind === 'fix' && m.fix) {
+    return (
+      <div className="chat-row">
+        <div className="chat-assistant">
+          <FixCard
+            files={m.files || []}
+            title={m.title || resourceTitle || ''}
+            generationId={m.generation_id}
+            framework={m.framework}
+            resourceName={m.resource_name}
+            fix={m.fix}
+            verification={m.verification}
+            feedback={m.feedback}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="chat-row">
       <div className="chat-assistant">
@@ -179,13 +203,36 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   );
 }
 
+/** The user's fix request: what was attached, the console error, the note. */
+function FixRequestBubble({ m }: { m: ChatMessage }) {
+  const req = m.fix_request;
+  return (
+    <div className="chat-row chat-row-user">
+      <div className="chat-bubble-user chat-fix-request">
+        <div className="flex items-center gap-2 font-medium text-ink">
+          <Icon name="wrench" /> <span className="truncate">Fix {req?.source || 'my script'}</span>
+        </div>
+        {req && (
+          <div className="text-xs text-subtle mt-0.5">
+            {req.framework} · {req.files} code file{req.files === 1 ? '' : 's'}
+            {req.other_files ? ` · ${req.other_files} other file${req.other_files === 1 ? '' : 's'} kept` : ''}
+          </div>
+        )}
+        <pre className="chat-error-pre">{req?.error || m.content}</pre>
+        {req?.note && <p className="mt-2">{req.note}</p>}
+      </div>
+    </div>
+  );
+}
+
 function tail(text: string, lines = 12): string {
   return text.split('\n').slice(-lines).join('\n');
 }
 
 function StreamingRow({ stream }: { stream: StreamState }) {
   const label = stream.kind === 'plan' ? 'Writing a plan…'
-    : stream.kind === 'build' ? 'Generating your script…' : 'Converting…';
+    : stream.kind === 'build' ? 'Generating your script…'
+    : stream.kind === 'fix' ? 'Finding the problem and fixing it…' : 'Converting…';
   return (
     <div className="chat-row" aria-live="polite">
       <div className="chat-assistant">
@@ -205,7 +252,9 @@ function StreamingRow({ stream }: { stream: StreamState }) {
             )}
             {stream.text && <pre className="chat-live-tail">{tail(stream.text)}</pre>}
             <p className="text-xs text-subtle mt-3">
-              The files are checked automatically when they're done; if a check fails, the draft is corrected once.
+              {stream.kind === 'fix'
+                ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected once — and a fix that still fails isn\'t charged. '
+                : 'The files are checked automatically when they\'re done; if a check fails, the draft is corrected once. '}
               You can keep using the site. Closing the tab cancels it, and nothing is charged then.
             </p>
           </>

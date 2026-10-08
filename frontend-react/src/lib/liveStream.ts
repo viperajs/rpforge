@@ -63,12 +63,19 @@ export function messageFromDone(evt: SSEEvent): ChatMessage | null {
   if (evt.chat_message?.files?.length) return evt.chat_message as ChatMessage;
   const files = evt.result?.files;
   if (!Array.isArray(files) || !files.length || typeof evt.generation_id !== 'number') return null;
+  const r = evt.result;
+  const kind = r.kind === 'fix' ? 'fix' : r.to_framework ? 'convert' : 'build';
   return {
-    ...localMessage('assistant', evt.result.to_framework ? 'convert' : 'build', ''),
+    ...localMessage('assistant', kind, ''),
     generation_id: evt.generation_id,
     files,
-    title: evt.result.title ?? null,
-    framework: evt.result.to_framework ?? evt.result.framework ?? null,
-    verification: evt.result.verification,
+    title: r.title ?? null,
+    framework: r.to_framework ?? r.framework ?? null,
+    verification: r.verification,
+    ...(kind === 'fix' ? {
+      fix: { summary: r.summary ?? null, changes: r.changes ?? null, unchanged_count: r.unchanged_count ?? null,
+        other_files_count: r.other_files_count ?? null, source_name: r.source_name ?? null,
+        notes_file: r.notes_file ?? null },
+    } : {}),
   };
 }
