@@ -8,6 +8,7 @@ ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt ca
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import importlib.util
 from functools import lru_cache
@@ -157,7 +158,8 @@ _PLAN_REVISION_TEMPLATE = (
 
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
                   revision: Optional[str] = None,
-                  classify_from: "Optional[list[str]]" = None) -> "tuple[dict, dict, str]":
+                  classify_from: "Optional[list[str]]" = None,
+                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, str]":
     """Anthropic kwargs for one Prompt Builder call. A revision appends the
     current plan plus the requested change to the user turn.
 
@@ -182,11 +184,15 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     nui = _needs_nui("\n".join(texts))
     if nui is None:
         nui = bool(_needs_nui(previous_plan or ""))
+    if images:
+        # A screenshot of a UI: the plan describes its look for the build.
+        nui = True
+        user += "\n\n" + _PLAN_SCREENSHOT_NOTE
     kwargs = dict(
         model=PLAN_MODEL,
         max_tokens=PLAN_MAX_TOKENS,
         system=spec.build_system_prompt(resource_type, framework, nui=nui),
-        messages=[{"role": "user", "content": user}],
+        messages=[{"role": "user", "content": _with_images(user, images)}],
     )
     return kwargs, bg, resource_type
 
@@ -220,12 +226,13 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                       revision: Optional[str] = None,
-                                      classify_from: "Optional[list[str]]" = None):
+                                      classify_from: "Optional[list[str]]" = None,
+                                      images: "Optional[list[dict]]" = None):
     """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
-    streamed chunks don't contain)."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from)
+    streamed chunks don't contain). `images`: the screenshots of the turn."""
+    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from, images)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
         async for delta in stream.text_stream:
@@ -262,20 +269,49 @@ _generation_framework = ContextVar("scriptforge_generation_framework", default=N
 # Does the generation in this task have an on-screen NUI? Set alongside
 # _generation_framework by _prompt_profile; adds the NUI design module.
 _generation_nui = ContextVar("scriptforge_generation_nui", default=False)
+# Did the user attach screenshots (Screenshot → script)? Adds SCREENSHOT_RULE.
+_generation_images = ContextVar("scriptforge_generation_images", default=False)
+
+# Screenshot → script (2026-10-08): the build's extra system block when the
+# user attached screenshots — after the cached blocks, so they stay cached.
+SCREENSHOT_RULE = ("The user attached a screenshot of a UI. Rebuild its layout, structure, colors and flow as "
+                   "original html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or "
+                   "author credits from the image; use neutral placeholder names.")
+# The free planner gets the screenshots too, with the same rule in its turn.
+_PLAN_SCREENSHOT_NOTE = ("The user attached a screenshot of the UI they want. Describe its layout, structure, colors "
+                         "and flow in the plan (in its Look & feel block) so the build can rebuild it as original "
+                         "html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or author "
+                         "credits from the image; use neutral placeholder names.")
 
 
 @contextmanager
-def _prompt_profile(framework: str, nui: bool):
+def _prompt_profile(framework: str, nui: bool, images: bool = False):
     """Select the focused system prompt for every model call made inside: the
-    framework's profile, plus the NUI design module when `nui`. Correction
-    calls of the same generation therefore see the same prompt."""
+    framework's profile, plus the NUI design module when `nui` and the
+    screenshot rule when `images`. Correction calls of the same generation
+    therefore see the same prompt."""
     fw_token = _generation_framework.set(framework)
     nui_token = _generation_nui.set(bool(nui))
+    img_token = _generation_images.set(bool(images))
     try:
         yield
     finally:
+        _generation_images.reset(img_token)
         _generation_nui.reset(nui_token)
         _generation_framework.reset(fw_token)
+
+
+def image_blocks(images: "Optional[list[dict]]") -> "list[dict]":
+    """Claude image content blocks for screenshots ([{media_type, data}],
+    image_store rows' bytes), in the order they were attached."""
+    return [{"type": "image", "source": {"type": "base64", "media_type": img["media_type"],
+                                         "data": base64.standard_b64encode(img["data"]).decode("ascii")}}
+            for img in images or []]
+
+
+def _with_images(text: str, images: "Optional[list[dict]]"):
+    """A user turn: just the text, or the screenshots first and then the text."""
+    return image_blocks(images) + [{"type": "text", "text": text}] if images else text
 
 
 def _needs_nui(text: str) -> Optional[bool]:
@@ -309,8 +345,12 @@ def _load_system_prompt() -> list[dict]:
         if _generation_nui.get():
             blocks.append({"type": "text", "text": nui_design_prompt(),
                            "cache_control": {"type": "ephemeral"}})
-        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s bytes=%s",
-                    framework, _generation_nui.get(),
+        # After the last breakpoint: a build with screenshots still reads the
+        # cached blocks above.
+        if _generation_images.get():
+            blocks.append({"type": "text", "text": SCREENSHOT_RULE})
+        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s images=%s bytes=%s",
+                    framework, _generation_nui.get(), _generation_images.get(),
                     sum(len(b["text"].encode("utf-8")) for b in blocks))
         return blocks
     global _system_blocks
@@ -995,11 +1035,11 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
-                         nui: bool = False):
+                         nui: bool = False, images: bool = False):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, then run the same parse/validate/completeness gate
     as the non-streaming path and yield one ('done', result)."""
-    with _prompt_profile(resolved_framework, nui):
+    with _prompt_profile(resolved_framework, nui, images):
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
             if kind == "final":
@@ -1011,17 +1051,20 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
-                                 model: str = _SCRIPTFORGE_MODEL):
+                                 model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, then exactly one
     ('done', result) — result has the same shape generate_script returns. Raises
     UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
     charged for). The validation-retry pass, if the first output fails static
-    checks, runs silently via _finish_script — not streamed live."""
+    checks, runs silently via _finish_script — not streamed live.
+
+    `images` ([{media_type, data}]): screenshots of the UI to rebuild — sent as
+    image blocks before the text, with SCREENSHOT_RULE and the NUI design module."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    nui = wants_nui_design(f"{description}\n{features}")
-    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description,
-                                      model, nui=nui):
+    nui = bool(images) or wants_nui_design(f"{description}\n{features}")
+    async for event in _stream_script([{"role": "user", "content": _with_images(user, images)}], resolved_framework,
+                                      description, model, nui=nui, images=bool(images)):
         yield event
 
 
@@ -1070,20 +1113,21 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
-                             model: str = _SCRIPTFORGE_MODEL):
+                             model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
-    README.md is left out of the context (it is rebuilt after validation)."""
+    README.md is left out of the context (it is rebuilt after validation).
+    `images`: screenshots sent with the change, as in stream_generate_script."""
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
     blocks = "\n\n".join(
         f"=== {f['name']} ===\n{f.get('content', '')}"
         for f in _edit_context_files(files)
     )
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
-    nui = wants_nui_design(plan, files)
-    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model,
-                                      nui=nui):
+    nui = bool(images) or wants_nui_design(plan, files)
+    async for event in _stream_script([{"role": "user", "content": _with_images(content, images)}],
+                                      resolved_framework, plan, model, nui=nui, images=bool(images)):
         yield event
 
 

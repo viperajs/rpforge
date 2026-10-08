@@ -296,5 +296,273 @@ class ExpiryTest(ImageApiBase):
         self.assertEqual(self.db.query(UploadedImage).count(), 0)
 
 
+# ─── Sending screenshots to the model ─────────────────────────────────────────
+
+PNG = {"media_type": "image/png", "data": b"\x89PNG-test-bytes"}
+
+
+class CaptureClient:
+    """Records the request and answers with an empty text (the call is all
+    these tests look at; the empty answer then fails as unusable)."""
+
+    def __init__(self):
+        self.calls = []
+        client = self
+
+        class Stream:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            @property
+            def text_stream(self):
+                async def chunks():
+                    if False:
+                        yield ""
+                return chunks()
+
+            async def get_final_message(self):
+                return SimpleNamespace(content=[SimpleNamespace(type="text", text="")], stop_reason="end_turn",
+                                       usage=SimpleNamespace(input_tokens=1, output_tokens=1,
+                                                             cache_read_input_tokens=0,
+                                                             cache_creation_input_tokens=0))
+
+        class Messages:
+            def stream(self, **kwargs):
+                client.calls.append(kwargs)
+                return Stream()
+
+        self.messages = Messages()
+
+
+def capture(gen_factory):
+    client = CaptureClient()
+
+    async def drain():
+        try:
+            async for _ in gen_factory():
+                pass
+        except ai_generator.UnusableOutputError:
+            pass
+
+    with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+        asyncio.run(drain())
+    return client.calls[0]
+
+
+class ModelRequestTest(unittest.TestCase):
+    def test_build_sends_the_screenshots_first_and_the_rule_after_the_cached_blocks(self):
+        call = capture(lambda: ai_generator.stream_generate_script(
+            "A shop menu: browse items and buy with cash", "QBCore", "", model="claude-sonnet-5-5",
+            images=[PNG, {"media_type": "image/webp", "data": b"RIFF-webp"}]))
+        content = call["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image", "image", "text"])
+        self.assertEqual(content[0]["source"], {"type": "base64", "media_type": "image/png",
+                                                "data": "iVBORy10ZXN0LWJ5dGVz"})
+        self.assertEqual(content[1]["source"]["media_type"], "image/webp")
+        self.assertIn("A shop menu", content[2]["text"])
+        system = call["system"]
+        self.assertEqual(system[-1], {"type": "text", "text": ai_generator.SCREENSHOT_RULE})
+        self.assertTrue(all(b.get("cache_control") for b in system[:-1]))
+        self.assertIn(ai_generator.nui_design_prompt(), [b["text"] for b in system])     # the NUI module is on
+        self.assertEqual(ai_generator.SCREENSHOT_RULE,
+                         "The user attached a screenshot of a UI. Rebuild its layout, structure, colors and flow "
+                         "as original html/css/js plus the Lua it needs. Do not copy logos, brand names, "
+                         "watermarks or author credits from the image; use neutral placeholder names.")
+
+    def test_a_build_without_screenshots_is_unchanged(self):
+        call = capture(lambda: ai_generator.stream_generate_script(
+            "speedometer hud", "QBCore", "", model="claude-sonnet-5-5"))
+        self.assertIsInstance(call["messages"][0]["content"], str)
+        self.assertNotIn(ai_generator.SCREENSHOT_RULE, [b["text"] for b in call["system"]])
+
+    def test_an_update_sends_the_new_screenshots(self):
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'"},
+                 {"name": "html/index.html", "content": "<div></div>"}]
+        call = capture(lambda: ai_generator.stream_edit_script(files, "make it look like this", "QBCore",
+                                                               model="claude-sonnet-5-5", images=[PNG]))
+        content = call["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image", "text"])
+        self.assertIn("Here is the current version", content[1]["text"])
+        self.assertEqual(call["system"][-1]["text"], ai_generator.SCREENSHOT_RULE)
+
+    def test_the_planner_sees_the_screenshots_with_the_same_rule(self):
+        kwargs, _, _ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
+        content = kwargs["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image", "text"])
+        self.assertIn("Do not copy logos, brand names, watermarks or author credits", content[1]["text"])
+        self.assertIn("Look & feel", kwargs["system"])                         # planned as a UI
+        plain, _, _ = ai_generator._plan_request("a shop like this one", "QBCore")
+        self.assertIsInstance(plain["messages"][0]["content"], str)
+
+
+class FakeTurns:
+    """Stand-ins for the plan/build/edit streams that record what they got."""
+
+    def __init__(self):
+        self.calls = []
+        turns = self
+
+        async def plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
+            turns.calls.append(("plan", images))
+            yield "chunk", "Framework: QBCore. "
+            yield "done", {"prompt": "Framework: QBCore. A shop UI.", "model": "claude-sonnet-4-6",
+                           "usage": {"input_tokens": 3000, "output_tokens": 300}}
+
+        async def result(framework, model):
+            yield "chunk", "x"
+            yield "done", {"title": "Shop", "framework": framework, "model": model,
+                           "usage": {"input_tokens": 4200, "output_tokens": 900},
+                           "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
+                                     {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
+
+        async def build(description, framework, features="", model=None, images=None):
+            turns.calls.append(("build", images))
+            async for event in result(framework, model):
+                yield event
+
+        async def edit(files, plan, framework, model=None, images=None):
+            turns.calls.append(("edit", images))
+            async for event in result(framework, model):
+                yield event
+
+        self.plan, self.build, self.edit = plan, build, edit
+
+    def patch(self):
+        return mock.patch.multiple(main, stream_expand_script_prompt=self.plan, stream_generate_script=self.build,
+                                   stream_edit_script=self.edit)
+
+
+class ChatTurnTest(ImageApiBase):
+    def setUp(self):
+        super().setUp()
+        self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+        self.turns = FakeTurns()
+
+    def send(self, **body):
+        body = {"framework": "QBCore", "model": "standard", **body}
+        with self.turns.patch():
+            return self.client.post(f"/chat/conversations/{self.cid}/message", json=body)
+
+    def test_build_with_a_screenshot(self):
+        image_id = self.upload(picture("PNG", size=(1200, 700))).json()["id"]
+        stored = self.db.get(UploadedImage, image_id).data
+        with self.assertLogs("rpforge", level="INFO") as logs:
+            r = self.send(action="build", text="A shop UI: browse items and buy them with cash",
+                          image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 200, r.text)
+        kind, images = self.turns.calls[-1]
+        self.assertEqual(kind, "build")
+        self.assertEqual(images, [{"media_type": "image/png", "data": stored}])
+        gen = self.db.query(Generation).one()
+        self.assertEqual((gen.image_count, gen.credits_charged), (1, 1))      # no extra credits
+        self.assertEqual(json.loads(gen.input_params)["images"], 1)
+        self.assertTrue(any("generation.billed" in line and "input=4200" in line and "images=1" in line
+                            for line in logs.output))
+        row = self.db.get(UploadedImage, image_id)
+        self.assertEqual(row.generation_id, gen.id)
+        self.assertLess(row.expires_at - datetime.utcnow(), timedelta(hours=24))
+        self.assertGreater(row.expires_at - datetime.utcnow(), timedelta(hours=23))
+        text_msg = self.db.query(ChatMessage).filter(ChatMessage.kind == "text").one()
+        self.assertEqual(row.message_id, text_msg.id)
+        thread = self.client.get(f"/chat/conversations/{self.cid}").json()
+        self.assertEqual(thread["messages"][0]["images"][0]["id"], image_id)
+        self.assertTrue(thread["messages"][0]["images"][0]["available"])
+
+    def test_a_screenshot_needs_words_with_it(self):
+        image_id = self.upload().json()["id"]
+        r = self.send(action="build", text="a shop", image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "screenshot_needs_text")
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+        self.assertIsNone(self.db.get(UploadedImage, image_id).message_id)
+
+    def test_at_most_two_screenshots(self):
+        ids = [self.upload().json()["id"] for _ in range(3)]
+        r = self.send(action="build", text="A shop UI with three pages", image_ids=ids, expected_credits=1)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "bad_images")
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+
+    def test_someone_elses_or_an_expired_screenshot_is_refused(self):
+        mine = self.upload().json()["id"]
+        self.as_user = self._user("other@test.io")
+        theirs = self.upload().json()["id"]
+        self.as_user = self.user_id
+        for image_id in (theirs, 99999):
+            r = self.send(action="build", text="A shop UI with a cart", image_ids=[image_id], expected_credits=1)
+            self.assertEqual(r.status_code, 400, image_id)
+        self.db.get(UploadedImage, mine).expires_at = datetime.utcnow() - timedelta(minutes=1)
+        self.db.commit()
+        r = self.send(action="build", text="A shop UI with a cart", image_ids=[mine], expected_credits=1)
+        self.assertEqual(r.status_code, 400)
+
+    def test_screenshots_only_go_with_generate(self):
+        image_id = self.upload().json()["id"]
+        for action in ("convert", "fix"):
+            r = self.send(action=action, text="convert it please", image_ids=[image_id], code="print(1)",
+                          from_framework="ESX")
+            self.assertEqual(r.status_code, 400, action)
+
+    def test_the_plan_and_the_build_after_it_both_see_the_screenshot(self):
+        image_id = self.upload().json()["id"]
+        r = self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(self.turns.calls[-1][1]), 1)
+        plan_row = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        self.assertEqual(plan_row.image_count, 1)
+        row = self.db.get(UploadedImage, image_id)
+        self.assertEqual(row.expires_at - row.created_at, timedelta(hours=24))     # a plan doesn't start the clock
+        self.send(action="build", expected_credits=1)                              # Generate on the plan card
+        kind, images = self.turns.calls[-1]
+        self.assertEqual((kind, len(images)), ("build", 1))
+        self.assertIsNotNone(self.db.get(UploadedImage, image_id).generation_id)
+
+    def test_a_change_after_the_build_does_not_resend_old_screenshots(self):
+        image_id = self.upload().json()["id"]
+        self.send(action="build", text="A shop UI: browse and buy items", image_ids=[image_id], expected_credits=1)
+        self.send(action="build", text="make the buy button green", expected_credits=1)
+        kind, images = self.turns.calls[-1]
+        self.assertEqual((kind, images), ("edit", None))
+        newer = self.upload().json()["id"]
+        self.send(action="build", text="add a second page like this one", image_ids=[newer], expected_credits=1)
+        kind, images = self.turns.calls[-1]
+        self.assertEqual((kind, len(images)), ("edit", 1))
+
+    def test_a_failed_build_keeps_the_screenshots_for_the_next_try(self):
+        image_id = self.upload().json()["id"]
+
+        async def failing(description, framework, features="", model=None, images=None):
+            self.turns.calls.append(("build", images))
+            yield "chunk", "x"
+            raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
+
+        self.turns.build = failing
+        r = self.send(action="build", text="A shop UI: browse and buy items", image_ids=[image_id],
+                      expected_credits=1)
+        self.assertEqual(parse_events(r.text)[-1]["type"], "error")
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+        failed = self.db.query(Generation).one()
+        self.assertEqual((failed.image_count, failed.credits_charged), (1, 0))
+        self.turns.build = FakeTurns().build
+        self.turns.calls.clear()
+
+        async def ok(description, framework, features="", model=None, images=None):
+            self.turns.calls.append(("build", images))
+            yield "done", {"title": "Shop", "framework": framework, "model": model, "usage": {},
+                           "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
+                                     {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
+
+        self.turns.build = ok
+        self.send(action="build", fresh=True, expected_credits=1)
+        self.assertEqual(len(self.turns.calls[-1][1]), 1)
+
+
+def parse_events(text):
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

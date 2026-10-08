@@ -570,6 +570,9 @@ class ChatSendRequest(BaseModel):
         default=None, max_length=fix_input.MAX_OTHER_FILES + 1)
     error_text: Optional[str] = Field(default="", max_length=FIX_ERROR_MAX_CHARS)
     source_name: Optional[str] = Field(default="", max_length=200)
+    # plan/build: screenshots uploaded to /uploads/images to send with this
+    # message (at most image_store.MAX_IMAGES_PER_MESSAGE; checked in the route).
+    image_ids: Optional[List[int]] = Field(default=None, max_length=10)
 
     @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
     @classmethod
@@ -1114,7 +1117,7 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
-                     usage: Optional[dict] = None, trial: bool = False) -> Generation:
+                     usage: Optional[dict] = None, trial: bool = False, image_count: int = 0) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -1125,7 +1128,8 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
 
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
-    failures.
+    failures. `image_count` is how many screenshots the call carried (they cost
+    no credits; their tokens are in `usage`).
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
@@ -1139,6 +1143,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         model=model,
         token_usage=json.dumps(usage) if usage else None,
         credits_charged=charged,
+        image_count=image_count,
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
@@ -1160,10 +1165,10 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         if output is not None else "n/a"
     logger.info(
         "generation.billed type=%s tier=%s model=%s input=%s output=%s "
-        "cache_read=%s stop_reason=%s credits_charged=%s",
+        "cache_read=%s stop_reason=%s credits_charged=%s images=%s",
         gen_type, tier_for_model(model), model,
         u.get("input_tokens", 0), u.get("output_tokens", 0),
-        u.get("cache_read_input_tokens", 0), stop_reason, charged,
+        u.get("cache_read_input_tokens", 0), stop_reason, charged, image_count,
     )
     return gen
 
@@ -1174,7 +1179,7 @@ def _sse(event: dict) -> str:
 
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
                         fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
-                        trial: bool = False):
+                        trial: bool = False, image_count: int = 0):
     """Consume a stream_generate_script/stream_convert_script generator — which
     yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
     — forwarding chunk/file_start as SSE and applying the exact same charge
@@ -1240,14 +1245,14 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         if result is None:
             # Stream ended without a usable result — treat as failure, release hold.
             _save_generation(db, user, gen_type, input_params, None,
-                             credits_cost=cost, model=fallback_model, trial=trial)
+                             credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
             reconciled = True
             message = "AI generation failed. No credit was charged."
             yield _sse({"type": "error", "message": message, **_finish(None, message)})
         else:
             gen = _save_generation(db, user, gen_type, input_params, result,
                                    credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
-                                   trial=trial)
+                                   trial=trial, image_count=image_count)
             reconciled = True
             extra = _finish(gen, None)
             done = {"type": "done", "generation_id": gen.id,
@@ -1259,7 +1264,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         db.rollback()
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=e.model, usage=e.usage, trial=trial)
+                         credits_cost=cost, model=e.model, usage=e.usage, trial=trial, image_count=image_count)
         reconciled = True
         message = f"AI generation failed: {e}. No credit was charged."
         yield _sse({"type": "error", "message": message, **_finish(None, message)})
@@ -1273,7 +1278,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             return
         user = db.get(User, user_id)
         _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=fallback_model, trial=trial)
+                         credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
         reconciled = True
         message = "AI generation failed. No credit was charged."
         yield _sse({"type": "error", "message": message, **_finish(None, message)})
@@ -1288,7 +1293,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
                 user = db.get(User, user_id)
                 _refund_credits(db, user, cost, trial=trial)
                 _save_generation(db, user, gen_type, input_params, None,
-                                 credits_cost=0, model=fallback_model)
+                                 credits_cost=0, model=fallback_model, image_count=image_count)
             except Exception:
                 logger.exception("%s stream cleanup refund failed", gen_type)
             if on_abort is not None:
@@ -1935,10 +1940,62 @@ def _check_expected_cost(req: ChatSendRequest, cost: int, what: str) -> None:
         })
 
 
+SCREENSHOT_TEXT_MIN_CHARS = 10
+
+
+def _turn_images(db: Session, user: User, req: ChatSendRequest, text: str) -> "list[UploadedImage]":
+    """The screenshots a plan/build turn sends, checked before any hold: they
+    need words with them (what the UI does) and must be the user's own, still
+    kept and not sent before."""
+    if not req.image_ids:
+        return []
+    if len((text or "").strip()) < SCREENSHOT_TEXT_MIN_CHARS:
+        raise HTTPException(status_code=400, detail={
+            "error": "screenshot_needs_text",
+            "message": (f"Say what the UI does (at least {SCREENSHOT_TEXT_MIN_CHARS} characters) — the screenshot "
+                        "only shows how it looks. Nothing was charged."),
+        })
+    try:
+        return image_store.check_claim(db, user.id, req.image_ids)
+    except image_store.ImageClaimError as e:
+        raise HTTPException(status_code=400, detail={"error": "bad_images", "message": f"{e} Nothing was charged."})
+
+
+def _image_payload(rows: "list[UploadedImage]") -> "list[dict]":
+    return [{"media_type": r.media_type, "data": r.data} for r in rows]
+
+
+def _with_images_done(db: Session, image_ids: "list[int]", on_finish, on_abort):
+    """Wrap a stream's hooks so the turn's screenshots start their deletion
+    clock (image_store.IMAGE_TTL_AFTER_USE) when the generation ends —
+    delivered, failed or cancelled."""
+    if not image_ids:
+        return on_finish, on_abort
+
+    def mark(gen_id):
+        try:
+            image_store.mark_used(db, image_ids, gen_id)
+        except Exception:
+            logger.exception("marking screenshots used failed")
+            db.rollback()
+
+    def finish(gen, error):
+        mark(gen.id if gen is not None else None)
+        return on_finish(gen, error) if on_finish else {}
+
+    def abort():
+        mark(None)
+        if on_abort:
+            on_abort()
+
+    return finish, abort
+
+
 def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest):
     text = (req.text or "").strip()
     if len(text) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    new_images = _turn_images(db, user, req, text)
     hourly = chat_store.plan_hourly_limit()
     if chat_store.plans_used_this_hour(db, user.id) >= hourly:
         raise HTTPException(status_code=429, detail={
@@ -1976,20 +2033,28 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         revision = None
         classify_from = None
     _set_title_if_new(conv, text)
-    chat_store.add_message(db, conv.id, "user", "text", text)
-    input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text}
+    msg = chat_store.add_message(db, conv.id, "user", "text", text)
+    if new_images:
+        image_store.attach(db, new_images, conv.id, msg.id)
+    # The planner sees the screenshots of the thread since its last build (the
+    # ones just sent included). Plans are free and don't start their deletion
+    # clock — the build they lead to does.
+    images = image_store.images_for_turn(db, list(msgs) + [msg])
+    input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text, "images": len(images)}
     # INSERT the chat_plan Generation row now — before streaming starts — so a
     # disconnect mid-stream still leaves a row that counts toward the daily
     # cap (see _chat_plan_sse). A plan is not a generation for the lifetime
     # generations_used counter; _chat_plan_sse only ever UPDATEs this row (or
     # deletes it after an outage).
     gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE, model=PLAN_MODEL,
-                     input_params=json.dumps(input_params), output=None, credits_charged=0)
+                     input_params=json.dumps(input_params), output=None, credits_charged=0,
+                     image_count=len(images))
     db.add(gen)
     db.commit()
     db.refresh(gen)
+    extra = {"images": _image_payload(images)} if images else {}
     events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision,
-                                         classify_from=classify_from)
+                                         classify_from=classify_from, **extra)
     return StreamingResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id),
                              media_type="text/event-stream", headers=_SSE_HEADERS)
 
@@ -2037,6 +2102,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     model = tier_model(tier)
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "build")
+    new_images = _turn_images(db, user, req, req.text or "")
     prior = None if req.fresh else chat_store.latest_files(db, msgs)
     rebuilt_from_plan = False
     if prior:
@@ -2061,18 +2127,27 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         for role, kind, content in record:
             if kind == "text":
                 _set_title_if_new(conv, content)
-            chat_store.add_message(db, conv.id, role, kind, content)
+            message = chat_store.add_message(db, conv.id, role, kind, content)
+            if kind == "text" and new_images:
+                image_store.attach(db, new_images, conv.id, message.id)
+        # The screenshots sent since the thread's last delivered build: the
+        # ones just attached, or the ones a plan was made from.
+        images = image_store.images_for_turn(db, chat_store.messages_for(db, conv.id))
+        extra = {"images": _image_payload(images)} if images else {}
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
-            events = stream_edit_script(prior, plan, req.framework, model=model)
+            events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
         else:
-            events = stream_generate_script(plan, req.framework, "", model=model)
+            events = stream_generate_script(plan, req.framework, "", model=model, **extra)
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
-                        "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan}
+                        "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan,
+                        "images": len(images)}
+        on_finish, on_abort = _with_images_done(db, [i.id for i in images],
+                                                _chat_on_finish(db, user.id, pending_id, "build"),
+                                                _chat_on_abort(db, pending_id))
         return StreamingResponse(
             _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(db, user.id, pending_id, "build"),
-                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
+                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images)),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
@@ -2203,6 +2278,9 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     if req.action not in ("plan", "build", "convert", "fix"):
         raise HTTPException(status_code=400, detail="action must be 'plan', 'build', 'convert' or 'fix'")
+    if req.image_ids and req.action not in ("plan", "build"):
+        raise HTTPException(status_code=400, detail={
+            "error": "bad_images", "message": "Screenshots go with a Generate message. Nothing was charged."})
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
