@@ -11,7 +11,10 @@ Pure config + math — no I/O, no model calls — so it stays unit-testable.
 """
 from __future__ import annotations
 
+from math import ceil
 from typing import Optional
+
+from pricing import COST_FLOOR_PER_CREDIT
 
 # Tier key → Anthropic model + credit cost + output-token ceiling + effort.
 #   standard  → Sonnet 5.5 at low effort. MUST stay 1 credit. Moved from
@@ -231,3 +234,121 @@ def usage_cost_usd(model: Optional[str], usage: Optional[dict]) -> float:
         + usage.get("cache_read_input_tokens", 0) * p["cache_read"]
         + usage.get("cache_creation_input_tokens", 0) * p["cache_write"]
     ) / 1_000_000.0
+
+
+# ─── Fix my script (2026-10-08) ───────────────────────────────────────────────
+#
+# A fix repairs the user's own resource from its console error. It is priced by
+# the size of the code sent to the model — the UTF-8 bytes of its .lua/.js/
+# .html/.css/.json files (fix_input.prepare_fix_files counts them) — and runs on
+# the tier's model and effort: Standard (Sonnet 5.5) or RPForge 2.0 (Opus 5.5).
+# Advanced has no fix. The model answers with SEARCH/REPLACE edits of the files
+# it changes (fix_edits), so its output is small next to its input.
+#
+# `max_tokens` is the fix's own output budget, shared with its one correction
+# retry like a build's. Both are sized against the cost floor: the worst FIRST
+# call of every price row (the biggest code its bracket allows, the longest
+# error and note, a cold cache, the whole budget) costs at most
+# COST_FLOOR_PER_CREDIT per credit (tests/test_pricing.py), and the retry only
+# gets the output tokens that keep the real spend so far plus its own worst case
+# under the same line (fix_retry_max_tokens). A 250 KB resource is ~125k input
+# tokens, so on Standard a retry of a big fix is often skipped rather than paid
+# for twice.
+FIX_MAX_CODE_BYTES = 250_000
+FIX_TIERS = {
+    "standard": {"brackets": ((60_000, 1), (FIX_MAX_CODE_BYTES, 2)), "max_tokens": 16384},
+    "pro":      {"brackets": ((60_000, 4), (FIX_MAX_CODE_BYTES, 6)), "max_tokens": 49152},
+}
+# Code tokenizes at ~2.5 bytes a token on the Sonnet/Opus 5.5 tokenizer
+# (count_tokens over this repo's resources, 2026-10-08; the densest file, a
+# config table, was 2.06). Worst-case math uses 2.0.
+FIX_BYTES_PER_TOKEN = 2.0
+# What a fix request adds around the code, in bytes: an 8000-character error
+# and a 2000-character note (2 bytes a character: Cyrillic), the numbered lines
+# the error points at, the list of files not sent and the headers.
+FIX_REQUEST_EXTRA_BYTES = 2 * 8000 + 2 * 2000 + 8000
+# The fix system prompt's ceiling (ai/prompts/scriptforge_fix.md plus the
+# framework's profile and API reference); test_fix_chat checks every framework.
+FIX_SYSTEM_PROMPT_MAX_BYTES = 24_000
+# The correction turn's own text (the problems found, the instruction).
+FIX_RETRY_PROMPT_TOKENS = 1500
+
+
+def _fix_tier(name: Optional[str]) -> dict:
+    key = (name or "").strip().lower()
+    if key not in FIX_TIERS:
+        raise ValueError(f"tier '{key}' does not offer fixes")
+    return FIX_TIERS[key]
+
+
+def fix_tier_keys() -> tuple:
+    """Tiers that offer Fix my script, cheapest first."""
+    return tuple(FIX_TIERS)
+
+
+def fix_brackets(name: Optional[str]) -> "list[dict]":
+    """[{max_bytes, credits}] for a tier's fixes, smallest first; [] for a tier
+    without fixes (the /models/tiers catalog sends null for those)."""
+    cfg = FIX_TIERS.get((name or "").strip().lower())
+    return [{"max_bytes": b, "credits": c} for b, c in cfg["brackets"]] if cfg else []
+
+
+def fix_credits(name: Optional[str], code_bytes: int) -> int:
+    """Credits a fix of `code_bytes` bytes of code costs on tier `name`.
+    ValueError for a tier without fixes, a negative size or code over
+    FIX_MAX_CODE_BYTES — callers refuse those before any hold."""
+    cfg = _fix_tier(name)
+    if code_bytes < 0:
+        raise ValueError("code size can't be negative")
+    for max_bytes, credits in cfg["brackets"]:
+        if code_bytes <= max_bytes:
+            return credits
+    raise ValueError(f"{code_bytes} bytes of code is over the {FIX_MAX_CODE_BYTES}-byte limit")
+
+
+def fix_max_tokens(name: Optional[str]) -> int:
+    """The fix's output budget, shared with its correction retry."""
+    return _fix_tier(name)["max_tokens"]
+
+
+def fix_request_tokens(code_bytes: int) -> int:
+    """Worst-case input tokens of a fix request carrying `code_bytes` of code."""
+    return ceil((code_bytes + FIX_REQUEST_EXTRA_BYTES) / FIX_BYTES_PER_TOKEN)
+
+
+def fix_first_call_worst_usd(name: Optional[str], code_bytes: int, system_bytes: int) -> float:
+    """The most a fix's first call can cost: the system prompt written to a cold
+    cache, the whole request at the input price and the whole output budget."""
+    _fix_tier(name)
+    price = PRICING[tier_model(name)]
+    system = ceil(system_bytes / FIX_BYTES_PER_TOKEN)
+    return (system * price["cache_write"] + fix_request_tokens(code_bytes) * price["input"]
+            + fix_max_tokens(name) * price["output"]) / 1_000_000.0
+
+
+def fix_cost_limit_usd(credits: int, usd_to_eur: float) -> float:
+    """What a fix charged `credits` may spend in USD: COST_FLOOR_PER_CREDIT (EUR)
+    for each credit, converted at `usd_to_eur`."""
+    return credits * COST_FLOOR_PER_CREDIT / usd_to_eur
+
+
+def fix_retry_max_tokens(name: Optional[str], limit_usd: float, spent_usd: float,
+                         first_usage: Optional[dict]) -> Optional[int]:
+    """max_tokens for a fix's correction retry, or None to skip it.
+
+    Budget: like a build's retry, it gets what the first call left of the fix
+    budget, and only when that is at least what the first call wrote (it
+    answers again in full). Cost: the retry's worst case — its whole input at
+    the input price (the first request again, the first answer, the correction
+    turn) plus every token it may write — must keep the real spend so far under
+    `limit_usd` (fix_cost_limit_usd). The smaller of the two wins."""
+    usage = first_usage or {}
+    budget = fix_max_tokens(name)
+    used = usage.get("output_tokens") or budget // 2
+    price = PRICING[tier_model(name)]
+    retry_input = (usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
+                   + usage.get("cache_creation_input_tokens", 0) + used + FIX_RETRY_PROMPT_TOKENS)
+    room_usd = limit_usd - spent_usd - retry_input * price["input"] / 1_000_000.0
+    by_cost = int(room_usd * 1_000_000.0 / price["output"]) if room_usd > 0 else 0
+    allowed = min(budget - used, by_cost)
+    return allowed if allowed >= used else None

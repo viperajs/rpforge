@@ -550,5 +550,86 @@ class AdminCostsTest(unittest.TestCase):
         self.assertAlmostEqual(adv["revenue_eur"], 1.44, places=3)  # 4 credits × €0.36 blended
 
 
+# ─── Fix my script: prices, budgets and the retry's cost guard ────────────────
+
+class FixPricingTest(unittest.TestCase):
+    """Fix prices live in model_tiers (2026-10-08): Standard 1 credit up to
+    60 KB of code and 2 up to 250 KB, RPForge 2.0 4 / 6. Advanced has no fix."""
+
+    def test_brackets(self):
+        cases = {("standard", 0): 1, ("standard", 60_000): 1, ("standard", 60_001): 2,
+                 ("standard", 250_000): 2, ("pro", 1): 4, ("pro", 60_000): 4,
+                 ("pro", 60_001): 6, ("pro", 250_000): 6}
+        for (tier, size), credits in cases.items():
+            self.assertEqual(model_tiers.fix_credits(tier, size), credits, (tier, size))
+
+    def test_over_the_cap_or_no_fix_tier_raises(self):
+        self.assertEqual(model_tiers.FIX_MAX_CODE_BYTES, 250_000)
+        for tier, size in (("standard", 250_001), ("pro", 10**7), ("advanced", 10),
+                           ("", 10), ("premium", 10), ("standard", -1)):
+            with self.assertRaises(ValueError, msg=(tier, size)):
+                model_tiers.fix_credits(tier, size)
+
+    def test_fix_tiers_and_their_models(self):
+        self.assertEqual(model_tiers.fix_tier_keys(), ("standard", "pro"))
+        self.assertEqual(model_tiers.fix_brackets("standard"),
+                         [{"max_bytes": 60_000, "credits": 1}, {"max_bytes": 250_000, "credits": 2}])
+        self.assertEqual(model_tiers.fix_brackets("pro"),
+                         [{"max_bytes": 60_000, "credits": 4}, {"max_bytes": 250_000, "credits": 6}])
+        self.assertEqual(model_tiers.fix_brackets("advanced"), [])
+        self.assertEqual(model_tiers.fix_max_tokens("standard"), 16384)
+        self.assertEqual(model_tiers.fix_max_tokens("pro"), 49152)
+
+    def test_catalog_exposes_fix_prices(self):
+        catalog = TestClient(main.app).get("/models/tiers").json()
+        self.assertEqual(catalog["standard"]["fix"], model_tiers.fix_brackets("standard"))
+        self.assertEqual(catalog["pro"]["fix"], model_tiers.fix_brackets("pro"))
+        self.assertIsNone(catalog["advanced"]["fix"])
+        self.assertEqual(catalog["standard"]["credits"], 1)        # the build price is untouched
+
+
+class FixRetryGuardTest(unittest.TestCase):
+    """The one correction retry of a fix runs only with an output budget that
+    keeps the whole generation under credits × COST_FLOOR_PER_CREDIT."""
+
+    def _first(self, tier, code_bytes, output):
+        system = model_tiers.FIX_SYSTEM_PROMPT_MAX_BYTES / model_tiers.FIX_BYTES_PER_TOKEN
+        request = model_tiers.fix_request_tokens(code_bytes)
+        return {"input_tokens": int(request), "output_tokens": output,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": int(system)}
+
+    def test_retry_never_pushes_a_fix_over_its_limit(self):
+        for tier in model_tiers.fix_tier_keys():
+            model = model_tiers.tier_model(tier)
+            price = model_tiers.PRICING[model]
+            for row in model_tiers.fix_brackets(tier):
+                limit = row["credits"] * 0.30 / 0.86
+                for output in range(500, model_tiers.fix_max_tokens(tier) + 1, 500):
+                    usage = self._first(tier, row["max_bytes"], output)
+                    spent = model_tiers.usage_cost_usd(model, usage)
+                    retry = model_tiers.fix_retry_max_tokens(tier, limit, spent, usage)
+                    if retry is None:
+                        continue
+                    retry_input = (usage["input_tokens"] + usage["cache_creation_input_tokens"]
+                                   + output + model_tiers.FIX_RETRY_PROMPT_TOKENS)
+                    total = spent + (retry_input * price["input"] + retry * price["output"]) / 1e6
+                    self.assertLessEqual(total, limit + 1e-9, (tier, row, output))
+                    self.assertGreaterEqual(retry, output, (tier, row, output))
+                    self.assertLessEqual(output + retry, model_tiers.fix_max_tokens(tier))
+
+    def test_small_first_answer_gets_a_retry(self):
+        usage = self._first("standard", 20_000, 3000)
+        spent = model_tiers.usage_cost_usd("claude-sonnet-5-5", usage)
+        self.assertIsNotNone(model_tiers.fix_retry_max_tokens("standard", 0.30 / 0.86, spent, usage))
+
+    def test_no_retry_once_the_money_is_spent(self):
+        usage = self._first("standard", 60_000, 9000)
+        self.assertIsNone(model_tiers.fix_retry_max_tokens("standard", 0.30 / 0.86, 0.34, usage))
+
+    def test_no_retry_when_the_rest_of_the_budget_is_smaller_than_the_first_answer(self):
+        usage = self._first("pro", 1000, 30_000)
+        self.assertIsNone(model_tiers.fix_retry_max_tokens("pro", 100.0, 0.0, usage))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

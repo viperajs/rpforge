@@ -64,7 +64,7 @@ from rate_limit import (
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
-    tier_accepts_trial, usage_cost_usd,
+    tier_accepts_trial, usage_cost_usd, fix_brackets,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -2142,10 +2142,12 @@ async def get_credits(current_user: User = Depends(get_current_user)):
 async def model_tiers():
     """Public ScriptForge tier catalog so the frontend renders the model selector
     (labels + credit costs) and maps a stored model id back to its tier from one
-    source of truth. `trial` says whether tester-trial credits can pay for it."""
+    source of truth. `trial` says whether tester-trial credits can pay for it.
+    `fix` is the tier's Fix my script price by code size ([{max_bytes,
+    credits}], smallest first), or null when the tier has no fix."""
     return {
         key: {"credits": t["credits"], "label": t["label"], "model": t["model"],
-              "trial": tier_accepts_trial(key)}
+              "trial": tier_accepts_trial(key), "fix": fix_brackets(key) or None}
         for key, t in TIERS.items()
     }
 
