@@ -307,6 +307,40 @@ end""")
 end""")
         self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
 
+    def test_sql_constant_derived_from_config_is_not_flagged(self):
+        # A generated qb-inventory replacement (2026-10-08): a column name from
+        # Config, checked and defaulted once at the top — twice reported high.
+        files = resource("""local COLUMN = (type(Config.InventoryColumn) == 'string' and Config.InventoryColumn:match('^[%w_]+$')) and Config.InventoryColumn or 'inventory'
+local TABLE = Config.StashTable or 'stashes'
+local function flush(cid, items)
+    MySQL.prepare(('UPDATE players SET %s = ? WHERE citizenid = ?'):format(COLUMN), { json.encode(items), cid })
+end
+local function load(cid)
+    return MySQL.single.await(('SELECT %s AS inv FROM players WHERE citizenid = ?'):format(COLUMN), { cid })
+end
+local function stash(id)
+    return MySQL.single.await('SELECT * FROM ' .. TABLE .. ' WHERE id = ?', { id })
+end
+local function inline(id)
+    return MySQL.single.await('SELECT * FROM ' .. (Config.StashTable or 'stashes') .. ' WHERE id = ?', { id })
+end""")
+        self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
+
+    def test_sql_name_that_is_not_a_server_constant_is_flagged(self):
+        for label, server in (
+            ("reassigned", """local TABLE = 'stashes'
+RegisterNetEvent('x:table', function(name) TABLE = name end)
+local function load(id) return MySQL.single.await('SELECT * FROM ' .. TABLE .. ' WHERE id = ?', { id }) end"""),
+            ("shadowed by a parameter", """local COLUMN = 'inventory'
+RegisterNetEvent('x:load', function(COLUMN)
+    MySQL.single.await(('SELECT %s FROM players WHERE citizenid = ?'):format(COLUMN), { 'a' })
+end)"""),
+            ("from a call", """local who = GetPlayerName(1)
+local function load() return MySQL.single.await("SELECT * FROM players WHERE name = '" .. who .. "'") end"""),
+        ):
+            with self.subTest(label):
+                self.assertIn("sql-string-concat", [r[0] for r in rules(resource(server))])
+
     def test_sql_placeholders_are_clean(self):
         files = resource("""RegisterNetEvent('x:y', function(title)
     MySQL.query('SELECT * FROM t WHERE title = ?', { title })

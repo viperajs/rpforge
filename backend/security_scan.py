@@ -170,8 +170,9 @@ RULES: "dict[str, dict]" = {
         "title": "SQL query built by string concatenation",
         "detect": (
             "A MySQL.* / exports.oxmysql / ghmattimysql / mysql-async query string is built "
-            "with `..` or string.format from values other than literals and server Config "
-            "(a configured table name cannot be a placeholder). Critical when a "
+            "with `..` or string.format from values other than literals, server Config and "
+            "what is computed from them alone, file constants included (a configured table "
+            "or column name cannot be a placeholder). Critical when a "
             "client-supplied value is spliced in, high otherwise."
         ),
         "fix_hint": (
@@ -2049,6 +2050,7 @@ def _file_level_findings(f: LuaFile, files: "list[LuaFile]", manifest: Optional[
                 if is_call(value) and final_name(value) == "GetCurrentResourceName":
                     resource_vars.add(name)
     sql_bound: "dict[str, Node]" = {}
+    consts = _server_constants(f.ast)
     for n in walk(f.ast):
         if n.kind == "Local":
             for name, value in zip(n.names, n.values):
@@ -2113,7 +2115,7 @@ def _file_level_findings(f: LuaFile, files: "list[LuaFile]", manifest: Optional[
             query = n.args[0]
             if query.kind == "Name" and query.name in sql_bound:
                 query = sql_bound[query.name]
-            if _dynamic_string(query):
+            if _dynamic_string(query, consts):
                 out.append(_finding("sql-string-concat", f.name, n.line,
                                     f"{call_name(n)} builds its query by concatenation — use ? placeholders.",
                                     "high"))
@@ -2130,16 +2132,88 @@ def _is_sql_call(n: Node) -> bool:
     return (final_name(n) or "") not in ("ready", "Ready")
 
 
-def _static_part(e: Node) -> bool:
-    """Literals and server configuration (Config.Table) — a configured table
-    name cannot be a ? placeholder, and the server owns it."""
-    while e.kind == "Paren":
-        e = e.expr
-    return e.kind in ("String", "Number") or (e.kind == "Index" and base_name(e) == "Config")
+# Builtins whose result is made of their arguments alone.
+_PURE_CALLS = {"type", "tostring", "tonumber", "string.format", "string.lower", "string.upper",
+               "string.match", "string.gsub", "string.sub"}
 
 
-def _dynamic_string(e: Optional[Node]) -> bool:
-    """A string expression assembled from non-literal, non-config parts."""
+def _static_part(e: Optional[Node], consts: "frozenset[str]" = frozenset()) -> bool:
+    """Literals, server configuration (Config.Table) and what is computed from
+    them alone — `Config.Table or 'stashes'`, a configured column name checked
+    with :match and defaulted, a file constant holding one (_server_constants).
+    A configured table or column name cannot be a ? placeholder, and the
+    server owns it."""
+    stack = [e]
+    while stack:
+        e = stack.pop()
+        if e is None:
+            return False
+        while e.kind == "Paren":
+            e = e.expr
+        k = e.kind
+        if k in ("String", "Number", "Hash", "True", "False", "Nil"):
+            continue
+        if k == "Name":
+            if e.name not in consts:
+                return False
+        elif k == "Index":
+            if base_name(e) != "Config":
+                return False
+        elif k == "BinOp":
+            stack.extend([e.left, e.right])
+        elif k == "UnOp":
+            stack.append(e.operand)
+        elif k == "Method":
+            stack.append(e.obj)
+            stack.extend(e.args)
+        elif k == "Call" and call_name(e) in _PURE_CALLS:
+            stack.extend(e.args)
+        else:
+            return False
+    return True
+
+
+def _server_constants(ast: Node) -> "frozenset[str]":
+    """Names every binding of which, anywhere in the file, is a `local` holding
+    a _static_part value. A parameter, loop variable, function or assignment
+    of the same name keeps it out — client data could reach it there."""
+    values: "dict[str, list[Optional[Node]]]" = {}
+    for n in walk(ast):
+        k = n.kind
+        if k == "Local":
+            for i, name in enumerate(n.names):
+                value = None if n.unpack or i >= len(n.values) else n.values[i]
+                values.setdefault(name, []).append(value)
+        bound = []
+        if k == "Assign":
+            bound = [t.name for t in n.targets if t.kind == "Name"]
+        elif k == "CompoundAssign" and n.target.kind == "Name":
+            bound = [n.target.name]
+        elif k == "Function":
+            bound = list(n.params)
+        elif k == "Fornum":
+            bound = [n.var]
+        elif k == "Forin":
+            bound = list(n.names)
+        elif k == "LocalFunction":
+            bound = [n.name]
+        elif k == "FunctionDecl" and n.target.kind == "Name":
+            bound = [n.target.name]
+        for name in bound:
+            values.setdefault(name, []).append(None)
+    consts: "set[str]" = set()
+    grew = True
+    while grew:
+        grew = False
+        for name, bindings in values.items():
+            if name not in consts and all(_static_part(v, frozenset(consts)) for v in bindings):
+                consts.add(name)
+                grew = True
+    return frozenset(consts)
+
+
+def _dynamic_string(e: Optional[Node], consts: "frozenset[str]" = frozenset()) -> bool:
+    """A string expression assembled from parts that are not _static_part."""
     if e is None:
         return False
     while e.kind == "Paren":
@@ -2155,11 +2229,11 @@ def _dynamic_string(e: Optional[Node]) -> bool:
                 stack.extend([x.left, x.right])
             else:
                 parts.append(x)
-        return not all(_static_part(p) for p in parts)
+        return not all(_static_part(p, consts) for p in parts)
     if is_call(e) and final_name(e) == "format":
         if e.kind == "Method":   # ('...'):format(x)
-            return not all(_static_part(arg) for arg in e.args)
-        return not all(_static_part(arg) for arg in e.args[1:])
+            return not all(_static_part(arg, consts) for arg in e.args)
+        return not all(_static_part(arg, consts) for arg in e.args[1:])
     return False
 
 

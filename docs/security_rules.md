@@ -105,7 +105,7 @@ shared with the static validator). Findings never block delivery on their own.
 ## `sql-string-concat`
 
 - **Severity:** critical (stage: security)
-- **Detect:** A MySQL.* / exports.oxmysql / ghmattimysql / mysql-async query string is built with `..` or string.format from values other than literals and server Config (a configured table name cannot be a placeholder). Critical when a client-supplied value is spliced in, high otherwise.
+- **Detect:** A MySQL.* / exports.oxmysql / ghmattimysql / mysql-async query string is built with `..` or string.format from values other than literals, server Config and what is computed from them alone, file constants included (a configured table or column name cannot be a placeholder). Critical when a client-supplied value is spliced in, high otherwise.
 - **Fix:** Use ? placeholders and pass values in the parameter table: MySQL.query.await('SELECT * FROM t WHERE id = ?', { id }).
 - **Source:** https://overextended.dev/oxmysql/placeholders
 
