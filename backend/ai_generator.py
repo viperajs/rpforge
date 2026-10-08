@@ -36,7 +36,7 @@ from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
 from model_tiers import (
     model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model,
-    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd,
+    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -320,15 +320,56 @@ def screenshot_names(raw: str) -> "list[str]":
     return list(dict.fromkeys(names))
 
 
-def copied_screenshot_names(files: "list[dict]", names: "list[str]") -> "list[str]":
+# Names that belong to FiveM itself — frameworks, their resources, the platform
+# — which the code needs whatever a screenshot shows: a store banner reading
+# "QBCore | ESX" made every QBCore build fail the check. Compared without case,
+# spaces or punctuation; `qb-*`, `qbx_*`, `ox_*`, `es_*`/`esx_*` resources too.
+_PLATFORM_NAMES = frozenset({
+    "qbcore", "qb", "qbox", "qbx", "qbxcore", "esx", "esxlegacy", "esextended", "vrp", "ndcore", "oxcore",
+    "oxlib", "oxmysql", "mysqlasync", "polyzone", "pmavoice", "fivem", "cfx", "cfxre", "redm", "gta", "gtav",
+    "gta5", "gtaonline", "grandtheftauto", "lua", "nui", "tebex",
+})
+_PLATFORM_RESOURCE_RE = re.compile(r"^(?:qb|qbx|ox|es|esx|nd)[-_][A-Za-z0-9]", re.IGNORECASE)
+# Businesses and places of the game world: servers name their jobs, shops,
+# items and blips after them (a Burger Shot job is 'burgershot' everywhere).
+_GAME_WORLD_NAMES = frozenset({
+    "burgershot", "beanmachine", "cluckinbell", "pizzathis", "tacobomb", "upnatom", "popsdiner", "tequilala",
+    "vanillaunicorn", "bahamamamas", "yellowjack", "henhouse", "pearls", "ltd", "ltdgasoline", "247",
+    "twentyfourseven", "robsliquor", "ammunation", "binco", "suburban", "ponsonbys", "lossantoscustoms",
+    "lscustoms", "bennys", "bennysoriginalmotorworks", "premiumdeluxemotorsport", "pdm", "legendarymotorsport",
+    "sandersmotorcycles", "fleeca", "mazebank", "pacificstandard", "blainecountysavings", "lifeinvader",
+    "weazelnews", "downtowncabco", "gopostal", "postop", "globeoil", "xero", "ron", "sprunk", "ecola",
+    "pisswasser", "cherenkov", "pillbox", "pillboxhill", "pillboxmedical", "missionrow", "sandyshores",
+    "paletobay", "lossantos", "sanandreas", "blainecounty", "vinewood", "delperro", "vespucci", "rockfordhills",
+    "grovestreet", "cayoperico", "diamondcasino", "lspd", "lssd", "bcso", "sasp", "fib", "iaa", "noose",
+    "merryweather", "bugstars", "digitalden",
+})
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _name_pattern(name: str):
+    """`name` as a whole word — also written together, with underscores or
+    with dashes (MEGA MART → megamart, mega_mart, mega-mart)."""
+    variants = {name, re.sub(r"\s+", "", name), re.sub(r"\s+", "_", name), re.sub(r"\s+", "-", name)}
+    return re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])" for v in variants),
+                      re.IGNORECASE)
+
+
+def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "") -> "list[str]":
     """Validation errors for each screenshot name found in a file's content or
-    path — also written together, with underscores or with dashes
-    (MEGA MART → megamart, mega_mart, mega-mart)."""
+    path — except names the user wrote themselves (`own_words`) and FiveM's
+    own: frameworks and resources, and the game world's businesses and places."""
     errors = []
     for name in names:
-        variants = {name, re.sub(r"\s+", "", name), re.sub(r"\s+", "_", name), re.sub(r"\s+", "-", name)}
-        pattern = re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])" for v in variants),
-                             re.IGNORECASE)
+        plain = _plain(name)
+        if plain in _PLATFORM_NAMES or plain in _GAME_WORLD_NAMES or _PLATFORM_RESOURCE_RE.match(name):
+            continue
+        pattern = _name_pattern(name)
+        if own_words and pattern.search(own_words):
+            continue
         hits = [f["name"] for f in files
                 if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
         if hits:
@@ -917,12 +958,15 @@ async def _complete_validated(
     description: str = "",
     external_files: "tuple[str, ...]" = (),
     screenshot: bool = False,
+    own_words: str = "",
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
 
     `screenshot`: the build was sent screenshots, so a name it said it read in
-    them (SCREENSHOT NAMES) that turns up in the files is a validation error.
+    them (SCREENSHOT NAMES) that turns up in the files is a validation error —
+    unless the user wrote that name themselves (`own_words`: their messages in
+    the thread) or it is FiveM's own (copied_screenshot_names).
 
     Verification (verify_pipeline) runs after the static validator: Lua compile
     check + lint, security rules, manifest/framework checks, and the optional
@@ -953,7 +997,7 @@ async def _complete_validated(
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
                                    description=description, external_files=external_files)
-    errors += copied_screenshot_names(files, names)
+    errors += copied_screenshot_names(files, names, own_words)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
@@ -970,24 +1014,32 @@ async def _complete_validated(
             {"role": "assistant", "content": raw},
             {"role": "user", "content": _correction_message(errors + blocking, findings)},
         ]
-        retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
-                                                                         max_tokens=retry_budget)
-        _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
-        retry_files, retry_installation = parse_script_output(retry_raw)
-        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework,
-                                             description=description, external_files=external_files)
-        if screenshot:
-            names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
-            retry_errors += copied_screenshot_names(retry_files, names)
-        retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
-        first_report = report
-        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
-        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest,
-                                     external_files)
-        if retry_score <= first_score:
-            raw, truncated, files, errors, report = retry_raw, retry_truncated, retry_files, retry_errors, retry_report
-            installation = retry_installation
-            blocking = verify_pipeline.blocking_errors(report)
+        try:
+            retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
+                                                                             max_tokens=retry_budget)
+        except Exception:
+            # The first output stands: delivered when it only had findings,
+            # refused below (with the first call's usage) when it can't run.
+            logger.exception("ScriptForge correction retry failed; judging the first output alone")
+        else:
+            _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
+            retry_files, retry_installation = parse_script_output(retry_raw)
+            retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
+                                                 framework=framework, description=description,
+                                                 external_files=external_files)
+            if screenshot:
+                names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
+                retry_errors += copied_screenshot_names(retry_files, names, own_words)
+            retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
+            first_report = report
+            first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
+            retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report,
+                                         require_fxmanifest, external_files)
+            if retry_score <= first_score:
+                raw, truncated, files, errors, report = (retry_raw, retry_truncated, retry_files, retry_errors,
+                                                         retry_report)
+                installation = retry_installation
+                blocking = verify_pipeline.blocking_errors(report)
         if errors or blocking:
             logger.warning("ScriptForge validation still failing after retry: %s", errors + blocking)
     elif errors or blocking:
@@ -1049,14 +1101,15 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
 
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
-                         resolved_framework: str, description: str, model: str, screenshot: bool = False) -> dict:
+                         resolved_framework: str, description: str, model: str, screenshot: bool = False,
+                         own_words: str = "") -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
-                                        description=description, screenshot=screenshot)
+                                        description=description, screenshot=screenshot, own_words=own_words)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses.
     if checked["truncated"]:
@@ -1105,7 +1158,7 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
-                         nui: bool = False, images: bool = False):
+                         nui: bool = False, images: bool = False, own_words: str = ""):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, then run the same parse/validate/completeness gate
     as the non-streaming path and yield one ('done', result)."""
@@ -1116,14 +1169,15 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
-        extra = {"screenshot": True} if images else {}
+        extra = {"screenshot": True, "own_words": own_words} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
                                       **extra)
         yield "done", result
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
-                                 model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None):
+                                 model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
+                                 own_words: str = ""):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, then exactly one
     ('done', result) — result has the same shape generate_script returns. Raises
@@ -1132,12 +1186,14 @@ async def stream_generate_script(description: str, framework: str, features: str
     checks, runs silently via _finish_script — not streamed live.
 
     `images` ([{media_type, data}]): screenshots of the UI to rebuild — sent as
-    image blocks before the text, with SCREENSHOT_RULE and the NUI design module."""
+    image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
+    `own_words`: what the user wrote in the thread — names in it are theirs,
+    not copied from a screenshot."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
-                                      description, model, nui=nui, images=bool(images)):
+                                      description, model, nui=nui, images=bool(images), own_words=own_words):
         yield event
 
 
@@ -1186,7 +1242,8 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
-                             model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None):
+                             model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
+                             own_words: str = ""):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
@@ -1200,7 +1257,8 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
-                                      resolved_framework, plan, model, nui=nui, images=bool(images)):
+                                      resolved_framework, plan, model, nui=nui, images=bool(images),
+                                      own_words=own_words):
         yield event
 
 
@@ -1537,10 +1595,15 @@ def build_fix_message(files: "list[dict]", error_text: str, note: str, framework
     if note:
         parts += ["", "The owner's note (follow it where it doesn't conflict with your rules):", note]
     if other_files:
-        shown = ", ".join(other_files[:_FIX_OTHER_FILES_SHOWN])
-        more = f" and {len(other_files) - _FIX_OTHER_FILES_SHOWN} more" if len(other_files) > _FIX_OTHER_FILES_SHOWN else ""
+        shown, size = [], 0
+        for name in other_files[:_FIX_OTHER_FILES_SHOWN]:
+            size += len(name.encode("utf-8")) + 2
+            if size > FIX_OTHER_NAMES_MAX_BYTES:
+                break
+            shown.append(name)
+        more = f" and {len(other_files) - len(shown)} more" if len(other_files) > len(shown) else ""
         parts += ["", f"Also in the resource, not sent (assets, SQL, minified bundles — they exist, never recreate "
-                      f"them): {shown}{more}."]
+                      f"them): {', '.join(shown)}{more}."]
     parts += ["", f"The resource's code ({len(files)} file{'s' if len(files) != 1 else ''}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
@@ -1596,13 +1659,16 @@ def _fix_validation(lf_originals: "list[dict]", lf_after: "list[dict]", changed:
 
 
 async def _judge_fix(raw: str, truncated: bool, originals: "list[dict]", lf_originals: "list[dict]",
-                     framework: str, all_names: "list[str]", original_report: dict, title: str) -> _FixAttempt:
+                     framework: str, other_files: "list[str]", original_report: dict, title: str) -> _FixAttempt:
     parsed = fix_edits.parse_fix_response(raw)
-    applied = fix_edits.apply_fix(originals, parsed)
+    applied = fix_edits.apply_fix(originals, parsed, other_files)
     changed = set(applied.changed) | set(applied.added)
     lf_after = _lf_files(applied.files)
+    all_names = [f["name"] for f in originals] + list(other_files)
     validation = _fix_validation(lf_originals, lf_after, changed, framework, all_names)
-    report = await verify_pipeline.verify(lf_after, framework, validation, title=title)
+    # Never the FXServer boot: this is the user's own server code, nearly all
+    # of it as they sent it, and the boot runs with the operator's license key.
+    report = await verify_pipeline.verify(lf_after, framework, validation, title=title, boot=False)
     findings = fix_edits.new_findings(original_report, report, changed)
     return _FixAttempt(raw, truncated, parsed, applied, validation, report, findings)
 
@@ -1636,13 +1702,13 @@ def _fix_title(files: "list[dict]", source_name: str) -> str:
 
 async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, originals: "list[dict]",
                       framework: str, model: str, tier: str, credits: int, other_files: "list[str]",
-                      error_text: str, source_name: str, system: "list[dict]") -> dict:
+                      error_text: str, source_name: str, system: "list[dict]", name_prefix: str = "") -> dict:
     total_usage = dict(usage or {})
     title = _fix_title(originals, source_name)
-    all_names = [f["name"] for f in originals] + list(other_files)
     lf_originals = _lf_files(originals)
     original_report = await asyncio.to_thread(verify_pipeline.static_report, lf_originals, framework, [], title)
-    attempt = await _judge_fix(raw, truncated, originals, lf_originals, framework, all_names, original_report, title)
+    attempt = await _judge_fix(raw, truncated, originals, lf_originals, framework, other_files, original_report,
+                               title)
     first = None
     if (attempt.problems or attempt.findings) and not truncated:
         limit = fix_cost_limit_usd(credits, admin_metrics.USD_TO_EUR)
@@ -1655,14 +1721,20 @@ async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, or
                            attempt.problems or [f["rule"] for f in attempt.findings])
             retry_messages = messages + [{"role": "assistant", "content": raw},
                                          {"role": "user", "content": _fix_correction(attempt)}]
-            retry_raw, retry_truncated, retry_usage = await _claude_complete(
-                retry_messages, model=model, max_tokens=retry_budget, system=system)
-            _add_usage(total_usage, retry_usage)
-            second = await _judge_fix(retry_raw, retry_truncated, originals, lf_originals, framework, all_names,
-                                      original_report, title)
-            first = attempt
-            if second.score() <= attempt.score():
-                attempt = second
+            try:
+                retry_raw, retry_truncated, retry_usage = await _claude_complete(
+                    retry_messages, model=model, max_tokens=retry_budget, system=system)
+            except Exception:
+                # The first answer stands: delivered when it only had findings,
+                # refused below (with the first call's usage) when it can't be.
+                logger.exception("fix correction retry failed; judging the first answer alone")
+            else:
+                _add_usage(total_usage, retry_usage)
+                second = await _judge_fix(retry_raw, retry_truncated, originals, lf_originals, framework,
+                                          other_files, original_report, title)
+                first = attempt
+                if second.score() <= attempt.score():
+                    attempt = second
 
     if attempt.truncated:
         raise UnusableOutputError("the model reached its output limit before the fix was complete",
@@ -1684,15 +1756,22 @@ async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, or
     files = [{"name": f["name"], "language": _FIX_LANGUAGES.get(fix_input._ext(f["name"]), "lua"),
               "content": f["content"], "encoding": f.get("encoding") or "utf-8"} for f in applied.files]
     unchanged = len(originals) - len(applied.changed)
+    # The notes sit at the resource's root and name its files from there.
     notes = build_fix_notes(title, framework, summary, changes, error_text, verification, unchanged, len(other_files))
+    files.append({**notes, "encoding": "utf-8"})
+    if name_prefix:
+        # The names as the request sent them: prepare_fix_files stripped a
+        # wrapper folder for the fixer and the checks.
+        changes = fix_edits.unified_diffs(originals, applied, name_prefix=name_prefix)
+        files = [{**f, "name": name_prefix + f["name"]} for f in files]
     return {
         "kind":              "fix",
         "title":             title,
         "framework":         framework,
         "summary":           summary,
         "changes":           changes,
-        "files":             files + [{**notes, "encoding": "utf-8"}],
-        "notes_file":        FIX_NOTES_NAME,
+        "files":             files,
+        "notes_file":        name_prefix + FIX_NOTES_NAME,
         "unchanged_count":   unchanged,
         "other_files_count": len(other_files),
         "source_name":       source_name,
@@ -1708,13 +1787,14 @@ async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, or
 
 async def stream_fix_script(files: "list[dict]", error_text: str, note: str, framework: str, *,
                             model: str, tier: str, credits: int, other_files: "list[str]" = (),
-                            detected_reason: str = "", source_name: str = ""):
+                            detected_reason: str = "", source_name: str = "", name_prefix: str = ""):
     """Fix my script for SSE: yields ('chunk', str) and ('file_start', {name,
     index, total}) as the fixer writes, then one ('done', result). `files` are
     fix_input.prepare_fix_files' output (the resource's own BOM and line
-    endings); `credits` is what the user is charged — the retry's cost guard
-    keeps the spend under it. Raises UnusableOutputError when the fix can't be
-    delivered (never charged)."""
+    endings); `name_prefix` the wrapper folder it stripped, put back on every
+    name in the result. `credits` is what the user is charged — the retry's
+    cost guard keeps the spend under it. Raises UnusableOutputError when the
+    fix can't be delivered (never charged)."""
     other_files = list(other_files)
     system = fix_system_prompt(framework)
     messages = [{"role": "user", "content": build_fix_message(_lf_files(files), error_text, note, framework,
@@ -1727,7 +1807,7 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
         else:
             yield kind, payload
     result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
-                               other_files, error_text, source_name, system)
+                               other_files, error_text, source_name, system, name_prefix)
     yield "done", result
 
 

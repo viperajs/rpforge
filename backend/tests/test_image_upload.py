@@ -11,7 +11,9 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 import zlib
 from datetime import datetime, timedelta
@@ -23,6 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 from sqlalchemy import create_engine
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -90,9 +93,11 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 413)
 
     def test_decompression_bombs_are_refused_before_decoding(self):
-        for w, h in ((7000, 7000), (30000, 30000)):          # 49 MP: ours; 900 MP: Pillow's own guard
-            with self.assertRaises(ImageRejected, msg=(w, h)):
+        for w, h in ((4097, 4096), (7000, 7000), (30000, 30000)):   # ours; 900 MP: Pillow's own guard
+            with self.assertRaises(ImageRejected, msg=(w, h)) as ctx:
                 process_image(huge_png_header(w, h))
+            self.assertIn("megapixels" if w < 30000 else "too large", str(ctx.exception))
+        self.assertEqual(image_upload.MAX_PIXELS, 4096 * 4096)      # a 5K screen and a 7680×2160 one fit
 
     def test_tiny_images_are_refused(self):
         with self.assertRaises(ImageRejected):
@@ -143,6 +148,80 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(out.data)).mode, "RGBA")
         jpeg = process_image(picture("JPEG"))
         self.assertEqual(Image.open(io.BytesIO(jpeg.data)).mode, "RGB")
+
+    def test_png_orientation_is_applied_too(self):
+        out = process_image(picture("PNG", size=(800, 400), exif=exif_bytes(orientation=8)))
+        self.assertEqual((out.width, out.height), (400, 800))
+        self.assertNotIn(b"SecretCamera", out.data)
+
+    def test_a_phones_multi_picture_jpeg_is_a_jpeg(self):
+        photo = Image.new("RGB", (2400, 1600), (200, 30, 30))
+        depth = Image.new("RGB", (2400, 1600), (30, 200, 30))
+        buf = io.BytesIO()
+        photo.save(buf, "MPO", save_all=True, append_images=[depth], exif=exif_bytes())
+        self.assertEqual(Image.open(io.BytesIO(buf.getvalue())).format, "MPO")
+        out = process_image(buf.getvalue())
+        self.assertEqual((out.media_type, out.width, out.height), ("image/jpeg", 1568, 1045))
+        im = Image.open(io.BytesIO(out.data))
+        self.assertEqual((im.format, getattr(im, "n_frames", 1)), ("JPEG", 1))
+        self.assertGreater(im.getpixel((10, 10))[0], 150)                  # the photo, not the second picture
+        self.assertNotIn(b"SecretCamera", out.data)
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "peak memory is read with getrusage")
+    def test_a_screenshot_at_the_pixel_cap_decodes_without_extra_full_size_copies(self):
+        """The backend is one process in 512 MB and decodes one upload at a time.
+        The first version kept the decoded image, an orientation copy and a mode
+        copy at full size before shrinking: at 16.7 MP a JPEG took 209 MB and an
+        RGBA PNG 238 MB; a 40 MP WebP (a 1 KB file can claim that) about 1 GB.
+        Measured in a fresh process, so nothing this suite allocated counts."""
+        cases = {                       # format: (mode, size at its cap, peak limit in MB)
+            "JPEG": ("RGB", (4096, 4096), 100),         # decoded at a fraction of its size (draft)
+            "PNG": ("RGBA", (4096, 4096), 150),         # decoded in full once, reduced a strip at a time
+            "WEBP": ("RGBA", (4096, 1024), 150),        # libwebp's decoder: a quarter of the pixels
+        }
+        probe = ("import resource, sys\n"
+                 "sys.path.insert(0, sys.argv[1])\n"
+                 "import image_upload\n"
+                 "data = open(sys.argv[2], 'rb').read()\n"
+                 "unit = 1 if sys.platform == 'darwin' else 1024\n"
+                 "before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit\n"
+                 "out = image_upload.process_image(data)\n"
+                 "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit - before, out.width)\n")
+        backend = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+        for fmt, (mode, size, limit_mb) in cases.items():
+            self.assertEqual(size[0] * size[1], image_upload.MAX_PIXELS_BY_FORMAT.get(fmt, image_upload.MAX_PIXELS))
+            with tempfile.NamedTemporaryFile(suffix="." + fmt.lower()) as f:
+                f.write(picture(fmt, size=size, mode=mode))
+                f.flush()
+                done = subprocess.run([sys.executable, "-c", probe, backend, f.name],
+                                      capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            peak, width = (int(v) for v in done.stdout.split())
+            self.assertEqual(width, 1568)
+            self.assertLess(peak / 2**20, limit_mb, f"{fmt}: {peak / 2**20:.0f} MB at the cap")
+
+    def test_webp_has_its_own_pixel_cap(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (4096, 1025), (30, 120, 200)).save(buf, "WEBP")
+        with self.assertRaises(ImageRejected) as ctx:
+            process_image(buf.getvalue())
+        self.assertIn("save it as PNG", str(ctx.exception))
+        self.assertEqual(process_image(picture("PNG", size=(4096, 1025))).width, 1568)
+
+    def test_strip_reduction_matches_the_whole_image_reduce(self):
+        im = Image.new("RGBA", (1000, 700))
+        for x in range(0, 1000, 7):
+            for y in range(0, 700, 5):
+                im.putpixel((x, y), ((x * 3) % 256, (y * 5) % 256, 90, (x + y) % 256))
+        with mock.patch.object(image_upload, "_STRIP_ROWS", 16):         # many strips, a partial last one
+            strips = image_upload._reduce_in_strips(im, 3, "RGBA")
+        whole = im.reduce(3)
+        self.assertEqual(strips.size, whole.size)
+        self.assertEqual(strips.tobytes(), whole.tobytes())
+        palette = im.convert("P", palette=Image.Palette.ADAPTIVE)
+        with mock.patch.object(image_upload, "_STRIP_ROWS", 16):
+            converted = image_upload._reduce_in_strips(palette, 2, "RGB")
+        self.assertEqual(converted.tobytes(), palette.convert("RGB").reduce(2).tobytes())
 
     def test_an_animation_keeps_its_first_frame(self):
         frames = [Image.new("RGB", (200, 100), c) for c in ((255, 0, 0), (0, 255, 0))]
@@ -239,12 +318,61 @@ class UploadEndpointTest(ImageApiBase):
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["detail"]["error"], "email_unverified")
 
-    def test_waiting_screenshots_are_capped(self):
-        for _ in range(image_store.MAX_PENDING_IMAGES):
-            self.assertEqual(self.upload().status_code, 200)
-        r = self.upload()
-        self.assertEqual(r.status_code, 429)
-        self.assertEqual(r.json()["detail"]["error"], "too_many_images")
+    def test_waiting_screenshots_make_room_instead_of_locking_the_user_out(self):
+        """Screenshots left behind by a thread switch or a reload are no longer on
+        screen; refusing new ones left the user nothing to remove for 24 hours."""
+        ids = [self.upload().json()["id"] for _ in range(image_store.MAX_PENDING_IMAGES)]
+        sent = self.upload()
+        self.assertEqual(sent.status_code, 200, sent.text)
+        sent = sent.json()["id"]
+        self.assertEqual(self.client.get(f"/uploads/images/{ids[0]}").status_code, 404)  # the oldest went
+        cid = self.client.post("/chat/conversations", json={}).json()["id"]
+        msg = main.chat_store.add_message(self.db, cid, "user", "text", "a shop UI like this")
+        image_store.attach(self.db, [self.db.get(UploadedImage, sent)], cid, msg.id)    # sent: never evicted
+        newer = [self.upload().json()["id"] for _ in range(2)]        # one fits again, the next makes room
+        self.assertEqual(self.client.get(f"/uploads/images/{ids[1]}").status_code, 404)
+        for image_id in ids[2:] + [sent] + newer:
+            self.assertEqual(self.client.get(f"/uploads/images/{image_id}").status_code, 200, image_id)
+        waiting = (self.db.query(UploadedImage)
+                   .filter(UploadedImage.message_id.is_(None), UploadedImage.deleted_at.is_(None)).count())
+        self.assertEqual(waiting, image_store.MAX_PENDING_IMAGES)
+        self.as_user = self._user("other@test.io")                         # someone else's are untouched
+        self.upload()
+        self.as_user = self.user_id
+        self.assertEqual(self.client.get(f"/uploads/images/{ids[2]}").status_code, 200)
+
+    def test_a_refused_upload_evicts_nothing(self):
+        ids = [self.upload().json()["id"] for _ in range(image_store.MAX_PENDING_IMAGES)]
+        self.assertEqual(self.upload(b"GIF89a" + b"\x00" * 50).status_code, 400)
+        self.assertEqual(self.client.get(f"/uploads/images/{ids[0]}").status_code, 200)
+
+    def test_uploads_decode_one_at_a_time(self):
+        running, most = 0, 0
+        real = image_upload.process_image
+
+        def slow(data):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            import time
+            time.sleep(0.05)
+            running -= 1
+            return real(data)
+
+        async def three():
+            return await asyncio.gather(*(main._process_image_upload(picture()) for _ in range(3)))
+
+        with mock.patch.object(image_upload, "process_image", slow), \
+                mock.patch.object(main, "_image_processing", asyncio.Semaphore(main.IMAGE_PROCESSING_SLOTS)):
+            done = asyncio.run(three())
+        self.assertEqual(len(done), 3)
+        self.assertEqual((main.IMAGE_PROCESSING_SLOTS, most), (1, 1))
+
+    def test_checking_a_screenshot_does_not_read_its_bytes(self):
+        image_id = self.upload().json()["id"]
+        self.db.expire_all()
+        rows = image_store.check_claim(self.db, self.user_id, [image_id])
+        self.assertIn("data", sa_inspect(rows[0]).unloaded)
 
     def test_upload_rate_limit(self):
         with mock.patch.object(rate_limit.image_upload_user_limiter, "limit", 2):
@@ -425,12 +553,37 @@ class ScreenshotNamesTest(unittest.TestCase):
         self.assertIn("sql/mega_mart.sql", errors[0])
         self.assertEqual(ai_generator.copied_screenshot_names(files, []), [])
 
-    def _validate(self, first, retry):
+    def test_fivem_and_game_world_names_are_not_copied_names(self):
+        """A store banner reading "QBCore | ESX", or a Burger Shot menu: the code
+        needs those names whatever the screenshot shows."""
+        files = [{"name": "server.lua", "content": "local QBCore = exports['qb-core']:GetCoreObject()\n"
+                                                   "Config.Job = 'burgershot'\nlib.callback.register('x', f)"},
+                 {"name": "fxmanifest.lua", "content": "shared_script '@ox_lib/init.lua'"},
+                 {"name": "html/index.html", "content": "<h1>Bean Machine</h1><p>Fleeca card</p>"}]
+        names = ["QBCore", "QB-Core", "ox_lib", "ESX", "Burger Shot", "Bean Machine", "Fleeca", "FiveM"]
+        self.assertEqual(ai_generator.copied_screenshot_names(files, names), [])
+        self.assertEqual(len(ai_generator.copied_screenshot_names(files + [
+            {"name": "client.lua", "content": "print('Oxford Market')"}], ["Oxford Market"])), 1)
+
+    def test_a_name_the_user_wrote_is_theirs(self):
+        files = [{"name": "html/index.html", "content": "<h1>Sunset City Market</h1>"}]
+        self.assertEqual(len(ai_generator.copied_screenshot_names(files, ["Sunset City"])), 1)
+        own = "Rebuild this shop for my server, Sunset City RP — the logo should say Sunset City."
+        self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset City"], own), [])
+        self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset City"], "sunset_city rp"), [])
+
+    def _validate(self, first, retry, own_words=""):
         retry_answer = AsyncMockReturning((retry, False, {"output_tokens": 10}))
         with mock.patch.object(ai_generator, "_claude_complete", retry_answer):
             return asyncio.run(ai_generator._complete_validated(
                 [{"role": "user", "content": "x"}], first, False, {"output_tokens": 10},
-                framework="QBCore", model="claude-sonnet-5-5", screenshot=True)), retry_answer
+                framework="QBCore", model="claude-sonnet-5-5", screenshot=True, own_words=own_words)), retry_answer
+
+    def test_the_users_own_name_needs_no_retry(self):
+        first = "SCREENSHOT NAMES: MEGAMART\n\n" + self.RESOURCE.format(name="MEGAMART")
+        result, retry = self._validate(first, "unused", own_words="a MEGAMART shop UI for my server")
+        self.assertEqual(retry.calls, [])
+        self.assertIn("MEGAMART", "".join(f["content"] for f in result["files"]))
 
     RESOURCE = ("=== fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n\n"
                 "=== client.lua ===\nprint('{name} ready')\n")
@@ -462,7 +615,7 @@ class FakeTurns:
     """Stand-ins for the plan/build/edit streams that record what they got."""
 
     def __init__(self):
-        self.calls = []
+        self.calls, self.own_words = [], []
         turns = self
 
         async def plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
@@ -478,13 +631,15 @@ class FakeTurns:
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
                                      {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
 
-        async def build(description, framework, features="", model=None, images=None):
+        async def build(description, framework, features="", model=None, images=None, own_words=""):
             turns.calls.append(("build", images))
+            turns.own_words.append(own_words)
             async for event in result(framework, model):
                 yield event
 
-        async def edit(files, plan, framework, model=None, images=None):
+        async def edit(files, plan, framework, model=None, images=None, own_words=""):
             turns.calls.append(("edit", images))
+            turns.own_words.append(own_words)
             async for event in result(framework, model):
                 yield event
 
@@ -505,6 +660,14 @@ class ChatTurnTest(ImageApiBase):
         body = {"framework": "QBCore", "model": "standard", **body}
         with self.turns.patch():
             return self.client.post(f"/chat/conversations/{self.cid}/message", json=body)
+
+    def test_the_build_hears_what_the_user_wrote(self):
+        image_id = self.upload().json()["id"]
+        self.send(action="plan", text="A Sunset City RP shop like this one", image_ids=[image_id])
+        self.send(action="build", expected_credits=1)
+        self.assertIn("Sunset City RP", self.turns.own_words[-1])
+        self.send(action="build", text="no screenshot this time, just make it green", expected_credits=1)
+        self.assertEqual(self.turns.own_words[-1], "")                       # nothing passed without screenshots
 
     def test_build_with_a_screenshot(self):
         image_id = self.upload(picture("PNG", size=(1200, 700))).json()["id"]
@@ -559,6 +722,15 @@ class ChatTurnTest(ImageApiBase):
         r = self.send(action="build", text="A shop UI with a cart", image_ids=[mine], expected_credits=1)
         self.assertEqual(r.status_code, 400)
 
+    def test_screenshots_need_a_message_not_an_edited_plan(self):
+        image_id = self.upload().json()["id"]
+        r = self.send(action="build", plan="Framework: QBCore\nA snack shop with a cart and a checkout button.",
+                      text="A shop UI like this one", image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "screenshot_needs_text")
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+        self.assertEqual(self.turns.calls, [])
+
     def test_screenshots_only_go_with_generate(self):
         image_id = self.upload().json()["id"]
         for action in ("convert", "fix"):
@@ -594,7 +766,7 @@ class ChatTurnTest(ImageApiBase):
     def test_a_failed_build_keeps_the_screenshots_for_the_next_try(self):
         image_id = self.upload().json()["id"]
 
-        async def failing(description, framework, features="", model=None, images=None):
+        async def failing(description, framework, features="", model=None, images=None, own_words=""):
             self.turns.calls.append(("build", images))
             yield "chunk", "x"
             raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
@@ -609,7 +781,7 @@ class ChatTurnTest(ImageApiBase):
         self.turns.build = FakeTurns().build
         self.turns.calls.clear()
 
-        async def ok(description, framework, features="", model=None, images=None):
+        async def ok(description, framework, features="", model=None, images=None, own_words=""):
             self.turns.calls.append(("build", images))
             yield "done", {"title": "Shop", "framework": framework, "model": model, "usage": {},
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},

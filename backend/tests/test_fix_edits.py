@@ -151,15 +151,59 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(applied.errors, [])
         self.assertIn("client.lua", applied.changed)
 
-    def test_new_file_and_full_rewrite(self):
-        text = ("=== config.lua ===\nConfig = {}\n\n=== server.lua ===\nprint('rewritten')\n")
-        applied = apply_fix(originals(), parse_fix_response(text))
+    def test_a_new_file_is_its_full_content(self):
+        applied = apply_fix(originals(), parse_fix_response("=== config.lua ===\nConfig = {}\n"))
         self.assertEqual(applied.errors, [])
         self.assertEqual(applied.added, ["config.lua"])
-        self.assertEqual(applied.changed, ["server.lua"])
         by = {f["name"]: f for f in applied.files}
         self.assertEqual(by["config.lua"]["content"], "Config = {}\n")
         self.assertEqual(by["config.lua"]["encoding"], "utf-8")
+
+    def test_an_existing_file_is_never_rewritten_whole(self):
+        """A whole-file block would not keep the untouched lines — and a garbled
+        SEARCH marker turned an edit of index.html into the marker text itself,
+        which nothing checks for .html (a Lua file would at least not compile)."""
+        files = originals(**{"html__index_dot_html": "<div id=\"app\"></div>\n<script src=\"app.js\"></script>\n"})
+        garbled = ("=== html/index.html ===\n<<<<<<< SEARCH (html/index.html)\n<div id=\"app\"></div>\n=======\n"
+                   "<div id=\"app\" class=\"hidden\"></div>\n>>>>>>> REPLACE\n")
+        for text in ("=== server.lua ===\nprint('rewritten')\n", garbled):
+            applied = apply_fix(files, parse_fix_response(text))
+            self.assertEqual(len(applied.errors), 1, text)
+            self.assertIn("SEARCH", applied.errors[0])
+            self.assertEqual(applied.changed, [])
+            self.assertEqual([f["content"] for f in applied.files], [f["content"] for f in files])
+
+    def test_a_new_file_with_marker_lines_is_refused(self):
+        text = "=== config.lua ===\nConfig = {}\n=======\nConfig = { a = 1 }\n>>>>>>> REPLACE\n"
+        applied = apply_fix(originals(), parse_fix_response(text))
+        self.assertIn("marker lines", applied.errors[0])
+        self.assertEqual(applied.added, [])
+
+    def test_a_new_file_may_not_take_the_name_of_a_file_that_was_not_sent(self):
+        text = "=== html/app.js ===\nconsole.log('rebuilt');\n"
+        applied = apply_fix(originals(), parse_fix_response(text), other_files=["html/App.js", "stream/car.ytd"])
+        self.assertIn("already in the resource", applied.errors[0])
+        self.assertEqual(applied.added, [])
+        self.assertEqual(apply_fix(originals(), parse_fix_response(text)).added, ["html/app.js"])
+
+    def test_an_empty_replace_deletes_the_lines(self):
+        files = [{"name": "a.lua", "content": "a()\nprint('debug')\nb()\n", "encoding": "utf-8"}]
+        text = "=== a.lua ===\n<<<<<<< SEARCH\nprint('debug')\n=======\n>>>>>>> REPLACE\n"
+        applied = apply_fix(files, parse_fix_response(text))
+        self.assertEqual(applied.errors, [])
+        self.assertEqual(applied.files[0]["content"], "a()\nb()\n")
+        blank = "=== a.lua ===\n<<<<<<< SEARCH\nprint('debug')\n=======\n\n>>>>>>> REPLACE\n"
+        self.assertEqual(apply_fix(files, parse_fix_response(blank)).files[0]["content"], "a()\n\nb()\n")
+
+    def test_mixed_line_endings_stay_as_they_were_on_untouched_lines(self):
+        mostly_crlf = "local a = 1\r\nlocal b = 2\nlocal c = 3\r\nprint(a)\r\nprint(b)\r\n"
+        mostly_lf = "local a = 1\nlocal b = 2\r\nlocal c = 3\nprint(a)\nprint(b)\n"
+        text = "=== a.lua ===\n<<<<<<< SEARCH\nprint(a)\n=======\nprint(a + c)\nprint(c)\n>>>>>>> REPLACE\n"
+        for original, usual in ((mostly_crlf, "\r\n"), (mostly_lf, "\n")):
+            files = [{"name": "a.lua", "content": "\ufeff" + original, "encoding": "utf-8"}]
+            out = apply_fix(files, parse_fix_response(text)).files[0]["content"]
+            head, tail = original.split("print(a)")
+            self.assertEqual(out, "\ufeff" + head + f"print(a + c){usual}print(c){tail}", repr(original))
 
     def test_a_new_file_must_be_code_with_a_safe_path(self):
         for name in ("../evil.lua", "stream/x.ytd", "notes.txt"):

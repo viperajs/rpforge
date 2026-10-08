@@ -141,6 +141,23 @@ class EscrowTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "bytecode")
         self.assertIn("client.lua", str(ctx.exception))
 
+    def test_a_file_saved_as_utf16_is_not_called_encrypted(self):
+        text = "local x = 1\nprint(x)\n"
+        le, be = text.encode("utf-16-le"), text.encode("utf-16-be")
+        # What the page sends after decoding the bytes: UTF-8 (NULs are valid
+        # UTF-8), or windows-1252 when a BOM makes the bytes invalid UTF-8.
+        for content in (le.decode("utf-8"), be.decode("utf-8"), (b"\xff\xfe" + le).decode("windows-1252"),
+                        (b"\xfe\xff" + be).decode("windows-1252")):
+            with self.assertRaises(FixInputError) as ctx:
+                prepare_fix_files([f("client.lua", content)], [])
+            self.assertEqual(ctx.exception.code, "utf16", repr(content[:12]))
+            self.assertIn("client.lua is saved as UTF-16", str(ctx.exception))
+        # An escrow file's NULs fall anywhere, about one byte in 256.
+        noise = "".join(chr((i * 7919) % 251 + 1) for i in range(1500)) + "\x00" * 6
+        with self.assertRaises(FixInputError) as ctx:
+            prepare_fix_files([f("client.lua", noise)], [])
+        self.assertEqual(ctx.exception.code, "escrow")
+
     def test_a_lua_file_mentioning_fxap_is_fine(self):
         prepared = prepare_fix_files([f("client.lua", "-- not FXAP encrypted\nprint('FXAP')\n")], [])
         self.assertEqual(len(prepared.files), 1)
@@ -210,6 +227,22 @@ class ErrorLocationTest(unittest.TestCase):
         found = fix_input.error_locations(error, self.NAMES)
         self.assertEqual(len(found), fix_input.MAX_ERROR_LOCATIONS)
         self.assertTrue(all(name == "client/main.lua" for name, _ in found))
+
+    def test_excerpts_are_capped(self):
+        long = "\n".join("x" * 500 for _ in range(60))
+        files = [{"name": f"f{i}.lua", "content": long} for i in range(6)]
+        text = fix_input.error_excerpts(files, [(f"f{i}.lua", 30) for i in range(6)])
+        self.assertLessEqual(len(text.encode("utf-8")), fix_input.FIX_EXCERPTS_MAX_BYTES)
+        self.assertIn("f0.lua, line 30", text)                            # the first locations first
+        self.assertNotIn("x" * 201, text)                                  # long lines cut
+
+    def test_file_paths_are_capped_together(self):
+        name = "client/" + "d" * 100 + "/x{}.lua"
+        many = [f(name.format(i)) for i in range(250)]
+        with self.assertRaises(FixInputError) as ctx:
+            prepare_fix_files(many, [])
+        self.assertEqual((ctx.exception.code, ctx.exception.status), ("too_many_files", 413))
+        self.assertEqual(len(prepare_fix_files(many[:150], []).files), 150)
 
     def test_excerpt_numbers_the_lines_around_each_location(self):
         content = "\n".join(f"line {i}" for i in range(1, 51))

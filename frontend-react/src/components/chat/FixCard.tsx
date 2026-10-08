@@ -50,8 +50,9 @@ export default function FixCard({
     try {
       const blob = source ? await assembleFixedZip(source, result) : await codeOnlyZip(result, folder);
       saveBlob(`${folder}.zip`, blob);
-    } catch {
-      show("Couldn't build the zip — try again, or download the changed files only.", 'error');
+    } catch (e) {
+      show(e instanceof FixInputError ? e.message
+        : "Couldn't build the zip — try again, or download the changed files only.", 'error');
     } finally {
       setWorking(false);
     }

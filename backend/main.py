@@ -69,7 +69,8 @@ from rate_limit import (
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
-    tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys,
+    tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, FIX_ERROR_MAX_CHARS,
+    FIX_NOTE_MAX_CHARS,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -545,7 +546,6 @@ class FixFileIn(BaseModel):
     encoding: str = Field(default="utf-8", max_length=20)
 
 FIX_ERROR_MIN_CHARS = 10
-FIX_ERROR_MAX_CHARS = 8000
 
 class ChatSendRequest(BaseModel):
     action: str = Field(max_length=10)                              # plan | build | convert | fix
@@ -1961,6 +1961,11 @@ def _turn_images(db: Session, user: User, req: ChatSendRequest, text: str) -> "l
         raise HTTPException(status_code=400, detail={"error": "bad_images", "message": f"{e} Nothing was charged."})
 
 
+def _own_words(msgs) -> str:
+    """Everything the user typed in the thread (their messages, not plans)."""
+    return "\n".join(m.content or "" for m in msgs if m.role == "user" and m.kind == "text")
+
+
 def _image_payload(rows: "list[UploadedImage]") -> "list[dict]":
     return [{"media_type": r.media_type, "data": r.data} for r in rows]
 
@@ -2102,6 +2107,13 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     model = tier_model(tier)
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "build")
+    if req.image_ids and not any(kind == "text" for _, kind, _ in record):
+        # They attach to the user's message; a build of an edited plan has none.
+        raise HTTPException(status_code=400, detail={
+            "error": "screenshot_needs_text",
+            "message": ("Send screenshots with a message — a description or a change — not with an edited plan. "
+                        "Nothing was charged."),
+        })
     new_images = _turn_images(db, user, req, req.text or "")
     prior = None if req.fresh else chat_store.latest_files(db, msgs)
     rebuilt_from_plan = False
@@ -2131,9 +2143,11 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             if kind == "text" and new_images:
                 image_store.attach(db, new_images, conv.id, message.id)
         # The screenshots sent since the thread's last delivered build: the
-        # ones just attached, or the ones a plan was made from.
-        images = image_store.images_for_turn(db, chat_store.messages_for(db, conv.id))
-        extra = {"images": _image_payload(images)} if images else {}
+        # ones just attached, or the ones a plan was made from. A name the user
+        # wrote in the thread is theirs, not one copied from a screenshot.
+        thread = chat_store.messages_for(db, conv.id)
+        images = image_store.images_for_turn(db, thread)
+        extra = {"images": _image_payload(images), "own_words": _own_words(thread)} if images else {}
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
@@ -2211,6 +2225,8 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     if len(error_text) < FIX_ERROR_MIN_CHARS:
         _fix_refused(400, "fix_error_missing", "Paste the console error first — the red text from your server "
                                                "console or the F8 console.")
+    if len((req.text or "").strip()) > FIX_NOTE_MAX_CHARS:
+        _fix_refused(400, "fix_note_too_long", f"Keep the note under {FIX_NOTE_MAX_CHARS} characters.")
     try:
         prepared = fix_input.prepare_fix_files([f.model_dump() for f in req.files or []], req.other_files or [])
     except fix_input.FixInputError as e:
@@ -2236,9 +2252,12 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         _set_title_if_new(conv, f"Fix: {source}")
         chat_store.add_message(db, conv.id, "user", chat_store.FIX_REQUEST_KIND, json.dumps(request))
         pending_id = chat_store.add_pending(db, conv.id, "fix").id
+        # The fixer and its checks see a root-level resource; the result names
+        # the files as this request did (the page maps them onto the zip).
+        extra = {"name_prefix": prepared.root_prefix} if prepared.root_prefix else {}
         events = stream_fix_script(prepared.files, error_text, note, framework, model=model, tier=tier,
                                    credits=cost, other_files=prepared.other_files, detected_reason=reason,
-                                   source_name=source)
+                                   source_name=source, **extra)
         input_params = {"conversation_id": conv.id, "framework": framework, "detected_framework": detected,
                         "model": tier, "source_name": source, "code_bytes": prepared.code_bytes,
                         "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
@@ -2308,6 +2327,18 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
 # 24 hours: unused, 24 h after upload; used, 23 h 30 min after the last
 # generation that used it finished.
 
+# Decoding a screenshot takes up to ~150 MB for a moment (image_upload); the
+# backend is one process in 512 MB, so uploads decode one at a time — the
+# per-user/IP upload limits bound how many wait, not how many run.
+IMAGE_PROCESSING_SLOTS = 1
+_image_processing = asyncio.Semaphore(IMAGE_PROCESSING_SLOTS)
+
+
+async def _process_image_upload(data: bytes) -> "image_upload.ProcessedImage":
+    async with _image_processing:
+        return await run_in_threadpool(image_upload.process_image, data)
+
+
 @app.post("/uploads/images", tags=["generate"])
 async def upload_image(
     file: UploadFile = File(...),
@@ -2319,20 +2350,16 @@ async def upload_image(
     usual."""
     data = await file.read(image_upload.MAX_UPLOAD_BYTES + 1)
     image_store.purge_expired(db)
-    if image_store.pending_count(db, current_user.id) >= image_store.MAX_PENDING_IMAGES:
-        raise HTTPException(status_code=429, detail={
-            "error": "too_many_images",
-            "message": "You have several screenshots waiting to be sent. Send your message or remove one first.",
-        })
     try:
-        image = await run_in_threadpool(image_upload.process_image, data)
+        image = await _process_image_upload(data)
     except image_upload.ImageRejected as e:
         raise HTTPException(status_code=e.status, detail={"error": "bad_image", "message": str(e)})
+    image_store.make_room(db, current_user.id)
     row = image_store.create(db, current_user.id, image)
     logger.info("image.upload user=%s id=%s type=%s size=%sx%s from=%sx%s bytes=%s->%s", current_user.id, row.id,
                 image.media_type, image.width, image.height, image.original_width, image.original_height,
                 len(data), len(image.data))
-    return image_store.serialize(row)
+    return image_store.serialize(row, present=True)
 
 
 @app.get("/uploads/images/{image_id}", tags=["generate"])
@@ -2351,7 +2378,7 @@ async def delete_image(image_id: int, current_user: User = Depends(get_current_u
            .filter(UploadedImage.id == image_id, UploadedImage.user_id == current_user.id).first())
     if row is None:
         raise HTTPException(status_code=404, detail="Screenshot not found")
-    if row.data is not None:
+    if row.deleted_at is None:            # every path that drops the bytes stamps deleted_at
         image_store.delete_now(db, row)
     return {"deleted": True}
 

@@ -30,7 +30,10 @@ IMAGE_TTL_AFTER_USE = timedelta(hours=23, minutes=30)
 SWEEP_INTERVAL_SECONDS = 15 * 60
 MAX_IMAGES_PER_MESSAGE = 2
 # Uploaded but not sent yet, per user: the composer holds at most 2, so this
-# only stops someone filling the database through the upload endpoint.
+# only stops someone filling the database through the upload endpoint. An
+# upload past it deletes the oldest waiting ones (make_room) rather than being
+# refused: screenshots left behind by a thread switch or a reload are no longer
+# on screen, so a refusal left the user nothing to remove.
 MAX_PENDING_IMAGES = 8
 
 
@@ -62,10 +65,18 @@ def get_owned_live(db: Session, user_id: int, image_id: int, now: Optional[datet
                  _now(now)).first()
 
 
-def pending_count(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
-    """Live images of `user_id` not attached to a message yet."""
-    return _live(db.query(UploadedImage).filter(UploadedImage.user_id == user_id,
-                                                UploadedImage.message_id.is_(None)), _now(now)).count()
+def make_room(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
+    """Delete the bytes of `user_id`'s oldest waiting screenshots (uploaded, not
+    sent) so one more fits under MAX_PENDING_IMAGES. Returns how many."""
+    now = _now(now)
+    ids = [i for (i,) in _live(db.query(UploadedImage.id).filter(UploadedImage.user_id == user_id,
+                                                                  UploadedImage.message_id.is_(None)), now)
+           .order_by(UploadedImage.id.desc()).offset(MAX_PENDING_IMAGES - 1).all()]
+    if ids:
+        db.query(UploadedImage).filter(UploadedImage.id.in_(ids)).update(
+            {UploadedImage.data: None, UploadedImage.deleted_at: now}, synchronize_session=False)
+        db.commit()
+    return len(ids)
 
 
 def check_claim(db: Session, user_id: int, image_ids: "Iterable[int]",

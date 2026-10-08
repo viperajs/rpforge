@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
-from model_tiers import FIX_MAX_CODE_BYTES
+from model_tiers import FIX_EXCERPTS_MAX_BYTES, FIX_HEADERS_MAX_BYTES, FIX_MAX_CODE_BYTES
 from zip_extract import _is_safe_member_name, resource_root_prefix
 
 ESCROW_MESSAGE = "This resource is encrypted (Asset Escrow). Only its author can edit it."
@@ -40,6 +40,9 @@ ENCODINGS = ("utf-8", "windows-1252")
 MAX_ERROR_LOCATIONS = 6
 _EXCERPT_RADIUS = 4
 _EXCERPT_LINE_CHARS = 200
+# Bytes each file adds to the request besides its name: '=== ', ' ===\n' and
+# the blank line before the next header (ai_generator.build_fix_message).
+HEADER_OVERHEAD_BYTES = 12
 
 
 class FixInputError(ValueError):
@@ -89,13 +92,37 @@ def is_escrow_name(name: str) -> bool:
     return name.rsplit("/", 1)[-1].lower().endswith(".fxap")
 
 
+def looks_utf16(content: str) -> bool:
+    """Text saved as UTF-16. The page decodes bytes as UTF-8 or windows-1252,
+    so its BOM arrives as 'ÿþ'/'þÿ', and Latin text has a NUL in every other
+    place — where an escrow file's NULs fall anywhere, about one byte in 256."""
+    if content[:2] in ("\u00ff\u00fe", "\u00fe\u00ff"):
+        return True
+    sample = content[:2000]
+    nuls = [i for i, ch in enumerate(sample) if ch == "\x00"]
+    if len(nuls) < max(2, len(sample) // 4):
+        return False
+    odd = sum(i % 2 for i in nuls)
+    return odd >= 0.9 * len(nuls) or odd <= 0.1 * len(nuls)
+
+
+def utf16_message(name: str) -> str:
+    return (f"{name} is saved as UTF-16 text. Save it as UTF-8 (in VS Code: the encoding in the status bar → "
+            "Save with Encoding → UTF-8) and try again.")
+
+
 def _content_problem(name: str, content: str) -> "Optional[FixInputError]":
-    """Asset Escrow output (an 'FXAP' header, or binary bytes) or compiled Lua."""
-    head = content[1:5] if content.startswith("﻿") else content[:4]
+    """Asset Escrow output (an 'FXAP' header, or binary bytes), compiled Lua,
+    or a file saved as UTF-16 (whose NULs would otherwise read as escrow)."""
+    head = content[1:5] if content.startswith("\ufeff") else content[:4]
     if head == "\x1bLua":
         return FixInputError(f"{name} is compiled Lua bytecode, not source code. Only its source can be fixed.",
                              code="bytecode")
-    if head == "FXAP" or "\x00" in content:
+    if head == "FXAP":
+        return FixInputError(ESCROW_MESSAGE, code="escrow")
+    if looks_utf16(content):
+        return FixInputError(utf16_message(name), code="utf16")
+    if "\x00" in content:
         return FixInputError(ESCROW_MESSAGE, code="escrow")
     return None
 
@@ -155,6 +182,11 @@ def prepare_fix_files(files: "list[dict]", other_files: "Iterable[str]" = ()) ->
         sizes.append((size, name))
         out.append({"name": name, "content": content, "encoding": encoding})
 
+    headers = sum(len(x["name"].encode("utf-8")) + HEADER_OVERHEAD_BYTES for x in out)
+    if headers > FIX_HEADERS_MAX_BYTES:
+        raise FixInputError(f"The file paths alone add up to {_kb(headers)} — Fix takes up to "
+                            f"{_kb(FIX_HEADERS_MAX_BYTES)} of them. Send fewer files.", status=413,
+                            code="too_many_files")
     if total > MAX_CODE_BYTES:
         biggest = ", ".join(f"{n} ({_kb(s)})" for s, n in sorted(sizes, reverse=True)[:3])
         raise FixInputError(
@@ -250,9 +282,10 @@ def error_locations(error_text: str, names: "list[str]") -> "list[tuple[str, int
 
 def error_excerpts(files: "list[dict]", locations: "list[tuple[str, int]]") -> str:
     """The numbered lines around each location ('>' marks the line itself),
-    for the model to start from. '' when no location is inside its file."""
+    for the model to start from — at most FIX_EXCERPTS_MAX_BYTES, the first
+    locations first. '' when no location is inside its file."""
     by_name = {x["name"]: x.get("content") or "" for x in files}
-    blocks = []
+    blocks, size = [], 0
     for name, target in locations:
         lines = by_name.get(name, "").split("\n")
         if not 1 <= target <= len(lines):
@@ -260,5 +293,9 @@ def error_excerpts(files: "list[dict]", locations: "list[tuple[str, int]]") -> s
         lo, hi = max(1, target - _EXCERPT_RADIUS), min(len(lines), target + _EXCERPT_RADIUS)
         rows = [f"{'>' if n == target else ' '}{n:>5} | {lines[n - 1].rstrip()[:_EXCERPT_LINE_CHARS]}"
                 for n in range(lo, hi + 1)]
-        blocks.append(f"{name}, line {target}:\n" + "\n".join(rows))
+        block = f"{name}, line {target}:\n" + "\n".join(rows)
+        size += len(block.encode("utf-8")) + 2
+        if size > FIX_EXCERPTS_MAX_BYTES:
+            break
+        blocks.append(block)
     return "\n\n".join(blocks)

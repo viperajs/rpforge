@@ -264,10 +264,20 @@ FIX_TIERS = {
 # (count_tokens over this repo's resources, 2026-10-08; the densest file, a
 # config table, was 2.06). Worst-case math uses 2.0.
 FIX_BYTES_PER_TOKEN = 2.0
-# What a fix request adds around the code, in bytes: an 8000-character error
-# and a 2000-character note (2 bytes a character: Cyrillic), the numbered lines
-# the error points at, the list of files not sent and the headers.
-FIX_REQUEST_EXTRA_BYTES = 2 * 8000 + 2 * 2000 + 8000
+# What a fix request adds around the code, in bytes — each part capped where
+# the request is built (tests/test_fix_chat.py builds the largest request
+# these caps allow): the console error and the note (2 bytes a character:
+# Cyrillic; main refuses longer ones), the numbered lines the error points at
+# (fix_input.error_excerpts), the names of the files not sent
+# (ai_generator.build_fix_message), every file's '=== name ===' header
+# (fix_input.prepare_fix_files) and the fixed wording around them.
+FIX_ERROR_MAX_CHARS = 8000
+FIX_NOTE_MAX_CHARS = 2000
+FIX_EXCERPTS_MAX_BYTES = 6_000
+FIX_OTHER_NAMES_MAX_BYTES = 3_000
+FIX_HEADERS_MAX_BYTES = 24_000
+FIX_REQUEST_EXTRA_BYTES = (2 * FIX_ERROR_MAX_CHARS + 2 * FIX_NOTE_MAX_CHARS + FIX_EXCERPTS_MAX_BYTES
+                           + FIX_OTHER_NAMES_MAX_BYTES + FIX_HEADERS_MAX_BYTES + 2_000)
 # The fix system prompt's ceiling (ai/prompts/scriptforge_fix.md plus the
 # framework's profile and API reference); test_fix_chat checks every framework.
 FIX_SYSTEM_PROMPT_MAX_BYTES = 24_000

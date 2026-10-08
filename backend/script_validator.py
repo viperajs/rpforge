@@ -106,8 +106,11 @@ _HANDLER_START_RE = re.compile(
 # QBCore / ESX inventory + money mutations.
 # `local ok, removed = pcall(` — the removal's result lands in the last name.
 _PCALL_ASSIGN_RE = re.compile(r"\s*local\s+(\w+(?:\s*,\s*\w+)+)\s*=\s*pcall\s*\(")
-# A named function definition: `local function charge(` / `function Shop.Buy(`.
-_FUNCTION_DEF_RE = re.compile(r"\s*(?:local\s+)?function\s+[\w.:]+\s*\(")
+# A named function defined at the top level (column 0): `local function charge(`
+# / `function Shop.Buy(`. An indented one is a closure inside the handler being
+# scanned — `local function grant() …AddItem… end` after an unchecked removal
+# is still that handler's payout.
+_FUNCTION_DEF_RE = re.compile(r"(?:local\s+)?function\s+[\w.:]+\s*\(")
 _PCALL_FUNCTION_RE = re.compile(r"pcall\s*\(\s*function\b")
 _REMOVE_CALL_RE = re.compile(
     r"\b(?:Remove(?:Item|Money)|remove(?:InventoryItem|Money|AccountMoney))\s*\("
@@ -487,8 +490,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
 
-        # A new handler — or a new named function: a removal in one helper is
-        # never followed by an add in the next one.
+        # A new handler — or a new top-level function: a removal in one helper
+        # is never followed by an add in the next one.
         if _HANDLER_START_RE.search(line) or _FUNCTION_DEF_RE.match(line):
             pending = None
             balance_gated = False

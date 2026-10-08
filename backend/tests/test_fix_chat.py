@@ -270,6 +270,83 @@ class FixGeneratorTest(unittest.TestCase):
         self.assertIn("The owner's note", message)
         self.assertNotIn("пипай", message)
 
+    def test_names_come_back_as_the_request_sent_them(self):
+        """The page maps the result onto the user's zip by name. It had already
+        taken a wrapper folder off; the server took the next one too (a zip
+        a/b/x.lua with no manifest), and the download kept the unfixed file."""
+        files = [{**f, "name": f"b/{f['name']}"} for f in fixture_files()]
+        prepared = fix_input.prepare_fix_files(files, ["b/stream/shop_sign.ytd"])
+        self.assertEqual(prepared.root_prefix, "b/")
+        client = FakeClient(response(GOOD_ANSWER))
+        gen = ai_generator.stream_fix_script(
+            prepared.files, CONSOLE, "", "QBCore", model="claude-sonnet-5-5", tier="standard", credits=1,
+            other_files=prepared.other_files, source_name="a.zip", name_prefix=prepared.root_prefix)
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            result = asyncio.run(_collect(gen))[-1][1]
+        self.assertIn("=== client.lua ===", client.calls[0]["messages"][0]["content"])   # the fixer: root level
+        self.assertEqual([c["name"] for c in result["changes"]], ["b/client.lua", "b/server.lua"])
+        self.assertTrue(result["changes"][0]["diff"].startswith("--- a/b/client.lua\n+++ b/b/client.lua"))
+        self.assertEqual(sorted(f["name"] for f in result["files"]),
+                         sorted([f["name"] for f in files] + ["b/RPFORGE_FIX.md"]))
+        self.assertEqual(result["notes_file"], "b/RPFORGE_FIX.md")
+
+    def test_the_fxserver_boot_never_runs_a_users_code(self):
+        real = ai_generator.verify_pipeline.verify
+        boots = []
+
+        async def spy(*args, **kwargs):
+            boots.append(kwargs.get("boot", True))
+            return await real(*args, **kwargs)
+
+        with mock.patch.object(ai_generator.verify_pipeline, "verify", spy):
+            run_fix(FakeClient(response(BAD_SEARCH_ANSWER), response(GOOD_ANSWER)))
+        self.assertEqual(boots, [False, False])
+
+    def test_a_failed_retry_call_keeps_a_deliverable_first_fix(self):
+        finding = {"severity": "high", "rule": "client-trusted-value", "file": "server.lua", "line": 3,
+                   "message": "m", "fix": "f"}
+        with mock.patch.object(ai_generator.fix_edits, "new_findings", return_value=[finding]):
+            with self.assertLogs("ai_generator", level="ERROR"):
+                events = run_fix(FakeClient(response(GOOD_ANSWER)))        # no second response: the retry raises
+        result = events[-1][1]
+        self.assertEqual([c["name"] for c in result["changes"]], ["client.lua", "server.lua"])
+        self.assertFalse(result["verification"]["retried"])
+        self.assertEqual(result["usage"]["output_tokens"], 900)
+
+    def test_a_failed_retry_call_after_a_broken_fix_is_refused_with_the_first_usage(self):
+        with self.assertLogs("ai_generator", level="ERROR"):
+            with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+                run_fix(FakeClient(response(BAD_SEARCH_ANSWER)))
+        self.assertIn("doesn't match the file", str(ctx.exception))
+        self.assertEqual(ctx.exception.usage["output_tokens"], 900)
+
+    def test_the_largest_request_the_caps_allow_fits_the_cost_budget(self):
+        """model_tiers.FIX_REQUEST_EXTRA_BYTES is what the cost floor assumes a
+        request adds around its code; every part of it is capped where the
+        request is built. 200 files with 108-character paths (the header cap),
+        250 KB of code, an 8000-character Cyrillic error naming six long lines,
+        a 2000-character note and 5000 other files."""
+        line = "local value = " + "'" + "x" * 300 + "'"                   # long lines: excerpts cut at 200
+        files = []
+        for i in range(200):
+            name = f"client/{'deep/' * 18}mod_{i:03d}.lua"
+            files.append({"name": name, "content": "\n".join([line] * 3)})
+        self.assertEqual(len(files[0]["name"]), 108)
+        size = sum(len(f["content"]) for f in files)
+        files[0]["content"] += "\n-- " + "y" * (model_tiers.FIX_MAX_CODE_BYTES - size - 4)
+        prepared = fix_input.prepare_fix_files(files, [f"stream/{'d' * 280}_{i}.ytd" for i in range(5000)])
+        self.assertEqual(prepared.code_bytes, model_tiers.FIX_MAX_CODE_BYTES)
+        where = "".join(f"SCRIPT ERROR: @res/{f['name']}:2: attempt to call a nil value\n" for f in files[:6])
+        error = where + "ошибка " * ((model_tiers.FIX_ERROR_MAX_CHARS - len(where)) // 7)
+        note = "не пипай " * (model_tiers.FIX_NOTE_MAX_CHARS // 9)
+        message = ai_generator.build_fix_message(prepared.files, error[:model_tiers.FIX_ERROR_MAX_CHARS], note,
+                                                 "QBCore", "picked by the owner; the code looks like ESX: "
+                                                 + prepared.files[0]["name"] + " uses ESX.GetPlayerFromId",
+                                                 prepared.other_files)
+        self.assertIn(">    2 |", message)
+        extra = len(message.encode("utf-8")) - prepared.code_bytes
+        self.assertLessEqual(extra, model_tiers.FIX_REQUEST_EXTRA_BYTES)
+
     def test_the_system_prompt_fits_its_budget_for_every_framework(self):
         for fw in ("QBCore", "ESX", "Qbox", "Standalone"):
             text = ai_generator.fix_system_text(fw)
@@ -361,10 +438,13 @@ class FixEndpointTest(FixEndpointBase):
         self.assertEqual(request["fix_request"]["source"], "qb-broken-shop.zip")
         self.assertEqual(request["fix_request"]["files"], 4)
         self.assertEqual(request["content"], CONSOLE.strip())
-        self.assertEqual([c["name"] for c in result["fix"]["changes"]], ["client.lua", "server.lua"])
+        # The request named its files inside a qb-broken-shop/ folder: so does the result.
+        self.assertEqual([c["name"] for c in result["fix"]["changes"]],
+                         ["qb-broken-shop/client.lua", "qb-broken-shop/server.lua"])
         self.assertEqual(result["fix"]["summary"]["changed"][0], "server.lua: GetCoreObjects → GetCoreObject.")
         self.assertEqual(result["resource_name"], "qb-broken-shop")
-        self.assertIn("RPFORGE_FIX.md", [f["name"] for f in result["files"]])
+        self.assertIn("qb-broken-shop/RPFORGE_FIX.md", [f["name"] for f in result["files"]])
+        self.assertEqual(result["fix"]["notes_file"], "qb-broken-shop/RPFORGE_FIX.md")
         self.assertIsNone(result["feedback"])
 
         history = self.client.get("/user/generations").json()
@@ -426,6 +506,13 @@ class FixEndpointTest(FixEndpointBase):
     def test_a_file_that_is_not_code_is_refused(self):
         r = self.send(files=[{"name": "stream/car.ytd", "content": "x"}])
         self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "not_code"))
+
+    def test_a_long_note_is_refused_before_any_hold(self):
+        r = self.send(text="x" * (model_tiers.FIX_NOTE_MAX_CHARS + 1))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "fix_note_too_long")
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.messages(), [])
 
     def test_the_console_error_is_required(self):
         for error in ("", "   ", "boom"):

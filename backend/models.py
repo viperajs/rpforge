@@ -1,5 +1,5 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, LargeBinary, create_engine, text
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import declarative_base, deferred, sessionmaker
 from datetime import datetime
 import os
 from dotenv import load_dotenv
@@ -240,7 +240,8 @@ class UploadedImage(Base):
     while no generation used it, and IMAGE_TTL_AFTER_USE after the last
     generation that used it finished (image_store). The row stays so the chat
     can say a screenshot was there. Attached to the user message it was sent
-    with (`message_id`). Brand-new table — created by create_all, no migration."""
+    with (`message_id`). Brand-new table — created by create_all, no migration.
+    `data` is deferred: checking, attaching or listing images never reads it."""
     __tablename__ = "uploaded_images"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -249,7 +250,7 @@ class UploadedImage(Base):
     width = Column(Integer, nullable=False)
     height = Column(Integer, nullable=False)
     size_bytes = Column(Integer, nullable=False)
-    data = Column(LargeBinary, nullable=True)
+    data = deferred(Column(LargeBinary, nullable=True))
     conversation_id = Column(Integer, nullable=True, index=True)
     message_id = Column(Integer, nullable=True, index=True)
     generation_id = Column(Integer, nullable=True)

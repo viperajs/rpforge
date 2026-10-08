@@ -14,13 +14,15 @@ The fixer answers (ai/prompts/scriptforge_fix.md):
     local QBCore = exports['qb-core']:GetCoreObject()
     >>>>>>> REPLACE
 
-A block with no SEARCH/REPLACE markers is a whole file: a new one, or a full
-rewrite of an existing one. Edits match whole lines — exactly, then ignoring
-trailing whitespace, then ignoring indentation (the replacement then takes the
-file's own indentation) — and must match exactly one place. Every line the fix
-doesn't touch stays byte-for-byte, and each file keeps its own BOM and line
-endings: the model sees LF text without a BOM, the file gets its conventions
-back.
+A block with no SEARCH/REPLACE markers is a new file's full content — never
+an existing file's (a whole-file rewrite would not keep its untouched lines,
+and a garbled marker would turn an edit into one). Edits match whole lines —
+exactly, then ignoring trailing whitespace, then ignoring indentation (the
+replacement then takes the file's own indentation) — and must match exactly
+one place; an empty REPLACE deletes the lines. Every line the fix doesn't touch
+stays byte-for-byte, and each file keeps its own BOM and line endings — line by
+line where they are mixed: the model sees LF text without a BOM, the file gets
+its conventions back.
 
 Pure functions, no I/O — unit-testable like script_validator.
 """
@@ -41,6 +43,9 @@ _SEARCH_RE = re.compile(r"^<{5,9}[ \t]*SEARCH[ \t]*$")
 _DIVIDER_RE = re.compile(r"^={5,9}[ \t]*$")
 _REPLACE_RE = re.compile(r"^>{5,9}[ \t]*REPLACE[ \t]*$")
 _FENCE_RE = re.compile(r"^[ \t]*```[A-Za-z0-9_+-]*[ \t]*$")
+# A line a SEARCH/REPLACE marker starts — also a garbled one ("<<<<<<< SEARCH
+# (html/index.html)"): never part of a file's content.
+_MARKER_LINE_RE = re.compile(r"^(?:<{5,9}|={5,9}|>{5,9})(?:[ \t]|$)", re.MULTILINE)
 _HEADING_RE = re.compile(r"^[#*\s]*what\s+(was\s+wrong|i\s+changed)\b[\s:*#]*$", re.IGNORECASE)
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*)$")
 
@@ -51,6 +56,9 @@ MAX_DIFF_CHARS = 200_000
 class Edit:
     search: str
     replace: str
+    # The REPLACE part's lines as written: [] when it is empty — a deletion,
+    # which "\n".join can't tell from one blank line.
+    replace_lines: "Optional[list[str]]" = None
 
 
 @dataclass
@@ -133,7 +141,7 @@ def parse_fix_response(text: str) -> ParsedFix:
             continue
         if state == "replace":
             if _REPLACE_RE.match(line):
-                block.edits.append(Edit("\n".join(search), "\n".join(replace)))
+                block.edits.append(Edit("\n".join(search), "\n".join(replace), list(replace)))
                 state, search, replace = "file", [], []
             else:
                 replace.append(line)
@@ -170,6 +178,31 @@ def split_conventions(text: str) -> "tuple[str, bool, bool]":
 
 def restore_conventions(lf_text: str, bom: bool, crlf: bool) -> str:
     text = lf_text.replace("\n", "\r\n") if crlf else lf_text
+    return ("﻿" + text) if bom else text
+
+
+def restore_file(original: str, new_lf: str) -> str:
+    """`new_lf` (the fixed file as LF text without a BOM) with `original`'s BOM
+    and line endings. A file that mixes CRLF and LF keeps each untouched line's
+    own ending; lines the fix wrote take the file's usual one."""
+    lf, bom, crlf = split_conventions(original)
+    body = original[1:] if bom else original
+    lf_count = body.count("\n")
+    crlf_count = body.count("\r\n")
+    if not crlf_count or crlf_count == lf_count:          # one convention: nothing to keep line by line
+        return restore_conventions(new_lf, bom, crlf)
+    old_lines = body.split("\n")
+    old_endings = ["\r\n" if line.endswith("\r") else "\n" for line in old_lines[:-1]]
+    usual = "\r\n" if crlf else "\n"
+    new_lines = new_lf.split("\n")
+    endings = [usual] * (len(new_lines) - 1)
+    matcher = difflib.SequenceMatcher(None, lf.split("\n"), new_lines, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for i, j in zip(range(i1, i2), range(j1, j2)):
+                if i < len(old_endings) and j < len(endings):
+                    endings[j] = old_endings[i]
+    text = "".join(line + end for line, end in zip(new_lines, endings)) + new_lines[-1]
     return ("﻿" + text) if bom else text
 
 
@@ -211,7 +244,8 @@ def _apply_edit(text: str, edit: Edit) -> "tuple[Optional[str], Optional[str]]":
     """(new text, None) or (None, problem)."""
     lines = text.split("\n")
     search = edit.search.replace("\r\n", "\n").split("\n")
-    replace = edit.replace.replace("\r\n", "\n").split("\n")
+    replace = (list(edit.replace_lines) if edit.replace_lines is not None
+               else edit.replace.replace("\r\n", "\n").split("\n"))
     if not "".join(search).strip():
         return None, "has an empty SEARCH part"
     attempts = [(search, replace)]
@@ -244,10 +278,13 @@ def _resolve(name: str, known: "dict[str, str]") -> Optional[str]:
     return max(tails, key=len) if tails else None
 
 
-def apply_fix(originals: "list[dict]", parsed: ParsedFix) -> AppliedFix:
+def apply_fix(originals: "list[dict]", parsed: ParsedFix, other_files: "Iterable[str]" = ()) -> AppliedFix:
     """Apply a parsed answer to the original files ([{name, content, encoding}]).
-    Untouched files come back as the very same content strings."""
+    Untouched files come back as the very same content strings. `other_files`
+    are the resource's files that weren't sent (assets, SQL, minified bundles):
+    a new file may not take one's name — the download keeps the original."""
     known = {f["name"].lower(): f["name"] for f in originals}
+    not_sent = {o.lower() for o in other_files}
     work: "dict[str, str]" = {}
     conventions = {f["name"]: split_conventions(f.get("content") or "") for f in originals}
     added: "list[str]" = []
@@ -266,8 +303,16 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix) -> AppliedFix:
                 errors.append(f"{block.name} can't be added — a new file must be a .lua, .js, .html, .css or "
                               ".json file inside the resource.")
                 continue
+            if new.lower() in not_sent:
+                errors.append(f"{new} is already in the resource (it wasn't sent: assets, SQL and minified bundles "
+                              "aren't) — it can't be replaced by a new file. Change the code that uses it instead.")
+                continue
             if not (block.content or "").strip():
                 errors.append(f"The block for the new file {new} is empty.")
+                continue
+            if _MARKER_LINE_RE.search(block.content):
+                errors.append(f"The block for the new file {new} contains SEARCH/REPLACE marker lines — a new "
+                              "file is its full content, without markers.")
                 continue
             known[new.lower()] = new
             work[new] = block.content.rstrip("\n") + "\n"
@@ -275,10 +320,12 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix) -> AppliedFix:
             continue
         text = work.get(name, conventions[name][0] if name in conventions else "")
         if not block.edits:
-            if not (block.content or "").strip():
-                errors.append(f"The block for {name} has no SEARCH/REPLACE edits and no content.")
-                continue
-            work[name] = block.content.rstrip("\n") + "\n"
+            if name in added:
+                errors.append(f"{name} is given twice — write a new file once, in full.")
+            else:
+                errors.append(f"The block for {name} has no SEARCH/REPLACE edits — change an existing file only "
+                              "with <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks, each marker alone on its "
+                              "line.")
             continue
         for n, edit in enumerate(block.edits, 1):
             result, problem = _apply_edit(text, edit)
@@ -293,7 +340,7 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix) -> AppliedFix:
         name = f["name"]
         lf, bom, crlf = conventions[name]
         if name in work and work[name] != lf:
-            files.append({**f, "content": restore_conventions(work[name], bom, crlf)})
+            files.append({**f, "content": restore_file(f.get("content") or "", work[name])})
             changed.append(name)
         else:
             files.append(f)
@@ -304,22 +351,24 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix) -> AppliedFix:
 
 # ─── Diffs ────────────────────────────────────────────────────────────────────
 
-def unified_diffs(originals: "list[dict]", applied: AppliedFix) -> "list[dict]":
+def unified_diffs(originals: "list[dict]", applied: AppliedFix, name_prefix: str = "") -> "list[dict]":
     """One unified diff per changed or added file: {name, status, diff, added,
     removed}. Compared as LF text without a BOM, so a CRLF file's diff shows
-    the real change, not every line."""
+    the real change, not every line. `name_prefix` goes in front of every name
+    shown."""
     before = {f["name"]: split_conventions(f.get("content") or "")[0] for f in originals}
     after = {f["name"]: split_conventions(f.get("content") or "")[0] for f in applied.files}
     out = []
     for name in applied.changed + applied.added:
         a, b = before.get(name, ""), after.get(name, "")
+        shown = name_prefix + name
         lines = list(difflib.unified_diff(a.splitlines(), b.splitlines(),
-                                          fromfile=f"a/{name}" if name in before else "/dev/null",
-                                          tofile=f"b/{name}", n=3, lineterm=""))
+                                          fromfile=f"a/{shown}" if name in before else "/dev/null",
+                                          tofile=f"b/{shown}", n=3, lineterm=""))
         body = lines[2:]
         diff = "\n".join(lines)
         out.append({
-            "name": name,
+            "name": shown,
             "status": "modified" if name in before else "added",
             "diff": diff if len(diff) <= MAX_DIFF_CHARS else diff[:MAX_DIFF_CHARS] + "\n… (diff cut here)",
             "added": sum(1 for x in body if x.startswith("+")),

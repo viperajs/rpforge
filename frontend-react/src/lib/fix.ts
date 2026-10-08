@@ -81,12 +81,35 @@ export function classifyPath(name: string, content?: string): 'code' | 'other' {
   return isMinified(name, content) ? 'other' : 'code';
 }
 
-/** Escrow output starts with 'FXAP' (or is binary); compiled Lua with ESC 'Lua'. */
-export function binaryProblem(bytes: Uint8Array): 'escrow' | 'bytecode' | null {
+/** Text saved as UTF-16: a UTF-16 BOM, or Latin text with a NUL in every
+ * other byte — an escrow file's NULs fall anywhere, about one byte in 256.
+ * Mirror of backend fix_input.looks_utf16. */
+export function looksUtf16(bytes: Uint8Array): boolean {
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return true;
+  const n = Math.min(bytes.length, 2000);
+  let nuls = 0;
+  let odd = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (bytes[i] === 0) {
+      nuls += 1;
+      odd += i % 2;
+    }
+  }
+  return nuls >= Math.max(2, Math.floor(n / 4)) && (odd >= 0.9 * nuls || odd <= 0.1 * nuls);
+}
+
+export const utf16Message = (name: string) => `${name} is saved as UTF-16 text. Save it as UTF-8 (in VS Code: `
+  + 'the encoding in the status bar → Save with Encoding → UTF-8) and try again.';
+
+/** Escrow output starts with 'FXAP' (or is binary); compiled Lua with ESC
+ * 'Lua'; a UTF-16 file has NULs too, but isn't encrypted. */
+export function binaryProblem(bytes: Uint8Array): 'escrow' | 'bytecode' | 'utf16' | null {
   const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   const head = String.fromCharCode(...bytes.subarray(start, start + 4));
   if (head === '\x1bLua') return 'bytecode';
-  if (head === 'FXAP' || bytes.includes(0)) return 'escrow';
+  if (head === 'FXAP') return 'escrow';
+  if (looksUtf16(bytes)) return 'utf16';
+  if (bytes.includes(0)) return 'escrow';
   return null;
 }
 
@@ -200,6 +223,7 @@ export async function readFixZip(zipFile: Blob, label: string): Promise<FixSourc
       throw new FixInputError(`${name} is compiled Lua bytecode, not source code. Only its source can be fixed.`,
         'bytecode');
     }
+    if (problem === 'utf16') throw new FixInputError(utf16Message(name), 'utf16');
     const { text, encoding } = decodeText(bytes);
     if (classifyPath(name, text) !== 'code') { otherFiles.push(name); continue; }
     files.push({ name, content: text, encoding });
@@ -326,7 +350,9 @@ export async function zipBlob(zip: JSZip): Promise<Blob> {
 /** The fixed resource as a zip, rebuilt from the original: every entry the fix
  * didn't change is copied byte for byte (dates and permissions kept), changed
  * files are written in their own encoding, new files and the fix notes are
- * added inside the resource's folder. */
+ * added inside the resource's folder. Throws FixInputError rather than hand
+ * back a zip without part of the fix: a changed file that isn't in the zip, or
+ * a new one the zip already has. */
 export async function assembleFixedZip(source: FixSource, result: FixResultFiles): Promise<Blob> {
   if (!source.zip) throw new Error('No original zip to rebuild from');
   const original = await JSZip.loadAsync(await source.zip.arrayBuffer());
@@ -351,6 +377,12 @@ export async function assembleFixedZip(source: FixSource, result: FixResultFiles
       out.file(entry.name, await entry.async('uint8array'), options);
     }
     written.add(rel);
+  }
+  const missing = [...changed].filter((name) => !written.has(name));
+  const taken = added.filter((name) => written.has(name));
+  if (missing.length || taken.length) {
+    throw new FixInputError(`The fixed ${[...missing, ...taken].join(', ')} doesn't line up with this zip, so `
+      + 'a full download would miss part of the fix. Use "Changed files only" instead.', 'zip_mismatch');
   }
   for (const name of [...added, ...(notes ? [notes] : [])]) {
     const f = fixed.get(name);

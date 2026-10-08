@@ -168,6 +168,49 @@ test('a changed windows-1252 file is written back in windows-1252', async () => 
     new Uint8Array([...latin, 0x70, 0x72, 0x69, 0x6e, 0x74, 0x28, 0x31, 0x29, 0x0a]));
 });
 
+test('a zip two folders deep without a manifest: the fix lands in the right file', async () => {
+  // The page takes the first folder off, the server the second one (to give
+  // the fixer a root-level resource) and puts it back on every name it returns.
+  const original = await zipOf({ 'b/x.lua': 'print(1)\n', 'b/y.lua': 'print(2)\n' }, 'a/');
+  const src = await readFixZip(original, 'a.zip');
+  assert.equal(src.rootPrefix, 'a/');
+  assert.deepEqual(src.files.map((f) => f.name), ['b/x.lua', 'b/y.lua']);
+  const result = {
+    files: [{ name: 'b/x.lua', content: 'print(10)\n', encoding: 'utf-8' }, { name: 'b/y.lua', content: 'print(2)\n', encoding: 'utf-8' },
+      { name: 'b/RPFORGE_FIX.md', content: '# Fix\n', encoding: 'utf-8' }],
+    changes: [{ name: 'b/x.lua', status: 'modified', diff: '', added: 1, removed: 1 }],
+    notes_file: 'b/RPFORGE_FIX.md',
+  };
+  const fixed = await JSZip.loadAsync(await (await assembleFixedZip(src, result)).arrayBuffer());
+  assert.equal(await fixed.file('a/b/x.lua').async('string'), 'print(10)\n');
+  assert.equal(await fixed.file('a/b/RPFORGE_FIX.md').async('string'), '# Fix\n');
+});
+
+test('a fix that does not line up with the zip is never downloaded without it', async () => {
+  const src = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': 'print(1)\n',
+    'html/app.js': 'x'.repeat(4000) }), 'qb-shop.zip');
+  assert.deepEqual(src.otherFiles, ['html/app.js']);                     // a minified bundle: not sent
+  const missing = { files: [{ name: 'x.lua', content: 'print(10)\n' }], notes_file: null,
+    changes: [{ name: 'x.lua', status: 'modified', diff: '', added: 1, removed: 1 }] };
+  await reject(assembleFixedZip(src, missing), 'zip_mismatch');
+  const taken = { files: [{ name: 'html/app.js', content: 'rebuilt()\n' }], notes_file: null,
+    changes: [{ name: 'html/app.js', status: 'added', diff: '', added: 1, removed: 0 }] };
+  await reject(assembleFixedZip(src, taken), 'zip_mismatch');
+});
+
+test('a file saved as UTF-16 is not called encrypted', async () => {
+  const utf16le = (text) => new Uint8Array([...text].flatMap((c) => [c.charCodeAt(0), 0]));
+  const body = utf16le('local x = 1\nprint(x)\n');
+  assert.equal(binaryProblem(body), 'utf16');
+  assert.equal(binaryProblem(new Uint8Array([0xff, 0xfe, ...body])), 'utf16');
+  const noise = new Uint8Array(1500).map((_, i) => ((i * 7919) % 251) + 1);
+  noise[700] = 0;
+  noise[701] = 0;
+  assert.equal(binaryProblem(noise), 'escrow');
+  assert.equal(binaryProblem(new TextEncoder().encode('print(1)')), null);
+  await reject(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': body }), 'x.zip'), 'utf16');
+});
+
 test('without the original zip, the code files and the notes in a folder', async () => {
   const zip = await JSZip.loadAsync(await (await codeOnlyZip({
     files: [{ name: 'client.lua', content: 'print(1)\n' }, { name: 'RPFORGE_FIX.md', content: '# Fix\n' }],

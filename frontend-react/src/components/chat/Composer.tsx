@@ -91,6 +91,22 @@ export default function Composer(p: Props) {
   codeRef.current = code;
   const textRef = useRef(p.text);
   textRef.current = p.text;
+  // Screenshots this composer uploaded and still holds: the ones it drops
+  // without sending — removed mid-upload, or left behind when the composer
+  // goes away (a thread switch, New chat) — are deleted, not left waiting.
+  const shotsRef = useRef(shots);
+  shotsRef.current = shots;
+  const sendingIds = useRef(new Set<number>());
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const s of shotsRef.current) {
+        if (s.id !== null && !sendingIds.current.has(s.id)) void deleteScreenshot(s.id).catch(() => { /* it expires anyway */ });
+      }
+    };
+  }, []);
 
   const converting = p.mode === 'convert';
   const fixing = p.mode === 'fix';
@@ -118,13 +134,15 @@ export default function Composer(p: Props) {
     if (fixing && fixTiers.length && !fixTiers.includes(fixTier)) setFixTier(fixTiers[0]);
   }, [fixing, fixTiers, fixTier]);
   // The detected framework is picked for the user when it changes (a new zip,
-  // or a paste that now reads differently) — never on every keystroke, so a
-  // framework they picked by hand stays picked.
+  // or a paste that now reads differently) — never on every keystroke, and not
+  // when a refused fix hands the same resource back, so a framework they
+  // picked by hand stays picked.
   const lastDetected = useRef<string | null>(null);
   const onFramework = p.onFramework;
   useEffect(() => {
     const fw = detected?.framework ?? null;
-    if (fw && fw !== lastDetected.current) onFramework(fw);
+    if (!fw) return;
+    if (fw !== lastDetected.current) onFramework(fw);
     lastDetected.current = fw;
   }, [detected?.framework, onFramework]);
 
@@ -188,10 +206,13 @@ export default function Composer(p: Props) {
       }
     } else {
       const ids = shots.map((s) => s.id!).filter((id) => id !== null);
+      ids.forEach((id) => sendingIds.current.add(id));
       accepted = await p.onSend(snapshot.text.trim(), ids);
       if (accepted) {
         shots.forEach((s) => URL.revokeObjectURL(s.url));
         setShots([]);
+      } else {
+        ids.forEach((id) => sendingIds.current.delete(id));
       }
     }
     if (accepted) return;
@@ -252,6 +273,11 @@ export default function Composer(p: Props) {
       const shot: Shot = { key: ++shotKeys, id: null, url: URL.createObjectURL(file), name: file.name || 'screenshot' };
       setShots((s) => [...s, shot]);
       uploadScreenshot(file).then((up) => {
+        if (!alive.current || !shotsRef.current.some((x) => x.key === shot.key)) {
+          // Removed while it uploaded, or the composer is gone.
+          void deleteScreenshot(up.id).catch(() => { /* it expires anyway */ });
+          return;
+        }
         rememberLocalScreenshot(up.id, file);
         setShots((s) => s.map((x) => (x.key === shot.key ? { ...x, id: up.id } : x)));
       }).catch((e) => {
