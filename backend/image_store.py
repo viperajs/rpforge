@@ -1,0 +1,171 @@
+"""Screenshot → script (2026-10-08): the uploaded screenshots in the database.
+
+An image is uploaded on its own (POST /uploads/images), attached to the user
+message it is sent with, and read by the plan/build turns of that thread until
+the next delivered build. Its bytes are deleted:
+
+  * IMAGE_TTL_UNUSED after upload while no generation has used it, and
+  * IMAGE_TTL_AFTER_USE after the last generation that used it finished
+    (delivered, failed or cancelled),
+
+by purge_expired — run at startup and every SWEEP_INTERVAL_SECONDS (main.py),
+and on every upload. Reads treat an expired image as gone at once, so the
+sweep's interval never keeps one readable longer. TTL_AFTER_USE + the interval
+stays under 24 hours.
+
+No model calls, no credit logic.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Iterable, Optional
+
+from sqlalchemy.orm import Session
+
+from image_upload import ProcessedImage
+from models import UploadedImage
+
+IMAGE_TTL_UNUSED = timedelta(hours=24)
+IMAGE_TTL_AFTER_USE = timedelta(hours=23, minutes=30)
+SWEEP_INTERVAL_SECONDS = 15 * 60
+MAX_IMAGES_PER_MESSAGE = 2
+# Uploaded but not sent yet, per user: the composer holds at most 2, so this
+# only stops someone filling the database through the upload endpoint.
+MAX_PENDING_IMAGES = 8
+
+
+class ImageClaimError(ValueError):
+    """A turn named images it can't use; the message is user-facing."""
+
+
+def _now(now: Optional[datetime]) -> datetime:
+    return now or datetime.utcnow()
+
+
+def _live(query, now: datetime):
+    return query.filter(UploadedImage.data.isnot(None), UploadedImage.expires_at > now)
+
+
+def create(db: Session, user_id: int, image: ProcessedImage, now: Optional[datetime] = None) -> UploadedImage:
+    now = _now(now)
+    row = UploadedImage(user_id=user_id, media_type=image.media_type, width=image.width, height=image.height,
+                        size_bytes=len(image.data), data=image.data, created_at=now,
+                        expires_at=now + IMAGE_TTL_UNUSED)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_owned_live(db: Session, user_id: int, image_id: int, now: Optional[datetime] = None) -> Optional[UploadedImage]:
+    return _live(db.query(UploadedImage).filter(UploadedImage.id == image_id, UploadedImage.user_id == user_id),
+                 _now(now)).first()
+
+
+def pending_count(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
+    """Live images of `user_id` not attached to a message yet."""
+    return _live(db.query(UploadedImage).filter(UploadedImage.user_id == user_id,
+                                                UploadedImage.message_id.is_(None)), _now(now)).count()
+
+
+def check_claim(db: Session, user_id: int, image_ids: "Iterable[int]",
+                now: Optional[datetime] = None) -> "list[UploadedImage]":
+    """The images a turn names, checked before any credit is held: at most
+    MAX_IMAGES_PER_MESSAGE, each the user's own, still there and not sent
+    with another message. Raises ImageClaimError."""
+    ids = list(dict.fromkeys(image_ids or []))
+    if len(ids) > MAX_IMAGES_PER_MESSAGE:
+        raise ImageClaimError(f"Attach at most {MAX_IMAGES_PER_MESSAGE} screenshots to one message.")
+    rows = []
+    for image_id in ids:
+        row = get_owned_live(db, user_id, image_id, now)
+        if row is None or row.message_id is not None:
+            raise ImageClaimError("A screenshot you attached is no longer available (they are kept for 24 hours). "
+                                  "Attach it again.")
+        rows.append(row)
+    return rows
+
+
+def attach(db: Session, rows: "list[UploadedImage]", conversation_id: int, message_id: int) -> None:
+    for row in rows:
+        row.conversation_id = conversation_id
+        row.message_id = message_id
+    db.commit()
+
+
+def images_for_turn(db: Session, msgs, now: Optional[datetime] = None) -> "list[UploadedImage]":
+    """The screenshots a plan or build in this thread uses: those sent with the
+    user's messages since the thread's last delivered build, still there, the
+    newest MAX_IMAGES_PER_MESSAGE, oldest first."""
+    last_build = max((i for i, m in enumerate(msgs) if m.role == "assistant" and m.kind == "build"
+                      and m.generation_id), default=-1)
+    message_ids = [m.id for m in msgs[last_build + 1:] if m.role == "user"]
+    if not message_ids:
+        return []
+    rows = (_live(db.query(UploadedImage).filter(UploadedImage.message_id.in_(message_ids)), _now(now))
+            .order_by(UploadedImage.id.desc()).limit(MAX_IMAGES_PER_MESSAGE).all())
+    return list(reversed(rows))
+
+
+def mark_used(db: Session, image_ids: "Iterable[int]", generation_id: Optional[int],
+              finished_at: Optional[datetime] = None) -> None:
+    """A generation that used these images finished: they now expire
+    IMAGE_TTL_AFTER_USE from now."""
+    ids = list(image_ids or [])
+    if not ids:
+        return
+    finished_at = _now(finished_at)
+    values = {UploadedImage.expires_at: finished_at + IMAGE_TTL_AFTER_USE}
+    if generation_id is not None:
+        values[UploadedImage.generation_id] = generation_id
+    db.query(UploadedImage).filter(UploadedImage.id.in_(ids), UploadedImage.data.isnot(None)).update(
+        values, synchronize_session=False)
+    db.commit()
+
+
+def purge_expired(db: Session, now: Optional[datetime] = None) -> int:
+    """Delete the bytes of every expired image. Returns how many."""
+    now = _now(now)
+    count = (db.query(UploadedImage)
+             .filter(UploadedImage.data.isnot(None), UploadedImage.expires_at <= now)
+             .update({UploadedImage.data: None, UploadedImage.deleted_at: now}, synchronize_session=False))
+    db.commit()
+    return count
+
+
+def delete_now(db: Session, row: UploadedImage, now: Optional[datetime] = None) -> None:
+    row.data = None
+    row.deleted_at = _now(now)
+    db.commit()
+
+
+def delete_for_conversation(db: Session, conversation_id: int) -> None:
+    db.query(UploadedImage).filter(UploadedImage.conversation_id == conversation_id).delete(synchronize_session=False)
+
+
+def delete_for_user(db: Session, user_id: int) -> None:
+    db.query(UploadedImage).filter(UploadedImage.user_id == user_id).delete(synchronize_session=False)
+
+
+def serialize(row, now: Optional[datetime] = None, present: Optional[bool] = None) -> dict:
+    """What the page needs to show it; never the bytes. `present` says whether
+    the bytes are still stored when `row` was loaded without them."""
+    stored = (row.data is not None) if present is None else present
+    available = bool(stored) and row.expires_at > _now(now)
+    return {"id": row.id, "media_type": row.media_type, "width": row.width, "height": row.height,
+            "available": available,
+            "expires_at": row.expires_at.isoformat() + "Z" if available else None}
+
+
+def by_message(db: Session, message_ids: "Iterable[int]", now: Optional[datetime] = None) -> "dict[int, list[dict]]":
+    """The screenshots of each message, without loading their bytes."""
+    ids = list(message_ids or [])
+    if not ids:
+        return {}
+    out: "dict[int, list[dict]]" = {}
+    rows = (db.query(UploadedImage.id, UploadedImage.message_id, UploadedImage.media_type, UploadedImage.width,
+                     UploadedImage.height, UploadedImage.expires_at, UploadedImage.data.isnot(None).label("present"))
+            .filter(UploadedImage.message_id.in_(ids)).order_by(UploadedImage.id).all())
+    for row in rows:
+        out.setdefault(row.message_id, []).append(serialize(row, now, present=row.present))
+    return out

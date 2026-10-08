@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator
 from sqlalchemy import case, or_
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
 from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
+import asyncio
 import io
 import json
 import logging
@@ -24,8 +25,8 @@ logging.basicConfig(level=logging.INFO)
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
-    GenerationFeedback, ProductSurvey, AdminMfa, AdminSession,
-    get_db, create_tables,
+    GenerationFeedback, ProductSurvey, AdminMfa, AdminSession, UploadedImage,
+    SessionLocal, get_db, create_tables,
 )
 import admin_metrics
 import admin_security
@@ -33,6 +34,8 @@ import lockout
 import chat_store
 import feedback_store
 import fix_input
+import image_store
+import image_upload
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
@@ -61,7 +64,7 @@ import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
-    limit_admin_2fa,
+    limit_admin_2fa, make_image_upload_limiter,
 )
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
@@ -97,11 +100,38 @@ LAUNCH_BONUS_CREDITS = int(os.getenv("LAUNCH_BONUS_CREDITS", "3"))
 
 load_dotenv()
 
+def _purge_images_once() -> int:
+    db = SessionLocal()
+    try:
+        purged = image_store.purge_expired(db)
+        if purged:
+            logger.info("images.purged count=%s", purged)
+        return purged
+    finally:
+        db.close()
+
+
+async def _image_sweeper():
+    """Deletes expired screenshots (image_store) now and every
+    SWEEP_INTERVAL_SECONDS for as long as the app runs."""
+    while True:
+        try:
+            await run_in_threadpool(_purge_images_once)
+        except Exception:
+            logger.exception("screenshot sweep failed")
+        await asyncio.sleep(image_store.SWEEP_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    """Startup: create new tables and run the additive migrations (models.py)."""
+    """Startup: create new tables and run the additive migrations (models.py),
+    then keep the screenshot sweeper running until shutdown."""
     create_tables()
-    yield
+    sweeper = asyncio.create_task(_image_sweeper())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
 
 
 app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs", lifespan=lifespan)
@@ -145,7 +175,9 @@ if not _allowed_origins and not _origin_regex:
 # past it either.
 MAX_BODY_BYTES = 2_000_000
 MAX_ZIP_UPLOAD_BYTES = 16_000_000
-_BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES}
+# One screenshot (≤ 5 MB) plus the multipart envelope.
+MAX_IMAGE_UPLOAD_BODY = image_upload.MAX_UPLOAD_BYTES + 64_000
+_BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES, "/uploads/images": MAX_IMAGE_UPLOAD_BODY}
 
 
 class BodySizeLimit:
@@ -263,7 +295,7 @@ _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-ac
 _DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 # Responses about an account (or the admin panel) must not sit in a cache.
 _NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
-                      "/generate/", "/convert/", "/deploy/", "/survey/")
+                      "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/")
 
 
 @app.middleware("http")
@@ -323,14 +355,8 @@ _generation_rate_limit = make_generation_limiter()
 _deploy_rate_limit = make_deploy_limiter()
 
 
-def require_verified(current_user: User = Depends(_generation_rate_limit)) -> User:
-    """Rate-limited + verified-email gate for credit-consuming generation.
-
-    Credits are granted at signup but stay unusable until the email is verified —
-    this is the anti-farming control. Existing (pre-verification) users were
-    grandfathered to verified by _migrate_security so they are unaffected.
-    """
-    if not current_user.email_verified:
+def _verified_or_403(user: User) -> User:
+    if not user.email_verified:
         raise HTTPException(
             status_code=403,
             detail={
@@ -338,7 +364,26 @@ def require_verified(current_user: User = Depends(_generation_rate_limit)) -> Us
                 "message": "Verify your email before using credits. Check your inbox for the verification link.",
             },
         )
-    return current_user
+    return user
+
+
+def require_verified(current_user: User = Depends(_generation_rate_limit)) -> User:
+    """Rate-limited + verified-email gate for credit-consuming generation.
+
+    Credits are granted at signup but stay unusable until the email is verified —
+    this is the anti-farming control. Existing (pre-verification) users were
+    grandfathered to verified by _migrate_security so they are unaffected.
+    """
+    return _verified_or_403(current_user)
+
+
+# Screenshot uploads: their own per-user/per-IP limit, and only for accounts
+# that can generate (a screenshot is only ever used by a build or a plan).
+_image_upload_rate_limit = make_image_upload_limiter()
+
+
+def require_verified_upload(current_user: User = Depends(_image_upload_rate_limit)) -> User:
+    return _verified_or_403(current_user)
 
 
 # ─── Pydantic Schemas ─────────────────────────────────────────────────────────
@@ -1720,11 +1765,15 @@ async def chat_get(conversation_id: int, current_user: User = Depends(get_curren
     gens = chat_store.generations_for(db, msgs, current_user.id)
     # The caller's own rating of each build/convert, in one query.
     ratings = feedback_store.feedback_for(db, current_user.id, gens.keys())
+    # The screenshots sent with the user's messages (metadata only).
+    images = image_store.by_message(db, [m.id for m in msgs if m.role == "user"])
     messages = []
     for m in msgs:
         d = chat_store.serialize_message(db, m, current_user.id, gens)
         if "files" in d:
             d["feedback"] = ratings.get(m.generation_id)
+        if m.id in images:
+            d["images"] = images[m.id]
         messages.append(d)
     return {**chat_store.serialize_conversation(conv), "messages": messages}
 
@@ -1751,6 +1800,7 @@ async def chat_delete(conversation_id: int, current_user: User = Depends(get_cur
     message is written nowhere (see chat_store.resolve_pending)."""
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     db.query(ChatMessage).filter(ChatMessage.conversation_id == conv.id).delete(synchronize_session=False)
+    image_store.delete_for_conversation(db, conv.id)
     db.delete(conv)
     db.commit()
     return {"deleted": True}
@@ -2170,6 +2220,62 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     if req.action == "fix":
         return _chat_fix(db, current_user, conv, req, tier)
     return _chat_convert(db, current_user, conv, req)
+
+
+# ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
+#
+# A screenshot is uploaded on its own as soon as it is picked, cleaned by
+# image_upload.process_image (no metadata, ≤ 1568 px), and sent with a plan or
+# build turn by id (ChatSendRequest.image_ids). image_store deletes it within
+# 24 hours: unused, 24 h after upload; used, 23 h 30 min after the last
+# generation that used it finished.
+
+@app.post("/uploads/images", tags=["generate"])
+async def upload_image(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_verified_upload),
+    db: Session = Depends(get_db),
+):
+    """One PNG, JPEG or WebP screenshot, at most 5 MB. Returns its id and size,
+    never its bytes. Uploading is free; the build it goes with is priced as
+    usual."""
+    data = await file.read(image_upload.MAX_UPLOAD_BYTES + 1)
+    image_store.purge_expired(db)
+    if image_store.pending_count(db, current_user.id) >= image_store.MAX_PENDING_IMAGES:
+        raise HTTPException(status_code=429, detail={
+            "error": "too_many_images",
+            "message": "You have several screenshots waiting to be sent. Send your message or remove one first.",
+        })
+    try:
+        image = await run_in_threadpool(image_upload.process_image, data)
+    except image_upload.ImageRejected as e:
+        raise HTTPException(status_code=e.status, detail={"error": "bad_image", "message": str(e)})
+    row = image_store.create(db, current_user.id, image)
+    logger.info("image.upload user=%s id=%s type=%s size=%sx%s from=%sx%s bytes=%s->%s", current_user.id, row.id,
+                image.media_type, image.width, image.height, image.original_width, image.original_height,
+                len(data), len(image.data))
+    return image_store.serialize(row)
+
+
+@app.get("/uploads/images/{image_id}", tags=["generate"])
+async def get_image(image_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The cleaned screenshot itself, to its owner only, while it is kept."""
+    row = image_store.get_owned_live(db, current_user.id, image_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Screenshot not found — they are kept for 24 hours.")
+    return Response(content=row.data, media_type=row.media_type, headers={"Cache-Control": "private, no-store"})
+
+
+@app.delete("/uploads/images/{image_id}", tags=["generate"])
+async def delete_image(image_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Delete one of your screenshots now (removing it from the composer does)."""
+    row = (db.query(UploadedImage)
+           .filter(UploadedImage.id == image_id, UploadedImage.user_id == current_user.id).first())
+    if row is None:
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    if row.data is not None:
+        image_store.delete_now(db, row)
+    return {"deleted": True}
 
 
 # ─── User Data ────────────────────────────────────────────────────────────────
@@ -3786,6 +3892,8 @@ async def admin_delete_user(
     # as already asked the one-time survey.
     db.query(GenerationFeedback).filter(GenerationFeedback.user_id == user_id).delete(synchronize_session=False)
     db.query(ProductSurvey).filter(ProductSurvey.user_id == user_id).delete(synchronize_session=False)
+    # Their screenshots too (rows and any bytes still kept).
+    image_store.delete_for_user(db, user_id)
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)

@@ -94,6 +94,10 @@ survey_limiter = RateLimiter(_int_env("RL_SURVEY_MAX", 30), _int_env("RL_SURVEY_
 # Admin 2FA (setup, unlock, re-auth): per IP, on top of the per-admin lockout
 # (lockout.py) that refuses codes after repeated wrong ones.
 admin_2fa_limiter = RateLimiter(_int_env("RL_ADMIN_2FA_MAX", 30), _int_env("RL_ADMIN_2FA_WINDOW", 600), "admin-2fa")
+# Screenshot uploads (Screenshot → script): two per message at most, so 20 in
+# ten minutes per user (40 per network) leaves room for swapping a few.
+image_upload_user_limiter = RateLimiter(_int_env("RL_IMAGE_USER_MAX", 20), _int_env("RL_IMAGE_USER_WINDOW", 600), "image-upload-user")
+image_upload_ip_limiter = RateLimiter(_int_env("RL_IMAGE_IP_MAX", 40), _int_env("RL_IMAGE_IP_WINDOW", 600), "image-upload-ip")
 
 
 def _deny(retry_after: int, scope: str):
@@ -181,6 +185,23 @@ def make_generation_limiter():
         ok, retry = generate_ip_limiter.check(f"ip:{client_ip(request)}")
         if not ok:
             _deny(retry, "generations from this network")
+        return current_user
+
+    return _dep
+
+
+def make_image_upload_limiter():
+    """Per-user and per-IP limit on screenshot uploads (POST /uploads/images).
+    Built lazily by main, like make_generation_limiter."""
+    from auth import get_current_user
+
+    def _dep(request: Request, current_user=Depends(get_current_user)):
+        ok, retry = image_upload_user_limiter.check(f"user:{current_user.id}")
+        if not ok:
+            _deny(retry, "screenshot uploads")
+        ok, retry = image_upload_ip_limiter.check(f"ip:{client_ip(request)}")
+        if not ok:
+            _deny(retry, "screenshot uploads from this network")
         return current_user
 
     return _dep
