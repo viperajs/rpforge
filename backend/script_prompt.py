@@ -94,12 +94,18 @@ successful payments. Implement runnable behavior within stated dependencies.""",
 }
 
 
-@lru_cache(maxsize=8)
-def generation_system_prompt(framework: str) -> str:
+def framework_profile(framework: str) -> str:
+    """One framework's build profile (the facts above). Also part of the Fix my
+    script prompt (ai_generator.fix_system_prompt)."""
     key = framework.strip().lower()
     if key not in _PROFILES:
         raise ValueError("Unsupported generation framework")
-    return _PROMPT.read_text(encoding="utf-8") + "\n## Selected framework\n" + _PROFILES[key] + "\n"
+    return _PROFILES[key]
+
+
+@lru_cache(maxsize=8)
+def generation_system_prompt(framework: str) -> str:
+    return _PROMPT.read_text(encoding="utf-8") + "\n## Selected framework\n" + framework_profile(framework) + "\n"
 
 
 @lru_cache(maxsize=1)

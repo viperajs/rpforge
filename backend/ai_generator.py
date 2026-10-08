@@ -7,6 +7,7 @@ ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt ca
 
 from __future__ import annotations
 
+import asyncio
 import os
 import importlib.util
 from functools import lru_cache
@@ -25,12 +26,18 @@ from script_validator import (
     validate_script_files, has_usable_files,
     find_incomplete_files, find_missing_manifest_files, manifest_references,
 )
-from readme_generator import build_readme_file
+from readme_generator import build_readme_file, build_fix_notes, FIX_NOTES_NAME
+import admin_metrics
+import fix_edits
+import fix_input
 import verify_pipeline
 from zip_extract import resource_root_prefix
-from resource_name import script_title
-from model_tiers import model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model
-from script_prompt import generation_system_prompt, nui_design_prompt
+from resource_name import resource_name, script_title
+from model_tiers import (
+    model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model,
+    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd,
+)
+from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
 
 class UnusableOutputError(RuntimeError):
@@ -649,16 +656,18 @@ def _add_usage(total: dict, more: dict) -> dict:
 
 
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
-                           max_tokens: Optional[int] = None) -> tuple[str, bool, dict]:
+                           max_tokens: Optional[int] = None,
+                           system: "Optional[list[dict]]" = None) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
-    budget; the correction retry passes what the first call left."""
+    budget; the correction retry passes what the first call left. `system`
+    replaces the build prompt (Fix my script has its own)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
-        system=_load_system_prompt(),
+        system=system if system is not None else _load_system_prompt(),
         messages=messages,
     )
     # Opus 4.8 and Sonnet 5.5 (and the rest of the newer surface) reject
@@ -700,11 +709,12 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
 _FILE_HEADER_LINE_RE = re.compile(rf"{_HEADER}[^\n]*$")
 
 
-def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]":
+def _scan_new_headers(buffer: str, scanned_upto: int, header_filter=None) -> "tuple[list[str], int]":
     """Scan buffer[scanned_upto:] for lines completed since the last scan.
     Returns (new file header names in order, new scanned_upto position).
     Only complete lines are considered — a header split across two stream
-    chunks isn't reported until the newline that finishes it arrives."""
+    chunks isn't reported until the newline that finishes it arrives.
+    `header_filter(name)` drops header-looking lines that aren't files."""
     text = buffer[scanned_upto:]
     last_nl = text.rfind("\n")
     if last_nl == -1:
@@ -713,11 +723,14 @@ def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]"
         m.group(1).strip()
         for line in text[:last_nl].splitlines()
         if (m := _FILE_HEADER_LINE_RE.match(line))
+        and (header_filter is None or header_filter(m.group(1).strip()))
     ]
     return names, scanned_upto + last_nl + 1
 
 
-async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None):
+async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None,
+                         max_tokens: Optional[int] = None, system: "Optional[list[dict]]" = None,
+                         header_filter=None):
     """Async-generator core of SSE streaming: yields ('chunk', str) for each text
     delta and ('file_start', {name, index, total}) when a new '=== filename ==='
     delimiter completes in the stream, then exactly one final
@@ -726,14 +739,16 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     Always uses the SDK's streaming call (regardless of max_tokens) since the
     whole point is live output — unlike _claude_complete, which only streams
     above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
+    `max_tokens` defaults to the tier's budget and `system` to the build prompt
+    (Fix my script passes its own budget, prompt and header filter).
     """
     client = _get_anthropic_client()
-    max_tokens = model_max_tokens(model)
+    max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
-        system=_load_system_prompt(),
+        system=system if system is not None else _load_system_prompt(),
         messages=messages,
     )
     if model_supports_temperature(model):
@@ -749,7 +764,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
         async for delta in stream.text_stream:
             buffer += delta
             yield "chunk", delta
-            names, scanned_upto = _scan_new_headers(buffer, scanned_upto)
+            names, scanned_upto = _scan_new_headers(buffer, scanned_upto, header_filter)
             for name in names:
                 file_index += 1
                 yield "file_start", {"name": name, "index": file_index, "total": total_files}
@@ -1344,6 +1359,258 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     else:
         result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
                                               _single_convert_external(code))
+    yield "done", result
+
+
+# ─── Fix my script (2026-10-08) ───────────────────────────────────────────────
+#
+# The user's own resource and its console error go to the tier's model with a
+# fixer prompt; it answers with WHAT WAS WRONG / WHAT I CHANGED and
+# SEARCH/REPLACE edits (fix_edits), which are applied to the original files.
+# The result is judged like a build — the validator on the changed files (only
+# errors the fix introduced), the verification pipeline on the whole resource
+# (Lua that doesn't compile anywhere blocks; new critical/high findings in the
+# changed files ride the retry) — with ONE correction retry, cost-guarded so a
+# fix never spends more than its credits bring in (model_tiers).
+
+_FIX_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_fix.md"
+# The planner's labels for the framework reference, which the fixer shares.
+_FIX_LANGUAGES = {"lua": "lua", "js": "javascript", "html": "html", "htm": "html", "css": "css", "json": "json",
+                  "md": "markdown"}
+# Names of files not sent that the request lists for the model.
+_FIX_OTHER_FILES_SHOWN = 60
+
+
+@lru_cache(maxsize=8)
+def fix_system_text(framework: str) -> str:
+    """The fixer's system prompt for one framework: the fixer rules, the
+    framework's build profile and its verified API reference (the same slice
+    of scriptforge_system.md the planner quotes)."""
+    try:
+        base = _FIX_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
+    except FileNotFoundError:
+        raise RuntimeError(f"Fix prompt missing at {_FIX_PROMPT_PATH}. Restore ai/prompts/scriptforge_fix.md.")
+    parts = [base, f"## This resource's framework: {framework}", framework_profile(framework)]
+    reference = _prompt_builder_spec().framework_api_reference(framework)
+    if reference:
+        parts += ["## Verified API reference", reference]
+    return "\n\n".join(parts) + "\n"
+
+
+def fix_system_prompt(framework: str) -> "list[dict]":
+    return [{"type": "text", "text": fix_system_text(framework), "cache_control": {"type": "ephemeral"}}]
+
+
+def _fix_header(name: str) -> bool:
+    return fix_input._ext(name) in fix_input.CODE_EXTENSIONS
+
+
+def build_fix_message(files: "list[dict]", error_text: str, note: str, framework: str, reason: str = "",
+                      other_files: "list[str]" = ()) -> str:
+    """The fix request: the framework (and why), the console error, the lines it
+    points at, the user's note, what wasn't sent, then every code file. `files`
+    are LF text without a BOM — what the model's SEARCH lines must match."""
+    error = (error_text or "").strip()
+    parts = [f"Framework: {framework}" + (f" (detected: {reason})" if reason else "") + ".",
+             "", "Console error:", "<<<", error, ">>>"]
+    excerpts = fix_input.error_excerpts(files, fix_input.error_locations(error, [f["name"] for f in files]))
+    if excerpts:
+        parts += ["", "Lines the error points at ('>' marks the line it names):", "", excerpts]
+    note = to_english((note or "").strip())["text"].strip()
+    if note:
+        parts += ["", "The owner's note (follow it where it doesn't conflict with your rules):", note]
+    if other_files:
+        shown = ", ".join(other_files[:_FIX_OTHER_FILES_SHOWN])
+        more = f" and {len(other_files) - _FIX_OTHER_FILES_SHOWN} more" if len(other_files) > _FIX_OTHER_FILES_SHOWN else ""
+        parts += ["", f"Also in the resource, not sent (assets, SQL, minified bundles — they exist, never recreate "
+                      f"them): {shown}{more}."]
+    parts += ["", f"The resource's code ({len(files)} file{'s' if len(files) != 1 else ''}):", ""]
+    parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
+    return "\n".join(parts)
+
+
+class _FixAttempt:
+    """One answer of the fixer, applied and checked."""
+
+    def __init__(self, raw: str, truncated: bool, parsed, applied, validation: "list[str]", report: dict,
+                 findings: "list[dict]"):
+        self.raw, self.truncated, self.parsed, self.applied = raw, truncated, parsed, applied
+        self.validation, self.report, self.findings = validation, report, findings
+        self.apply_errors = parsed.errors + applied.errors
+        self.blocking = verify_pipeline.blocking_errors(report)
+
+    @property
+    def changed(self) -> "list[str]":
+        return self.applied.changed + self.applied.added
+
+    @property
+    def problems(self) -> "list[str]":
+        """What keeps this answer from being delivered."""
+        return self.apply_errors + self.validation + self.blocking
+
+    def score(self) -> tuple:
+        broken = self.truncated or not self.changed or bool(self.problems)
+        sev = [f.get("severity") for f in self.findings]
+        return (int(broken), len(self.problems), sev.count("critical"), sev.count("high"))
+
+
+def _lf_files(files: "list[dict]") -> "list[dict]":
+    """The files as the fixer saw them — LF text without a BOM — which is also
+    what every check reads, so a file's own conventions never decide a check."""
+    return [{**f, "content": fix_edits.split_conventions(f.get("content") or "")[0]} for f in files]
+
+
+def _fix_validation(lf_originals: "list[dict]", lf_after: "list[dict]", changed: "set[str]", framework: str,
+                    all_names: "list[str]") -> "list[str]":
+    """Validator errors the fix introduced in the files it changed or added —
+    the user's untouched code is not held to our generator's rules."""
+    if not changed:
+        return []
+
+    def run(files):
+        names = {f["name"].lower() for f in files}
+        external = [n for n in all_names if n.lower() not in names]
+        return validate_script_files(files, require_fxmanifest=False, framework=framework,
+                                     external_files=external) if files else []
+
+    before = [f for f in lf_originals if f["name"] in changed]
+    after = [f for f in lf_after if f["name"] in changed]
+    return fix_edits.new_errors(run(before), run(after))
+
+
+async def _judge_fix(raw: str, truncated: bool, originals: "list[dict]", lf_originals: "list[dict]",
+                     framework: str, all_names: "list[str]", original_report: dict, title: str) -> _FixAttempt:
+    parsed = fix_edits.parse_fix_response(raw)
+    applied = fix_edits.apply_fix(originals, parsed)
+    changed = set(applied.changed) | set(applied.added)
+    lf_after = _lf_files(applied.files)
+    validation = _fix_validation(lf_originals, lf_after, changed, framework, all_names)
+    report = await verify_pipeline.verify(lf_after, framework, validation, title=title)
+    findings = fix_edits.new_findings(original_report, report, changed)
+    return _FixAttempt(raw, truncated, parsed, applied, validation, report, findings)
+
+
+def _fix_correction(attempt: _FixAttempt) -> str:
+    parts = []
+    if attempt.problems:
+        parts.append("Your answer can't be used as it is:\n" + "\n".join(f"- {p}" for p in attempt.problems))
+    if attempt.findings:
+        lines = []
+        for f in attempt.findings[:verify_pipeline.MAX_RETRY_FINDINGS]:
+            where = f.get("file") or "resource"
+            if f.get("line"):
+                where += f" line {f['line']}"
+            lines.append(f"[{f['severity']}] {where} ({f['rule']}): {f.get('message')} Fix: {f.get('fix')}")
+        parts.append("An automated security review found these NEW problems in the files you changed (fix them "
+                     "too; change nothing else):\n" + "\n".join(f"- {line}" for line in lines))
+    parts.append("Answer again from the beginning, against the ORIGINAL files in my first message: the full WHAT "
+                 "WAS WRONG and WHAT I CHANGED lists and every SEARCH/REPLACE block — the ones that were fine too. "
+                 "Nothing else.")
+    return "\n\n".join(parts)
+
+
+def _fix_title(files: "list[dict]", source_name: str) -> str:
+    base = (source_name or "").strip()
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    name = resource_name(base or "resource", files)
+    return f"Fix: {name}"
+
+
+async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, originals: "list[dict]",
+                      framework: str, model: str, tier: str, credits: int, other_files: "list[str]",
+                      error_text: str, source_name: str, system: "list[dict]") -> dict:
+    total_usage = dict(usage or {})
+    title = _fix_title(originals, source_name)
+    all_names = [f["name"] for f in originals] + list(other_files)
+    lf_originals = _lf_files(originals)
+    original_report = await asyncio.to_thread(verify_pipeline.static_report, lf_originals, framework, [], title)
+    attempt = await _judge_fix(raw, truncated, originals, lf_originals, framework, all_names, original_report, title)
+    first = None
+    if (attempt.problems or attempt.findings) and not truncated:
+        limit = fix_cost_limit_usd(credits, admin_metrics.USD_TO_EUR)
+        retry_budget = fix_retry_max_tokens(tier, limit, usage_cost_usd(model, total_usage), usage)
+        if retry_budget is None:
+            logger.warning("fix needs correction but the retry would not fit the budget or the cost floor: %s",
+                           attempt.problems or [f["rule"] for f in attempt.findings])
+        else:
+            logger.warning("fix needs correction (retrying once, max_tokens=%s): %s", retry_budget,
+                           attempt.problems or [f["rule"] for f in attempt.findings])
+            retry_messages = messages + [{"role": "assistant", "content": raw},
+                                         {"role": "user", "content": _fix_correction(attempt)}]
+            retry_raw, retry_truncated, retry_usage = await _claude_complete(
+                retry_messages, model=model, max_tokens=retry_budget, system=system)
+            _add_usage(total_usage, retry_usage)
+            second = await _judge_fix(retry_raw, retry_truncated, originals, lf_originals, framework, all_names,
+                                      original_report, title)
+            first = attempt
+            if second.score() <= attempt.score():
+                attempt = second
+
+    if attempt.truncated:
+        raise UnusableOutputError("the model reached its output limit before the fix was complete",
+                                  usage=total_usage, model=model)
+    if attempt.problems:
+        raise UnusableOutputError("the fix could not be applied or still fails the checks — "
+                                  + "; ".join(attempt.problems[:6]), usage=total_usage, model=model)
+    if not attempt.changed:
+        diagnosis = "; ".join(attempt.parsed.wrong[:3])
+        raise UnusableOutputError("the AI found nothing to change in the code"
+                                  + (f" (its diagnosis: {diagnosis})" if diagnosis else ""),
+                                  usage=total_usage, model=model)
+
+    applied = attempt.applied
+    changes = fix_edits.unified_diffs(originals, applied)
+    summary = {"wrong": attempt.parsed.wrong, "changed": attempt.parsed.changed}
+    verification = verify_pipeline.finalize(attempt.report, retried=first is not None,
+                                            first=first.report if first is not None else None)
+    files = [{"name": f["name"], "language": _FIX_LANGUAGES.get(fix_input._ext(f["name"]), "lua"),
+              "content": f["content"], "encoding": f.get("encoding") or "utf-8"} for f in applied.files]
+    unchanged = len(originals) - len(applied.changed)
+    notes = build_fix_notes(title, framework, summary, changes, error_text, verification, unchanged, len(other_files))
+    return {
+        "kind":              "fix",
+        "title":             title,
+        "framework":         framework,
+        "summary":           summary,
+        "changes":           changes,
+        "files":             files + [{**notes, "encoding": "utf-8"}],
+        "notes_file":        FIX_NOTES_NAME,
+        "unchanged_count":   unchanged,
+        "other_files_count": len(other_files),
+        "source_name":       source_name,
+        "raw":               attempt.raw,
+        "truncated":         False,
+        "validated":         True,
+        "validation_errors": [],
+        "verification":      verification,
+        "model":             model,
+        "usage":             total_usage,
+    }
+
+
+async def stream_fix_script(files: "list[dict]", error_text: str, note: str, framework: str, *,
+                            model: str, tier: str, credits: int, other_files: "list[str]" = (),
+                            detected_reason: str = "", source_name: str = ""):
+    """Fix my script for SSE: yields ('chunk', str) and ('file_start', {name,
+    index, total}) as the fixer writes, then one ('done', result). `files` are
+    fix_input.prepare_fix_files' output (the resource's own BOM and line
+    endings); `credits` is what the user is charged — the retry's cost guard
+    keeps the spend under it. Raises UnusableOutputError when the fix can't be
+    delivered (never charged)."""
+    other_files = list(other_files)
+    system = fix_system_prompt(framework)
+    messages = [{"role": "user", "content": build_fix_message(_lf_files(files), error_text, note, framework,
+                                                              detected_reason, other_files)}]
+    raw, truncated, usage = "", False, {}
+    async for kind, payload in _claude_stream(messages, model=model, max_tokens=fix_max_tokens(tier),
+                                              system=system, header_filter=_fix_header):
+        if kind == "final":
+            raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+        else:
+            yield kind, payload
+    result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
+                               other_files, error_text, source_name, system)
     yield "done", result
 
 

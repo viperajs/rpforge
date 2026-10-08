@@ -1,0 +1,282 @@
+"""Fix my script (2026-10-08): the fixer's model call, its checks and retry
+(ai_generator.stream_fix_script), and the chat endpoint that charges for it
+(action "fix" on /chat/conversations/{id}/message).
+
+The Anthropic client is faked — nothing here calls the API.
+
+Run directly:  python3 tests/test_fix_chat.py
+"""
+import asyncio
+import json
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import ai_generator
+import fix_input
+import main
+import model_tiers
+import rate_limit
+from auth import get_current_user
+from models import Base, ChatMessage, Conversation, Generation, User, get_db
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "fix"
+CONSOLE = (FIXTURE / "qb-broken-shop.console.txt").read_text()
+
+
+def fixture_files():
+    root = FIXTURE / "qb-broken-shop"
+    return [{"name": p.name, "content": p.read_text(), "encoding": "utf-8"} for p in sorted(root.iterdir())]
+
+
+GOOD_ANSWER = """WHAT WAS WRONG
+- server.lua line 1: qb-core has no export GetCoreObjects (the export is GetCoreObject), so the server script stops at its first line.
+- client.lua line 11: the `if IsControlJustPressed` block is never closed, so client.lua doesn't load at all.
+
+WHAT I CHANGED
+- server.lua: GetCoreObjects → GetCoreObject.
+- client.lua: closed the if block with `end`.
+
+=== server.lua ===
+<<<<<<< SEARCH
+local QBCore = exports['qb-core']:GetCoreObjects()
+=======
+local QBCore = exports['qb-core']:GetCoreObject()
+>>>>>>> REPLACE
+
+=== client.lua ===
+<<<<<<< SEARCH
+                TriggerServerEvent('qb-broken-shop:server:buy', 1)
+        end
+        Wait(sleep)
+=======
+                TriggerServerEvent('qb-broken-shop:server:buy', 1)
+            end
+        end
+        Wait(sleep)
+>>>>>>> REPLACE
+"""
+
+# Fixes only the export: client.lua still doesn't compile.
+HALF_ANSWER = GOOD_ANSWER.split("=== client.lua ===")[0]
+# A SEARCH line that isn't in the file.
+BAD_SEARCH_ANSWER = GOOD_ANSWER.replace("local QBCore = exports['qb-core']:GetCoreObjects()\n=======",
+                                        "local QBCore = exports.qbcore:GetCoreObjects()\n=======")
+NOTHING_ANSWER = ("WHAT WAS WRONG\n- qb-core isn't started before this resource.\n\nWHAT I CHANGED\n"
+                  "- Nothing: add `ensure qb-core` above it in server.cfg.\n")
+
+
+def response(text, stop_reason="end_turn", **usage):
+    base = {"input_tokens": 9000, "output_tokens": 900, "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 3000}
+    base.update(usage)
+    return SimpleNamespace(content=[SimpleNamespace(type="thinking", thinking=""),
+                                    SimpleNamespace(type="text", text=text)],
+                           stop_reason=stop_reason, usage=SimpleNamespace(**base))
+
+
+class FakeStream:
+    def __init__(self, resp):
+        self.resp = resp
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def text_stream(self):
+        text = self.resp.content[-1].text
+
+        async def chunks():
+            for i in range(0, len(text), 37):
+                yield text[i:i + 37]
+        return chunks()
+
+    async def get_final_message(self):
+        return self.resp
+
+
+class FakeClient:
+    """Answers each call with the next scripted response; records the calls."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls = []
+        client = self
+
+        class Messages:
+            def stream(self, **kwargs):
+                client.calls.append(kwargs)
+                return FakeStream(client.responses.pop(0))
+
+            async def create(self, **kwargs):
+                client.calls.append(kwargs)
+                return client.responses.pop(0)
+
+        self.messages = Messages()
+
+
+async def _collect(gen):
+    return [event async for event in gen]
+
+
+def run_fix(client, tier="standard", credits=1, files=None, error=CONSOLE, note="", framework="QBCore"):
+    prepared = fix_input.prepare_fix_files(files or fixture_files(), ["stream/shop_sign.ytd"])
+    gen = ai_generator.stream_fix_script(
+        prepared.files, error, note, framework, model=model_tiers.tier_model(tier), tier=tier, credits=credits,
+        other_files=prepared.other_files, detected_reason="fxmanifest.lua names qb-core",
+        source_name="qb-broken-shop.zip")
+    with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+        return asyncio.run(_collect(gen))
+
+
+class FixGeneratorTest(unittest.TestCase):
+    def test_happy_path(self):
+        client = FakeClient(response(GOOD_ANSWER))
+        events = run_fix(client)
+        kinds = [k for k, _ in events]
+        self.assertEqual(kinds[-1], "done")
+        self.assertEqual([p["name"] for k, p in events if k == "file_start"], ["server.lua", "client.lua"])
+        result = events[-1][1]
+        self.assertEqual(result["kind"], "fix")
+        self.assertEqual(result["title"], "Fix: qb-broken-shop")
+        self.assertEqual([c["name"] for c in result["changes"]], ["client.lua", "server.lua"])
+        self.assertEqual(result["summary"]["wrong"][0][:40], "server.lua line 1: qb-core has no export")
+        files = {f["name"]: f for f in result["files"]}
+        self.assertIn("GetCoreObject()", files["server.lua"]["content"])
+        original = {f["name"]: f["content"] for f in fixture_files()}
+        self.assertEqual(files["config.lua"]["content"], original["config.lua"])
+        self.assertEqual(files["fxmanifest.lua"]["content"], original["fxmanifest.lua"])
+        self.assertIn("RPFORGE_FIX.md", files)
+        self.assertIn("GetCoreObjects", files["RPFORGE_FIX.md"]["content"])     # the diff is in the notes
+        self.assertEqual((result["unchanged_count"], result["other_files_count"]), (2, 1))
+        self.assertFalse(any(f.get("blocking") for f in result["verification"]["findings"]))
+        self.assertFalse(result["verification"]["retried"])
+        self.assertEqual(result["model"], "claude-sonnet-5-5")
+        self.assertEqual(result["usage"]["output_tokens"], 900)
+
+        call = client.calls[0]
+        self.assertEqual(call["model"], "claude-sonnet-5-5")
+        self.assertEqual(call["max_tokens"], 16384)
+        self.assertEqual(call["output_config"], {"effort": "low"})
+        self.assertNotIn("temperature", call)
+        system = call["system"]
+        self.assertEqual(system[0]["cache_control"], {"type": "ephemeral"})
+        self.assertIn("WHAT WAS WRONG", system[0]["text"])
+        self.assertIn("GetCoreObject", system[0]["text"])                     # QBCore's API reference
+        message = call["messages"][0]["content"]
+        self.assertIn("Framework: QBCore (detected: fxmanifest.lua names qb-core).", message)
+        self.assertIn(">   16 |", message)                                        # the line the error names
+        self.assertIn("server.lua, line 1:", message)
+        self.assertIn("stream/shop_sign.ytd", message)
+        self.assertIn("=== client.lua ===", message)
+
+    def test_retry_after_an_edit_that_does_not_apply(self):
+        client = FakeClient(response(BAD_SEARCH_ANSWER), response(GOOD_ANSWER, output_tokens=1000))
+        result = run_fix(client)[-1][1]
+        self.assertEqual(len(client.calls), 2)
+        retry = client.calls[1]
+        self.assertEqual(len(retry["messages"]), 3)
+        self.assertEqual(retry["messages"][1]["content"], BAD_SEARCH_ANSWER)
+        self.assertIn("SEARCH block 1 for server.lua doesn't match the file", retry["messages"][2]["content"])
+        self.assertIn("against the ORIGINAL files", retry["messages"][2]["content"])
+        self.assertLessEqual(retry["max_tokens"], 16384 - 900)
+        self.assertIs(retry["system"], client.calls[0]["system"])
+        self.assertTrue(result["verification"]["retried"])
+        self.assertEqual(result["usage"]["output_tokens"], 1900)                 # both calls counted
+
+    def test_a_fix_that_leaves_lua_broken_is_never_delivered(self):
+        client = FakeClient(response(HALF_ANSWER), response(HALF_ANSWER))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            run_fix(client)
+        self.assertIn("client.lua line 16", str(ctx.exception))
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("client.lua line 16", client.calls[1]["messages"][2]["content"])
+        self.assertEqual(ctx.exception.usage["output_tokens"], 1800)
+
+    def test_cost_guard_skips_a_retry_the_credits_cannot_pay_for(self):
+        # A short first answer leaves most of the output budget, but resending a
+        # 120k-token request would push a 1-credit fix past the cost floor.
+        client = FakeClient(response(BAD_SEARCH_ANSWER, output_tokens=2000, input_tokens=120_000))
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            run_fix(client)
+        self.assertEqual(len(client.calls), 1)
+
+    def test_a_pre_existing_compile_error_is_part_of_the_job(self):
+        # "Nothing to change" while client.lua doesn't compile: the retry says so.
+        client = FakeClient(response(NOTHING_ANSWER), response(GOOD_ANSWER))
+        result = run_fix(client)[-1][1]
+        self.assertIn("client.lua line 16", client.calls[1]["messages"][2]["content"])
+        self.assertEqual([c["name"] for c in result["changes"]], ["client.lua", "server.lua"])
+
+    def test_nothing_changed_is_never_delivered(self):
+        files = fixture_files()
+        for f in files:   # a resource that compiles: the cause is outside the code
+            f["content"] = (f["content"].replace("GetCoreObjects", "GetCoreObject")
+                            .replace("buy', 1)\n        end", "buy', 1)\n            end\n        end"))
+        client = FakeClient(response(NOTHING_ANSWER))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            run_fix(client, files=files)
+        self.assertIn("found nothing to change", str(ctx.exception))
+        self.assertIn("qb-core isn't started", str(ctx.exception))
+        self.assertEqual(len(client.calls), 1)
+
+    def test_truncated_answer_is_never_delivered_or_retried(self):
+        client = FakeClient(response(GOOD_ANSWER[:400], stop_reason="max_tokens", output_tokens=16384))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            run_fix(client)
+        self.assertIn("output limit", str(ctx.exception))
+        self.assertEqual(len(client.calls), 1)
+
+    def test_pro_uses_its_own_budget_and_effort(self):
+        client = FakeClient(response(GOOD_ANSWER))
+        run_fix(client, tier="pro", credits=4)
+        self.assertEqual(client.calls[0]["model"], "claude-opus-5-5")
+        self.assertEqual(client.calls[0]["max_tokens"], 49152)
+        self.assertEqual(client.calls[0]["output_config"], {"effort": "medium"})
+
+    def test_crlf_and_bom_files_keep_their_conventions(self):
+        files = fixture_files()
+        for f in files:
+            if f["name"] == "client.lua":
+                f["content"] = "﻿" + f["content"].replace("\n", "\r\n")
+        client = FakeClient(response(GOOD_ANSWER))
+        result = run_fix(client, files=files)[-1][1]
+        message = client.calls[0]["messages"][0]["content"]
+        self.assertNotIn("\r", message)
+        self.assertNotIn("﻿", message)
+        fixed = next(f for f in result["files"] if f["name"] == "client.lua")["content"]
+        self.assertTrue(fixed.startswith("﻿"))
+        self.assertEqual(fixed.count("\r\n"), fixed.count("\n"))
+        self.assertIn("            end\r\n        end\r\n", fixed)
+
+    def test_a_bulgarian_note_reaches_the_model_in_english(self):
+        client = FakeClient(response(GOOD_ANSWER))
+        run_fix(client, note="не пипай config.lua")
+        message = client.calls[0]["messages"][0]["content"]
+        self.assertIn("The owner's note", message)
+        self.assertNotIn("пипай", message)
+
+    def test_the_system_prompt_fits_its_budget_for_every_framework(self):
+        for fw in ("QBCore", "ESX", "Qbox", "Standalone"):
+            text = ai_generator.fix_system_text(fw)
+            self.assertLessEqual(len(text.encode("utf-8")), model_tiers.FIX_SYSTEM_PROMPT_MAX_BYTES, fw)
+            self.assertIn(f"## This resource's framework: {fw}", text)
+            self.assertIn("<<<<<<< SEARCH", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

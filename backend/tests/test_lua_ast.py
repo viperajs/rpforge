@@ -135,8 +135,11 @@ class AgreementWithLua54Test(unittest.TestCase):
                 self.assertEqual(self._verdicts(src), (False, False))
 
     def test_every_lua_file_in_the_repo(self):
+        # tests/fixtures/fix holds resources that are broken on purpose (Fix my
+        # script's test input), so they are left out.
         files = [p for p in REPO.rglob("*.lua")
-                 if "node_modules" not in p.parts and "venv" not in p.parts]
+                 if not {"node_modules", "venv", ".venv"} & set(p.parts)
+                 and "fixtures/fix/" not in p.as_posix()]
         self.assertGreater(len(files), 40)
         for path in files:
             with self.subTest(str(path.relative_to(REPO))):

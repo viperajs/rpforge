@@ -578,3 +578,58 @@ def build_readme_file(
         "language": "markdown",
         "content": build_readme(files, framework, title, installation_notes, verification, keep_files),
     }
+
+
+# ─── Fix my script: RPFORGE_FIX.md ────────────────────────────────────────────
+
+FIX_NOTES_NAME = "RPFORGE_FIX.md"
+_FIX_ERROR_LINES = 25
+
+
+def build_fix_notes(
+    title: str,
+    framework: str,
+    summary: dict,
+    changes: "list[dict]",
+    error_text: str = "",
+    verification: Optional[dict] = None,
+    unchanged_count: int = 0,
+    other_files_count: int = 0,
+) -> dict:
+    """The notes a fixed resource carries (RPFORGE_FIX.md at its root): the
+    error, what was wrong, what changed, the per-file diffs and the automated
+    checks. Never README.md — a fixed resource may have its own."""
+    lines: "list[str]" = [
+        f"# {title or 'Fixed resource'}",
+        "",
+        f"Fixed by RP Forge ScriptForge (Fix my script) — a {framework} resource.",
+        "",
+    ]
+    error = [line.rstrip() for line in (error_text or "").strip().splitlines()]
+    if error:
+        lines += ["## The error", "", "```"] + error[:_FIX_ERROR_LINES]
+        if len(error) > _FIX_ERROR_LINES:
+            lines.append(f"… ({len(error) - _FIX_ERROR_LINES} more lines)")
+        lines += ["```", ""]
+    for heading, key in (("What was wrong", "wrong"), ("What I changed", "changed")):
+        items = (summary or {}).get(key) or []
+        if items:
+            lines += [f"## {heading}", ""] + [f"- {_md(item)}" for item in items] + [""]
+    kept = []
+    if unchanged_count:
+        kept.append(f"{unchanged_count} other code file{'s' if unchanged_count != 1 else ''}")
+    if other_files_count:
+        kept.append(f"{other_files_count} asset/data file{'s' if other_files_count != 1 else ''}")
+    lines += ["## Changed files", ""]
+    for c in changes:
+        lines.append(f"- `{c['name']}` — {c.get('status', 'modified')}, +{c.get('added', 0)} / -{c.get('removed', 0)} lines")
+    if kept:
+        lines += ["", "Everything else is exactly as you uploaded it (" + " and ".join(kept) + ")."]
+    lines += ["", "## How to apply", "",
+              "Replace the resource folder on your server with this one (or copy the changed files over the "
+              "old ones), then restart it — `ensure` it again or restart the server.", ""]
+    for c in changes:
+        if c.get("diff"):
+            lines += [f"### `{c['name']}`", "", "```diff", c["diff"], "```", ""]
+    lines += render_verification(verification)
+    return {"name": FIX_NOTES_NAME, "language": "markdown", "content": "\n".join(lines).rstrip() + "\n"}
