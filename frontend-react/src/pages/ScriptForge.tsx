@@ -385,10 +385,23 @@ export default function ScriptForge() {
               </div>
             ) : empty ? (
               <div className="chat-empty">
-                <h1 className="chat-empty-title">What are we building?</h1>
-                <p className="chat-empty-body">
-                  Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
-                </p>
+                {mode === 'fix' ? (
+                  <>
+                    <h1 className="chat-empty-title">What's broken?</h1>
+                    <p className="chat-empty-body">
+                      Attach the resource and paste the console error. You get it back fixed — every change shown,
+                      everything else exactly as it was. A fix that doesn't pass the checks isn't charged.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h1 className="chat-empty-title">What are we building?</h1>
+                    <p className="chat-empty-body">
+                      Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
+                      You can attach a screenshot of a UI to rebuild it.
+                    </p>
+                  </>
+                )}
                 {!token && (
                   <p className="mt-3 text-sm text-subtle">
                     <button type="button" className="link" onClick={() => setAuthMode('register')}>Sign up</button> or{' '}
