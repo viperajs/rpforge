@@ -11,6 +11,15 @@ from readme_generator import build_readme
 import ai_generator
 
 
+# The lines of the plan that tripped the database ban (see test_preprocess_and_validation).
+INVENTORY_PLAN = (
+    "- State: in memory per session; item data persisted in the existing `player_inventory` column via "
+    "`QBCore.Functions.GetPlayer` and `Player.Functions.Save()`; ground/stash slots stored in oxmysql "
+    "`stashes` table (id, label, slots JSON, maxweight).\n"
+    "Dependencies: qb-core, oxmysql\n"
+)
+
+
 def resource(code, extra=()):
     return [
         {'name': 'fxmanifest.lua', 'content': "game 'gta5'\nname 'delivery_job'\nserver_script 'server/main.lua'"},
@@ -66,6 +75,23 @@ local example = [=[ RegisterNetEvent('playerDropped') ]=]
 
     def test_database_comment_not_a_dependency(self):
         self.assertEqual(validate_generation_contract(resource('-- no oxmysql or MySQL required\nprint(1)'), 'no database'), [])
+
+    def test_plan_storing_other_state_in_memory_is_no_ban(self):
+        # 2026-10-08: an inventory plan's "State: in memory per session; …
+        # oxmysql `stashes` table … Dependencies: qb-core, oxmysql" refused the
+        # paid build for using the oxmysql it planned.
+        for code in ("MySQL.query('SELECT 1')", "dependency 'oxmysql'"):
+            with self.subTest(code=code):
+                self.assertEqual(validate_generation_contract(resource(code), INVENTORY_PLAN), [])
+
+    def test_planned_database_build_is_delivered(self):
+        raw = ("-- === fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\n"
+               "server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }\ndependency 'oxmysql'\n"
+               "-- === server.lua ===\nMySQL.query('SELECT 1')\n")
+        with patch.object(ai_generator, '_claude_complete', new=AsyncMock(return_value=(raw, False, {}))):
+            result = run_async(ai_generator._finish_script([], raw, False, {'output_tokens': 10}, 'QBCore',
+                                                           INVENTORY_PLAN, 'test-model'))
+        self.assertEqual(result['validation_errors'], [])
 
     def test_readme_uses_manifest_identity(self):
         readme = build_readme(resource('print(1)'), 'QBCore', 'Create a complete delivery job', 'ensure delivery_job')

@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
-from script_preprocess import detect_needs
+from script_preprocess import forbids_database
 
 # Tokenize without executing generated code. Comments are discarded and strings
 # remain single tokens, so examples inside strings cannot register fake events.
@@ -48,7 +48,7 @@ def _literal(token: str) -> Optional[str]:
 def validate_generation_contract(files: list[dict], description: str = "") -> list[str]:
     """Conservative lexical guards, not proof of runtime/economy correctness."""
     errors = []
-    no_database = detect_needs(description)["database"] is False
+    no_database = forbids_database(description)
     for file in files:
         name = file.get("name", "")
         if no_database and name.lower().endswith(".sql"):

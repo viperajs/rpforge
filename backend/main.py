@@ -56,6 +56,7 @@ from ai_generator import (
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
+from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
 from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
@@ -2080,7 +2081,7 @@ def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optiona
         record = [] if edited == (latest or "").strip() else [("user", "plan", edited)]
         return edited, record
     if text:
-        spec = f"{latest.rstrip()}\n\nRequested change: {text}" if latest else text
+        spec = f"{latest.rstrip()}\n\n{REQUESTED_CHANGE} {text}" if latest else text
         return spec, [("user", "text", text), ("user", "plan", spec)]
     return latest, []
 

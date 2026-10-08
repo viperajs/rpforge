@@ -104,23 +104,42 @@ _NUI_YES = re.compile(
     r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b|\bmdts?\b|\bchat ?box\b|\bchat (?:ui|theme|window)\b",
     re.IGNORECASE,
 )
+# A database ban said outright ...
 _DB_NO = re.compile(
-    r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b"
-    r"|\bin[- ]memory\b|\bconfig[- ]only\b",
+    r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b",
     re.IGNORECASE,
 )
+# ... or by saying where state lives, which a plan says of one piece of state
+# while it stores another in a database ("State: in memory per session; items
+# persisted in oxmysql" — the planner's UTILITY template asks for that line).
+_DB_NO_WEAK = re.compile(r"\bin[- ]memory\b|\bconfig[- ]only\b", re.IGNORECASE)
 _DB_YES = re.compile(
     r"\bdatabase\b|\bmysql\b|\boxmysql\b|\bsql\b|\bpersist\w*\b|\bsav\w+ (to|in)\b"
     r"|\bstor\w+ (vehicles|items|data|money)\b|\bowned\b|\bacross restarts?\b"
     r"|\bbetween (server )?restarts?\b",
     re.IGNORECASE,
 )
+# The database named as something to use.
+_DB_NAMED = re.compile(r"\b(?:database|db|sql|mysql|oxmysql|mysql-async|ghmattimysql)\b", re.IGNORECASE)
+# A negation within the three words before a mention: "no database", "nothing
+# persists", "instead of the database", "isn't persisted".
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|nothing|nor|without|avoid|instead of|\w+n['’]t)\b(?:\W+\w+){0,3}\W*$",
+    re.IGNORECASE,
+)
+_CLAUSE_BREAK = re.compile(r"[.!?](?=\s)|[;:\n]")
+
+# main._build_spec appends each change the user asks for to the spec it
+# changes, after this marker; the newest change is the user's latest word.
+REQUESTED_CHANGE = "Requested change:"
+_CHANGES = re.compile(r"\n\s*" + re.escape(REQUESTED_CHANGE) + r"\s*")
 
 
 def detect_needs(text: str) -> "dict[str, Optional[bool]]":
     """Infer whether the script needs an NUI and/or a database.
     True/False when the text signals it either way, None when unknown.
-    Explicit negations win over positive keywords."""
+    Explicit negations win over positive keywords — what a ban forbids is
+    forbids_database's call."""
     needs: "dict[str, Optional[bool]]" = {"nui": None, "database": None}
     if not text:
         return needs
@@ -128,11 +147,43 @@ def detect_needs(text: str) -> "dict[str, Optional[bool]]":
         needs["nui"] = False
     elif _NUI_YES.search(text):
         needs["nui"] = True
-    if _DB_NO.search(text):
+    if _DB_NO.search(text) or _DB_NO_WEAK.search(text):
         needs["database"] = False
     elif _DB_YES.search(text):
         needs["database"] = True
     return needs
+
+
+def _asked(text: str, pattern: "re.Pattern[str]") -> bool:
+    """Whether `pattern` matches somewhere no negation in its clause precedes."""
+    for match in pattern.finditer(text):
+        clause = _CLAUSE_BREAK.split(text[max(0, match.start() - 60):match.start()])[-1]
+        if not _NEGATED_BEFORE.search(clause):
+            return True
+    return False
+
+
+def forbids_database(text: str) -> bool:
+    """Whether the text bans a database — what the validator refuses a build
+    over, and what the build prompt's "No database needed" line states.
+
+    detect_needs lets any negation win, which a plan defeats: it says where
+    each piece of state lives, and a paid build was refused for using the
+    oxmysql its plan listed next to "State: in memory per session". So an
+    outright ban ("no database") holds unless the same text names the
+    database to use ("ground drops: no persistence … Dependencies: qb-core,
+    oxmysql"), and a weak one ("in memory", "config-only") unless anything
+    there asks for storage at all. The newest requested change that says
+    anything about storage decides."""
+    for part in reversed(_CHANGES.split(text or "")):
+        strong, weak = _DB_NO.search(part), _DB_NO_WEAK.search(part)
+        named = _asked(part, _DB_NAMED)
+        wanted = named or _asked(part, _DB_YES)
+        if (strong and not named) or (weak and not wanted):
+            return True
+        if strong or weak or wanted:
+            return False
+    return False
 
 
 # ─── Resource-type defaults (used to enrich vague prompts) ────────────────────
@@ -271,7 +322,7 @@ def preprocess_description(description: str, framework: str) -> dict:
             "ready-to-import schema file (sql/install.sql) and reference it in a "
             "comment in fxmanifest.lua."
         )
-    elif needs["database"] is False:
+    elif needs["database"] is False and forbids_database(description):
         hints.append("No database needed — keep all state in config.lua tables and memory.")
 
     if vague and type_info:

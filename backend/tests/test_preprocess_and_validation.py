@@ -12,9 +12,11 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 from script_preprocess import (
+    REQUESTED_CHANGE,
     detect_framework,
     detect_needs,
     detect_resource_type,
+    forbids_database,
     is_vague,
     preprocess_description,
 )
@@ -116,6 +118,60 @@ class DetectNeedsTest(unittest.TestCase):
         self.assertIsNone(needs["database"])
 
 
+# Lines of a real plan (2026-10-08, an inventory built from a screenshot): its
+# "in memory" refused the paid build for using the oxmysql it planned.
+INVENTORY_PLAN = (
+    "Framework: QBCore. Build a complete inventory UI replacement that visually matches the attached screenshot.\n"
+    "- State: in memory per session; item data persisted in the existing `player_inventory` column via "
+    "`QBCore.Functions.GetPlayer` and `Player.Functions.Save()`; ground/stash slots stored in oxmysql "
+    "`stashes` table (id, label, slots JSON, maxweight).\n"
+    "Files: fxmanifest.lua, config.lua, server/main.lua, client/main.lua, html/index.html\n"
+    "Dependencies: qb-core, oxmysql\n"
+)
+
+
+class DatabaseBanTest(unittest.TestCase):
+    """forbids_database: the ban the validator enforces by refusing a build."""
+
+    def test_explicit_bans(self):
+        for text in ("config only, no database", "delivery job, no SQL", "garage without a database",
+                     "store owned vehicles, no database", "persist it with KVP, no database",
+                     "Standalone, no database: no oxmysql or MySQL"):
+            with self.subTest(text=text):
+                self.assertTrue(forbids_database(text))
+
+    def test_state_kept_only_in_memory_is_a_ban(self):
+        for text in ("keep everything in memory",
+                     "State: in memory for the session; nothing persists across restarts.",
+                     "kept in memory, the data isn't persisted"):
+            with self.subTest(text=text):
+                self.assertTrue(forbids_database(text))
+
+    def test_plan_that_stores_other_state_is_no_ban(self):
+        self.assertFalse(forbids_database(INVENTORY_PLAN))
+        # Persistence outweighs "in memory" without naming the database too.
+        self.assertFalse(forbids_database(
+            "State: in memory per session; item data persisted via Player.Functions.Save()."))
+
+    def test_negation_beside_a_named_database_is_no_ban(self):
+        self.assertFalse(forbids_database(
+            "Ground drops: no persistence, they vanish on restart. Player items are saved with oxmysql."))
+        self.assertFalse(forbids_database(
+            "No DB writes from the client; the server saves every slot to the database."))
+
+    def test_newest_requested_change_decides(self):
+        def change(spec, text):
+            return f"{spec}\n\n{REQUESTED_CHANGE} {text}"
+        self.assertTrue(forbids_database(change(INVENTORY_PLAN, "no database, keep everything in memory")))
+        self.assertTrue(forbids_database(change("A delivery job, no database.", "make the buttons blue")))
+        self.assertFalse(forbids_database(change("A delivery job, no database.", "save each payout to the database")))
+
+    def test_nothing_said_is_no_ban(self):
+        for text in ("", "a drift scoreboard", "a garage with owned vehicles"):
+            with self.subTest(text=text):
+                self.assertFalse(forbids_database(text))
+
+
 # ─── Resource-type defaults + vagueness ───────────────────────────────────────
 
 class ResourceTypeTest(unittest.TestCase):
@@ -179,6 +235,15 @@ class PreprocessDescriptionTest(unittest.TestCase):
         self.assertIn("No NUI needed", hints)
         self.assertIn("No database needed", hints)
         self.assertIn("complete garage resource", hints)
+
+    def test_plan_that_stores_data_gets_no_database_ban_hint(self):
+        # The build prompt told the model "No database needed" next to a plan
+        # listing oxmysql — the hint only states a ban the validator enforces.
+        for spec in (INVENTORY_PLAN,
+                     "Ground drops: no persistence. Player items are saved with oxmysql."):
+            with self.subTest(spec=spec[:40]):
+                hints = "\n".join(preprocess_description(spec, "QBCore")["hints"])
+                self.assertNotIn("No database needed", hints)
 
     def test_each_override_avoids_conflicting_default_spec(self):
         for idea, forbidden in (
