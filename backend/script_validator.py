@@ -106,6 +106,8 @@ _HANDLER_START_RE = re.compile(
 # QBCore / ESX inventory + money mutations.
 # `local ok, removed = pcall(` — the removal's result lands in the last name.
 _PCALL_ASSIGN_RE = re.compile(r"\s*local\s+(\w+(?:\s*,\s*\w+)+)\s*=\s*pcall\s*\(")
+# A named function definition: `local function charge(` / `function Shop.Buy(`.
+_FUNCTION_DEF_RE = re.compile(r"\s*(?:local\s+)?function\s+[\w.:]+\s*\(")
 _PCALL_FUNCTION_RE = re.compile(r"pcall\s*\(\s*function\b")
 _REMOVE_CALL_RE = re.compile(
     r"\b(?:Remove(?:Item|Money)|remove(?:InventoryItem|Money|AccountMoney))\s*\("
@@ -485,10 +487,17 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
 
-        if _HANDLER_START_RE.search(line):
+        # A new handler — or a new named function: a removal in one helper is
+        # never followed by an add in the next one.
+        if _HANDLER_START_RE.search(line) or _FUNCTION_DEF_RE.match(line):
             pending = None
             balance_gated = False
             pcall_var = None
+
+        # A helper that returns its removal's result hands the check to its
+        # caller (`return paid`), which this line-by-line scan can't follow.
+        if pending and pending["var"] and re.match(rf"\s*return\b[^\n]*\b{re.escape(pending['var'])}\b", line):
+            pending = None
 
         wrap = _PCALL_ASSIGN_RE.match(line)
         if wrap and _PCALL_FUNCTION_RE.search(line) and not _REMOVE_CALL_RE.search(line):
@@ -511,6 +520,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
                 pending = None  # ESX: returns nothing, gated on the balance read
             elif pcall_var and re.match(r"\s*return\b", line):
                 pending = {"line": lineno, "var": pcall_var}
+            elif re.match(r"\s*return\b", line):
+                pending = None  # `return …Remove…(…)`: the caller checks it
             elif wrap:  # local ok, removed = pcall(…Remove…, …) on one line
                 pending = {"line": lineno, "var": wrap.group(1).split(",")[-1].strip()}
             else:
