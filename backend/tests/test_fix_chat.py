@@ -278,5 +278,227 @@ class FixGeneratorTest(unittest.TestCase):
             self.assertIn("<<<<<<< SEARCH", text)
 
 
+# ─── The chat endpoint ────────────────────────────────────────────────────────
+
+def make_session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def parse_sse(text):
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+class FixEndpointBase(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="fix@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+
+        def override_db():
+            try:
+                yield self.db
+            finally:
+                self.db.close()
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.db.get(User, self.user_id)
+        self.client = TestClient(main.app)
+        rate_limit.generate_user_limiter.reset()
+        rate_limit.generate_ip_limiter.reset()
+        rate_limit.api_limiter.reset()
+        self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def user(self):
+        return self.db.get(User, self.user_id)
+
+    def body(self, **over):
+        body = {"action": "fix", "framework": "QBCore", "model": "standard", "expected_credits": 1,
+                "files": [{"name": f"qb-broken-shop/{f['name']}", "content": f["content"]} for f in fixture_files()],
+                "other_files": ["qb-broken-shop/stream/shop_sign.ytd"], "error_text": CONSOLE,
+                "source_name": "qb-broken-shop.zip", "text": ""}
+        body.update(over)
+        return body
+
+    def send(self, client=None, **over):
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client or FakeClient()):
+            return self.client.post(f"/chat/conversations/{self.cid}/message", json=self.body(**over))
+
+    def messages(self):
+        return [(m.role, m.kind) for m in self.db.query(ChatMessage).filter(ChatMessage.conversation_id == self.cid)
+                .order_by(ChatMessage.id)]
+
+
+class FixEndpointTest(FixEndpointBase):
+    def test_a_fix_is_charged_its_size_price_and_saved_in_the_chat(self):
+        r = self.send(FakeClient(response(GOOD_ANSWER)))
+        self.assertEqual(r.status_code, 200, r.text)
+        events = parse_sse(r.text)
+        done = events[-1]
+        self.assertEqual(done["type"], "done", events[-1])
+        self.assertEqual(done["credits_charged"], 1)
+        self.assertEqual(done["chat_message"]["kind"], "fix")
+        self.assertEqual(self.user().credits, 4)
+        gen = self.db.query(Generation).one()
+        self.assertEqual((gen.type, gen.credits_charged, gen.model), ("fix", 1, "claude-sonnet-5-5"))
+        params = json.loads(gen.input_params)
+        self.assertEqual((params["framework"], params["detected_framework"], params["source_name"]),
+                         ("QBCore", "QBCore", "qb-broken-shop.zip"))
+        self.assertEqual(params["file_count"], 4)
+        self.assertEqual(params["error"], CONSOLE.strip())
+        self.assertEqual(self.messages(), [("user", "fix_request"), ("assistant", "fix")])
+
+        thread = self.client.get(f"/chat/conversations/{self.cid}").json()
+        self.assertEqual(thread["title"], "Fix: qb-broken-shop.zip")
+        request, result = thread["messages"]
+        self.assertEqual(request["fix_request"]["source"], "qb-broken-shop.zip")
+        self.assertEqual(request["fix_request"]["files"], 4)
+        self.assertEqual(request["content"], CONSOLE.strip())
+        self.assertEqual([c["name"] for c in result["fix"]["changes"]], ["client.lua", "server.lua"])
+        self.assertEqual(result["fix"]["summary"]["changed"][0], "server.lua: GetCoreObjects → GetCoreObject.")
+        self.assertEqual(result["resource_name"], "qb-broken-shop")
+        self.assertIn("RPFORGE_FIX.md", [f["name"] for f in result["files"]])
+        self.assertIsNone(result["feedback"])
+
+        history = self.client.get("/user/generations").json()
+        self.assertEqual((history[0]["type"], history[0]["resource_name"]), ("fix", "qb-broken-shop"))
+
+    def test_prices_come_from_model_tiers(self):
+        brackets = {"standard": {"brackets": ((100, 3), (250_000, 4)), "max_tokens": 16384},
+                    "pro": {"brackets": ((60_000, 4), (250_000, 6)), "max_tokens": 49152}}
+        with mock.patch.dict(model_tiers.FIX_TIERS, brackets):
+            refused = self.send(expected_credits=1)
+            self.assertEqual(refused.status_code, 409)
+            self.assertEqual(refused.json()["detail"]["error"], "price_changed")
+            self.assertEqual(refused.json()["detail"]["credits"], 4)
+            ok = self.send(FakeClient(response(GOOD_ANSWER)), expected_credits=4)
+        self.assertEqual(parse_sse(ok.text)[-1]["credits_charged"], 4)
+        self.assertEqual(self.user().credits, 1)
+
+    def test_size_brackets(self):
+        filler = "-- " + "x" * 70_000 + "\n"
+        files = [{"name": f["name"], "content": f["content"] + (filler if f["name"] == "config.lua" else "")}
+                 for f in fixture_files()]
+        self.user().credits = 20
+        self.db.commit()
+        for model, credits in (("standard", 2), ("pro", 6)):
+            r = self.send(FakeClient(response(GOOD_ANSWER)), files=files, model=model, expected_credits=credits)
+            self.assertEqual(parse_sse(r.text)[-1].get("credits_charged"), credits, (model, r.text[-300:]))
+        self.assertEqual(self.user().credits, 20 - 2 - 6)
+
+    def test_pro_fix_costs_four(self):
+        self.user().credits = 8
+        self.db.commit()
+        r = self.send(FakeClient(response(GOOD_ANSWER)), model="pro", expected_credits=4)
+        self.assertEqual(parse_sse(r.text)[-1]["credits_charged"], 4)
+        self.assertEqual(self.db.query(Generation).one().model, "claude-opus-5-5")
+
+    def test_advanced_has_no_fix(self):
+        r = self.send(model="advanced", expected_credits=4)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "fix_tier")
+        self.assertEqual(self.user().credits, 5)
+
+    def test_escrow_is_refused_with_its_message_before_any_hold(self):
+        for over in ({"other_files": ["qb-broken-shop/.fxap", "qb-broken-shop/stream/a.ytd"]},
+                     {"files": [{"name": "client.lua", "content": "FXAP\x01\x02\x03"}]}):
+            r = self.send(**over)
+            self.assertEqual(r.status_code, 400, over)
+            self.assertEqual(r.json()["detail"], {"error": "escrow", "message": fix_input.ESCROW_MESSAGE})
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.messages(), [])
+        self.assertEqual(self.db.query(Generation).count(), 0)
+
+    def test_code_over_the_cap_is_413(self):
+        r = self.send(files=[{"name": "client.lua", "content": "x" * 250_001}])
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"]["error"], "too_large")
+        self.assertIn("Nothing was charged", r.json()["detail"]["message"])
+        self.assertEqual(self.user().credits, 5)
+
+    def test_a_file_that_is_not_code_is_refused(self):
+        r = self.send(files=[{"name": "stream/car.ytd", "content": "x"}])
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "not_code"))
+
+    def test_the_console_error_is_required(self):
+        for error in ("", "   ", "boom"):
+            r = self.send(error_text=error)
+            self.assertEqual(r.status_code, 400, error)
+            self.assertEqual(r.json()["detail"]["error"], "fix_error_missing")
+        self.assertEqual(self.send(error_text="x" * 8001).status_code, 422)
+
+    def test_a_failed_fix_is_refunded(self):
+        r = self.send(FakeClient(response(HALF_ANSWER), response(HALF_ANSWER)))
+        events = parse_sse(r.text)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertIn("No credit was charged", events[-1]["message"])
+        self.assertEqual(events[-1]["chat_message"]["kind"], "error")
+        self.assertEqual(self.user().credits, 5)
+        gen = self.db.query(Generation).one()
+        self.assertIsNone(gen.output)
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertEqual(json.loads(gen.token_usage)["output_tokens"], 1800)    # the spend is still recorded
+        self.assertEqual(self.messages(), [("user", "fix_request"), ("assistant", "error")])
+
+    def test_a_model_error_is_refunded(self):
+        class Broken(FakeClient):
+            def __init__(self):
+                super().__init__()
+
+                class Messages:
+                    def stream(self, **kwargs):
+                        raise RuntimeError("overloaded")
+                self.messages = Messages()
+
+        events = parse_sse(self.send(Broken()).text)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+
+    def test_a_trial_credit_goes_back_to_the_trial(self):
+        u = self.user()
+        u.credits, u.trial_credits = 0, 3
+        u.trial_expires_at = datetime.utcnow() + timedelta(days=3)
+        self.db.commit()
+        self.send(FakeClient(response(HALF_ANSWER), response(HALF_ANSWER)))
+        self.assertEqual((self.user().credits, self.user().trial_credits), (0, 3))
+        self.send(FakeClient(response(GOOD_ANSWER)))
+        self.assertEqual((self.user().credits, self.user().trial_credits), (0, 2))
+
+    def test_not_enough_credits_is_402_before_anything_runs(self):
+        self.user().credits = 0
+        self.db.commit()
+        r = self.send()
+        self.assertEqual(r.status_code, 402)
+        self.assertEqual(self.messages(), [])
+
+    def test_busy_thread_is_409(self):
+        main.chat_store.add_pending(self.db, self.cid, "build")
+        r = self.send()
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "busy"))
+
+    def test_someone_elses_chat_is_404(self):
+        other = User(email="o@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        self.db.add(other)
+        self.db.commit()
+        conv = Conversation(user_id=other.id)
+        self.db.add(conv)
+        self.db.commit()
+        r = self.client.post(f"/chat/conversations/{conv.id}/message", json=self.body())
+        self.assertEqual(r.status_code, 404)
+
+    def test_admin_list_names_fixes(self):
+        self.send(FakeClient(response(GOOD_ANSWER)))
+        self.assertEqual(main._GENERATION_KINDS["fix"], "Fix")
+        self.assertEqual(main._generation_title("fix", {"source_name": "qb-broken-shop.zip"}),
+                         "Fix: qb-broken-shop.zip")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

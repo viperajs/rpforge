@@ -32,6 +32,7 @@ import admin_security
 import lockout
 import chat_store
 import feedback_store
+import fix_input
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
@@ -46,6 +47,7 @@ from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
+    stream_fix_script,
     classify_description, build_optimized_prompt, generate_from_prompt,
     expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS,
 )
@@ -64,7 +66,7 @@ from rate_limit import (
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
-    tier_accepts_trial, usage_cost_usd, fix_brackets,
+    tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -488,8 +490,20 @@ class ConversationCreateRequest(BaseModel):
 class ConversationUpdateRequest(BaseModel):
     title: str = Field(max_length=120)
 
+# Fix my script: one code file of the user's resource, as the browser read it
+# out of their zip (or their paste). fix_input.prepare_fix_files checks it all.
+class FixFileIn(BaseModel):
+    name: str = Field(max_length=1000)
+    # Twice the code cap, so a file over it gets prepare_fix_files' 413 naming
+    # the biggest files rather than a bare 422; the 2 MB body cap bounds it all.
+    content: str = Field(max_length=2 * fix_input.MAX_CODE_BYTES)
+    encoding: str = Field(default="utf-8", max_length=20)
+
+FIX_ERROR_MIN_CHARS = 10
+FIX_ERROR_MAX_CHARS = 8000
+
 class ChatSendRequest(BaseModel):
-    action: str = Field(max_length=10)                              # plan | build | convert
+    action: str = Field(max_length=10)                              # plan | build | convert | fix
     text: Optional[str] = Field(default="", max_length=6000)
     code: Optional[str] = Field(default="", max_length=MAX_CONVERT_CHARS)  # convert only (paste or unzipped)
     from_framework: OptionalFramework = ""                          # convert only
@@ -503,8 +517,16 @@ class ChatSendRequest(BaseModel):
     # thread's latest plan as the spec. With Plan off the client sends `text`
     # instead: the description itself is then the spec.
     plan: Optional[str] = Field(default="", max_length=MAX_PLAN_CHARS)
+    # fix: the resource's code files, the names of its other files (assets,
+    # SQL… kept as they are, never sent to the model), the console error and
+    # where the code came from (the zip's name). `text` is the optional note.
+    files: Optional[List[FixFileIn]] = Field(default=None, max_length=1000)
+    other_files: Optional[List[Annotated[str, Field(max_length=1000)]]] = Field(
+        default=None, max_length=fix_input.MAX_OTHER_FILES + 1)
+    error_text: Optional[str] = Field(default="", max_length=FIX_ERROR_MAX_CHARS)
+    source_name: Optional[str] = Field(default="", max_length=200)
 
-    @field_validator("text", "code", "from_framework", "framework", "plan")
+    @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
     @classmethod
     def _strip_nul(cls, v):
         # Postgres text can't hold NUL; one in a note used to fail the flush
@@ -2047,6 +2069,66 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise
 
 
+def _fix_refused(status: int, error: str, message: str):
+    raise HTTPException(status_code=status, detail={"error": error, "message": f"{message} Nothing was charged."})
+
+
+def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str):
+    """Fix my script: the user's resource (the code files their browser read
+    out of the zip, or a paste) and its console error → a minimal fix. Priced by
+    the code's size on the tier (model_tiers.fix_credits); everything that can
+    be refused is refused before the hold, and a fix that can't be delivered is
+    never charged (_sse_response, as for builds)."""
+    if tier not in fix_tier_keys():
+        names = " or ".join(TIERS[k]["label"] for k in fix_tier_keys())
+        _fix_refused(400, "fix_tier", f"Fix my script runs on {names}.")
+    error_text = (req.error_text or "").strip()
+    if len(error_text) < FIX_ERROR_MIN_CHARS:
+        _fix_refused(400, "fix_error_missing", "Paste the console error first — the red text from your server "
+                                               "console or the F8 console.")
+    try:
+        prepared = fix_input.prepare_fix_files([f.model_dump() for f in req.files or []], req.other_files or [])
+    except fix_input.FixInputError as e:
+        if e.code == "escrow":
+            raise HTTPException(status_code=e.status, detail={"error": e.code, "message": str(e)})
+        _fix_refused(e.status, e.code, str(e))
+    cost = fix_credits(tier, prepared.code_bytes)
+    _check_expected_cost(req, cost, "fix")
+    model = tier_model(tier)
+    framework = req.framework
+    detected, why = fix_input.detect_framework(prepared.files)
+    reason = why if detected == framework else f"picked by the owner; the code looks like {detected}: {why}"
+    trial = _reserve_credits(db, user, cost, tier=tier)
+    # As in _chat_build: anything raised between the hold and the stream must
+    # release the hold by hand.
+    pending_id = None
+    try:
+        note = (req.text or "").strip()
+        source = (req.source_name or "").strip() or "pasted code"
+        request = {"source": source, "error": error_text, "note": note, "framework": framework,
+                   "files": len(prepared.files), "other_files": len(prepared.other_files),
+                   "code_bytes": prepared.code_bytes}
+        _set_title_if_new(conv, f"Fix: {source}")
+        chat_store.add_message(db, conv.id, "user", chat_store.FIX_REQUEST_KIND, json.dumps(request))
+        pending_id = chat_store.add_pending(db, conv.id, "fix").id
+        events = stream_fix_script(prepared.files, error_text, note, framework, model=model, tier=tier,
+                                   credits=cost, other_files=prepared.other_files, detected_reason=reason,
+                                   source_name=source)
+        input_params = {"conversation_id": conv.id, "framework": framework, "detected_framework": detected,
+                        "model": tier, "source_name": source, "code_bytes": prepared.code_bytes,
+                        "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
+                        "error": error_text, "note": note}
+        return StreamingResponse(
+            _sse_response(events, db, user.id, "fix", input_params, cost, fallback_model=model,
+                          on_finish=_chat_on_finish(db, user.id, pending_id, "fix"),
+                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
+            media_type="text/event-stream", headers=_SSE_HEADERS,
+        )
+    except BaseException:
+        _release_chat_hold(db, user, cost, pending_id, trial=trial)
+        raise
+
+
 def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int],
                        trial: bool = False) -> None:
     """Undo a build/convert that failed after its hold but before streaming.
@@ -2064,15 +2146,16 @@ def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[
 async def chat_send(conversation_id: int, req: ChatSendRequest,
                     current_user: User = Depends(require_verified), db: Session = Depends(get_db)):
     """One chat turn. The client's explicit `action` decides what happens — and
-    therefore what it costs: plan (free, daily-capped), build (tier price) or
-    convert (Standard single-file / Advanced whole-resource). Charging reuses
-    _reserve_credits + _sse_response, so failures are never charged."""
+    therefore what it costs: plan (free, daily-capped), build (tier price),
+    convert (Standard single-file / Advanced whole-resource) or fix (by code
+    size, model_tiers.fix_credits). Charging reuses _reserve_credits +
+    _sse_response, so failures are never charged."""
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
-    if req.action not in ("plan", "build", "convert"):
-        raise HTTPException(status_code=400, detail="action must be 'plan', 'build' or 'convert'")
+    if req.action not in ("plan", "build", "convert", "fix"):
+        raise HTTPException(status_code=400, detail="action must be 'plan', 'build', 'convert' or 'fix'")
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
-    if req.action in ("build", "convert") and chat_store.running_message(msgs) is not None:
+    if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
         raise HTTPException(status_code=409, detail={
             "error": "busy",
             "message": ("A build is still running in this chat — it will appear here when it "
@@ -2084,6 +2167,8 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
         return _chat_plan(db, current_user, conv, msgs, req)
     if req.action == "build":
         return _chat_build(db, current_user, conv, msgs, req, tier)
+    if req.action == "fix":
+        return _chat_fix(db, current_user, conv, req, tier)
     return _chat_convert(db, current_user, conv, req)
 
 
@@ -3364,13 +3449,15 @@ def _user_id_query(needle: str) -> Optional[int]:
     return None
 
 
-_GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt"}
+_GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix"}
 
 
 def _generation_title(gen_type: str, params: dict) -> str:
     if gen_type == "convert":
         src, dst = params.get("from_framework"), params.get("to_framework")
         return f"Convert {src} → {dst}" if src and dst else "Convert"
+    if gen_type == "fix":
+        return f"Fix: {params.get('source_name') or 'pasted code'}"
     text = params.get("description") or params.get("text") or params.get("idea") or ""
     if not text and isinstance(params.get("messages"), list) and params["messages"]:
         text = (params["messages"][-1] or {}).get("content", "")

@@ -37,6 +37,12 @@ PENDING_KIND = "pending"
 PENDING_STALE_AFTER = timedelta(minutes=60)
 STALE_PENDING_TEXT = ("This build never finished — the server restarted while it was running, so "
                       "nothing was saved. If your credits were not returned, contact support.")
+# Fix my script (2026-10-08): the user's request is one message of this kind
+# whose content is JSON ({source, error, note, framework, files, other_files,
+# code_bytes}); the result is an assistant message of kind "fix" pointing at
+# its generation, like a build.
+FIX_REQUEST_KIND = "fix_request"
+FIX_KIND = "fix"
 
 
 def conversation_title(text: str) -> str:
@@ -270,6 +276,14 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
     }
     if kind == "plan":
         d["framework"] = plan_framework(content)
+    if kind == FIX_REQUEST_KIND:
+        try:
+            request = json.loads(content)
+        except ValueError:
+            request = None
+        if isinstance(request, dict):
+            d["fix_request"] = request
+            d["content"] = request.get("error") or ""
     if generations is not None:
         gen = generations.get(m.generation_id)
     else:
@@ -285,6 +299,9 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
         d["credits_charged"] = gen.credits_charged
         if out.get("verification"):
             d["verification"] = out["verification"]
+        if out.get("kind") == FIX_KIND:
+            d["fix"] = {k: out.get(k) for k in ("summary", "changes", "unchanged_count", "other_files_count",
+                                                 "source_name", "notes_file")}
     return d
 
 
