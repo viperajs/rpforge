@@ -21,7 +21,8 @@ charge, and gate on the boolean. Society money: exports['qb-banking']:AddMoney/
 RemoveMoney/GetAccountBalance(jobName) (no checks of its own; qb-management has no
 money exports). Items: Player.Functions.AddItem/RemoveItem(item, amount) or
 exports['qb-inventory']:AddItem/RemoveItem(src, item, amount, slot, info, reason),
-booleans; a negative amount ADDS items, so client counts must be >= 1. Popup:
+booleans; check exports['qb-inventory']:CanAddItem(src, item, amount) before
+charging; a negative amount ADDS items, so client counts must be >= 1. Popup:
 TriggerClientEvent('qb-inventory:client:ItemBox', src, QBCore.Shared.Items[item],
 'add'|'remove'). QBCore.Functions.AddItem/RemoveItem edit item definitions only.
 Usable: QBCore.Functions.CreateUseableItem(name, function(source, item)): using does

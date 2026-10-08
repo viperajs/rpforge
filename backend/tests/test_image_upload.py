@@ -358,11 +358,13 @@ class ModelRequestTest(unittest.TestCase):
             "A shop menu: browse items and buy with cash", "QBCore", "", model="claude-sonnet-5-5",
             images=[PNG, {"media_type": "image/webp", "data": b"RIFF-webp"}]))
         content = call["messages"][0]["content"]
-        self.assertEqual([b["type"] for b in content], ["image", "image", "text"])
+        self.assertEqual([b["type"] for b in content], ["image", "image", "text", "text"])
         self.assertEqual(content[0]["source"], {"type": "base64", "media_type": "image/png",
                                                 "data": "iVBORy10ZXN0LWJ5dGVz"})
         self.assertEqual(content[1]["source"]["media_type"], "image/webp")
-        self.assertIn("A shop menu", content[2]["text"])
+        self.assertEqual(content[2]["text"], ai_generator.SCREENSHOT_TURN_NOTE)
+        self.assertIn("SCREENSHOT NAMES:", content[2]["text"])
+        self.assertIn("A shop menu", content[3]["text"])
         system = call["system"]
         self.assertEqual(system[-1], {"type": "text", "text": ai_generator.SCREENSHOT_RULE})
         self.assertTrue(all(b.get("cache_control") for b in system[:-1]))
@@ -384,8 +386,8 @@ class ModelRequestTest(unittest.TestCase):
         call = capture(lambda: ai_generator.stream_edit_script(files, "make it look like this", "QBCore",
                                                                model="claude-sonnet-5-5", images=[PNG]))
         content = call["messages"][0]["content"]
-        self.assertEqual([b["type"] for b in content], ["image", "text"])
-        self.assertIn("Here is the current version", content[1]["text"])
+        self.assertEqual([b["type"] for b in content], ["image", "text", "text"])
+        self.assertIn("Here is the current version", content[2]["text"])
         self.assertEqual(call["system"][-1]["text"], ai_generator.SCREENSHOT_RULE)
 
     def test_the_planner_sees_the_screenshots_with_the_same_rule(self):
@@ -396,6 +398,64 @@ class ModelRequestTest(unittest.TestCase):
         self.assertIn("Look & feel", kwargs["system"])                         # planned as a UI
         plain, _, _ = ai_generator._plan_request("a shop like this one", "QBCore")
         self.assertIsInstance(plain["messages"][0]["content"], str)
+
+
+class ScreenshotNamesTest(unittest.TestCase):
+    """A build sent screenshots lists the names it read in them first; one of
+    those names in the files is a validation error (the one retry fixes it, a
+    build that still carries it is not delivered)."""
+
+    def test_the_names_line_is_read(self):
+        raw = ("SCREENSHOT NAMES: MEGAMART; xX_Scripts, tebex.io/xxscripts; Food; Cart\n\n=== fxmanifest.lua ===\n")
+        self.assertEqual(ai_generator.screenshot_names(raw), ["MEGAMART", "xX_Scripts", "tebex.io/xxscripts"])
+        self.assertEqual(ai_generator.screenshot_names("**Screenshot names:** none\n"), [])
+        self.assertEqual(ai_generator.screenshot_names("=== fxmanifest.lua ===\n"), [])
+
+    def test_copied_names_are_found_in_content_and_paths(self):
+        files = [{"name": "server.lua", "content": "CreateCallback('megamart:server:buy', fn)"},
+                 {"name": "html/index.html", "content": "<div class=brand>Mega-Mart</div>"},
+                 {"name": "sql/mega_mart.sql", "content": "CREATE TABLE x (id INT);"},
+                 {"name": "client.lua", "content": "print('Corner Store')  -- megamartian is another word"}]
+        errors = ai_generator.copied_screenshot_names(files, ["MEGAMART"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("server.lua", errors[0])
+        self.assertNotIn("client.lua", errors[0])
+        errors = ai_generator.copied_screenshot_names(files, ["Mega Mart"])
+        self.assertIn("html/index.html", errors[0])
+        self.assertIn("sql/mega_mart.sql", errors[0])
+        self.assertEqual(ai_generator.copied_screenshot_names(files, []), [])
+
+    def _validate(self, first, retry):
+        retry_answer = AsyncMockReturning((retry, False, {"output_tokens": 10}))
+        with mock.patch.object(ai_generator, "_claude_complete", retry_answer):
+            return asyncio.run(ai_generator._complete_validated(
+                [{"role": "user", "content": "x"}], first, False, {"output_tokens": 10},
+                framework="QBCore", model="claude-sonnet-5-5", screenshot=True)), retry_answer
+
+    RESOURCE = ("=== fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n\n"
+                "=== client.lua ===\nprint('{name} ready')\n")
+
+    def test_a_copied_name_rides_the_retry(self):
+        first = "SCREENSHOT NAMES: MEGAMART\n\n" + self.RESOURCE.format(name="MEGAMART")
+        result, retry = self._validate(first, self.RESOURCE.format(name="Corner Store"))
+        correction = retry.calls[0][0][0][-1]["content"]
+        self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+        self.assertNotIn("MEGAMART", "".join(f["content"] for f in result["files"]))
+
+    def test_a_name_still_copied_after_the_retry_is_not_delivered(self):
+        first = "SCREENSHOT NAMES: MEGAMART\n\n" + self.RESOURCE.format(name="MEGAMART")
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            self._validate(first, self.RESOURCE.format(name="MegaMart"))
+        self.assertIn("MEGAMART", str(ctx.exception))
+
+
+class AsyncMockReturning:
+    def __init__(self, value):
+        self.value, self.calls = value, []
+
+    async def __call__(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.value
 
 
 class FakeTurns:

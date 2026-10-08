@@ -281,7 +281,62 @@ SCREENSHOT_RULE = ("The user attached a screenshot of a UI. Rebuild its layout, 
 _PLAN_SCREENSHOT_NOTE = ("The user attached a screenshot of the UI they want. Describe its layout, structure, colors "
                          "and flow in the plan (in its Look & feel block) so the build can rebuild it as original "
                          "html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or author "
-                         "credits from the image; use neutral placeholder names.")
+                         "credits from the image; use neutral placeholder names — never name the shop, the "
+                         "resource or anything in it after a name you can read in the screenshot.")
+# The build's turn, right after the screenshots. The names it reads in them
+# come first, on one line, so _complete_validated can check that none of them
+# reached the files: in live runs a build sometimes named the whole resource
+# after the logo in the screenshot, the system rule notwithstanding.
+SCREENSHOT_TURN_NOTE = (
+    "The image(s) above are screenshots of the UI to rebuild. Before the first file, write one line:\n"
+    "SCREENSHOT NAMES: <every store, brand, server, product or author name you can read in them — logos, titles, "
+    "watermarks, credits, web addresses — separated by semicolons, or none>\n"
+    "None of those names may appear anywhere in the resource: not in the UI, Config, event or resource names, SQL "
+    "tables, comments or the README. Use a neutral placeholder name of your own instead (e.g. Corner Store). "
+    "Ordinary words on the screen (Food, Cart, Cash, Buy) are fine to keep."
+)
+_SCREENSHOT_NAMES_RE = re.compile(r"^[ \t>*_`#-]*SCREENSHOT NAMES[*_` \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
+# Words a model might list although they name nothing: they stay allowed.
+_GENERIC_UI_WORDS = frozenset({
+    "none", "n/a", "shop", "store", "market", "menu", "cart", "cash", "bank", "card", "buy", "sell", "pay",
+    "total", "price", "items", "item", "food", "drinks", "drink", "tools", "electronics", "weapons", "clothing",
+    "vehicles", "inventory", "settings", "close", "back", "home", "search", "category", "categories", "checkout",
+    "add to cart", "buy now", "player", "money",
+})
+
+
+def screenshot_names(raw: str) -> "list[str]":
+    """The names a build said it read in the user's screenshots (its
+    SCREENSHOT NAMES line), minus ordinary UI words and anything under 3
+    characters. [] when the line is missing or says none."""
+    m = _SCREENSHOT_NAMES_RE.search(raw or "")
+    if not m:
+        return []
+    names = []
+    for part in re.split(r"[;,]", m.group(1)):
+        name = part.strip().strip("`'\"*_[]()").strip()
+        if len(name) >= 3 and name.lower() not in _GENERIC_UI_WORDS:
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
+def copied_screenshot_names(files: "list[dict]", names: "list[str]") -> "list[str]":
+    """Validation errors for each screenshot name found in a file's content or
+    path — also written together, with underscores or with dashes
+    (MEGA MART → megamart, mega_mart, mega-mart)."""
+    errors = []
+    for name in names:
+        variants = {name, re.sub(r"\s+", "", name), re.sub(r"\s+", "_", name), re.sub(r"\s+", "-", name)}
+        pattern = re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])" for v in variants),
+                             re.IGNORECASE)
+        hits = [f["name"] for f in files
+                if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
+        if hits:
+            errors.append(
+                f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])} — the screenshot's "
+                "store, brand and author names must not be copied. Replace it everywhere (UI, Config, event and "
+                "resource names, SQL tables, comments, README) with a neutral placeholder name of your own.")
+    return errors
 
 
 @contextmanager
@@ -309,9 +364,12 @@ def image_blocks(images: "Optional[list[dict]]") -> "list[dict]":
             for img in images or []]
 
 
-def _with_images(text: str, images: "Optional[list[dict]]"):
-    """A user turn: just the text, or the screenshots first and then the text."""
-    return image_blocks(images) + [{"type": "text", "text": text}] if images else text
+def _with_images(text: str, images: "Optional[list[dict]]", note: Optional[str] = None):
+    """A user turn: just the text, or the screenshots first, then `note` (the
+    build's screenshot instructions), then the text."""
+    if not images:
+        return text
+    return image_blocks(images) + ([{"type": "text", "text": note}] if note else []) + [{"type": "text", "text": text}]
 
 
 def _needs_nui(text: str) -> Optional[bool]:
@@ -858,9 +916,13 @@ async def _complete_validated(
     model: str = _SCRIPTFORGE_MODEL,
     description: str = "",
     external_files: "tuple[str, ...]" = (),
+    screenshot: bool = False,
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
+
+    `screenshot`: the build was sent screenshots, so a name it said it read in
+    them (SCREENSHOT NAMES) that turns up in the files is a validation error.
 
     Verification (verify_pipeline) runs after the static validator: Lua compile
     check + lint, security rules, manifest/framework checks, and the optional
@@ -886,8 +948,12 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
+    names = screenshot_names(raw) if screenshot else []
+    if screenshot:
+        logger.info("scriptforge.screenshot_names %s", names or "none listed")
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
                                    description=description, external_files=external_files)
+    errors += copied_screenshot_names(files, names)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
@@ -910,6 +976,9 @@ async def _complete_validated(
         retry_files, retry_installation = parse_script_output(retry_raw)
         retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework,
                                              description=description, external_files=external_files)
+        if screenshot:
+            names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
+            retry_errors += copied_screenshot_names(retry_files, names)
         retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
         first_report = report
         first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
@@ -980,13 +1049,14 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
 
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
-                         resolved_framework: str, description: str, model: str) -> dict:
+                         resolved_framework: str, description: str, model: str, screenshot: bool = False) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
-    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model, description=description)
+    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
+                                        description=description, screenshot=screenshot)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses.
     if checked["truncated"]:
@@ -1046,7 +1116,9 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
-        result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+        extra = {"screenshot": True} if images else {}
+        result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
+                                      **extra)
         yield "done", result
 
 
@@ -1063,7 +1135,8 @@ async def stream_generate_script(description: str, framework: str, features: str
     image blocks before the text, with SCREENSHOT_RULE and the NUI design module."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
-    async for event in _stream_script([{"role": "user", "content": _with_images(user, images)}], resolved_framework,
+    content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
+    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images)):
         yield event
 
@@ -1126,7 +1199,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     )
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     nui = bool(images) or wants_nui_design(plan, files)
-    async for event in _stream_script([{"role": "user", "content": _with_images(content, images)}],
+    async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images)):
         yield event
 

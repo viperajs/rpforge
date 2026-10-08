@@ -32,6 +32,8 @@ class FocusedPromptTest(unittest.TestCase):
             # with no animation, jobs needing a car with no spawn or keys. The
             # common section plus each profile's verified spawn/keys/progress
             # calls. Measured: QBCore 13593, Qbox 13108, ESX 13151, Standalone 11750.
+            # 2026-10-08: QBCore's CanAddItem-before-charging clause (a build
+            # rolled a purchase back instead and failed validation) — 13670.
             self.assertLess(len(prompt.encode()), 13700)
             self.assertIn('## Activities, animations and vehicles', prompt)
             self.assertIn('give keys\nthrough the key resource the server runs', prompt)

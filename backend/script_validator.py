@@ -730,7 +730,9 @@ def validate_script_files(
                 f"call on line {rm_line} without checking the removal's "
                 "return value — capture it (local removed = ...Remove...) "
                 "and return early when false, otherwise racing requests get "
-                "paid twice."
+                "paid twice. To undo a purchase after an AddItem failed, check "
+                "the player can carry every item before taking the money "
+                "instead, so nothing has to be undone."
             )
 
     # 4 — every manifest-referenced file exists in the output
