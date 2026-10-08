@@ -103,8 +103,8 @@ spend so far + the retry's worst case under `credits × COST_FLOOR_PER_CREDIT`
 Generation `type = "fix"`, chat message `kind = "fix"`. Output:
 `kind`, `title`, `framework`, `summary {wrong[], changed[]}`, `changes[] {name,
 status, diff, added, removed}` (unified diff), `files` (every code file after the
-fix + `RPFORGE_FIX.md` notes), `unchanged_count`, `other_files_count`,
-`encodings`, `verification`, `model`, `usage`.
+fix + `RPFORGE_FIX.md` notes, each with its `encoding`), `unchanged_count`,
+`other_files_count`, `notes_file`, `source_name`, `verification`, `model`, `usage`.
 
 The **FixCard** shows What was wrong / What I changed, the per-file diffs (with a
 full-file view), the checks and the rating bar. **Download fixed resource** builds
@@ -136,13 +136,18 @@ Deploy to Server is not offered for fixes (the resource is already on the server
   structure, colors and flow as original html/css/js plus the Lua it needs. Do not
   copy logos, brand names, watermarks or author credits from the image; use neutral
   placeholder names."* The free planner gets the images too, with the same rule.
+- **Names are checked, not just forbidden** (added after a live run named the whole
+  resource after the screenshot's logo): right after the images the build's turn
+  asks for one line first — `SCREENSHOT NAMES: …` (logos, titles, watermarks,
+  credits it reads) — and any of those names in a file or path is a validation
+  error. It rides the one retry; a build that still carries it is not delivered.
 - **Price:** unchanged — no extra credits. `generations.image_count` (new column)
   and the billing log line record the image count next to the input tokens.
 
 ## 3. Admin
 
 - `/admin/costs` rows partition the generations: plan overhead · `fix:<tier>` ·
-  `image:<tier>` · `<tier>`. Every row gains `avg/worst` cost per credit (USD and
+  `screenshot:<tier>` · `<tier>`. Every row gains `avg/worst` cost per credit (USD and
   EUR), the worst generation id, `cost_floor_eur` and `over_floor`; image rows add
   the image count and average input tokens.
 - The overview's tier table (what the panel shows) gets the same fix and
@@ -166,6 +171,35 @@ count recorded, expiry + sweeper), admin rows in `test_admin_overview.py` /
 detection, pricing from the catalog, windows-1252, byte-for-byte zip assembly) and
 `tests/images.test.mjs`. `backend/tests/manual_verify_fix_and_image.py` runs both
 features against the live API (spends credits; not in the loop).
+
+## Found on the way (live runs, 2026-10-08)
+
+- `script_validator.find_unchecked_remove_then_add` read two helpers
+  (`return …RemoveMoney(…)` / `return …AddItem(…)`) as one unchecked flow and
+  refused a correct build twice; a returned removal is the caller's to check and a
+  new named function starts fresh.
+- QBCore builds rolled a purchase back after a failed AddItem (tripping the same
+  rule); the QBCore profile now says to check `exports['qb-inventory']:CanAddItem`
+  before charging (docs/framework-research/qbcore.md R14), and the rule's
+  correction says the same.
+- The fixer changed an event name the log never mentioned and called a real
+  qb-core function unknown; it now changes only what the log shows or what
+  certainly breaks, and notes the rest unchanged.
+- `admin_metrics.output_ceiling_usd` still counted two full budgets (failing
+  `test_admin_overview` on main).
+
+## Verified end to end (local, live API)
+
+- `tests/fixtures/fix/qb-broken-shop` + its console log through the UI on
+  Standard (1 credit, ~5 s): both bugs fixed, every Lua file compiles, the
+  rebuilt zip's untouched entries (config, manifest, `.ytd`, `.ydr`, `.png`,
+  `.sql`) byte-identical, `RPFORGE_FIX.md` added. An aborted first run was
+  refunded.
+- `tests/fixtures/screenshots/shop_ui.jpg` through the UI on Standard: a QBCore
+  shop NUI that follows the screenshot's layout and palette under a neutral name,
+  every verification stage passed (NUI wiring included), driven in a browser like
+  FXServer would (open → add → bank → buy → close) with the right callback
+  payloads and no JS errors. `tests/manual_verify_fix_and_image.py` repeats both.
 
 ## Out of scope (possible follow-ups)
 

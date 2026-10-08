@@ -94,7 +94,8 @@ DEFAULT_TIER = "standard"
 # Tiers a tester-trial credit may pay for (see main._reserve_credits). Standard
 # only — never Advanced or RPForge 2.0, and so never a whole-resource convert
 # (which runs on Advanced). A trial credit pays a whole hold or none of it, which
-# only equals "trial first, then paid" while every tier here costs 1 credit.
+# only equals "trial first, then paid" while every price here is 1 credit — a
+# 2-credit Standard fix (FIX_TIERS) takes the trial only when it holds both.
 TRIAL_TIERS = frozenset({"standard"})
 
 # Fallback ceiling for any model not mapped to a tier (keeps callers safe).
