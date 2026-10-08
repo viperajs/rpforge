@@ -90,7 +90,8 @@ spend so far + the retry's worst case under `credits × COST_FLOOR_PER_CREDIT`
   3. the existing validator on the changed files — only errors the fix
      *introduced* count (the user's own code is not held to our generator's style
      rules);
-  4. `verify_pipeline.verify` on the whole fixed resource — Lua that does not
+  4. `verify_pipeline.verify` on the whole fixed resource, never with the FXServer
+     boot (the user's own code, the operator's license key) — Lua that does not
      compile in any loaded file blocks (an untouched broken file means the fix is
      incomplete); critical/high security findings that are *new* in changed files
      ride the retry but never block delivery.
@@ -119,15 +120,21 @@ Deploy to Server is not offered for fixes (the resource is already on the server
   each (checked in the browser and again on the server). Each picked image is
   uploaded at once to `POST /uploads/images` and comes back as an id + thumbnail.
 - **Server processing** (`backend/image_upload.py`, Pillow): the format is read
-  from the bytes, not the name; ≤ 40 MP before decoding (decompression bombs);
-  EXIF orientation applied, then the pixels copied into a fresh image so no EXIF,
-  ICC, XMP or text chunk survives; first frame only; downscaled to ≤ 1568 px on the
-  long side; re-encoded in its own format.
+  from the bytes, not the name (a phone's multi-picture JPEG counts as a JPEG);
+  ≤ 16.7 MP before decoding (decompression bombs; WebP ≤ 4.2 MP, since Pillow's
+  only WebP decoder takes four times the decoded size); decoded within the 512 MB
+  instance — a JPEG at 1/2–1/8 scale, anything else box-reduced a strip of rows at
+  a time and freed before the final resample — one upload at a time; EXIF
+  orientation applied, then the pixels copied into a fresh image so no EXIF, ICC,
+  XMP or text chunk survives; first frame only; downscaled to ≤ 1568 px on the long
+  side; re-encoded in its own format.
 - **Storage:** `uploaded_images` table (bytes in the DB, owner, message,
   generation). An unused image expires 24 h after upload; once a generation using
   it finishes (delivered or failed) it expires 23 h 30 min later. A sweeper (at
   startup, then every 15 min) deletes the bytes; reads ignore expired rows at once.
-  Deleting a chat or a user deletes theirs.
+  Deleting a chat or a user deletes theirs. Past 8 uploaded-but-unsent screenshots
+  the oldest are deleted rather than the upload refused, and the composer deletes
+  the ones it drops (removed mid-upload, or left behind by a thread switch).
 - **Using them:** `image_ids` on a `plan` or `build` turn (text ≥ 10 characters
   required). A build/plan sees the images attached since the thread's last
   delivered build (newest 2). The build's user turn becomes image blocks + text,
@@ -187,6 +194,34 @@ features against the live API (spends credits; not in the loop).
   certainly breaks, and notes the rest unchanged.
 - `admin_metrics.output_ceiling_usd` still counted two full budgets (failing
   `test_admin_overview` on main).
+
+## Code review (2026-10-08), fixed
+
+An independent review of the branch found, and this branch fixes:
+
+- **Memory:** decoding kept three full-size copies (a 16.7 MP PNG 238 MB, a 40 MP
+  WebP ~1 GB) on a 512 MB instance, where an OOM kill strands every running
+  build's credit hold. Now each format peaks under ~120 MB at its cap, measured
+  by the test; uploads decode one at a time.
+- **A fix missing from the download:** a zip `a/b/x.lua` without a manifest lost
+  `a/` in the browser and `b/` on the server, so the rebuilt zip kept the
+  unfixed file. The server still gives the fixer a root-level resource but puts
+  its folder back on every name; `assembleFixedZip` refuses a fix it can't place.
+- **Screenshot names:** "QBCore", "ox_lib", "Burger Shot" or the user's own
+  server name made builds fail; the user's words, FiveM's and the game world's
+  names are exempt now.
+- **Waiting screenshots** past the cap delete the oldest instead of locking the
+  user out for 24 h; the composer deletes the ones it drops.
+- **Fixes never run the FXServer boot** (the user's code, the operator's key).
+- **Edits:** an empty REPLACE deletes; a markerless block only creates a new
+  file (a garbled marker had overwritten index.html with marker text), never a
+  not-sent file's name; mixed line endings stay on untouched lines; UTF-16 files
+  are asked to be saved as UTF-8, not called encrypted.
+- **Cost floor:** every part of the request around the code is capped where it
+  is built (headers, excerpts, the not-sent list, a 2000-character note).
+- A failed correction call keeps a deliverable first answer (fixes and builds);
+  the validator's new-function reset applies to top-level functions only; the
+  composer keeps a hand-picked framework when a refused fix comes back.
 
 ## Verified end to end (local, live API)
 
