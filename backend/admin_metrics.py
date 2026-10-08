@@ -28,8 +28,8 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from model_tiers import PRICING, TIERS, tier_for_model, usage_cost_usd
-from pricing import STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
+from model_tiers import FIX_TIERS, PRICING, TIERS, fix_brackets, tier_for_model, usage_cost_usd
+from pricing import COST_FLOOR_PER_CREDIT, STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
 
 HEARTBEAT_INTERVAL = 30
 # A heartbeat arriving later than this after the previous one means the tab was
@@ -299,7 +299,8 @@ class GenFact(NamedTuple):
     """One generation row, reduced to what the overview reads. `failed` = no
     output (never charged); `retried` = the delivered output needed the one
     correction retry; `framework` is the build's framework or a convert's
-    target; `conversation_id` ties a chat build to the free plans before it."""
+    target; `conversation_id` ties a chat build to the free plans before it;
+    `image_count` is how many screenshots it carried."""
     id: int
     created_at: datetime
     user_id: int
@@ -311,6 +312,24 @@ class GenFact(NamedTuple):
     retried: bool
     framework: Optional[str]
     conversation_id: Optional[int]
+    image_count: int = 0
+
+
+FIX_TYPE = "fix"
+
+
+def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan") -> str:
+    """Which cost row a generation belongs to: 'plan' (free planner calls),
+    'fix' (Fix my script), 'screenshot' (a build or update sent with
+    screenshots) or 'build' (everything else: builds, updates, converts)."""
+    if gen_type == plan_type:
+        return "plan"
+    if gen_type == FIX_TYPE:
+        return "fix"
+    return "screenshot" if (image_count or 0) > 0 else "build"
+
+
+_KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds"}
 
 
 class PurchaseFact(NamedTuple):
@@ -332,10 +351,10 @@ COST_ALERTS = {
     "standard": {"limit_eur": 0.30, "basis": "per_credit"},
     "pro": {"limit_eur": 1.20, "basis": "per_generation"},
 }
-
-# The pipeline makes at most one correction retry, so one generation is at most
-# two model calls.
-MAX_ATTEMPTS = 2
+# Fix my script rows (2026-10-08): a fix is priced by code size, so it is
+# judged per credit it was charged, at the cost floor, on every tier. Screenshot
+# builds cost the same credits as other builds and use their tier's alert.
+FIX_COST_ALERT = {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"}
 
 FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
 _FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
@@ -350,12 +369,20 @@ def normalize_framework(name: Optional[str]) -> Optional[str]:
 
 
 def output_ceiling_usd(tier: str, plan_ceiling_usd: float = 0.0) -> float:
-    """The most one generation of `tier` can cost in output tokens: every
-    attempt runs to the tier's max_tokens at its model's output price, plus one
-    plan call. Input tokens come on top, so the real maximum is a bit higher."""
+    """The most one generation of `tier` can cost in output tokens: its whole
+    output budget (max_tokens, shared by the first call and the correction
+    retry since 2026-10-05) at its model's output price, plus one plan call.
+    Input tokens come on top, so the real maximum is a bit higher."""
     cfg = TIERS[tier]
     price = PRICING.get(cfg["model"], {}).get("output", 0.0)
-    return MAX_ATTEMPTS * cfg["max_tokens"] * price / 1_000_000 + plan_ceiling_usd
+    return cfg["max_tokens"] * price / 1_000_000 + plan_ceiling_usd
+
+
+def fix_output_ceiling_usd(tier: str) -> float:
+    """The most one fix can cost in output tokens: the fix budget (shared with
+    its retry) at the model's output price. No plan call precedes a fix."""
+    price = PRICING.get(TIERS[tier]["model"], {}).get("output", 0.0)
+    return FIX_TIERS[tier]["max_tokens"] * price / 1_000_000
 
 
 def _round(value: Optional[float], places: int = 4) -> Optional[float]:
@@ -384,38 +411,144 @@ def _attribute_plans(window: List[GenFact], cost: Dict[int, float], plan_type: s
     return attributed, calls, total, used
 
 
+def _cost_row(key: str, label: str, kind: str, model: str, credits: int, credits_label: str,
+              runs: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
+              alert: Optional[dict], ceiling_eur: Optional[float]) -> dict:
+    """One row of the tier cost table. Per credit is each paid generation's
+    cost over the credits it was actually charged (a fix's price depends on
+    its size; a build's is its tier's)."""
+    paid = [g for g in runs if not g.failed]
+    spend = sum(cost[g.id] for g in runs) + sum(attributed.get(g.id, 0.0) for g in paid)
+    per_gen = [(cost[g.id] + attributed.get(g.id, 0.0), g.id) for g in paid]
+    worst, worst_id = max(per_gen) if per_gen else (None, None)
+    per_credit = max(((cost[g.id] + attributed.get(g.id, 0.0)) / (g.credits_charged or credits or 1)
+                      for g in paid), default=None)
+    measure = None
+    if alert and worst is not None:
+        measure = per_credit if alert["basis"] == "per_credit" else worst
+    return {
+        "tier": key,
+        "kind": kind,
+        "label": label,
+        "model": model,
+        "credits": credits,
+        "credits_label": credits_label,
+        "generations": len(paid),
+        "failed": len(runs) - len(paid),
+        "images": sum(g.image_count for g in runs),
+        "api_cost_eur": _round(spend),
+        "avg_cost_eur": _round(spend / len(paid)) if paid else None,
+        "worst_cost_eur": _round(worst),
+        "worst_generation_id": worst_id,
+        "worst_per_credit_eur": _round(per_credit),
+        "ceiling_eur": _round(ceiling_eur),
+        "limit_eur": alert["limit_eur"] if alert else None,
+        "limit_basis": alert["basis"] if alert else None,
+        "over_limit": bool(measure is not None and measure > alert["limit_eur"]),
+    }
+
+
+def _credits_label(credits: "List[int]") -> str:
+    lo, hi = min(credits), max(credits)
+    return f"{lo} credit{'s' if lo != 1 else ''}" if lo == hi else f"{lo}–{hi} credits"
+
+
 def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
                plan_type: str, usd_to_eur: float, plan_ceiling_usd: float) -> List[dict]:
+    """Every tier's builds (always listed), then — only when there are any —
+    its fixes and its screenshot builds, each on a row of their own."""
+    kinds = {g.id: generation_kind(g.type, g.image_count, plan_type) for g in window}
     rows = []
     for key, cfg in TIERS.items():
-        runs = [g for g in window if g.type != plan_type and tier_for_model(g.model) == key]
-        paid = [g for g in runs if not g.failed]
-        spend = sum(cost[g.id] for g in runs) + sum(attributed.get(g.id, 0.0) for g in paid)
-        per_gen = [(cost[g.id] + attributed.get(g.id, 0.0), g.id) for g in paid]
-        worst, worst_id = max(per_gen) if per_gen else (None, None)
-        per_credit = worst / cfg["credits"] if worst is not None else None
-        alert = COST_ALERTS.get(key)
-        measure = None
-        if alert and worst is not None:
-            measure = per_credit if alert["basis"] == "per_credit" else worst
-        rows.append({
-            "tier": key,
-            "label": cfg["label"],
-            "model": cfg["model"],
-            "credits": cfg["credits"],
-            "generations": len(paid),
-            "failed": len(runs) - len(paid),
-            "api_cost_eur": _round(spend),
-            "avg_cost_eur": _round(spend / len(paid)) if paid else None,
-            "worst_cost_eur": _round(worst),
-            "worst_generation_id": worst_id,
-            "worst_per_credit_eur": _round(per_credit),
-            "ceiling_eur": _round(output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur),
-            "limit_eur": alert["limit_eur"] if alert else None,
-            "limit_basis": alert["basis"] if alert else None,
-            "over_limit": bool(measure is not None and measure > alert["limit_eur"]),
-        })
+        runs = [g for g in window if kinds[g.id] == "build" and tier_for_model(g.model) == key]
+        rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], cfg["credits"],
+                              _credits_label([cfg["credits"]]), runs, cost, attributed, COST_ALERTS.get(key),
+                              output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
+    for kind in ("fix", "screenshot"):
+        for key, cfg in TIERS.items():
+            runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
+            if not runs:
+                continue
+            if kind == "fix":
+                prices = [b["credits"] for b in fix_brackets(key)] or [cfg["credits"]]
+                alert = FIX_COST_ALERT
+                ceiling = fix_output_ceiling_usd(key) if key in FIX_TIERS else None
+            else:
+                prices = [cfg["credits"]]
+                alert = COST_ALERTS.get(key)
+                ceiling = output_ceiling_usd(key, plan_ceiling_usd)
+            rows.append(_cost_row(f"{kind}:{key}", f"{_KIND_LABELS[kind]} · {cfg['label']}", kind, cfg["model"],
+                                  min(prices), _credits_label(prices), runs, cost, attributed, alert,
+                                  ceiling * usd_to_eur if ceiling is not None else None))
     return rows
+
+
+def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int, bool, int]],
+               price_per_credit_eur: float, usd_to_eur: float = USD_TO_EUR,
+               plan_type: str = "chat_plan") -> List[dict]:
+    """GET /admin/costs: every generation that called Anthropic, grouped into
+    rows — free plans (overhead), each tier's builds, its fixes and its
+    screenshot builds — with token sums, real USD cost, estimated revenue and
+    the average and worst cost per credit charged (USD and EUR) against the
+    cost floor. `rows` are (id, type, model, usage, credits_charged, failed,
+    image_count)."""
+    buckets: Dict[str, dict] = {}
+    for gen_id, gen_type, model, usage, credits, failed, image_count in rows:
+        kind = generation_kind(gen_type, image_count, plan_type)
+        tier = tier_for_model(model)
+        if kind == "plan":
+            key, label = plan_type, "Free chat plans (overhead)"
+        else:
+            base = tier or model or "unknown"
+            name = TIERS.get(base, {}).get("label", model or "unknown")
+            key, label = (base, name) if kind == "build" else (f"{kind}:{base}", f"{_KIND_LABELS[kind]} · {name}")
+        b = buckets.setdefault(key, {
+            "tier": key, "kind": kind, "base_tier": tier, "model": model, "label": label,
+            "generations": 0, "successes": 0, "failures": 0, "credits_charged": 0, "images": 0,
+            "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+            "usd_cost": 0.0, "_worst": None,
+        })
+        usd = usage_cost_usd(model, usage)
+        b["generations"] += 1
+        b["failures" if failed else "successes"] += 1
+        b["credits_charged"] += credits or 0
+        b["images"] += image_count or 0
+        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+            b[k] += (usage or {}).get(k, 0)
+        b["usd_cost"] += usd
+        if not failed and credits:
+            per_credit = usd / credits
+            if b["_worst"] is None or per_credit > b["_worst"][0]:
+                b["_worst"] = (per_credit, gen_id)
+
+    out = []
+    for b in buckets.values():
+        worst = b.pop("_worst")
+        usd_cost = round(b["usd_cost"], 4)
+        revenue_eur = round(b["credits_charged"] * price_per_credit_eur, 4)
+        avg_usd = b["usd_cost"] / b["credits_charged"] if b["credits_charged"] else None
+        worst_usd = worst[0] if worst else None
+        worst_eur = worst_usd * usd_to_eur if worst_usd is not None else None
+        out.append({
+            **b,
+            "usd_cost": usd_cost,
+            "usd_cost_per_generation": round(usd_cost / b["generations"], 4) if b["generations"] else 0.0,
+            "avg_input_tokens": round((b["input_tokens"] + b["cache_read_input_tokens"]
+                                       + b["cache_creation_input_tokens"]) / b["generations"])
+            if b["generations"] else 0,
+            "revenue_eur": revenue_eur,
+            # Margin mixes EUR revenue with USD cost — see the endpoint's note.
+            "gross_margin_eur": round(revenue_eur - usd_cost, 4),
+            "avg_usd_per_credit": _round(avg_usd),
+            "worst_usd_per_credit": _round(worst_usd),
+            "avg_eur_per_credit": _round(avg_usd * usd_to_eur if avg_usd is not None else None),
+            "worst_eur_per_credit": _round(worst_eur),
+            "worst_generation_id": worst[1] if worst else None,
+            "cost_floor_eur": COST_FLOOR_PER_CREDIT,
+            "over_floor": bool(worst_eur is not None and worst_eur > COST_FLOOR_PER_CREDIT),
+        })
+    out.sort(key=lambda r: r["label"])
+    return out
 
 
 def _outcomes(gens: List[GenFact]) -> Tuple[int, int, int]:

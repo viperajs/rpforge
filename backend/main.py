@@ -3375,69 +3375,32 @@ async def admin_costs(
     """Per-tier cost/margin from real recorded token usage, so margins can be
     verified against actual Anthropic spend.
 
-    For each tier: generation counts, credits charged (→ EUR revenue at the
-    blended per-credit estimate), summed token usage, and the real USD cost
-    priced from that usage. Only generations that recorded a `model` (the
-    Claude-backed ScriptForge flows) are included — local-model generators cost
-    no Anthropic tokens. Note EUR revenue vs USD cost are different currencies;
-    the frontend labels both and the note carries the FX caveat."""
-    rows = db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
-
-    buckets: dict = {}
-    for g in rows:
-        if g.type == chat_store.PLAN_GENERATION_TYPE:
-            # Free planner turns run on the Standard model but earn nothing;
-            # inside the Standard row they cut its cost per generation to a
-            # third and turned its margin negative. Shown as their own overhead row.
-            tier, label = chat_store.PLAN_GENERATION_TYPE, "Free chat plans (overhead)"
-        else:
-            tier = tier_for_model(g.model) or g.model  # fall back to raw id for off-catalog models
-            label = TIERS.get(tier, {}).get("label", g.model)
-        b = buckets.setdefault(tier, {
-            "tier": tier,
-            "model": g.model,
-            "label": label,
-            "generations": 0,
-            "successes": 0,
-            "failures": 0,
-            "credits_charged": 0,
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cache_read_input_tokens": 0,
-            "cache_creation_input_tokens": 0,
-            "usd_cost": 0.0,
-        })
-        usage = json.loads(g.token_usage) if g.token_usage else None
-        b["generations"] += 1
-        if g.output is not None:
-            b["successes"] += 1
-        else:
-            b["failures"] += 1
-        b["credits_charged"] += g.credits_charged or 0
-        for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
-            b[k] += (usage or {}).get(k, 0)
-        b["usd_cost"] += usage_cost_usd(g.model, usage)
-
-    tiers = []
-    for b in buckets.values():
-        revenue_eur = round(b["credits_charged"] * _PRICE_PER_CREDIT_EUR, 4)
-        usd_cost = round(b["usd_cost"], 4)
-        cost_per_gen = round(usd_cost / b["generations"], 4) if b["generations"] else 0.0
-        tiers.append({
-            **b,
-            "usd_cost": usd_cost,
-            "usd_cost_per_generation": cost_per_gen,
-            "revenue_eur": revenue_eur,
-            # Margin mixes EUR revenue with USD cost — see currency caveat in note.
-            "gross_margin_eur": round(revenue_eur - usd_cost, 4),
-        })
-    tiers.sort(key=lambda t: t["label"])
+    For each row: generation counts, credits charged (→ EUR revenue at the
+    blended per-credit estimate), summed token usage, the real USD cost priced
+    from that usage, and the average and worst cost per credit charged (USD and
+    EUR) against COST_FLOOR_PER_CREDIT. Rows: free plans (overhead), each
+    tier's builds, and — separately — its Fix my script runs and its builds
+    sent with screenshots (admin_metrics.cost_table). Only generations that
+    recorded a `model` (the Claude-backed ScriptForge flows) are included —
+    local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
+    the per-credit EUR figures are converted at USD_TO_EUR."""
+    rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
+                     Generation.credits_charged, Generation.output.is_(None).label("failed"),
+                     Generation.image_count)
+            .filter(Generation.model != None).all())  # noqa: E711
+    tiers = admin_metrics.cost_table(
+        [(r.id, r.type, r.model, _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
+          r.image_count or 0) for r in rows],
+        _PRICE_PER_CREDIT_EUR, plan_type=chat_store.PLAN_GENERATION_TYPE)
     return {
         "price_per_credit_eur": _PRICE_PER_CREDIT_EUR,
+        "usd_to_eur": admin_metrics.USD_TO_EUR,
+        "cost_floor_eur": admin_metrics.COST_FLOOR_PER_CREDIT,
         "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
                 "revenue is credits charged × €0.36 (blended per-credit estimate; "
                 "actual €0.32–€0.50 by pack). Different currencies — adjust by your "
-                "EUR/USD rate for exact margin.",
+                "EUR/USD rate for exact margin. Per-credit EUR figures use USD_TO_EUR "
+                "and are judged against the €0.30 cost floor.",
         "tiers": tiers,
     }
 
@@ -3575,7 +3538,7 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
                      Generation.model, Generation.token_usage, Generation.credits_charged,
                      Generation.output.is_(None).label("failed"),
                      Generation.output.like(_RETRIED_SQL).label("retried"),
-                     Generation.input_params)
+                     Generation.input_params, Generation.image_count)
             .filter(Generation.created_at >= since).all())
     facts = []
     for r in rows:
@@ -3587,6 +3550,7 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
             failed=bool(r.failed), retried=bool(r.retried) and not r.failed,
             framework=params.get("framework") or params.get("to_framework"),
             conversation_id=conversation_id if isinstance(conversation_id, int) else None,
+            image_count=r.image_count or 0,
         ))
     return facts
 

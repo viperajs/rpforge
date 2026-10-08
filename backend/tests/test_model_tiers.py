@@ -27,6 +27,7 @@ from sqlalchemy.pool import StaticPool
 
 from models import Base, User, Generation, get_db
 from auth import get_current_user
+import admin_metrics
 import model_tiers
 import ai_generator
 import main
@@ -548,6 +549,51 @@ class AdminCostsTest(unittest.TestCase):
         # $0.135 real cost (0.02 cache-read + 0.115 output); €1.44 revenue.
         self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
         self.assertAlmostEqual(adv["revenue_eur"], 1.44, places=3)  # 4 credits × €0.36 blended
+
+    def test_fixes_and_screenshot_builds_have_their_own_rows(self):
+        save = main._save_generation
+        db, u = self.db, self.admin
+        save(db, u, "script", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 10_000, "output_tokens": 8_000})                                   # $0.10
+        save(db, u, "fix", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 30_000, "output_tokens": 6_000})                                   # $0.12
+        save(db, u, "fix", {}, {"files": [1]}, credits_cost=2, model="claude-sonnet-5-5",
+             usage={"input_tokens": 120_000, "output_tokens": 16_000})                                 # $0.40
+        save(db, u, "fix", {}, None, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 5_000, "output_tokens": 1_000})                                    # failed $0.02
+        save(db, u, "script", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 12_000, "output_tokens": 40_000}, image_count=2)                   # $0.424
+        rows = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}
+        self.assertEqual(set(rows), {"standard", "fix:standard", "screenshot:standard"})
+
+        build = rows["standard"]
+        self.assertEqual((build["generations"], build["kind"]), (1, "build"))
+        self.assertAlmostEqual(build["usd_cost"], 0.10, places=4)
+
+        fix = rows["fix:standard"]
+        self.assertEqual((fix["label"], fix["generations"], fix["successes"], fix["failures"]),
+                         ("Fix · Standard", 3, 2, 1))
+        self.assertEqual(fix["credits_charged"], 3)
+        self.assertAlmostEqual(fix["usd_cost"], 0.54, places=4)
+        self.assertAlmostEqual(fix["avg_usd_per_credit"], 0.18, places=4)           # failed run's cost included
+        self.assertAlmostEqual(fix["worst_usd_per_credit"], 0.20, places=4)         # the 2-credit fix
+        self.assertAlmostEqual(fix["worst_eur_per_credit"], 0.20 * admin_metrics.USD_TO_EUR, places=4)
+        self.assertEqual(fix["cost_floor_eur"], 0.30)
+        self.assertFalse(fix["over_floor"])
+
+        shot = rows["screenshot:standard"]
+        self.assertEqual((shot["label"], shot["images"], shot["avg_input_tokens"]),
+                         ("Screenshot builds · Standard", 2, 12_000))
+        self.assertAlmostEqual(shot["worst_usd_per_credit"], 0.424, places=4)
+        self.assertTrue(shot["over_floor"])                                         # €0.36 at $1 = €0.86
+
+    def test_a_fix_over_the_floor_is_flagged(self):
+        main._save_generation(self.db, self.admin, "fix", {}, {"files": [1]}, credits_cost=1,
+                              model="claude-sonnet-5-5", usage={"input_tokens": 120_000, "output_tokens": 16_000})
+        fix = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}["fix:standard"]
+        self.assertAlmostEqual(fix["worst_usd_per_credit"], 0.40, places=4)
+        self.assertTrue(fix["over_floor"])
+        self.assertEqual(fix["worst_generation_id"], self.db.query(Generation).one().id)
 
 
 # ─── Fix my script: prices, budgets and the retry's cost guard ────────────────

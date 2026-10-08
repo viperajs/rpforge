@@ -211,6 +211,71 @@ class TierCostTest(unittest.TestCase):
         self.assertIsNone(rows[0]["worst_cost_eur"])
 
 
+class FixAndScreenshotRowsTest(unittest.TestCase):
+    """Fix my script and builds sent with screenshots (2026-10-08) get rows of
+    their own — never mixed into a tier's build row — judged per credit actually
+    charged: fixes at the cost floor on every tier, screenshot builds by their
+    tier's own alert."""
+
+    def setUp(self):
+        t = NOW - timedelta(days=1)
+        step = lambda n: t + timedelta(minutes=n)  # noqa: E731
+        self.gens = [
+            gen(step(0), out=10_000, id=301),                                            # a plain build, €0.09
+            gen(step(1), type="fix", out=20_000, credits=1, id=302),                     # €0.18 per credit
+            gen(step(2), type="fix", out=40_000, credits=2, id=303),                     # €0.36 = €0.18 per credit
+            gen(step(3), type="fix", out=5_000, failed=True, id=304),                    # €0.045, not charged
+            gen(step(4), type="fix", model=OPUS55, out=70_000, credits=4, id=305),       # €1.26 = €0.315 per credit
+            plan(step(5), conv=40),                                                       # €0.027, led to 306
+            gen(step(6), out=30_000, conv=40, id=306)._replace(image_count=2),           # €0.27 + €0.027
+            gen(step(7), model=OPUS55, out=40_000, credits=8, id=307)._replace(image_count=1),   # €0.72
+        ]
+        self.rows = {r["tier"]: r for r in overview(gens=self.gens)["tiers"]}
+
+    def test_rows_and_their_order(self):
+        self.assertEqual(list(self.rows), ["standard", "advanced", "pro", "fix:standard", "fix:pro",
+                                           "screenshot:standard", "screenshot:pro"])
+        self.assertEqual(self.rows["fix:standard"]["label"], "Fix · Standard")
+        self.assertEqual(self.rows["screenshot:pro"]["label"], "Screenshot builds · RPForge 2.0")
+
+    def test_build_rows_keep_only_plain_builds(self):
+        s = self.rows["standard"]
+        self.assertEqual((s["generations"], s["failed"]), (1, 0))
+        self.assertAlmostEqual(s["worst_cost_eur"], 0.09, places=4)
+        self.assertEqual(self.rows["pro"]["generations"], 0)
+
+    def test_fixes_are_judged_per_credit_charged_at_the_floor(self):
+        f = self.rows["fix:standard"]
+        self.assertEqual((f["generations"], f["failed"], f["kind"]), (2, 1, "fix"))
+        self.assertEqual((f["credits"], f["credits_label"]), (1, "1–2 credits"))
+        self.assertAlmostEqual(f["api_cost_eur"], 0.585, places=4)          # 0.18 + 0.36 + 0.045
+        self.assertAlmostEqual(f["worst_cost_eur"], 0.36, places=4)
+        self.assertEqual(f["worst_generation_id"], 303)
+        self.assertAlmostEqual(f["worst_per_credit_eur"], 0.18, places=4)
+        self.assertEqual((f["limit_eur"], f["limit_basis"]), (0.30, "per_credit"))
+        self.assertFalse(f["over_limit"])
+        self.assertAlmostEqual(f["ceiling_eur"], 16384 * 10 / 1e6 * FX, places=4)
+        p = self.rows["fix:pro"]
+        self.assertAlmostEqual(p["worst_per_credit_eur"], 0.315, places=4)
+        self.assertEqual(p["credits_label"], "4–6 credits")
+        self.assertTrue(p["over_limit"])
+
+    def test_screenshot_builds_use_their_tiers_alert(self):
+        s = self.rows["screenshot:standard"]
+        self.assertEqual((s["generations"], s["images"]), (1, 2))
+        self.assertAlmostEqual(s["worst_per_credit_eur"], 0.297, places=4)   # the plan counts with it
+        self.assertFalse(s["over_limit"])
+        p = self.rows["screenshot:pro"]
+        self.assertAlmostEqual(p["worst_cost_eur"], 0.72, places=4)
+        self.assertEqual((p["limit_eur"], p["limit_basis"]), (1.20, "per_generation"))
+        self.assertFalse(p["over_limit"])
+
+    def test_the_floor_is_the_pricing_constant(self):
+        from pricing import COST_FLOOR_PER_CREDIT
+        self.assertEqual(admin_metrics.FIX_COST_ALERT["limit_eur"], COST_FLOOR_PER_CREDIT)
+        self.assertEqual(admin_metrics.COST_ALERTS["standard"]["limit_eur"], COST_FLOOR_PER_CREDIT)
+
+
 class SeriesAndSplitTest(unittest.TestCase):
     def test_daily_series_oldest_first(self):
         gens = [
