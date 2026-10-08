@@ -202,6 +202,14 @@ class DatabaseTest(unittest.TestCase):
         files = [{"name": "client.lua", "language": "lua", "content": "print('hi')"}]
         self.assertFalse(extract_database_info(files, [])["uses_db"])
 
+    def test_upsert_column_is_not_a_table(self):
+        # A generated grid inventory's README listed `label` as a table.
+        code = ("MySQL.prepare('INSERT INTO stashes (id, label) VALUES (?, ?) "
+                "ON DUPLICATE KEY UPDATE label = VALUES(label)', { id, label })\n"
+                "MySQL.prepare('UPDATE players SET inventory = ? WHERE citizenid = ?', { a, b })")
+        files = [{"name": "server.lua", "language": "lua", "content": code}]
+        self.assertEqual(sorted(extract_database_info(files, [])["tables"]), ["players", "stashes"])
+
 
 # ─── Config entries ───────────────────────────────────────────────────────────
 

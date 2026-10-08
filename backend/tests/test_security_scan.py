@@ -307,6 +307,25 @@ end""")
 end""")
         self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
 
+    def test_sql_config_derived_local_is_not_flagged(self):
+        # A generated grid inventory: the column name is a whitelisted Config
+        # value with a literal fallback — server data, not something to bind.
+        files = resource("""local COLUMN = (type(Config.Col) == 'string' and Config.Col:match('^[%w_]+$')) and Config.Col or 'inventory'
+local function save(cid, inv)
+    MySQL.prepare(('UPDATE players SET %s = ? WHERE citizenid = ?'):format(COLUMN), { inv, cid })
+end""")
+        self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
+
+    def test_sql_local_not_only_config_is_flagged(self):
+        for decl in ("local COLUMN = Config.Col or GetConvar('col', 'x')",
+                     "local COLUMN = Config.Col\nCOLUMN = GetConvar('col', 'x')",
+                     "local COLUMN = Config.Col\nlocal function f(COLUMN) end"):
+            files = resource(decl + """
+local function save(cid, inv)
+    MySQL.prepare(('UPDATE players SET %s = ? WHERE citizenid = ?'):format(COLUMN), { inv, cid })
+end""")
+            self.assertIn(("sql-string-concat", "high"), rules(files), decl)
+
     def test_sql_placeholders_are_clean(self):
         files = resource("""RegisterNetEvent('x:y', function(title)
     MySQL.query('SELECT * FROM t WHERE title = ?', { title })

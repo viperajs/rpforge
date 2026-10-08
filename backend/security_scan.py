@@ -2049,6 +2049,7 @@ def _file_level_findings(f: LuaFile, files: "list[LuaFile]", manifest: Optional[
                 if is_call(value) and final_name(value) == "GetCurrentResourceName":
                     resource_vars.add(name)
     sql_bound: "dict[str, Node]" = {}
+    static_names = _config_locals(f.ast)
     for n in walk(f.ast):
         if n.kind == "Local":
             for name, value in zip(n.names, n.values):
@@ -2113,7 +2114,7 @@ def _file_level_findings(f: LuaFile, files: "list[LuaFile]", manifest: Optional[
             query = n.args[0]
             if query.kind == "Name" and query.name in sql_bound:
                 query = sql_bound[query.name]
-            if _dynamic_string(query):
+            if _dynamic_string(query, static_names):
                 out.append(_finding("sql-string-concat", f.name, n.line,
                                     f"{call_name(n)} builds its query by concatenation — use ? placeholders.",
                                     "high"))
@@ -2130,15 +2131,79 @@ def _is_sql_call(n: Node) -> bool:
     return (final_name(n) or "") not in ("ready", "Ready")
 
 
-def _static_part(e: Node) -> bool:
+def _static_part(e: Node, static_names: "frozenset[str]" = frozenset()) -> bool:
     """Literals and server configuration (Config.Table) — a configured table
-    name cannot be a ? placeholder, and the server owns it."""
+    name cannot be a ? placeholder, and the server owns it. `static_names` are
+    file-scope locals only ever set from those (see _config_locals)."""
     while e.kind == "Paren":
         e = e.expr
-    return e.kind in ("String", "Number") or (e.kind == "Index" and base_name(e) == "Config")
+    return e.kind in ("String", "Number") or (e.kind == "Index" and base_name(e) == "Config") \
+        or (e.kind == "Name" and e.name in static_names)
 
 
-def _dynamic_string(e: Optional[Node]) -> bool:
+def _static_value(e: Node, static_names: "frozenset[str]") -> bool:
+    """Whether every value `e` can evaluate to is a literal or Config — the
+    shape of `local COL = (Config.Col:match('^[%w_]+$')) and Config.Col or 'inventory'`.
+    `x and y` yields y, or x when x is nil/false (harmless in a query); `x or y`
+    yields either; a comparison or `not` yields a boolean. Iterative: and/or
+    chains can be any length."""
+    stack = [e]
+    while stack:
+        x = stack.pop()
+        while x.kind == "Paren":
+            x = x.expr
+        if x.kind == "BinOp" and x.op == "and":
+            stack.append(x.right)
+        elif x.kind == "BinOp" and x.op == "or":
+            stack.extend([x.left, x.right])
+        elif (x.kind == "BinOp" and x.op in ("==", "~=", "<", "<=", ">", ">=")) \
+                or (x.kind == "UnOp" and x.op == "not") or x.kind in ("Nil", "True", "False"):
+            continue
+        elif not _static_part(x, static_names):
+            return False
+    return True
+
+
+def _config_locals(chunk: Node) -> "frozenset[str]":
+    """Names declared by exactly one `local` in the file, never reassigned and
+    never shadowed, whose value can only be a literal or server Config."""
+    decls: "dict[str, list[Optional[Node]]]" = {}
+    assigned: "set[str]" = set()
+    for n in walk(chunk):
+        if n.kind == "Local":
+            for i, name in enumerate(n.names):
+                decls.setdefault(name, []).append(n.values[i] if i < len(n.values) else None)
+        elif n.kind == "LocalFunction":
+            decls.setdefault(n.name, []).append(None)
+        elif n.kind == "Function":   # a parameter shadows the local
+            for p in n.params:
+                decls.setdefault(p, []).append(None)
+        elif n.kind == "Fornum":
+            decls.setdefault(n.var, []).append(None)
+        elif n.kind == "Forin":
+            for name in n.names:
+                decls.setdefault(name, []).append(None)
+        elif n.kind == "FunctionDecl":
+            if n.target.kind == "Name":
+                assigned.add(n.target.name)
+        elif n.kind == "Assign":
+            for t in n.targets:
+                if t.kind == "Name":
+                    assigned.add(t.name)
+        elif n.kind == "CompoundAssign":
+            if n.target.kind == "Name":
+                assigned.add(n.target.name)
+    static: "set[str]" = set()
+    # dicts keep first-declaration order, so a local built from an earlier one resolves
+    for name, values in decls.items():
+        if name in assigned or len(values) != 1 or values[0] is None:
+            continue
+        if _static_value(values[0], static):
+            static.add(name)
+    return frozenset(static)
+
+
+def _dynamic_string(e: Optional[Node], static_names: "frozenset[str]" = frozenset()) -> bool:
     """A string expression assembled from non-literal, non-config parts."""
     if e is None:
         return False
@@ -2155,11 +2220,11 @@ def _dynamic_string(e: Optional[Node]) -> bool:
                 stack.extend([x.left, x.right])
             else:
                 parts.append(x)
-        return not all(_static_part(p) for p in parts)
+        return not all(_static_part(p, static_names) for p in parts)
     if is_call(e) and final_name(e) == "format":
         if e.kind == "Method":   # ('...'):format(x)
-            return not all(_static_part(arg) for arg in e.args)
-        return not all(_static_part(arg) for arg in e.args[1:])
+            return not all(_static_part(arg, static_names) for arg in e.args)
+        return not all(_static_part(arg, static_names) for arg in e.args[1:])
     return False
 
 
