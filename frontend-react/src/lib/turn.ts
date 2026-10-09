@@ -1,0 +1,33 @@
+import type { ChatMessage } from './chat';
+
+// A chat turn whose stream was lost before its done/error event. Pure, so
+// node's test runner covers it (tests/turn.test.mjs).
+
+const PLAN_LOST = 'Connection lost — no credits were charged.';
+
+/** What to say when the thread can't be re-read either: a paid turn may
+ * still be finishing on the server (its code was written before the
+ * connection went), or it was cancelled and refunded. */
+export function lostNotice(paid: boolean): string {
+  return paid
+    ? 'Connection lost. If the code had already been written, it still finishes and shows up in this chat; '
+      + 'otherwise nothing was charged.'
+    : PLAN_LOST;
+}
+
+/** The note to put under a lost turn once the thread has been re-read from
+ * the server, or null when the server has already written the turn's own
+ * message: a build's placeholder (still finishing there — the page's poll
+ * brings the outcome), its result, or the server's failure or "cancelled"
+ * text. That message is the accurate one; until 2026-10-09 the page put a
+ * second, local "Connection lost…" bubble under it.
+ *
+ * `knownIds`: the thread's message ids before the turn. A paid turn the
+ * server has nothing for never reached it — its placeholder is written
+ * before the stream opens — so nothing was charged. A plan whose client left
+ * gets no message from the server at all. */
+export function turnNotice(thread: ChatMessage[], knownIds: ReadonlySet<number>,
+  turn: { paid: boolean }): string | null {
+  if (thread.some((m) => m.role === 'assistant' && m.id > 0 && !knownIds.has(m.id))) return null;
+  return turn.paid ? 'Connection lost before the server got this. Nothing was charged — send it again.' : PLAN_LOST;
+}

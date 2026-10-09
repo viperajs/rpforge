@@ -20,6 +20,7 @@ import {
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
+import { lostNotice, turnNotice } from '../lib/turn';
 import {
   EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
@@ -230,6 +231,9 @@ export default function ScriptForge() {
     }
     if (activeIdRef.current === null) setActive(id);
 
+    // What the thread held before this turn: anything new the server writes
+    // in it is this turn's (see turnNotice).
+    const knownIds = new Set(messages.map((m) => m.id));
     const shown = opts.userMessage ?? (opts.userText ? localMessage('user', 'text', opts.userText) : null);
     if (shown) setMessages((m) => [...m, shown]);
     let accepted = false;
@@ -238,9 +242,8 @@ export default function ScriptForge() {
     let lost = false;  // the stream broke off without its done/error event
     // A paid turn isn't cancelled once its code has been written — the server
     // finishes the checks and saves the outcome in this chat.
-    const lostText = body.action === 'plan' ? 'Connection lost — no credits were charged.'
-      : 'Connection lost. If the code had already been written, it still finishes and shows up in this chat; '
-        + 'otherwise nothing was charged.';
+    const paid = body.action !== 'plan';
+    const lostText = lostNotice(paid);
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; });
       if (evt?.type === 'done') {
@@ -281,11 +284,14 @@ export default function ScriptForge() {
         if (activeIdRef.current === id) {
           let next = c.messages;
           if (fallback && !next.some((m) => m.generation_id === fallback.generation_id)) next = [...next, fallback];
-          // Lost while the server still has the turn running — code already
-          // written finishes its checks there and is charged only if delivered:
-          // the "still running" placeholder and the poll above bring the outcome.
-          const finishing = lost && next.some((m) => m.kind === 'pending');
-          setMessages(localError && !finishing ? [...next, localError] : next);
+          // Lost: the server's own message for the turn is the one to show —
+          // the "still running" placeholder of code already written (its checks
+          // finish there, charged only if delivered; the poll above brings the
+          // outcome), the result, or its "cancelled". A note only when it has
+          // none, and then one that says what happened.
+          const notice = lost ? turnNotice(next, knownIds, { paid }) : null;
+          const note = lost ? (notice ? localMessage('assistant', 'error', notice) : null) : localError;
+          setMessages(note ? [...next, note] : next);
         }
       } catch {
         const extra = [fallback, localError].filter((m): m is ChatMessage => m !== null);
