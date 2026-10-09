@@ -449,6 +449,40 @@ _GAME_WORLD_NAMES = frozenset({
 })
 
 
+# A web address in a screenshot — an author's store link, a server's site:
+# the site and the account in it are names too, so 'tebex.io/xxscripts'
+# also rules out 'Tebex' and 'xxscripts' alone. A dotted name that ends in
+# no common domain ('Mega.Mart') is no address.
+_WEB_ADDRESS_RE = re.compile(
+    r"(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|net|org|io|gg|co|me|dev|app|store|shop|xyz|tv|gl|ly|to|cc|pro|info|"
+    r"biz|site|online|link|uk|de|fr|nl|eu|us|ca|au|ru|bg|pl|es|it|se|dk|fi|ch|at|be|cz|pt|br))(?![a-z0-9-])"
+    r"((?:/[^\s/?#]+)*)", re.IGNORECASE)
+# Web services a resource's code uses whatever a screenshot shows (Discord
+# webhooks, GitHub version checks, YouTube links a music resource plays,
+# Google Fonts and the CDNs a page loads from) and the parts of a host that
+# name no one (www, api, cdn, fonts...): never a name taken from an address.
+# The account in one is: discord.gg/megamart and xxscripts.github.io still
+# rule out megamart and xxscripts.
+_WEB_SERVICE_NAMES = frozenset({
+    "discord", "discordapp", "github", "githubusercontent", "gitlab", "youtube", "youtu", "google", "googleapis",
+    "gstatic", "cloudflare", "jsdelivr", "cdnjs", "unpkg", "fontawesome", "imgur",
+    "www", "api", "cdn", "fonts", "raw", "media", "static", "images", "img", "gist", "docs", "assets", "files",
+    "web", "mail",
+})
+
+
+def _name_forms(name: str) -> "list[str]":
+    """`name`, then the site and account names of each web address in it."""
+    forms = [name]
+    for m in _WEB_ADDRESS_RE.finditer(name):
+        labels = m.group(1).split(".")[:-1]
+        for part in labels + [s.lstrip("@~") for s in m.group(2).split("/")]:
+            if (len(part) >= 3 and part.lower() not in _WEB_SERVICE_NAMES and not part.isdigit()
+                    and not _generic_label(part) and part.lower() not in (f.lower() for f in forms)):
+                forms.append(part)
+    return forms
+
+
 def _plain(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
@@ -500,23 +534,34 @@ def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: 
     one before it is one they typed, whole or in part; a name the planner wrote
     stays the planner's. A name the user only wrote to ask for it to go
     ("rename MEGAMART to Corner Store") is not theirs (_wanted)."""
+    def theirs(form: str, pattern) -> bool:
+        plain = _plain(form)
+        if plain in _PLATFORM_NAMES or plain in _GAME_WORLD_NAMES or _PLATFORM_RESOURCE_RE.match(form):
+            return True
+        if own_words and _wanted(pattern, own_words):
+            return True
+        return any(_wanted(pattern, mine) > _wanted(pattern, before or "") for mine, before in plan_edits)
+
     errors = []
     for name in names:
-        plain = _plain(name)
-        if plain in _PLATFORM_NAMES or plain in _GAME_WORLD_NAMES or _PLATFORM_RESOURCE_RE.match(name):
-            continue
-        pattern = _name_pattern(name)
-        if own_words and _wanted(pattern, own_words):
-            continue
-        if any(_wanted(pattern, mine) > _wanted(pattern, before or "") for mine, before in plan_edits):
-            continue
-        hits = [f["name"] for f in files
-                if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
+        hits, seen_as = [], []
+        for i, form in enumerate(_name_forms(name)):
+            pattern = _name_pattern(form)
+            if theirs(form, pattern):
+                if i == 0:
+                    break                     # the user's own address: its site and account are theirs too
+                continue
+            found = [f["name"] for f in files
+                     if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
+            if found and i:
+                seen_as.append(form)
+            hits += [f for f in found if f not in hits]
         if hits:
+            as_ = f" (as {', '.join(repr(f) for f in seen_as)})" if seen_as else ""
             errors.append(
-                f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])} — the screenshot's "
-                "store, brand and author names must not be copied. Replace it everywhere (UI, Config, event and "
-                "resource names, SQL tables, comments, README) with a neutral placeholder name of your own.")
+                f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])}{as_} — the "
+                "screenshot's store, brand and author names must not be copied. Replace it everywhere (UI, Config, "
+                "event and resource names, SQL tables, comments, README) with a neutral placeholder name of your own.")
     return errors
 
 

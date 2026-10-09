@@ -972,6 +972,39 @@ class ScreenshotNamesTest(unittest.TestCase):
         self.assertEqual(len(ai_generator.copied_screenshot_names(files, ["Tebex"])), 1)
         self.assertEqual(ai_generator.copied_screenshot_names(files, ["Tebex"], "a VIP shop for Tebex packages"), [])
 
+    def test_a_web_address_is_checked_by_its_site_and_account_too(self):
+        """The fixture's watermark is listed as 'tebex.io/xxscripts'. Matched
+        only as a whole, 'More scripts on Tebex', 'tebex.io' and
+        'xxscripts.tebex.io' all passed the check that
+        manual_verify_fix_and_image.py refuses. The site and the account in an
+        address are names too — but not a web service a resource's code uses
+        (Discord webhooks, GitHub version checks, Google Fonts)."""
+        copied = ai_generator.copied_screenshot_names
+        names = ai_generator.screenshot_names("SCREENSHOT NAMES: MEGAMART; xX_Scripts, tebex.io/xxscripts\n")
+        for content in ("<footer>More scripts on Tebex</footer>", "<footer>tebex.io</footer>",
+                        "<footer>xxscripts.tebex.io</footer>", "Config.Store = 'https://xxscripts.tebex.io'",
+                        "<a>tebex.io/xxscripts</a>"):
+            errors = copied([{"name": "html/index.html", "content": content}], names)
+            self.assertEqual(len(errors), 1, content)
+            self.assertIn("'tebex.io/xxscripts' is a name from the screenshot", errors[0])
+        footer = [{"name": "html/index.html", "content": "<footer>More scripts on Tebex</footer>"}]
+        self.assertEqual(copied(footer, names, "a VIP shop for Tebex packages"), [])      # the user's word
+        self.assertEqual(len(copied(footer, ["https://www.megamart.com/shop"])), 0)
+        self.assertEqual(len(copied([{"name": "html/index.html", "content": "<h1>MegaMart</h1>"}],
+                                    ["https://www.megamart.com/shop"])), 1)
+        uses = [{"name": "config.lua", "content": "Config.Webhook = 'https://discord.com/api/webhooks/1/x'\n"
+                                                  "Config.Radio = 'https://www.youtube.com/watch?v=abc'"},
+                {"name": "server.lua", "content": "PerformHttpRequest('https://api.github.com/repos/a/b/releases', cb)"},
+                {"name": "html/index.html", "content": "<link href='https://fonts.googleapis.com/css2?family=Rajdhani'>"}]
+        self.assertEqual(copied(uses, ["discord.gg/megamart", "github.com/xxscripts", "youtube.com/@xxscripts",
+                                       "xxscripts.github.io"]), [])
+        self.assertEqual(len(copied(uses + [{"name": "html/index.html", "content": "<p>MEGAMART</p>"}],
+                                    ["discord.gg/megamart"])), 1)                    # the account still is a name
+        self.assertEqual(len(copied([{"name": "html/index.html", "content": "<p>by xxscripts</p>"}],
+                                    ["xxscripts.github.io"])), 1)
+        # A dotted name that is no address is checked as it was.
+        self.assertEqual(copied([{"name": "html/index.html", "content": "<p>Mega deals</p>"}], ["Mega.Mart"]), [])
+
     def test_an_update_keeps_the_names_of_the_build_it_updates(self):
         """The user runs the first build, screenshots it on their server and
         asks for a change: the screenshot shows the name that build gave the
