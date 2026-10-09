@@ -18,6 +18,16 @@ FAKE_VARIANT=target_fallback writes plans the way the real planner does: the
 picked framework on the first line and "ox_target when it is started, else
 qb-target" — an ESX or Standalone plan must stay buildable in its framework.
 
+Screenshots (Generate mode) go through as on the real server: the plan says
+it was made from them, and a build sent them writes its SCREENSHOT NAMES line
+first. FAKE_SCREENSHOT_NAMES="MEGAMART; Lab" makes it list those names, and
+the real check (ai_generator.copied_screenshot_names, with what the user wrote)
+judges the canned files: "Lab" is in them (lab:process), so that build fails
+and is refunded, unless the user wrote the word. A real build would retry once
+first; the canned files never change, so this one fails as a build still
+copying after its retry does. Fix my script is not faked: it is refused
+without calling the model (the real key in backend/.env would be spent).
+
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
 to run against Postgres so it can never touch production).
@@ -52,11 +62,25 @@ async def _type(text, delay=0.03):
         yield word + " "
 
 
-async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):
+# The names a build sent screenshots says it read in them (FAKE_SCREENSHOT_NAMES),
+# filtered as the real SCREENSHOT NAMES line is.
+SCREENSHOT_NAMES = ai_generator.screenshot_names(f"SCREENSHOT NAMES: {os.getenv('FAKE_SCREENSHOT_NAMES', 'none')}")
+
+
+def _look(images):
+    """The Look & feel line a plan made from screenshots carries."""
+    if not images:
+        return ""
+    return (f"Look & feel: as in the {len(images)} screenshot{'s' if len(images) > 1 else ''} attached — "
+            "dark sidebar of categories, item grid, cart on the right; neutral placeholder names.\n")
+
+
+async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
-              "- Police alert on processing\n- All values in config.lua\n\n"
+              "- Police alert on processing\n- All values in config.lua\n"
+            + _look(images) + "\n"
               "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
               "Events: lab:process (client -> server), lab:alert (server -> client)\n"
               "Config options: Config.Cooldown = 300, Config.AlertChance = 20\n"
@@ -69,7 +93,8 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
     yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
-async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None):
+async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None,
+                                    images=None):
     """A plan the way the real planner writes it: the framework on its first
     line, one interaction method picked at runtime (UNIVERSAL_RULES)."""
     body = (f"Framework: {framework}. A pawn shop: {idea}.\n"
@@ -77,7 +102,8 @@ async def fake_plan_target_fallback(idea, framework, previous_plan=None, revisio
             + "- Interaction: ox_target when it is started, else qb-target, else ox_lib's lib.showTextUI "
               "with E, detected at runtime.\n"
               "- The server checks the player is within 3.0 m of the counter before paying.\n"
-              "- All values in config.lua\n\n"
+              "- All values in config.lua\n"
+            + _look(images) + "\n"
               "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
               "Events: pawn:sell (client -> server)\n"
               "Config options: Config.Distance = 3.0\n"
@@ -126,9 +152,12 @@ elif os.getenv("FAKE_VARIANT") == "transfer":
                 "end)\n")
 
 
-async def _fake_files(model, title):
+async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
     words = sum(len(c.split(" ")) for _, c in FILES)
     delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
+    if images:
+        # A build sent screenshots lists the names it reads in them first.
+        yield "chunk", f"SCREENSHOT NAMES: {'; '.join(SCREENSHOT_NAMES) or 'none'}\n\n"
     for i, (name, content) in enumerate(FILES, start=1):
         yield "chunk", f"=== {name} ===\n"
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
@@ -137,6 +166,11 @@ async def _fake_files(model, title):
     yield "committed", None  # the code is written; the checks finish even if the client leaves
     await asyncio.sleep(CHECK_SECONDS)
     files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
+    copied = ai_generator.copied_screenshot_names(files, SCREENSHOT_NAMES, own_words, plan_edits) if images else []
+    if copied:
+        raise ai_generator.UnusableOutputError(
+            "the generated code failed validation after the correction attempt — " + "; ".join(copied),
+            usage={"output_tokens": 900}, model=model)
     # The real verification pipeline, as a real build would run it (no model call).
     report = verify_pipeline.finalize(await verify_pipeline.verify(files, "QBCore", [], title))
     yield "done", {"title": title, "framework": "QBCore",
@@ -146,19 +180,40 @@ async def _fake_files(model, title):
                    "model": model, "usage": {"output_tokens": 900}}
 
 
-async def fake_build(description, framework, features="", model=None):
-    async for event in _fake_files(model, description[:80]):
+async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+    async for event in _fake_files(model, description[:80], images, own_words, plan_edits):
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None):
-    async for event in _fake_files(model, "Updated: " + plan[:70]):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
+    # As stream_edit_script: a name already in the resource being updated is not a copy.
+    async for event in _fake_files(model, "Updated: " + plan[:70], images,
+                                   f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits):
         yield event
 
 
 async def fake_convert(code, from_framework, to_framework, model=None, note=""):
     async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
         yield event
+
+
+async def fake_fix(files, error_text, note, framework, *, model, tier, credits, other_files=(),
+                   detected_reason="", source_name="", name_prefix=""):
+    """Fix my script is not faked: refused (and refunded) before any model call."""
+    raise ai_generator.UnusableOutputError("Fix my script is not faked on this server", usage={}, model=model)
+    yield  # an async generator, like the real one
+
+
+def fakes():
+    """main's model streams → their stand-ins (what __main__ installs)."""
+    return {
+        "stream_expand_script_prompt": (fake_plan_target_fallback if os.getenv("FAKE_VARIANT") == "target_fallback"
+                                        else fake_plan),
+        "stream_generate_script": fake_build,
+        "stream_edit_script": fake_edit,
+        "stream_convert_script": fake_convert,
+        "stream_fix_script": fake_fix,
+    }
 
 
 def seed_account():
@@ -184,10 +239,7 @@ def seed_account():
 if __name__ == "__main__":
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8000
     seed_account()
-    main.stream_expand_script_prompt = (fake_plan_target_fallback if os.getenv("FAKE_VARIANT") == "target_fallback"
-                                        else fake_plan)
-    main.stream_generate_script = fake_build
-    main.stream_edit_script = fake_edit
-    main.stream_convert_script = fake_convert
+    for name, stand_in in fakes().items():
+        setattr(main, name, stand_in)
     print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
     uvicorn.run(main.app, host="127.0.0.1", port=port)

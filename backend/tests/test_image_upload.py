@@ -1329,6 +1329,76 @@ def parse_events(text):
     return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
 
 
+class FakeServerTest(ImageApiBase):
+    """tests/manual_run_fake_chat_server.py stands in for the model so the chat
+    can be walked in a browser. Its stand-ins took none of the screenshot
+    arguments, so a plan or build sent with a screenshot raised TypeError there
+    (and was refunded): the screenshot flow could not be walked at all."""
+
+    def setUp(self):
+        super().setUp()
+        import manual_run_fake_chat_server as fake
+        self.fake = fake
+        self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+
+    def test_the_stand_ins_take_every_argument_the_real_streams_take(self):
+        import inspect
+        # Every model stream the chat calls is stood in: one left out (Fix my
+        # script was) runs on the real key in backend/.env.
+        self.assertEqual(set(self.fake.fakes()), {n for n in dir(main) if n.startswith("stream_")})
+        for name, stand_in in self.fake.fakes().items():
+            real = inspect.signature(getattr(ai_generator, name)).parameters
+            mine = inspect.signature(stand_in).parameters
+            self.assertEqual([p for p in real if p not in mine], [], name)
+
+    def test_a_fix_never_reaches_the_model(self):
+        with mock.patch.object(ai_generator, "_get_anthropic_client", side_effect=AssertionError("model called")):
+            done = self.send(action="fix", expected_credits=1, error_text="SCRIPT ERROR: attempt to call a nil value",
+                             files=[{"name": "client.lua", "content": "print(1)\n"}], source_name="shop.zip")
+        self.assertEqual(done["type"], "error", done)
+        self.assertIn("not faked", done["message"])
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+
+    def send(self, **body):
+        with mock.patch.multiple(main, **self.fake.fakes()):
+            r = self.client.post(f"/chat/conversations/{self.cid}/message",
+                                 json={"framework": "QBCore", "model": "standard", **body})
+        self.assertEqual(r.status_code, 200, r.text)
+        return parse_events(r.text)[-1]
+
+    def test_a_screenshot_plan_and_the_build_from_it_are_delivered(self):
+        image_id = self.upload().json()["id"]
+        plan = self.send(action="plan", text="A snack shop UI like this one, with a cart", image_ids=[image_id])
+        self.assertEqual(plan["type"], "done", plan)
+        self.assertIn("screenshot", plan["chat_message"]["content"])
+        build = self.send(action="build", expected_credits=1)
+        self.assertEqual(build["type"], "done", build)
+        gen = self.db.query(Generation).filter(Generation.type == "script").one()
+        self.assertEqual((gen.image_count, gen.credits_charged), (1, 1))
+        self.assertEqual(self.db.get(User, self.user_id).credits, 4)
+        # An update sent with a new screenshot goes through the edit stand-in.
+        newer = self.upload().json()["id"]
+        update = self.send(action="build", text="make the cart look like this one", image_ids=[newer],
+                           expected_credits=1)
+        self.assertEqual(update["type"], "done", update)
+
+    def test_a_copied_name_fails_the_fake_build_unless_the_user_wrote_it(self):
+        """FAKE_SCREENSHOT_NAMES makes the stand-in list names it 'read', and
+        the real check (copied_screenshot_names) judges the canned files: the
+        resource's own 'lab' is copied, unless the user wrote it."""
+        with mock.patch.object(self.fake, "SCREENSHOT_NAMES", ["Lab"]):
+            image_id = self.upload().json()["id"]
+            failed = self.send(action="build", text="A shop UI: browse and buy items", image_ids=[image_id],
+                               expected_credits=1)
+            self.assertEqual(failed["type"], "error", failed)
+            self.assertIn("'Lab' is a name from the screenshot", failed["message"])
+            self.assertEqual(self.db.get(User, self.user_id).credits, 5)          # refunded
+            image_id = self.upload().json()["id"]
+            ok = self.send(action="build", text="A lab UI like this: process and pack", image_ids=[image_id],
+                           fresh=True, expected_credits=1)
+            self.assertEqual(ok["type"], "done", ok)
+
+
 class ClaimRaceTest(unittest.TestCase):
     """Two turns sent at once with the same screenshot (two tabs), each with its
     own database session: both pass the checks; only one may take it."""
