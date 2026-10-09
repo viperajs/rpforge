@@ -950,6 +950,48 @@ class ChatReviewFixesTest(ChatEndpointBase):
         plan = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][-1]
         self.assertEqual(plan["framework"], "QBCore")
 
+    # The planner names one interaction method, picked at runtime ("ox_target
+    # when it is started, else qb-target") — UNIVERSAL_RULES ask for exactly
+    # that. The qb-target fallback tied with the "ESX" of the first line and
+    # the tie went to QBCore: the card said "This plan is written for QBCore",
+    # Generate stayed disabled and the server answered 409.
+    ESX_PLAN = ("Framework: ESX. A pawn shop where players sell valuables for cash.\n"
+                "- Interaction: ox_target when it is started, else qb-target, else ox_lib's "
+                "lib.showTextUI with E, detected at runtime.\n"
+                "- The server checks the player is within 3.0 m of the counter before paying.\n\n"
+                "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+                "Events: pawn:sell (client -> server)\n"
+                "Config options: Config.Distance = 3.0\n"
+                "Dependencies: ox_lib, oxmysql")
+    STANDALONE_PLAN = ("Framework: Standalone. A /report command that pings online admins.\n"
+                       "- Interaction: ox_target when it is started, else qb-target, else the chat command.\n"
+                       "Dependencies: none")
+
+    def test_a_plans_framework_line_decides_not_its_target_fallback(self):
+        for plan, framework in ((self.ESX_PLAN, "ESX"), (self.STANDALONE_PLAN, "Standalone")):
+            with self.subTest(framework=framework):
+                self.seed_plan(plan)
+                card = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][-1]
+                self.assertEqual(card["framework"], framework)
+                credits = self.reload_user().credits
+                with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+                    ev = self.events(self.send(action="build", model="standard", framework=framework, fresh=True))
+                self.assertEqual(ev[-1]["type"], "done")
+                self.assertEqual(self.reload_user().credits, credits - 1)
+                # ... and the build prompt targets it too, never "overriding" the pick.
+                prompt, resolved = ai_generator._build_user_prompt(plan, framework, "")
+                self.assertEqual(resolved, framework)
+                self.assertNotIn("overriding", prompt)
+
+    def test_a_plan_written_for_another_framework_is_still_refused(self):
+        self.seed_plan("Framework: QBCore. A drug lab with 3 stations.\n"
+                       "- Interaction: ox_target when it is started, else qb-target.\n"
+                       "Dependencies: qb-core, ox_lib")
+        r = self.send(action="build", model="standard", framework="ESX")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["plan_framework"], "QBCore")
+        self.assertEqual(self.reload_user().credits, 5)
+
     def test_price_that_differs_from_the_button_is_refused_uncharged(self):
         self.seed_plan()
         r = self.send(action="build", model="advanced", expected_credits=1)

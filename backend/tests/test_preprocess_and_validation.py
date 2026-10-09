@@ -89,6 +89,49 @@ class DetectFrameworkTest(unittest.TestCase):
         text = "local QBCore = exports['qb-core']:GetCoreObject(); QBCore.Functions.GetPlayer(src)"
         self.assertEqual(detect_framework(text), "QBCore")
 
+    # A plan states its framework on its first line, and the planner names the
+    # interaction resource as a runtime fallback ("ox_target when it is
+    # started, else qb-target"): that qb-target tied with "ESX" and the tie
+    # went to QBCore, so an ESX or Standalone plan was refused as a QBCore one.
+    PLAN_ESX = ("Framework: ESX. A pawn shop where players sell valuables for cash.\n"
+                "- Interaction: ox_target when it is started, else qb-target, else ox_lib's "
+                "lib.showTextUI with E, detected at runtime.\n"
+                "- The server checks the player is within 3.0 m of the counter before paying.\n\n"
+                "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+                "Events: pawn:sell (client -> server)\n"
+                "Config options: Config.Distance = 3.0\n"
+                "Dependencies: ox_lib, oxmysql")
+
+    def test_a_plans_framework_line_decides(self):
+        self.assertEqual(detect_framework(self.PLAN_ESX), "ESX")
+        standalone = ("Framework: Standalone. A /report command that pings online admins.\n"
+                      "- Interaction: ox_target when it is started, else qb-target, else a chat command.\n"
+                      "Dependencies: none")
+        self.assertEqual(detect_framework(standalone), "Standalone")
+        # After the planner's "Resource type:" line, in its bold spelling, with
+        # a qualifier — and the first framework the line names, not a later one.
+        self.assertEqual(detect_framework("Resource type: ECONOMIC\n**Framework:** ESX Legacy (not QBCore).\n"
+                                          "Uses qb-inventory and qb-target."), "ESX")
+        self.assertEqual(detect_framework("Framework: QBCore (not specified — defaulting to QBCore)\n"
+                                          "A shop for es_extended servers too."), "QBCore")
+        self.assertEqual(detect_framework("Framework: Qbox (qbx_core). Needs qb-target."), "Qbox")
+
+    def test_a_framework_line_deep_in_the_text_is_not_the_header(self):
+        text = "A drug lab using QBCore.Functions and qb-target.\n\n\n- one\n- two\n- three\nFramework: ESX"
+        self.assertEqual(detect_framework(text), "QBCore")
+
+    def test_an_optional_fallback_resource_does_not_vote(self):
+        self.assertEqual(detect_framework("An ESX pawn shop. Interaction: ox_target when it is started, "
+                                          "else qb-target."), "ESX")
+        self.assertEqual(detect_framework("A standalone /report command; uses qb-target if present"),
+                         "Standalone")
+        self.assertEqual(detect_framework("ESX job, falls back to qb-inventory when ox_inventory is missing"),
+                         "ESX")
+        self.assertIsNone(detect_framework("a pawn shop with ox_target, otherwise qb-target"))
+        # Named outright, it still counts.
+        self.assertEqual(detect_framework("hook into qb-inventory and qb-target"), "QBCore")
+        self.assertEqual(detect_framework("A pawn shop using qb-target for the counter"), "QBCore")
+
 
 # ─── NUI / database detection ─────────────────────────────────────────────────
 
@@ -232,6 +275,13 @@ class PreprocessDescriptionTest(unittest.TestCase):
         )
         self.assertEqual(pre["framework"], "ESX")
         self.assertTrue(any("overriding" in h for h in pre["hints"]))
+
+    def test_a_plan_is_built_for_the_framework_its_first_line_names(self):
+        # The chat's framework_mismatch guard and the build prompt read a plan
+        # the same way: an ESX plan with a qb-target fallback is built for ESX.
+        pre = preprocess_description(DetectFrameworkTest.PLAN_ESX, "ESX")
+        self.assertEqual(pre["framework"], "ESX")
+        self.assertFalse(any("overriding" in h for h in pre["hints"]))
 
     def test_explicit_negation_beats_type_default(self):
         pre = preprocess_description("garage script but no database", "QBCore")

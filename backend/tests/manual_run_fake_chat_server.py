@@ -14,6 +14,9 @@ the real verification pipeline (which runs on every fake build) has findings
 to show in the files card and the README. FAKE_VARIANT=transfer builds a correct
 give-cash resource (call-form manifest, CfxLua `?[`, a balance-checked transfer)
 that the pipeline must pass without a critical/high finding.
+FAKE_VARIANT=target_fallback writes plans the way the real planner does: the
+picked framework on the first line and "ox_target when it is started, else
+qb-target" — an ESX or Standalone plan must stay buildable in its framework.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -58,6 +61,27 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
               "Events: lab:process (client -> server), lab:alert (server -> client)\n"
               "Config options: Config.Cooldown = 300, Config.AlertChance = 20\n"
               "Dependencies: qb-core, ox_lib\n\n"
+              "Output every file with a === filename.ext === delimiter line above it.\n"
+              "fxmanifest.lua must declare game 'gta5' (never 'gtav').\n"
+              "No markdown code fences anywhere in the output.")
+    async for chunk in _type(body):
+        yield "chunk", chunk
+    yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+
+
+async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None):
+    """A plan the way the real planner writes it: the framework on its first
+    line, one interaction method picked at runtime (UNIVERSAL_RULES)."""
+    body = (f"Framework: {framework}. A pawn shop: {idea}.\n"
+            + (f"Change requested: {revision}\n" if revision else "")
+            + "- Interaction: ox_target when it is started, else qb-target, else ox_lib's lib.showTextUI "
+              "with E, detected at runtime.\n"
+              "- The server checks the player is within 3.0 m of the counter before paying.\n"
+              "- All values in config.lua\n\n"
+              "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+              "Events: pawn:sell (client -> server)\n"
+              "Config options: Config.Distance = 3.0\n"
+              "Dependencies: ox_lib, oxmysql\n\n"
               "Output every file with a === filename.ext === delimiter line above it.\n"
               "fxmanifest.lua must declare game 'gta5' (never 'gtav').\n"
               "No markdown code fences anywhere in the output.")
@@ -160,7 +184,8 @@ def seed_account():
 if __name__ == "__main__":
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8000
     seed_account()
-    main.stream_expand_script_prompt = fake_plan
+    main.stream_expand_script_prompt = (fake_plan_target_fallback if os.getenv("FAKE_VARIANT") == "target_fallback"
+                                        else fake_plan)
     main.stream_generate_script = fake_build
     main.stream_edit_script = fake_edit
     main.stream_convert_script = fake_convert

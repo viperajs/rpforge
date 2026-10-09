@@ -76,12 +76,66 @@ _COMPILED_FRAMEWORK = {
 }
 
 
+# A plan names its framework on its first line ("Framework: ESX." —
+# prompt_builder_spec's UNIVERSAL_RULES; the planner's "Resource type:" line
+# may come before it). That line is what the plan is written for, whatever
+# other resources the rest of it mentions.
+_FRAMEWORK_LINE = re.compile(r"^[\s>*_#`-]*framework[*_`\s]*:(.*)$", re.IGNORECASE)
+_FRAMEWORK_NAMES = {
+    "Qbox": re.compile(r"\bqbox\b|\bqbx(?:_core)?\b", re.IGNORECASE),
+    "QBCore": re.compile(r"\bqb[- ]?core\b", re.IGNORECASE),
+    "ESX": re.compile(r"\besx\b|\bes_extended\b", re.IGNORECASE),
+    "Standalone": re.compile(r"\bstandalone\b|\bno framework\b|\bnone\b", re.IGNORECASE),
+}
+
+# A resource named as one option among others ("ox_target when it is started,
+# else qb-target", "qb-inventory if present", "ox_target or qb-target") is
+# something the script can work with, not the framework it is written for, so
+# it does not vote. A framework core (qb-core, es_extended, qbx_core) always does.
+_ADDON = r"(?:qb-(?!core\b)[a-z][\w-]*|esx_[a-z]\w*)"
+_ADDON_RESOURCE = re.compile(r"\b" + _ADDON, re.IGNORECASE)
+_ADDON_OR = re.compile(rf"(?<=\bor )\b{_ADDON}|\b{_ADDON}(?= or\b)", re.IGNORECASE)
+_ALTERNATIVES = re.compile(
+    r"\b(?:else|otherwise|fall(?:s|ing)?[- ]?back|optional(?:ly)?)\b"
+    r"|\b(?:if|when)\b[^.;\n]{0,40}?\b(?:present|started|running|available|installed|found)\b",
+    re.IGNORECASE,
+)
+# A sentence or a line ("lib.showTextUI" is no sentence end).
+_CLAUSE = re.compile(r"(?:[^.!?;\n]|[.!?](?=\S))+")
+
+
+def _stated_framework(text: str) -> Optional[str]:
+    """The framework a "Framework: X" line among the text's first three
+    non-empty lines names first; None without one."""
+    head = [line for line in text.splitlines() if line.strip()][:3]
+    for line in head:
+        m = _FRAMEWORK_LINE.match(line)
+        if not m:
+            continue
+        named = [(hit.start(), fw) for fw, p in _FRAMEWORK_NAMES.items() if (hit := p.search(m.group(1)))]
+        if named:
+            return min(named)[1]
+    return None
+
+
+def _without_alternatives(text: str) -> str:
+    def clause(m: "re.Match") -> str:
+        part = m.group(0)
+        return _ADDON_RESOURCE.sub("", part) if _ALTERNATIVES.search(part) else _ADDON_OR.sub("", part)
+    return _CLAUSE.sub(clause, text)
+
+
 def detect_framework(text: str) -> Optional[str]:
     """Return 'Qbox' | 'QBCore' | 'ESX' | 'Standalone' when the text clearly
-    signals a framework, else None. Most-matches wins; ties go to the stronger
-    (earlier-listed) framework."""
+    signals a framework, else None. A "Framework: X" header line decides;
+    otherwise most-matches wins, ties going to the stronger (earlier-listed)
+    framework, and a resource named only as an alternative doesn't count."""
     if not text:
         return None
+    stated = _stated_framework(text)
+    if stated:
+        return stated
+    text = _without_alternatives(text)
     scores = {}
     for fw, patterns in _COMPILED_FRAMEWORK.items():
         score = sum(1 for p in patterns if p.search(text))
