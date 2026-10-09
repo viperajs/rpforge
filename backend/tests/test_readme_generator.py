@@ -211,6 +211,15 @@ class DatabaseTest(unittest.TestCase):
         files = [{"name": "server.lua", "language": "lua", "content": code}]
         self.assertEqual(sorted(extract_database_info(files, [])["tables"]), ["players", "stashes"])
 
+    def test_upsert_column_is_not_a_table_across_lines_or_spaces(self):
+        # Generated queries are often written over several lines in a [[ ]]
+        # string: `KEY` and `UPDATE` then sit apart, as they may with two spaces.
+        for gap in ("\n  ", "  ", "\t", " \r\n    "):
+            code = ("MySQL.prepare([[\n  INSERT INTO stashes (id, label) VALUES (?, ?)\n"
+                    f"  ON DUPLICATE KEY{gap}UPDATE label = VALUES(label)\n]], {{ id, label }})")
+            files = [{"name": "server.lua", "language": "lua", "content": code}]
+            self.assertEqual(extract_database_info(files, [])["tables"], ["stashes"], repr(gap))
+
 
 # ─── Config entries ───────────────────────────────────────────────────────────
 

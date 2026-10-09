@@ -331,9 +331,11 @@ def _create_statements(sql: str) -> "list[str]":
     return statements
 
 
-# `ON DUPLICATE KEY UPDATE label = ...` names a column, not a table.
+# `ON DUPLICATE KEY UPDATE label = ...` names a column, not a table: that
+# UPDATE is matched (and consumed) by the first branch, which captures nothing.
+# Not a lookbehind — KEY and UPDATE may sit on different lines.
 _SQL_TABLE_REF_RE = re.compile(
-    r"\b(?:FROM|INTO|(?<!KEY )UPDATE)\s+`?(\w+)`?", re.IGNORECASE
+    r"\bKEY\s+UPDATE\b|\b(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
 )
 _SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 
@@ -403,7 +405,7 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
         if not _SQL_VERB_RE.search(sql):
             continue
         for t in _SQL_TABLE_REF_RE.findall(sql):
-            if t.lower() not in seen:
+            if t and t.lower() not in seen:
                 seen.add(t.lower())
                 tables.append(t)
 
