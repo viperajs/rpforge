@@ -3,8 +3,9 @@
  * Pure, so tests/plan.test.mjs can run it. */
 
 // Every planner prompt ends with these format lines (ai/prompt_builder_spec
-// OUTPUT_FORMAT_RULES), now and then in bold, backticks or a list.
-const FORMAT_TAIL_RE = /\n*[ \t>*_`-]*Output every file with a [*_`]*=== filename\.ext ===[*_`]* delimiter line above it\.[\s\S]*$/i;
+// OUTPUT_FORMAT_RULES), now and then in bold, backticks or a list (bulleted or
+// numbered: a "1." left behind in the body changed the plan on an edit).
+const FORMAT_TAIL_RE = /\n*[ \t>*_`-]*(?:\d+[.)][ \t]*[*_`]*)?Output every file with a [*_`]*=== filename\.ext ===[*_`]* delimiter line above it\.[\s\S]*$/i;
 // A plan made from a screenshot opens with the type the planner picked
 // (prompt_builder_spec.with_type_line); the next revision reads it back. While
 // it streams it is still in the planner's own spelling (bold, lowercase).

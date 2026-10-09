@@ -62,6 +62,11 @@ test('the planner\'s own spelling is hidden while it streams', () => {
 // (ensure_output_format) and the card showed them as part of the plan.
 test('the format tail is hidden in backticks, bold or a list too', () => {
   const variants = [
+    // A numbered list left its "1." in the body, and an edit changed the plan.
+    "1. Output every file with a === filename.ext === delimiter line above it.\n"
+      + "2. fxmanifest.lua must declare game 'gta5' (never 'gtav').\n3. No markdown code fences anywhere in the output.",
+    "1) **Output every file with a `=== filename.ext ===` delimiter line above it.**\n"
+      + "2) fxmanifest.lua must declare game 'gta5' (never 'gtav').\n3) No markdown code fences anywhere in the output.",
     "Output every file with a `=== filename.ext ===` delimiter line above it.\n"
       + "`fxmanifest.lua` must declare `game 'gta5'` (never `'gtav'`).\nNo markdown code fences anywhere in the output.",
     "**Output every file with a === filename.ext === delimiter line above it.**\n"
