@@ -125,14 +125,46 @@ def _without_alternatives(text: str) -> str:
     return _CLAUSE.sub(clause, text)
 
 
+# A framework a change moves away from or rules out ("instead of QBCore", "from
+# QBCore to ESX", "remove the qb-core dependency", "don't use ESX exports") is
+# not the one it asks for.
+_AWAY_FROM = re.compile(
+    r"\b(?:instead of|rather than|than|from|away from|off|not|no|no longer|without|never|avoid|remove|drop"
+    r"|replace|\w+n['’]t)\b(?:\W+\w+)?\W*$",
+    re.IGNORECASE,
+)
+
+
+def changed_framework(text: str) -> Optional[str]:
+    """The framework the newest "Requested change:" that names one asks for
+    (main._build_spec appends a Plan-off change to the plan it changes): the
+    change is the user's latest word, the plan's header line an older one.
+    Only a framework named outright counts ("ESX", "qbx_core"), not a resource
+    or API that votes for one, and a change naming two it doesn't move away
+    from names none."""
+    for change in reversed(_CHANGES.split(text)[1:]):
+        named = set()
+        for fw, pattern in _FRAMEWORK_NAMES.items():
+            for hit in pattern.finditer(change):
+                if hit.group(0).lower() == "none" or _AWAY_FROM.search(change, max(0, hit.start() - 40),
+                                                                       hit.start()):
+                    continue
+                named.add(fw)
+        if len(named) == 1:
+            return named.pop()
+    return None
+
+
 def detect_framework(text: str) -> Optional[str]:
     """Return 'Qbox' | 'QBCore' | 'ESX' | 'Standalone' when the text clearly
-    signals a framework, else None. A "Framework: X" header line decides;
-    otherwise most-matches wins, ties going to the stronger (earlier-listed)
-    framework, and a resource named only as an alternative doesn't count."""
+    signals a framework, else None. The newest requested change that names a
+    framework decides (until 2026-10-10 a plan's header outranked "make it
+    for ESX instead"), then a "Framework: X" header line; otherwise
+    most-matches wins, ties going to the stronger (earlier-listed) framework,
+    and a resource named only as an alternative doesn't count."""
     if not text:
         return None
-    stated = _stated_framework(text)
+    stated = changed_framework(text) or _stated_framework(text)
     if stated:
         return stated
     text = _without_alternatives(text)

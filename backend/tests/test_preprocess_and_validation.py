@@ -116,6 +116,34 @@ class DetectFrameworkTest(unittest.TestCase):
                                           "A shop for es_extended servers too."), "QBCore")
         self.assertEqual(detect_framework("Framework: Qbox (qbx_core). Needs qb-target."), "Qbox")
 
+    def test_the_newest_change_that_names_a_framework_decides(self):
+        """A Plan-off change is appended to the plan as "Requested change: …"
+        (main._build_spec), and the plan's header won over it: "make it for
+        ESX instead" on a QBCore plan was refused for ESX and, with QBCore
+        picked, built QBCore under a change asking for ESX (2026-10-10). The
+        newest change is the user's latest word, as for the UI and the
+        database; one that only mentions a framework it moves away from or
+        rules out names none."""
+        plan = ("Framework: QBCore (qb-core, ox_lib)\nBuild a weapon license shop at City Hall.\n"
+                "Interaction: ox_target when it is started, else qb-target.\nDependencies: qb-core, ox_lib")
+
+        def spec(*changes):
+            return plan + "".join(f"\n\nRequested change: {c}" for c in changes)
+
+        for changes, framework in (
+                (["make it for ESX instead (es_extended, xPlayer.removeAccountMoney, esx_license)"], "ESX"),
+                (["convert this to Qbox (qbx_core)"], "Qbox"), (["make it for ESX instead of QBCore"], "ESX"),
+                (["convert it from QBCore to ESX"], "ESX"), (["make it standalone"], "Standalone"),
+                (["switch to ESX", "add a 10 minute cooldown"], "ESX"),
+                (["switch to ESX", "actually switch back to QBCore"], "QBCore"),
+                (["add a 10 minute cooldown"], "QBCore"), (["none of the items stack"], "QBCore"),
+                (["don't use ESX exports, keep it QBCore"], "QBCore")):
+            self.assertEqual(detect_framework(spec(*changes)), framework, changes)
+        esx = self.PLAN_ESX
+        for change in ("remove the qb-core dependency", "replace qb-core with es_extended",
+                       "don't use QBCore exports", "no qbx_core anywhere"):
+            self.assertEqual(detect_framework(f"{esx}\n\nRequested change: {change}"), "ESX", change)
+
     def test_a_framework_line_deep_in_the_text_is_not_the_header(self):
         text = "A drug lab using QBCore.Functions and qb-target.\n\n\n- one\n- two\n- three\nFramework: ESX"
         self.assertEqual(detect_framework(text), "QBCore")

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from bg_translate import to_english
 from models import ChatMessage, Conversation, Generation
 from resource_name import resource_name
-from script_preprocess import detect_framework
+from script_preprocess import changed_framework, detect_framework
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_LEN = 60
@@ -219,6 +219,12 @@ def plan_framework(plan: str) -> Optional[str]:
     _build_user_prompt applies to it, so this is what a build of the plan
     would actually target (None = whatever the dropdown says)."""
     return detect_framework(to_english(plan or "")["text"])
+
+
+def change_framework(spec: str) -> Optional[str]:
+    """The framework the newest "Requested change:" in a spec names, which
+    plan_framework then reports (None when no change names one)."""
+    return changed_framework(to_english(spec or "")["text"])
 
 
 def _generation(db: Session, generation_id: Optional[int]) -> Optional[Generation]:

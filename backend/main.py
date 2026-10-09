@@ -2347,8 +2347,14 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     # user didn't pick. Refuse instead, before any hold.
     plan_fw = chat_store.plan_framework(plan)
     if plan_fw and plan_fw != req.framework:
-        what = "Your description asks" if (req.text or "").strip() and not (req.plan or "").strip() \
-            else "This plan is written"
+        # Whose words name it: a first description, the newest change (which
+        # decides, script_preprocess.changed_framework), or the plan itself.
+        what = "This plan is written"
+        if (req.text or "").strip() and not (req.plan or "").strip():
+            if not chat_store.latest_plan(msgs):
+                what = "Your description asks"
+            elif chat_store.change_framework(plan) == plan_fw:
+                what = "Your change asks"
         raise HTTPException(status_code=409, detail={
             "error": "framework_mismatch",
             "message": (f"{what} for {plan_fw}, but {req.framework} is picked. Pick {plan_fw} to build "

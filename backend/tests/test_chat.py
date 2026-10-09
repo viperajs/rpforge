@@ -1031,6 +1031,46 @@ class ChatReviewFixesTest(ChatEndpointBase):
         self.assertEqual(r.json()["detail"]["plan_framework"], "QBCore")
         self.assertEqual(self.reload_user().credits, 5)
 
+    LICENSE_PLAN = ("Framework: QBCore (qb-core, ox_lib)\nResource type: ECONOMIC\n"
+                    "Build a weapon license shop at City Hall.\n"
+                    "Interaction: ox_target when it is started, else qb-target.\n"
+                    "Files: fxmanifest.lua, client.lua, server.lua, config.lua\nEvents: rpforge:license:buy\n"
+                    "Config options: Config.Price\nDependencies: qb-core, ox_lib")
+    TO_ESX = "make it for ESX instead (es_extended, xPlayer.removeAccountMoney, esx_license)"
+
+    def test_a_plan_off_change_to_the_picked_framework_builds_it(self):
+        """The plan's header outranked the newest Requested change, so this was
+        refused with "Your description asks for QBCore" and, once QBCore was
+        picked as told, charged for a QBCore build of a spec whose newest
+        change asks for ESX (2026-10-10)."""
+        self.seed_plan(self.LICENSE_PLAN)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", framework="ESX", text=self.TO_ESX))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(self.reload_user().credits, 4)
+        spec = fake_build_ok.calls[-1]
+        self.assertTrue(spec.endswith(f"Requested change: {self.TO_ESX}"))
+        prompt, resolved = ai_generator._build_user_prompt(spec, "ESX", "")
+        self.assertEqual(resolved, "ESX")
+        self.assertNotIn("overriding", prompt)
+
+    def test_a_plan_off_change_to_another_framework_is_refused_with_its_own_words(self):
+        self.seed_plan(self.LICENSE_PLAN)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):      # if it ever got through
+            r = self.send(action="build", model="standard", framework="QBCore", text=self.TO_ESX)
+        self.assertEqual(r.status_code, 409)
+        detail = r.json()["detail"]
+        self.assertEqual((detail["error"], detail["plan_framework"]), ("framework_mismatch", "ESX"))
+        self.assertIn("Your change asks for ESX", detail["message"])
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(len(chat_store.messages_for(self.db, self.cid)), 2)       # the thread is untouched
+        # A change that names no framework: the plan's is the one in the way.
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            r = self.send(action="build", model="standard", framework="ESX", text="add a 10 minute cooldown")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("This plan is written for QBCore", r.json()["detail"]["message"])
+        self.assertNotIn("Your description", r.json()["detail"]["message"])
+
     def test_price_that_differs_from_the_button_is_refused_uncharged(self):
         self.seed_plan()
         r = self.send(action="build", model="advanced", expected_credits=1)
