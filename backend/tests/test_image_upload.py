@@ -94,6 +94,20 @@ def noise_png(size, mode="RGB", seed=2):
     return buf.getvalue()
 
 
+def blocks_png(side, block, opaque=False, seed=7):
+    """`block`-px squares of random colour and alpha (alpha 255 when `opaque`):
+    detailed enough that, shrunk to 1568 px, it no longer fits MAX_OUTPUT_BYTES
+    as truecolor, while the upload itself stays under 5 MB."""
+    n = -(-side // block)
+    raw = bytearray(random.Random(seed).randbytes(n * n * 4))
+    if opaque:
+        raw[3::4] = b"\xff" * (n * n)
+    im = Image.frombytes("RGBA", (n, n), bytes(raw)).resize((n * block, n * block), Image.Resampling.NEAREST)
+    buf = io.BytesIO()
+    im.crop((0, 0, side, side)).save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
 def gif_bytes(size=(320, 200), frames=((255, 0, 0),), transparency=None):
     images = [Image.new("RGB", size, c) for c in frames]
     for im in images:
@@ -190,8 +204,10 @@ class ProcessTest(unittest.TestCase):
 
     def test_noise_at_the_upload_cap_is_compressed_to_fit(self):
         """A PNG can't shrink noise: one just under the 5 MB upload cap stays
-        that big, so it goes lossy — JPEG when it's opaque, WebP to keep alpha."""
-        for mode, side, media in (("RGB", 1310, "image/jpeg"), ("RGBA", 1140, "image/webp")):
+        that big, so it goes lossy — JPEG when it's opaque — or, to keep alpha,
+        to 256 colours (a byte a pixel always fits; WebP took ~120 MB more to
+        encode than the whole decode)."""
+        for mode, side, media, stored in (("RGB", 1310, "image/jpeg", "RGB"), ("RGBA", 1140, "image/png", "P")):
             source = noise_png((side, side), mode)
             self.assertLess(len(source), image_upload.MAX_UPLOAD_BYTES)
             self.assertGreater(len(source), image_upload.MAX_OUTPUT_BYTES)
@@ -199,7 +215,8 @@ class ProcessTest(unittest.TestCase):
             self.assertLessEqual(as_sent(out), 5_000_000, mode)
             im = Image.open(io.BytesIO(out.data))
             self.assertEqual((out.media_type, image_upload.FORMATS[im.format]), (media, media))
-            self.assertEqual((im.size, im.mode), ((side, side), mode))
+            self.assertEqual((im.size, im.mode), ((side, side), stored))
+            self.assertEqual(image_upload._has_alpha(im), mode == "RGBA")
 
     def test_a_lossy_screenshot_too_big_drops_its_quality_in_its_own_format(self):
         """A JPEG or WebP over the limit at quality 90 is saved again at a lower
@@ -346,6 +363,30 @@ class ProcessTest(unittest.TestCase):
             "WEBP": ("RGBA", (4096, 1024), 150),        # libwebp's decoder: a quarter of the pixels
             "GIF": ("RGB", (4096, 4096), 100),          # decoded as a palette, a byte a pixel
         }
+        for fmt, (mode, size, limit_mb) in cases.items():
+            self.assertEqual(size[0] * size[1], image_upload.MAX_PIXELS_BY_FORMAT.get(fmt, image_upload.MAX_PIXELS))
+            peak, width, _ = self.peak(picture(fmt, size=size, mode=mode))
+            self.assertEqual(width, 1568)
+            self.assertLess(peak / 2**20, limit_mb, f"{fmt}: {peak / 2**20:.0f} MB at the cap")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "peak memory is read with getrusage")
+    def test_a_detailed_png_at_the_pixel_cap_fits_without_a_costly_encode(self):
+        """A PNG too detailed to fit MAX_OUTPUT_BYTES once shrunk goes down the
+        encoding ladder, and that must stay within the same peak: libwebp took
+        ~120 MB more to encode a 1568 px picture with alpha, 198–258 MB in all
+        for a 2–4 MB upload at the cap — and an opaque RGBA one went to WebP too."""
+        for opaque, media in ((False, "image/png"), (True, "image/jpeg")):
+            for block in (5, 7):
+                with self.subTest(opaque=opaque, block=block):
+                    data = blocks_png(4096, block, opaque=opaque)
+                    self.assertLess(len(data), image_upload.MAX_UPLOAD_BYTES)
+                    peak, width, media_type = self.peak(data)
+                    self.assertLess(peak / 2**20, 150, f"{peak / 2**20:.0f} MB at the cap")
+                    self.assertEqual((width, media_type), (1568, media))
+
+    def peak(self, data):
+        """process_image(data) in a fresh process, so nothing this suite
+        allocated counts: (peak bytes it added, output width, media type)."""
         probe = ("import resource, sys\n"
                  "sys.path.insert(0, sys.argv[1])\n"
                  "import image_upload\n"
@@ -353,19 +394,16 @@ class ProcessTest(unittest.TestCase):
                  "unit = 1 if sys.platform == 'darwin' else 1024\n"
                  "before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit\n"
                  "out = image_upload.process_image(data)\n"
-                 "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit - before, out.width)\n")
+                 "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit - before, out.width, out.media_type)\n")
         backend = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
-        for fmt, (mode, size, limit_mb) in cases.items():
-            self.assertEqual(size[0] * size[1], image_upload.MAX_PIXELS_BY_FORMAT.get(fmt, image_upload.MAX_PIXELS))
-            with tempfile.NamedTemporaryFile(suffix="." + fmt.lower()) as f:
-                f.write(picture(fmt, size=size, mode=mode))
-                f.flush()
-                done = subprocess.run([sys.executable, "-c", probe, backend, f.name],
-                                      capture_output=True, text=True, timeout=120)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            peak, width = (int(v) for v in done.stdout.split())
-            self.assertEqual(width, 1568)
-            self.assertLess(peak / 2**20, limit_mb, f"{fmt}: {peak / 2**20:.0f} MB at the cap")
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(data)
+            f.flush()
+            done = subprocess.run([sys.executable, "-c", probe, backend, f.name],
+                                  capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        peak, width, media_type = done.stdout.split()
+        return int(peak), int(width), media_type
 
     def test_webp_has_its_own_pixel_cap(self):
         buf = io.BytesIO()

@@ -20,8 +20,10 @@ anything is decoded (decompression bombs). Then:
   * it is re-encoded in its own format (a GIF as a PNG; a palette image that
     needs no scaling keeps its palette), and the result must fit
     MAX_OUTPUT_BYTES: past it, a palette source scaled to truecolor goes back
-    to 256 colours, then the picture goes lossy (WebP to keep alpha, else
-    JPEG) at falling quality, and a picture that fits none is refused.
+    to 256 colours, and so does a PNG with alpha to keep (a byte a pixel
+    always fits at 1568 px); anything else goes lossy (a PNG as JPEG, a JPEG
+    or WebP in its own format) at falling quality, and a picture that fits
+    none is refused.
 
 Pure function over bytes in, bytes out — no I/O, no database. The endpoint runs
 one at a time (main.IMAGE_PROCESSING_SLOTS).
@@ -129,14 +131,21 @@ def _reduce(image: Image.Image, size: tuple[int, int], mode: str) -> Image.Image
 
 def _encodings(image: Image.Image, fmt: str, alpha: bool, transparency, requantize: bool):
     """What to try, smallest loss first: `fmt` as it is (a palette image keeps
-    its palette and see-through entries), a palette source scaled to
-    truecolor back to 256 colours, then lossy — a JPEG or WebP in its own
-    format, a PNG as WebP when it has alpha to keep, else as JPEG — at falling
-    quality. Lazy: each step is only built when the one before was too big."""
+    its palette and see-through entries), 256 colours for a palette source
+    scaled to truecolor or a PNG with alpha to keep, then lossy — a JPEG or
+    WebP in its own format, a PNG as JPEG — at falling quality. A PNG never
+    goes WebP: libwebp took ~120 MB more than the whole decode to encode a
+    1568 px picture with alpha, and 256 colours always fit. An alpha channel
+    that hides nothing is no alpha. Lazy: each step is only built when the
+    one before was too big."""
     yield fmt, image, {**_SAVE[fmt], **({"transparency": transparency} if transparency is not None else {})}
-    if requantize:
+    if alpha and image.mode == "RGBA" and image.getextrema()[3] == (255, 255):
+        alpha = False
+    if requantize or (alpha and fmt == "PNG" and image.mode == "RGBA"):
         yield "PNG", image.quantize(256), _SAVE["PNG"]
-    lossy = fmt if fmt != "PNG" else ("WEBP" if alpha else "JPEG")
+    if alpha and fmt == "PNG":
+        return
+    lossy = fmt if fmt != "PNG" else "JPEG"
     target = "RGBA" if alpha and lossy == "WEBP" else "RGB"
     pixels = image if image.mode == target else image.convert(target)
     for quality in _LOSSY_QUALITIES:
