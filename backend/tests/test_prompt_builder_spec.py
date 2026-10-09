@@ -285,6 +285,31 @@ class ClassificationTest(unittest.TestCase):
             with self.subTest(idea=idea):
                 self.assertEqual(classify_resource_type(idea), ECONOMIC)
 
+    def test_a_display_word_never_hides_money_items_records_or_a_broadcast(self):
+        """The display branch only gave way to an economic activity, a stake,
+        an owned thing or a server record, and each of these named none, so a
+        "notification" or a "HUD" made them DISPLAY-ONLY: no server.lua, no
+        server validation, no database (2026-10-10)."""
+        for idea in ("money wash with a progress bar HUD", "salary system for police with a notification",
+                     "taxes taken from bank every hour with a notification",
+                     "send cash to another player with a notification",
+                     "use a bandage item to heal with a notification", "usable items with a progress bar overlay",
+                     "speed camera that fines speeding drivers $250 and shows a notification"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+        for idea in ("admin announcement system that shows a notification banner to every player",
+                     "broadcast a server-wide alert as a toast", "XP and leveling system with a level-up notification",
+                     "street racing with a leaderboard saved to the database and a HUD",
+                     "racing scoreboard saved to the database", "kill counter HUD saved in the database"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        # A revision that asks for the database lifts a HUD-worded idea too.
+        self.assertEqual(classify_requests(["XP and leveling system with a level-up notification",
+                                            "save it in the database"]), UTILITY)
+        # Still only a display.
+        for idea in ("XP bar on the HUD", "speedometer HUD, no database", "HUD with a /hud command to toggle it",
+                     "a HUD visible to all players", "HUD showing the item in your hand", "player level indicator",
+                     "notification UI for my server"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+
     def test_explicit_job_restrictions_survive_display_words(self):
         for idea in ("police dispatch overlay restricted to on-duty officers",
                      "police-only HUD", "HUD only for police", "overlay limited to EMS",
@@ -641,6 +666,13 @@ class EndpointTest(unittest.TestCase):
 class BulgarianEndToEndTest(unittest.TestCase):
     """Task 2 + Task 3 together: a Bulgarian HUD request must come out as an
     English display-only spec — no items, no server validation."""
+
+    def test_bulgarian_records_and_broadcasts_are_not_a_display(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+        for idea in ("система за опит и нива с HUD", "съобщение от администратор до всички играчи с известие"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), UTILITY, f"{idea} -> {english}")
 
     def test_bulgarian_deliveries_are_paid_work(self):
         # "доставки" reaches the classifier as "deliveries" (the glossary's word).

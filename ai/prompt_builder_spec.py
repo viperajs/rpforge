@@ -65,6 +65,11 @@ _ECONOMIC_SIGNALS = (
     r"trade", r"trading", r"auction", r"econom(?:y|ies)", r"reward", r"bount(?:y|ies)",
     r"fishing", r"hunting", r"mining", r"farming", r"deliver(?:y|ies)", r"trucking",
     r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice", r"fee",
+    # Money that moves while a HUD or a notification shows it: "money wash with
+    # a progress bar HUD" and "taxes taken from bank ... with a notification"
+    # were DISPLAY-ONLY (2026-10-10). Not "taxi" (a whole word is matched).
+    r"money ?wash(?:ing|ers?)?", r"wash(?:ing)? (?:the |dirty |black )?money", r"tax(?:es|ed|ing)?",
+    r"(?:salar(?:y|ies)|wages?) (?:system|script|payments?|payouts?)",
     # Civilian jobs pay their workers, so they are economic whatever UI they
     # mention: "gopostal job with nui tablet" was UTILITY and "garbage job with
     # a HUD tracker" DISPLAY-ONLY, whose template bans a server.lua. "postal"
@@ -117,6 +122,25 @@ _SERVER_RECORD_SIGNALS = (
     r"(?:smart ?)?phone", r"multi[- ]?char(?:acter)?",
     r"character (?:select(?:ion|or)?|creat(?:ion|or)|menu|slots?|switch(?:er)?)",
     r"discord (?:logs?|logging|webhooks?)", r"webhook", r"logging", r"logger",
+    # XP, levels and leaderboards a resource keeps, and whatever it is asked
+    # to keep in a database ("no database" names none): "XP and leveling
+    # system with a level-up notification" and "racing leaderboard saved to
+    # the database and a HUD" were DISPLAY-ONLY, which bans both (2026-10-10).
+    r"xp (?:system|and levels?|levels?)", r"(?:experience|xp|level(?:ing|ling)?|skills?) system",
+    r"level(?:ing|ling)", r"skill tree", r"leaderboards?",
+    r"(?:sav|stor|keep|kept|persist|log|writ)\w* (?:\w+ ){0,3}(?:in|to|into) (?:the |a |an |its |their )?"
+    r"(?:database|db|sql|mysql|oxmysql)",
+    r"(?:with|uses?|using) (?:an? |the )?(?:database|db|sql|mysql|oxmysql)",
+)
+
+# A message the server sends every player (an admin announcement): a client
+# can't reach the others, and someone must be allowed to send it. "admin
+# announcement system that shows a notification banner to every player" was
+# DISPLAY-ONLY (2026-10-10). "visible to all players" sends nothing.
+_BROADCAST_SIGNALS = (
+    r"announc(?:e|es|ed|ing|ements?)", r"broadcast(?:s|ed|ing)?", r"server[- ]wide",
+    r"(?:message|alert|notification|announcement|banner|send|sends|sent|sending)s?"
+    r" (?:\w+ ){0,3}to (?:every|all)(?: the)? (?:online )?players?",
 )
 
 # Police and rescue departments by name. Missing ones read as paid civilian
@@ -155,6 +179,13 @@ _STAKE_ACTIONS = (
     r"reward", r"earn(?:ing)?", r"steal(?:ing)?",
     r"rob", r"give (?:item|money)", r"remove (?:item|money)", r"craft",
     r"deposit(?:ing)?", r"withdraw(?:al|ing)?", r"transfer(?:ring)?",
+    # Money sent, an item used up, a fine charged (2026-10-10: each was
+    # DISPLAY-ONLY next to a "notification").
+    r"send(?:s|ing)? (?:(?:the|some|an?|your|their|his|her|my) )?(?:money|cash|items?)",
+    r"(?:usable|useable|consumable) items?", r"consumables?",
+    r"us(?:e|es|ed|ing) (?:an? |the |your )?(?:\w+[ -])?items?",
+    r"fin(?:e|es|ed|ing) (?:\w+ ){0,2}(?:drivers?|players?|people|speeders?|offenders?|citizens?|them)",
+    r"issu(?:e|es|ed|ing) (?:\w+ ){0,2}(?:fines?|tickets?|bills?)",
 )
 
 
@@ -172,6 +203,7 @@ _UTILITY_RE = _compile(_UTILITY_SIGNALS)
 _STAKE_RE = _compile(_STAKE_ACTIONS)
 _ASSET_RE = _compile(_ASSET_SIGNALS)
 _SERVER_RECORD_RE = _compile(_SERVER_RECORD_SIGNALS)
+_BROADCAST_RE = _compile(_BROADCAST_SIGNALS)
 
 # These can be values displayed by a HUD; naming them does not move funds.
 _DISPLAY_VALUE_SIGNALS = {
@@ -271,8 +303,9 @@ def _classify(text: str) -> Optional[str]:
     stake = bool(_STAKE_RE.search(text)) or _civilian_job(text)
     asset = bool(_ASSET_RE.search(_NOT_OWNED_RE.sub(" ", text)))
     records = bool(_SERVER_RECORD_RE.search(text))
+    broadcast = bool(_BROADCAST_RE.search(text))
 
-    if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake or asset or records):
+    if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake or asset or records or broadcast):
         return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
     if economic or stake:
         return ECONOMIC
@@ -280,8 +313,8 @@ def _classify(text: str) -> Optional[str]:
         return JOB_GATED
     if asset:
         return ECONOMIC
-    # A display word gets here only next to server records (a phone).
-    return UTILITY if (utility or records or display) else None
+    # A display word gets here only next to server records (a phone) or a broadcast.
+    return UTILITY if (utility or records or broadcast or display) else None
 
 
 def classify_resource_type(idea: str) -> str:
