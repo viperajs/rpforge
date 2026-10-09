@@ -31,6 +31,7 @@ import ai_generator
 import chat_store
 import main
 import model_tiers
+from stream_client import FULL_TEXT, Pipeline, leave, settle, text_of
 
 
 def make_session():
@@ -302,6 +303,37 @@ class TrialRefundTest(unittest.TestCase):
         events = self._stream(fake_build_ok("d", "QBCore", model="claude-sonnet-4-6"), uid, trial)
         self.assertEqual(events[-1]["type"], "done")
         self.assertEqual(balances(self.db, uid), (3, 4))
+
+    def _leave(self, pipeline, until, user_id, trial):
+        """Stream `pipeline` and leave like a closed tab (stream_client.leave)."""
+        async def scenario():
+            body = main._sse_response(pipeline.events(), self.db, user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, trial=trial)
+            await leave(body, until, "cancel")
+            pipeline.release()
+            await settle()
+        asyncio.run(scenario())
+
+    def test_leaving_while_the_code_is_written_refunds_the_trial_bucket(self):
+        user = make_user(self.db, credits=3, trial=5)
+        uid = user.id
+        trial = main._reserve_credits(self.db, user, 1, tier="standard")
+        self._leave(Pipeline(pause={"writing"}), lambda r: text_of(r) != "", uid, trial)
+        self.assertEqual(balances(self.db, uid), (3, 5))
+
+    def test_leaving_after_the_code_is_written_keeps_the_trial_hold(self):
+        user = make_user(self.db, credits=3, trial=5)
+        uid = user.id
+        trial = main._reserve_credits(self.db, user, 1, tier="standard")
+        self._leave(Pipeline(pause={"checks"}), lambda r: text_of(r) == FULL_TEXT, uid, trial)
+        self.assertEqual(balances(self.db, uid), (3, 4))
+
+    def test_a_failure_after_the_client_left_refunds_the_trial_bucket(self):
+        user = make_user(self.db, credits=3, trial=5)
+        uid = user.id
+        trial = main._reserve_credits(self.db, user, 1, tier="standard")
+        self._leave(Pipeline(pause={"checks"}, fail=True), lambda r: text_of(r) == FULL_TEXT, uid, trial)
+        self.assertEqual(balances(self.db, uid), (3, 5))
 
     def test_release_chat_hold_refunds_the_trial_bucket(self):
         user = make_user(self.db, credits=3, trial=5)

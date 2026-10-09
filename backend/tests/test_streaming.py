@@ -7,9 +7,13 @@ Covers:
   - Credit gate still blocks BEFORE the stream opens (402, no SSE body)
   - convert/stream's file_start events carry the known total for multi-file input
   - The non-streaming endpoints are unaffected (still work exactly as before)
+  - The commit point (2026-10-09): leaving while the code is written cancels
+    and refunds; leaving after it lets the checks finish and charges a
+    delivered result once — nobody gets the whole first draft for free
 
 Run directly:  python3 tests/test_streaming.py
 """
+import asyncio
 import json
 import os
 import sys
@@ -27,6 +31,7 @@ from models import Base, User, Generation, get_db
 from auth import get_current_user
 import ai_generator
 import main
+from stream_client import FIRST_DRAFT, FULL_TEXT, Pipeline, leave, settle, sse_events, text_of
 
 
 def make_session():
@@ -253,6 +258,192 @@ class StreamEndpointTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.user = self.reload_user()
         self.assertEqual(self.user.credits, 4)
+
+
+# ─── The commit point (2026-10-09) ────────────────────────────────────────────
+#
+# The first attempt streams to the client live; the checks and the one
+# correction retry run silently after it. A client that read the whole first
+# draft and left during the checks used to be refunded — free code. Now
+# leaving before the first attempt is written cancels and refunds as before,
+# and leaving after it lets the run finish on the server, charged only when
+# delivered.
+
+class CommitPointTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="commit@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+        self.finished, self.aborted = [], []
+
+    def credits(self):
+        u = self.db.get(User, self.user_id)
+        self.db.refresh(u)
+        return u.credits
+
+    def on_finish(self, gen, error):
+        self.finished.append((gen.id if gen is not None else None, error))
+        return {}
+
+    def run_stream(self, pipeline, until, how):
+        """Hold a Standard credit, stream `pipeline`, leave per stream_client.leave,
+        then release the pipeline and let it run out. Returns what the client got."""
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            received = await leave(body, until, how)
+            pipeline.release()
+            await settle()
+            return received
+        return asyncio.run(scenario())
+
+    def assert_refunded(self):
+        self.assertEqual(self.credits(), 5)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertIsNone(gen.output)
+
+    def assert_charged_once(self):
+        self.assertEqual(self.credits(), 4)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 1)
+        self.assertIsNotNone(gen.output)
+        self.assertEqual(self.finished, [(gen.id, None)])
+        self.assertEqual(self.aborted, [])
+
+    def test_leaving_while_the_code_is_written_cancels_and_refunds(self):
+        for how in ("close", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"writing"})
+                got = self.run_stream(pipeline, lambda r: text_of(r) != "", how)
+                self.assertNotEqual(text_of(got), FULL_TEXT)
+                self.assert_refunded()
+                self.assertTrue(pipeline.cancelled)        # the model call stops
+                self.assertFalse(pipeline.finished)
+                self.assertEqual((self.aborted, self.finished), ([True], []))
+
+    def test_leaving_after_the_code_is_written_finishes_and_charges_once(self):
+        for how in ("close", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"})
+                got = self.run_stream(pipeline, lambda r: text_of(r) == FULL_TEXT, how)
+                self.assertEqual(text_of(got), FULL_TEXT)
+                self.assertTrue(pipeline.finished)         # the checks ran to the end
+                self.assert_charged_once()
+
+    def test_a_failure_after_the_commit_point_is_refunded(self):
+        for how in ("close", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"}, fail=True)
+                self.run_stream(pipeline, lambda r: text_of(r) == FULL_TEXT, how)
+                self.assert_refunded()
+                self.assertEqual(len(self.finished), 1)
+                gen_id, error = self.finished[0]
+                self.assertIsNone(gen_id)
+                self.assertIn("No credit was charged", error)
+                self.assertEqual(self.aborted, [])
+
+    def test_the_last_chunk_waits_for_the_commit_point(self):
+        # The model has written everything but its stream has not ended yet:
+        # the client must not hold the complete draft while leaving still refunds.
+        pipeline = Pipeline(pause={"finishing"})
+        got = self.run_stream(pipeline, lambda r: text_of(r) == "".join(FIRST_DRAFT[:-1]), "cancel")
+        self.assertEqual(text_of(got), "".join(FIRST_DRAFT[:-1]))
+        self.assert_refunded()
+
+    def test_leaving_after_the_outcome_is_saved_reconciles_once(self):
+        # The run finishes while the client still holds the last chunk unread
+        # of the done event; closing then must neither refund nor save twice.
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            pipeline = Pipeline()
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            got = []
+            while text_of(got) != FULL_TEXT:
+                got.append(await body.__anext__())
+            await settle()
+            self.assertTrue(pipeline.finished)
+            await body.aclose()
+        asyncio.run(scenario())
+        self.assert_charged_once()
+
+    def test_no_client_gets_the_whole_first_draft_for_free(self):
+        # Leave after every possible number of events: whoever saw the complete
+        # first draft was charged, and every run was reconciled exactly once.
+        self.setUp()
+        whole = self.run_stream(Pipeline(), lambda r: False, "close")
+        self.assertEqual(sse_events(whole)[-1]["type"], "done")
+        for k in range(1, len(whole)):
+            with self.subTest(events_read=k):
+                self.setUp()
+                got = self.run_stream(Pipeline(), lambda r, k=k: len(r) >= k, "close")
+                gen = self.db.query(Generation).one()
+                self.assertEqual(self.credits(), 5 - gen.credits_charged)
+                self.assertEqual(len(self.finished) + len(self.aborted), 1)
+                if text_of(got) == FULL_TEXT:
+                    self.assertEqual(gen.credits_charged, 1, f"free first draft after {k} events")
+
+
+class CommitMarkerTest(unittest.TestCase):
+    """Every paid stream marks its commit point right after the model's first
+    attempt has streamed, before its checks and correction retry."""
+
+    @staticmethod
+    async def first_attempt(*args, **kwargs):
+        yield "chunk", "=== fxmanifest.lua ===\n"
+        yield "file_start", {"name": "fxmanifest.lua", "index": 1, "total": None}
+        yield "chunk", "fx_version 'cerulean'\n"
+        yield "final", {"raw": "RAW", "truncated": False, "usage": {"output_tokens": 5}}
+
+    def kinds(self, stream, finish_name):
+        """The events `stream` yields when its checks (`finish_name`) fail."""
+        seen = []
+
+        async def checks_fail(*args, **kwargs):
+            seen.append("checks")
+            raise ai_generator.UnusableOutputError("failed validation", usage={}, model="m")
+
+        async def run():
+            async for kind, _ in stream():
+                seen.append(kind)
+
+        with mock.patch.object(ai_generator, "_claude_stream", self.first_attempt), \
+             mock.patch.object(ai_generator, finish_name, checks_fail):
+            with self.assertRaises(ai_generator.UnusableOutputError):
+                asyncio.run(run())
+        return seen
+
+    def test_every_paid_stream_marks_the_commit_point_before_its_checks(self):
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"},
+                 {"name": "client.lua", "content": "print(1)"}]
+        multi = "=== fxmanifest.lua ===\nfx_version 'cerulean'\n=== client.lua ===\nprint(1)\n"
+        streams = {
+            "build": (lambda: ai_generator.stream_generate_script("drug lab", "QBCore"), "_finish_script"),
+            "update": (lambda: ai_generator.stream_edit_script(files, "drug lab", "QBCore"), "_finish_script"),
+            "convert one file": (lambda: ai_generator.stream_convert_script("print(1)", "ESX", "QBCore"),
+                                 "_finish_convert_single"),
+            "convert a resource": (lambda: ai_generator.stream_convert_script(multi, "ESX", "QBCore"),
+                                   "_finish_convert_multi"),
+            "fix": (lambda: ai_generator.stream_fix_script(
+                files, "SCRIPT ERROR: @client.lua:1", "", "QBCore", model="claude-sonnet-5-5", tier="standard",
+                credits=1), "_finish_fix"),
+        }
+        for name, (stream, finish_name) in streams.items():
+            with self.subTest(stream=name):
+                self.assertEqual(self.kinds(stream, finish_name),
+                                 ["chunk", "file_start", "chunk", "committed", "checks"])
 
 
 if __name__ == "__main__":

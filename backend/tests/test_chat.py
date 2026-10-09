@@ -368,7 +368,7 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertIn("Revised specification", content)
         self.assertIn("Cooldown is 10 minutes", content)
         self.assertEqual(captured["model"], "claude-opus-4-8")
-        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(events[-1][1]["model"], "claude-opus-4-8")
         self.assertEqual(captured["finish"][3], "Drug lab. Cooldown is 10 minutes.")
 
@@ -390,7 +390,7 @@ class StreamEditScriptTest(unittest.TestCase):
             "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-5-5"))
         self.assertIn("Drug lab with 3 stations", captured["messages"][0]["content"])
         self.assertNotIn("Revised specification", captured["messages"][0]["content"])
-        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(captured["finish"][3], "Drug lab with 3 stations")
 
 
@@ -463,6 +463,7 @@ class SseOnFinishTest(unittest.TestCase):
 from fastapi.testclient import TestClient
 from models import get_db
 from auth import get_current_user
+from stream_client import FULL_TEXT, Pipeline, leave, settle, text_of
 
 
 class ChatApiBase(unittest.TestCase):
@@ -1040,6 +1041,76 @@ class ChatReviewFixesTest(ChatEndpointBase):
         self.assertEqual(fake_plan_ok.classify,
                          [None, ["speedometer hud", "make it green"],
                           ["speedometer hud", "make it green", "charge $50 to unlock it"]])
+
+
+class ChatCommitPointTest(ChatEndpointBase):
+    """A paid turn whose client leaves (2026-10-09, main._sse_response): while
+    the code is still being written that cancels it, uncharged; once it has
+    been written the checks finish on the server and the outcome lands in the
+    thread the user reopens. Before, leaving during the checks refunded a
+    build whose whole first draft the client already had."""
+
+    def leave(self, pipeline, until, action="build", stream="stream_generate_script", how="cancel", **body):
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            req = main.ChatSendRequest(action=action, model="standard", **body)
+            with mock.patch.object(main, stream, pipeline.events):
+                response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+            self.db.close()                      # get_db's finally runs before the body does
+            await leave(response.body_iterator, until, how)
+            pipeline.release()
+            await settle()
+        asyncio.run(scenario())
+
+    def thread(self):
+        return self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+
+    def test_leaving_after_the_code_is_written_still_lands_in_the_chat(self):
+        for how in ("cancel", "close"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.seed_plan()
+                self.leave(Pipeline(pause={"checks"}), lambda r: text_of(r) == FULL_TEXT, how=how)
+                gen = self.db.query(Generation).filter(Generation.type == "script").one()
+                self.assertEqual(gen.credits_charged, 1)
+                self.assertEqual(self.reload_user().credits, 4)
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertIsNone(chat_store.running_message(msgs))    # the placeholder became the build
+                self.assertEqual((msgs[-1].kind, msgs[-1].generation_id), ("build", gen.id))
+                self.assertEqual(sum(m.kind in ("build", "error", "pending") for m in msgs), 1)
+                last = self.thread()[-1]
+                self.assertEqual(last["kind"], "build")
+                self.assertTrue(last["files"])
+
+    def test_leaving_while_the_code_is_written_cancels_the_build(self):
+        self.seed_plan()
+        pipeline = Pipeline(pause={"writing"})
+        self.leave(pipeline, lambda r: text_of(r) != "")
+        self.assertTrue(pipeline.cancelled)
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "error")
+        self.assertIn("cancelled", msgs[-1].content)
+
+    def test_a_check_failing_after_the_client_left_is_refunded_in_the_chat(self):
+        self.seed_plan()
+        self.leave(Pipeline(pause={"checks"}, fail=True), lambda r: text_of(r) == FULL_TEXT)
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "error")
+        self.assertIn("No credit was charged", msgs[-1].content)
+
+    def test_a_conversion_left_after_it_was_written_lands_in_the_chat(self):
+        self.leave(Pipeline(pause={"checks"}), lambda r: text_of(r) == FULL_TEXT, action="convert",
+                   stream="stream_convert_script", code="print('esx')", from_framework="ESX", framework="QBCore")
+        self.assertEqual(self.reload_user().credits, 4)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "convert")
 
 
 class ChatSessionReleaseTest(unittest.TestCase):

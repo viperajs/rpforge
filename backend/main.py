@@ -1178,16 +1178,36 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
+# Paid streams consume their generator in a task of its own (_sse_response);
+# one whose client left after the commit point finishes there. The event loop
+# keeps only weak references to tasks, so this set holds them until they end.
+_STREAM_TASKS: "set[asyncio.Task]" = set()
+
+
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
                         fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
                         trial: bool = False, image_count: int = 0):
-    """Consume a stream_generate_script/stream_convert_script generator — which
-    yields ('chunk', str), ('file_start', {name,index,total}), ('done', result)
-    — forwarding chunk/file_start as SSE and applying the exact same charge
-    rule as the non-streaming endpoints on completion: credits_cost on usable
-    output, 0 on any failure (UnusableOutputError or otherwise). Never raises —
-    a mid-stream failure becomes an 'error' SSE event so the connection closes
-    cleanly instead of the client seeing a broken response.
+    """Consume a stream_generate_script/stream_convert_script/stream_fix_script
+    generator — which yields ('chunk', str), ('file_start', {name,index,total}),
+    ('committed', None), ('done', result) — forwarding chunk/file_start as SSE
+    and applying the exact same charge rule as the non-streaming endpoints on
+    completion: credits_cost on usable output, 0 on any failure
+    (UnusableOutputError or otherwise). Never raises — a mid-stream failure
+    becomes an 'error' SSE event so the connection closes cleanly instead of
+    the client seeing a broken response.
+
+    The commit point: ('committed', None) says the model's first attempt has
+    been streamed in full; the checks and the one correction retry come after
+    it, silently. The generator runs in a task of its own (`pipeline`) that
+    this body only relays, so a client that leaves before the commit point
+    cancels it — the model call stops, the hold is refunded and on_abort runs,
+    as a closed tab always did — while one that leaves after it doesn't: the
+    run finishes, is charged only when delivered, and on_finish saves it (the
+    chat thread shows it on reload). Refunding that too gave code away: read
+    the whole first draft, disconnect during the checks, pay nothing. For the
+    same reason the newest chunk is held back until the next one arrives or
+    the commit point is reached: no client holds the complete first draft of a
+    run that leaving would still refund.
 
     Takes `user_id`, NOT the request's `current_user` object: StreamingResponse
     iterates this generator AFTER the endpoint function returns, by which point
@@ -1203,25 +1223,26 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     snapshot from when it started.
 
     `on_finish(gen, error)` (optional — the ScriptForge chat uses it to persist
-    the assistant message) runs once at a handled terminal outcome: the saved
-    Generation with error=None on success, or gen=None with the user-facing
-    error text on failure. Its returned dict is merged into the final done/error
-    event; when it delivers a `chat_message`, the done event leaves `result`
-    out (the message already carries the files). It is NOT called on a client
-    disconnect (nobody is listening) — `on_abort()` runs then instead. An
-    exception inside either hook is logged and never breaks the stream.
+    the assistant message) runs once at a handled terminal outcome, whether or
+    not the client is still there: the saved Generation with error=None on
+    success, or gen=None with the user-facing error text on failure. Its
+    returned dict is merged into the final done/error event; when it delivers
+    a `chat_message`, the done event leaves `result` out (the message already
+    carries the files). A run cancelled before the commit point (or by the
+    server stopping) gets `on_abort()` instead. An exception inside either
+    hook is logged and never breaks the stream.
 
     `trial` is what _reserve_credits returned for this hold; every release below
     refunds into that same bucket.
 
     Every failure path rolls the session back before touching it: a DB error
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
-    still go through. The session is closed when the stream ends — get_db
+    still go through. The session is closed when the run ends — get_db
     already closed it once, before this body ran, and the queries here quietly
     opened a new connection that nothing else would return to the pool (about
     40 finished chat streams exhausted it)."""
-    reconciled = False  # True once we've recorded a terminal outcome (success OR
-    # handled failure) that reconciled the gate's hold — see the finally block.
+    queue: asyncio.Queue = asyncio.Queue()  # SSE strings for the client; then None, or what stopped the run
+    committed = False
 
     def _finish(gen, error) -> dict:
         if on_finish is None:
@@ -1233,77 +1254,117 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             db.rollback()
             return {}
 
-    try:
-        result = None
-        async for kind, payload in events:
-            if kind == "chunk":
-                yield _sse({"type": "chunk", "text": payload})
-            elif kind == "file_start":
-                yield _sse({"type": "file_start", **payload})
-            elif kind == "done":
-                result = payload
-        user = db.get(User, user_id)
-        if result is None:
-            # Stream ended without a usable result — treat as failure, release hold.
-            _save_generation(db, user, gen_type, input_params, None,
-                             credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
-            reconciled = True
-            message = "AI generation failed. No credit was charged."
-            yield _sse({"type": "error", "message": message, **_finish(None, message)})
-        else:
-            gen = _save_generation(db, user, gen_type, input_params, result,
-                                   credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
-                                   trial=trial, image_count=image_count)
-            reconciled = True
-            extra = _finish(gen, None)
-            done = {"type": "done", "generation_id": gen.id,
-                    "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged}
-            if "chat_message" not in extra:
-                done["result"] = result
-            yield _sse({**done, **extra})
-    except UnusableOutputError as e:
-        db.rollback()
-        user = db.get(User, user_id)
-        _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=e.model, usage=e.usage, trial=trial, image_count=image_count)
-        reconciled = True
-        message = f"AI generation failed: {e}. No credit was charged."
-        yield _sse({"type": "error", "message": message, **_finish(None, message)})
-    except Exception:
-        logger.exception("%s stream failed", gen_type)
-        db.rollback()
-        if reconciled:
-            # Failed while sending the final event, after the outcome was
-            # already recorded (and charged) — recording a second, failed
-            # generation would refund a build the user received.
-            return
-        user = db.get(User, user_id)
-        _save_generation(db, user, gen_type, input_params, None,
-                         credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
-        reconciled = True
-        message = "AI generation failed. No credit was charged."
-        yield _sse({"type": "error", "message": message, **_finish(None, message)})
-    finally:
-        if not reconciled:
-            # The client disconnected (or the task was cancelled) before any terminal
-            # outcome. CancelledError/GeneratorExit are BaseExceptions — they bypass
-            # the `except Exception` handlers above — so without this the gate's hold
-            # would leak. Release it and record the aborted run for stats.
-            try:
-                db.rollback()
-                user = db.get(User, user_id)
-                _refund_credits(db, user, cost, trial=trial)
+    async def pipeline():
+        nonlocal committed
+        reconciled = False  # True once we've recorded a terminal outcome (success OR
+        # handled failure) that reconciled the gate's hold — see the finally block.
+        stopped = None
+        held: "list[str]" = []  # the newest chunk and the file_start events after it
+
+        def send(*items):
+            for item in items:
+                queue.put_nowait(item)
+
+        try:
+            result = None
+            async for kind, payload in events:
+                if kind == "chunk":
+                    send(*held)
+                    held = [_sse({"type": "chunk", "text": payload})]
+                elif kind == "file_start":
+                    held.append(_sse({"type": "file_start", **payload}))
+                elif kind == "done":
+                    result = payload
+                if kind in ("committed", "done"):
+                    committed = True
+                    send(*held)
+                    held = []
+            user = db.get(User, user_id)
+            if result is None:
+                # Stream ended without a usable result — treat as failure, release hold.
                 _save_generation(db, user, gen_type, input_params, None,
-                                 credits_cost=0, model=fallback_model, image_count=image_count)
-            except Exception:
-                logger.exception("%s stream cleanup refund failed", gen_type)
-            if on_abort is not None:
+                                 credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
+                reconciled = True
+                message = "AI generation failed. No credit was charged."
+                send(_sse({"type": "error", "message": message, **_finish(None, message)}))
+            else:
+                gen = _save_generation(db, user, gen_type, input_params, result,
+                                       credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
+                                       trial=trial, image_count=image_count)
+                reconciled = True
+                extra = _finish(gen, None)
+                done = {"type": "done", "generation_id": gen.id,
+                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged}
+                if "chat_message" not in extra:
+                    done["result"] = result
+                send(_sse({**done, **extra}))
+        except UnusableOutputError as e:
+            db.rollback()
+            user = db.get(User, user_id)
+            _save_generation(db, user, gen_type, input_params, None,
+                             credits_cost=cost, model=e.model, usage=e.usage, trial=trial, image_count=image_count)
+            reconciled = True
+            message = f"AI generation failed: {e}. No credit was charged."
+            send(_sse({"type": "error", "message": message, **_finish(None, message)}))
+        except asyncio.CancelledError as e:
+            # The client left before the commit point (the relay below cancels
+            # this task), or the server is stopping — reconciled just below.
+            stopped = e
+        except Exception:
+            logger.exception("%s stream failed", gen_type)
+            db.rollback()
+            # A failure while building the final event comes after the outcome
+            # was already recorded (and charged) — recording a second, failed
+            # generation would refund a build the user received.
+            if not reconciled:
+                user = db.get(User, user_id)
+                _save_generation(db, user, gen_type, input_params, None,
+                                 credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
+                reconciled = True
+                message = "AI generation failed. No credit was charged."
+                send(_sse({"type": "error", "message": message, **_finish(None, message)}))
+        finally:
+            if not reconciled:
+                # Cancelled before any terminal outcome. CancelledError is a
+                # BaseException — it bypasses the `except Exception` handlers
+                # above — so without this the gate's hold would leak. Release it
+                # and record the aborted run for stats.
                 try:
-                    on_abort()
-                except Exception:
-                    logger.exception("%s stream on_abort failed", gen_type)
                     db.rollback()
-        db.close()
+                    user = db.get(User, user_id)
+                    _refund_credits(db, user, cost, trial=trial)
+                    _save_generation(db, user, gen_type, input_params, None,
+                                     credits_cost=0, model=fallback_model, image_count=image_count)
+                except Exception:
+                    logger.exception("%s stream cleanup refund failed", gen_type)
+                if on_abort is not None:
+                    try:
+                        on_abort()
+                    except Exception:
+                        logger.exception("%s stream on_abort failed", gen_type)
+                        db.rollback()
+            try:
+                db.close()
+            finally:
+                queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
+
+    task = asyncio.create_task(pipeline())
+    _STREAM_TASKS.add(task)
+    task.add_done_callback(_STREAM_TASKS.discard)
+    try:
+        while (item := await queue.get()) is not None:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        # The run ended, or the client left (CancelledError at the await above,
+        # GeneratorExit at the yield): only a run still before its commit point
+        # is cancelled. Nothing here may await — Starlette's cancel scope would
+        # cancel that again.
+        if not committed:
+            task.cancel()
+        elif not task.done():
+            logger.info("%s stream: client left after the commit point, finishing on the server", gen_type)
 
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
@@ -1838,8 +1899,9 @@ def _chat_on_finish(db: Session, user_id: int, pending_id: int, kind: str):
 
 
 def _chat_on_abort(db: Session, pending_id: int):
-    """on_abort hook: the client left mid-stream, the hold was refunded — the
-    placeholder must not keep the thread looking busy."""
+    """on_abort hook: the client left before the code was written (or the
+    server stopped), the hold was refunded — the placeholder must not keep the
+    thread looking busy. A client that leaves later gets _chat_on_finish."""
     return lambda: chat_store.resolve_pending(db, pending_id, "error", _CANCELLED_TEXT)
 
 

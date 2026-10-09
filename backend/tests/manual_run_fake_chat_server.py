@@ -7,6 +7,8 @@ Not part of the automated suite (the test_*.py loop skips manual_* files).
 
 FAKE_BUILD_SECONDS=30 stretches every build/convert to about that long — enough
 to leave the page mid-build and come back to the "still building" state.
+FAKE_CHECK_SECONDS=20 makes the checks after the code is written take that long:
+leaving then no longer cancels — the build lands in the chat and is charged.
 FAKE_VARIANT=insecure builds a server.lua that pays a client-supplied amount, so
 the real verification pipeline (which runs on every fake build) has findings
 to show in the files card and the README. FAKE_VARIANT=transfer builds a correct
@@ -65,6 +67,7 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
 
 
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
+CHECK_SECONDS = float(os.getenv("FAKE_CHECK_SECONDS", "0"))
 
 if os.getenv("FAKE_VARIANT") == "insecure":
     FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
@@ -107,6 +110,8 @@ async def _fake_files(model, title):
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
         async for chunk in _type(content, delay):
             yield "chunk", chunk
+    yield "committed", None  # the code is written; the checks finish even if the client leaves
+    await asyncio.sleep(CHECK_SECONDS)
     files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
     # The real verification pipeline, as a real build would run it (no model call).
     report = verify_pipeline.finalize(await verify_pipeline.verify(files, "QBCore", [], title))

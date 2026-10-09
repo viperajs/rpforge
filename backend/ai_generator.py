@@ -1160,8 +1160,9 @@ async def generate_script(description: str, framework: str, features: str = "",
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = ""):
     """Shared body of the streaming script generators: stream the model call,
-    forward chunk/file_start, then run the same parse/validate/completeness gate
-    as the non-streaming path and yield one ('done', result)."""
+    forward chunk/file_start, mark the commit point, then run the same
+    parse/validate/completeness gate as the non-streaming path and yield one
+    ('done', result)."""
     with _prompt_profile(resolved_framework, nui, images):
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
@@ -1169,6 +1170,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
+        yield "committed", None
         extra = {"screenshot": True, "own_words": own_words} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
                                       **extra)
@@ -1179,11 +1181,14 @@ async def stream_generate_script(description: str, framework: str, features: str
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                                  own_words: str = ""):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
-    ('file_start', {name, index, total}) as the model writes, then exactly one
+    ('file_start', {name, index, total}) as the model writes, ('committed',
+    None) once its first attempt has been streamed in full, then exactly one
     ('done', result) — result has the same shape generate_script returns. Raises
     UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
     charged for). The validation-retry pass, if the first output fails static
-    checks, runs silently via _finish_script — not streamed live.
+    checks, runs silently via _finish_script — not streamed live. From the
+    commit point on, a client that leaves no longer cancels the run
+    (main._sse_response): the whole first draft is written by then.
 
     `images` ([{media_type, data}]): screenshots of the UI to rebuild — sent as
     image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
@@ -1511,9 +1516,10 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
-    input file count — single-file mode doesn't set it), then exactly one
-    ('done', result). `note` is the chat's optional instruction for the
-    conversion."""
+    input file count — single-file mode doesn't set it), ('committed', None)
+    once the first attempt has been streamed in full (see
+    stream_generate_script), then exactly one ('done', result). `note` is the
+    chat's optional instruction for the conversion."""
     files_in = _detect_convert_files(code)
     multi = bool(files_in)
     prompt = (
@@ -1528,6 +1534,7 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:
             yield kind, payload
+    yield "committed", None
     if multi:
         result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
                                              len(files_in), model, _source_external_files(files_in))
@@ -1789,12 +1796,13 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
                             model: str, tier: str, credits: int, other_files: "list[str]" = (),
                             detected_reason: str = "", source_name: str = "", name_prefix: str = ""):
     """Fix my script for SSE: yields ('chunk', str) and ('file_start', {name,
-    index, total}) as the fixer writes, then one ('done', result). `files` are
-    fix_input.prepare_fix_files' output (the resource's own BOM and line
-    endings); `name_prefix` the wrapper folder it stripped, put back on every
-    name in the result. `credits` is what the user is charged — the retry's
-    cost guard keeps the spend under it. Raises UnusableOutputError when the
-    fix can't be delivered (never charged)."""
+    index, total}) as the fixer writes, ('committed', None) once its first
+    answer has been streamed in full (see stream_generate_script), then one
+    ('done', result). `files` are fix_input.prepare_fix_files' output (the
+    resource's own BOM and line endings); `name_prefix` the wrapper folder it
+    stripped, put back on every name in the result. `credits` is what the
+    user is charged — the retry's cost guard keeps the spend under it. Raises
+    UnusableOutputError when the fix can't be delivered (never charged)."""
     other_files = list(other_files)
     system = fix_system_prompt(framework)
     messages = [{"role": "user", "content": build_fix_message(_lf_files(files), error_text, note, framework,
@@ -1806,6 +1814,7 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:
             yield kind, payload
+    yield "committed", None
     result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
                                other_files, error_text, source_name, system, name_prefix)
     yield "done", result
