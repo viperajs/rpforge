@@ -488,10 +488,10 @@ def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int
                plan_type: str = "chat_plan") -> List[dict]:
     """GET /admin/costs: every generation that called Anthropic, grouped into
     rows — free plans (overhead), each tier's builds, its fixes and its
-    screenshot builds — with token sums, real USD cost, estimated revenue and
-    the average and worst cost per credit charged (USD and EUR) against the
-    cost floor. `rows` are (id, type, model, usage, credits_charged, failed,
-    image_count)."""
+    screenshot builds — with token sums, real USD cost, estimated revenue, the
+    margin (EUR: the cost converted at `usd_to_eur`) and the average and worst
+    cost per credit charged (USD and EUR) against the cost floor. `rows` are
+    (id, type, model, usage, credits_charged, failed, image_count)."""
     buckets: Dict[str, dict] = {}
     for gen_id, gen_type, model, usage, credits, failed, image_count in rows:
         kind = generation_kind(gen_type, image_count, plan_type)
@@ -537,8 +537,7 @@ def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int
                                        + b["cache_creation_input_tokens"]) / b["generations"])
             if b["generations"] else 0,
             "revenue_eur": revenue_eur,
-            # Margin mixes EUR revenue with USD cost — see the endpoint's note.
-            "gross_margin_eur": round(revenue_eur - usd_cost, 4),
+            "gross_margin_eur": round(revenue_eur - b["usd_cost"] * usd_to_eur, 4),
             "avg_usd_per_credit": _round(avg_usd),
             "worst_usd_per_credit": _round(worst_usd),
             "avg_eur_per_credit": _round(avg_usd * usd_to_eur if avg_usd is not None else None),

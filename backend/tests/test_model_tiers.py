@@ -556,6 +556,9 @@ class AdminCostsTest(unittest.TestCase):
         rate = body["price_per_credit_eur"]
         self.assertAlmostEqual(adv["revenue_eur"], round(4 * rate, 4), places=4)
         self.assertIn("blended from current list prices", body["price_per_credit_basis"])
+        # The margin is EUR: the USD cost is converted before it is subtracted.
+        self.assertAlmostEqual(adv["gross_margin_eur"],
+                               round(adv["revenue_eur"] - 0.135 * body["usd_to_eur"], 4), places=4)
 
     def test_fixes_and_screenshot_builds_have_their_own_rows(self):
         save = main._save_generation
@@ -640,6 +643,15 @@ class AdminCostsTest(unittest.TestCase):
         self.assertEqual(std["input_tokens"], 2 * START_USAGE["input_tokens"])
         self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
         self.assertGreater(std["usd_cost"], 0)
+
+    def test_gross_margin_converts_the_usd_cost(self):
+        # Revenue is EUR, Anthropic bills USD: €4 − $2 at $1 = €0.50 is €3,
+        # where subtracting the USD figure as if it were EUR said €2.
+        rows = [(1, "script", "claude-opus-4-8", {"output_tokens": 80_000}, 4, False, 0)]  # $2.00
+        [row] = admin_metrics.cost_table(rows, 1.0, usd_to_eur=0.5)
+        self.assertAlmostEqual(row["usd_cost"], 2.0, places=4)
+        self.assertEqual(row["revenue_eur"], 4.0)
+        self.assertAlmostEqual(row["gross_margin_eur"], 3.0, places=4)
 
 
 class PerCreditRateTest(unittest.TestCase):

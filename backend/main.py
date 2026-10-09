@@ -3575,13 +3575,14 @@ async def admin_costs(
 
     For each row: generation counts, credits charged (→ EUR revenue at the
     realised per-credit rate, _price_per_credit_eur), summed token usage, the
-    real USD cost priced from that usage, and the average and worst cost per
-    credit charged (USD and EUR) against COST_FLOOR_PER_CREDIT. Rows: free
-    plans (overhead), each tier's builds, and — separately — its Fix my script
-    runs and its builds sent with screenshots (admin_metrics.cost_table). Only
-    generations that recorded a `model` (the Claude-backed ScriptForge flows)
-    are included — local-model generators cost no Anthropic tokens. Revenue is
-    EUR, cost USD; the per-credit EUR figures are converted at USD_TO_EUR."""
+    real USD cost priced from that usage, the margin, and the average and
+    worst cost per credit charged (USD and EUR) against COST_FLOOR_PER_CREDIT.
+    Rows: free plans (overhead), each tier's builds, and — separately — its
+    Fix my script runs and its builds sent with screenshots
+    (admin_metrics.cost_table). Only generations that recorded a `model` (the
+    Claude-backed ScriptForge flows) are included — local-model generators
+    cost no Anthropic tokens. Revenue is EUR, cost USD; the margin and the
+    per-credit EUR figures convert the cost at USD_TO_EUR."""
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
                      Generation.credits_charged, Generation.output.is_(None).label("failed"),
                      Generation.image_count)
@@ -3598,9 +3599,9 @@ async def admin_costs(
         "cost_floor_eur": admin_metrics.COST_FLOOR_PER_CREDIT,
         "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
                 f"revenue is credits charged × €{price_per_credit:.4f} ({price_basis}). "
-                "Different currencies — adjust by your EUR/USD rate for exact margin. "
-                "Per-credit EUR figures use USD_TO_EUR and are judged against the "
-                "€0.30 cost floor.",
+                "The margin and the per-credit EUR figures convert the cost at "
+                f"$1 = €{admin_metrics.USD_TO_EUR} (USD_TO_EUR); per-credit figures are "
+                "judged against the €0.30 cost floor.",
         "tiers": tiers,
     }
 
