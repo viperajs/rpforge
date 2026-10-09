@@ -331,8 +331,9 @@ def _create_statements(sql: str) -> "list[str]":
     return statements
 
 
+# `ON DUPLICATE KEY UPDATE label = ...` names a column, not a table.
 _SQL_TABLE_REF_RE = re.compile(
-    r"(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
+    r"\b(?:FROM|INTO|(?<!KEY )UPDATE)\s+`?(\w+)`?", re.IGNORECASE
 )
 _SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 
