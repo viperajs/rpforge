@@ -687,6 +687,17 @@ class PrivacyPolicyTest(unittest.TestCase):
                      "player names", "Discord tags", "IP addresses"):
             self.assertIn(fact, text)
 
+    def test_the_policy_says_what_a_build_keeps_from_a_screenshot(self):
+        """The section listed what outlives a screenshot (format, size and
+        dimensions), but a build also writes down every name it reads in one —
+        logos, watermarks, author credits, web addresses — to check none was
+        copied (ai_generator.SCREENSHOT_TURN_NOTE), and that line is saved with
+        the build's output and outlives the chat."""
+        self.assertIn("SCREENSHOT NAMES", ai_generator.SCREENSHOT_TURN_NOTE)
+        text = privacy_section("Screenshots")
+        for fact in ("names it reads", "kept with that plan or build", "after the screenshot is deleted"):
+            self.assertIn(fact, text)
+
 
 # ─── Sending screenshots to the model ─────────────────────────────────────────
 
