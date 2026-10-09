@@ -123,7 +123,7 @@ class PlannerSystemPromptTest(unittest.TestCase):
 
     def test_hud_plan_asks_for_layout_focus_contract_and_esx_sources(self):
         import ai_generator
-        kwargs, _, rtype = ai_generator._plan_request(
+        kwargs, _, rtype, _ = ai_generator._plan_request(
             "premium ESX HUD with a /hudsettings settings menu", "ESX")
         self.assertEqual(rtype, "DISPLAY_ONLY")
         system = kwargs["system"]

@@ -159,7 +159,7 @@ _PLAN_REVISION_TEMPLATE = (
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
                   revision: Optional[str] = None,
                   classify_from: "Optional[list[str]]" = None,
-                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, Optional[str]]":
+                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, Optional[str], Optional[str]]":
     """Anthropic kwargs for one Prompt Builder call. A revision appends the
     current plan plus the requested change to the user turn.
 
@@ -173,17 +173,25 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     states on its first line: every plan states it there (_plan_result), so a
     type an earlier revision raised stays the floor even when the requests,
     read together again, say less ("give the reporter $100 cash", then "show
-    a notification"). When a turn has screenshots and its words match no type
-    at all, the planner, which sees them, picks the type (the third value is
-    then None)."""
+    a notification").
+
+    When a turn has screenshots, the planner, which sees them, picks the type
+    (the third value is then None) unless the words already say ECONOMIC, the
+    top: the words' type, if any, is only the least it may pick (the fourth
+    value). Python can't see a screenshot, and one incidental "notification"
+    decided a shop screenshot DISPLAY-ONLY — no server.lua, no database —
+    until 2026-10-10."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
     floor = spec.plan_resource_type(previous_plan)
     resource_type = spec.classify_requests(texts, floor)
-    if resource_type is None and not images:
+    type_floor = None
+    if images and resource_type != spec.ECONOMIC:
+        resource_type, type_floor = None, resource_type
+    elif resource_type is None:
         resource_type = spec.UTILITY
-    user = spec.build_user_message(bg["text"], framework, resource_type)
+    user = spec.build_user_message(bg["text"], framework, resource_type, type_floor)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
@@ -205,14 +213,15 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
         model=PLAN_MODEL,
         max_tokens=plan_max_tokens(previous_plan if previous_plan and revision else None),
         system=(spec.build_system_prompt(resource_type, framework, nui=nui) if resource_type
-                else spec.build_choice_system_prompt(framework, nui=nui)),
+                else spec.build_choice_system_prompt(framework, nui=nui, floor=type_floor)),
         messages=[{"role": "user", "content": _with_images(user, images)}],
     )
-    return kwargs, bg, resource_type
+    return kwargs, bg, resource_type, type_floor
 
 
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: Optional[str], revising: bool = False) -> dict:
+                 bg: dict, resource_type: Optional[str], revising: bool = False,
+                 type_floor: Optional[str] = None) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
     # Cut off at plan_max_tokens: a first plan at its own budget (the next
@@ -236,6 +245,8 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
     # the planner's pick is read from the line it wrote. Until 2026-10-10 only
     # a pick got the line, so a type a revision had raised could drop again.
     resource_type = resource_type or spec.plan_resource_type(prompt)
+    # A pick is never below what the user's words call for (_plan_request).
+    resource_type = spec.at_least(resource_type, type_floor)
     if resource_type:
         prompt = spec.with_type_line(prompt, resource_type)
     result = {
@@ -252,11 +263,12 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
 async def expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                revision: Optional[str] = None) -> dict:
     """Expand via the configured Anthropic client; no local Ollama required."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
+    kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision)
     response = await _get_anthropic_client().messages.create(**kwargs)
     _track_call(resp=response)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
-                        framework, bg, resource_type, revising=bool(previous_plan and revision))
+                        framework, bg, resource_type, revising=bool(previous_plan and revision),
+                        type_floor=type_floor)
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
@@ -267,7 +279,8 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
     streamed chunks don't contain). `images`: the screenshots of the turn."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from, images)
+    kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision,
+                                                          classify_from, images)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
         call = _track_call(stream)
@@ -276,7 +289,8 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
             yield "chunk", delta
         resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
-                               framework, bg, resource_type, revising=bool(previous_plan and revision))
+                               framework, bg, resource_type, revising=bool(previous_plan and revision),
+                               type_floor=type_floor)
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────

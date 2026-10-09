@@ -875,19 +875,19 @@ class ModelRequestTest(unittest.TestCase):
         self.assertEqual(call["system"][-1]["text"], ai_generator.SCREENSHOT_RULE)
 
     def test_the_planner_sees_the_screenshots_with_the_same_rule(self):
-        kwargs, _, _ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
+        kwargs, *_ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
         content = kwargs["messages"][0]["content"]
         self.assertEqual([b["type"] for b in content], ["image", "text"])
         self.assertIn("Do not copy logos, brand names, watermarks or author credits", content[1]["text"])
         self.assertIn("Look & feel", kwargs["system"])                         # planned as a UI
-        plain, _, _ = ai_generator._plan_request("a shop like this one", "QBCore")
+        plain, *_ = ai_generator._plan_request("a shop like this one", "QBCore")
         self.assertIsInstance(plain["messages"][0]["content"], str)
 
     def test_names_built_from_a_screenshot_name_are_ruled_out_too(self):
         """A live plan named the resource's events 'megastore:server:purchase'
         after a MEGAMART logo: the notes forbade the name, not a form of it,
         and copied_screenshot_names only catches the name itself."""
-        kwargs, _, _ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
+        kwargs, *_ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
         build = capture(lambda: ai_generator.stream_generate_script(
             "A shop menu like this", "QBCore", "", model="claude-sonnet-5-5", images=[PNG]))
         for note in (kwargs["messages"][0]["content"][1]["text"], build["messages"][0]["content"][1]["text"]):

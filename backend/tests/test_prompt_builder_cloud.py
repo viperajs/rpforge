@@ -51,7 +51,7 @@ class PlanLookAndFeelTests(unittest.TestCase):
     UI, decided by the same NUI detector the build uses."""
 
     def system(self, idea, **kw):
-        kwargs, _, _ = ai._plan_request(idea, kw.pop('framework', 'ESX'), **kw)
+        kwargs, *_ = ai._plan_request(idea, kw.pop('framework', 'ESX'), **kw)
         return kwargs['system']
 
     def test_ui_idea_gets_the_look_rules(self):
@@ -102,7 +102,7 @@ class PlanTypeTests(unittest.TestCase):
     idea's, and a screenshot whose words name no type lets the planner pick."""
 
     def plan(self, idea, **kw):
-        kwargs, _, _ = ai._plan_request(idea, kw.pop('framework', 'QBCore'), **kw)
+        kwargs, *_ = ai._plan_request(idea, kw.pop('framework', 'QBCore'), **kw)
         return kwargs
 
     def revise(self, requests, previous_plan='Framework: QBCore. A plan.', **kw):
@@ -138,6 +138,34 @@ class PlanTypeTests(unittest.TestCase):
             self.assertIn('Look & feel', system, idea)
             turn = kwargs['messages'][0]['content'][-1]['text']
             self.assertNotIn('already classified', turn, idea)
+
+    def test_a_screenshot_lets_the_planner_raise_what_the_words_say(self):
+        """Only words that named no type at all let the planner, which sees the
+        screenshot, pick: "recreate this UI exactly, with a notification when
+        something is bought" with a shop screenshot was decided DISPLAY-ONLY by
+        its "notification" — no server.lua, no server validation, no database
+        for a shop (2026-10-10). With a screenshot, the words' type is now the
+        least the plan is, and the planner picks it or a type above it."""
+        for idea in ('recreate this UI exactly, with a notification when something is bought',
+                     'make this menu for my server, show a toast after checkout',
+                     'I want this with a clock in the corner'):
+            kwargs = self.plan(idea, images=SHOP_SCREENSHOT)
+            system = kwargs['system']
+            self.assertIn('"Resource type: <TYPE>"', system, idea)
+            self.assertNotIn('has already been decided for you', system, idea)
+            for label in ('ECONOMIC', 'JOB-GATED', 'UTILITY', 'DISPLAY-ONLY'):
+                self.assertIn(f'RESOURCE TYPE: {label}', system, idea)
+            # Without the screenshot the words decide, as before.
+            self.assertIn('has already been decided for you', self.plan(idea)['system'], idea)
+        # Never below what the words say: a command is offered no display template.
+        kwargs = self.plan('a /menu command that opens this', images=SHOP_SCREENSHOT)
+        system = kwargs['system']
+        self.assertIn('"Resource type: <TYPE>"', system)
+        self.assertIn('at least UTILITY', ' '.join(system.split()))
+        for label in ('ECONOMIC', 'JOB-GATED', 'UTILITY'):
+            self.assertIn(f'RESOURCE TYPE: {label}', system)
+        self.assertNotIn('RESOURCE TYPE: DISPLAY-ONLY', system)
+        self.assertIn('at least UTILITY', kwargs['messages'][0]['content'][-1]['text'])
 
     def test_words_that_name_a_type_still_decide_with_a_screenshot(self):
         system = self.plan('make this shop for my server', images=SHOP_SCREENSHOT)['system']
@@ -215,6 +243,14 @@ class PlanTypeLineTests(unittest.TestCase):
         self.assertTrue(result['prompt'].startswith(
             'Resource type: ECONOMIC\nFramework: QBCore. A corner shop with a cart.\n- Items: water'), result['prompt'])
 
+    def test_a_pick_is_never_below_what_the_words_say(self):
+        for text, label in (('Resource type: DISPLAY-ONLY\nFramework: QBCore. A menu.', 'UTILITY'),
+                            ('Framework: QBCore. A menu.', 'UTILITY'),
+                            ('Resource type: ECONOMIC\nFramework: QBCore. A shop menu.', 'ECONOMIC')):
+            result = self.stored(text, idea='a /menu command that opens this', images=SHOP_SCREENSHOT)
+            self.assertEqual(result['resource_type'], label, text)
+            self.assertTrue(result['prompt'].startswith(f'Resource type: {label}\nFramework: QBCore.'), text)
+
     def test_a_pick_left_out_is_not_invented(self):
         result = self.stored('Framework: QBCore. A corner shop with a cart.', images=SHOP_SCREENSHOT)
         self.assertTrue(result['prompt'].startswith('Framework: QBCore.'))
@@ -257,7 +293,7 @@ class PlanTypeLineTests(unittest.TestCase):
                 second = self.stored(f'Framework: QBCore. {requests[0]}; {requests[1]}.', idea=requests[0],
                                      previous_plan=plan, revision=requests[1], classify_from=requests[:2])
                 self.assertEqual(second['resource_type'], rtype)
-                kwargs, _, third = ai._plan_request(requests[0], 'QBCore', previous_plan=second['prompt'],
+                kwargs, _, third, _ = ai._plan_request(requests[0], 'QBCore', previous_plan=second['prompt'],
                                                     revision=requests[2], classify_from=requests)
                 self.assertEqual(ai._prompt_builder_spec().TYPE_LABELS[third], rtype)
                 self.assertIn(f'RESOURCE TYPE: {rtype}', str(kwargs['system']))

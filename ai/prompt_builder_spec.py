@@ -335,6 +335,12 @@ def classify_resource_type(idea: str) -> str:
 _TYPE_RANK = {DISPLAY_ONLY: 0, UTILITY: 1, JOB_GATED: 2, ECONOMIC: 3}
 
 
+def at_least(resource_type: Optional[str], floor: Optional[str]) -> Optional[str]:
+    """`resource_type`, or `floor` when that ranks higher (or the type is None)."""
+    found = [t for t in (resource_type, floor) if t in _TYPE_RANK]
+    return max(found, key=_TYPE_RANK.__getitem__) if found else None
+
+
 def classify_requests(requests: "list[str]", floor: Optional[str] = None) -> Optional[str]:
     """The type of a plan from the user's idea and every revision since
     (oldest first), read together, so "add payments" lifts a HUD to ECONOMIC.
@@ -744,22 +750,47 @@ TYPE_LINE = "Resource type:"
 # Most important first: when two fit, the earlier wins (the classifier's order).
 _PRECEDENCE = (ECONOMIC, JOB_GATED, UTILITY, DISPLAY_ONLY)
 
-CHOOSE_TYPE = """THE RESOURCE TYPE IS NOT DECIDED YET: the user's words name none, so decide
-it from the screenshot. Exactly one of:
-- ECONOMIC: money, items or owned things change hands or are kept (prices, a
-  buy or sell button, a cart, an inventory, stash, garage, property or keys).
-- JOB-GATED: a tool for one job (police, EMS, mechanic: an MDT, dispatch);
-  access is what is protected.
-- UTILITY: a command, chat, admin or staff tool, a phone or character selection.
-- DISPLAY-ONLY: shows the player values they already have (HUD, speedometer,
-  status bars, notifications) and changes nothing.
-When more than one fits, the first in this list wins: a HUD with a buy button
-is ECONOMIC. A job named on a display (a police HUD) or an alert to the police
-does not make it JOB-GATED, unless the screen says only that job may use it.
-The FIRST line of the prompt is "Resource type: <TYPE>" with the type you
-picked (ECONOMIC, JOB-GATED, UTILITY or DISPLAY-ONLY); the framework line comes
-right after it. Then apply that type's template below and no other — do not
-add sections it excludes."""
+_CHOICE_CRITERIA = {
+    ECONOMIC: """- ECONOMIC: money, items or owned things change hands or are kept (prices, a
+  buy or sell button, a cart, an inventory, stash, garage, property or keys).""",
+    JOB_GATED: """- JOB-GATED: a tool for one job (police, EMS, mechanic: an MDT, dispatch);
+  access is what is protected.""",
+    UTILITY: """- UTILITY: a command, chat, admin or staff tool, a phone or character selection.""",
+    DISPLAY_ONLY: """- DISPLAY-ONLY: shows the player values they already have (HUD, speedometer,
+  status bars, notifications) and changes nothing.""",
+}
+
+
+def _choice_types(floor: Optional[str]) -> "list[str]":
+    """The types the planner may pick, in precedence order: all of them, or
+    `floor` and the ones above it."""
+    return [t for t in _PRECEDENCE if floor is None or _TYPE_RANK[t] >= _TYPE_RANK[floor]]
+
+
+def _choose_type(floor: Optional[str] = None) -> str:
+    types = _choice_types(floor)
+    names = [TYPE_LABELS[t] for t in types]
+    if floor is None:
+        intro = ("THE RESOURCE TYPE IS NOT DECIDED YET: the user's words name none, so decide\n"
+                 "it from the screenshot. Exactly one of:")
+    else:
+        intro = (f"THE RESOURCE TYPE IS NOT DECIDED YET: the user's words call for at least\n"
+                 f"{TYPE_LABELS[floor]}, but only the screenshot shows all the resource does (a buy\n"
+                 f"button, a cart, a job's tool), so decide it from both. Exactly one of\n"
+                 f"these, never one below {TYPE_LABELS[floor]}:")
+    return "\n".join([
+        intro, *(_CHOICE_CRITERIA[t] for t in types),
+        "When more than one fits, the first in this list wins: a HUD with a buy button\n"
+        "is ECONOMIC. A job named on a display (a police HUD) or an alert to the police\n"
+        "does not make it JOB-GATED, unless the screen says only that job may use it.",
+        f'The FIRST line of the prompt is "Resource type: <TYPE>" with the type you\n'
+        f'picked ({", ".join(names[:-1])} or {names[-1]}); the framework line comes\n'
+        "right after it. Then apply that type's template below and no other — do not\n"
+        "add sections it excludes.",
+    ])
+
+
+CHOOSE_TYPE = _choose_type()
 
 # The line as a plan states it, bold or bulleted markers allowed.
 _TYPE_LINE_RE = re.compile(
@@ -840,17 +871,22 @@ def build_system_prompt(resource_type: str, framework: Optional[str] = None,
     return _assemble([ROLE, template], framework, nui)
 
 
-def build_choice_system_prompt(framework: Optional[str] = None, nui: bool = False) -> str:
+def build_choice_system_prompt(framework: Optional[str] = None, nui: bool = False,
+                               floor: Optional[str] = None) -> str:
     """build_system_prompt for a plan whose type the planner picks from a
     screenshot: the type criteria and the first-line rule (CHOOSE_TYPE), then
-    every template in precedence order instead of one."""
-    templates = [_TEMPLATES[rtype] for rtype in _PRECEDENCE]
-    return _assemble([_ROLE_TASK, CHOOSE_TYPE, *templates], framework, nui)
+    every template in precedence order instead of one. With `floor`, the
+    type the user's words already call for, only that type and the ones
+    above it are offered."""
+    templates = [_TEMPLATES[rtype] for rtype in _choice_types(floor)]
+    return _assemble([_ROLE_TASK, _choose_type(floor), *templates], framework, nui)
 
 
-def build_user_message(idea: str, framework: Optional[str], resource_type: Optional[str]) -> str:
+def build_user_message(idea: str, framework: Optional[str], resource_type: Optional[str],
+                       floor: Optional[str] = None) -> str:
     """The user turn that accompanies the assembled system prompt
-    (`resource_type` None: the planner picks it, build_choice_system_prompt)."""
+    (`resource_type` None: the planner picks it, never below `floor`,
+    build_choice_system_prompt)."""
     fw = (framework or "").strip()
     fw_line = (
         f"Framework: {fw}."
@@ -861,6 +897,9 @@ def build_user_message(idea: str, framework: Optional[str], resource_type: Optio
         f"Resource type (already classified — use this template): {TYPE_LABELS.get(resource_type, resource_type)}"
         if resource_type else
         f'Resource type: not classified — pick it from the screenshot and state it on the first "{TYPE_LINE}" line.'
+        if floor is None else
+        f'Resource type: at least {TYPE_LABELS[floor]} from the words — pick it from the screenshot and state it '
+        f'on the first "{TYPE_LINE}" line.'
     )
     return (
         f"{fw_line}\n"

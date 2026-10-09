@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
 from prompt_builder_spec import (  # noqa: E402
     DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY,
     LOOK_RULES, OUTPUT_FORMAT_RULES, RESOURCE_TYPES, SUMMARY_RULES, TYPE_LABELS, UNIVERSAL_RULES,
-    build_choice_system_prompt, build_system_prompt, build_user_message, classify_requests,
+    at_least, build_choice_system_prompt, build_system_prompt, build_user_message, classify_requests,
     classify_resource_type, ensure_output_format, framework_api_reference, nui_directions,
     plan_resource_type, with_type_line,
 )
@@ -792,6 +792,21 @@ class PlannerChoosesTest(unittest.TestCase):
         prompt = build_choice_system_prompt("QBCore")
         order = [prompt.index(f"RESOURCE TYPE: {TYPE_LABELS[t]}") for t in (ECONOMIC, JOB_GATED, UTILITY, DISPLAY_ONLY)]
         self.assertEqual(order, sorted(order))
+
+    def test_the_choice_never_goes_below_what_the_words_say(self):
+        # A screenshot turn whose words name a type below ECONOMIC: the planner
+        # picks that type or one above it, from the templates of those alone.
+        for floor in (DISPLAY_ONLY, UTILITY, JOB_GATED):
+            prompt = build_choice_system_prompt("QBCore", floor=floor)
+            flat = " ".join(prompt.split())
+            self.assertIn(f"at least {TYPE_LABELS[floor]}", flat)
+            self.assertIn('"Resource type: <TYPE>"', flat)
+            for rtype in RESOURCE_TYPES:
+                offered = f"RESOURCE TYPE: {TYPE_LABELS[rtype]}" in prompt
+                self.assertEqual(offered, at_least(rtype, floor) == rtype, (floor, rtype))
+        self.assertNotIn("words call for at least", " ".join(build_choice_system_prompt("QBCore").split()))
+        self.assertEqual((at_least(DISPLAY_ONLY, UTILITY), at_least(ECONOMIC, UTILITY), at_least(None, JOB_GATED),
+                          at_least(UTILITY, None)), (UTILITY, ECONOMIC, JOB_GATED, UTILITY))
 
     def test_classified_prompts_never_ask_for_the_type_line(self):
         for rtype in RESOURCE_TYPES:
