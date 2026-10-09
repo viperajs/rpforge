@@ -131,8 +131,8 @@ export const renameConversation = (id: number, title: string) =>
 export const deleteConversation = (id: number) =>
   apiFetch<{ deleted: boolean }>(`/chat/conversations/${id}`, { method: 'DELETE' });
 
-export function sendMessage(id: number, body: SendBody): AsyncGenerator<SSEEvent> {
-  return streamSSE(`/chat/conversations/${id}/message`, body);
+export function sendMessage(id: number, body: SendBody, onOpen?: () => void): AsyncGenerator<SSEEvent> {
+  return streamSSE(`/chat/conversations/${id}/message`, body, onOpen);
 }
 
 export type DayGroup = 'Today' | 'Yesterday' | 'Earlier';

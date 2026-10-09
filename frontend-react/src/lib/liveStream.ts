@@ -44,12 +44,13 @@ export function useLiveStream() {
 
 /** Streams one chat turn into `queue`. Resolves with the terminal event (done
  * or error), or null when the stream ended without one. A request refused
- * before streaming (402, 409, 429…) throws the ApiError. */
+ * before streaming (402, 409, 429…) throws the ApiError; `onOpen` runs once
+ * the server has taken the turn (streamSSE). */
 export async function streamTurn(
-  conversationId: number, body: SendBody, queue: (text: string, file?: string) => void,
+  conversationId: number, body: SendBody, queue: (text: string, file?: string) => void, onOpen?: () => void,
 ): Promise<SSEEvent | null> {
   let terminal: SSEEvent | null = null;
-  for await (const evt of sendMessage(conversationId, body)) {
+  for await (const evt of sendMessage(conversationId, body, onOpen)) {
     if (evt.type === 'chunk') queue(evt.text);
     else if (evt.type === 'file_start') queue('', evt.name);
     else if (evt.type === 'done' || evt.type === 'error') terminal = evt;

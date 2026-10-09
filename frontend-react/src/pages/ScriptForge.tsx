@@ -197,7 +197,9 @@ export default function ScriptForge() {
   }
 
   /** Runs one turn. Resolves true once the server accepted it (the stream
-   * opened) — false tells the Composer to give the user their input back. */
+   * opened, even if the connection broke after that: the server has the
+   * message and its screenshots) — false tells the Composer to give the user
+   * their input back. */
   async function run(body: Omit<SendBody, 'framework' | 'model'> & { model?: string },
     opts: { userText?: string; userMessage?: ChatMessage; cost: number; trialOk: boolean; label: string;
       fixSource?: FixSource }): Promise<boolean> {
@@ -240,8 +242,7 @@ export default function ScriptForge() {
       : 'Connection lost. If the code had already been written, it still finishes and shows up in this chat; '
         + 'otherwise nothing was charged.';
     try {
-      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue);
-      accepted = true;
+      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; });
       if (evt?.type === 'done') {
         done = evt;
         trackEvent('action', `${label} finished`);

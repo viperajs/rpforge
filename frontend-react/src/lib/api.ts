@@ -1,5 +1,6 @@
+// `?.`: node's test runner imports this file without Vite's env.
 export const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
+  (import.meta.env?.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
 
 /**
  * The API is hosted on a platform that spins the instance down when idle, so
@@ -110,8 +111,10 @@ export interface SSEEvent {
  * header — so this reads the fetch body stream directly and splits it on the
  * SSE '\n\n' event boundary. A non-2xx response (e.g. 402 insufficient credits,
  * returned before the stream ever opens) is surfaced as an ApiError exactly
- * like apiFetch, not as a stream event. */
-export async function* streamSSE(path: string, body: any): AsyncGenerator<SSEEvent> {
+ * like apiFetch, not as a stream event. `onOpen` runs once the server has
+ * answered 200 — it has the request then, even if the connection breaks
+ * before the first event (a network error, not an ApiError). */
+export async function* streamSSE(path: string, body: any, onOpen?: () => void): AsyncGenerator<SSEEvent> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -122,6 +125,7 @@ export async function* streamSSE(path: string, body: any): AsyncGenerator<SSEEve
     await handleResponse(res); // always throws for a non-ok response
     return;
   }
+  onOpen?.();
   if (!res.body) return;
 
   const reader = res.body.getReader();
