@@ -186,6 +186,25 @@ class ClassificationTest(unittest.TestCase):
         for idea in ("HUD with settings saved in local storage", "speedometer with its position in KVP storage"):
             self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
 
+    def test_everyday_words_are_not_owned_things(self):
+        # "Vehicle properties" are a car's mods and colours (GetVehicleProperties),
+        # a setting kept "in storage" is no stash, and a HUD's trunk and hood
+        # status shows a car door: each made a command or a HUD ECONOMIC, with
+        # an inventory's ownership and persistence rules.
+        for idea in ("admin command that prints the current vehicle properties",
+                     "/fix command that keeps vehicle properties", "command to copy the car properties"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        for idea in ("hud that remembers its position in storage",
+                     "speedometer with settings saved to resource storage",
+                     "a hud showing trunk and hood status", "hud with door and trunk indicators"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+        # The owned things those words also name stay stakes.
+        for idea in ("player property system with a stash", "real estate properties with a menu",
+                     "storage units players can rent", "personal storage locker", "trunk storage for vehicles",
+                     "vehicle trunk inventory with a hud", "items kept in storage with a ui",
+                     "storage menu with notifications"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
     def test_server_records_without_a_stake_are_a_utility(self):
         # A phone or a character screen keeps records on the server but moves
         # no money: never DISPLAY-ONLY, which bans a server.lua and a database.

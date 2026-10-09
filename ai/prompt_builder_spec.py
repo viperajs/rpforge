@@ -89,6 +89,21 @@ _ASSET_SIGNALS = (
     r"housing", r"propert(?:y|ies)", r"apartment", r"(?:vehicle|car) ?keys?",
     r"(?<!local )(?<!client )(?<!browser )(?<!kvp )storage", r"warehouse",
 )
+# The same words naming no owned thing, removed before _ASSET_RE looks:
+# "vehicle properties" are a car's mods and colours (GetVehicleProperties), a
+# HUD's "trunk and hood status" shows a car door, and a setting kept "in
+# storage" is a HUD's own. Each made a command or a HUD ECONOMIC.
+_VEHICLE_PART = r"(?:hood|bonnet|doors?|trunk|boot|windows?)"
+_NOT_OWNED_RE = re.compile(
+    r"\b(?:vehicle|veh|car|entity)(?:'s)?[ -]+(?:propert(?:y|ies)|props)\b"
+    rf"|\b{_VEHICLE_PART}(?:\s*(?:,|and|&|/|or)\s*(?:the\s+)?{_VEHICLE_PART})*"
+    r"\s+(?:status(?:es)?|states?|indicators?|lights?|open(?:ed)?|closed)\b"
+    r"|\b(?:resource|settings?|key[- ]?value)[ -]+storage\b"
+    r"|\b(?:positions?|settings?|preferences?|layout|config(?:uration)?|options?|theme|scale|size)"
+    r"(?:\s+(?:saved|stored|kept|remembered|persisted))?\s+(?:in|to|into)\s+(?:the\s+|its\s+|their\s+)?"
+    r"(?:\w+\s+)?storage\b",
+    re.IGNORECASE,
+)
 
 # Records the server keeps per player while no money moves: a phone's messages
 # and contacts, a player's characters, Discord logs (a webhook URL must never
@@ -232,7 +247,7 @@ def _classify(text: str) -> Optional[str]:
     job = bool(_JOB_RE.search(text))
     utility = bool(_UTILITY_RE.search(text))
     stake = bool(_STAKE_RE.search(text)) or _civilian_job(text)
-    asset = bool(_ASSET_RE.search(text))
+    asset = bool(_ASSET_RE.search(_NOT_OWNED_RE.sub(" ", text)))
     records = bool(_SERVER_RECORD_RE.search(text))
 
     if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake or asset or records):
