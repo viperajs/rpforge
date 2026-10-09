@@ -1896,5 +1896,44 @@ class ScreenshotBuildRefusalTest(ChatEndpointBase):
                 self.assertEqual((u.credits, u.trial_credits), (0, 3))
 
 
+class FirstAnswerRetryTest(ChatEndpointBase):
+    """The one correction retry after a first build answer that can't be
+    delivered: a refusal (stop_reason "refusal") ends the build at once — asked
+    again it refuses again, and the retry would only add spend — while an
+    answer that is merely invalid (no files, no manifest) keeps it, and a
+    retry that writes the resource is delivered and charged once. Nothing
+    undelivered is ever charged."""
+
+    RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                "=== client.lua ===\n", "print('hi')\n"]
+
+    def _build(self, first):
+        client = FakeAnthropic(first, FakeMessageStream(self.RESOURCE))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1,
+                                       text="a drug lab with three stations"))
+        return ev, 2 - len(client.streams)
+
+    def test_a_refused_first_answer_is_not_retried(self):
+        for chunks in (["I can't help with that."], self.RESOURCE):   # with or without files before it
+            with self.subTest(chunks=chunks[0]):
+                ev, calls = self._build(FakeMessageStream(chunks, stop_reason="refusal"))
+                self.assertEqual(calls, 1)
+                self.assertEqual(ev[-1]["type"], "error")
+                self.assertIn("declined", ev[-1]["message"])
+                self.assertEqual(self.reload_user().credits, 5)
+
+    def test_an_answer_without_files_keeps_its_retry(self):
+        prose = ["Here is how I would build it: three stations and a cooldown."]
+        for chunks in (prose, ["=== client.lua ===\n", "print('hi')\n"]):
+            with self.subTest(chunks=chunks[0]):
+                credits = self.reload_user().credits
+                ev, calls = self._build(FakeMessageStream(chunks))
+                self.assertEqual(calls, 2)
+                self.assertEqual(ev[-1]["type"], "done")
+                self.assertEqual(self.reload_user().credits, credits - 1)
+                self.cid = self.create()["id"]   # the next build is a first build again
+
+
 if __name__ == "__main__":
     unittest.main()
