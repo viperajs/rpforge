@@ -53,15 +53,17 @@ _DISPLAY_SIGNALS = (
     r"thirst bar", r"voice indicator", r"radio indicator", r"scoreboard",
 )
 
+# _compile allows a plural "s"; a plural in "ies" is spelled out ("deliveries"
+# matched nothing, so "pizza deliveries with a HUD" was DISPLAY-ONLY).
 _ECONOMIC_SIGNALS = (
     r"shop", r"store", r"market", r"sell(?:ing|s)?", r"buy(?:ing|s)?",
-    r"purchase", r"price", r"cost", r"pay(?:out|check|ment)?", r"salary",
+    r"purchase", r"price", r"cost", r"pay(?:out|check|ment)?", r"salar(?:y|ies)",
     r"wage", r"money", r"cash", r"bank", r"black money", r"dirty money",
-    r"launder", r"heist", r"rob(?:bery|bing)?", r"steal(?:ing)?", r"theft",
+    r"launder", r"heist", r"rob(?:bery|beries|bing)?", r"steal(?:ing)?", r"theft",
     r"drug", r"weed", r"cocaine", r"meth", r"lsd", r"dealer", r"dealing",
-    r"casino", r"gambl(?:e|ing)", r"lottery", r"bet(?:ting)?",
-    r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
-    r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
+    r"casino", r"gambl(?:e|ing)", r"lotter(?:y|ies)", r"bet(?:ting)?",
+    r"trade", r"trading", r"auction", r"econom(?:y|ies)", r"reward", r"bount(?:y|ies)",
+    r"fishing", r"hunting", r"mining", r"farming", r"deliver(?:y|ies)", r"trucking",
     r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice", r"fee",
     # Civilian jobs pay their workers, so they are economic whatever UI they
     # mention: "gopostal job with nui tablet" was UTILITY and "garbage job with
@@ -74,7 +76,7 @@ _ECONOMIC_SIGNALS = (
     r"deliver(?:ing|ed|s)?", r"garbage", r"sanitation", r"trash", r"rubbish", r"recycl(?:e|ing)",
     r"taxi", r"cab ?driver", r"cabbie", r"rideshare", r"chauffeur",
     r"bus (?:job|driver|route)", r"trucker", r"truck driver",
-    r"lumberjack", r"logging (?:job|camp|truck)", r"wood ?cutt(?:er|ing)", r"miner", r"quarry",
+    r"lumberjack", r"logging (?:job|camp|truck)", r"wood ?cutt(?:er|ing)", r"miner", r"quarr(?:y|ies)",
     r"fisherm[ae]n", r"hunter", r"farmer", r"paper ?boy", r"hot ?dog (?:job|stand|vendor|cart)",
     r"vineyard", r"salvage", r"janitor", r"billing", r"paid",
 )
@@ -174,7 +176,7 @@ _SERVER_RECORD_RE = _compile(_SERVER_RECORD_SIGNALS)
 # These can be values displayed by a HUD; naming them does not move funds.
 _DISPLAY_VALUE_SIGNALS = {
     r"money", r"cash", r"bank", r"black money", r"dirty money",
-    r"salary", r"wage",
+    r"salar(?:y|ies)", r"wage",
 }
 _ECONOMIC_ACTIVITY_RE = _compile(
     signal for signal in _ECONOMIC_SIGNALS if signal not in _DISPLAY_VALUE_SIGNALS

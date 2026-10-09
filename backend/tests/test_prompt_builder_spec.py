@@ -101,6 +101,17 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(classify_resource_type("package tracker HUD"), DISPLAY_ONLY)
         self.assertEqual(classify_resource_type("job center menu where players pick a job"), UTILITY)
 
+    def test_a_plural_in_ies_is_the_signal_too(self):
+        """A trailing "s" was the only plural: "pizza deliveries with a HUD
+        tracker" matched no economic word, so its HUD made it DISPLAY-ONLY,
+        whose template bans a server.lua — the paid-job case the gopostal
+        audit fixed for the singular (2026-10-10)."""
+        for idea in ("pizza deliveries with a HUD tracker", "food deliveries with a route overlay",
+                     "make deliveries around the city for cash, with a HUD", "burgershot deliveries",
+                     "bank robberies with a timer HUD", "bounties on wanted players with a HUD",
+                     "lotteries with a winner notification", "quarries with a progress HUD"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
     def test_postal_and_logging_alone_are_not_paid_work(self):
         # "postal" alone is the map postcode a HUD shows, "logging" alone is
         # Discord logs: both were ECONOMIC signals.
@@ -630,6 +641,14 @@ class EndpointTest(unittest.TestCase):
 class BulgarianEndToEndTest(unittest.TestCase):
     """Task 2 + Task 3 together: a Bulgarian HUD request must come out as an
     English display-only spec — no items, no server validation."""
+
+    def test_bulgarian_deliveries_are_paid_work(self):
+        # "доставки" reaches the classifier as "deliveries" (the glossary's word).
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+        for idea in ("доставки на пици с HUD", "доставка на пици с HUD"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), ECONOMIC, f"{idea} -> {english}")
 
     def test_bulgarian_hud_request_classifies_display_only(self):
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
