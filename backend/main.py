@@ -1207,9 +1207,9 @@ def _stream_session(db: Session) -> Session:
     return Session(bind=db.get_bind(), autoflush=False)
 
 
-async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
-                        fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
-                        trial: bool = False, image_count: int = 0):
+def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
+                  fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
+                  trial: bool = False, image_count: int = 0) -> "_Relay":
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
     ('committed', None), ('done', result) — forwarding chunk/file_start as SSE
@@ -1265,7 +1265,11 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
     still go through. The session is closed when the run ends: nothing else
     returns its connection to the pool (about 40 finished chat streams once
-    exhausted it)."""
+    exhausted it).
+
+    Returns the body (_Relay); nothing runs until it is first read. A body
+    closed before that — Starlette cancelled the response before it asked for
+    a first event — releases the hold there, as a cancelled run does."""
     queue: asyncio.Queue = asyncio.Queue()  # SSE strings for the client; then None, or what stopped the run
     committed = False
 
@@ -1361,28 +1365,68 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             if not reconciled:
                 # Cancelled before any terminal outcome. CancelledError is a
                 # BaseException — it bypasses the `except Exception` handlers
-                # above — so without this the gate's hold would leak. Release it
-                # and record the aborted run for stats.
-                try:
-                    db.rollback()
-                    user = db.get(User, user_id)
-                    _refund_credits(db, user, cost, trial=trial)
-                    _save_generation(db, user, gen_type, input_params, None,
-                                     credits_cost=0, model=fallback_model, usage=spent(),
-                                     image_count=image_count, stop_reason=spend.stop_reason())
-                except Exception:
-                    logger.exception("%s stream cleanup refund failed", gen_type)
-                if on_abort is not None:
-                    try:
-                        on_abort()
-                    except Exception:
-                        logger.exception("%s stream on_abort failed", gen_type)
-                        db.rollback()
+                # above — so without this the gate's hold would leak.
+                abandon(spent(), spend.stop_reason())
             try:
                 db.close()
             finally:
                 queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
 
+    def abandon(usage=None, stop_reason=None):
+        """A run that ends with no outcome: release the hold and record the
+        aborted run for stats."""
+        try:
+            db.rollback()
+            user = db.get(User, user_id)
+            _refund_credits(db, user, cost, trial=trial)
+            _save_generation(db, user, gen_type, input_params, None,
+                             credits_cost=0, model=fallback_model, usage=usage,
+                             image_count=image_count, stop_reason=stop_reason)
+        except Exception:
+            logger.exception("%s stream cleanup refund failed", gen_type)
+        if on_abort is not None:
+            try:
+                on_abort()
+            except Exception:
+                logger.exception("%s stream on_abort failed", gen_type)
+                db.rollback()
+
+    def never_started():
+        abandon()
+        db.close()
+
+    return _Relay(_relay_events(pipeline, queue, lambda: committed, gen_type), never_started)
+
+
+class _Relay:
+    """The SSE body of a paid stream (_sse_response): `gen` relays the run's
+    events. Closed before it was ever read — Starlette cancelled the response
+    before it asked for a first event, the client being gone by the time the
+    response's first send went through — nothing of the run ever ran, so
+    `never_started` releases its hold (until 2026-10-10 the credit was simply
+    gone, with no generation row)."""
+
+    def __init__(self, gen, never_started):
+        self._gen, self._never_started = gen, never_started
+        self._read = False
+
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        self._read = True
+        return self._gen.__anext__()
+
+    async def aclose(self):
+        never_read, self._read = not self._read, True
+        await self._gen.aclose()  # a generator closed unstarted never starts
+        if never_read:
+            self._never_started()
+
+
+async def _relay_events(pipeline, queue: asyncio.Queue, committed, gen_type: str):
+    """Run `pipeline` in a task of its own and relay what it puts in `queue`
+    (_sse_response)."""
     task = asyncio.create_task(pipeline())
     _STREAM_TASKS.add(task)
     task.add_done_callback(_STREAM_TASKS.discard)
@@ -1397,7 +1441,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         # Starlette cancelled it mid-send): only a run still before its commit
         # point is cancelled. Nothing here may await — Starlette's cancel scope
         # would cancel that again.
-        if not committed:
+        if not committed():
             task.cancel()
         elif not task.done():
             logger.info("%s stream: client left after the commit point, finishing on the server", gen_type)
@@ -1420,7 +1464,8 @@ class _SSEResponse(StreamingResponse):
     there: until then a paid run left while its code was still being written
     (_sse_response) went on to its commit point and was charged, and a free
     plan (_chat_plan_sse) recorded nothing (2026-10-10). Closing it here runs
-    the body's own finally at once — none of them awaits anything."""
+    the body's own finally at once — none of them awaits anything — and a paid
+    body never read at all releases its hold (_Relay)."""
 
     def __init__(self, body):
         super().__init__(body, media_type="text/event-stream", headers=_SSE_HEADERS)

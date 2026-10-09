@@ -398,6 +398,40 @@ class CommitPointTest(unittest.TestCase):
         asyncio.run(scenario())
         self.assert_charged_once()
 
+    def test_a_client_gone_before_the_first_event_is_refunded(self):
+        # Starlette cancels the response before it asks the body for anything
+        # when the client is gone by the time its first send (the headers) is
+        # waiting — the body never starts, so nothing of it ever ran to release
+        # the hold (2026-10-10): the credit was gone, with no generation row.
+        async def scenario():
+            from stream_client import SCOPE_2_3
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            pipeline = Pipeline(pause={"writing"})
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            got = []
+
+            async def receive():
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                await asyncio.sleep(0)            # a send is a real wait (the middleware's stream)
+                got.append(message)
+
+            await main._SSEResponse(body)({**SCOPE_2_3, "method": "POST", "path": "/", "raw_path": b"/",
+                                           "headers": []}, receive, send)
+            pipeline.release()
+            await settle()
+            return got, pipeline
+
+        got, pipeline = asyncio.run(scenario())
+        self.assertEqual([m for m in got if m.get("body")], [])
+        self.assertFalse(pipeline.finished)
+        self.assert_refunded()
+        self.assertEqual((self.aborted, self.finished), ([True], []))
+
     def test_no_client_gets_the_whole_first_draft_for_free(self):
         # Leave after every possible number of events: whoever saw the complete
         # first draft was charged, and every run was reconciled exactly once.
