@@ -1091,6 +1091,13 @@ def _refund_credits(db: Session, user: User, cost: int = 1, trial: bool = False)
     _sync_balance(db, user)
 
 
+def _failure(e: Exception, prefix: str = "AI generation failed") -> str:
+    """"AI generation failed: <reason>." with one period, whether or not the
+    reason ends with its own: a validation error is a sentence, and the chat
+    showed "...of your own.. No credit was charged."."""
+    return f"{prefix}: {str(e).rstrip('. ')}."
+
+
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
                     model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1,
                     trial: bool = False, stop_reason: Optional[str] = None):
@@ -1329,7 +1336,7 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
                              credits_cost=cost, model=e.model, usage=spent(e.usage), trial=trial,
                              image_count=image_count, stop_reason=spend.stop_reason())
             reconciled = True
-            message = f"AI generation failed: {e}. No credit was charged."
+            message = f"{_failure(e)} No credit was charged."
             send(_sse({"type": "error", "message": message, **_finish(None, message)}))
         except asyncio.CancelledError as e:
             # The client left before the commit point (the relay below cancels
@@ -1509,7 +1516,7 @@ async def gen_script(
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
-                        f"AI generation failed: {e}.", model=e.model, usage=spend.usage() or e.usage,
+                        _failure(e), model=e.model, usage=spend.usage() or e.usage,
                         cost=cost, trial=trial, stop_reason=spend.stop_reason())
     except Exception:
         logger.exception("script generation failed")
@@ -1578,7 +1585,7 @@ async def gen_script_chat(
             None, credits_cost=cost, model=e.model, usage=spend.usage() or e.usage, trial=trial,
             stop_reason=spend.stop_reason(),
         )
-        raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
+        raise HTTPException(status_code=500, detail=f"{_failure(e)} No credit was charged.")
     except Exception:
         logger.exception("script chat generation failed")
         _fail_no_charge(
@@ -1730,7 +1737,7 @@ async def _run_convert(
         output = await convert_script(code, from_framework, to_framework, model=model)
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
-                        f"AI generation failed: {e}.", model=e.model, usage=spend.usage() or e.usage,
+                        _failure(e), model=e.model, usage=spend.usage() or e.usage,
                         cost=cost, trial=trial, stop_reason=spend.stop_reason())
     except Exception:
         logger.exception("convert generation failed")
@@ -2005,7 +2012,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
             db.rollback()
             unstarted_outage = not started and not isinstance(e, UnusableOutputError)
             if isinstance(e, UnusableOutputError):
-                text = f"Planning failed: {e}. Plans are free — nothing was charged."
+                text = f"{_failure(e, 'Planning failed')} Plans are free — nothing was charged."
             else:
                 logger.exception("chat plan failed")
                 text = "Planning failed. Plans are free — nothing was charged. Please try again."

@@ -194,6 +194,22 @@ class StreamEndpointTest(unittest.TestCase):
         g = self.db.query(Generation).one()
         self.assertEqual(g.credits_charged, 0)
 
+    def test_a_failure_that_ends_a_sentence_reads_once(self):
+        """Validation errors end with a period ("...a neutral placeholder name
+        of your own."), and the message added another: "own.. No credit was
+        charged." in the chat."""
+        async def failing(*a, **kw):
+            yield "chunk", "x"
+            raise ai_generator.UnusableOutputError(
+                "the generated code failed validation after the correction attempt — client.lua: use X.",
+                usage={"output_tokens": 5}, model="claude-sonnet-5-5")
+
+        with mock.patch.object(main, "stream_generate_script", failing):
+            res = self.client.post("/generate/script/stream", json={"description": "a hud", "framework": "QBCore"})
+        self.assertEqual(parse_sse(res.text)[-1]["message"],
+                         "AI generation failed: the generated code failed validation after the correction attempt "
+                         "— client.lua: use X. No credit was charged.")
+
     def test_insufficient_credits_blocks_before_stream_opens(self):
         self.user.credits = 0
         self.db.commit()
