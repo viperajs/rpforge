@@ -100,10 +100,14 @@ _SERVER_RECORD_SIGNALS = (
     r"discord (?:logs?|logging|webhooks?)", r"webhook", r"logging", r"logger",
 )
 
-_JOB_SIGNALS = (
+# The services themselves — who a job tool is for, not what it does.
+_SERVICE_ROLES = (
     r"police", r"cop", r"officer", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
     r"medic", r"paramedic", r"doctor", r"hospital", r"mechanic",
     r"tow truck", r"towing", r"judge", r"lawyer", r"doj", r"prison guard",
+)
+
+_JOB_SIGNALS = _SERVICE_ROLES + (
     r"duty", r"on[- ]duty", r"badge", r"impound", r"arrest", r"jail",
     r"handcuff", r"cuff", r"ticket", r"fine", r"dispatch", r"mdt",
     r"job[- ]?(?:locked|gated|restricted)", r"whitelisted job",
@@ -162,9 +166,11 @@ _JOB_ACCESS_RE = re.compile(
 
 # Any other "<noun> job" (pilot job, vineyard job) is civilian work that pays
 # per task, like the list above. Not when the noun is a service job (police,
-# EMS: JOB-GATED, also as the end of "tow truck job"), a displayed value or a
-# determiner ("HUD showing your job", "cash bank job"), or the phrase is job
-# administration ("job center", "job grades").
+# EMS: JOB-GATED, also as the end of "tow truck job") or part of one ("police
+# cadet job", "ems duty toggle job"), a displayed value, a determiner or a
+# style word ("HUD showing your job", "cash bank job", "minimal job hud"),
+# someone's job ("the user's job"), or the phrase is job administration ("job
+# center", "job grades").
 _NOUN_JOB_RE = re.compile(
     r"\b([a-z][a-z'-]*)[- ]jobs?\b"
     r"(?![- ](?:cent(?:er|re)|listings?|lists?|board|selector|selection|creator|builder"
@@ -175,6 +181,13 @@ _NOUN_JOB_RE = re.compile(
 # Bulgarian word order puts the noun after the job: "работа за куриер" reaches
 # the classifier as "job for courier".
 _JOB_FOR_RE = re.compile(r"\bjobs?\s+for\s+(?:an?\s+|the\s+)?([a-z][a-z'-]*)", re.IGNORECASE)
+# A service role up to three words before "job" (not across "and", "with"…).
+_SERVICE_JOB_RE = re.compile(
+    r"(?<![\w])(?:" + "|".join(_SERVICE_ROLES) + r")s?"
+    r"(?:[ -]+(?!(?:and|or|but|with|without|for|of|to|in|on|at|by|from|plus|then|the|an?)\b)[a-z][a-z'-]*){0,3}"
+    r"[- ]jobs?$",
+    re.IGNORECASE,
+)
 
 _NOT_A_JOB_NOUN = frozenset("""
     a an the this that these those my your our their his her its any every each
@@ -191,15 +204,23 @@ _NOT_A_JOB_NOUN = frozenset("""
     standalone fivem framework legacy core server all everyone everybody anyone
     anybody people users admin admins staff moderator mod dev developer debug test
     testing members citizens civilians
+    user member citizen civilian person persons someone somebody target targets
+    employee employees individual
+    minimal minimalist minimalistic modern clean simple small big large tiny compact
+    custom fancy sleek basic cool pretty beautiful stylish elegant futuristic retro
+    animated detailed advanced improved better dynamic responsive premium
+    lightweight optimized colorful colourful realistic smooth unique transparent
 """.split())
 
 
 def _civilian_job(text: str) -> bool:
     for match in (*_NOUN_JOB_RE.finditer(text), *_JOB_FOR_RE.finditer(text)):
-        noun = re.sub(r"'s?$", "", match.group(1).lower())
-        if (len(noun) > 2 and noun not in _NOT_A_JOB_NOUN
+        word = match.group(1).lower()
+        noun = re.sub(r"'s?$", "", word)
+        if (len(noun) > 2 and noun == word and noun not in _NOT_A_JOB_NOUN
                 and not _JOB_RE.fullmatch(noun) and not _DISPLAY_RE.fullmatch(noun)
-                and not any(m.end() == match.end(1) for m in _JOB_RE.finditer(text))):
+                and not any(m.end() == match.end(1) for m in _JOB_RE.finditer(text))
+                and not _SERVICE_JOB_RE.search(text[:match.end()])):
             return True
     return False
 

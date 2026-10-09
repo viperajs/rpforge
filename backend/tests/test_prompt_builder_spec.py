@@ -138,6 +138,36 @@ class ClassificationTest(unittest.TestCase):
                 ("a job for everyone", UTILITY), ("admin job menu", UTILITY)):
             self.assertEqual(classify_resource_type(idea), rtype, idea)
 
+    def test_a_service_job_keeps_its_gate_with_a_word_before_job(self):
+        """Only a service word right before "job" kept it a job tool ("tow truck
+        job"): "police cadet job" read "cadet" as paid civilian work, and the
+        ECONOMIC template has no server-side job check — it even says not to
+        gate on the police job unless asked."""
+        for idea in ("police cadet job", "sheriff deputy job", "police armory job menu", "ems duty toggle job",
+                     "police training job", "ems revive job", "lspd armory job", "police evidence locker job",
+                     "police department job with armory", "mechanic repair job"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        # A service word elsewhere in the idea doesn't make a paid job a job tool.
+        for idea in ("pilot job with a police escort", "vineyard job, police get an alert on theft",
+                     "fine dining restaurant job"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_a_style_word_or_someones_job_is_not_a_paid_job(self):
+        """Any word before "job" counted as a kind of paid work: "minimal job
+        hud" got the ECONOMIC template (items, charges, distance checks) for a
+        HUD, and "admin command to change someone's job" lost the UTILITY
+        template's "who may run it" check."""
+        for idea in ("minimal job hud", "modern job hud", "clean job hud", "small job hud", "custom job hud",
+                     "simple job hud", "fancy job hud", "sleek job hud", "a nice compact job hud",
+                     "hud that shows the user's job", "hud that shows the citizen's job and grade",
+                     "scoreboard showing each person's job"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+        for idea in ("admin command to change someone's job", "admin command to set the target's job and grade",
+                     "a command to check an employee's job", "command to set a job for the user",
+                     "command to set someone's job"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        self.assertEqual(classify_requests(["minimal job hud", "just show cash"]), DISPLAY_ONLY)
+
     def test_owned_assets_are_stakes(self):
         # An inventory, garage or vehicle keys planned as DISPLAY-ONLY got no
         # server.lua and no database; "recreate this inventory" was a UTILITY
