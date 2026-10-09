@@ -1223,7 +1223,8 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     been streamed in full; the checks and the one correction retry come after
     it, silently. The generator runs in a task of its own (`pipeline`) that
     this body only relays, so a client that leaves before the commit point
-    cancels it — the model call stops, the hold is refunded and on_abort runs,
+    cancels it (serve this body with _SSEResponse, which closes it however the
+    response ends) — the model call stops, the hold is refunded and on_abort runs,
     as a closed tab always did — while one that leaves after it doesn't: the
     run finishes, is charged only when delivered, and on_finish saves it (the
     chat thread shows it on reload). Refunding that too gave code away: read
@@ -1391,10 +1392,11 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
                 raise item
             yield item
     finally:
-        # The run ended, or the client left (CancelledError at the await above,
-        # GeneratorExit at the yield): only a run still before its commit point
-        # is cancelled. Nothing here may await — Starlette's cancel scope would
-        # cancel that again.
+        # The run ended, or the client left (CancelledError at the await above;
+        # GeneratorExit at the yield, from _SSEResponse closing the body when
+        # Starlette cancelled it mid-send): only a run still before its commit
+        # point is cancelled. Nothing here may await — Starlette's cancel scope
+        # would cancel that again.
         if not committed:
             task.cancel()
         elif not task.done():
@@ -1402,6 +1404,32 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
 
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+
+
+class _SSEResponse(StreamingResponse):
+    """An SSE response that closes its body when it ends, however it ends.
+
+    Starlette (ASGI spec 2.3, as uvicorn serves it) ends a streaming response
+    whose client left by cancelling the task that sends it, wherever that task
+    is. Waiting for the body's next event, the CancelledError reaches the
+    body. In the middle of sending one — the BaseHTTPMiddleware layers make
+    every send a real wait, and a burst of model deltas queues several events
+    — it stays in Starlette's frame and the body is left suspended at its
+    yield, never closed; on spec 2.4 a send to a gone client raises and leaves
+    it the same way. Only the garbage collector finalised it, whenever it got
+    there: until then a paid run left while its code was still being written
+    (_sse_response) went on to its commit point and was charged, and a free
+    plan (_chat_plan_sse) recorded nothing (2026-10-10). Closing it here runs
+    the body's own finally at once — none of them awaits anything."""
+
+    def __init__(self, body):
+        super().__init__(body, media_type="text/event-stream", headers=_SSE_HEADERS)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.body_iterator.aclose()
 
 
 # ─── Generators ───────────────────────────────────────────────────────────────
@@ -1545,11 +1573,9 @@ async def gen_script_stream(
     cost = tier_credits(tier)
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
-    return StreamingResponse(
+    return _SSEResponse(
         _sse_response(events, _stream_session(db), current_user.id, "script", req.model_dump(), cost,
-                      fallback_model=model, trial=trial),
-        media_type="text/event-stream", headers=_SSE_HEADERS,
-    )
+                      fallback_model=model, trial=trial))
 
 
 @app.post("/generate/script/chat", tags=["generate"])
@@ -1776,11 +1802,9 @@ async def gen_convert_stream(
     cost = tier_credits(tier)
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
-    return StreamingResponse(
+    return _SSEResponse(
         _sse_response(events, _stream_session(db), current_user.id, "convert", req.model_dump(), cost,
-                      fallback_model=model, trial=trial),
-        media_type="text/event-stream", headers=_SSE_HEADERS,
-    )
+                      fallback_model=model, trial=trial))
 
 
 @app.post("/generate/convert/zip", tags=["generate"])
@@ -2243,8 +2267,7 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     extra = {"images": _image_payload(images)} if images else {}
     events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision,
                                          classify_from=classify_from, **extra)
-    return StreamingResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id),
-                             media_type="text/event-stream", headers=_SSE_HEADERS)
+    return _SSEResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id))
 
 
 def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optional[str], list]":
@@ -2357,11 +2380,9 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                                 _chat_on_finish(run_db, user.id, pending_id, "build"),
                                                 _chat_on_abort(run_db, pending_id))
-        return StreamingResponse(
+        return _SSEResponse(
             _sse_response(events, run_db, user.id, "script", input_params, cost, fallback_model=model,
-                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images)),
-            media_type="text/event-stream", headers=_SSE_HEADERS,
-        )
+                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images)))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         _release_turn_images(db, new_images, conv.id)
@@ -2397,12 +2418,10 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         input_params = {"conversation_id": conv.id, "from_framework": source,
                         "to_framework": req.framework, "chars": len(code), "note": note}
         run_db = _stream_session(db)
-        return StreamingResponse(
+        return _SSEResponse(
             _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial),
-            media_type="text/event-stream", headers=_SSE_HEADERS,
-        )
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -2463,12 +2482,10 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
                         "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
                         "error": error_text, "note": note}
         run_db = _stream_session(db)
-        return StreamingResponse(
+        return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial),
-            media_type="text/event-stream", headers=_SSE_HEADERS,
-        )
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise

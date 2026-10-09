@@ -34,14 +34,16 @@ class Pipeline:
     (after the second chunk: the model is still writing), `finishing` (after
     the last chunk, before the model's stream has ended) and `checks` (after
     the commit point). Elsewhere it yields to the event loop between events,
-    as network reads do."""
+    as network reads do — except for the `burst` chunks it writes back to back
+    after the second one (several deltas arriving in one read)."""
 
     GATES = ("writing", "finishing", "checks")
 
-    def __init__(self, pause=(), fail=False, model="claude-sonnet-5-5"):
+    def __init__(self, pause=(), fail=False, model="claude-sonnet-5-5", burst=0):
         self.pause = set(pause)
         self.fail = fail
         self.model = model
+        self.burst = burst
         self.gates = {}
         self.finished = False   # delivered its result
         self.cancelled = False  # stopped from outside (a cancelled model call)
@@ -63,6 +65,9 @@ class Pipeline:
                 yield "chunk", text
                 if text.startswith("=== "):
                     yield "file_start", {"name": text.strip("= \n"), "index": i // 2 + 1, "total": None}
+                if i == 1:
+                    for n in range(self.burst):
+                        yield "chunk", f"-- {n}\n"
                 await self._gate("writing" if i == 1 else "finishing" if i == len(FIRST_DRAFT) - 1 else None)
             yield "committed", None
             await self._gate("checks")
@@ -147,22 +152,54 @@ def text_of(items):
     return "".join(e["text"] for e in sse_events(items) if e["type"] == "chunk")
 
 
-async def leave(body, until, how):
-    """Read the SSE body until `until(received)` holds, then leave. `how`:
-    'close' — stop reading and close the body at its yield (what Starlette
-    leaves behind when the client goes while an event is being sent);
+SCOPE_2_3 = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+             "scheme": "http", "query_string": b"", "root_path": "", "client": ("127.0.0.1", 5555),
+             "server": ("127.0.0.1", 8000)}
+
+
+async def leave(target, until, how):
+    """Read an SSE response until `until(received)` holds, then leave.
+    `target` is the response an endpoint returned, or a body (what
+    main._sse_response returns), which is served the way main._SSEResponse
+    serves it. `how`:
+    'send' — the client goes while an event is being sent to it: that send
+    never returns and the next receive says the client left. Starlette (ASGI
+    spec 2.3, as uvicorn serves it) then cancels the task sending the
+    response right there and never closes the body itself, which stays
+    suspended at its yield until the response closes it — or the garbage
+    collector, much later;
     'cancel' — let the reader take everything already sent, then cancel it
     while it waits for the next event (what Starlette's cancel scope does when
-    the client goes between events). Returns the SSE strings received."""
+    the client goes between events).
+    Returns the SSE strings received."""
+    from starlette.responses import StreamingResponse
+
     received = []
-    if how == "close":
-        while not until(received):
-            try:
-                received.append(await body.__anext__())
-            except StopAsyncIteration:
-                break
-        await body.aclose()
+    if how == "send":
+        if isinstance(target, StreamingResponse):
+            response = target
+        else:
+            import main
+            response = main._SSEResponse(target)
+        gone = asyncio.Event()
+
+        async def receive():
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] != "http.response.body" or not message.get("body"):
+                return
+            received.append(message["body"].decode())
+            if until(received):
+                gone.set()
+                await asyncio.Event().wait()  # a client that stopped reading
+
+        await asyncio.wait_for(response({**SCOPE_2_3, "method": "POST", "path": "/", "raw_path": b"/",
+                                         "headers": []}, receive, send), 10)
         return received
+
+    body = target.body_iterator if isinstance(target, StreamingResponse) else target
 
     async def read():
         async for item in body:
@@ -196,19 +233,21 @@ async def settle():
     raise AssertionError("tasks still running")
 
 
-async def asgi_post(app, path, payload, until):
+async def asgi_post(app, path, payload, until, how="cancel"):
     """POST `payload` to `path` through the whole ASGI app as uvicorn serves it
     (ASGI spec 2.3, so Starlette watches for the client leaving), read the SSE
-    events until `until(received)` holds, then disconnect. Returns the SSE
-    strings received and the app call's task, which ends once FastAPI has torn
-    the request down (get_db's finally included)."""
+    events until `until(received)` holds, then disconnect — between events
+    (`how="cancel"`: every send returns, the next receive says the client
+    left), or while an event is being sent (`how="send"`: the send that
+    delivered it stays blocked, as for a client that stopped reading, until
+    the returned `release()` lets it and every later send through). Returns
+    the SSE strings received, the app call's task, which ends once FastAPI has
+    torn the request down (get_db's finally included), and `release`."""
     body = json.dumps(payload).encode()
-    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
-             "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
-             "root_path": "", "client": ("127.0.0.1", 5555), "server": ("127.0.0.1", 8000),
+    scope = {**SCOPE_2_3, "method": "POST", "path": path, "raw_path": path.encode(),
              "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json"),
                          (b"content-length", str(len(body)).encode())]}
-    sent, gone, received = [False], asyncio.Event(), []
+    sent, gone, released, received = [False], asyncio.Event(), asyncio.Event(), []
 
     async def receive():
         if not sent[0]:
@@ -218,8 +257,14 @@ async def asgi_post(app, path, payload, until):
         return {"type": "http.disconnect"}
 
     async def send(message):
+        if gone.is_set():
+            await released.wait()
+            return
         if message["type"] == "http.response.body":
             received.extend(f"{part}\n\n" for part in message.get("body", b"").decode().split("\n\n") if part)
+            if how == "send" and until(received):
+                gone.set()
+                await released.wait()
 
     call = asyncio.ensure_future(app(scope, receive, send))
     for _ in range(10_000):
@@ -228,5 +273,7 @@ async def asgi_post(app, path, payload, until):
         await asyncio.sleep(0)
     else:
         raise AssertionError(f"the client never got what it waited for: {received}")
-    gone.set()
-    return received, call
+    if how == "cancel":
+        gone.set()
+        released.set()
+    return received, call, released.set

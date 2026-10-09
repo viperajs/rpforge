@@ -337,7 +337,7 @@ class CommitPointTest(unittest.TestCase):
         self.assertEqual(self.aborted, [])
 
     def test_leaving_while_the_code_is_written_cancels_and_refunds(self):
-        for how in ("close", "cancel"):
+        for how in ("send", "cancel"):
             with self.subTest(how=how):
                 self.setUp()
                 pipeline = Pipeline(pause={"writing"})
@@ -349,7 +349,7 @@ class CommitPointTest(unittest.TestCase):
                 self.assertEqual((self.aborted, self.finished), ([True], []))
 
     def test_leaving_after_the_code_is_written_finishes_and_charges_once(self):
-        for how in ("close", "cancel"):
+        for how in ("send", "cancel"):
             with self.subTest(how=how):
                 self.setUp()
                 pipeline = Pipeline(pause={"checks"})
@@ -359,7 +359,7 @@ class CommitPointTest(unittest.TestCase):
                 self.assert_charged_once()
 
     def test_a_failure_after_the_commit_point_is_refunded(self):
-        for how in ("close", "cancel"):
+        for how in ("send", "cancel"):
             with self.subTest(how=how):
                 self.setUp()
                 pipeline = Pipeline(pause={"checks"}, fail=True)
@@ -402,12 +402,12 @@ class CommitPointTest(unittest.TestCase):
         # Leave after every possible number of events: whoever saw the complete
         # first draft was charged, and every run was reconciled exactly once.
         self.setUp()
-        whole = self.run_stream(Pipeline(), lambda r: False, "close")
+        whole = self.run_stream(Pipeline(), lambda r: False, "send")
         self.assertEqual(sse_events(whole)[-1]["type"], "done")
         for k in range(1, len(whole)):
             with self.subTest(events_read=k):
                 self.setUp()
-                got = self.run_stream(Pipeline(), lambda r, k=k: len(r) >= k, "close")
+                got = self.run_stream(Pipeline(), lambda r, k=k: len(r) >= k, "send")
                 gen = self.db.query(Generation).one()
                 self.assertEqual(self.credits(), 5 - gen.credits_charged)
                 self.assertEqual(len(self.finished) + len(self.aborted), 1)
@@ -491,7 +491,7 @@ class RequestSessionTest(unittest.TestCase):
 
         async def scenario():
             with mock.patch.object(main, "stream_generate_script", pipeline.events):
-                got, call = await asgi_post(main.app, path, payload, lambda r: text_of(r) == FULL_TEXT)
+                got, call, _ = await asgi_post(main.app, path, payload, lambda r: text_of(r) == FULL_TEXT)
                 self.assertEqual(text_of(got), FULL_TEXT)
                 for _ in range(1000):
                     if self.torn_down.is_set():
@@ -537,6 +537,119 @@ class RequestSessionTest(unittest.TestCase):
             {"action": "build", "text": "a drug lab with three stations", "framework": "QBCore",
              "model": "standard", "expected_credits": 1}))
         self.assertEqual(msgs[-1].kind, "build")
+
+
+class LeftMidSendTest(unittest.TestCase):
+    """A client that leaves while an event is being sent to it (2026-10-10),
+    through the whole app. Starlette then cancels the task sending the
+    response inside that send and never closes the body: the relay stayed
+    suspended at its yield, so its "cancel a run before the commit point"
+    never ran, and the run went on to charge a build the client had left
+    while it was still being written — unless the garbage collector happened
+    to finalise the relay first (disabled here, so it can't rescue the run).
+    Every paid stream's response closes its body itself."""
+
+    PATHS = {
+        "/generate/script/stream": ("stream_generate_script",
+                                    {"description": "a drug lab", "framework": "QBCore", "model": "standard"}),
+        "/convert/stream": ("stream_convert_script",
+                            {"code": "local x = 1", "from_framework": "ESX", "to_framework": "QBCore"}),
+        "chat build": ("stream_generate_script",
+                       {"action": "build", "text": "a drug lab with three stations", "framework": "QBCore",
+                        "model": "standard", "expected_credits": 1}),
+    }
+
+    def setUp(self):
+        import gc
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/left.db", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
+        db = self.Session()
+        user = User(email="left@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        self.user_id = user.id
+        conv = Conversation(user_id=user.id, framework="QBCore", tier="standard")
+        db.add(conv)
+        db.commit()
+        self.cid = conv.id
+        db.close()
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        def current_user(db=Depends(get_db)):
+            return db.get(User, self.user_id)
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+        self.gc_was_enabled = gc.isenabled()
+        gc.disable()
+
+    def tearDown(self):
+        import gc
+        if self.gc_was_enabled:
+            gc.enable()
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.tmp.cleanup()
+
+    def leave_mid_send(self, name):
+        stream, payload = self.PATHS[name]
+        path = f"/chat/conversations/{self.cid}/message" if name == "chat build" else name
+        # More events at once than the middleware layers in front of the
+        # response take in while the client isn't reading: the response's
+        # task is in the middle of a send when Starlette cancels it.
+        pipeline = Pipeline(pause={"writing"}, burst=12)
+
+        async def scenario():
+            with mock.patch.object(main, stream, pipeline.events):
+                got, call, release = await asgi_post(main.app, path, payload, lambda r: text_of(r) != "",
+                                                     how="send")
+                for _ in range(200):          # Starlette notices the client left
+                    if pipeline.cancelled:
+                        break
+                    await asyncio.sleep(0)
+                pipeline.release()            # a run nobody stopped writes on, to its commit point
+                for _ in range(200):
+                    await asyncio.sleep(0)
+                release()
+                await asyncio.wait_for(call, 10)
+                await settle()
+            return got
+
+        got = asyncio.run(scenario())
+        self.assertNotEqual(text_of(got), FULL_TEXT)
+        return pipeline
+
+    def test_leaving_while_an_event_is_sent_cancels_the_run_and_refunds(self):
+        for name in self.PATHS:
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                pipeline = self.leave_mid_send(name)
+                self.assertTrue(pipeline.cancelled, "the model call went on after the client left")
+                self.assertFalse(pipeline.finished)
+                db = self.Session()
+                try:
+                    self.assertEqual(db.get(User, self.user_id).credits, 5)
+                    gen = db.query(Generation).one()
+                    self.assertEqual((gen.credits_charged, gen.output), (0, None))
+                    if name == "chat build":
+                        last = db.query(ChatMessage).order_by(ChatMessage.id.desc()).first()
+                        self.assertEqual(last.kind, "error")
+                        self.assertIn("cancelled", last.content)
+                finally:
+                    db.close()
 
 
 class CommitMarkerTest(unittest.TestCase):
@@ -686,7 +799,7 @@ class SpendRecordedTest(unittest.TestCase):
         self.assertEqual(self.recorded(), plus(FINAL_USAGE, START_USAGE))
 
     def test_leaving_before_the_commit_point_records_what_was_spent(self):
-        for how in ("close", "cancel"):
+        for how in ("send", "cancel"):
             with self.subTest(how=how):
                 self.setUp()
                 pause = asyncio.Event()

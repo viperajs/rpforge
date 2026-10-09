@@ -1138,7 +1138,7 @@ class ChatCommitPointTest(ChatEndpointBase):
             with mock.patch.object(main, stream, pipeline.events):
                 response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
             self.db.close()                      # the request's session; the run writes through its own
-            await leave(response.body_iterator, until, how)
+            await leave(response, until, how)
             pipeline.release()
             await settle()
         asyncio.run(scenario())
@@ -1147,7 +1147,7 @@ class ChatCommitPointTest(ChatEndpointBase):
         return self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
 
     def test_leaving_after_the_code_is_written_still_lands_in_the_chat(self):
-        for how in ("cancel", "close"):
+        for how in ("cancel", "send"):
             with self.subTest(how=how):
                 self.setUp()
                 self.seed_plan()
@@ -1164,16 +1164,22 @@ class ChatCommitPointTest(ChatEndpointBase):
                 self.assertTrue(last["files"])
 
     def test_leaving_while_the_code_is_written_cancels_the_build(self):
-        self.seed_plan()
-        pipeline = Pipeline(pause={"writing"})
-        self.leave(pipeline, lambda r: text_of(r) != "")
-        self.assertTrue(pipeline.cancelled)
-        self.assertEqual(self.reload_user().credits, 5)
-        self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
-        msgs = chat_store.messages_for(self.db, self.cid)
-        self.assertIsNone(chat_store.running_message(msgs))
-        self.assertEqual(msgs[-1].kind, "error")
-        self.assertIn("cancelled", msgs[-1].content)
+        # "send": the client went while an event was being sent to it, which
+        # Starlette ends without closing the body (2026-10-10) — the build
+        # went on to its commit point and was charged, the thread got it.
+        for how in ("cancel", "send"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.seed_plan()
+                pipeline = Pipeline(pause={"writing"})
+                self.leave(pipeline, lambda r: text_of(r) != "", how=how)
+                self.assertTrue(pipeline.cancelled)
+                self.assertEqual(self.reload_user().credits, 5)
+                self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertIsNone(chat_store.running_message(msgs))
+                self.assertEqual(msgs[-1].kind, "error")
+                self.assertIn("cancelled", msgs[-1].content)
 
     def test_a_check_failing_after_the_client_left_is_refunded_in_the_chat(self):
         self.seed_plan()
@@ -1204,7 +1210,7 @@ class PlanSpendTest(ChatEndpointBase):
         return gen, json.loads(gen.token_usage) if gen.token_usage else None
 
     def test_a_plan_left_mid_stream_records_what_was_spent(self):
-        for how in ("close", "cancel"):
+        for how in ("send", "cancel"):
             with self.subTest(how=how):
                 self.setUp()
                 pause = asyncio.Event()
@@ -1214,7 +1220,11 @@ class PlanSpendTest(ChatEndpointBase):
                     req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
                     response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
                     self.db.close()
-                    await leave(response.body_iterator, lambda r: text_of(r) != "", how)
+                    await leave(response, lambda r: text_of(r) != "", how)
+                    # Recorded once the response has ended — not whenever the
+                    # garbage collector gets to a plan Starlette left
+                    # suspended mid-send (2026-10-10).
+                    self.assertEqual(self.plan_row()[1], START_USAGE)
                     pause.set()
                     await settle()
 
