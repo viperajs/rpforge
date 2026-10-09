@@ -117,6 +117,18 @@ class DetectNeedsTest(unittest.TestCase):
         self.assertIsNone(needs["nui"])
         self.assertIsNone(needs["database"])
 
+    def test_newest_requested_change_about_a_ui_decides(self):
+        # A Plan-off build of "/heal command only, no ui" plus a change asking
+        # for a menu was told "No NUI needed — do not generate html/ files".
+        spec = f"/heal command only, no ui\n\n{REQUESTED_CHANGE} add a menu to pick the target"
+        self.assertTrue(detect_needs(spec)["nui"])
+        self.assertTrue(ai_generator.wants_nui_design(spec))
+        hints = preprocess_description(spec, "QBCore")["hints"]
+        self.assertFalse(any(h.startswith("No NUI needed") for h in hints), hints)
+        self.assertFalse(detect_needs(f"a heal menu\n\n{REQUESTED_CHANGE} drop the menu, no ui")["nui"])
+        # A change that says nothing about a UI leaves the spec's word standing.
+        self.assertFalse(detect_needs(f"/heal command only, no ui\n\n{REQUESTED_CHANGE} 30 second cooldown")["nui"])
+
 
 # Lines of a real plan (2026-10-08, an inventory built from a screenshot): its
 # "in memory" refused the paid build for using the oxmysql it planned.

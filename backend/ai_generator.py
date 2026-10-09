@@ -22,7 +22,7 @@ from typing import Optional, Sequence
 from dotenv import load_dotenv
 
 from bg_translate import to_english
-from script_preprocess import preprocess_description
+from script_preprocess import latest_nui_need, preprocess_description
 from script_validator import (
     validate_script_files, has_usable_files,
     find_incomplete_files, find_missing_manifest_files, manifest_references,
@@ -159,7 +159,7 @@ _PLAN_REVISION_TEMPLATE = (
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
                   revision: Optional[str] = None,
                   classify_from: "Optional[list[str]]" = None,
-                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, str]":
+                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, Optional[str]]":
     """Anthropic kwargs for one Prompt Builder call. A revision appends the
     current plan plus the requested change to the user turn.
 
@@ -168,20 +168,30 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     never from the planner's own prose. Read together, "add a HUD" can't turn an
     economic script display-only (its money words are still there), while "add
     payments" does lift a display-only HUD to the economic template — which,
-    unlike DISPLAY-ONLY, requires server-side validation."""
+    unlike DISPLAY-ONLY, requires server-side validation. A revision never
+    ranks the type below the idea alone, nor below the type the current plan
+    states on its first line. That line is the planner's: when a turn has
+    screenshots and its words match no type at all, the planner, which sees
+    them, picks the type (the third value is then None)."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
-    resource_type = spec.classify_resource_type("\n".join(texts))
+    floor = spec.plan_resource_type(previous_plan)
+    resource_type = spec.classify_requests(texts, floor)
+    if resource_type is None and not images:
+        resource_type = spec.UTILITY
     user = spec.build_user_message(bg["text"], framework, resource_type)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
     # A plan for a resource with an on-screen UI also fixes its look (a
     # "Look & feel" block the user can change for free before paying for a
-    # build). When the idea and revisions say nothing either way, the current
-    # plan decides, so revising a UI plan keeps its block.
-    nui = _needs_nui("\n".join(texts))
+    # build). The newest message that says anything about a UI decides; when
+    # none does, the idea's kind (an inventory has one) and then the current
+    # plan, so revising a UI plan keeps its block.
+    nui = latest_nui_need(texts)
+    if nui is None:
+        nui = _needs_nui("\n".join(texts))
     if nui is None:
         nui = bool(_needs_nui(previous_plan or ""))
     if images:
@@ -191,21 +201,35 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     kwargs = dict(
         model=PLAN_MODEL,
         max_tokens=PLAN_MAX_TOKENS,
-        system=spec.build_system_prompt(resource_type, framework, nui=nui),
+        system=(spec.build_system_prompt(resource_type, framework, nui=nui) if resource_type
+                else spec.build_choice_system_prompt(framework, nui=nui)),
         messages=[{"role": "user", "content": _with_images(user, images)}],
     )
     return kwargs, bg, resource_type
 
 
+def _states_type(resource_type: Optional[str], previous_plan: Optional[str]) -> bool:
+    """Whether a plan opens with its "Resource type:" line, the floor of every
+    later revision: the planner picked the type, or the plan it revises
+    stated one."""
+    return resource_type is None or _prompt_builder_spec().plan_resource_type(previous_plan) is not None
+
+
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: str) -> dict:
+                 bg: dict, resource_type: Optional[str], type_line: bool = False) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
     if not raw or stop_reason == "max_tokens":
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                   usage=usage, model=PLAN_MODEL)
+    prompt = spec.ensure_output_format(raw)
+    # The type line is Python's once Python decided the type (a revision may
+    # have moved it up); the planner's pick is read from the line it wrote.
+    resource_type = resource_type or spec.plan_resource_type(prompt)
+    if type_line and resource_type:
+        prompt = spec.with_type_line(prompt, resource_type)
     result = {
-        "prompt": spec.ensure_output_format(raw), "framework": framework,
+        "prompt": prompt, "framework": framework,
         "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
         "model": PLAN_MODEL, "usage": usage,
     }
@@ -221,7 +245,7 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
     kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
     response = await _get_anthropic_client().messages.create(**kwargs)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
-                        framework, bg, resource_type)
+                        framework, bg, resource_type, _states_type(resource_type, previous_plan))
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
@@ -241,7 +265,7 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
             yield "chunk", delta
         resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
-                               framework, bg, resource_type)
+                               framework, bg, resource_type, _states_type(resource_type, previous_plan))
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────

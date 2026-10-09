@@ -140,7 +140,7 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
 });
 
 function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null }) {
-  const { body, tail } = splitPlan(m.content);
+  const { head, body, tail } = splitPlan(m.content);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
   // Building a plan in another framework than its text is written for is
@@ -182,7 +182,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 type="button"
                 className="btn-primary btn-sm"
                 disabled={!actions.canGenerate || !!planFw || (editing && draft.trim().length < 3)}
-                onClick={() => actions.onGenerate(editing && draft.trim() !== body ? joinPlan(draft, tail) : undefined)}
+                onClick={() => actions.onGenerate(editing && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined)}
               >
                 <Icon name="sparkles" /> {actions.generateLabel}
               </button>

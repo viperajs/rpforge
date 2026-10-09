@@ -69,6 +69,163 @@ class PlanLookAndFeelTests(unittest.TestCase):
                              classify_from=['A /heal command', 'make the cooldown 30 seconds'])
         self.assertIn('Look & feel', system)
 
+    def test_the_newest_message_about_a_ui_decides(self):
+        # An early "no ui" used to win forever: the menu the user asked for
+        # next was planned with no Look & feel.
+        plan = 'Framework: ESX. /heal heals the nearest player. No UI.'
+        system = self.system('/heal command only, no ui', previous_plan=plan,
+                             revision='add a menu to pick the target',
+                             classify_from=['/heal command only, no ui', 'add a menu to pick the target'])
+        self.assertIn('Look & feel', system)
+        # ... and a later "no ui" takes it away again.
+        system = self.system('heal menu', previous_plan='Framework: ESX. A heal menu.\nLook & feel:\n- ...',
+                             revision='drop the menu, no ui, just /heal',
+                             classify_from=['heal menu', 'drop the menu, no ui, just /heal'])
+        self.assertNotIn('Look & feel', system)
+        # A revision that says nothing about a UI leaves the earlier word standing.
+        system = self.system('/heal command only, no ui', previous_plan=plan,
+                             revision='make the cooldown 30 seconds',
+                             classify_from=['/heal command only, no ui', 'make the cooldown 30 seconds'])
+        self.assertNotIn('Look & feel', system)
+
+
+SHOP_SCREENSHOT = [{'media_type': 'image/jpeg', 'data': b'\xff\xd8\xff\xe0'}]
+
+
+class PlanTypeTests(unittest.TestCase):
+    """Which template a plan gets: a revision never moves the type below the
+    idea's, and a screenshot whose words name no type lets the planner pick."""
+
+    def plan(self, idea, **kw):
+        kwargs, _, _ = ai._plan_request(idea, kw.pop('framework', 'QBCore'), **kw)
+        return kwargs
+
+    def revise(self, requests, previous_plan='Framework: QBCore. A plan.', **kw):
+        return self.plan(requests[0], previous_plan=previous_plan, revision=requests[-1],
+                         classify_from=requests, **kw)['system']
+
+    def test_a_revision_never_drops_below_the_idea(self):
+        # Read together, each pair was DISPLAY-ONLY: the MDT lost its job
+        # check, the inventory its server.lua, the command its server side.
+        for requests, label in ((['police MDT', 'add a clock in the corner'], 'JOB-GATED'),
+                                (['custom inventory system with stashes', 'add a weight indicator'], 'ECONOMIC'),
+                                (['/report command', 'add a toast notification'], 'UTILITY')):
+            system = self.revise(requests)
+            self.assertIn(f'RESOURCE TYPE: {label}', system, requests)
+            self.assertNotIn('RESOURCE TYPE: DISPLAY-ONLY', system, requests)
+
+    def test_a_revision_still_moves_the_type_up(self):
+        self.assertIn('RESOURCE TYPE: ECONOMIC', self.revise(['custom hud', 'add a button to buy upgrades for $500']))
+        self.assertIn('RESOURCE TYPE: JOB-GATED', self.revise(['police HUD', 'make it police-only']))
+        # An idea that names no type sets no floor.
+        self.assertIn('RESOURCE TYPE: DISPLAY-ONLY',
+                      self.revise(['something cool for my server', 'make it a speedometer HUD']))
+
+    def test_a_screenshot_with_no_type_in_its_words_lets_the_planner_pick(self):
+        for idea in ('make this for my server', 'rebuild this ui for my server',
+                     'make this exactly like the picture'):
+            kwargs = self.plan(idea, images=SHOP_SCREENSHOT)
+            system = kwargs['system']
+            for label in ('DISPLAY-ONLY', 'ECONOMIC', 'JOB-GATED', 'UTILITY'):
+                self.assertIn(f'RESOURCE TYPE: {label}', system, idea)
+            self.assertIn('"Resource type: <TYPE>"', system, idea)
+            self.assertNotIn('has already been decided for you', system, idea)
+            self.assertIn('Look & feel', system, idea)
+            turn = kwargs['messages'][0]['content'][-1]['text']
+            self.assertNotIn('already classified', turn, idea)
+
+    def test_words_that_name_a_type_still_decide_with_a_screenshot(self):
+        system = self.plan('make this shop for my server', images=SHOP_SCREENSHOT)['system']
+        self.assertIn('RESOURCE TYPE: ECONOMIC', system)
+        self.assertNotIn('RESOURCE TYPE: UTILITY', system)
+        self.assertNotIn('"Resource type: <TYPE>"', system)
+
+    def test_without_a_screenshot_nothing_changes(self):
+        spec = ai._prompt_builder_spec()
+        kwargs = self.plan('make this for my server')
+        self.assertEqual(kwargs['system'], spec.build_system_prompt(spec.UTILITY, 'QBCore', nui=False))
+        self.assertIn('already classified — use this template): UTILITY', kwargs['messages'][0]['content'])
+
+    def test_a_revision_keeps_the_type_the_planner_picked(self):
+        plan = 'Resource type: ECONOMIC\nFramework: QBCore. A corner shop with a cart and a pay button.'
+        for images in (SHOP_SCREENSHOT, None):
+            system = self.revise(['make this for my server', 'add a clock in the corner'],
+                                 previous_plan=plan, images=images)
+            self.assertIn('RESOURCE TYPE: ECONOMIC', system)
+            self.assertNotIn('RESOURCE TYPE: DISPLAY-ONLY', system)
+            self.assertNotIn('"Resource type: <TYPE>"', system)
+        # Words that rank higher still move it up.
+        hud = 'Resource type: DISPLAY-ONLY\nFramework: QBCore. A status HUD.'
+        self.assertIn('RESOURCE TYPE: ECONOMIC',
+                      self.revise(['make this for my server', 'add a button to buy armor'], previous_plan=hud))
+
+
+class _Stream:
+    def __init__(self, text):
+        self._text = text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def text_stream(self):
+        async def gen():
+            yield self._text
+        return gen()
+
+    async def get_final_message(self):
+        return SimpleNamespace(stop_reason='end_turn', usage=SimpleNamespace(
+            input_tokens=10, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+
+class PlanTypeLineTests(unittest.TestCase):
+    """What a plan stores: the planner's pick on its first line, and on later
+    revisions the type Python decided, so the floor reads back right."""
+
+    def stored(self, text, idea='make this for my server', **kw):
+        client = SimpleNamespace(messages=SimpleNamespace(stream=lambda **_: _Stream(text)))
+
+        async def run():
+            events = [e async for e in ai.stream_expand_script_prompt(idea, 'QBCore', **kw)]
+            return events[-1][1]
+        with patch.object(ai, '_get_anthropic_client', return_value=client):
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(run())
+            finally:
+                loop.close()
+
+    def test_the_planners_pick_is_stored_on_the_first_line(self):
+        result = self.stored('**Resource type:** economic\nFramework: QBCore. A corner shop with a cart.',
+                             images=SHOP_SCREENSHOT)
+        self.assertTrue(result['prompt'].startswith('Resource type: ECONOMIC\nFramework: QBCore. A corner shop'))
+        self.assertEqual(result['resource_type'], 'ECONOMIC')
+
+    def test_a_pick_left_out_is_not_invented(self):
+        result = self.stored('Framework: QBCore. A corner shop with a cart.', images=SHOP_SCREENSHOT)
+        self.assertTrue(result['prompt'].startswith('Framework: QBCore.'))
+        self.assertIsNone(result['resource_type'])
+
+    def test_a_revision_states_the_type_python_decided(self):
+        plan = 'Resource type: DISPLAY-ONLY\nFramework: QBCore. A status HUD.'
+        result = self.stored('Resource type: DISPLAY-ONLY\nFramework: QBCore. A status HUD with an armor shop.',
+                             previous_plan=plan, revision='add a button to buy armor',
+                             classify_from=['make this for my server', 'add a button to buy armor'])
+        self.assertTrue(result['prompt'].startswith('Resource type: ECONOMIC\nFramework: QBCore.'))
+        self.assertEqual(result['prompt'].count('Resource type:'), 1)
+        # Dropped by the planner, the line comes back.
+        result = self.stored('Framework: QBCore. A status HUD, now blue.', previous_plan=plan,
+                             revision='make it blue', classify_from=['make this for my server', 'make it blue'])
+        self.assertTrue(result['prompt'].startswith('Resource type: DISPLAY-ONLY\nFramework: QBCore.'))
+
+    def test_plans_without_screenshots_get_no_type_line(self):
+        result = self.stored('Framework: QBCore. A weapon shop.', idea='a weapon shop')
+        self.assertTrue(result['prompt'].startswith('Framework: QBCore. A weapon shop.'))
+        self.assertEqual(result['resource_type'], 'ECONOMIC')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -56,20 +56,8 @@ export function usePlanStatus(): { status: PlanStatus | null; refresh: () => voi
 
 export const creditsText = (n: number) => `${n} ${n === 1 ? 'credit' : 'credits'}`;
 
-// Every planner prompt ends with these format lines (ai/prompt_builder_spec
-// OUTPUT_FORMAT_RULES). They are instructions for the build, not something to
-// read or edit, so the Plan step hides them and sends them back unchanged.
-const FORMAT_TAIL_RE = /\n*Output every file with a === filename\.ext === delimiter line above it\.[\s\S]*$/;
-
-export function splitPlan(plan: string): { body: string; tail: string } {
-  const m = plan.match(FORMAT_TAIL_RE);
-  if (!m || m.index === undefined) return { body: plan.trim(), tail: '' };
-  return { body: plan.slice(0, m.index).trim(), tail: plan.slice(m.index).trim() };
-}
-
-export function joinPlan(body: string, tail: string): string {
-  return tail ? `${body.trim()}\n\n${tail}` : body.trim();
-}
+// The Plan step hides the lines a plan carries for the build (lib/plan.ts).
+export { joinPlan, splitPlan } from './plan';
 
 const LAST_FRAMEWORK_KEY = 'rpforge_last_framework';
 

@@ -135,18 +135,29 @@ REQUESTED_CHANGE = "Requested change:"
 _CHANGES = re.compile(r"\n\s*" + re.escape(REQUESTED_CHANGE) + r"\s*")
 
 
+def latest_nui_need(parts) -> Optional[bool]:
+    """Whether the newest of `parts` (the request, then each change to it,
+    oldest first) that says anything about an on-screen UI asks for one;
+    within one part an explicit "no UI" wins. None when no part says either.
+    An early "no ui" once beat every later "add a menu"."""
+    for part in reversed(list(parts)):
+        if _NUI_NO.search(part):
+            return False
+        if _NUI_YES.search(part):
+            return True
+    return None
+
+
 def detect_needs(text: str) -> "dict[str, Optional[bool]]":
     """Infer whether the script needs an NUI and/or a database.
     True/False when the text signals it either way, None when unknown.
     Explicit negations win over positive keywords — what a ban forbids is
-    forbids_database's call."""
+    forbids_database's call — except that the newest requested change that
+    says anything about a UI decides."""
     needs: "dict[str, Optional[bool]]" = {"nui": None, "database": None}
     if not text:
         return needs
-    if _NUI_NO.search(text):
-        needs["nui"] = False
-    elif _NUI_YES.search(text):
-        needs["nui"] = True
+    needs["nui"] = latest_nui_need(_CHANGES.split(text))
     if _DB_NO.search(text) or _DB_NO_WEAK.search(text):
         needs["database"] = False
     elif _DB_YES.search(text):

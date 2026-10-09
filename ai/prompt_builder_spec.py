@@ -13,7 +13,8 @@ right specification for a shop have almost nothing in common. So classification
 happens here, in Python, before the model is called — deterministic, testable,
 and impossible for the model to get wrong — and only the winning type's template
 is injected into its system prompt. The model fills a template; it never picks
-one.
+one — unless the user sent a screenshot with words that name no type, which
+only the model can see (CHOOSE_TYPE).
 
 Pure string analysis: no I/O beyond reading the ScriptForge system prompt for
 the framework API reference, no model calls. Unit-tested in
@@ -61,13 +62,42 @@ _ECONOMIC_SIGNALS = (
     r"casino", r"gambl(?:e|ing)", r"lottery", r"bet(?:ting)?",
     r"trade", r"trading", r"auction", r"economy", r"reward", r"bounty",
     r"fishing", r"hunting", r"mining", r"farming", r"delivery", r"trucking",
-    r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice",
+    r"crafting", r"craft", r"loot", r"chop shop", r"scrap", r"invoice", r"fee",
     # Civilian jobs pay their workers, so they are economic whatever UI they
     # mention: "gopostal job with nui tablet" was UTILITY and "garbage job with
-    # a HUD tracker" DISPLAY-ONLY, whose template bans a server.lua.
-    r"go ?postal", r"postal", r"post ?op", r"courier", r"parcel", r"package deliver(?:y|ies)",
-    r"deliver(?:ing|ed|s)?", r"garbage", r"sanitation", r"trash", r"taxi", r"bus driver",
-    r"trucker", r"lumberjack", r"logging", r"miner", r"quarry", r"billing", r"paid",
+    # a HUD tracker" DISPLAY-ONLY, whose template bans a server.lua. "postal"
+    # and "logging" alone stay out: a nearest-postal HUD shows map postcodes,
+    # and Discord logs pay nobody.
+    r"go ?postal", r"postal (?:job|route|van|truck|work(?:er)?|service|deliver(?:y|ies))",
+    r"post ?op", r"post(?:man|men)", r"mail ?(?:man|men)", r"mail (?:delivery|route|carrier|truck)",
+    r"courier", r"parcel", r"package deliver(?:y|ies)",
+    r"deliver(?:ing|ed|s)?", r"garbage", r"sanitation", r"trash", r"rubbish", r"recycl(?:e|ing)",
+    r"taxi", r"cab ?driver", r"cabbie", r"rideshare", r"chauffeur",
+    r"bus (?:job|driver|route)", r"trucker", r"truck driver",
+    r"lumberjack", r"logging (?:job|camp|truck)", r"wood ?cutt(?:er|ing)", r"miner", r"quarry",
+    r"fisherm[ae]n", r"hunter", r"farmer", r"paper ?boy", r"hot ?dog (?:job|stand|vendor|cart)",
+    r"vineyard", r"salvage", r"janitor", r"billing", r"paid",
+)
+
+# Things a player owns and keeps: the server checks who opens, takes or spawns
+# one, and what they hold persists. "inventory system with a hotbar overlay"
+# and "garage menu with notifications" were DISPLAY-ONLY (no server.lua, no
+# database). They are stakes, except that a job's own tool keeps its gate:
+# "police garage" and "police impound lot" stay JOB-GATED.
+_ASSET_SIGNALS = (
+    r"inventor(?:y|ies)", r"stash(?:es)?", r"trunk", r"glove ?box(?:es)?", r"garage", r"impound",
+    r"housing", r"propert(?:y|ies)", r"apartment", r"(?:vehicle|car) ?keys?",
+    r"(?<!local )(?<!client )(?<!browser )(?<!kvp )storage", r"warehouse",
+)
+
+# Records the server keeps per player while no money moves: a phone's messages
+# and contacts, a player's characters, Discord logs (a webhook URL must never
+# reach a client). Never DISPLAY-ONLY, which bans a server.lua and a database;
+# a UTILITY unless something else is at stake.
+_SERVER_RECORD_SIGNALS = (
+    r"(?:smart ?)?phone", r"multi[- ]?char(?:acter)?",
+    r"character (?:select(?:ion|or)?|creat(?:ion|or)|menu|slots?|switch(?:er)?)",
+    r"discord (?:logs?|logging|webhooks?)", r"webhook", r"logging", r"logger",
 )
 
 _JOB_SIGNALS = (
@@ -108,6 +138,8 @@ _ECONOMIC_RE = _compile(_ECONOMIC_SIGNALS)
 _JOB_RE = _compile(_JOB_SIGNALS)
 _UTILITY_RE = _compile(_UTILITY_SIGNALS)
 _STAKE_RE = _compile(_STAKE_ACTIONS)
+_ASSET_RE = _compile(_ASSET_SIGNALS)
+_SERVER_RECORD_RE = _compile(_SERVER_RECORD_SIGNALS)
 
 # These can be values displayed by a HUD; naming them does not move funds.
 _DISPLAY_VALUE_SIGNALS = {
@@ -128,6 +160,72 @@ _JOB_ACCESS_RE = re.compile(
 )
 
 
+# Any other "<noun> job" (pilot job, vineyard job) is civilian work that pays
+# per task, like the list above. Not when the noun is a service job (police,
+# EMS: JOB-GATED, also as the end of "tow truck job"), a displayed value or a
+# determiner ("HUD showing your job", "cash bank job"), or the phrase is job
+# administration ("job center", "job grades").
+_NOUN_JOB_RE = re.compile(
+    r"\b([a-z][a-z'-]*)[- ]jobs?\b"
+    r"(?![- ](?:cent(?:er|re)|listings?|lists?|board|selector|selection|creator|builder"
+    r"|systems?|manager|management|applications?|grades?|names?|labels?|titles?|icons?"
+    r"|info|changer|switcher)\b)",
+    re.IGNORECASE,
+)
+# Bulgarian word order puts the noun after the job: "работа за куриер" reaches
+# the classifier as "job for courier".
+_JOB_FOR_RE = re.compile(r"\bjobs?\s+for\s+(?:an?\s+|the\s+)?([a-z][a-z'-]*)", re.IGNORECASE)
+
+_NOT_A_JOB_NOUN = frozenset("""
+    a an the this that these those my your our their his her its any every each
+    some no one own whose which what and or of for with without in on at by to
+    from about per plus than as into via vs then show shows showing shown display
+    displays displaying displayed set sets setting change changes changing select
+    selects selecting choose chooses pick picks get gets getting give gives giving
+    take takes taking is are be has have current active assigned selected required
+    allowed whitelist whitelisted restricted gated locked new old main primary first
+    second secondary other another multiple multi dual previous next same different
+    good great nice best player players character cash bank money health armor
+    armour hunger thirst stamina stress oxygen fuel speed gang grade id name voice
+    radio level rank status time date street location zone qbcore qb esx qbox qbx
+    standalone fivem framework legacy core server all everyone everybody anyone
+    anybody people users admin admins staff moderator mod dev developer debug test
+    testing members citizens civilians
+""".split())
+
+
+def _civilian_job(text: str) -> bool:
+    for match in (*_NOUN_JOB_RE.finditer(text), *_JOB_FOR_RE.finditer(text)):
+        noun = re.sub(r"'s?$", "", match.group(1).lower())
+        if (len(noun) > 2 and noun not in _NOT_A_JOB_NOUN
+                and not _JOB_RE.fullmatch(noun) and not _DISPLAY_RE.fullmatch(noun)
+                and not any(m.end() == match.end(1) for m in _JOB_RE.finditer(text))):
+            return True
+    return False
+
+
+def _classify(text: str) -> Optional[str]:
+    """classify_resource_type, or None when the text matches no signal at all."""
+    display = bool(_DISPLAY_RE.search(text))
+    economic = bool(_ECONOMIC_RE.search(text))
+    job = bool(_JOB_RE.search(text))
+    utility = bool(_UTILITY_RE.search(text))
+    stake = bool(_STAKE_RE.search(text)) or _civilian_job(text)
+    asset = bool(_ASSET_RE.search(text))
+    records = bool(_SERVER_RECORD_RE.search(text))
+
+    if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake or asset or records):
+        return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
+    if economic or stake:
+        return ECONOMIC
+    if job:
+        return JOB_GATED
+    if asset:
+        return ECONOMIC
+    # A display word gets here only next to server records (a phone).
+    return UTILITY if (utility or records or display) else None
+
+
 def classify_resource_type(idea: str) -> str:
     """Classify a rough idea into exactly one resource type.
 
@@ -135,25 +233,28 @@ def classify_resource_type(idea: str) -> str:
     take priority over the display template; an incidental "police HUD" does
     not imply a restriction. Actual economic flows retain their charge and
     reward safeguards, including when a job restriction is also requested.
+    A paid civilian job is an economic flow even when it has a HUD or tracker,
+    and an owned thing (inventory, garage, keys) is a stake unless a job's
+    tool. Nothing that keeps server records is display-only.
     """
-    text = idea or ""
-    display = bool(_DISPLAY_RE.search(text))
-    economic = bool(_ECONOMIC_RE.search(text))
-    job = bool(_JOB_RE.search(text))
-    utility = bool(_UTILITY_RE.search(text))
-    stake = bool(_STAKE_RE.search(text))
+    return _classify(idea or "") or UTILITY
 
-    if display and not (_ECONOMIC_ACTIVITY_RE.search(text) or stake):
-        return JOB_GATED if job and _JOB_ACCESS_RE.search(text) else DISPLAY_ONLY
-    if economic or stake:
-        return ECONOMIC
-    if job:
-        return JOB_GATED
-    if display:
-        return DISPLAY_ONLY
-    if utility:
-        return UTILITY
-    return UTILITY
+
+# Revisions may move a plan's type up this ladder, never down it.
+_TYPE_RANK = {DISPLAY_ONLY: 0, UTILITY: 1, JOB_GATED: 2, ECONOMIC: 3}
+
+
+def classify_requests(requests: "list[str]", floor: Optional[str] = None) -> Optional[str]:
+    """The type of a plan from the user's idea and every revision since
+    (oldest first), read together, so "add payments" lifts a HUD to ECONOMIC.
+    Never below what the idea alone classifies as, nor below `floor` (the
+    type an earlier plan states on its first line, plan_resource_type): "add a
+    clock" turned a police MDT, an inventory and a /report command into HUDs,
+    whose template bans the server side they need. None when no text matches
+    any signal and there is no floor."""
+    requests = [r for r in requests if r] or [""]
+    found = [t for t in (_classify("\n".join(requests)), _classify(requests[0]), floor) if t in _TYPE_RANK]
+    return max(found, key=_TYPE_RANK.__getitem__) if found else None
 
 
 # ─── Per-type templates ───────────────────────────────────────────────────────
@@ -200,10 +301,10 @@ This type MUST NOT include, and the prompt must not ask for:
 - a database, oxmysql, or any persistence
 - a job or grade restriction (a "police HUD" is still just a HUD)""",
 
-    ECONOMIC: """RESOURCE TYPE: ECONOMIC (shop, job payout, heist, selling, crafting for profit).
+    ECONOMIC: """RESOURCE TYPE: ECONOMIC (shop, job payout, heist, selling, crafting for profit, an owned inventory, stash, garage, property or keys).
 
-Money or items change hands, so the server decides everything. The prompt you
-write MUST state:
+Money, items or owned things change hands, so the server decides everything.
+The prompt you write MUST state:
 - The full flow from the player's side: where it starts (target zone, key
   press — name the key, or a command — name it), what happens, what they get.
 - Every real inventory item by its lowercase_snake_case name and exact
@@ -234,6 +335,12 @@ write MUST state:
   when the activity ends or the player leaves.
 - Whether prices/stock live in config.lua or need a database (only if state
   must survive a restart).
+- For owned things (inventory, stash, trunk, garage, property, vehicle keys):
+  the server checks on every open, take, store or spawn that the player owns
+  it or was given access (by citizenid/identifier, never an owner, plate or id
+  the client sends); ownership and stored contents persist in the database;
+  using what the player already owns needs only the anti-spam guard, no
+  cooldown.
 - If the activity is illegal: a police ALERT with a chance % and a minimum cop
   count. An alert is not a permission check — do not gate the activity behind
   the police job unless the user explicitly requests that access restriction.
@@ -290,7 +397,7 @@ Access itself is the thing being protected. The prompt you write MUST state:
 Only include an "Items involved" section if the tool genuinely gives or takes
 inventory items. Only require money handling if money genuinely moves.""",
 
-    UTILITY: """RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool).
+    UTILITY: """RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool, phone, character selection).
 
 Small and self-contained. The prompt you write MUST state:
 - The exact command name (with a leading /) or key, and its arguments.
@@ -299,6 +406,10 @@ Small and self-contained. The prompt you write MUST state:
 - Exactly what it does and what feedback the player gets.
 - Where state lives: in memory for the session by default. Ask for a database
   ONLY if the request genuinely needs values to survive a server restart.
+- For a phone or character selection: the records it keeps (messages,
+  contacts, characters) persist in the database, and the server checks each
+  one belongs to the player (citizenid/license from the source, never an id
+  the client sends) before showing, changing or deleting it.
 - 2-3 edge cases (bad or missing arguments, target player offline, command
   spammed).
 - For a chat replacement: either a theme on the default `chat` resource
@@ -515,28 +626,87 @@ def look_rules() -> str:
 
 # ─── Assembly ─────────────────────────────────────────────────────────────────
 
-ROLE = """You are a FiveM script specification writer for ScriptForge, an AI that generates complete FiveM resources (QBCore / ESX / Qbox / Standalone).
+_ROLE_TASK = """You are a FiveM script specification writer for ScriptForge, an AI that generates complete FiveM resources (QBCore / ESX / Qbox / Standalone).
 Your job: expand a user's rough idea into ONE detailed, ready-to-paste ScriptForge prompt.
 
 OUTPUT ONLY THE PROMPT TEXT. No preamble like "Here is", no markdown headings,
 no commentary afterwards. Stay under 250 words: a compact paragraph, then short
-dashed bullet lines for the numeric details.
+dashed bullet lines for the numeric details."""
+
+ROLE = _ROLE_TASK + """
 
 The resource type has already been decided for you and is stated below. Apply
 that type's template and no other — do not add sections it excludes."""
 
 
-def build_system_prompt(resource_type: str, framework: Optional[str] = None,
-                        nui: bool = False) -> str:
-    """Assemble the Prompt Builder's system prompt for one classified idea:
-    role → the winning type's template → universal rules → that framework's
-    verified API signatures → (when the resource has an on-screen UI) the
-    Look & feel rules → the Files/Events/Config/Dependencies summary → the
-    output-format rules to end the prompt with."""
-    template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
-    api = framework_api_reference(framework)
+# ─── The planner picks the type (a screenshot with too few words) ─────────────
+# The classifier reads only words. "Make this for my server" sent with a shop
+# screenshot matched none and fell back to UTILITY ("in memory by default, no
+# server validation") for a shop. When a turn's words match no signal at all
+# but the planner can see a screenshot, it picks the type with the same
+# criteria and states it on the plan's first line; every later revision reads
+# that line back as its floor (classify_requests).
 
-    parts = [ROLE, template, UNIVERSAL_RULES]
+TYPE_LINE = "Resource type:"
+
+# Most important first: when two fit, the earlier wins (the classifier's order).
+_PRECEDENCE = (ECONOMIC, JOB_GATED, UTILITY, DISPLAY_ONLY)
+
+CHOOSE_TYPE = """THE RESOURCE TYPE IS NOT DECIDED YET: the user's words name none, so decide
+it from the screenshot. Exactly one of:
+- ECONOMIC: money, items or owned things change hands or are kept (prices, a
+  buy or sell button, a cart, an inventory, stash, garage, property or keys).
+- JOB-GATED: a tool for one job (police, EMS, mechanic: an MDT, dispatch);
+  access is what is protected.
+- UTILITY: a command, chat, admin or staff tool, a phone or character selection.
+- DISPLAY-ONLY: shows the player values they already have (HUD, speedometer,
+  status bars, notifications) and changes nothing.
+When more than one fits, the first in this list wins: a HUD with a buy button
+is ECONOMIC. A job named on a display (a police HUD) or an alert to the police
+does not make it JOB-GATED, unless the screen says only that job may use it.
+The FIRST line of the prompt is "Resource type: <TYPE>" with the type you
+picked (ECONOMIC, JOB-GATED, UTILITY or DISPLAY-ONLY); the framework line comes
+right after it. Then apply that type's template below and no other — do not
+add sections it excludes."""
+
+# The line as a plan states it, bold or bulleted markers allowed.
+_TYPE_LINE_RE = re.compile(
+    r"^[\s>*_#`-]*resource type[*_`\s]*:[*_`\s]*(display[- _]?only|economic|job[- _]?gated|utility)\b[^\n]*$",
+    re.IGNORECASE)
+_TYPE_BY_NAME = {re.sub(r"[^a-z]", "", t.lower()): t for t in RESOURCE_TYPES}
+
+
+def _head_lines(plan: str) -> "list[int]":
+    """Indexes of a plan's first three non-empty lines: where its header sits."""
+    lines = (plan or "").splitlines()
+    return [i for i, line in enumerate(lines) if line.strip()][:3]
+
+
+def plan_resource_type(plan: Optional[str]) -> Optional[str]:
+    """The type a plan states on its "Resource type:" line (one of its first
+    three lines), None when it states none."""
+    lines = (plan or "").splitlines()
+    for i in _head_lines(plan or ""):
+        m = _TYPE_LINE_RE.match(lines[i])
+        if m:
+            return _TYPE_BY_NAME[re.sub(r"[^a-z]", "", m.group(1).lower())]
+    return None
+
+
+def with_type_line(plan: str, resource_type: str) -> str:
+    """`plan` opening with the line "Resource type: <TYPE>": a type line the
+    planner wrote in its header is replaced, otherwise the line is added."""
+    lines = (plan or "").splitlines()
+    head = set(_head_lines(plan or ""))
+    rest = [line for i, line in enumerate(lines) if not (i in head and _TYPE_LINE_RE.match(line))]
+    body = "\n".join(rest).strip()
+    line = f"{TYPE_LINE} {TYPE_LABELS[resource_type]}"
+    return f"{line}\n{body}" if body else line
+
+
+def _assemble(head: "list[str]", framework: Optional[str], nui: bool) -> str:
+    api = framework_api_reference(framework)
+    parts = [*head, UNIVERSAL_RULES]
     if api:
         parts.append(
             "VERIFIED FRAMEWORK API — name these exact functions when the prompt "
@@ -551,17 +721,42 @@ def build_system_prompt(resource_type: str, framework: Optional[str] = None,
     return "\n\n".join(parts)
 
 
-def build_user_message(idea: str, framework: Optional[str], resource_type: str) -> str:
-    """The user turn that accompanies the assembled system prompt."""
+def build_system_prompt(resource_type: str, framework: Optional[str] = None,
+                        nui: bool = False) -> str:
+    """Assemble the Prompt Builder's system prompt for one classified idea:
+    role → the winning type's template → universal rules → that framework's
+    verified API signatures → (when the resource has an on-screen UI) the
+    Look & feel rules → the Files/Events/Config/Dependencies summary → the
+    output-format rules to end the prompt with."""
+    template = _TEMPLATES.get(resource_type, _TEMPLATES[UTILITY])
+    return _assemble([ROLE, template], framework, nui)
+
+
+def build_choice_system_prompt(framework: Optional[str] = None, nui: bool = False) -> str:
+    """build_system_prompt for a plan whose type the planner picks from a
+    screenshot: the type criteria and the first-line rule (CHOOSE_TYPE), then
+    every template in precedence order instead of one."""
+    templates = [_TEMPLATES[rtype] for rtype in _PRECEDENCE]
+    return _assemble([_ROLE_TASK, CHOOSE_TYPE, *templates], framework, nui)
+
+
+def build_user_message(idea: str, framework: Optional[str], resource_type: Optional[str]) -> str:
+    """The user turn that accompanies the assembled system prompt
+    (`resource_type` None: the planner picks it, build_choice_system_prompt)."""
     fw = (framework or "").strip()
     fw_line = (
         f"Framework: {fw}."
         if fw else
         "Framework: not specified — default to QBCore and say so in the prompt."
     )
+    type_line = (
+        f"Resource type (already classified — use this template): {TYPE_LABELS.get(resource_type, resource_type)}"
+        if resource_type else
+        f'Resource type: not classified — pick it from the screenshot and state it on the first "{TYPE_LINE}" line.'
+    )
     return (
         f"{fw_line}\n"
-        f"Resource type (already classified — use this template): {TYPE_LABELS.get(resource_type, resource_type)}\n\n"
+        f"{type_line}\n\n"
         f"Rough idea: {idea}\n\n"
         "Write the detailed ScriptForge prompt now."
     )
