@@ -673,6 +673,29 @@ class RevisionFloorTest(unittest.TestCase):
         self.assertEqual(classify_resource_type("make this for my server"), UTILITY)
 
 
+class ClassificationCostTest(unittest.TestCase):
+    """Classification runs on the event loop of the one backend process,
+    over every request of a thread (main._chat_plan), and a thread has no
+    size cap. Each "<noun> job" rescanned the whole text, a hyphen chain
+    before "job" and a chain of car parts backtracked over the rest of it: a
+    day's free plans (20 requests of 6000 characters, the request limit) of
+    "police cadet job" took 62 s, during which no other request was served
+    (2026-10-10). Classification is linear in the text now."""
+
+    PHRASES = ("police cadet job ", "tow truck job ", "police aaaa job ", "a-a-a-a-", "x-", "hood/",
+               "door and ", "police-cadet-job-", "police-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-job ",
+               "job for police ", "police police police ", "the user's job ", "x job ")
+
+    def test_a_days_plans_of_any_text_classify_quickly(self):
+        import time
+        for phrase in self.PHRASES:
+            text = (phrase * (6000 // len(phrase) + 1))[:6000]
+            started = time.perf_counter()
+            classify_requests([text] * 20)
+            took = time.perf_counter() - started
+            self.assertLess(took, 1.0, f"{phrase!r}: {took:.1f} s")
+
+
 class PlannerChoosesTest(unittest.TestCase):
     """A screenshot whose words name no type: the planner, which sees it,
     picks one with the classifier's criteria and states it on the first line."""

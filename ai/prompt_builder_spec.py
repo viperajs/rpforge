@@ -94,9 +94,11 @@ _ASSET_SIGNALS = (
 # HUD's "trunk and hood status" shows a car door, and a setting kept "in
 # storage" is a HUD's own. Each made a command or a HUD ECONOMIC.
 _VEHICLE_PART = r"(?:hood|bonnet|doors?|trunk|boot|windows?)"
+# A list of at most seven parts: unbounded, "hood/hood/…" backtracked over the
+# rest of the text from every part (quadratic; ClassificationCostTest).
 _NOT_OWNED_RE = re.compile(
     r"\b(?:vehicle|veh|car|entity)(?:'s)?[ -]+(?:propert(?:y|ies)|props)\b"
-    rf"|\b{_VEHICLE_PART}(?:\s*(?:,|and|&|/|or)\s*(?:the\s+)?{_VEHICLE_PART})*"
+    rf"|\b{_VEHICLE_PART}(?:\s*(?:,|and|&|/|or)\s*(?:the\s+)?{_VEHICLE_PART}){{0,6}}"
     r"\s+(?:status(?:es)?|states?|indicators?|lights?|open(?:ed)?|closed)\b"
     r"|\b(?:resource|settings?|key[- ]?value)[ -]+storage\b"
     r"|\b(?:positions?|settings?|preferences?|layout|config(?:uration)?|options?|theme|scale|size)"
@@ -185,9 +187,11 @@ _JOB_ACCESS_RE = re.compile(
 # cadet job", "ems duty toggle job"), a displayed value, a determiner or a
 # style word ("HUD showing your job", "cash bank job", "minimal job hud"),
 # someone's job ("the user's job"), or the phrase is job administration ("job
-# center", "job grades").
+# center", "job grades"). A noun runs at most 41 characters: unbounded, a
+# hyphen chain ("x-x-x-…") backtracked over the rest of the text from each of
+# its words (quadratic; ClassificationCostTest).
 _NOUN_JOB_RE = re.compile(
-    r"\b([a-z][a-z'-]*)[- ]jobs?\b"
+    r"\b([a-z][a-z'-]{0,40})[- ]jobs?\b"
     r"(?![- ](?:cent(?:er|re)|listings?|lists?|board|selector|selection|creator|builder"
     r"|systems?|manager|management|applications?|grades?|names?|labels?|titles?|icons?"
     r"|info|changer|switcher)\b)",
@@ -196,13 +200,17 @@ _NOUN_JOB_RE = re.compile(
 # Bulgarian word order puts the noun after the job: "работа за куриер" reaches
 # the classifier as "job for courier".
 _JOB_FOR_RE = re.compile(r"\bjobs?\s+for\s+(?:an?\s+|the\s+)?([a-z][a-z'-]*)", re.IGNORECASE)
-# A service role up to three words before "job" (not across "and", "with"…).
+# A service role up to three words before "job" (not across "and", "with"…),
+# a hyphen separating words too ("police-cadet-job"). Searched in the
+# _SERVICE_JOB_WINDOW characters before a "<noun> job" only: the whole text
+# before each one made a long text of them quadratic.
 _SERVICE_JOB_RE = re.compile(
     r"(?<![\w])(?:" + "|".join(_SERVICE_ROLES) + r")s?"
-    r"(?:[ -]+(?!(?:and|or|but|with|without|for|of|to|in|on|at|by|from|plus|then|the|an?)\b)[a-z][a-z'-]*){0,3}"
+    r"(?:[ -]+(?!(?:and|or|but|with|without|for|of|to|in|on|at|by|from|plus|then|the|an?)\b)[a-z][a-z']*){0,3}"
     r"[- ]jobs?$",
     re.IGNORECASE,
 )
+_SERVICE_JOB_WINDOW = 160
 
 _NOT_A_JOB_NOUN = frozenset("""
     a an the this that these those my your our their his her its any every each
@@ -229,14 +237,17 @@ _NOT_A_JOB_NOUN = frozenset("""
 
 
 def _civilian_job(text: str) -> bool:
+    job_ends = None  # where a job signal ends ("tow truck"), found once per text
     for match in (*_NOUN_JOB_RE.finditer(text), *_JOB_FOR_RE.finditer(text)):
         word = match.group(1).lower()
         noun = re.sub(r"'s?$", "", word)
         if (len(noun) > 2 and noun == word and noun not in _NOT_A_JOB_NOUN
-                and not _JOB_RE.fullmatch(noun) and not _DISPLAY_RE.fullmatch(noun)
-                and not any(m.end() == match.end(1) for m in _JOB_RE.finditer(text))
-                and not _SERVICE_JOB_RE.search(text[:match.end()])):
-            return True
+                and not _JOB_RE.fullmatch(noun) and not _DISPLAY_RE.fullmatch(noun)):
+            if job_ends is None:
+                job_ends = {m.end() for m in _JOB_RE.finditer(text)}
+            if match.end(1) not in job_ends and not _SERVICE_JOB_RE.search(
+                    text, max(0, match.start() - _SERVICE_JOB_WINDOW), match.end()):
+                return True
     return False
 
 
