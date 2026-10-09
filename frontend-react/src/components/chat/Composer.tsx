@@ -10,8 +10,8 @@ import {
   type FixSource,
 } from '../../lib/fix';
 import {
-  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, TOO_MANY_SCREENSHOTS, formatBytes,
-  screenshotProblem, screenshotSlots, sniffImageType,
+  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, formatBytes, screenshotProblem,
+  screenshotsToAttach, sniffImageType,
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
@@ -295,17 +295,18 @@ export default function Composer(p: Props) {
     }
   }
 
-  /** Picked, pasted or dropped: each takes its slot at once, then is read,
-   * shrunk when it is too big (lib/imageShrink.ts) and uploaded. */
+  /** Picked, pasted or dropped: each that may be a screenshot takes its slot
+   * at once, then is read, shrunk when it is too big (lib/imageShrink.ts) and
+   * uploaded. */
   function addShots(files: File[]) {
     if (!p.signedIn) { show('Sign in to attach screenshots.', 'info'); return; }
-    const take = screenshotSlots(shotsNow.current.length, files.length);
-    if (take < files.length) show(TOO_MANY_SCREENSHOTS, 'error');
-    const added = files.slice(0, take).map((file): Shot => (
+    const { take, problems } = screenshotsToAttach(files, shotsNow.current.length);
+    problems.forEach((message) => show(message, 'error'));
+    const added = take.map((file): Shot => (
       { key: ++shotKeys, id: null, url: null, name: file.name || 'screenshot', size: '', info: '' }));
     if (!added.length) return;
     updateShots((s) => [...s, ...added]);
-    added.forEach((shot, i) => void attachShot(shot, files[i]));
+    added.forEach((shot, i) => void attachShot(shot, take[i]));
   }
 
   const holds = (shot: Shot) => alive.current && shotsNow.current.some((x) => x.key === shot.key);

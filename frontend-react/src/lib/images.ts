@@ -51,11 +51,35 @@ export function screenshotProblem(file: { size: number; type: string; name: stri
   const byName = /\.(png|jpe?g|webp|gif)$/i.test(file.name);
   const byType = (IMAGE_TYPES as readonly string[]).includes(file.type);
   if (head ? !sniffImageType(head) : !(byName || byType)) return 'Screenshots can be PNG, JPEG, WebP or GIF images.';
-  if (file.size > MAX_SOURCE_BYTES) {
-    return `That image is ${mb(file.size)} MB — a screenshot can be up to ${MAX_SOURCE_BYTES / 1024 / 1024} MB.`;
+  return sizeProblem(file.size);
+}
+
+function sizeProblem(size: number): string | null {
+  if (size > MAX_SOURCE_BYTES) {
+    return `That image is ${mb(size)} MB — a screenshot can be up to ${MAX_SOURCE_BYTES / 1024 / 1024} MB.`;
   }
-  if (file.size === 0) return 'That file is empty.';
+  if (size === 0) return 'That file is empty.';
   return null;
+}
+
+/** Picked, pasted or dropped files: the ones that take the slots left next to
+ * `attached`, and the messages for the rest (each once). A file its name, type
+ * or size already rules out takes no slot — notes.txt dropped with two PNGs
+ * left one attached and "up to 2" — and one that says nothing about its type
+ * (no extension, no type) is left to its bytes, read when it is attached. */
+export function screenshotsToAttach<F extends { size: number; type: string; name: string }>(
+  files: F[], attached: number,
+): { take: F[]; problems: string[] } {
+  const problems = new Set<string>();
+  const fit = files.filter((file) => {
+    const unsaid = !file.type && !/\.[^./\\]+$/.test(file.name);
+    const problem = unsaid ? sizeProblem(file.size) : screenshotProblem(file);
+    if (problem) problems.add(problem);
+    return !problem;
+  });
+  const take = fit.slice(0, screenshotSlots(attached, fit.length));
+  if (take.length < fit.length) problems.add(TOO_MANY_SCREENSHOTS);
+  return { take, problems: [...problems] };
 }
 
 /** Why the shrunk picture still can't be uploaded, or null. */

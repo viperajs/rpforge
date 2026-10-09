@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LONG_SIDE, MAX_SOURCE_BYTES, describeShot, fitLongSide, formatBytes,
-  screenshotProblem, screenshotSlots, shrinkPlan, shrunkProblem, sniffImageType, withoutScreenshotNames,
+  MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LONG_SIDE, MAX_SOURCE_BYTES, TOO_MANY_SCREENSHOTS, describeShot, fitLongSide,
+  formatBytes, screenshotProblem, screenshotSlots, screenshotsToAttach, shrinkPlan, shrunkProblem, sniffImageType,
+  withoutScreenshotNames,
 } from '../src/lib/images.ts';
 
 // Screenshot → script, before an upload (src/lib/images.ts). The server checks
@@ -59,6 +60,32 @@ test('two per message, however fast they come: the slots left, never below zero'
   assert.equal(screenshotSlots(2, 1), 0);
   assert.equal(screenshotSlots(3, 1), 0);
   assert.equal(screenshotSlots(0, 0), 0);
+});
+
+// A drop of notes.txt, menu.png and cart.png on an empty composer gave the
+// first two files the two slots before any type check: notes.txt was refused
+// by its type, cart.png by "up to 2", and only menu.png was attached.
+test('a file that is no screenshot takes no slot', () => {
+  const f = (name, type, size = 200_000) => ({ name, type, size });
+  const txt = f('notes.txt', 'text/plain');
+  const menu = f('menu.png', 'image/png');
+  const cart = f('cart.png', 'image/png');
+  const TYPE = 'Screenshots can be PNG, JPEG, WebP or GIF images.';
+  assert.deepEqual(screenshotsToAttach([txt, menu, cart], 0), { take: [menu, cart], problems: [TYPE] });
+  assert.deepEqual(screenshotsToAttach([menu, cart, f('x.png', 'image/png')], 0),
+    { take: [menu, cart], problems: [TOO_MANY_SCREENSHOTS] });
+  assert.deepEqual(screenshotsToAttach([txt, menu, cart], 1), { take: [menu], problems: [TYPE, TOO_MANY_SCREENSHOTS] });
+  // Too big or empty is known before reading: no slot either.
+  const huge = f('huge.png', 'image/png', MAX_SOURCE_BYTES + 1);
+  const r = screenshotsToAttach([huge, menu, cart], 0);
+  assert.deepEqual(r.take, [menu, cart]);
+  assert.match(r.problems[0], /a screenshot can be up to 20 MB/);
+  // One message per refusal, however many files share it.
+  assert.deepEqual(screenshotsToAttach([txt, f('b.pdf', 'application/pdf')], 0), { take: [], problems: [TYPE] });
+  // A file that says nothing about its type (no extension, no type) is left to its bytes.
+  const bare = f('screenshot', '');
+  assert.deepEqual(screenshotsToAttach([bare, menu], 0), { take: [bare, menu], problems: [] });
+  assert.deepEqual(screenshotsToAttach([menu], 2), { take: [], problems: [TOO_MANY_SCREENSHOTS] });
 });
 
 test('the long side comes down to 1568 px, like the server does (image_upload._fit)', () => {
