@@ -940,6 +940,30 @@ class ScreenshotNamesTest(unittest.TestCase):
         self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset Store"],
                                                               plan_edits=[("A Sunset Store UI", "")]), [])
 
+    def test_a_name_the_user_asked_to_be_rid_of_is_not_theirs(self):
+        """The planner copied MEGAMART; the user asks for it to go. Writing the
+        name to ban it made it "theirs", and a build that kept it was
+        delivered unchecked — just when the user wants it gone. A name they
+        wrote anywhere as one they want is still theirs."""
+        files = [{"name": "html/index.html", "content": "<h1>MEGAMART</h1>"}]
+        copied = ai_generator.copied_screenshot_names
+        for own in ("rename MEGAMART to Corner Store", "Do not use the name MEGAMART.",
+                    "a snack shop without the MEGAMART logo", "call it Corner Store instead of MEGAMART",
+                    "no MEGAMART anywhere please", "replace “MEGAMART” with our server's name",
+                    "I don't want MEGAMART on it", "get rid of MEGAMART", "без MEGAMART",
+                    "преименувай MEGAMART на Corner Store", "не използвай MEGAMART"):
+            self.assertEqual(len(copied(files, ["MEGAMART"], own)), 1, own)
+        for own in ("rename the shop to MEGAMART", "a MEGAMART shop UI", "don't change the MEGAMART name",
+                    "change the title to MEGAMART", "Call it MEGAMART, not Corner Store",
+                    "rename Corner Store to MEGAMART", "no logo, just MEGAMART in the header",
+                    "don't remove MEGAMART", "remove the cart. Keep MEGAMART", "направи го MEGAMART"):
+            self.assertEqual(copied(files, ["MEGAMART"], own), [], own)
+        # Plan edits: a ban added to the planner's plan is not a name typed in.
+        planner = "A MEGAMART snack shop UI."
+        for mine in (planner + "\nDo not use the name MEGAMART.", "A snack shop UI. Never show MEGAMART."):
+            self.assertEqual(len(copied(files, ["MEGAMART"], plan_edits=[(mine, planner)])), 1, mine)
+        self.assertEqual(copied(files, ["MEGAMART"], plan_edits=[(planner + "\nShop name: MEGAMART", planner)]), [])
+
     def test_a_tebex_name_is_an_author_credit(self):
         """Tebex is where script authors sell: in a screenshot it is the
         author's store link — the credit the rule forbids — and a resource

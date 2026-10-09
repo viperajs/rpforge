@@ -461,6 +461,33 @@ def _name_pattern(name: str):
                       re.IGNORECASE)
 
 
+# What a user writes right before a name they want gone: "rename MEGAMART to
+# Corner Store", "Do not use the name MEGAMART", "without the MEGAMART logo",
+# "instead of MEGAMART", and in Bulgarian "без", "вместо", "преименувай"…
+# Only these words, then at most "the name", "logo" and the like: "rename the
+# shop to MEGAMART" and "don't change the MEGAMART name" still want it.
+_UNWANTED_BEFORE_RE = re.compile(
+    r"\b(?:rename|replace|remove|delete|drop|avoid|without|instead\s+of|rather\s+than|get\s+rid\s+of|not|no|never|"
+    r"(?:don['’]?t|do\s+not|never|stop)\s+(?:want|use|using|put|show|write|copy|include|keep|add|call\s+it|name\s+it)|"
+    r"без|вместо|премахни|махни|преименувай|не\s+(?:искам|използвай|слагай|пиши|показвай|копирай))"
+    r"(?:\s+(?:the|a|an|any|that|this|its|name|names|word|brand|logo|text|title|label|watermark|credit|called|named))*"
+    r"\s*[\"'“‘«(]*$", re.IGNORECASE)
+# ...unless that word is itself negated: "don't remove MEGAMART" wants it.
+_NEGATED_RE = re.compile(r"(?:\bnot|\bnever|n['’]t|\bне)\s+$", re.IGNORECASE)
+
+
+def _wanted(pattern, text: str) -> int:
+    """How often `text` writes the name `pattern` finds as one it wants — not
+    only to ask for it to go."""
+    count = 0
+    for m in pattern.finditer(text or ""):
+        before = text[max(0, m.start() - 80):m.start()]
+        ban = _UNWANTED_BEFORE_RE.search(before)
+        if not ban or _NEGATED_RE.search(before[:ban.start()]):
+            count += 1
+    return count
+
+
 def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "",
                             plan_edits: "Sequence[tuple[str, str]]" = ()) -> "list[str]":
     """Validation errors for each screenshot name found in a file's content or
@@ -471,16 +498,17 @@ def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: 
     update the resource being updated. `plan_edits`: (a plan the user sent, the
     plan it replaced) pairs — a name their version holds more often than the
     one before it is one they typed, whole or in part; a name the planner wrote
-    stays the planner's."""
+    stays the planner's. A name the user only wrote to ask for it to go
+    ("rename MEGAMART to Corner Store") is not theirs (_wanted)."""
     errors = []
     for name in names:
         plain = _plain(name)
         if plain in _PLATFORM_NAMES or plain in _GAME_WORLD_NAMES or _PLATFORM_RESOURCE_RE.match(name):
             continue
         pattern = _name_pattern(name)
-        if own_words and pattern.search(own_words):
+        if own_words and _wanted(pattern, own_words):
             continue
-        if any(len(pattern.findall(mine)) > len(pattern.findall(before or "")) for mine, before in plan_edits):
+        if any(_wanted(pattern, mine) > _wanted(pattern, before or "") for mine, before in plan_edits):
             continue
         hits = [f["name"] for f in files
                 if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
