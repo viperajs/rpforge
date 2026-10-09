@@ -1,0 +1,15 @@
+/** The page frame's classes (components/Layout.tsx). The chat is an app-style
+ * page: exactly one viewport tall, its thread and sidebar scrolling inside.
+ * Sized by flex rather than a guessed navbar height, so the email-verification
+ * banner and every navbar breakpoint fit. It has no footer.
+ *
+ * `main` is never a stacking context (no z-index): the fixed layers a page
+ * opens — the chat's history drawer (z 60) and its scrim (z 55) below md,
+ * every .modal-overlay (z 1000) — have to cover the sticky navbar (z 50). With
+ * `z-10` on main they were all capped under it, and at phone width the navbar
+ * hid the history drawer's New chat and Close buttons. */
+export function frameClasses(pathname: string): { frame: string; main: string; footer: boolean } {
+  return pathname === '/scriptforge'
+    ? { frame: 'h-dvh flex flex-col overflow-hidden', main: 'flex-1 min-h-0 flex flex-col relative', footer: false }
+    : { frame: 'min-h-screen flex flex-col', main: 'flex-1 relative', footer: true };
+}

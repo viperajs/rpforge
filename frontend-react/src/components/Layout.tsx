@@ -3,21 +3,20 @@ import Navbar from './Navbar';
 import Footer from './Footer';
 import EmailVerification from './EmailVerification';
 import { useLocation } from 'react-router-dom';
+import { frameClasses } from '../lib/frame';
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  // The chat is an app-style page: exactly one viewport tall, its thread and
-  // sidebar scrolling inside. Sized by flex rather than a guessed navbar
-  // height, so the email-verification banner and every navbar breakpoint fit.
-  const chat = pathname === '/scriptforge';
+  // The chat is one viewport tall; main is never a stacking context (lib/frame.ts).
+  const frame = frameClasses(pathname);
   return (
-    <div className={chat ? 'h-dvh flex flex-col overflow-hidden' : 'min-h-screen flex flex-col'}>
+    <div className={frame.frame}>
       <Navbar />
-      <main className={chat ? 'flex-1 min-h-0 flex flex-col relative z-10' : 'flex-1 relative z-10'}>
+      <main className={frame.main}>
         <EmailVerification key={pathname} />
         {children}
       </main>
-      {!chat && <Footer />}
+      {frame.footer && <Footer />}
     </div>
   );
 }
