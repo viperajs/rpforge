@@ -337,9 +337,10 @@ SCREENSHOT_TURN_NOTE = (
 )
 _SCREENSHOT_NAMES_RE = re.compile(r"^[ \t>*_`#-]*SCREENSHOT NAMES[*_` \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
 # Words a model might list although they name nothing. A label made only of
-# them (and numbers) stays allowed: General Store, Food & Drinks, Add to Cart.
-# Screen and shop words only — a server's name (Sunset City RP) or a made-up
-# logo (MEGAMART, Mega Mart) has a word of its own and is still checked.
+# them (and numbers, and a possessive 's) stays allowed: General Store, Food &
+# Drinks, Add to Cart, Today's Deals, Pawn Shop. Screen and shop words, and the
+# kinds of shop a server has, only — a server's name (Sunset City RP) or a
+# made-up logo (MEGAMART, Mega Mart) has a word of its own and is still checked.
 _GENERIC_UI_WORDS = frozenset({
     "none", "n/a", "a", "an", "the", "and", "of", "to", "for", "your", "my", "all", "with", "per", "now",
     "shop", "shops", "store", "stores", "market", "supermarket", "general", "menu", "cart", "basket", "bag",
@@ -356,13 +357,17 @@ _GENERIC_UI_WORDS = frozenset({
     "pistols", "rifles", "shotguns", "attachments", "armor", "armour", "clothing", "clothes", "accessories",
     "medical", "medicine", "pharmacy", "supplies", "materials", "parts", "equipment", "gear", "vehicles", "cars",
     "misc", "miscellaneous", "other", "utility", "furniture", "fishing", "hunting", "mining",
+    "vehicle", "car", "tool", "snack", "accessory", "pistol", "rifle", "shotgun", "attachment", "deal", "offer",
+    "part", "material", "today", "shopping", "convenience", "gun", "guns", "pawn", "gas", "station", "black",
+    "job", "jobs", "center", "centre", "police", "armory", "armoury", "barber", "boat", "boats", "fish",
+    "dealership", "dealer", "garage", "mechanic",
 })
 
 
 def _generic_label(name: str) -> bool:
     if name.lower() in _GENERIC_UI_WORDS:
         return True
-    words = re.findall(r"[^\W_]+", name.lower())
+    words = re.findall(r"[^\W_]+", re.sub(r"['’]s\b", "", name.lower()))
     return bool(words) and all(w in _GENERIC_UI_WORDS or w.isdigit() for w in words)
 
 

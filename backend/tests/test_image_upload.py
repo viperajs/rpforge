@@ -844,6 +844,23 @@ class ScreenshotNamesTest(unittest.TestCase):
                "MEGAMART; Mega Mart; xX_Scripts; Sunset City RP\n")
         self.assertEqual(ai_generator.screenshot_names(raw), ["MEGAMART", "Mega Mart", "xX_Scripts", "Sunset City RP"])
 
+    def test_singular_possessive_and_shop_type_labels_are_not_names(self):
+        """'Vehicles' was a screen word but 'Vehicle Shop' a brand; "Today's"
+        split into 'today' + 's'; FiveM's shop types (Pawn Shop, Gas Station…)
+        named nothing either. Kept, they matched the resource's own
+        identifiers — Config.VehicleShop, the pistol_ammo item, qb-pawnshop —
+        and cost a correction retry, or the build."""
+        labels = ["Vehicle Shop", "Car Shop", "Car Dealership", "Gun Shop", "Gun Store", "Pawn Shop", "Gas Station",
+                  "Black Market", "Tool Shop", "Pistol Ammo", "Barber Shop", "Today's Deals", "Player’s Inventory",
+                  "Job Center", "Police Armory", "Snack", "Accessory", "Boat Shop", "Fish Market", "Shopping Cart",
+                  "Convenience Store", "Vehicle", "Pistol"]
+        raw = "SCREENSHOT NAMES: " + "; ".join(labels + ["MEGAMART", "Sunset City RP", "Bob's Guns"]) + "\n"
+        self.assertEqual(ai_generator.screenshot_names(raw), ["MEGAMART", "Sunset City RP", "Bob's Guns"])
+        files = [{"name": "config.lua", "content": "Config.VehicleShop = {}\nConfig.Items = {{ name = 'pistol_ammo' }}"},
+                 {"name": "fxmanifest.lua", "content": "dependencies { 'qb-core', 'qb-pawnshop' }"},
+                 {"name": "server.lua", "content": "local zone = 'gunshop'"}]
+        self.assertEqual(ai_generator.copied_screenshot_names(files, ai_generator.screenshot_names(raw)), [])
+
     def test_a_build_that_keeps_the_screens_labels_is_delivered(self):
         first = ("SCREENSHOT NAMES: General Store; Ammunition; Food & Drinks; Checkout\n\n"
                  + self.RESOURCE.format(name="General Store: Ammunition, Food & Drinks, Checkout"))
