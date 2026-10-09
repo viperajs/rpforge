@@ -726,6 +726,21 @@ class PlannerChoosesTest(unittest.TestCase):
         self.assertEqual(with_type_line("Framework: QBCore.\nResource type: UTILITY\nA shop.", ECONOMIC),
                          "Resource type: ECONOMIC\nFramework: QBCore.\nA shop.")
 
+    def test_a_framework_line_run_onto_the_type_line_is_kept(self):
+        # The whole head line went, and with it the plan's main paragraph: the
+        # paid build was made from the bullets alone.
+        plan = ("Resource type: ECONOMIC. Framework: QBCore. Build a corner shop NUI with a cart, a pay button "
+                "and 6 items.\n- Items: water, bread")
+        self.assertEqual(with_type_line(plan, ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. Build a corner shop NUI with a cart, a pay "
+                         "button and 6 items.\n- Items: water, bread")
+        self.assertEqual(with_type_line("**Resource type:** utility \u2014 **Framework:** ESX. A shop.\n- a", ECONOMIC),
+                         "Resource type: ECONOMIC\n**Framework:** ESX. A shop.\n- a")
+        # What explains the type is still the type line's.
+        self.assertEqual(with_type_line("Resource type: ECONOMIC (the screenshot has a cart)\nFramework: QBCore. A shop.",
+                                        ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. A shop.")
+
     def test_the_user_turn_asks_the_planner_to_pick(self):
         msg = build_user_message("make this for my server", "QBCore", None)
         self.assertIn("Framework: QBCore.", msg)

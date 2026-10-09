@@ -209,6 +209,12 @@ class PlanTypeLineTests(unittest.TestCase):
         self.assertTrue(result['prompt'].startswith('Resource type: ECONOMIC\nFramework: QBCore. A corner shop'))
         self.assertEqual(result['resource_type'], 'ECONOMIC')
 
+    def test_a_framework_line_run_onto_the_pick_is_stored(self):
+        result = self.stored('Resource type: ECONOMIC. Framework: QBCore. A corner shop with a cart.\n- Items: water',
+                             images=SHOP_SCREENSHOT)
+        self.assertTrue(result['prompt'].startswith(
+            'Resource type: ECONOMIC\nFramework: QBCore. A corner shop with a cart.\n- Items: water'), result['prompt'])
+
     def test_a_pick_left_out_is_not_invented(self):
         result = self.stored('Framework: QBCore. A corner shop with a cart.', images=SHOP_SCREENSHOT)
         self.assertTrue(result['prompt'].startswith('Framework: QBCore.'))

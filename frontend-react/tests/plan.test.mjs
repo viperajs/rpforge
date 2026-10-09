@@ -29,6 +29,26 @@ test('the type line is hidden and kept through an edit', () => {
     `Resource type: ECONOMIC\nFramework: QBCore. A shop.\n\n${TAIL}`);
 });
 
+// The planner sometimes runs its framework line onto the type line: only the
+// type is hidden, the plan's main paragraph stays in the card and the edit.
+test('a framework line run onto the type line stays in the body', () => {
+  const first = 'Framework: QBCore. Build a weed selling script with 3 dealers.';
+  for (const [line, type] of [
+    [`Resource type: ECONOMIC \u2014 ${first}`, 'Resource type: ECONOMIC'],
+    [`**Resource type:** economic. ${first}`, '**Resource type:** economic'],
+  ]) {
+    const plan = `${line}\n- Price: $50\n\n${TAIL}`;
+    const { head, body, tail } = splitPlan(plan);
+    assert.equal(head, type);
+    assert.equal(body, `${first}\n- Price: $50`);
+    assert.equal(tail, TAIL);
+    assert.equal(joinPlan(body, tail, head), `${type}\n${first}\n- Price: $50\n\n${TAIL}`);
+  }
+  // What explains the type stays hidden with it.
+  assert.equal(splitPlan('Resource type: ECONOMIC (the screenshot has a cart)\nFramework: QBCore. A shop.').body,
+    'Framework: QBCore. A shop.');
+});
+
 test('the planner\'s own spelling is hidden while it streams', () => {
   assert.equal(splitPlan('**Resource type:** economic\nFramework: QBCore.').body, 'Framework: QBCore.');
   assert.equal(splitPlan('Resource type: DISPLAY-ONLY').body, '');

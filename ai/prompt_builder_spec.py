@@ -729,13 +729,29 @@ def plan_resource_type(plan: Optional[str]) -> Optional[str]:
     return None
 
 
+# The framework line ("Framework: QBCore. Build …"), which CHOOSE_TYPE puts
+# right after the type line, when the planner runs it onto that line.
+_RUN_ON_FRAMEWORK_RE = re.compile(r"[*_`]*framework[*_`\s]*:", re.IGNORECASE)
+
+
+def _without_type(line: str) -> Optional[str]:
+    """A head line with its type stated: None when it is the type line (what
+    follows the type explains it), else the framework line run onto it."""
+    m = _TYPE_LINE_RE.match(line)
+    if not m:
+        return line
+    run_on = _RUN_ON_FRAMEWORK_RE.search(line, m.end(1))
+    return line[run_on.start():].strip() if run_on else None
+
+
 def with_type_line(plan: str, resource_type: str) -> str:
     """`plan` opening with the line "Resource type: <TYPE>": a type line the
-    planner wrote in its header is replaced, otherwise the line is added."""
+    planner wrote in its header is replaced (a framework line run onto it
+    stays), otherwise the line is added."""
     lines = (plan or "").splitlines()
     head = set(_head_lines(plan or ""))
-    rest = [line for i, line in enumerate(lines) if not (i in head and _TYPE_LINE_RE.match(line))]
-    body = "\n".join(rest).strip()
+    rest = [line if i not in head else _without_type(line) for i, line in enumerate(lines)]
+    body = "\n".join(line for line in rest if line is not None).strip()
     line = f"{TYPE_LINE} {TYPE_LABELS[resource_type]}"
     return f"{line}\n{body}" if body else line
 

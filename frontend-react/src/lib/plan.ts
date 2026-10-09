@@ -9,11 +9,22 @@ const FORMAT_TAIL_RE = /\n*[ \t>*_`-]*Output every file with a [*_`]*=== filenam
 // (prompt_builder_spec.with_type_line); the next revision reads it back. While
 // it streams it is still in the planner's own spelling (bold, lowercase).
 const TYPE_HEAD_RE = /^\s*[>*_#`-]*\s*resource type[*_`\s]*:[^\n]*(?:\n+|$)/i;
+// The framework line, when the planner runs it onto the type line ("Resource
+// type: ECONOMIC. Framework: QBCore. Build …"): the plan's text, not the
+// type's (prompt_builder_spec._RUN_ON_FRAMEWORK_RE).
+const RUN_ON_FRAMEWORK_RE = /[*_`]*framework[*_`\s]*:/i;
 
 export function splitPlan(plan: string): { head: string; body: string; tail: string } {
   const h = plan.match(TYPE_HEAD_RE);
-  const head = h ? h[0].trim() : '';
-  const rest = h ? plan.slice(h[0].length) : plan;
+  let head = '';
+  let rest = plan;
+  if (h) {
+    const label = h[0].indexOf(':') + 1;
+    const runOn = h[0].slice(label).search(RUN_ON_FRAMEWORK_RE);
+    const cut = runOn >= 0 ? label + runOn : h[0].length;
+    head = (runOn >= 0 ? h[0].slice(0, cut).replace(/[\s.,;:|\u2014\u2013-]+$/, '') : h[0]).trim();
+    rest = plan.slice(cut);
+  }
   const m = rest.match(FORMAT_TAIL_RE);
   if (!m || m.index === undefined) return { head, body: rest.trim(), tail: '' };
   return { head, body: rest.slice(0, m.index).trim(), tail: rest.slice(m.index).trim() };
