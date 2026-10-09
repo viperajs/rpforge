@@ -2123,14 +2123,18 @@ def _own_words(msgs) -> str:
 
 def _plan_edits(msgs) -> "list[tuple[str, str]]":
     """Each plan the user sent — one they edited before building, or a
-    description or change built with Plan off — with the plan it replaced.
-    What their version adds is theirs; what it kept is the planner's."""
+    description or change built with Plan off — with the planner's latest plan
+    before it ("" when there is none). What their version adds is theirs; what
+    it kept is the planner's. It is the planner's plan the page edits, even
+    after a failed build of an earlier edit: compared with that edit, a name
+    the planner wrote, edited out then and kept now, counted as the user's."""
     edits, before = [], ""
     for m in msgs:
         if m.kind == "plan":
             if m.role == "user":
                 edits.append((m.content or "", before))
-            before = m.content or ""
+            else:
+                before = m.content or ""
     return edits
 
 

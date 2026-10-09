@@ -1090,6 +1090,37 @@ class ChatTurnTest(ImageApiBase):
         self.assertNotIn("Sunset Store", correction)
         self.assertEqual(self.db.get(User, self.user_id).credits, 4)
 
+    def test_a_plan_edited_again_after_a_failed_build_is_compared_with_the_planners(self):
+        """The page edits the planner's latest plan: after a failed build it
+        offers that plan again (a reload, or Cancel, shows its own text). The
+        edit before the failure is not what the new one replaced: compared with
+        it, the planner's MEGAMART (edited out the first time, kept the second)
+        counted as one the user typed, and the copy was delivered."""
+        image_id = self.upload().json()["id"]
+        planner = ("Framework: QBCore. A MEGAMART snack shop UI.\nShop name: Corner Store\n"
+                   "Look & feel: green sidebar, yellow buy button.")
+        self.turns.plan_text = planner
+        self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
+
+        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+            yield "chunk", "x"
+            raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
+
+        self.turns.build = failing
+        failed = self.send(action="build", plan=planner.replace("MEGAMART ", ""), expected_credits=1)
+        self.assertEqual(parse_events(failed.text)[-1]["type"], "error")
+        resource = ScreenshotNamesTest.RESOURCE
+        client = answers("SCREENSHOT NAMES: Sunset Store; MEGAMART\n\n" + resource.format(name="Sunset Store MEGAMART"),
+                         "SCREENSHOT NAMES: Sunset Store\n\n" + resource.format(name="Sunset Store"))
+        self.turns.build = ai_generator.stream_generate_script
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            r = self.send(action="build", plan=planner.replace("Corner", "Sunset"), expected_credits=1)
+        self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-600:])
+        self.assertEqual(len(client.calls), 2)                                 # MEGAMART is the planner's
+        correction = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+        self.assertNotIn("Sunset Store", correction)
+
     def test_a_rebuild_from_the_plan_keeps_the_names_of_the_last_build(self):
         """The planner named the shop, the build the user accepted kept it, and
         a screenshot of that build running shows it. An update too large to
