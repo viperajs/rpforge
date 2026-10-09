@@ -9,6 +9,7 @@ cancels and refunds, as a closed tab always did.
 """
 import asyncio
 import json
+from types import SimpleNamespace
 
 import ai_generator
 
@@ -74,6 +75,68 @@ class Pipeline:
         except (asyncio.CancelledError, GeneratorExit):
             self.cancelled = True
             raise
+
+
+# What a real call reports, for the usage tests: message_start's counts (the
+# input side and a token of output) as soon as the stream is open, the whole
+# count once it ends.
+START_USAGE = {"input_tokens": 1200, "output_tokens": 1, "cache_read_input_tokens": 30000,
+               "cache_creation_input_tokens": 5000}
+FINAL_USAGE = {"input_tokens": 1200, "output_tokens": 6000, "cache_read_input_tokens": 30000,
+               "cache_creation_input_tokens": 5000}
+
+
+class FakeMessageStream:
+    """The Anthropic SDK's message stream, as far as the pipeline uses it:
+    `text_stream`, `get_final_message()` and `current_message_snapshot`. It
+    writes `chunks`; with `pause` (an asyncio.Event) it waits after the second
+    one, with `error` it raises it there — a model call cut short. A caller
+    that only awaits the final message (a correction retry) gets the error
+    from that."""
+
+    def __init__(self, chunks, stop_reason="end_turn", pause=None, error=None, usage=None):
+        self.chunks, self.stop_reason, self.pause, self.error = list(chunks), stop_reason, pause, error
+        self.usage = usage or FINAL_USAGE
+        self.current_message_snapshot = SimpleNamespace(usage=SimpleNamespace(**START_USAGE), stop_reason=None)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    @property
+    def text_stream(self):
+        async def chunks():
+            for i, chunk in enumerate(self.chunks):
+                yield chunk
+                if i == 1 and self.pause is not None:
+                    await self.pause.wait()
+                if i == 1 and self.error is not None:
+                    raise self.error
+        return chunks()
+
+    async def get_final_message(self):
+        if self.error is not None:
+            raise self.error
+        self.current_message_snapshot.usage = SimpleNamespace(**self.usage)
+        self.current_message_snapshot.stop_reason = self.stop_reason
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text="".join(self.chunks))],
+                               stop_reason=self.stop_reason, usage=SimpleNamespace(**self.usage))
+
+
+class FakeAnthropic:
+    """Answers each call with the next of `streams` (FakeMessageStream)."""
+
+    def __init__(self, *streams):
+        self.streams = list(streams)
+        client = self
+
+        class Messages:
+            def stream(self, **kwargs):
+                return client.streams.pop(0)
+
+        self.messages = Messages()
 
 
 def sse_events(items):

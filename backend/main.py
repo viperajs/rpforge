@@ -52,7 +52,7 @@ from ai_generator import (
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     stream_fix_script,
     classify_description, build_optimized_prompt, generate_from_prompt,
-    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS,
+    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
@@ -1118,7 +1118,8 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
-                     usage: Optional[dict] = None, trial: bool = False, image_count: int = 0) -> Generation:
+                     usage: Optional[dict] = None, trial: bool = False, image_count: int = 0,
+                     stop_reason: Optional[str] = None) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -1130,7 +1131,8 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
     failures. `image_count` is how many screenshots the call carried (they cost
-    no credits; their tokens are in `usage`).
+    no credits; their tokens are in `usage`). `stop_reason` is every call's
+    (ai_generator.Spend.stop_reason), for the billing line.
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
@@ -1155,21 +1157,24 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     # point of moving the debit to the atomic gate.
     if output is None:
         _refund_credits(db, user, credits_cost, trial=trial)
-    # Per-generation billing line for post-hoc cost-per-tier analysis. stop_reason
-    # is only known for successful output (which carries `truncated`); truncated-
-    # and-rejected runs (output=None) show stop_reason=n/a here but are logged at
-    # the API boundary (ai_generator._log_scriptforge_call) as stop_reason=max_tokens.
+    # Per-generation billing line for post-hoc cost-per-tier analysis. The
+    # streams pass every call's real stop_reason ("interrupted" for one cut
+    # short). The non-streaming endpoints don't track their calls: theirs is
+    # read off the kept output's `truncated`, and n/a for a failure — every
+    # call's real one is logged at the API boundary (ai_generator._log_scriptforge_call).
     # Reasoning/thinking tokens have no separate API field — they are billed inside
     # output_tokens, so watch output_tokens on Pro.
     u = usage or {}
-    stop_reason = ("max_tokens" if (output or {}).get("truncated") else "end_turn") \
-        if output is not None else "n/a"
+    if stop_reason is None:
+        stop_reason = ("max_tokens" if (output or {}).get("truncated") else "end_turn") \
+            if output is not None else "n/a"
     logger.info(
         "generation.billed type=%s tier=%s model=%s input=%s output=%s "
-        "cache_read=%s stop_reason=%s credits_charged=%s images=%s",
+        "cache_read=%s cache_write=%s stop_reason=%s credits_charged=%s images=%s",
         gen_type, tier_for_model(model), model,
         u.get("input_tokens", 0), u.get("output_tokens", 0),
-        u.get("cache_read_input_tokens", 0), stop_reason, charged, image_count,
+        u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+        stop_reason, charged, image_count,
     )
     return gen
 
@@ -1235,6 +1240,10 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     `trial` is what _reserve_credits returned for this hold; every release below
     refunds into that same bucket.
 
+    Every outcome records what the run's Claude calls cost (ai_generator.Spend):
+    a run that fails, raises or is cancelled was still billed by Anthropic,
+    and /admin/costs and /admin/profit price the row's token_usage.
+
     Every failure path rolls the session back before touching it: a DB error
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
     still go through. The session is closed when the run ends — get_db
@@ -1260,10 +1269,15 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
         # handled failure) that reconciled the gate's hold — see the finally block.
         stopped = None
         held: "list[str]" = []  # the newest chunk and the file_start events after it
+        spend = track_spend()  # this task's Claude calls, the events generator's included
 
         def send(*items):
             for item in items:
                 queue.put_nowait(item)
+
+        def spent(reported: Optional[dict] = None) -> Optional[dict]:
+            # The tracked calls; a stream that made none (a faked one) has only what it reported.
+            return spend.usage() or reported
 
         try:
             result = None
@@ -1283,14 +1297,16 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             if result is None:
                 # Stream ended without a usable result — treat as failure, release hold.
                 _save_generation(db, user, gen_type, input_params, None,
-                                 credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
+                                 credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
+                                 image_count=image_count, stop_reason=spend.stop_reason())
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
                 send(_sse({"type": "error", "message": message, **_finish(None, message)}))
             else:
                 gen = _save_generation(db, user, gen_type, input_params, result,
-                                       credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
-                                       trial=trial, image_count=image_count)
+                                       credits_cost=cost, model=result.get("model"),
+                                       usage=spent(result.get("usage")), trial=trial, image_count=image_count,
+                                       stop_reason=spend.stop_reason())
                 reconciled = True
                 extra = _finish(gen, None)
                 done = {"type": "done", "generation_id": gen.id,
@@ -1302,7 +1318,8 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             db.rollback()
             user = db.get(User, user_id)
             _save_generation(db, user, gen_type, input_params, None,
-                             credits_cost=cost, model=e.model, usage=e.usage, trial=trial, image_count=image_count)
+                             credits_cost=cost, model=e.model, usage=spent(e.usage), trial=trial,
+                             image_count=image_count, stop_reason=spend.stop_reason())
             reconciled = True
             message = f"AI generation failed: {e}. No credit was charged."
             send(_sse({"type": "error", "message": message, **_finish(None, message)}))
@@ -1319,7 +1336,8 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
             if not reconciled:
                 user = db.get(User, user_id)
                 _save_generation(db, user, gen_type, input_params, None,
-                                 credits_cost=cost, model=fallback_model, trial=trial, image_count=image_count)
+                                 credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
+                                 image_count=image_count, stop_reason=spend.stop_reason())
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
                 send(_sse({"type": "error", "message": message, **_finish(None, message)}))
@@ -1334,7 +1352,8 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
                     user = db.get(User, user_id)
                     _refund_credits(db, user, cost, trial=trial)
                     _save_generation(db, user, gen_type, input_params, None,
-                                     credits_cost=0, model=fallback_model, image_count=image_count)
+                                     credits_cost=0, model=fallback_model, usage=spent(),
+                                     image_count=image_count, stop_reason=spend.stop_reason())
                 except Exception:
                     logger.exception("%s stream cleanup refund failed", gen_type)
                 if on_abort is not None:
@@ -1905,14 +1924,15 @@ def _chat_on_abort(db: Session, pending_id: int):
     return lambda: chat_store.resolve_pending(db, pending_id, "error", _CANCELLED_TEXT)
 
 
-def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: str) -> None:
+def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: Optional[str]) -> None:
     u = usage or {}
     logger.info(
         "generation.billed type=%s tier=%s model=%s input=%s output=%s "
-        "cache_read=%s stop_reason=%s credits_charged=%s",
+        "cache_read=%s cache_write=%s stop_reason=%s credits_charged=%s",
         chat_store.PLAN_GENERATION_TYPE, tier_for_model(gen.model), gen.model,
         u.get("input_tokens", 0), u.get("output_tokens", 0),
-        u.get("cache_read_input_tokens", 0), stop_reason, 0,
+        u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+        stop_reason or "n/a", 0,
     )
 
 
@@ -1924,8 +1944,14 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
     that bypasses `except Exception` below) still leaves that row in place and
     counts toward the daily cap. This function only ever UPDATEs that row, or
     DELETEs it when the provider failed before writing a single chunk (an
-    outage costs nothing, so it must not use up the user's free plans)."""
+    outage costs nothing, so it must not use up the user's free plans).
+
+    The row records what the planner's call cost on every outcome — a client
+    that leaves mid-plan included (ai_generator.Spend, written in the finally
+    block below) — since /admin/costs prices it."""
     started = False
+    recorded = False  # the row holds the outcome, or is gone
+    spend = track_spend()
     try:
         try:
             result = None
@@ -1936,14 +1962,16 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                 elif kind == "done":
                     result = payload
             if not result or not (result.get("prompt") or "").strip():
-                raise UnusableOutputError("the planner returned an empty plan", model=PLAN_MODEL)
+                raise UnusableOutputError("the planner returned an empty plan",
+                                          usage=(result or {}).get("usage"), model=PLAN_MODEL)
             gen = db.get(Generation, generation_id)
-            usage = result.get("usage")
+            usage = spend.usage() or result.get("usage")
             gen.output = json.dumps(result)
             gen.model = result.get("model") or PLAN_MODEL
             gen.token_usage = json.dumps(usage) if usage else None
             db.commit()
-            _log_plan_billing(gen, usage, "end_turn")
+            recorded = True
+            _log_plan_billing(gen, usage, spend.stop_reason())
             msg = chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "plan",
                                                result["prompt"])
             done = {"type": "done"}
@@ -1965,11 +1993,12 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     text += " This attempt doesn't count toward today's free plans."
                 else:
                     gen.model = getattr(e, "model", None) or PLAN_MODEL
-                    usage = getattr(e, "usage", None)
+                    usage = spend.usage() or getattr(e, "usage", None)
                     if usage:
                         gen.token_usage = json.dumps(usage)
-                    _log_plan_billing(gen, usage, "n/a")
+                    _log_plan_billing(gen, usage, spend.stop_reason())
                 db.commit()
+            recorded = True
             msg = None
             try:
                 msg = chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "error", text)
@@ -1982,6 +2011,20 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                 event["chat_message"] = chat_store.serialize_message(db, msg, user_id)
             yield _sse(event)
     finally:
+        if not recorded:
+            # The client left mid-plan (CancelledError/GeneratorExit skip the
+            # handlers above): the call was still billed for what it had read.
+            try:
+                db.rollback()
+                gen = db.get(Generation, generation_id)
+                usage = spend.usage()
+                if gen is not None and usage:
+                    gen.token_usage = json.dumps(usage)
+                    db.commit()
+                    _log_plan_billing(gen, usage, spend.stop_reason())
+            except Exception:
+                logger.exception("chat plan spend not recorded")
+                db.rollback()
         db.close()
 
 

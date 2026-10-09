@@ -31,6 +31,7 @@ import admin_metrics
 import model_tiers
 import ai_generator
 import main
+from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, leave, settle, text_of
 
 
 def make_session():
@@ -594,6 +595,45 @@ class AdminCostsTest(unittest.TestCase):
         self.assertAlmostEqual(fix["worst_usd_per_credit"], 0.40, places=4)
         self.assertTrue(fix["over_floor"])
         self.assertEqual(fix["worst_generation_id"], self.db.query(Generation).one().id)
+
+    def test_builds_that_failed_or_lost_their_client_count_their_spend(self):
+        # One build broke off mid-call, one was left before its code was
+        # written: neither was charged, both cost what the API reported.
+        model = model_tiers.tier_model("standard")
+        self.admin.credits = 2
+        self.db.commit()
+        pause = asyncio.Event()
+
+        async def run(until=None):
+            trial = main._reserve_credits(self.db, self.admin, 1, tier="standard")
+            body = main._sse_response(ai_generator.stream_generate_script("drug lab", "QBCore", model=model),
+                                      self.db, self.admin.id, "script", {}, 1, fallback_model=model, trial=trial)
+            if until is None:
+                [item async for item in body]
+            else:
+                await leave(body, until, "cancel")
+                pause.set()
+            await settle()
+
+        async def scenario():
+            await run()
+            await run(until=lambda r: text_of(r) != "")
+
+        chunks = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\n", "=== client.lua ===\n", "print(1)\n"]
+        client = FakeAnthropic(FakeMessageStream(chunks, error=RuntimeError("overloaded mid-stream")),
+                               FakeMessageStream(chunks, pause=pause))
+        # Its own loop: asyncio.run would leave none behind for the get_event_loop() tests.
+        loop = asyncio.new_event_loop()
+        try:
+            with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                loop.run_until_complete(scenario())
+        finally:
+            loop.close()
+        std = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}["standard"]
+        self.assertEqual((std["generations"], std["failures"], std["credits_charged"]), (2, 2, 0))
+        self.assertEqual(std["input_tokens"], 2 * START_USAGE["input_tokens"])
+        self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
+        self.assertGreater(std["usd_cost"], 0)
 
 
 # ─── Fix my script: prices, budgets and the retry's cost guard ────────────────

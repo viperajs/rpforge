@@ -10,6 +10,9 @@ Covers:
   - The commit point (2026-10-09): leaving while the code is written cancels
     and refunds; leaving after it lets the checks finish and charges a
     delivered result once — nobody gets the whole first draft for free
+  - Real Anthropic spend on every outcome (2026-10-09): a run that ends with
+    no result, raises, is cut short mid-call or loses its client still records
+    what its calls cost, and the billing line names every call's stop reason
 
 Run directly:  python3 tests/test_streaming.py
 """
@@ -31,7 +34,8 @@ from models import Base, User, Generation, get_db
 from auth import get_current_user
 import ai_generator
 import main
-from stream_client import FIRST_DRAFT, FULL_TEXT, Pipeline, leave, settle, sse_events, text_of
+from stream_client import (FIRST_DRAFT, FULL_TEXT, FINAL_USAGE, START_USAGE, FakeAnthropic, FakeMessageStream,
+                           Pipeline, leave, settle, sse_events, text_of)
 
 
 def make_session():
@@ -444,6 +448,123 @@ class CommitMarkerTest(unittest.TestCase):
             with self.subTest(stream=name):
                 self.assertEqual(self.kinds(stream, finish_name),
                                  ["chunk", "file_start", "chunk", "committed", "checks"])
+
+
+# /admin/costs and /admin/profit price generations.token_usage. A run that
+# failed or lost its client used to record none of what its Claude calls had
+# cost: no result, an unexpected error, a call cut short, a client gone before
+# the commit point — every one of them was €0 of Anthropic spend.
+
+STANDARD = "claude-sonnet-5-5"
+RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+            "=== client.lua ===\n", "print('hi')\n"]
+NO_MANIFEST = ["=== client.lua ===\n", "print('hi')\n"]
+
+
+def doubled(usage):
+    return {k: 2 * v for k, v in usage.items()}
+
+
+def plus(a, b):
+    return {k: a[k] + b[k] for k in a}
+
+
+class SpendRecordedTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="spend@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+        self.aborted = []
+
+    def run_stream(self, client, events, until=None, how="cancel", pause=None):
+        """Hold a Standard credit and stream `events()` against `client` — to the
+        end, or leaving once `until(received)` holds (stream_client.leave)."""
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            body = main._sse_response(events(), self.db, self.user_id, "script", {}, 1, fallback_model=STANDARD,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            if until is None:
+                got = [item async for item in body]
+            else:
+                got = await leave(body, until, how)
+                pause.set()
+            await settle()
+            return got
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            return asyncio.run(scenario())
+
+    def recorded(self):
+        """The run's one Generation row (refunded) and the usage it recorded."""
+        gen = self.db.query(Generation).one()
+        user = self.db.get(User, self.user_id)
+        self.db.refresh(user)
+        self.assertEqual((user.credits, gen.credits_charged), (5, 0))
+        return json.loads(gen.token_usage) if gen.token_usage else None
+
+    @staticmethod
+    def build():
+        return ai_generator.stream_generate_script("drug lab", "QBCore", model=STANDARD)
+
+    def test_a_stream_that_ends_without_a_result_records_its_calls(self):
+        async def no_result():
+            async for kind, payload in ai_generator._claude_stream([{"role": "user", "content": "x"}],
+                                                                   model=STANDARD):
+                if kind != "final":
+                    yield kind, payload
+        events = parse_sse("".join(self.run_stream(FakeAnthropic(FakeMessageStream(RESOURCE)), no_result)))
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.recorded(), FINAL_USAGE)
+
+    def test_an_unexpected_error_after_the_retry_records_both_calls(self):
+        real_verify = ai_generator.verify_pipeline.verify
+        runs = []
+
+        async def verify(*args, **kwargs):
+            runs.append(1)
+            if len(runs) == 2:
+                raise RuntimeError("verifier bug")
+            return await real_verify(*args, **kwargs)
+
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST), FakeMessageStream(RESOURCE))
+        with mock.patch.object(ai_generator.verify_pipeline, "verify", verify):
+            self.run_stream(client, self.build)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(self.recorded(), doubled(FINAL_USAGE))
+
+    def test_a_call_cut_short_records_what_the_api_reported(self):
+        client = FakeAnthropic(FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        self.run_stream(client, self.build)
+        self.assertEqual(self.recorded(), START_USAGE)
+
+    def test_a_retry_cut_short_is_counted_in_the_refused_build(self):
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
+                               FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        self.run_stream(client, self.build)
+        self.assertEqual(self.recorded(), plus(FINAL_USAGE, START_USAGE))
+
+    def test_leaving_before_the_commit_point_records_what_was_spent(self):
+        for how in ("close", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+                client = FakeAnthropic(FakeMessageStream(RESOURCE, pause=pause))
+                self.run_stream(client, self.build, until=lambda r: text_of(r) != "", how=how, pause=pause)
+                self.assertEqual(self.aborted, [True])
+                self.assertEqual(self.recorded(), START_USAGE)
+
+    def test_the_billing_line_names_each_calls_stop_reason_and_the_cache_writes(self):
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
+                               FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        with self.assertLogs("rpforge", "INFO") as logs:
+            self.run_stream(client, self.build)
+        billed = [line for line in logs.output if "generation.billed" in line]
+        self.assertEqual(len(billed), 1)
+        self.assertIn("stop_reason=end_turn,interrupted", billed[0])
+        self.assertIn("cache_write=10000", billed[0])
 
 
 if __name__ == "__main__":

@@ -235,10 +235,11 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
     kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from, images)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
+        call = _track_call(stream)
         async for delta in stream.text_stream:
             buffer += delta
             yield "chunk", delta
-        resp = await stream.get_final_message()
+        resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
                                framework, bg, resource_type)
 
@@ -794,6 +795,72 @@ def _add_usage(total: dict, more: dict) -> dict:
     return total
 
 
+# What a run's Claude calls have cost so far. result["usage"] and
+# UnusableOutputError.usage only exist when a run ends on its own; one that
+# raises anything else, ends without a result or loses its client still spent
+# what its calls used, and /admin/costs and /admin/profit price the row's
+# token_usage. main._sse_response and the chat planner track a Spend for the
+# run; every call made in that task is counted in it from the moment the API
+# accepted it.
+
+class _Call:
+    """One Claude call: the SDK stream while it runs, its final message once it ended."""
+
+    def __init__(self, stream=None, resp=None):
+        self.stream, self.resp = stream, resp
+
+    def usage(self) -> dict:
+        if self.resp is not None:
+            return _usage_dict(self.resp.usage)
+        # Cut short (an error mid-stream, a cancelled task) or still running:
+        # what the API has reported — message_start's input and cache tokens.
+        # Its output count only arrives with the last event, so the output a
+        # cut-short call wrote is missing here. Nothing before message_start.
+        try:
+            return _usage_dict(self.stream.current_message_snapshot.usage)
+        except (AssertionError, AttributeError):
+            return {}
+
+    def stop_reason(self) -> str:
+        return (self.resp.stop_reason or "none") if self.resp is not None else "interrupted"
+
+
+class Spend:
+    """Every Claude call of one run, in order (track_spend)."""
+
+    def __init__(self):
+        self.calls: "list[_Call]" = []
+
+    def usage(self) -> dict:
+        total: dict = {}
+        for call in self.calls:
+            _add_usage(total, call.usage())
+        return total
+
+    def stop_reason(self) -> Optional[str]:
+        """Each call's stop reason in order ("end_turn,max_tokens"), "interrupted"
+        for one cut short; None when the run made no call."""
+        return ",".join(call.stop_reason() for call in self.calls) or None
+
+
+_run_spend = ContextVar("scriptforge_run_spend", default=None)
+
+
+def track_spend() -> Spend:
+    """Count every Claude call made from here on in this task in a fresh Spend."""
+    spend = Spend()
+    _run_spend.set(spend)
+    return spend
+
+
+def _track_call(stream=None, resp=None) -> _Call:
+    call = _Call(stream, resp)
+    spend = _run_spend.get()
+    if spend is not None:
+        spend.calls.append(call)
+    return call
+
+
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
                            system: "Optional[list[dict]]" = None) -> tuple[str, bool, dict]:
@@ -828,9 +895,11 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # create(), so the rest of the pipeline is untouched.
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
-            resp = await stream.get_final_message()
+            call = _track_call(stream)
+            resp = call.resp = await stream.get_final_message()
     else:
         resp = await client.messages.create(**kwargs)
+        _track_call(resp=resp)
     truncated = resp.stop_reason == "max_tokens"
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
     if truncated:
@@ -900,6 +969,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     scanned_upto = 0
     file_index = 0
     async with client.messages.stream(**kwargs) as stream:
+        call = _track_call(stream)
         async for delta in stream.text_stream:
             buffer += delta
             yield "chunk", delta
@@ -907,7 +977,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
             for name in names:
                 file_index += 1
                 yield "file_start", {"name": name, "index": file_index, "total": total_files}
-        resp = await stream.get_final_message()
+        resp = call.resp = await stream.get_final_message()
 
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
     truncated = resp.stop_reason == "max_tokens"

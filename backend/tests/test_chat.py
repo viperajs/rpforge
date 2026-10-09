@@ -463,7 +463,8 @@ class SseOnFinishTest(unittest.TestCase):
 from fastapi.testclient import TestClient
 from models import get_db
 from auth import get_current_user
-from stream_client import FULL_TEXT, Pipeline, leave, settle, text_of
+from stream_client import (FINAL_USAGE, FULL_TEXT, START_USAGE, FakeAnthropic, FakeMessageStream, Pipeline, leave,
+                           settle, text_of)
 
 
 class ChatApiBase(unittest.TestCase):
@@ -1111,6 +1112,72 @@ class ChatCommitPointTest(ChatEndpointBase):
         msgs = chat_store.messages_for(self.db, self.cid)
         self.assertIsNone(chat_store.running_message(msgs))
         self.assertEqual(msgs[-1].kind, "convert")
+
+
+class PlanSpendTest(ChatEndpointBase):
+    """A free plan's Anthropic spend is recorded whatever happens to it
+    (2026-10-09): /admin/costs prices the chat_plan rows, and a plan whose
+    client left, whose call broke off or that came back empty recorded none."""
+
+    def plan_row(self):
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        return gen, json.loads(gen.token_usage) if gen.token_usage else None
+
+    def test_a_plan_left_mid_stream_records_what_was_spent(self):
+        for how in ("close", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+
+                async def scenario():
+                    user = self.db.get(User, self.user_id)
+                    req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    self.db.close()
+                    await leave(response.body_iterator, lambda r: text_of(r) != "", how)
+                    pause.set()
+                    await settle()
+
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"], pause=pause))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                    asyncio.run(scenario())
+                gen, usage = self.plan_row()
+                self.assertIsNone(gen.output)
+                self.assertEqual(gen.model, ai_generator.PLAN_MODEL)
+                self.assertEqual(usage, START_USAGE)
+
+    def test_a_plan_call_broken_off_records_what_the_api_reported(self):
+        client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"],
+                                                 error=RuntimeError("overloaded mid-stream")))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.plan_row()[1], START_USAGE)
+
+    def test_an_empty_plan_records_its_usage(self):
+        async def empty_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):
+            yield "chunk", " "
+            yield "done", {"prompt": "  ", "model": "claude-sonnet-4-6", "usage": {"input_tokens": 2400,
+                                                                                  "output_tokens": 3}}
+        with mock.patch.object(main, "stream_expand_script_prompt", empty_plan):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.plan_row()[1], {"input_tokens": 2400, "output_tokens": 3})
+
+    def test_the_plan_billing_line_has_the_real_stop_reason_and_cache_writes(self):
+        for stop_reason, outcome in (("end_turn", "done"), ("max_tokens", "error")):
+            with self.subTest(stop_reason=stop_reason):
+                self.setUp()
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT"], stop_reason=stop_reason))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                     self.assertLogs("rpforge", "INFO") as logs:
+                    ev = self.events(self.send(action="plan", text="drug lab"))
+                self.assertEqual(ev[-1]["type"], outcome)
+                billed = [line for line in logs.output if "generation.billed" in line]
+                self.assertEqual(len(billed), 1)
+                self.assertIn(f"stop_reason={stop_reason} ", billed[0])
+                self.assertIn("cache_write=5000", billed[0])
+                self.assertEqual(self.plan_row()[1], FINAL_USAGE)
 
 
 class ChatSessionReleaseTest(unittest.TestCase):
