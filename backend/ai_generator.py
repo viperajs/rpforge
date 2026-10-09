@@ -170,9 +170,12 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     payments" does lift a display-only HUD to the economic template — which,
     unlike DISPLAY-ONLY, requires server-side validation. A revision never
     ranks the type below the idea alone, nor below the type the current plan
-    states on its first line. That line is the planner's: when a turn has
-    screenshots and its words match no type at all, the planner, which sees
-    them, picks the type (the third value is then None)."""
+    states on its first line: every plan states it there (_plan_result), so a
+    type an earlier revision raised stays the floor even when the requests,
+    read together again, say less ("give the reporter $100 cash", then "show
+    a notification"). When a turn has screenshots and its words match no type
+    at all, the planner, which sees them, picks the type (the third value is
+    then None)."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
@@ -208,16 +211,8 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     return kwargs, bg, resource_type
 
 
-def _states_type(resource_type: Optional[str], previous_plan: Optional[str]) -> bool:
-    """Whether a plan opens with its "Resource type:" line, the floor of every
-    later revision: the planner picked the type, or the plan it revises
-    stated one."""
-    return resource_type is None or _prompt_builder_spec().plan_resource_type(previous_plan) is not None
-
-
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: Optional[str], type_line: bool = False,
-                 revising: bool = False) -> dict:
+                 bg: dict, resource_type: Optional[str], revising: bool = False) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
     # Cut off at plan_max_tokens: a first plan at its own budget (the next
@@ -236,10 +231,12 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                   usage=usage, model=PLAN_MODEL)
     prompt = spec.ensure_output_format(raw)
-    # The type line is Python's once Python decided the type (a revision may
-    # have moved it up); the planner's pick is read from the line it wrote.
+    # Every plan opens with its type, the floor of every later revision. It is
+    # Python's once Python decided the type (a revision may have moved it up);
+    # the planner's pick is read from the line it wrote. Until 2026-10-10 only
+    # a pick got the line, so a type a revision had raised could drop again.
     resource_type = resource_type or spec.plan_resource_type(prompt)
-    if type_line and resource_type:
+    if resource_type:
         prompt = spec.with_type_line(prompt, resource_type)
     result = {
         "prompt": prompt, "framework": framework,
@@ -259,8 +256,7 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
     response = await _get_anthropic_client().messages.create(**kwargs)
     _track_call(resp=response)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
-                        framework, bg, resource_type, _states_type(resource_type, previous_plan),
-                        revising=bool(previous_plan and revision))
+                        framework, bg, resource_type, revising=bool(previous_plan and revision))
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
@@ -280,8 +276,7 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
             yield "chunk", delta
         resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
-                               framework, bg, resource_type, _states_type(resource_type, previous_plan),
-                               revising=bool(previous_plan and revision))
+                               framework, bg, resource_type, revising=bool(previous_plan and revision))
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────

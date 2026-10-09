@@ -6,9 +6,10 @@
 // OUTPUT_FORMAT_RULES), now and then in bold, backticks or a list (bulleted or
 // numbered: a "1." left behind in the body changed the plan on an edit).
 const FORMAT_TAIL_RE = /\n*[ \t>*_`-]*(?:\d+[.)][ \t]*[*_`]*)?Output every file with a [*_`]*=== filename\.ext ===[*_`]* delimiter line above it\.[\s\S]*$/i;
-// A plan made from a screenshot opens with the type the planner picked
-// (prompt_builder_spec.with_type_line); the next revision reads it back. While
-// it streams it is still in the planner's own spelling (bold, lowercase).
+// A plan opens with its type, the one the planner picked from a screenshot or
+// the one the server decided (prompt_builder_spec.with_type_line); the next
+// revision reads it back. While a pick streams it is still in the planner's own
+// spelling (bold, lowercase).
 const TYPE_HEAD_RE = /^\s*[>*_#`-]*\s*resource type[*_`\s]*:[^\n]*(?:\n+|$)/i;
 // The framework line, when the planner runs it onto the type line ("Resource
 // type: ECONOMIC. Framework: QBCore. Build …"): the plan's text, not the

@@ -304,7 +304,8 @@ class StreamPlannerTest(unittest.TestCase):
         self.assertEqual([e for e in events if e[0] == "chunk"], [("chunk", "PLAN "), ("chunk", "TEXT")])
         kind, result = events[-1]
         self.assertEqual(kind, "done")
-        self.assertTrue(result["prompt"].startswith("PLAN TEXT"))
+        # The plan opens with its type, the next revision's floor.
+        self.assertTrue(result["prompt"].startswith("Resource type: ECONOMIC\nPLAN TEXT"))
         self.assertEqual(result["model"], ai_generator.PLAN_MODEL)
         self.assertEqual(result["usage"]["output_tokens"], 20)
         self.assertEqual(captured["model"], ai_generator.PLAN_MODEL)

@@ -735,8 +735,9 @@ that type's template and no other — do not add sections it excludes."""
 # screenshot matched none and fell back to UTILITY ("in memory by default, no
 # server validation") for a shop. When a turn's words match no signal at all
 # but the planner can see a screenshot, it picks the type with the same
-# criteria and states it on the plan's first line; every later revision reads
-# that line back as its floor (classify_requests).
+# criteria and states it on the plan's first line. Every plan carries that
+# line, the type Python decided too (ai_generator._plan_result), and every
+# later revision reads it back as its floor (classify_requests).
 
 TYPE_LINE = "Resource type:"
 

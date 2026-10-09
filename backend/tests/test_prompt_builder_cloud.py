@@ -187,8 +187,8 @@ class _Stream:
 
 
 class PlanTypeLineTests(unittest.TestCase):
-    """What a plan stores: the planner's pick on its first line, and on later
-    revisions the type Python decided, so the floor reads back right."""
+    """What a plan stores: its type on its first line — the planner's pick, or
+    the type Python decided — so the next revision's floor reads back right."""
 
     def stored(self, text, idea='make this for my server', **kw):
         client = SimpleNamespace(messages=SimpleNamespace(stream=lambda **_: _Stream(text)))
@@ -232,10 +232,35 @@ class PlanTypeLineTests(unittest.TestCase):
                              revision='make it blue', classify_from=['make this for my server', 'make it blue'])
         self.assertTrue(result['prompt'].startswith('Resource type: DISPLAY-ONLY\nFramework: QBCore.'))
 
-    def test_plans_without_screenshots_get_no_type_line(self):
+    def test_every_plan_states_its_type(self):
+        # Python's type too: the next revision's floor (2026-10-10).
         result = self.stored('Framework: QBCore. A weapon shop.', idea='a weapon shop')
-        self.assertTrue(result['prompt'].startswith('Framework: QBCore. A weapon shop.'))
+        self.assertTrue(result['prompt'].startswith('Resource type: ECONOMIC\nFramework: QBCore. A weapon shop.'))
         self.assertEqual(result['resource_type'], 'ECONOMIC')
+
+    def test_a_type_an_earlier_revision_raised_is_the_next_ones_floor(self):
+        """Only the idea and a "Resource type:" line were floors, and only a
+        plan whose type the planner picked had that line. Read together, a
+        third request could drop the type an earlier revision raised: "give
+        the reporter $100 cash" made a /report command ECONOMIC, then "show a
+        notification" made the words a display again, and the plan that pays
+        $100 was re-written on the UTILITY template (2026-10-10)."""
+        for requests, rtype in (
+                (['/report command', 'give the reporter $100 cash as a thank you',
+                  'show a notification when it is sent'], 'ECONOMIC'),
+                (['/911 command', 'only police and EMS receive it', 'show it as a notification with a blip'],
+                 'JOB-GATED'),
+                (['something cool for my server', 'give players $100 cash every hour they are online',
+                  'add a notification'], 'ECONOMIC')):
+            with self.subTest(requests[1]):
+                plan = self.stored(f'Framework: QBCore. {requests[0]}.', idea=requests[0])['prompt']
+                second = self.stored(f'Framework: QBCore. {requests[0]}; {requests[1]}.', idea=requests[0],
+                                     previous_plan=plan, revision=requests[1], classify_from=requests[:2])
+                self.assertEqual(second['resource_type'], rtype)
+                kwargs, _, third = ai._plan_request(requests[0], 'QBCore', previous_plan=second['prompt'],
+                                                    revision=requests[2], classify_from=requests)
+                self.assertEqual(ai._prompt_builder_spec().TYPE_LABELS[third], rtype)
+                self.assertIn(f'RESOURCE TYPE: {rtype}', str(kwargs['system']))
 
 
 if __name__ == '__main__':
