@@ -1167,10 +1167,12 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     if output is None:
         _refund_credits(db, user, credits_cost, trial=trial)
     # Per-generation billing line for post-hoc cost-per-tier analysis. The
-    # streams pass every call's real stop_reason ("interrupted" for one cut
-    # short). The non-streaming endpoints don't track their calls: theirs is
-    # read off the kept output's `truncated`, and n/a for a failure — every
-    # call's real one is logged at the API boundary (ai_generator._log_scriptforge_call).
+    # streams and the non-streaming ScriptForge endpoints pass every tracked
+    # call's real stop_reason, in order ("interrupted" for one cut short;
+    # ai_generator.Spend). With no call tracked (the legacy generators, a faked
+    # model) it is read off the kept output's `truncated`, and n/a for a
+    # failure — every call's real one is logged at the API boundary
+    # (ai_generator._log_scriptforge_call).
     # Reasoning/thinking tokens have no separate API field — they are billed inside
     # output_tokens, so watch output_tokens on Pro.
     u = usage or {}
