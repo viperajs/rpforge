@@ -5,7 +5,7 @@ import FixCard from './FixCard';
 import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { withoutScreenshotNames } from '../../lib/images';
-import { joinPlan, splitPlan } from '../../lib/scriptforge';
+import { joinPlan, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
@@ -144,8 +144,10 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
   // Building a plan in another framework than its text is written for is
-  // refused by the server; say so before the click instead.
-  const planFw = actions && m.framework && m.framework !== actions.framework ? m.framework : null;
+  // refused by the server; say so before the click instead. An edited plan's
+  // own "Framework:" line decides, as on the server.
+  const edited = editing && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
+  const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
 
   return (
     <div className="chat-row">
@@ -174,6 +176,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 <span>
                   This plan is written for {planFw}.{' '}
                   <button type="button" className="link" onClick={() => actions.onUseFramework(planFw)}>Use {planFw}</button>
+                  {' '}or {editing ? 'start it' : 'edit it to start'} with &ldquo;Framework: {actions.framework}&rdquo;.
                 </span>
               </p>
             )}
@@ -182,7 +185,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 type="button"
                 className="btn-primary btn-sm"
                 disabled={!actions.canGenerate || !!planFw || (editing && draft.trim().length < 3)}
-                onClick={() => actions.onGenerate(editing && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined)}
+                onClick={() => actions.onGenerate(edited)}
               >
                 <Icon name="sparkles" /> {actions.generateLabel}
               </button>

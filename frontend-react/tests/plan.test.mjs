@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinPlan, splitPlan } from '../src/lib/plan.ts';
+import { joinPlan, planFrameworkConflict, splitPlan, statedFramework } from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
 // not for the user, are hidden and sent back unchanged.
@@ -77,4 +77,32 @@ test('the format tail is hidden in backticks, bold or a list too', () => {
   // Words about the delimiter inside the plan are not the tail.
   const inside = `${BODY}\n- Each file starts with its === filename.ext === line`;
   assert.deepEqual(splitPlan(inside), { head: '', body: inside, tail: '' });
+});
+
+// The server lets a plan's own "Framework:" line (one of its first three
+// non-empty lines) decide what it is built for (script_preprocess
+// ._stated_framework). The card used the stored plan's verdict alone, so an
+// edit that fixed the line still left Generate disabled.
+test('the framework a plan states on its head line', () => {
+  assert.equal(statedFramework('Resource type: ECONOMIC\nFramework: ESX. A pawn shop.'), 'ESX');
+  assert.equal(statedFramework('**Framework:** ESX Legacy (not QBCore).\nA shop.'), 'ESX');
+  assert.equal(statedFramework('\n\nFramework: Qbox (qbx_core). A shop.'), 'Qbox');
+  assert.equal(statedFramework('- framework: qbx_core'), 'Qbox');
+  assert.equal(statedFramework('Framework: qb-core'), 'QBCore');
+  assert.equal(statedFramework('Framework: none. A /me command.'), 'Standalone');
+  assert.equal(statedFramework('# Pawn Shop\nResource type: ECONOMIC\nGoal: buy and sell.\nFramework: ESX.'), null);
+  assert.equal(statedFramework('A shop for ESX with qb-target.'), null);
+  assert.equal(statedFramework('Framework: something else'), null);
+});
+
+test('an edited plan with the right framework line can be built', () => {
+  const plan = '# Pawn Shop\nResource type: ECONOMIC\nGoal: buy and sell.\nFramework: ESX.\n- The counter uses qb-target';
+  // The server read this plan as QBCore (its Framework line is the fourth).
+  assert.equal(planFrameworkConflict('QBCore', 'ESX'), 'QBCore');
+  assert.equal(planFrameworkConflict('QBCore', 'ESX', `Framework: ESX.\n${plan}`), null);
+  assert.equal(planFrameworkConflict('QBCore', 'ESX', plan), 'QBCore');           // still no head line
+  assert.equal(planFrameworkConflict('ESX', 'ESX', 'Framework: Qbox. A shop.'), 'Qbox');
+  assert.equal(planFrameworkConflict(null, 'ESX', 'Framework: QBCore. A shop.'), 'QBCore');
+  assert.equal(planFrameworkConflict(null, 'ESX'), null);
+  assert.equal(planFrameworkConflict('ESX', 'ESX'), null);
 });

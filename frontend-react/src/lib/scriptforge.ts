@@ -56,8 +56,9 @@ export function usePlanStatus(): { status: PlanStatus | null; refresh: () => voi
 
 export const creditsText = (n: number) => `${n} ${n === 1 ? 'credit' : 'credits'}`;
 
-// The Plan step hides the lines a plan carries for the build (lib/plan.ts).
-export { joinPlan, splitPlan } from './plan';
+// The Plan step hides the lines a plan carries for the build and reads the
+// framework it is written for (lib/plan.ts).
+export { joinPlan, planFrameworkConflict, splitPlan } from './plan';
 
 const LAST_FRAMEWORK_KEY = 'rpforge_last_framework';
 

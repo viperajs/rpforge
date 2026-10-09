@@ -34,3 +34,40 @@ export function joinPlan(body: string, tail: string, head = ''): string {
   const main = head ? `${head}\n${body.trim()}` : body.trim();
   return tail ? `${main}\n\n${tail}` : main;
 }
+
+// A plan's "Framework: X" line decides what it is built for when it is one of
+// its first three non-empty lines (backend script_preprocess._stated_framework,
+// which the build's framework_mismatch guard reads).
+const FRAMEWORK_LINE_RE = /^[\s>*_#`-]*framework[*_`\s]*:(.*)$/i;
+const FRAMEWORK_NAMES: [string, RegExp][] = [
+  ['Qbox', /\bqbox\b|\bqbx(?:_core)?\b/i],
+  ['QBCore', /\bqb[- ]?core\b/i],
+  ['ESX', /\besx\b|\bes_extended\b/i],
+  ['Standalone', /\bstandalone\b|\bno framework\b|\bnone\b/i],
+];
+
+/** The framework a plan's head line states (the first one it names), or null. */
+export function statedFramework(plan: string): string | null {
+  const head = plan.split(/\r\n|\r|\n/).filter((line) => line.trim()).slice(0, 3);
+  for (const line of head) {
+    const m = line.match(FRAMEWORK_LINE_RE);
+    if (!m) continue;
+    let first: [number, string] | null = null;
+    for (const [fw, re] of FRAMEWORK_NAMES) {
+      const at = m[1].search(re);
+      if (at >= 0 && (!first || at < first[0] || (at === first[0] && fw < first[1]))) first = [at, fw];
+    }
+    if (first) return first[1];
+  }
+  return null;
+}
+
+/** The framework a plan card warns it is written for, when that is not the
+ * picked one (a build would be refused): the server's verdict on the stored
+ * plan, or, while the user edits it, the framework the edited plan's head line
+ * states, which is what the server reads first. */
+export function planFrameworkConflict(serverFw: string | null | undefined, picked: string,
+  edited?: string | null): string | null {
+  const fw = (edited ? statedFramework(edited) : null) || serverFw || null;
+  return fw && fw !== picked ? fw : null;
+}
