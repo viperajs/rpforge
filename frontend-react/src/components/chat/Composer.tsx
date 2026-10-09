@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
@@ -9,7 +9,11 @@ import {
   FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixPrice, parsePastedFiles, readFixZip,
   type FixSource,
 } from '../../lib/fix';
-import { IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, screenshotProblem } from '../../lib/images';
+import {
+  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, TOO_MANY_SCREENSHOTS, formatBytes,
+  screenshotProblem, screenshotSlots, sniffImageType,
+} from '../../lib/images';
+import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
 import type { ModelTiers } from '../../types';
 
@@ -25,8 +29,10 @@ export interface FixTurn {
   cost: number;
 }
 
-/** A screenshot picked for the next Generate message. */
-interface Shot { key: number; id: number | null; url: string; name: string }
+/** A screenshot picked for the next Generate message: being read and shrunk
+ * (no url yet), uploading (no id yet), or uploaded. `size`/`info` describe
+ * what is uploaded — the shrunk copy when the picture was too big. */
+interface Shot { key: number; id: number | null; url: string | null; name: string; size: string; info: string }
 
 interface Props {
   mode: ComposerMode;
@@ -82,6 +88,8 @@ export default function Composer(p: Props) {
   const [reading, setReading] = useState(false);
   // Screenshots (Generate)
   const [shots, setShots] = useState<Shot[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const fixFileRef = useRef<HTMLInputElement>(null);
   const shotRef = useRef<HTMLInputElement>(null);
@@ -91,21 +99,41 @@ export default function Composer(p: Props) {
   codeRef.current = code;
   const textRef = useRef(p.text);
   textRef.current = p.text;
-  // Screenshots this composer uploaded and still holds: the ones it drops
-  // without sending — removed mid-upload, or left behind when the composer
-  // goes away (a thread switch, New chat) — are deleted, not left waiting.
-  const shotsRef = useRef(shots);
-  shotsRef.current = shots;
-  const sendingIds = useRef(new Set<number>());
+  // The screenshots as they are right now, set together with the state: two
+  // pastes in a row (or a paste while a pick is still being read) see each
+  // other's slot before React renders either, so there are never more than
+  // MAX_IMAGES. The ones it drops without sending — removed mid-upload, or
+  // left behind when the composer goes away (a thread switch, New chat, a
+  // reload or a closed tab) — are deleted, not left waiting.
+  const shotsNow = useRef<Shot[]>([]);
+  const updateShots = (next: (s: Shot[]) => Shot[]) => {
+    shotsNow.current = next(shotsNow.current);
+    setShots(shotsNow.current);
+  };
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      for (const s of shotsRef.current) {
-        if (s.id !== null && !sendingIds.current.has(s.id)) void deleteScreenshot(s.id).catch(() => { /* it expires anyway */ });
+      for (const s of shotsNow.current) {
+        if (s.url) URL.revokeObjectURL(s.url);
+        if (s.id !== null) void deleteScreenshot(s.id).catch(() => { /* it expires anyway */ });
       }
     };
+  }, []);
+  // A reload or a closed tab never unmounts the composer. Best effort: the
+  // server deletes a screenshot 24 hours after upload, or when newer ones
+  // need the room. Back from the back/forward cache, they are gone.
+  useEffect(() => {
+    const onPageHide = () => {
+      const left = shotsNow.current.filter((s) => s.id !== null);
+      if (!left.length) return;
+      for (const s of left) void deleteScreenshot(s.id!, { keepalive: true }).catch(() => { /* it expires anyway */ });
+      left.forEach((s) => s.url && URL.revokeObjectURL(s.url));
+      updateShots((list) => list.filter((s) => !left.includes(s)));
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
   }, []);
 
   const converting = p.mode === 'convert';
@@ -184,7 +212,8 @@ export default function Composer(p: Props) {
   }
 
   async function submit() {
-    if (!canSend) return;
+    // A screenshot pasted since the last render is still being read.
+    if (!canSend || (building && shotsNow.current.some((s) => s.id === null))) return;
     const snapshot = { text: p.text, code, codeLabel, pasting };
     p.onText('');
     requestAnimationFrame(autoGrow);
@@ -205,14 +234,18 @@ export default function Composer(p: Props) {
         setErrorText(kept.errorText);
       }
     } else {
-      const ids = shots.map((s) => s.id!).filter((id) => id !== null);
-      ids.forEach((id) => sendingIds.current.add(id));
-      accepted = await p.onSend(snapshot.text.trim(), ids);
-      if (accepted) {
-        shots.forEach((s) => URL.revokeObjectURL(s.url));
-        setShots([]);
+      // Out of the composer while the turn runs, like the text: the message
+      // shows them now, and the composer never deletes one that was sent.
+      const sent = shotsNow.current;
+      updateShots(() => []);
+      accepted = await p.onSend(snapshot.text.trim(), sent.map((s) => s.id!));
+      if (accepted || !alive.current || shotsNow.current.length) {
+        sent.forEach((s) => s.url && URL.revokeObjectURL(s.url));
+        // Not sent, and nowhere to go back to (the page was left, or others
+        // were attached since).
+        if (!accepted) sent.forEach((s) => void deleteScreenshot(s.id!).catch(() => { /* it expires anyway */ }));
       } else {
-        ids.forEach((id) => sendingIds.current.delete(id));
+        updateShots(() => sent);
       }
     }
     if (accepted) return;
@@ -262,35 +295,97 @@ export default function Composer(p: Props) {
     }
   }
 
-  async function addShots(files: File[]) {
+  /** Picked, pasted or dropped: each takes its slot at once, then is read,
+   * shrunk when it is too big (lib/imageShrink.ts) and uploaded. */
+  function addShots(files: File[]) {
     if (!p.signedIn) { show('Sign in to attach screenshots.', 'info'); return; }
-    let count = shots.length;
-    for (const file of files) {
+    const take = screenshotSlots(shotsNow.current.length, files.length);
+    if (take < files.length) show(TOO_MANY_SCREENSHOTS, 'error');
+    const added = files.slice(0, take).map((file): Shot => (
+      { key: ++shotKeys, id: null, url: null, name: file.name || 'screenshot', size: '', info: '' }));
+    if (!added.length) return;
+    updateShots((s) => [...s, ...added]);
+    added.forEach((shot, i) => void attachShot(shot, files[i]));
+  }
+
+  const holds = (shot: Shot) => alive.current && shotsNow.current.some((x) => x.key === shot.key);
+
+  async function attachShot(shot: Shot, file: File) {
+    // Messages are our own and never name the file: error toasts are logged.
+    const refuse = (message: string) => {
+      if (!holds(shot)) return;
+      show(message, 'error');
+      updateShots((s) => s.filter((x) => x.key !== shot.key));
+    };
+    let ready: ReadyScreenshot;
+    try {
       const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-      const problem = screenshotProblem(file, count, head);
-      if (problem) { show(problem, 'error'); continue; }
-      count += 1;
-      const shot: Shot = { key: ++shotKeys, id: null, url: URL.createObjectURL(file), name: file.name || 'screenshot' };
-      setShots((s) => [...s, shot]);
-      uploadScreenshot(file).then((up) => {
-        if (!alive.current || !shotsRef.current.some((x) => x.key === shot.key)) {
-          // Removed while it uploaded, or the composer is gone.
-          void deleteScreenshot(up.id).catch(() => { /* it expires anyway */ });
-          return;
-        }
-        rememberLocalScreenshot(up.id, file);
-        setShots((s) => s.map((x) => (x.key === shot.key ? { ...x, id: up.id } : x)));
-      }).catch((e) => {
-        show(e instanceof ApiError ? e.message : "Couldn't upload that screenshot.", 'error');
-        URL.revokeObjectURL(shot.url);
-        setShots((s) => s.filter((x) => x.key !== shot.key));
-      });
+      const problem = screenshotProblem(file, head);
+      if (problem) { refuse(problem); return; }
+      ready = await readyScreenshot(file, sniffImageType(head)!);
+    } catch (e) {
+      refuse(e instanceof ScreenshotError ? e.message : "Couldn't read that image.");
+      return;
+    }
+    if (!holds(shot)) return;                     // removed while it was read
+    const url = URL.createObjectURL(ready.file);
+    const size = formatBytes(ready.file.size);
+    updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, url, size, info: ready.info } : x)));
+    try {
+      const up = await uploadScreenshot(ready.file);
+      if (!holds(shot)) {
+        // Removed while it uploaded, or the composer is gone.
+        void deleteScreenshot(up.id).catch(() => { /* it expires anyway */ });
+        return;
+      }
+      rememberLocalScreenshot(up.id, ready.file);
+      updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, id: up.id } : x)));
+    } catch (e) {
+      if (!holds(shot)) return;
+      URL.revokeObjectURL(url);
+      refuse(e instanceof ApiError ? e.message : "Couldn't upload that screenshot.");
     }
   }
 
-  function removeShot(shot: Shot) {
-    setShots((s) => s.filter((x) => x.key !== shot.key));
+  function removeShot(key: number) {
+    const shot = shotsNow.current.find((x) => x.key === key);
+    if (!shot) return;
+    updateShots((s) => s.filter((x) => x.key !== key));
+    if (shot.url) URL.revokeObjectURL(shot.url);
     if (shot.id !== null) void deleteScreenshot(shot.id).catch(() => { /* it expires anyway */ });
+  }
+
+  // Drag and drop onto the composer, in Generate mode only: elsewhere a drop
+  // is left alone. Entering a child element fires a leave on its parent, so
+  // the drop state is counted, not toggled.
+  const draggingFiles = (e: DragEvent) => building && Array.from(e.dataTransfer.types).includes('Files');
+
+  function onDragEnter(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDropping(true);
+  }
+
+  function onDragOver(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();                           // the drop lands here, not as a page that opens the file
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onDragLeave(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDropping(false);
+  }
+
+  function onDrop(e: DragEvent<HTMLFormElement>) {
+    dragDepth.current = 0;
+    setDropping(false);
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length) addShots(files);
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -298,7 +393,7 @@ export default function Composer(p: Props) {
     const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
     if (images.length) {
       e.preventDefault();
-      void addShots(images.map((f, i) => new File([f], f.name || `pasted-${i + 1}.png`, { type: f.type })));
+      addShots(images.map((f, i) => new File([f], f.name || `pasted-${i + 1}.png`, { type: f.type })));
     }
   }
 
@@ -316,7 +411,20 @@ export default function Composer(p: Props) {
   );
 
   return (
-    <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form
+      className={`chat-composer ${dropping ? 'is-dropping' : ''}`}
+      onSubmit={(e) => { e.preventDefault(); void submit(); }}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dropping && (
+        <div className="chat-drop-hint" aria-hidden="true">
+          <Icon name="image" />
+          {shots.length >= MAX_IMAGES ? `${MAX_IMAGES} screenshots are the most for one message` : 'Drop a screenshot to attach it'}
+        </div>
+      )}
       {!converting && (
         // The framework is the one choice that is always on screen, on every width.
         <div className="composer-fw">
@@ -506,9 +614,14 @@ export default function Composer(p: Props) {
       {building && shots.length > 0 && (
         <div className="chat-shots" aria-label="Screenshots">
           {shots.map((s) => (
-            <figure key={s.key} className={`chat-shot ${s.id === null ? 'is-uploading' : ''}`}>
-              <img src={s.url} alt={s.name} />
-              <button type="button" className="chat-shot-remove" aria-label={`Remove ${s.name}`} onClick={() => removeShot(s)}>
+            <figure
+              key={s.key}
+              className={`chat-shot ${s.url === null ? 'is-preparing' : s.id === null ? 'is-uploading' : ''}`}
+              title={s.info || (s.url === null ? 'Reading the screenshot…' : undefined)}
+            >
+              {s.url && <img src={s.url} alt={s.name} />}
+              {s.size && <figcaption className="chat-shot-size"><span className="sr-only">{s.info}</span><span aria-hidden="true">{s.size}</span></figcaption>}
+              <button type="button" className="chat-shot-remove" aria-label={`Remove ${s.name}`} onClick={() => removeShot(s.key)}>
                 <Icon name="close" />
               </button>
             </figure>
@@ -518,7 +631,7 @@ export default function Composer(p: Props) {
       <input ref={shotRef} type="file" accept={IMAGE_ACCEPT} multiple className="hidden" onChange={(e) => {
         const files = Array.from(e.target.files || []);
         e.target.value = '';
-        if (files.length) void addShots(files);
+        if (files.length) addShots(files);
       }} />
 
       <textarea
@@ -561,7 +674,7 @@ export default function Composer(p: Props) {
               type="button"
               className="chat-icon-btn"
               disabled={p.busy || shots.length >= MAX_IMAGES}
-              title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 5 MB)"
+              title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 20 MB — big ones are shrunk first). You can also paste or drop one here."
               onClick={() => shotRef.current?.click()}
             >
               <Icon name="image" /> Screenshot

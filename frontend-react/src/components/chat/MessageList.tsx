@@ -4,6 +4,7 @@ import FilesCard from './FilesCard';
 import FixCard from './FixCard';
 import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
+import { withoutScreenshotNames } from '../../lib/images';
 import { joinPlan, splitPlan } from '../../lib/scriptforge';
 
 /** What the latest plan's buttons need from the page. */
@@ -230,6 +231,8 @@ function tail(text: string, lines = 12): string {
 }
 
 function StreamingRow({ stream }: { stream: StreamState }) {
+  // A screenshot build's SCREENSHOT NAMES line is for the server's check only.
+  const live = stream.kind === 'plan' ? '' : withoutScreenshotNames(tail(stream.text));
   const label = stream.kind === 'plan' ? 'Writing a plan…'
     : stream.kind === 'build' ? 'Generating your script…'
     : stream.kind === 'fix' ? 'Finding the problem and fixing it…' : 'Converting…';
@@ -250,7 +253,7 @@ function StreamingRow({ stream }: { stream: StreamState }) {
                 ))}
               </ul>
             )}
-            {stream.text && <pre className="chat-live-tail">{tail(stream.text)}</pre>}
+            {live.trim() && <pre className="chat-live-tail">{live}</pre>}
             <p className="text-xs text-subtle mt-3">
               {stream.kind === 'fix'
                 ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected once — and a fix that still fails isn\'t charged. '

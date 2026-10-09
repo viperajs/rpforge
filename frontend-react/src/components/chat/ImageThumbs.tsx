@@ -19,8 +19,9 @@ function Thumb({ img }: { img: Screenshot }) {
   useEffect(() => {
     if (!img.available) { setGone(true); return; }
     let live = true;
-    screenshotUrl(img.id).then((u) => { if (live) setUrl(u); }).catch(() => { if (live) setGone(true); });
-    return () => { live = false; };
+    const shown = screenshotUrl(img.id);
+    shown.url.then((u) => { if (live) setUrl(u); }).catch(() => { if (live) setGone(true); });
+    return () => { live = false; shown.release(); };
   }, [img.id, img.available]);
 
   if (gone) {

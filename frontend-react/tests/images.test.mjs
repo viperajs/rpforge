@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_IMAGE_BYTES, MAX_IMAGES, screenshotProblem, sniffImageType } from '../src/lib/images.ts';
+import {
+  MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LONG_SIDE, MAX_SOURCE_BYTES, describeShot, fitLongSide, formatBytes,
+  screenshotProblem, screenshotSlots, shrinkPlan, shrunkProblem, sniffImageType, withoutScreenshotNames,
+} from '../src/lib/images.ts';
 
 // Screenshot → script, before an upload (src/lib/images.ts). The server checks
 // the same things again on the bytes (backend image_upload.py).
@@ -11,6 +14,7 @@ const WEBP = new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0
 const GIF = new Uint8Array([...'GIF89a'].map((c) => c.charCodeAt(0)));
 const GIF87 = new Uint8Array([...'GIF87a'].map((c) => c.charCodeAt(0)));
 const BMP = new Uint8Array([0x42, 0x4d, 0, 0, 0, 0]);
+const MB = 1024 * 1024;
 
 test('types are read from the first bytes', () => {
   assert.equal(sniffImageType(PNG), 'image/png');
@@ -23,19 +27,106 @@ test('types are read from the first bytes', () => {
   assert.equal(sniffImageType(new TextEncoder().encode('<svg/>')), null);
 });
 
-test('png, jpg, webp and gif up to 5 MB, two per message', () => {
-  assert.equal(MAX_IMAGES, 2);
-  assert.equal(MAX_IMAGE_BYTES, 5 * 1024 * 1024);
+// Until 2026-10-09 a file over 5 MB was refused outright and the count was
+// checked here; now the browser shrinks a picture before uploading it (so the
+// source may be up to 20 MB) and the count is screenshotSlots'.
+test('png, jpg, webp and gif up to 20 MB before shrinking, 5 MB after', () => {
+  assert.equal(MAX_IMAGE_BYTES, 5 * MB);
+  assert.equal(MAX_SOURCE_BYTES, 20 * MB);
   const shot = (over = {}) => ({ name: 'ui.png', type: 'image/png', size: 200_000, ...over });
-  assert.equal(screenshotProblem(shot(), 0, PNG), null);
-  assert.equal(screenshotProblem(shot({ name: 'ui.webp', type: 'image/webp' }), 1, new Uint8Array(WEBP)), null);
-  assert.match(screenshotProblem(shot(), 2, PNG), /up to 2 screenshots/);
-  assert.match(screenshotProblem(shot({ size: MAX_IMAGE_BYTES + 1 }), 0, PNG), /up to 5 MB/);
-  assert.equal(screenshotProblem(shot({ name: 'ui.gif', type: 'image/gif' }), 0, GIF), null);
-  assert.equal(screenshotProblem(shot({ name: 'ui.png' }), 0, GIF), null);                   // a renamed GIF: by its bytes
-  assert.match(screenshotProblem(shot({ name: 'ui.bmp', type: 'image/bmp' }), 0, BMP), /PNG, JPEG, WebP or GIF/);
-  assert.match(screenshotProblem(shot({ name: 'ui.png' }), 0, BMP), /PNG, JPEG, WebP or GIF/);   // a renamed BMP
-  assert.equal(screenshotProblem(shot({ name: 'shot.jpg', type: '' }), 0), null);            // no bytes yet: by name
-  assert.equal(screenshotProblem(shot({ name: 'anim.GIF', type: '' }), 0), null);
-  assert.match(screenshotProblem(shot({ size: 0 }), 0, PNG), /empty/);
+  assert.equal(screenshotProblem(shot(), PNG), null);
+  assert.equal(screenshotProblem(shot({ name: 'ui.webp', type: 'image/webp' }), new Uint8Array(WEBP)), null);
+  assert.equal(screenshotProblem(shot({ size: 7.1 * MB }), PNG), null);                    // shrunk before it goes
+  assert.equal(screenshotProblem(shot({ size: MAX_SOURCE_BYTES }), PNG), null);
+  assert.match(screenshotProblem(shot({ size: MAX_SOURCE_BYTES + 1 }), PNG), /20\.0 MB — a screenshot can be up to 20 MB/);
+  assert.equal(screenshotProblem(shot({ name: 'ui.gif', type: 'image/gif' }), GIF), null);
+  assert.equal(screenshotProblem(shot({ name: 'ui.png' }), GIF), null);                   // a renamed GIF: by its bytes
+  assert.match(screenshotProblem(shot({ name: 'ui.bmp', type: 'image/bmp' }), BMP), /PNG, JPEG, WebP or GIF/);
+  assert.match(screenshotProblem(shot({ name: 'ui.png' }), BMP), /PNG, JPEG, WebP or GIF/);   // a renamed BMP
+  assert.equal(screenshotProblem(shot({ name: 'shot.jpg', type: '' })), null);            // no bytes yet: by name
+  assert.equal(screenshotProblem(shot({ name: 'anim.GIF', type: '' })), null);
+  assert.match(screenshotProblem(shot({ size: 0 }), PNG), /empty/);
+  // What is uploaded after shrinking: the server's limit.
+  assert.equal(shrunkProblem(MAX_IMAGE_BYTES), null);
+  assert.match(shrunkProblem(MAX_IMAGE_BYTES + 1), /still 5\.0 MB after shrinking it/);
+});
+
+test('two per message, however fast they come: the slots left, never below zero', () => {
+  assert.equal(MAX_IMAGES, 2);
+  assert.equal(screenshotSlots(0, 1), 1);
+  assert.equal(screenshotSlots(0, 3), 2);     // three pasted at once: two are taken
+  assert.equal(screenshotSlots(1, 2), 1);
+  assert.equal(screenshotSlots(2, 1), 0);
+  assert.equal(screenshotSlots(3, 1), 0);
+  assert.equal(screenshotSlots(0, 0), 0);
+});
+
+test('the long side comes down to 1568 px, like the server does (image_upload._fit)', () => {
+  assert.equal(MAX_LONG_SIDE, 1568);
+  assert.deepEqual(fitLongSide(4000, 3000), { width: 1568, height: 1176 });
+  assert.deepEqual(fitLongSide(3000, 4000), { width: 1176, height: 1568 });
+  assert.deepEqual(fitLongSide(2560, 1440), { width: 1568, height: 882 });
+  assert.deepEqual(fitLongSide(1920, 1080), { width: 1568, height: 882 });
+  assert.deepEqual(fitLongSide(1568, 900), { width: 1568, height: 900 });
+  assert.deepEqual(fitLongSide(800, 500), { width: 800, height: 500 });     // never scaled up
+  assert.deepEqual(fitLongSide(10000, 3), { width: 1568, height: 1 });      // never 0
+});
+
+test('what is re-encoded, and as what', () => {
+  const plan = (type, width, height, size) => shrinkPlan({ type, width, height, size });
+  // Already fits: sent as it is (the server still strips and re-encodes it).
+  assert.equal(plan('image/png', 1280, 720, 300_000), null);
+  assert.equal(plan('image/jpeg', 1568, 1176, MAX_IMAGE_BYTES), null);
+  // A 4000×3000 PNG over 5 MB: shrunk, kept a PNG when that fits, else WebP
+  // (JPEG when the browser can't write WebP), lower quality only after that.
+  const big = plan('image/png', 4000, 3000, 7.1 * MB);
+  assert.deepEqual([big.width, big.height], [1568, 1176]);
+  assert.deepEqual(big.encodings, [
+    { type: 'image/png' },
+    { type: 'image/webp', quality: 0.9 }, { type: 'image/jpeg', quality: 0.9 },
+    { type: 'image/webp', quality: 0.75 }, { type: 'image/jpeg', quality: 0.75 },
+  ]);
+  // Small enough in pixels but not in bytes: re-encoded at the same size.
+  const heavy = plan('image/png', 1500, 1500, 6 * MB);
+  assert.deepEqual([heavy.width, heavy.height, heavy.encodings[0].type], [1500, 1500, 'image/png']);
+  // A photo: no PNG step.
+  const photo = plan('image/jpeg', 4032, 3024, 3 * MB);
+  assert.deepEqual([photo.width, photo.height], [1568, 1176]);
+  assert.deepEqual(photo.encodings[0], { type: 'image/webp', quality: 0.9 });
+  assert.ok(!photo.encodings.some((e) => e.type === 'image/png'));
+  assert.equal(plan('image/webp', 2000, 1000, 1 * MB).encodings[0].type, 'image/webp');
+  // A GIF always: its first frame, as a PNG.
+  const gif = plan('image/gif', 640, 400, 3_000);
+  assert.deepEqual([gif.width, gif.height, gif.encodings[0].type], [640, 400, 'image/png']);
+});
+
+test('the size the user is shown', () => {
+  assert.equal(formatBytes(512), '1 KB');
+  assert.equal(formatBytes(842_000), '822 KB');
+  assert.equal(formatBytes(7_459_013), '7.1 MB');
+  assert.equal(describeShot({ width: 800, height: 500, bytes: 2_365 }), '800×500 · 2 KB');
+  assert.equal(describeShot({ width: 1568, height: 1176, bytes: 1_300_000 }, { width: 4000, height: 3000, bytes: 7_459_013 }),
+    '1568×1176 · 1.2 MB — shrunk from 4000×3000, 7.1 MB');
+  assert.equal(describeShot({ width: 1500, height: 1500, bytes: 900_000 }, { width: 1500, height: 1500, bytes: 6 * MB }),
+    '1500×1500 · 879 KB — compressed from 6.0 MB');
+  // A GIF's first frame as a PNG can weigh more than the GIF: never "shrunk" then.
+  assert.equal(describeShot({ width: 640, height: 400, bytes: 7_475 }, { width: 640, height: 400, bytes: 3_055 }, true),
+    "640×400 · 7 KB — the GIF's first frame");
+  assert.equal(describeShot({ width: 1568, height: 1045, bytes: 400_000 }, { width: 3000, height: 2000, bytes: 2 * MB }, true),
+    "1568×1045 · 391 KB — the GIF's first frame, shrunk from 3000×2000, 2.0 MB");
+});
+
+test("the build's SCREENSHOT NAMES line never shows in the live tail", () => {
+  const files = '=== fxmanifest.lua ===\nfx_version "cerulean"\n';
+  assert.equal(withoutScreenshotNames(`SCREENSHOT NAMES: Acme Market; ShopCo\n${files}`), files);
+  assert.equal(withoutScreenshotNames(`**SCREENSHOT NAMES:** Acme\n\n${files}`), `\n${files}`);
+  assert.equal(withoutScreenshotNames('screenshot names: none\n'), '');
+  // Still arriving: the start of the line is hidden too.
+  assert.equal(withoutScreenshotNames('SCREENSHOT '), '');
+  assert.equal(withoutScreenshotNames('SCREENSHOT NAMES'), '');
+  assert.equal(withoutScreenshotNames('SCREENSHOT NAMES: Acme Mar'), '');
+  // Code is left alone.
+  assert.equal(withoutScreenshotNames(files), files);
+  assert.equal(withoutScreenshotNames('local Shop = {}\nlocal S'), 'local Shop = {}\nlocal S');
+  assert.equal(withoutScreenshotNames('print("SCREENSHOT NAMES: x")\n'), 'print("SCREENSHOT NAMES: x")\n');
 });
