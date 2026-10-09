@@ -108,6 +108,15 @@ def blocks_png(side, block, opaque=False, seed=7):
     return buf.getvalue()
 
 
+def blocks_webp(side, block, quality, seed=7):
+    """blocks_png's picture as a lossy WebP with alpha: at 2048² (the WebP
+    pixel cap) and 3 px blocks, 3 MB."""
+    im = Image.open(io.BytesIO(blocks_png(side, block, seed=seed)))
+    buf = io.BytesIO()
+    im.save(buf, "WEBP", quality=quality)
+    return buf.getvalue()
+
+
 def gif_bytes(size=(320, 200), frames=((255, 0, 0),), transparency=None):
     images = [Image.new("RGB", size, c) for c in frames]
     for im in images:
@@ -219,9 +228,9 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(image_upload._has_alpha(im), mode == "RGBA")
 
     def test_a_lossy_screenshot_too_big_drops_its_quality_in_its_own_format(self):
-        """A JPEG or WebP over the limit at quality 90 is saved again at a lower
-        quality, in its own format (a WebP keeps its alpha)."""
-        for fmt, mode, media in (("JPEG", "RGB", "image/jpeg"), ("WEBP", "RGBA", "image/webp")):
+        """A JPEG or an opaque WebP over the limit at quality 90 is saved again
+        at a lower quality, in its own format."""
+        for fmt, mode, media in (("JPEG", "RGB", "image/jpeg"), ("WEBP", "RGB", "image/webp")):
             source = io.BytesIO()
             Image.frombytes(mode, (600, 600), random.Random(3).randbytes(600 * 600 * len(mode))).save(
                 source, fmt, quality=95)
@@ -231,6 +240,29 @@ class ProcessTest(unittest.TestCase):
             self.assertLess(len(out.data), natural, fmt)
             im = Image.open(io.BytesIO(out.data))
             self.assertEqual((out.media_type, im.format, im.mode), (media, fmt, mode))
+
+    def test_a_webp_with_alpha_is_stored_as_a_png(self):
+        """libwebp took ~120 MB more than the whole decode to encode a 1568 px
+        picture with alpha: a 3 MB WebP at its pixel cap peaked at 223 MB
+        (2026-10-10). A WebP with alpha to keep is stored as a PNG — exact
+        when it fits, else 256 colours with the alpha — and one whose alpha
+        hides nothing stays a WebP, without the alpha channel."""
+        out = process_image(picture("WEBP", mode="RGBA", lossless=True))
+        im = Image.open(io.BytesIO(out.data))
+        self.assertEqual((out.media_type, im.format, im.mode), ("image/png", "PNG", "RGBA"))
+        source = Image.open(io.BytesIO(picture("WEBP", mode="RGBA", lossless=True)))
+        self.assertEqual(im.tobytes(), source.convert("RGBA").tobytes())                     # lossless
+
+        detailed = process_image(blocks_webp(1568, 3, 90))
+        self.assertLessEqual(len(detailed.data), image_upload.MAX_OUTPUT_BYTES)
+        im = Image.open(io.BytesIO(detailed.data))
+        self.assertEqual((detailed.media_type, im.format, im.mode), ("image/png", "PNG", "P"))
+        self.assertTrue(image_upload._has_alpha(im))
+
+        # libwebp writes no alpha that hides nothing, so this one is built here.
+        fmt, data = image_upload._encode(Image.new("RGBA", (800, 450), (30, 120, 200, 255)), "WEBP", True)
+        im = Image.open(io.BytesIO(data))
+        self.assertEqual((fmt, im.format, im.mode), ("WEBP", "WEBP", "RGB"))
 
     def test_an_image_that_fits_no_encoding_is_refused_cleanly(self):
         with mock.patch.object(image_upload, "MAX_OUTPUT_BYTES", 5000):
@@ -361,13 +393,15 @@ class ProcessTest(unittest.TestCase):
             "JPEG": ("RGB", (4096, 4096), 100),         # decoded at a fraction of its size (draft)
             "PNG": ("RGBA", (4096, 4096), 150),         # decoded in full once, reduced a strip at a time
             "WEBP": ("RGBA", (4096, 1024), 150),        # libwebp's decoder: a quarter of the pixels
+            "WEBP square": ("RGBA", (2048, 2048), 150),  # shrunk to 1568², not 1568×392: a real encode
             "GIF": ("RGB", (4096, 4096), 100),          # decoded as a palette, a byte a pixel
         }
-        for fmt, (mode, size, limit_mb) in cases.items():
+        for name, (mode, size, limit_mb) in cases.items():
+            fmt = name.split()[0]
             self.assertEqual(size[0] * size[1], image_upload.MAX_PIXELS_BY_FORMAT.get(fmt, image_upload.MAX_PIXELS))
             peak, width, _ = self.peak(picture(fmt, size=size, mode=mode))
             self.assertEqual(width, 1568)
-            self.assertLess(peak / 2**20, limit_mb, f"{fmt}: {peak / 2**20:.0f} MB at the cap")
+            self.assertLess(peak / 2**20, limit_mb, f"{name}: {peak / 2**20:.0f} MB at the cap")
 
     @unittest.skipUnless(sys.platform in ("darwin", "linux"), "peak memory is read with getrusage")
     def test_a_detailed_png_at_the_pixel_cap_fits_without_a_costly_encode(self):
@@ -383,6 +417,20 @@ class ProcessTest(unittest.TestCase):
                     peak, width, media_type = self.peak(data)
                     self.assertLess(peak / 2**20, 150, f"{peak / 2**20:.0f} MB at the cap")
                     self.assertEqual((width, media_type), (1568, media))
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "peak memory is read with getrusage")
+    def test_a_detailed_webp_with_alpha_at_its_pixel_cap_fits_without_a_costly_encode(self):
+        """The same for a WebP source (2026-10-10): kept in its own format, its
+        alpha went through libwebp's alpha encode, up to four times down the
+        quality ladder — 197–227 MB for a 0.3–4 MB upload at the 2048² cap, and
+        146 MB at 1568², the size the browser's own shrink sends."""
+        for side, block, quality in ((2048, 3, 75), (2048, 8, 90), (1568, 3, 90)):
+            with self.subTest(side=side, block=block):
+                data = blocks_webp(side, block, quality)
+                self.assertLess(len(data), image_upload.MAX_UPLOAD_BYTES)
+                peak, width, media_type = self.peak(data)
+                self.assertLess(peak / 2**20, 150, f"{peak / 2**20:.0f} MB at the cap")
+                self.assertEqual((width, media_type), (1568, "image/png"))
 
     def peak(self, data):
         """process_image(data) in a fresh process, so nothing this suite

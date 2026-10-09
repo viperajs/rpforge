@@ -2590,7 +2590,7 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
 # 24 hours: unused, 24 h after upload; used, 23 h 30 min after the last
 # generation that used it finished.
 
-# Decoding a screenshot takes up to ~120 MB for a moment (image_upload); the
+# Decoding a screenshot takes up to ~130 MB for a moment (image_upload); the
 # backend is one process in 512 MB, so uploads decode one at a time — the
 # per-user/IP upload limits bound how many wait, not how many run.
 IMAGE_PROCESSING_SLOTS = 1
