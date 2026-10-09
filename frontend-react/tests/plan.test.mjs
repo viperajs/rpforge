@@ -36,3 +36,25 @@ test('the planner\'s own spelling is hidden while it streams', () => {
   const inside = 'Framework: QBCore.\nResource type: ECONOMIC';
   assert.deepEqual(splitPlan(inside), { head: '', body: inside, tail: '' });
 });
+
+// The planner is told to end with the three format lines verbatim, but it
+// sometimes dresses them up; the backend then sees them as present
+// (ensure_output_format) and the card showed them as part of the plan.
+test('the format tail is hidden in backticks, bold or a list too', () => {
+  const variants = [
+    "Output every file with a `=== filename.ext ===` delimiter line above it.\n"
+      + "`fxmanifest.lua` must declare `game 'gta5'` (never `'gtav'`).\nNo markdown code fences anywhere in the output.",
+    "**Output every file with a === filename.ext === delimiter line above it.**\n"
+      + "**fxmanifest.lua must declare game 'gta5' (never 'gtav').**\n**No markdown code fences anywhere in the output.**",
+    "- Output every file with a **=== filename.ext ===** delimiter line above it.\n"
+      + "- fxmanifest.lua must declare game 'gta5' (never 'gtav').\n- No markdown code fences anywhere in the output.",
+  ];
+  for (const tail of variants) {
+    const plan = `${BODY}\n\n${tail}`;
+    assert.deepEqual(splitPlan(plan), { head: '', body: BODY, tail }, tail);
+    assert.equal(joinPlan(BODY, tail), plan);
+  }
+  // Words about the delimiter inside the plan are not the tail.
+  const inside = `${BODY}\n- Each file starts with its === filename.ext === line`;
+  assert.deepEqual(splitPlan(inside), { head: '', body: inside, tail: '' });
+});
