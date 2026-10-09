@@ -219,7 +219,16 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
                  bg: dict, resource_type: Optional[str], type_line: bool = False) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
-    if not raw or stop_reason == "max_tokens":
+    # A revision re-writes the whole plan, so a long plan (a big hand edit, a
+    # Plan-off spec grown by many changes) can outgrow PLAN_MAX_TOKENS.
+    if stop_reason == "max_tokens":
+        raise UnusableOutputError("the plan got too long to write in one go. Shorten the plan, or ask for "
+                                  "a smaller change at a time", usage=usage, model=PLAN_MODEL)
+    # What was written before a refusal is no plan to build from.
+    if stop_reason == "refusal":
+        raise UnusableOutputError("the planner declined to write this plan. Describe the script "
+                                  "differently and try again", usage=usage, model=PLAN_MODEL)
+    if not raw:
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                   usage=usage, model=PLAN_MODEL)
     prompt = spec.ensure_output_format(raw)
@@ -274,11 +283,17 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scri
 _SCRIPTFORGE_MODEL = tier_model("standard")
 # The chat's free planner (see _plan_request). It stayed on Sonnet 4.6 when
 # Standard moved to Sonnet 5.5: Sonnet 5.5 thinks by default and that thinking
-# would share the planner's 4096-token budget (truncating plans) and add spend to
+# would share the planner's output budget (truncating plans) and add spend to
 # a free action. Sonnet 4.6 still accepts temperature, but the planner never sends it.
 PLAN_MODEL = "claude-sonnet-4-6"
 # The planner's output ceiling (also the admin cost table's plan-call ceiling).
-PLAN_MAX_TOKENS = 4096
+# A revision re-writes the complete plan: a hand edit of up to
+# main.MAX_PLAN_CHARS (~4k tokens) or a Plan-off spec grown by "Requested
+# change:" lines, plus the change. 4096 (2026-09-11, before Look & feel, the
+# summary lines and screenshots) left no room for that. Only what is written
+# is paid for, and it stays under _NONSTREAMING_MAX_TOKENS for the
+# non-streaming /generate/expand-prompt.
+PLAN_MAX_TOKENS = 8192
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a
@@ -918,6 +933,16 @@ def _track_call(stream=None, resp=None) -> _Call:
     return call
 
 
+def _raise_if_refused(resp, model: str) -> None:
+    """A call the model refused ends at the refusal: the files written before
+    it are not the resource asked for, however complete they parse — never
+    delivered, so never charged. A refused correction retry raises into the
+    retry's own handler, which judges the first answer alone."""
+    if resp.stop_reason == "refusal":
+        raise UnusableOutputError("the model declined to write this. Describe what you need differently "
+                                  "and try again", usage=_usage_dict(resp.usage), model=model)
+
+
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
                            system: "Optional[list[dict]]" = None) -> tuple[str, bool, dict]:
@@ -959,6 +984,7 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
         _track_call(resp=resp)
     truncated = resp.stop_reason == "max_tokens"
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
+    _raise_if_refused(resp, model)
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
@@ -1037,6 +1063,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
         resp = call.resp = await stream.get_final_message()
 
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
+    _raise_if_refused(resp, model)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(

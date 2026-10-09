@@ -409,6 +409,15 @@ class OverviewEndpointTest(EndpointTestCase):
         self.assertEqual(today["paying_users"], 1)
         self.assertEqual(len(body["daily"]), 7)
 
+    def test_the_ceiling_adds_one_plan_call_at_the_planners_output_ceiling(self):
+        from ai_generator import PLAN_MAX_TOKENS
+        rows = {r["tier"]: r for r in self.client.get("/admin/overview").json()["tiers"]}
+        plan_usd = PLAN_MAX_TOKENS * 15 / 1e6                       # Sonnet 4.6 output
+        for tier in ("standard", "advanced", "pro"):
+            self.assertAlmostEqual(rows[tier]["ceiling_eur"],
+                                   (admin_metrics.output_ceiling_usd(tier) + plan_usd) * admin_metrics.USD_TO_EUR,
+                                   places=4)
+
 
 class GenerationListTest(EndpointTestCase):
     def setUp(self):

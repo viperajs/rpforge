@@ -24,7 +24,7 @@ class CloudBuilderTests(unittest.TestCase):
         client=SimpleNamespace(messages=SimpleNamespace(create=AsyncMock(return_value=response)))
         with patch.object(ai,'_get_anthropic_client',return_value=client), patch.object(ai,'_post',new=AsyncMock(side_effect=AssertionError('Local inference must not be called'))):
             result=await ai.expand_script_prompt('A simple cash HUD, no database','QBCore')
-        self.assertEqual(client.messages.create.call_args.kwargs['max_tokens'],4096)
+        self.assertEqual(client.messages.create.call_args.kwargs['max_tokens'],ai.PLAN_MAX_TOKENS)
         return result
 
     @async_test

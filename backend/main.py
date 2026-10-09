@@ -526,8 +526,8 @@ class ExpandPromptRequest(BaseModel):
     idea: str = Field(max_length=4000)
     framework: Framework = "QBCore"
 
-# An edited plan sent back with a build. Planner output is capped at 4096
-# tokens (~16k characters); a hand-edited plan gets the same room.
+# An edited plan sent back with a build (~4k tokens). The planner's ceiling
+# (PLAN_MAX_TOKENS) is twice that, so a revision can re-write one in full.
 MAX_PLAN_CHARS = 16000
 
 class ConversationCreateRequest(BaseModel):

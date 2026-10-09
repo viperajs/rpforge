@@ -323,8 +323,25 @@ class StreamPlannerTest(unittest.TestCase):
         self.assertIn("COMPLETE revised prompt", content)
 
     def test_truncated_plan_raises(self):
-        with self.assertRaises(ai_generator.UnusableOutputError):
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
             self._run(["PLAN"], stop_reason="max_tokens")
+        self.assertIn("too long to write in one go", str(cm.exception))
+
+    def test_the_planner_has_room_to_rewrite_the_largest_plan(self):
+        # A revision re-writes the whole plan: a hand edit of up to
+        # MAX_PLAN_CHARS (about 4 characters a token), or a Plan-off spec grown
+        # by "Requested change:" lines, plus the change itself. 4096 tokens
+        # (set before Look & feel, the summary lines and screenshots) was the
+        # edit alone.
+        _, captured = self._run(["PLAN"])
+        self.assertEqual(captured["max_tokens"], ai_generator.PLAN_MAX_TOKENS)
+        self.assertGreaterEqual(ai_generator.PLAN_MAX_TOKENS, 2 * main.MAX_PLAN_CHARS // 4)
+
+    def test_a_refused_plan_is_not_a_plan(self):
+        # The text written before a refusal is no plan to build from.
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
+            self._run(["Framework: QBCore. A drug lab where ", "players"], stop_reason="refusal")
+        self.assertIn("declined", str(cm.exception))
 
     def test_empty_plan_raises(self):
         with self.assertRaises(ai_generator.UnusableOutputError):
@@ -1755,6 +1772,128 @@ class ChatHistoryPersistsTest(unittest.TestCase):
         self.assertTrue(build["resource_name"])
         with self.Session() as s:
             self.assertEqual(s.get(User, self.user_id).credits, 9)
+
+
+class PlanOutcomeTest(ChatEndpointBase):
+    """A planner call that ends without a usable plan (2026-10-09): what the
+    user is told, that nothing of it is saved as a plan, and how GET
+    /chat/plan-status counts it — always as the caps do."""
+
+    def _plan(self, chunks, stop_reason="end_turn", text="drug lab with 3 stations"):
+        with mock.patch.object(ai_generator, "_get_anthropic_client",
+                               return_value=fake_anthropic(chunks, stop_reason)):
+            return self.events(self.send(action="plan", text=text))
+
+    def _status(self):
+        return self.client.get("/chat/plan-status").json()
+
+    def test_a_plan_cut_off_at_the_ceiling_says_how_to_get_one(self):
+        # It used to stream, vanish and say "Prompt Builder returned empty or
+        # incomplete output".
+        ev = self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
+        self.assertEqual(ev[-1]["type"], "error")
+        message = ev[-1]["message"]
+        self.assertIn("too long to write in one go", message)
+        self.assertIn("smaller change", message)
+        self.assertIn("Plans are free", message)
+        self.assertNotIn("empty or incomplete", message)
+        self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+        # It cost a real call, so it is one of the free plans.
+        self.assertEqual(self._status()["used_this_hour"], 1)
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_a_refused_plan_is_never_saved_as_a_plan(self):
+        ev = self._plan(["Framework: QBCore. A drug lab where ", "players"], stop_reason="refusal")
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertIn("declined", ev[-1]["message"])
+        self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+        r = self.send(action="build", model="standard")
+        self.assertEqual(r.status_code, 400)                  # nothing to build from
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_plan_status_matches_the_caps_after_every_outcome(self):
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "3", "PLAN_DAILY_LIMIT": "10"}):
+            self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
+            self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 1,
+                                              "daily_limit": 10, "used_today": 1, "left": 2})
+            with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
+                self.events(self.send(action="plan", text="weed farm"))       # never started: not counted
+            self.assertEqual(self._status()["left"], 2)
+            with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_disconnect):
+                self.assertEqual(self.send(action="plan", text="garage").status_code, 200)   # left mid-plan
+            self.assertEqual(self._status()["left"], 1)
+            self._plan(["Framework: QBCore. A drug lab where "], stop_reason="refusal")
+            self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 3,
+                                              "daily_limit": 10, "used_today": 3, "left": 0})
+            r = self.send(action="plan", text="pawn shop")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 3)
+
+
+def _screenshot_png():
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (800, 450), (30, 120, 200))
+    for x in range(0, 800, 50):
+        im.putpixel((x, x % 450), (255, 255, 255))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+class ScreenshotBuildRefusalTest(ChatEndpointBase):
+    """A screenshot build the model refuses, or answers without files ("I
+    can't read this image"), through the real build pipeline: never charged,
+    from either bucket."""
+
+    def setUp(self):
+        super().setUp()
+        import rate_limit
+        rate_limit.image_upload_user_limiter.reset()
+        rate_limit.image_upload_ip_limiter.reset()
+
+    def _build_answered(self, *streams):
+        r = self.client.post("/uploads/images", files={"file": ("shot.png", _screenshot_png(), "image/png")})
+        self.assertEqual(r.status_code, 200, r.text)
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=FakeAnthropic(*streams)):
+            return self.events(self.send(action="build", model="standard", expected_credits=1,
+                                         text="A shop UI like this one, buy items with cash",
+                                         image_ids=[r.json()["id"]]))
+
+    def _no_files(self, stop_reason):
+        return [FakeMessageStream(["I can't read this image."], stop_reason=stop_reason) for _ in range(2)]
+
+    def test_paid_credits_come_back(self):
+        for stop_reason in ("refusal", "end_turn"):
+            with self.subTest(stop_reason=stop_reason):
+                ev = self._build_answered(*self._no_files(stop_reason))
+                self.assertEqual(ev[-1]["type"], "error")
+                self.assertEqual(self.reload_user().credits, 5)
+        charged = [g.credits_charged for g in self.db.query(Generation).filter(Generation.type == "script")]
+        self.assertEqual(charged, [0, 0])
+        self.assertEqual(self.db.query(CreditLedger).count(), 0)
+
+    def test_files_written_before_a_refusal_are_not_delivered(self):
+        # The refusal cut the answer off: what came before it is not the
+        # resource that was asked for, however complete it looks.
+        resource = ["SCREENSHOT NAMES: none\n\n=== fxmanifest.lua ===\n",
+                    "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                    "=== client.lua ===\n", "print('hi')\n"]
+        ev = self._build_answered(FakeMessageStream(resource, stop_reason="refusal"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_trial_credits_come_back_to_the_trial(self):
+        u = self.reload_user()
+        u.credits, u.trial_credits = 0, 3
+        u.trial_expires_at = datetime.utcnow() + timedelta(days=3)
+        self.db.commit()
+        for stop_reason in ("refusal", "end_turn"):
+            with self.subTest(stop_reason=stop_reason):
+                ev = self._build_answered(*self._no_files(stop_reason))
+                self.assertEqual(ev[-1]["type"], "error")
+                u = self.reload_user()
+                self.assertEqual((u.credits, u.trial_credits), (0, 3))
 
 
 if __name__ == "__main__":
