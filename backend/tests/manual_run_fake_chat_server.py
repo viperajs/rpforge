@@ -45,6 +45,7 @@ import main
 import verify_pipeline
 from auth import hash_password
 from models import SessionLocal, User, DATABASE_URL, create_tables
+from resource_name import script_title
 
 EMAIL = "chat-demo@rpforge.local"
 PASSWORD = "ChatDemo!2026"
@@ -75,6 +76,15 @@ def _look(images):
             "dark sidebar of categories, item grid, cart on the right; neutral placeholder names.\n")
 
 
+def _stored(body, idea, framework, previous_plan, revision, classify_from, images):
+    """The plan as the real planner stores it: its type on the first line
+    (ai_generator._plan_result) — Python's type, or for a screenshot turn the
+    pick a real planner makes (ECONOMIC here, never below the words' type)."""
+    _, _, rtype, floor = ai_generator._plan_request(idea, framework, previous_plan, revision, classify_from, images)
+    spec = ai_generator._prompt_builder_spec()
+    return spec.with_type_line(body, rtype or spec.at_least(spec.ECONOMIC, floor))
+
+
 async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
@@ -90,7 +100,8 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
               "No markdown code fences anywhere in the output.")
     async for chunk in _type(body):
         yield "chunk", chunk
-    yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+    yield "done", {"prompt": _stored(body, idea, framework, previous_plan, revision, classify_from, images),
+                   "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
 async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None,
@@ -113,7 +124,8 @@ async def fake_plan_target_fallback(idea, framework, previous_plan=None, revisio
               "No markdown code fences anywhere in the output.")
     async for chunk in _type(body):
         yield "chunk", chunk
-    yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+    yield "done", {"prompt": _stored(body, idea, framework, previous_plan, revision, classify_from, images),
+                   "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
@@ -181,13 +193,14 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
-    async for event in _fake_files(model, description[:80], images, own_words, plan_edits):
+    # The title the real build gives it (a plan's type and framework lines are no title).
+    async for event in _fake_files(model, script_title(description), images, own_words, plan_edits):
         yield event
 
 
 async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
     # As stream_edit_script: a name already in the resource being updated is not a copy.
-    async for event in _fake_files(model, "Updated: " + plan[:70], images,
+    async for event in _fake_files(model, "Updated: " + script_title(plan)[:70], images,
                                    f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits):
         yield event
 
