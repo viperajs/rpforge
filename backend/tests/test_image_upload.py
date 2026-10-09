@@ -1518,6 +1518,19 @@ class FakeServerTest(ImageApiBase):
                            expected_credits=1)
         self.assertEqual(update["type"], "done", update)
 
+    def test_an_update_keeps_the_title_and_folder_the_real_edit_keeps(self):
+        """The real edit titles its result script_title(spec) (_finish_script),
+        as the first build is titled: an update keeps its README heading and
+        its resources/ folder. The stand-in prefixed "Updated: ", so in a
+        walkthrough every update was renamed updated-<name>, as no real one is."""
+        build = self.send(action="build", text="A weed lab with harvest and pack stations", expected_credits=1)
+        update = self.send(action="build", text="add a config option for the alert chance", expected_credits=1)
+        self.assertEqual((build["type"], update["type"]), ("done", "done"), update)
+        built, updated = build["chat_message"], update["chat_message"]
+        self.assertEqual(updated["title"], built["title"])
+        self.assertEqual(updated["resource_name"], built["resource_name"])
+        self.assertNotIn("updated", updated["resource_name"])
+
     def test_a_copied_name_fails_the_fake_build_unless_the_user_wrote_it(self):
         """FAKE_SCREENSHOT_NAMES makes the stand-in list names it 'read', and
         the real check (copied_screenshot_names) judges the canned files: the

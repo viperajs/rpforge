@@ -199,8 +199,10 @@ async def fake_build(description, framework, features="", model=None, images=Non
 
 
 async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
-    # As stream_edit_script: a name already in the resource being updated is not a copy.
-    async for event in _fake_files(model, "Updated: " + script_title(plan)[:70], images,
+    # As stream_edit_script: titled from the spec like a build (so an update keeps
+    # its README heading and resources/ folder), and a name already in the
+    # resource being updated is not a copy.
+    async for event in _fake_files(model, script_title(plan), images,
                                    f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits):
         yield event
 
