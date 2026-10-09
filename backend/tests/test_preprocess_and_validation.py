@@ -172,6 +172,24 @@ class DetectNeedsTest(unittest.TestCase):
         # A change that says nothing about a UI leaves the spec's word standing.
         self.assertFalse(detect_needs(f"/heal command only, no ui\n\n{REQUESTED_CHANGE} 30 second cooldown")["nui"])
 
+    def test_screen_in_a_notification_or_an_effect_asks_for_no_ui(self):
+        # "show a notification on screen" or "a screen fade" is a native, not
+        # an NUI page. Read as one, the newest change overrode "Command only,
+        # no UI": the paid build was told to generate html/index.html and got
+        # the NUI design module.
+        base = "Framework: ESX. /heal heals the nearest player. Command only, no UI."
+        for change in ("show a notification on screen when healed", "add a screen fade effect",
+                       "fade the screen to black while healing", "shake the screen and show on-screen text"):
+            spec = f"{base}\n\n{REQUESTED_CHANGE} {change}"
+            self.assertFalse(detect_needs(spec)["nui"], change)
+            hints = preprocess_description(spec, "ESX")["hints"]
+            self.assertFalse(any("needs an NUI" in h for h in hints), (change, hints))
+            self.assertFalse(ai_generator.wants_nui_design(spec), change)
+        self.assertIsNone(detect_needs("/heal command that shows a notification on screen")["nui"])
+        # A screen that is a page still is one, and still overrides the ban.
+        for change in ("add a death screen", "add a loading screen with music", "show a full screen menu"):
+            self.assertTrue(detect_needs(f"{base}\n\n{REQUESTED_CHANGE} {change}")["nui"], change)
+
 
 # Lines of a real plan (2026-10-08, an inventory built from a screenshot): its
 # "in memory" refused the paid build for using the oxmysql it planned.

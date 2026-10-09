@@ -87,6 +87,11 @@ class PlanLookAndFeelTests(unittest.TestCase):
                              revision='make the cooldown 30 seconds',
                              classify_from=['/heal command only, no ui', 'make the cooldown 30 seconds'])
         self.assertNotIn('Look & feel', system)
+        # Nor does one whose "screen" is a notification's place or an effect.
+        for change in ('show a notification on screen when healed', 'add a screen fade effect'):
+            system = self.system('/heal command only, no ui', previous_plan=plan, revision=change,
+                                 classify_from=['/heal command only, no ui', change])
+            self.assertNotIn('Look & feel', system, change)
 
 
 SHOP_SCREENSHOT = [{'media_type': 'image/jpeg', 'data': b'\xff\xd8\xff\xe0'}]

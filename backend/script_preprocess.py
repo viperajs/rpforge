@@ -158,6 +158,17 @@ _NUI_YES = re.compile(
     r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b|\bmdts?\b|\bchat ?box\b|\bchat (?:ui|theme|window)\b",
     re.IGNORECASE,
 )
+# "screen" naming no page: where a notification shows ("on screen") and the
+# game's own effects (DoScreenFadeOut, a screen shake). Read as a UI, the
+# newest change "show a notification on screen" overrode "Command only, no UI".
+_NOT_A_UI_SCREEN = re.compile(
+    r"\bon[- ]screen\b"
+    r"|\bscreen[- ]?(?:fades?|fading|effects?|fx|shakes?|shaking|flash(?:es)?|blur|tint|filters?)\b"
+    r"|\bscreen (?:goes|turns|fades)\b"
+    r"|\b(?:fade|flash|shake|blur|tint|blacken|darken)(?:s|d|ed|es|ing)?(?: (?:out|in))?"
+    r" (?:the |your |their |a player's )?screen\b",
+    re.IGNORECASE,
+)
 # A database ban said outright ...
 _DB_NO = re.compile(
     r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b",
@@ -193,11 +204,12 @@ def latest_nui_need(parts) -> Optional[bool]:
     """Whether the newest of `parts` (the request, then each change to it,
     oldest first) that says anything about an on-screen UI asks for one;
     within one part an explicit "no UI" wins. None when no part says either.
-    An early "no ui" once beat every later "add a menu"."""
+    An early "no ui" once beat every later "add a menu". A screen that is no
+    page (_NOT_A_UI_SCREEN) says nothing about a UI."""
     for part in reversed(list(parts)):
         if _NUI_NO.search(part):
             return False
-        if _NUI_YES.search(part):
+        if _NUI_YES.search(_NOT_A_UI_SCREEN.sub(" ", part)):
             return True
     return None
 
