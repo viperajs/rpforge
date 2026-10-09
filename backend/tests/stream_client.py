@@ -194,3 +194,39 @@ async def settle():
             return
         await asyncio.wait(rest, timeout=5)
     raise AssertionError("tasks still running")
+
+
+async def asgi_post(app, path, payload, until):
+    """POST `payload` to `path` through the whole ASGI app as uvicorn serves it
+    (ASGI spec 2.3, so Starlette watches for the client leaving), read the SSE
+    events until `until(received)` holds, then disconnect. Returns the SSE
+    strings received and the app call's task, which ends once FastAPI has torn
+    the request down (get_db's finally included)."""
+    body = json.dumps(payload).encode()
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+             "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+             "root_path": "", "client": ("127.0.0.1", 5555), "server": ("127.0.0.1", 8000),
+             "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(body)).encode())]}
+    sent, gone, received = [False], asyncio.Event(), []
+
+    async def receive():
+        if not sent[0]:
+            sent[0] = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            received.extend(f"{part}\n\n" for part in message.get("body", b"").decode().split("\n\n") if part)
+
+    call = asyncio.ensure_future(app(scope, receive, send))
+    for _ in range(10_000):
+        if until(received) or call.done():
+            break
+        await asyncio.sleep(0)
+    else:
+        raise AssertionError(f"the client never got what it waited for: {received}")
+    gone.set()
+    return received, call

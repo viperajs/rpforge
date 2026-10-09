@@ -122,8 +122,8 @@ def messages_for(db: Session, conversation_id: int) -> "list[ChatMessage]":
 def add_message(db: Session, conversation_id: int, role: str, kind: str, content: str,
                 generation_id: Optional[int] = None) -> ChatMessage:
     """Append a message and bump the conversation's updated_at. Takes the id, not
-    the Conversation object: the SSE tail runs after FastAPI has closed the
-    request session, which detaches any object loaded during the request."""
+    the Conversation object: the SSE tail writes through a session of its own
+    (main._stream_session), not the request's that loaded it."""
     msg = ChatMessage(conversation_id=conversation_id, role=role, kind=kind,
                       content=content or "", generation_id=generation_id)
     db.add(msg)

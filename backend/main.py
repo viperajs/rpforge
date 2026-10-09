@@ -1189,6 +1189,15 @@ def _sse(event: dict) -> str:
 _STREAM_TASKS: "set[asyncio.Task]" = set()
 
 
+def _stream_session(db: Session) -> Session:
+    """The session a paid stream (_sse_response) and its hooks write through,
+    on the request session's database. Never the request's own: FastAPI closes
+    get_db's session once the response has ended, in a worker thread, while a
+    run whose client left after the commit point is still saving on the event
+    loop — and a Session can't be used from two threads at once."""
+    return Session(bind=db.get_bind(), autoflush=False)
+
+
 async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
                         fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
                         trial: bool = False, image_count: int = 0):
@@ -1214,18 +1223,16 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
     the commit point is reached: no client holds the complete first draft of a
     run that leaving would still refund.
 
-    Takes `user_id`, NOT the request's `current_user` object: StreamingResponse
-    iterates this generator AFTER the endpoint function returns, by which point
-    FastAPI has already run Depends(get_db)'s `finally: db.close()` — which
-    expunges every object it was tracking, including `current_user`. Mutating
-    a expunged object's `.credits` and committing is a silent no-op (nothing
-    re-adds it to the session), so it would look charged in the Generation row
-    while the user's actual balance never moves. Re-querying the user fresh by
-    id — the `db` session itself remains fine to reuse post-close, it just
-    opens a new connection on the next query — sidesteps that, and is also
-    correct for an Advanced run that takes minutes: it charges against
-    whatever the balance actually is when the stream finishes, not a stale
-    snapshot from when it started.
+    `db` is the run's own session (_stream_session), never the request's:
+    FastAPI closes get_db's session once the response has ended, in a worker
+    thread, while a run whose client left after the commit point is still
+    saving here — in one shared Session the close met the save's commit, and
+    the run refunded a build the client had. The hooks get the same session.
+    Takes `user_id`, NOT the request's `current_user` object, which belongs to
+    the request's session. Re-querying the user by id is also correct for an
+    Advanced run that takes minutes: it charges against whatever the balance
+    actually is when the stream finishes, not a stale snapshot from when it
+    started.
 
     `on_finish(gen, error)` (optional — the ScriptForge chat uses it to persist
     the assistant message) runs once at a handled terminal outcome, whether or
@@ -1246,10 +1253,9 @@ async def _sse_response(events, db: Session, user_id: int, gen_type: str, input_
 
     Every failure path rolls the session back before touching it: a DB error
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
-    still go through. The session is closed when the run ends — get_db
-    already closed it once, before this body ran, and the queries here quietly
-    opened a new connection that nothing else would return to the pool (about
-    40 finished chat streams exhausted it)."""
+    still go through. The session is closed when the run ends: nothing else
+    returns its connection to the pool (about 40 finished chat streams once
+    exhausted it)."""
     queue: asyncio.Queue = asyncio.Queue()  # SSE strings for the client; then None, or what stopped the run
     committed = False
 
@@ -1528,8 +1534,8 @@ async def gen_script_stream(
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
     return StreamingResponse(
-        _sse_response(events, db, current_user.id, "script", req.model_dump(), cost, fallback_model=model,
-                      trial=trial),
+        _sse_response(events, _stream_session(db), current_user.id, "script", req.model_dump(), cost,
+                      fallback_model=model, trial=trial),
         media_type="text/event-stream", headers=_SSE_HEADERS,
     )
 
@@ -1747,8 +1753,8 @@ async def gen_convert_stream(
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
     return StreamingResponse(
-        _sse_response(events, db, current_user.id, "convert", req.model_dump(), cost, fallback_model=model,
-                      trial=trial),
+        _sse_response(events, _stream_session(db), current_user.id, "convert", req.model_dump(), cost,
+                      fallback_model=model, trial=trial),
         media_type="text/event-stream", headers=_SSE_HEADERS,
     )
 
@@ -2312,11 +2318,12 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
                         "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan,
                         "images": len(images)}
-        on_finish, on_abort = _with_images_done(db, [i.id for i in images],
-                                                _chat_on_finish(db, user.id, pending_id, "build"),
-                                                _chat_on_abort(db, pending_id))
+        run_db = _stream_session(db)
+        on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
+                                                _chat_on_finish(run_db, user.id, pending_id, "build"),
+                                                _chat_on_abort(run_db, pending_id))
         return StreamingResponse(
-            _sse_response(events, db, user.id, "script", input_params, cost, fallback_model=model,
+            _sse_response(events, run_db, user.id, "script", input_params, cost, fallback_model=model,
                           on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images)),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
@@ -2354,10 +2361,11 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         events = stream_convert_script(code, source, req.framework, model=model, note=note)
         input_params = {"conversation_id": conv.id, "from_framework": source,
                         "to_framework": req.framework, "chars": len(code), "note": note}
+        run_db = _stream_session(db)
         return StreamingResponse(
-            _sse_response(events, db, user.id, "convert", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
+            _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
+                          on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:
@@ -2419,10 +2427,11 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
                         "model": tier, "source_name": source, "code_bytes": prepared.code_bytes,
                         "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
                         "error": error_text, "note": note}
+        run_db = _stream_session(db)
         return StreamingResponse(
-            _sse_response(events, db, user.id, "fix", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(db, user.id, pending_id, "fix"),
-                          on_abort=_chat_on_abort(db, pending_id), trial=trial),
+            _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
+                          on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial),
             media_type="text/event-stream", headers=_SSE_HEADERS,
         )
     except BaseException:

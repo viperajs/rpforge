@@ -1116,7 +1116,7 @@ class ChatCommitPointTest(ChatEndpointBase):
             req = main.ChatSendRequest(action=action, model="standard", **body)
             with mock.patch.object(main, stream, pipeline.events):
                 response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
-            self.db.close()                      # get_db's finally runs before the body does
+            self.db.close()                      # the request's session; the run writes through its own
             await leave(response.body_iterator, until, how)
             pipeline.release()
             await settle()

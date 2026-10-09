@@ -25,17 +25,18 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, get_db
+from models import Base, User, Generation, Conversation, ChatMessage, get_db
 from auth import get_current_user
 import ai_generator
 import main
 from stream_client import (FIRST_DRAFT, FULL_TEXT, FINAL_USAGE, START_USAGE, FakeAnthropic, FakeMessageStream,
-                           Pipeline, leave, settle, sse_events, text_of)
+                           Pipeline, asgi_post, leave, settle, sse_events, text_of)
 
 
 def make_session():
@@ -116,11 +117,9 @@ class StreamEndpointTest(unittest.TestCase):
         self.user_id = self.user.id  # captured while still attached — see reload_user()
 
         def override_db():
-            # Mirrors models.get_db's real finally: db.close() — the streaming
-            # endpoints resume writing AFTER this closes (StreamingResponse
-            # iterates its body after the endpoint function returns), so a test
-            # override that skips the close would miss any bug in how the SSE
-            # tail re-attaches its DB objects post-close.
+            # Mirrors models.get_db's real finally: db.close(), which FastAPI
+            # runs once the response has ended. The streams write through a
+            # session of their own (main._stream_session), never this one.
             try:
                 yield self.db
             finally:
@@ -398,6 +397,130 @@ class CommitPointTest(unittest.TestCase):
                 self.assertEqual(len(self.finished) + len(self.aborted), 1)
                 if text_of(got) == FULL_TEXT:
                     self.assertEqual(gen.credits_charged, 1, f"free first draft after {k} events")
+
+
+class RequestSessionTest(unittest.TestCase):
+    """A run whose client left after the commit point never touches the
+    request's session again (2026-10-09). FastAPI 0.142 runs get_db's finally
+    once the response has ended, in a worker thread, while that run is still
+    saving on the event loop: in one shared Session the teardown's close met
+    the save's commit — the request failed, or the save found its transaction
+    closed and refunded a build whose whole first draft the client had.
+
+    Driven through the whole app on a file database, with a get_db that is
+    the real one plus a hold: its close waits until the run starts saving in
+    the request's session (if it ever does), so the two always meet."""
+
+    def setUp(self):
+        import tempfile
+        from sqlalchemy import event
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/stream.db", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
+        db = self.Session()
+        user = User(email="session@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        db.add(user)
+        db.commit()
+        self.user_id = user.id
+        conv = Conversation(user_id=user.id, framework="QBCore", tier="standard")
+        db.add(conv)
+        db.commit()
+        self.cid = conv.id
+        db.close()
+        import threading
+        self.torn_down, self.saving = threading.Event(), threading.Event()
+        self.late = []  # transactions the request's session began after its response ended
+
+        def began(session, transaction, connection):
+            if self.torn_down.is_set():
+                self.late.append(threading.current_thread().name)
+
+        def flushed(session, context):
+            if self.torn_down.is_set():
+                self.saving.set()
+                import time
+                time.sleep(0.2)  # the save is mid-commit while the teardown closes
+
+        def override_db():
+            db = self.Session()
+            event.listen(db, "after_begin", began)
+            event.listen(db, "after_flush", flushed)
+            try:
+                yield db
+            finally:
+                self.torn_down.set()
+                self.saving.wait(0.5)
+                db.close()
+
+        def current_user(db=Depends(get_db)):
+            return db.get(User, self.user_id)
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.tmp.cleanup()
+
+    def leave_after_commit(self, path, payload):
+        """Read the whole first draft, leave, release the checks once the
+        request is being torn down. Returns what the app call raised, if anything."""
+        pipeline = Pipeline(pause={"checks"})
+
+        async def scenario():
+            with mock.patch.object(main, "stream_generate_script", pipeline.events):
+                got, call = await asgi_post(main.app, path, payload, lambda r: text_of(r) == FULL_TEXT)
+                self.assertEqual(text_of(got), FULL_TEXT)
+                for _ in range(1000):
+                    if self.torn_down.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(self.torn_down.is_set(), "get_db was never torn down")
+                pipeline.release()
+                try:
+                    await asyncio.wait_for(call, 10)
+                    error = None
+                except Exception as e:
+                    error = e
+                await settle()
+            self.assertTrue(pipeline.finished)
+            return error
+
+        with self.assertLogs("rpforge", "INFO") as logs:
+            error = asyncio.run(scenario())
+        return error, logs.output
+
+    def assert_charged_once(self, error, logs):
+        self.assertIsNone(error)
+        self.assertFalse([line for line in logs if "failed" in line], logs)
+        self.assertEqual(self.late, [], "the run used the request's session after its response ended")
+        db = self.Session()
+        try:
+            self.assertEqual(db.get(User, self.user_id).credits, 4)
+            gen = db.query(Generation).one()
+            self.assertEqual(gen.credits_charged, 1)
+            self.assertIsNotNone(gen.output)
+            return db.query(ChatMessage).order_by(ChatMessage.id).all()
+        finally:
+            db.close()
+
+    def test_script_stream(self):
+        self.assert_charged_once(*self.leave_after_commit(
+            "/generate/script/stream", {"description": "a drug lab", "framework": "QBCore", "model": "standard"}))
+
+    def test_chat_build(self):
+        # The chat's hooks write the thread's message: they use the run's session too.
+        msgs = self.assert_charged_once(*self.leave_after_commit(
+            f"/chat/conversations/{self.cid}/message",
+            {"action": "build", "text": "a drug lab with three stations", "framework": "QBCore",
+             "model": "standard", "expected_credits": 1}))
+        self.assertEqual(msgs[-1].kind, "build")
 
 
 class CommitMarkerTest(unittest.TestCase):
