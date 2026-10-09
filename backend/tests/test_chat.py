@@ -326,16 +326,37 @@ class StreamPlannerTest(unittest.TestCase):
         with self.assertRaises(ai_generator.UnusableOutputError) as cm:
             self._run(["PLAN"], stop_reason="max_tokens")
         self.assertIn("too long to write in one go", str(cm.exception))
+        # A first plan has no plan to shorten yet.
+        self.assertIn("smaller first version", str(cm.exception))
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
+            self._run(["PLAN"], stop_reason="max_tokens", previous_plan="OLD PLAN", revision="add a cooldown")
+        self.assertIn("too long to write in one go", str(cm.exception))
+        self.assertIn("smaller change", str(cm.exception))
 
-    def test_the_planner_has_room_to_rewrite_the_largest_plan(self):
+    def test_a_first_plan_keeps_its_budget(self):
+        # Every plan is free (20 a day per account), so a first plan, written
+        # from a short idea, keeps the 4096 tokens it always had: 8192 for
+        # every call raised a zero-credit account's worst day by ~70%.
+        _, captured = self._run(["PLAN"])
+        self.assertEqual(captured["max_tokens"], ai_generator.PLAN_FIRST_MAX_TOKENS)
+        self.assertEqual(ai_generator.PLAN_FIRST_MAX_TOKENS, 4096)
+
+    def test_a_revision_has_room_to_rewrite_the_plan_it_revises(self):
         # A revision re-writes the whole plan: a hand edit of up to
         # MAX_PLAN_CHARS (about 4 characters a token), or a Plan-off spec grown
-        # by "Requested change:" lines, plus the change itself. 4096 tokens
-        # (set before Look & feel, the summary lines and screenshots) was the
-        # edit alone.
-        _, captured = self._run(["PLAN"])
-        self.assertEqual(captured["max_tokens"], ai_generator.PLAN_MAX_TOKENS)
-        self.assertGreaterEqual(ai_generator.PLAN_MAX_TOKENS, 2 * main.MAX_PLAN_CHARS // 4)
+        # by "Requested change:" lines, plus the change itself.
+        def budget(previous):
+            _, captured = self._run(["PLAN 2"], previous_plan=previous, revision="add a 10 min cooldown")
+            return captured["max_tokens"]
+
+        self.assertEqual(budget("Framework: QBCore. A drug lab.\n- 3 stations"), ai_generator.PLAN_FIRST_MAX_TOKENS)
+        largest = "- " + "x" * (main.MAX_PLAN_CHARS - 2)
+        self.assertGreaterEqual(budget(largest), main.MAX_PLAN_CHARS // 4 + 1024)
+        self.assertLessEqual(budget(largest), ai_generator.PLAN_MAX_TOKENS)
+        self.assertLess(budget("y" * 8000), budget("y" * 12000))         # it grows with the plan
+        self.assertEqual(budget("z" * 200_000), ai_generator.PLAN_MAX_TOKENS)   # never past the cap
+        # The cap is what the admin cost table counts a plan call at.
+        self.assertEqual(ai_generator.PLAN_MAX_TOKENS, 8192)
 
     def test_a_refused_plan_is_not_a_plan(self):
         # The text written before a refusal is no plan to build from.
@@ -1794,13 +1815,30 @@ class PlanOutcomeTest(ChatEndpointBase):
         self.assertEqual(ev[-1]["type"], "error")
         message = ev[-1]["message"]
         self.assertIn("too long to write in one go", message)
-        self.assertIn("smaller change", message)
+        self.assertIn("smaller first version", message)
         self.assertIn("Plans are free", message)
         self.assertNotIn("empty or incomplete", message)
         self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
         # It cost a real call, so it is one of the free plans.
         self.assertEqual(self._status()["used_this_hour"], 1)
         self.assertEqual(self.reload_user().credits, 5)
+
+    def test_a_revision_gets_room_for_the_plan_it_rewrites(self):
+        long_plan = "Framework: QBCore. A drug lab with 3 stations.\n" + "- a station rule\n" * 900
+        self._plan([long_plan])
+        stored = chat_store.latest_plan(chat_store.messages_for(self.db, self.cid))
+        self.assertGreater(len(stored), 15000)
+        captured = {}
+        with mock.patch.object(ai_generator, "_get_anthropic_client",
+                               return_value=fake_anthropic(["PLAN"], "max_tokens", captured)):
+            ev = self.events(self.send(action="plan", text="add a 10 min cooldown"))
+        self.assertIn(stored[:40], captured["messages"][0]["content"])
+        self.assertEqual(captured["max_tokens"], ai_generator.plan_max_tokens(stored))
+        self.assertGreater(captured["max_tokens"], ai_generator.PLAN_FIRST_MAX_TOKENS)
+        self.assertLessEqual(captured["max_tokens"], ai_generator.PLAN_MAX_TOKENS)
+        # Cut off anyway: the message fits a revision.
+        self.assertIn("smaller change", ev[-1]["message"])
+        self.assertEqual(stored, chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
 
     def test_a_refused_plan_is_never_saved_as_a_plan(self):
         ev = self._plan(["Framework: QBCore. A drug lab where ", "players"], stop_reason="refusal")

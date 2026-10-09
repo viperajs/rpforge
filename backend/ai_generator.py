@@ -200,7 +200,7 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
         user += "\n\n" + _PLAN_SCREENSHOT_NOTE
     kwargs = dict(
         model=PLAN_MODEL,
-        max_tokens=PLAN_MAX_TOKENS,
+        max_tokens=plan_max_tokens(previous_plan if previous_plan and revision else None),
         system=(spec.build_system_prompt(resource_type, framework, nui=nui) if resource_type
                 else spec.build_choice_system_prompt(framework, nui=nui)),
         messages=[{"role": "user", "content": _with_images(user, images)}],
@@ -216,14 +216,18 @@ def _states_type(resource_type: Optional[str], previous_plan: Optional[str]) -> 
 
 
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: Optional[str], type_line: bool = False) -> dict:
+                 bg: dict, resource_type: Optional[str], type_line: bool = False,
+                 revising: bool = False) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
-    # A revision re-writes the whole plan, so a long plan (a big hand edit, a
-    # Plan-off spec grown by many changes) can outgrow PLAN_MAX_TOKENS.
+    # Cut off at plan_max_tokens: a first plan at its own budget (the next
+    # revision gets room for the plan it re-writes), a revision of a long plan
+    # (a big hand edit, a Plan-off spec grown by many changes) at the cap.
     if stop_reason == "max_tokens":
-        raise UnusableOutputError("the plan got too long to write in one go. Shorten the plan, or ask for "
-                                  "a smaller change at a time", usage=usage, model=PLAN_MODEL)
+        advice = ("Shorten the plan, or ask for a smaller change at a time" if revising
+                  else "Describe a smaller first version, then add the rest as changes")
+        raise UnusableOutputError(f"the plan got too long to write in one go. {advice}",
+                                  usage=usage, model=PLAN_MODEL)
     # What was written before a refusal is no plan to build from.
     if stop_reason == "refusal":
         raise UnusableOutputError("the planner declined to write this plan. Describe the script "
@@ -255,7 +259,8 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
     response = await _get_anthropic_client().messages.create(**kwargs)
     _track_call(resp=response)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
-                        framework, bg, resource_type, _states_type(resource_type, previous_plan))
+                        framework, bg, resource_type, _states_type(resource_type, previous_plan),
+                        revising=bool(previous_plan and revision))
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
@@ -275,7 +280,8 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
             yield "chunk", delta
         resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
-                               framework, bg, resource_type, _states_type(resource_type, previous_plan))
+                               framework, bg, resource_type, _states_type(resource_type, previous_plan),
+                               revising=bool(previous_plan and revision))
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
@@ -287,14 +293,34 @@ _SCRIPTFORGE_MODEL = tier_model("standard")
 # would share the planner's output budget (truncating plans) and add spend to
 # a free action. Sonnet 4.6 still accepts temperature, but the planner never sends it.
 PLAN_MODEL = "claude-sonnet-4-6"
-# The planner's output ceiling (also the admin cost table's plan-call ceiling).
-# A revision re-writes the complete plan: a hand edit of up to
-# main.MAX_PLAN_CHARS (~4k tokens) or a Plan-off spec grown by "Requested
-# change:" lines, plus the change. 4096 (2026-09-11, before Look & feel, the
-# summary lines and screenshots) left no room for that. Only what is written
-# is paid for, and it stays under _NONSTREAMING_MAX_TOKENS for the
-# non-streaming /generate/expand-prompt.
+# The planner's output ceilings (plan_max_tokens). Plans are free (20 a day
+# per account), so the ceiling is what a zero-credit account can spend. A
+# first plan is written from a short idea: 4096 tokens, as since 2026-09-11
+# (a typical plan is 1-2k). A revision re-writes the complete plan it
+# revises: a hand edit of up to main.MAX_PLAN_CHARS (~4k tokens) or a
+# Plan-off spec grown by "Requested change:" lines, plus the change, so it
+# gets room for that plan, up to PLAN_MAX_TOKENS: the cap of every plan call
+# and the admin cost table's plan-call ceiling. Under _NONSTREAMING_MAX_TOKENS
+# for the non-streaming /generate/expand-prompt.
+PLAN_FIRST_MAX_TOKENS = 4096
 PLAN_MAX_TOKENS = 8192
+# A revision's room: the plan it re-writes, estimated from its length (a real
+# plan runs ~3.9 characters a token; 3 leaves room for identifiers and
+# config keys), plus what the change may add.
+_PLAN_CHARS_PER_TOKEN = 3
+PLAN_REVISION_HEADROOM = 2048
+
+
+def plan_max_tokens(previous_plan: Optional[str] = None) -> int:
+    """The planner's max_tokens: PLAN_FIRST_MAX_TOKENS for a first plan; for a
+    revision, room to re-write `previous_plan` plus the change, never less than
+    a first plan gets nor more than PLAN_MAX_TOKENS."""
+    if not previous_plan:
+        return PLAN_FIRST_MAX_TOKENS
+    rewrite = -(-len(previous_plan) // _PLAN_CHARS_PER_TOKEN)
+    return min(PLAN_MAX_TOKENS, max(PLAN_FIRST_MAX_TOKENS, rewrite + PLAN_REVISION_HEADROOM))
+
+
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a

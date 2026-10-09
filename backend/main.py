@@ -526,8 +526,9 @@ class ExpandPromptRequest(BaseModel):
     idea: str = Field(max_length=4000)
     framework: Framework = "QBCore"
 
-# An edited plan sent back with a build (~4k tokens). The planner's ceiling
-# (PLAN_MAX_TOKENS) is twice that, so a revision can re-write one in full.
+# An edited plan sent back with a build (~4k tokens). A revision of it gets
+# room to re-write it in full (ai_generator.plan_max_tokens, at most
+# PLAN_MAX_TOKENS).
 MAX_PLAN_CHARS = 16000
 
 class ConversationCreateRequest(BaseModel):
