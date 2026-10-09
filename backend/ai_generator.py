@@ -18,7 +18,7 @@ import logging
 import re
 import httpx
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 from dotenv import load_dotenv
 
 from bg_translate import to_english
@@ -297,26 +297,48 @@ SCREENSHOT_TURN_NOTE = (
     "Ordinary words on the screen (Food, Cart, Cash, Buy) are fine to keep."
 )
 _SCREENSHOT_NAMES_RE = re.compile(r"^[ \t>*_`#-]*SCREENSHOT NAMES[*_` \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
-# Words a model might list although they name nothing: they stay allowed.
+# Words a model might list although they name nothing. A label made only of
+# them (and numbers) stays allowed: General Store, Food & Drinks, Add to Cart.
+# Screen and shop words only — a server's name (Sunset City RP) or a made-up
+# logo (MEGAMART, Mega Mart) has a word of its own and is still checked.
 _GENERIC_UI_WORDS = frozenset({
-    "none", "n/a", "shop", "store", "market", "menu", "cart", "cash", "bank", "card", "buy", "sell", "pay",
-    "total", "price", "items", "item", "food", "drinks", "drink", "tools", "electronics", "weapons", "clothing",
-    "vehicles", "inventory", "settings", "close", "back", "home", "search", "category", "categories", "checkout",
-    "add to cart", "buy now", "player", "money",
+    "none", "n/a", "a", "an", "the", "and", "of", "to", "for", "your", "my", "all", "with", "per", "now",
+    "shop", "shops", "store", "stores", "market", "supermarket", "general", "menu", "cart", "basket", "bag",
+    "cash", "bank", "card", "wallet", "money", "balance", "payment", "pay", "buy", "sell", "purchase", "order",
+    "orders", "checkout", "total", "subtotal", "tax", "price", "prices", "cost", "amount", "quantity", "qty",
+    "items", "item", "products", "product", "goods", "stock", "inventory", "category", "categories", "catalog",
+    "catalogue", "featured", "popular", "new", "sale", "deals", "offers", "special", "specials", "daily",
+    "history", "receipt", "summary", "details", "info", "help", "settings", "options", "account", "profile",
+    "player", "players", "home", "search", "filter", "add", "remove", "confirm", "cancel", "close", "back",
+    "next", "previous", "continue", "ok", "yes", "no", "clear", "empty", "free", "owned", "sold", "out", "use",
+    "equip", "craft", "crafting", "rent", "withdraw", "deposit", "transfer", "status", "level",
+    "food", "foods", "drinks", "drink", "beverages", "snacks", "groceries", "grocery", "fruit", "alcohol",
+    "liquor", "tobacco", "tools", "hardware", "electronics", "weapons", "weapon", "ammunition", "ammo", "melee",
+    "pistols", "rifles", "shotguns", "attachments", "armor", "armour", "clothing", "clothes", "accessories",
+    "medical", "medicine", "pharmacy", "supplies", "materials", "parts", "equipment", "gear", "vehicles", "cars",
+    "misc", "miscellaneous", "other", "utility", "furniture", "fishing", "hunting", "mining",
 })
+
+
+def _generic_label(name: str) -> bool:
+    if name.lower() in _GENERIC_UI_WORDS:
+        return True
+    words = re.findall(r"[^\W_]+", name.lower())
+    return bool(words) and all(w in _GENERIC_UI_WORDS or w.isdigit() for w in words)
 
 
 def screenshot_names(raw: str) -> "list[str]":
     """The names a build said it read in the user's screenshots (its
-    SCREENSHOT NAMES line), minus ordinary UI words and anything under 3
-    characters. [] when the line is missing or says none."""
+    SCREENSHOT NAMES line), minus labels made only of ordinary screen and shop
+    words and anything under 3 characters. [] when the line is missing or says
+    none."""
     m = _SCREENSHOT_NAMES_RE.search(raw or "")
     if not m:
         return []
     names = []
     for part in re.split(r"[;,]", m.group(1)):
         name = part.strip().strip("`'\"*_[]()").strip()
-        if len(name) >= 3 and name.lower() not in _GENERIC_UI_WORDS:
+        if len(name) >= 3 and not _generic_label(name):
             names.append(name)
     return list(dict.fromkeys(names))
 
@@ -325,10 +347,12 @@ def screenshot_names(raw: str) -> "list[str]":
 # — which the code needs whatever a screenshot shows: a store banner reading
 # "QBCore | ESX" made every QBCore build fail the check. Compared without case,
 # spaces or punctuation; `qb-*`, `qbx_*`, `ox_*`, `es_*`/`esx_*` resources too.
+# Not Tebex: no resource needs it, and in a screenshot it is the author's store
+# link (tebex.io/xxscripts) — an author credit. A Tebex shop is the user's word.
 _PLATFORM_NAMES = frozenset({
     "qbcore", "qb", "qbox", "qbx", "qbxcore", "esx", "esxlegacy", "esextended", "vrp", "ndcore", "oxcore",
     "oxlib", "oxmysql", "mysqlasync", "polyzone", "pmavoice", "fivem", "cfx", "cfxre", "redm", "gta", "gtav",
-    "gta5", "gtaonline", "grandtheftauto", "lua", "nui", "tebex",
+    "gta5", "gtaonline", "grandtheftauto", "lua", "nui",
 })
 _PLATFORM_RESOURCE_RE = re.compile(r"^(?:qb|qbx|ox|es|esx|nd)[-_][A-Za-z0-9]", re.IGNORECASE)
 # Businesses and places of the game world: servers name their jobs, shops,
@@ -359,10 +383,17 @@ def _name_pattern(name: str):
                       re.IGNORECASE)
 
 
-def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "") -> "list[str]":
+def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "",
+                            plan_edits: "Sequence[tuple[str, str]]" = ()) -> "list[str]":
     """Validation errors for each screenshot name found in a file's content or
-    path — except names the user wrote themselves (`own_words`) and FiveM's
-    own: frameworks and resources, and the game world's businesses and places."""
+    path — except names the user wrote themselves and FiveM's own: frameworks
+    and resources, and the game world's businesses and places.
+
+    `own_words`: text whose names are the user's — their messages, and on an
+    update the resource being updated. `plan_edits`: (a plan the user sent, the
+    plan it replaced) pairs — a name their version holds more often than the
+    one before it is one they typed, whole or in part; a name the planner wrote
+    stays the planner's."""
     errors = []
     for name in names:
         plain = _plain(name)
@@ -370,6 +401,8 @@ def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: 
             continue
         pattern = _name_pattern(name)
         if own_words and pattern.search(own_words):
+            continue
+        if any(len(pattern.findall(mine)) > len(pattern.findall(before or "")) for mine, before in plan_edits):
             continue
         hits = [f["name"] for f in files
                 if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
@@ -1029,14 +1062,16 @@ async def _complete_validated(
     external_files: "tuple[str, ...]" = (),
     screenshot: bool = False,
     own_words: str = "",
+    plan_edits: "Sequence[tuple[str, str]]" = (),
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
 
     `screenshot`: the build was sent screenshots, so a name it said it read in
     them (SCREENSHOT NAMES) that turns up in the files is a validation error —
-    unless the user wrote that name themselves (`own_words`: their messages in
-    the thread) or it is FiveM's own (copied_screenshot_names).
+    unless the user wrote that name themselves (`own_words`, `plan_edits`), it
+    was in the resource an update starts from, or it is FiveM's own
+    (copied_screenshot_names).
 
     Verification (verify_pipeline) runs after the static validator: Lua compile
     check + lint, security rules, manifest/framework checks, and the optional
@@ -1067,7 +1102,7 @@ async def _complete_validated(
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
                                    description=description, external_files=external_files)
-    errors += copied_screenshot_names(files, names, own_words)
+    errors += copied_screenshot_names(files, names, own_words, plan_edits)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
@@ -1099,7 +1134,7 @@ async def _complete_validated(
                                                  external_files=external_files)
             if screenshot:
                 names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
-                retry_errors += copied_screenshot_names(retry_files, names, own_words)
+                retry_errors += copied_screenshot_names(retry_files, names, own_words, plan_edits)
             retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
             first_report = report
             first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
@@ -1172,14 +1207,15 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
                          resolved_framework: str, description: str, model: str, screenshot: bool = False,
-                         own_words: str = "") -> dict:
+                         own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
-                                        description=description, screenshot=screenshot, own_words=own_words)
+                                        description=description, screenshot=screenshot, own_words=own_words,
+                                        plan_edits=plan_edits)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses.
     if checked["truncated"]:
@@ -1228,7 +1264,8 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
-                         nui: bool = False, images: bool = False, own_words: str = ""):
+                         nui: bool = False, images: bool = False, own_words: str = "",
+                         plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -1241,7 +1278,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
             else:
                 yield kind, payload
         yield "committed", None
-        extra = {"screenshot": True, "own_words": own_words} if images else {}
+        extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
                                       **extra)
         yield "done", result
@@ -1249,7 +1286,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                                 own_words: str = ""):
+                                 own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -1262,13 +1299,15 @@ async def stream_generate_script(description: str, framework: str, features: str
 
     `images` ([{media_type, data}]): screenshots of the UI to rebuild — sent as
     image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
-    `own_words`: what the user wrote in the thread — names in it are theirs,
-    not copied from a screenshot."""
+    `own_words`: what the user wrote in the thread, `plan_edits`: the plans
+    they sent with the plan each replaced — names they wrote are theirs, not
+    copied from a screenshot (copied_screenshot_names)."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
-                                      description, model, nui=nui, images=bool(images), own_words=own_words):
+                                      description, model, nui=nui, images=bool(images), own_words=own_words,
+                                      plan_edits=plan_edits):
         yield event
 
 
@@ -1318,12 +1357,14 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                             own_words: str = ""):
+                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
     README.md is left out of the context (it is rebuilt after validation).
-    `images`: screenshots sent with the change, as in stream_generate_script."""
+    `images`: screenshots sent with the change, as in stream_generate_script.
+    A name already in the resource came with the build the user accepted (a
+    screenshot of it running shows it again): re-emitting it is not a copy."""
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
     blocks = "\n\n".join(
         f"=== {f['name']} ===\n{f.get('content', '')}"
@@ -1333,7 +1374,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
-                                      own_words=own_words):
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits):
         yield event
 
 

@@ -39,6 +39,7 @@ import rate_limit
 from auth import get_current_user
 from image_upload import ImageRejected, process_image
 from models import Base, ChatMessage, Generation, UploadedImage, User, get_db
+from stream_client import FakeAnthropic, FakeMessageStream
 
 
 def picture(fmt="PNG", size=(800, 450), mode="RGB", **save):
@@ -678,6 +679,39 @@ def capture(gen_factory):
     return client.calls[0]
 
 
+class RecordingAnthropic(FakeAnthropic):
+    """FakeAnthropic that also records each call's arguments."""
+
+    def __init__(self, *streams):
+        super().__init__(*streams)
+        self.calls = []
+        inner, client = self.messages, self
+
+        class Messages:
+            def stream(self, **kwargs):
+                client.calls.append(kwargs)
+                return inner.stream(**kwargs)
+
+        self.messages = Messages()
+
+
+def answers(*texts):
+    """A client that answers each call with the next of `texts`."""
+    return RecordingAnthropic(*(FakeMessageStream([text]) for text in texts))
+
+
+def delivered(gen_factory, client):
+    """The result of a real build stream run against `client` (a build that
+    can't be delivered raises UnusableOutputError)."""
+    async def run():
+        async for kind, payload in gen_factory():
+            if kind == "done":
+                return payload
+
+    with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+        return asyncio.run(run())
+
+
 class ModelRequestTest(unittest.TestCase):
     def test_build_sends_the_screenshots_first_and_the_rule_after_the_cached_blocks(self):
         call = capture(lambda: ai_generator.stream_generate_script(
@@ -737,6 +771,21 @@ class ScreenshotNamesTest(unittest.TestCase):
         self.assertEqual(ai_generator.screenshot_names("**Screenshot names:** none\n"), [])
         self.assertEqual(ai_generator.screenshot_names("=== fxmanifest.lua ===\n"), [])
 
+    def test_the_screens_labels_are_not_names(self):
+        """Category, button and section labels a model lists although they name
+        nothing — a label made only of such words is not a brand."""
+        raw = ("SCREENSHOT NAMES: General Store; Ammunition; Inventory; Weapons; Food & Drinks; Total; BUY NOW; "
+               "Checkout; Cart; Settings; Add to Cart; Your Cart; Medical Supplies; 24/7; "
+               "MEGAMART; Mega Mart; xX_Scripts; Sunset City RP\n")
+        self.assertEqual(ai_generator.screenshot_names(raw), ["MEGAMART", "Mega Mart", "xX_Scripts", "Sunset City RP"])
+
+    def test_a_build_that_keeps_the_screens_labels_is_delivered(self):
+        first = ("SCREENSHOT NAMES: General Store; Ammunition; Food & Drinks; Checkout\n\n"
+                 + self.RESOURCE.format(name="General Store: Ammunition, Food & Drinks, Checkout"))
+        result, retry = self._validate(first, "unused")
+        self.assertEqual(retry.calls, [])
+        self.assertIn("Food & Drinks", "".join(f["content"] for f in result["files"]))
+
     def test_copied_names_are_found_in_content_and_paths(self):
         files = [{"name": "server.lua", "content": "CreateCallback('megamart:server:buy', fn)"},
                  {"name": "html/index.html", "content": "<div class=brand>Mega-Mart</div>"},
@@ -769,6 +818,51 @@ class ScreenshotNamesTest(unittest.TestCase):
         own = "Rebuild this shop for my server, Sunset City RP — the logo should say Sunset City."
         self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset City"], own), [])
         self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset City"], "sunset_city rp"), [])
+
+    def test_a_name_the_user_typed_into_a_plan_is_theirs(self):
+        """A plan the user edited before building: a name their version holds
+        more often than the plan they edited is one they typed — a whole name
+        or half of one. A name the planner wrote stays the screenshot's."""
+        planner = "A MEGAMART snack shop UI.\nShop name: Corner Store\nLook & feel: green sidebar."
+        mine = planner.replace("Corner", "Sunset") + "\nFooter: made for Bayview RP"
+        files = [{"name": "html/index.html",
+                  "content": "<h1>Sunset Store</h1><i>MEGAMART</i><p>Bayview RP</p><p>Corner Store</p>"}]
+        names = ["Sunset Store", "Bayview RP", "MEGAMART", "Corner Store"]
+        errors = ai_generator.copied_screenshot_names(files, names, plan_edits=[(mine, planner)])
+        self.assertEqual([e.split("'")[1] for e in errors], ["MEGAMART", "Corner Store"])
+        # Plan off: the description is the plan, and all of it is the user's.
+        self.assertEqual(ai_generator.copied_screenshot_names(files, ["Sunset Store"],
+                                                              plan_edits=[("A Sunset Store UI", "")]), [])
+
+    def test_a_tebex_name_is_an_author_credit(self):
+        """Tebex is where script authors sell: in a screenshot it is the
+        author's store link — the credit the rule forbids — and a resource
+        never needs it. A user who wants a Tebex shop writes the word."""
+        files = [{"name": "html/index.html", "content": "<footer>More scripts on Tebex</footer>"}]
+        self.assertEqual(len(ai_generator.copied_screenshot_names(files, ["Tebex"])), 1)
+        self.assertEqual(ai_generator.copied_screenshot_names(files, ["Tebex"], "a VIP shop for Tebex packages"), [])
+
+    def test_an_update_keeps_the_names_of_the_build_it_updates(self):
+        """The user runs the first build, screenshots it on their server and
+        asks for a change: the screenshot shows the name that build gave the
+        shop, and an update re-emits every file, name included. That name came
+        with the build the user accepted — it is not a copy. A new one is."""
+        base = [{"name": "fxmanifest.lua",
+                 "content": "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n"},
+                {"name": "client.lua", "content": "print('Night Owl Market ready')\n"}]
+        kept = "SCREENSHOT NAMES: Night Owl Market\n\n" + self.RESOURCE.format(name="Night Owl Market")
+        client = answers(kept, kept)
+        result = delivered(lambda: ai_generator.stream_edit_script(
+            base, "make the cart look like this", "QBCore", model="claude-sonnet-5-5", images=[PNG]), client)
+        self.assertEqual(len(client.calls), 1)                                 # no correction needed
+        self.assertIn("Night Owl Market", "".join(f["content"] for f in result["files"]))
+        copied = "SCREENSHOT NAMES: Night Owl Market; MEGAMART\n\n" + self.RESOURCE.format(name="MEGAMART")
+        client = answers(copied, kept)
+        delivered(lambda: ai_generator.stream_edit_script(
+            base, "make the cart look like this", "QBCore", model="claude-sonnet-5-5", images=[PNG]), client)
+        correction = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+        self.assertNotIn("Night Owl", correction)
 
     def _validate(self, first, retry, own_words=""):
         retry_answer = AsyncMockReturning((retry, False, {"output_tokens": 10}))
@@ -814,12 +908,13 @@ class FakeTurns:
 
     def __init__(self):
         self.calls, self.own_words = [], []
+        self.plan_text = "Framework: QBCore. A shop UI."
         turns = self
 
         async def plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
             turns.calls.append(("plan", images))
             yield "chunk", "Framework: QBCore. "
-            yield "done", {"prompt": "Framework: QBCore. A shop UI.", "model": "claude-sonnet-4-6",
+            yield "done", {"prompt": turns.plan_text, "model": "claude-sonnet-4-6",
                            "usage": {"input_tokens": 3000, "output_tokens": 300}}
 
         async def result(framework, model):
@@ -829,13 +924,13 @@ class FakeTurns:
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
                                      {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
 
-        async def build(description, framework, features="", model=None, images=None, own_words=""):
+        async def build(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
             turns.calls.append(("build", images))
             turns.own_words.append(own_words)
             async for event in result(framework, model):
                 yield event
 
-        async def edit(files, plan, framework, model=None, images=None, own_words=""):
+        async def edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
             turns.calls.append(("edit", images))
             turns.own_words.append(own_words)
             async for event in result(framework, model):
@@ -866,6 +961,28 @@ class ChatTurnTest(ImageApiBase):
         self.assertIn("Sunset City RP", self.turns.own_words[-1])
         self.send(action="build", text="no screenshot this time, just make it green", expected_credits=1)
         self.assertEqual(self.turns.own_words[-1], "")                       # nothing passed without screenshots
+
+    def test_a_name_typed_into_the_plan_is_the_users_but_not_one_the_planner_wrote(self):
+        """The planner writes the plan from the screenshot; the user edits it
+        before building and types their shop's name in. That name is theirs,
+        like one in a message. A name the planner wrote (it is told not to copy
+        any) is still the screenshot's: the build is corrected, then delivered."""
+        image_id = self.upload().json()["id"]
+        self.turns.plan_text = ("Framework: QBCore. A MEGAMART snack shop UI.\nShop name: Corner Store\n"
+                                "Look & feel: green sidebar, yellow buy button.")
+        self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
+        edited = self.turns.plan_text.replace("Corner", "Sunset")
+        resource = ScreenshotNamesTest.RESOURCE
+        client = answers("SCREENSHOT NAMES: Sunset Store; MEGAMART\n\n" + resource.format(name="Sunset Store MEGAMART"),
+                         "SCREENSHOT NAMES: Sunset Store\n\n" + resource.format(name="Sunset Store"))
+        self.turns.build = ai_generator.stream_generate_script
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            r = self.send(action="build", plan=edited, expected_credits=1)
+        self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-600:])
+        correction = client.calls[1]["messages"][-1]["content"]
+        self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+        self.assertNotIn("Sunset Store", correction)
+        self.assertEqual(self.db.get(User, self.user_id).credits, 4)
 
     def test_build_with_a_screenshot(self):
         image_id = self.upload(picture("PNG", size=(1200, 700))).json()["id"]
@@ -1030,7 +1147,7 @@ class ChatTurnTest(ImageApiBase):
     def test_a_failed_build_keeps_the_screenshots_for_the_next_try(self):
         image_id = self.upload().json()["id"]
 
-        async def failing(description, framework, features="", model=None, images=None, own_words=""):
+        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
             self.turns.calls.append(("build", images))
             yield "chunk", "x"
             raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
@@ -1045,7 +1162,7 @@ class ChatTurnTest(ImageApiBase):
         self.turns.build = FakeTurns().build
         self.turns.calls.clear()
 
-        async def ok(description, framework, features="", model=None, images=None, own_words=""):
+        async def ok(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
             self.turns.calls.append(("build", images))
             yield "done", {"title": "Shop", "framework": framework, "model": model, "usage": {},
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},

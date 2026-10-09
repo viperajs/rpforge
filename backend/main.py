@@ -2098,6 +2098,19 @@ def _own_words(msgs) -> str:
     return "\n".join(m.content or "" for m in msgs if m.role == "user" and m.kind == "text")
 
 
+def _plan_edits(msgs) -> "list[tuple[str, str]]":
+    """Each plan the user sent — one they edited before building, or a
+    description or change built with Plan off — with the plan it replaced.
+    What their version adds is theirs; what it kept is the planner's."""
+    edits, before = [], ""
+    for m in msgs:
+        if m.kind == "plan":
+            if m.role == "user":
+                edits.append((m.content or "", before))
+            before = m.content or ""
+    return edits
+
+
 def _image_payload(rows: "list[UploadedImage]") -> "list[dict]":
     return [{"media_type": r.media_type, "data": r.data} for r in rows]
 
@@ -2285,10 +2298,12 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 image_store.attach(db, new_images, conv.id, message.id)
         # The screenshots sent since the thread's last delivered build: the
         # ones just attached, or the ones a plan was made from. A name the user
-        # wrote in the thread is theirs, not one copied from a screenshot.
+        # wrote in the thread — in a message or into a plan — is theirs, not
+        # one copied from a screenshot.
         thread = chat_store.messages_for(db, conv.id)
         images = image_store.images_for_turn(db, thread)
-        extra = {"images": _image_payload(images), "own_words": _own_words(thread)} if images else {}
+        extra = {"images": _image_payload(images), "own_words": _own_words(thread),
+                 "plan_edits": _plan_edits(thread)} if images else {}
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
