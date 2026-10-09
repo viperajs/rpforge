@@ -1,8 +1,10 @@
 """Screenshot → script (2026-10-08): the uploaded screenshots in the database.
 
-An image is uploaded on its own (POST /uploads/images), attached to the user
-message it is sent with, and read by the plan/build turns of that thread until
-the next delivered build. Its bytes are deleted:
+An image is uploaded on its own (POST /uploads/images), claimed by the turn
+that sends it (claim: one conditional UPDATE, before any credit is held, so two
+turns sent at once can't both send it), attached to that turn's user message,
+and read by the plan/build turns of that thread until the next delivered build.
+Its bytes are deleted:
 
   * IMAGE_TTL_UNUSED after upload while no generation has used it, and
   * IMAGE_TTL_AFTER_USE after the last generation that used it finished
@@ -20,6 +22,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from image_upload import ProcessedImage
@@ -35,6 +38,7 @@ MAX_IMAGES_PER_MESSAGE = 2
 # refused: screenshots left behind by a thread switch or a reload are no longer
 # on screen, so a refusal left the user nothing to remove.
 MAX_PENDING_IMAGES = 8
+_GONE = "A screenshot you attached is no longer available (they are kept for 24 hours). Attach it again."
 
 
 class ImageClaimError(ValueError):
@@ -67,10 +71,12 @@ def get_owned_live(db: Session, user_id: int, image_id: int, now: Optional[datet
 
 def make_room(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
     """Delete the bytes of `user_id`'s oldest waiting screenshots (uploaded, not
-    sent) so one more fits under MAX_PENDING_IMAGES. Returns how many."""
+    sent, not being sent) so one more fits under MAX_PENDING_IMAGES. Returns
+    how many."""
     now = _now(now)
     ids = [i for (i,) in _live(db.query(UploadedImage.id).filter(UploadedImage.user_id == user_id,
-                                                                  UploadedImage.message_id.is_(None)), now)
+                                                                  UploadedImage.message_id.is_(None),
+                                                                  UploadedImage.conversation_id.is_(None)), now)
            .order_by(UploadedImage.id.desc()).offset(MAX_PENDING_IMAGES - 1).all()]
     if ids:
         db.query(UploadedImage).filter(UploadedImage.id.in_(ids)).update(
@@ -79,28 +85,77 @@ def make_room(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
     return len(ids)
 
 
-def check_claim(db: Session, user_id: int, image_ids: "Iterable[int]",
-                now: Optional[datetime] = None) -> "list[UploadedImage]":
-    """The images a turn names, checked before any credit is held: at most
-    MAX_IMAGES_PER_MESSAGE, each the user's own, still there and not sent
-    with another message. Raises ImageClaimError."""
+def _turn_ids(image_ids: "Iterable[int]") -> "list[int]":
     ids = list(dict.fromkeys(image_ids or []))
     if len(ids) > MAX_IMAGES_PER_MESSAGE:
         raise ImageClaimError(f"Attach at most {MAX_IMAGES_PER_MESSAGE} screenshots to one message.")
+    return ids
+
+
+def check_claim(db: Session, user_id: int, image_ids: "Iterable[int]",
+                now: Optional[datetime] = None) -> "list[UploadedImage]":
+    """The images a turn names, checked before any credit is held: at most
+    MAX_IMAGES_PER_MESSAGE, each the user's own, still there, not sent with
+    another message and not being sent by another turn. Raises
+    ImageClaimError. A check, not a claim: claim() is what takes them."""
     rows = []
-    for image_id in ids:
+    for image_id in _turn_ids(image_ids):
         row = get_owned_live(db, user_id, image_id, now)
-        if row is None or row.message_id is not None:
-            raise ImageClaimError("A screenshot you attached is no longer available (they are kept for 24 hours). "
-                                  "Attach it again.")
+        if row is None or row.message_id is not None or row.conversation_id is not None:
+            raise ImageClaimError(_GONE)
         rows.append(row)
     return rows
 
 
-def attach(db: Session, rows: "list[UploadedImage]", conversation_id: int, message_id: int) -> None:
-    for row in rows:
-        row.conversation_id = conversation_id
-        row.message_id = message_id
+def claim(db: Session, user_id: int, image_ids: "Iterable[int]", conversation_id: int,
+          now: Optional[datetime] = None) -> "list[UploadedImage]":
+    """Take the images a turn sends for `conversation_id`, before any credit is
+    held: one conditional UPDATE over all of them — the user's own, still
+    there, not sent and not taken by another turn. Checking and then attaching
+    let two turns sent at once (two tabs) both send one screenshot. All or
+    none: a lost race rolls back and raises ImageClaimError. attach() puts
+    them on the turn's message; release() gives them back when the turn is
+    refused before that."""
+    ids = _turn_ids(image_ids)
+    if not ids:
+        return []
+    taken = (_live(db.query(UploadedImage).filter(UploadedImage.id.in_(ids), UploadedImage.user_id == user_id,
+                                                  UploadedImage.message_id.is_(None),
+                                                  UploadedImage.conversation_id.is_(None)), _now(now))
+             .update({UploadedImage.conversation_id: conversation_id}, synchronize_session=False))
+    if taken != len(ids):
+        db.rollback()
+        raise ImageClaimError(_GONE)
+    db.commit()
+    rows = {r.id: r for r in db.query(UploadedImage).filter(UploadedImage.id.in_(ids))}
+    return [rows[i] for i in ids]
+
+
+def attach(db: Session, rows: "list[UploadedImage]", conversation_id: int, message_id: int) -> int:
+    """Put the images on the message they were sent with — never one already
+    sent with another message, or taken by another conversation's turn.
+    Returns how many."""
+    ids = [r.id for r in rows]
+    if not ids:
+        return 0
+    count = (db.query(UploadedImage)
+             .filter(UploadedImage.id.in_(ids), UploadedImage.message_id.is_(None),
+                     or_(UploadedImage.conversation_id.is_(None), UploadedImage.conversation_id == conversation_id))
+             .update({UploadedImage.conversation_id: conversation_id, UploadedImage.message_id: message_id},
+                     synchronize_session=False))
+    db.commit()
+    return count
+
+
+def release(db: Session, rows: "list[UploadedImage]", conversation_id: int) -> None:
+    """Give back images `conversation_id`'s turn claimed and never sent (it was
+    refused after the claim): they can go with the next message."""
+    ids = [r.id for r in rows]
+    if not ids:
+        return
+    db.query(UploadedImage).filter(UploadedImage.id.in_(ids), UploadedImage.conversation_id == conversation_id,
+                                   UploadedImage.message_id.is_(None)).update(
+        {UploadedImage.conversation_id: None}, synchronize_session=False)
     db.commit()
 
 

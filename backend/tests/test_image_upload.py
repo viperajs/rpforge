@@ -929,6 +929,72 @@ class ChatTurnTest(ImageApiBase):
         self.assertEqual(self.db.get(User, self.user_id).credits, 5)
         self.assertEqual(self.turns.calls, [])
 
+    def _taken_meanwhile(self, image_id):
+        """check_claim, with another turn sent at the same moment (another tab)
+        attaching the same screenshot right after this turn checked it."""
+        other = self.client.post("/chat/conversations", json={}).json()["id"]
+        real = image_store.check_claim
+        taken = {}
+
+        def check_then_lose(db, user_id, image_ids, now=None):
+            rows = real(db, user_id, image_ids, now)
+            msg = main.chat_store.add_message(db, other, "user", "text", "the same shop, from my other tab")
+            image_store.attach(db, [db.get(UploadedImage, image_id)], other, msg.id)
+            taken["message_id"] = msg.id
+            return rows
+
+        return mock.patch.object(image_store, "check_claim", check_then_lose), other, taken
+
+    def test_a_screenshot_another_turn_took_meanwhile_is_refused_before_the_hold(self):
+        image_id = self.upload().json()["id"]
+        race, other, taken = self._taken_meanwhile(image_id)
+        with race:
+            r = self.send(action="build", text="A shop UI: browse items and buy them with cash",
+                          image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["detail"]["error"], "bad_images")
+        self.assertIn("Nothing was charged", r.json()["detail"]["message"])
+        self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+        self.assertEqual((self.db.query(Generation).count(), self.turns.calls), (0, []))
+        self.assertEqual(self.client.get(f"/chat/conversations/{self.cid}").json()["messages"], [])
+        row = self.db.get(UploadedImage, image_id)
+        self.assertEqual((row.conversation_id, row.message_id), (other, taken["message_id"]))   # not moved
+
+    def test_a_plan_that_loses_a_screenshot_is_refused_the_same_way(self):
+        image_id = self.upload().json()["id"]
+        race, other, taken = self._taken_meanwhile(image_id)
+        with race:
+            r = self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["detail"]["error"], "bad_images")
+        self.assertEqual((self.db.query(Generation).count(), self.turns.calls), (0, []))
+        self.assertEqual(self.client.get(f"/chat/conversations/{self.cid}").json()["messages"], [])
+        self.assertEqual(self.db.get(UploadedImage, image_id).message_id, taken["message_id"])
+
+    def test_a_refused_turn_leaves_the_screenshot_free(self):
+        """A build refused for credits, or a plan over its hourly cap: the
+        screenshot is still there to send once the user can."""
+        image_id = self.upload().json()["id"]
+        self.db.get(User, self.user_id).credits = 0
+        self.db.commit()
+        r = self.send(action="build", text="A shop UI: browse items and buy them with cash",
+                      image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 402, r.text)
+        row = self.db.get(UploadedImage, image_id)
+        self.assertEqual((row.conversation_id, row.message_id), (None, None))
+        with mock.patch.object(main.chat_store, "plan_hourly_limit", return_value=0):
+            r = self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
+        self.assertEqual(r.status_code, 429, r.text)
+        row = self.db.get(UploadedImage, image_id)
+        self.assertEqual((row.conversation_id, row.message_id), (None, None))
+        self.db.get(User, self.user_id).credits = 5
+        self.db.commit()
+        r = self.send(action="build", text="A shop UI: browse items and buy them with cash",
+                      image_ids=[image_id], expected_credits=1)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(self.turns.calls[-1][1]), 1)
+        self.assertEqual(self.db.get(User, self.user_id).credits, 4)
+
     def test_screenshots_only_go_with_generate(self):
         image_id = self.upload().json()["id"]
         for action in ("convert", "fix"):
@@ -992,6 +1058,80 @@ class ChatTurnTest(ImageApiBase):
 
 def parse_events(text):
     return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+class ClaimRaceTest(unittest.TestCase):
+    """Two turns sent at once with the same screenshot (two tabs), each with its
+    own database session: both pass the checks; only one may take it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.engine = create_engine(f"sqlite:///{self.dir.name}/race.db")
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        db = self.Session()
+        user = User(email="race@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        self.user_id = user.id
+        shot = process_image(picture())
+        self.ids = [image_store.create(db, self.user_id, shot).id for _ in range(2)]
+        db.close()
+
+    def tearDown(self):
+        self.engine.dispose()
+        self.dir.cleanup()
+
+    def row(self, image_id):
+        db = self.Session()
+        try:
+            r = db.get(UploadedImage, image_id)
+            return r.conversation_id, r.message_id
+        finally:
+            db.close()
+
+    def test_only_one_turn_takes_a_screenshot(self):
+        a, b = self.Session(), self.Session()
+        self.assertEqual(len(image_store.check_claim(a, self.user_id, self.ids[:1])), 1)
+        self.assertEqual(len(image_store.check_claim(b, self.user_id, self.ids[:1])), 1)
+        self.assertEqual(len(image_store.claim(a, self.user_id, self.ids[:1], conversation_id=11)), 1)
+        with self.assertRaises(image_store.ImageClaimError):
+            image_store.claim(b, self.user_id, self.ids[:1], conversation_id=22)
+        self.assertEqual(self.row(self.ids[0]), (11, None))
+        a.close(), b.close()
+
+    def test_both_screenshots_or_neither(self):
+        db = self.Session()
+        image_store.claim(db, self.user_id, self.ids[1:], conversation_id=11)
+        with self.assertRaises(image_store.ImageClaimError):
+            image_store.claim(db, self.user_id, self.ids, conversation_id=22)
+        self.assertEqual(self.row(self.ids[0]), (None, None))
+        db.close()
+
+    def test_a_claim_attaches_to_its_own_turn_and_a_released_one_is_free_again(self):
+        db = self.Session()
+        rows = image_store.claim(db, self.user_id, self.ids[:1], conversation_id=11)
+        image_store.release(db, rows, conversation_id=22)                       # not its claim: no effect
+        self.assertEqual(self.row(self.ids[0]), (11, None))
+        image_store.release(db, rows, conversation_id=11)
+        self.assertEqual(self.row(self.ids[0]), (None, None))
+        rows = image_store.claim(db, self.user_id, self.ids[:1], conversation_id=33)
+        image_store.attach(db, rows, 33, 7)
+        self.assertEqual(self.row(self.ids[0]), (33, 7))
+        image_store.attach(db, rows, 44, 8)                                     # already sent: never moved
+        image_store.release(db, rows, conversation_id=33)                       # sent: stays sent
+        self.assertEqual(self.row(self.ids[0]), (33, 7))
+        db.close()
+
+    def test_someone_elses_or_an_expired_screenshot_cannot_be_claimed(self):
+        db = self.Session()
+        with self.assertRaises(image_store.ImageClaimError):
+            image_store.claim(db, self.user_id + 1, self.ids[:1], conversation_id=11)
+        later = datetime.utcnow() + image_store.IMAGE_TTL_UNUSED + timedelta(seconds=1)
+        with self.assertRaises(image_store.ImageClaimError):
+            image_store.claim(db, self.user_id, self.ids[:1], conversation_id=11, now=later)
+        self.assertEqual(self.row(self.ids[0]), (None, None))
+        db.close()
 
 
 if __name__ == "__main__":

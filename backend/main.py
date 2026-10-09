@@ -2067,6 +2067,32 @@ def _turn_images(db: Session, user: User, req: ChatSendRequest, text: str) -> "l
         raise HTTPException(status_code=400, detail={"error": "bad_images", "message": f"{e} Nothing was charged."})
 
 
+def _claim_turn_images(db: Session, user: User, conv: Conversation,
+                       rows: "list[UploadedImage]") -> "list[UploadedImage]":
+    """Take the turn's screenshots (image_store.claim) right before its hold: a
+    turn sent at the same moment with the same screenshot (another tab) is
+    refused here, before anything is charged, instead of both sending it."""
+    if not rows:
+        return []
+    try:
+        return image_store.claim(db, user.id, [r.id for r in rows], conv.id)
+    except image_store.ImageClaimError as e:
+        raise HTTPException(status_code=400, detail={"error": "bad_images", "message": f"{e} Nothing was charged."})
+
+
+def _release_turn_images(db: Session, rows: "list[UploadedImage]", conversation_id: int) -> None:
+    """A turn refused after its claim: its screenshots can go with the next
+    message. Rolls back first (a failed flush refuses every statement)."""
+    if not rows:
+        return
+    try:
+        db.rollback()
+        image_store.release(db, rows, conversation_id)
+    except Exception:
+        logger.exception("releasing screenshots failed")
+        db.rollback()
+
+
 def _own_words(msgs) -> str:
     """Everything the user typed in the thread (their messages, not plans)."""
     return "\n".join(m.content or "" for m in msgs if m.role == "user" and m.kind == "text")
@@ -2143,10 +2169,14 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         idea = text
         revision = None
         classify_from = None
-    _set_title_if_new(conv, text)
-    msg = chat_store.add_message(db, conv.id, "user", "text", text)
-    if new_images:
+    new_images = _claim_turn_images(db, user, conv, new_images)
+    try:
+        _set_title_if_new(conv, text)
+        msg = chat_store.add_message(db, conv.id, "user", "text", text)
         image_store.attach(db, new_images, conv.id, msg.id)
+    except BaseException:
+        _release_turn_images(db, new_images, conv.id)
+        raise
     # The planner sees the screenshots of the thread since its last build (the
     # ones just sent included). Plans are free and don't start their deletion
     # clock — the build they lead to does.
@@ -2235,7 +2265,12 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         conv.id, tier, needed, allowed)
             prior = None
             rebuilt_from_plan = True
-    trial = _reserve_credits(db, user, cost, tier=tier)
+    new_images = _claim_turn_images(db, user, conv, new_images)
+    try:
+        trial = _reserve_credits(db, user, cost, tier=tier)
+    except BaseException:
+        _release_turn_images(db, new_images, conv.id)
+        raise
     # Everything from here to the StreamingResponse being built can still raise
     # (a DB error writing the placeholder, a bug constructing the generator) —
     # that's after the hold was taken but before _sse_response exists to
@@ -2272,6 +2307,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         )
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
+        _release_turn_images(db, new_images, conv.id)
         raise
 
 
