@@ -117,12 +117,21 @@ _SERVER_RECORD_SIGNALS = (
     r"discord (?:logs?|logging|webhooks?)", r"webhook", r"logging", r"logger",
 )
 
+# Police and rescue departments by name. Missing ones read as paid civilian
+# work: "sasp job with cuffs and an mdt" and "bcso armory job menu" were
+# ECONOMIC, with no job check (2026-10-10).
+_DEPARTMENTS = (
+    r"bcso", r"lssd", r"sasp", r"sahp", r"swat", r"fib", r"fbi", r"dea", r"(?:state )?trooper",
+    r"state police", r"highway patrol", r"park ranger", r"detective", r"dispatcher", r"coroner",
+    r"medical examiner", r"(?:prison )?warden", r"fire ?fighter", r"fire (?:department|rescue|station)",
+    r"lsfd", r"safd",
+)
 # The services themselves — who a job tool is for, not what it does.
 _SERVICE_ROLES = (
     r"police", r"cop", r"officer", r"pd", r"lspd", r"sheriff", r"ems", r"ambulance",
     r"medic", r"paramedic", r"doctor", r"hospital", r"mechanic",
     r"tow truck", r"towing", r"judge", r"lawyer", r"doj", r"prison guard",
-)
+) + _DEPARTMENTS
 
 _JOB_SIGNALS = _SERVICE_ROLES + (
     r"duty", r"on[- ]duty", r"badge", r"impound", r"arrest", r"jail",
@@ -173,9 +182,9 @@ _ECONOMIC_ACTIVITY_RE = _compile(
 _JOB_ACCESS_RE = re.compile(
     r"\b(?:restricted|limited|exclusive)\s+to\b"
     r"|\bjob[- ](?:locked|gated|restricted)\b"
-    r"|\b(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff)[- ]only\b"
+    r"|\b(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff|" + "|".join(_DEPARTMENTS) + r")s?[- ]only\b"
     r"|\b(?:only|exclusively)\s+for\s+(?:on[- ]duty\s+)?"
-    r"(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff)\b"
+    r"(?:police|cops?|officers?|ems|medics?|mechanics?|sheriff|" + "|".join(_DEPARTMENTS) + r")\b"
     r"|\bfor\s+on[- ]duty\s+(?:police|officers?|ems|medics?)\b",
     re.IGNORECASE,
 )

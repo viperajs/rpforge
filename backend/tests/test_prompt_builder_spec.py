@@ -152,6 +152,27 @@ class ClassificationTest(unittest.TestCase):
                      "fine dining restaurant job"):
             self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
 
+    def test_every_police_and_rescue_department_is_a_service(self):
+        """Only the departments in the service list kept their gate: "sasp job
+        with cuffs and an mdt" was JOB-GATED before 67b5607 and became ECONOMIC
+        (paid civilian work), losing the job and grade check and the MDT's
+        records rules; "bcso armory job menu" lost the check that only that
+        department takes its weapons (2026-10-10). A revision never lowers the
+        type, so "restricted to sasp" couldn't bring it back."""
+        for idea in ("sasp job with cuffs and an mdt", "bcso armory job menu", "swat job with a tactical armory",
+                     "fib job", "fbi job", "dea job", "state trooper job with a speed radar", "dispatcher job",
+                     "firefighter job", "fire fighter job", "fire department job", "coroner job", "detective job",
+                     "bcso job", "lssd job", "sahp job", "lsfd job", "park ranger job", "prison warden job",
+                     "detective job with mdt and case files", "bcso job with duty toggle and armory",
+                     "firefighter job with a station and duty toggle", "HUD only for bcso", "sasp-only overlay"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        for requests in (["bcso armory job menu", "only bcso members may use it, restricted to bcso"],
+                         ["sasp job with cuffs and an mdt", "restricted to sasp job, grade 2"]):
+            self.assertEqual(classify_requests(requests), JOB_GATED, requests)
+        # A department named next to a paid job is who gets an alert, not a gate.
+        for idea in ("pilot job, bcso gets an alert on a crash", "drug selling with a swat raid alert"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
     def test_a_style_word_or_someones_job_is_not_a_paid_job(self):
         """Any word before "job" counted as a kind of paid work: "minimal job
         hud" got the ECONOMIC template (items, charges, distance checks) for a
