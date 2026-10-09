@@ -235,6 +235,31 @@ class ErrorsAndMeasuredCostTest(unittest.TestCase):
         self.assertGreater(record["cost_usd"], 0)
         self.assertEqual(record["cost_usd"], round(rb.usage_cost_usd(system, usage), 4))
 
+    def test_a_refused_first_call_is_a_failed_task_not_an_api_error(self):
+        # Since fb00d15 _claude_complete raises UnusableOutputError on a
+        # refusal. Raw Claude's refusal is scored as a task it failed; RPForge's
+        # was recorded as an API error and left out of its pass@1.
+        system = {s.name: s for s in rb.build_systems({"ANTHROPIC_API_KEY": "k"})}["rpforge-standard"]
+        task = [t for t in rb.load_tasks() if t["framework"] == "ESX"][0]
+        usage = {"input_tokens": 3000, "output_tokens": 40}
+
+        async def refused(messages, model=None, **kwargs):
+            raise rb.ai_generator.UnusableOutputError(
+                "the model declined to write this. Describe what you need differently and try again",
+                usage=dict(usage), model=model)
+
+        with mock.patch.object(rb.ai_generator, "_claude_complete", refused), \
+                tempfile.TemporaryDirectory() as out:
+            record = run(rb.run_one(system, task, Path(out)))
+        self.assertEqual(record["status"], "ok")
+        self.assertFalse(record["delivered"])
+        self.assertFalse(record["first"]["pass"])
+        self.assertFalse(record["final"]["pass"])
+        self.assertIn("declined", record["error"])
+        self.assertEqual(record["cost_usd"], round(rb.usage_cost_usd(system, usage), 4))
+        rows = rb.headline_rows([system], [record], {})
+        self.assertEqual([(r["solved"], r["n"], r["api_errors"]) for r in rows], [(0, 1, 0)])
+
     def test_errors_are_listed_and_their_spend_counted(self):
         tasks = [t for t in rb.load_tasks() if t["framework"] == "ESX"][:1]
 

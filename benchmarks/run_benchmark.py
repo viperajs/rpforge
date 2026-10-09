@@ -403,7 +403,16 @@ async def _run_rpforge(system: System, task: dict) -> dict:
     user, resolved = ai_generator._build_user_prompt(task["prompt"], task["framework"], "")
     with ai_generator._prompt_profile(resolved, _has_ui(task)):
         messages = [{"role": "user", "content": user}]
-        raw, truncated, usage = await ai_generator._claude_complete(messages, model=system.model)
+        try:
+            raw, truncated, usage = await ai_generator._claude_complete(messages, model=system.model)
+        except ai_generator.UnusableOutputError as e:
+            # A refusal (_claude_complete raises on one): a task RPForge failed,
+            # scored like raw Claude's refusal, never an API error left out of
+            # pass@1. What was written before it is not kept.
+            usage = dict(e.usage or {})
+            return {"first": {"raw": "", "truncated": False, "usage": usage}, "final_raw": None,
+                    "final_files": None, "final_truncated": False, "usage": usage, "retried": False,
+                    "error": str(e), "framework": resolved}
         first = {"raw": raw, "truncated": truncated, "usage": dict(usage)}
         try:
             result = await ai_generator._finish_script(messages, raw, truncated, usage, resolved,
