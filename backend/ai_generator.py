@@ -1387,6 +1387,12 @@ def _edit_context_files(files: "list[dict]") -> "list[dict]":
     return [f for f in files if not _is_auto_readme(f)]
 
 
+def resource_blocks(files: "list[dict]") -> str:
+    """A built resource as an edit sends it to the model: each file under its
+    '=== name ===' line, the auto-generated README left out."""
+    return "\n\n".join(f"=== {f['name']} ===\n{f.get('content', '')}" for f in _edit_context_files(files))
+
+
 # Rough output tokens per character of Lua/HTML/JS source (code tokenizes at
 # about 3-4 characters per token; the low end keeps the estimate cautious).
 _CHARS_PER_TOKEN = 3.0
@@ -1417,10 +1423,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     A name already in the resource came with the build the user accepted (a
     screenshot of it running shows it again): re-emitting it is not a copy."""
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
-    blocks = "\n\n".join(
-        f"=== {f['name']} ===\n{f.get('content', '')}"
-        for f in _edit_context_files(files)
-    )
+    blocks = resource_blocks(files)
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],

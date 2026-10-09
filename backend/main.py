@@ -52,7 +52,7 @@ from ai_generator import (
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     stream_fix_script,
     classify_description, build_optimized_prompt, generate_from_prompt,
-    expand_script_prompt, edit_budget, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
+    expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
 from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
@@ -2270,7 +2270,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         "Nothing was charged."),
         })
     new_images = _turn_images(db, user, req, req.text or "")
-    prior = None if req.fresh else chat_store.latest_files(db, msgs)
+    latest = chat_store.latest_files(db, msgs)
+    prior = None if req.fresh else latest
     rebuilt_from_plan = False
     if prior:
         needed, allowed = edit_budget(prior, model)
@@ -2305,10 +2306,16 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # The screenshots sent since the thread's last delivered build: the
         # ones just attached, or the ones a plan was made from. A name the user
         # wrote in the thread — in a message or into a plan — is theirs, not
-        # one copied from a screenshot.
+        # one copied from a screenshot. So is one in the thread's last build
+        # (a screenshot of it running shows it again): an update counts the
+        # files it re-emits (stream_edit_script); a build that starts over
+        # from the plan — too large to update, or `fresh` — gets them here.
         thread = chat_store.messages_for(db, conv.id)
         images = image_store.images_for_turn(db, thread)
-        extra = {"images": _image_payload(images), "own_words": _own_words(thread),
+        own_words = _own_words(thread)
+        if latest and not prior:
+            own_words = f"{own_words}\n{resource_blocks(latest)}"
+        extra = {"images": _image_payload(images), "own_words": own_words,
                  "plan_edits": _plan_edits(thread)} if images else {}
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:

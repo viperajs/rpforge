@@ -1049,6 +1049,52 @@ class ChatTurnTest(ImageApiBase):
         self.assertNotIn("Sunset Store", correction)
         self.assertEqual(self.db.get(User, self.user_id).credits, 4)
 
+    def test_a_rebuild_from_the_plan_keeps_the_names_of_the_last_build(self):
+        """The planner named the shop, the build the user accepted kept it, and
+        a screenshot of that build running shows it. An update too large to
+        re-emit is built fresh from the plan instead (as is one sent `fresh`):
+        it has no files to update, but the name is no more a copy than on the
+        edit path — it was refused after a correction retry."""
+        resource = ScreenshotNamesTest.RESOURCE
+        kept = "SCREENSHOT NAMES: Night Owl Market\n\n" + resource.format(name="Night Owl Market")
+        for how in ("too large to update", "fresh"):
+            with self.subTest(how=how):
+                self.db.get(User, self.user_id).credits = 5
+                self.db.commit()
+                self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+                self.turns = FakeTurns()
+                self.turns.plan_text = "Framework: QBCore. A snack shop UI.\nShop name: Night Owl Market\n"
+                self.send(action="plan", text="A snack shop UI with a cart for my server")
+                self.turns.build = ai_generator.stream_generate_script
+                self.turns.edit = ai_generator.stream_edit_script
+                with mock.patch.object(ai_generator, "_get_anthropic_client",
+                                       return_value=answers(resource.format(name="Night Owl Market"))):
+                    self.assertEqual(parse_events(self.send(action="build", expected_credits=1).text)[-1]["type"],
+                                     "done")
+                image_id = self.upload().json()["id"]
+                client = answers(kept, kept)
+                fresh = {"fresh": True} if how == "fresh" else {}
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                        mock.patch.object(main, "edit_budget", return_value=(10**6, 1)):
+                    r = self.send(action="build", text="make the cart look like this", image_ids=[image_id],
+                                  expected_credits=1, **fresh)
+                self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-600:])
+                self.assertEqual(len(client.calls), 1)                         # no correction needed
+                gen = self.db.query(Generation).order_by(Generation.id.desc()).first()
+                self.assertEqual(json.loads(gen.input_params)["edit"], False)
+                self.assertEqual(gen.credits_charged, 1)
+                # A name the last build doesn't have is still the screenshot's.
+                image_id = self.upload().json()["id"]
+                copied = "SCREENSHOT NAMES: Night Owl Market; MEGAMART\n\n" + resource.format(name="MEGAMART")
+                client = answers(copied, kept)
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                        mock.patch.object(main, "edit_budget", return_value=(10**6, 1)):
+                    self.send(action="build", text="now make the header look like this", image_ids=[image_id],
+                              expected_credits=1, **fresh)
+                correction = client.calls[1]["messages"][-1]["content"]
+                self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+                self.assertNotIn("Night Owl", correction)
+
     def test_build_with_a_screenshot(self):
         image_id = self.upload(picture("PNG", size=(1200, 700))).json()["id"]
         stored = self.db.get(UploadedImage, image_id).data
