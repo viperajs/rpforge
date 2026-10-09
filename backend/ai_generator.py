@@ -349,17 +349,24 @@ _PLAN_SCREENSHOT_NOTE = ("The user attached a screenshot of the UI they want. De
                          "and flow in the plan (in its Look & feel block) so the build can rebuild it as original "
                          "html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or author "
                          "credits from the image; use neutral placeholder names — never name the shop, the "
-                         "resource or anything in it after a name you can read in the screenshot.")
+                         "resource or anything in it after a name you can read in the screenshot. Nor a name "
+                         "built from one, in event prefixes, resource names and SQL tables too (a ZEPHYRMART logo "
+                         "rules out zephyrstore, zmart and zephyr:server:buy).")
 # The build's turn, right after the screenshots. The names it reads in them
 # come first, on one line, so _complete_validated can check that none of them
 # reached the files: in live runs a build sometimes named the whole resource
-# after the logo in the screenshot, the system rule notwithstanding.
+# after the logo in the screenshot, the system rule notwithstanding. That check
+# only knows the names themselves; a form built from one ('megastore:server:
+# purchase' from a MEGAMART logo, a live plan) is ruled out in words, here and
+# in the planner's note.
 SCREENSHOT_TURN_NOTE = (
     "The image(s) above are screenshots of the UI to rebuild. Before the first file, write one line:\n"
     "SCREENSHOT NAMES: <every store, brand, server, product or author name you can read in them — logos, titles, "
     "watermarks, credits, web addresses — separated by semicolons, or none>\n"
     "None of those names may appear anywhere in the resource: not in the UI, Config, event or resource names, SQL "
-    "tables, comments or the README. Use a neutral placeholder name of your own instead (e.g. Corner Store). "
+    "tables, comments or the README. Nor may a name built from one, in event prefixes, resource names and SQL "
+    "tables too (a ZEPHYRMART logo rules out zephyrstore, zmart and zephyr:server:buy). "
+    "Use a neutral placeholder name of your own instead (e.g. Corner Store). "
     "Ordinary words on the screen (Food, Cart, Cash, Buy) are fine to keep."
 )
 _SCREENSHOT_NAMES_RE = re.compile(r"^[ \t>*_`#-]*SCREENSHOT NAMES[*_` \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)

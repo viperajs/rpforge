@@ -835,6 +835,19 @@ class ModelRequestTest(unittest.TestCase):
         plain, _, _ = ai_generator._plan_request("a shop like this one", "QBCore")
         self.assertIsInstance(plain["messages"][0]["content"], str)
 
+    def test_names_built_from_a_screenshot_name_are_ruled_out_too(self):
+        """A live plan named the resource's events 'megastore:server:purchase'
+        after a MEGAMART logo: the notes forbade the name, not a form of it,
+        and copied_screenshot_names only catches the name itself."""
+        kwargs, _, _ = ai_generator._plan_request("a shop like this one", "QBCore", images=[PNG])
+        build = capture(lambda: ai_generator.stream_generate_script(
+            "A shop menu like this", "QBCore", "", model="claude-sonnet-5-5", images=[PNG]))
+        for note in (kwargs["messages"][0]["content"][1]["text"], build["messages"][0]["content"][1]["text"]):
+            self.assertIn("a name built from one", note)
+            self.assertIn("event prefixes, resource names and SQL tables", note)
+            self.assertIn("zephyrstore", note)                                 # the kind of form meant
+        self.assertNotIn("built from", ai_generator.SCREENSHOT_RULE)             # the owner's text stays
+
 
 class ScreenshotNamesTest(unittest.TestCase):
     """A build sent screenshots lists the names it read in them first; one of
