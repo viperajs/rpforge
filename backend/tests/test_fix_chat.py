@@ -586,6 +586,40 @@ class FixEndpointTest(FixEndpointBase):
         self.assertEqual(main._generation_title("fix", {"source_name": "qb-broken-shop.zip"}),
                          "Fix: qb-broken-shop.zip")
 
+    def test_the_privacy_policy_says_what_a_fix_uploads_and_keeps(self):
+        # Until 2026-10-10 the policy said a fix uploads "only the code files,
+        # the console error and your note" and keeps "the fixed code files":
+        # read as the changed ones. What is kept is checked here, then the copy.
+        r = self.send(FakeClient(response(GOOD_ANSWER)), text="the shop never opens")
+        self.assertEqual(parse_sse(r.text)[-1]["type"], "done", r.text)
+        gen = self.db.query(Generation).one()
+        params, output = json.loads(gen.input_params), json.loads(gen.output)
+        self.assertEqual((params["error"], params["note"], params["source_name"], params["framework"]),
+                         (CONSOLE.strip(), "the shop never opens", "qb-broken-shop.zip", "QBCore"))
+        kept = {f["name"]: f["content"] for f in output["files"]}
+        sent = {f["name"]: f["content"] for f in fixture_files()}
+        # Every code file sent, the untouched ones as they were.
+        self.assertEqual(kept["qb-broken-shop/config.lua"], sent["config.lua"])
+        self.assertTrue({f"qb-broken-shop/{n}" for n in sent} < set(kept))
+        # The diffs, and the raw answer whose SEARCH lines quote the original code.
+        self.assertTrue(output["changes"] and all(c["diff"] for c in output["changes"]))
+        self.assertIn("exports['qb-core']:GetCoreObjects()", output["raw"])
+        self.assertTrue(output["summary"]["wrong"] and output["verification"])
+        notes = kept["qb-broken-shop/" + ai_generator.FIX_NOTES_NAME]
+        self.assertIn(CONSOLE.strip().splitlines()[0], notes)
+        # Deleting the chat leaves the record.
+        self.assertEqual(self.client.delete(f"/chat/conversations/{self.cid}").status_code, 200)
+        self.assertEqual(self.db.query(Generation).count(), 1)
+
+        from test_fix_input import privacy_section
+        text = privacy_section("Fix my script")
+        for fact in ("names of its other files", "the name of the zip", "the framework you picked",
+                     "stay in your browser", "every code file you sent", "changed or not",
+                     "quote the lines around them", "quotes the original lines it replaced",
+                     ai_generator.FIX_NOTES_NAME, "repeats the console error", "results of our checks",
+                     "Deleting the chat does not delete"):
+            self.assertIn(fact, text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
