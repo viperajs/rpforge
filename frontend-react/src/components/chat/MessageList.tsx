@@ -255,7 +255,9 @@ function StreamingRow({ stream }: { stream: StreamState }) {
               {stream.kind === 'fix'
                 ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected once — and a fix that still fails isn\'t charged. '
                 : 'The files are checked automatically when they\'re done; if a check fails, the draft is corrected once. '}
-              You can keep using the site. Closing the tab cancels it, and nothing is charged then.
+              You can keep using the site. Closing the tab while {stream.kind === 'fix' ? 'the fix' : 'the code'} is
+              still being written cancels it, and nothing is charged; once it's written, the checks finish on the
+              server and the result is saved in this chat.
             </p>
           </>
         )}

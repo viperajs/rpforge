@@ -233,6 +233,12 @@ export default function ScriptForge() {
     let accepted = false;
     let done: SSEEvent | null = null;
     let localError: ChatMessage | null = null;
+    let lost = false;  // the stream broke off without its done/error event
+    // A paid turn isn't cancelled once its code has been written — the server
+    // finishes the checks and saves the outcome in this chat.
+    const lostText = body.action === 'plan' ? 'Connection lost — no credits were charged.'
+      : 'Connection lost. If the code had already been written, it still finishes and shows up in this chat; '
+        + 'otherwise nothing was charged.';
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue);
       accepted = true;
@@ -243,7 +249,10 @@ export default function ScriptForge() {
         if (opts.fixSource && typeof evt.generation_id === 'number') rememberFixSource(evt.generation_id, opts.fixSource);
       }
       else if (evt?.type === 'error') trackEvent('error', `${label} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
-      else localError = localMessage('assistant', 'error', 'Connection lost — no credits were charged.');
+      else {
+        lost = true;
+        localError = localMessage('assistant', 'error', lostText);
+      }
     } catch (e) {
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       if (e instanceof ApiError && e.status === 402) {
@@ -252,7 +261,8 @@ export default function ScriptForge() {
         setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
       } else {
         if (detail.error === 'price_changed') reloadTiers();
-        localError = localMessage('assistant', 'error', errorMessage(e));
+        lost = !(e instanceof ApiError);
+        localError = localMessage('assistant', 'error', lost ? lostText : errorMessage(e));
       }
     } finally {
       if (localError) trackEvent('error', `${label} failed: ${localError.content}`);
@@ -270,7 +280,11 @@ export default function ScriptForge() {
         if (activeIdRef.current === id) {
           let next = c.messages;
           if (fallback && !next.some((m) => m.generation_id === fallback.generation_id)) next = [...next, fallback];
-          setMessages(localError ? [...next, localError] : next);
+          // Lost while the server still has the turn running — code already
+          // written finishes its checks there and is charged only if delivered:
+          // the "still running" placeholder and the poll above bring the outcome.
+          const finishing = lost && next.some((m) => m.kind === 'pending');
+          setMessages(localError && !finishing ? [...next, localError] : next);
         }
       } catch {
         const extra = [fallback, localError].filter((m): m is ChatMessage => m !== null);
