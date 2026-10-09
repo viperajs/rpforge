@@ -6,8 +6,10 @@ files it receives.
 Run directly:  python3 tests/test_fix_input.py
 """
 import os
+import re
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -254,6 +256,30 @@ class ErrorLocationTest(unittest.TestCase):
         self.assertIn("    46 | line 46", text)
         self.assertNotIn("| line 37", text)
         self.assertEqual(fix_input.error_excerpts([{"name": "a.lua", "content": "x"}], [("a.lua", 99)]), "")
+
+
+LEGAL_PAGE = Path(__file__).resolve().parents[2] / "frontend-react/src/pages/Legal.tsx"
+LANGUAGES = {"lua": "Lua", "js": "JavaScript", "html": "HTML", "htm": "HTML", "css": "CSS", "json": "JSON"}
+
+
+def privacy_section(heading):
+    """One section's text from the Privacy Policy (pages/Legal.tsx), or ''."""
+    privacy = LEGAL_PAGE.read_text().split("privacy: {", 1)[1]
+    found = re.search(r"\['" + re.escape(heading) + r"', '((?:[^'\\]|\\.)*)'\]", privacy)
+    return found.group(1) if found else ""
+
+
+class PrivacyPolicyTest(unittest.TestCase):
+    """Until 2026-10-09 the Privacy Policy never said that Fix my script sends a
+    resource's code to Anthropic, which files stay in the browser, or that an
+    Asset Escrow resource is refused."""
+
+    def test_the_policy_describes_what_a_fix_sends(self):
+        text = privacy_section("Fix my script")
+        for ext in sorted(fix_input.CODE_EXTENSIONS):
+            self.assertIn(LANGUAGES[ext], text)
+        for fact in ("sent to Anthropic", "stay in your browser", "Asset Escrow", "never run"):
+            self.assertIn(fact, text)
 
 
 if __name__ == "__main__":

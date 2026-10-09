@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import tempfile
 import unittest
 import zlib
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -621,6 +623,31 @@ class ExpiryTest(ImageApiBase):
         image_store.delete_for_user(self.db, self.user_id)
         self.db.commit()
         self.assertEqual(self.db.query(UploadedImage).count(), 0)
+
+
+LEGAL_PAGE = Path(__file__).resolve().parents[2] / "frontend-react/src/pages/Legal.tsx"
+
+
+def privacy_section(heading):
+    """One section's text from the Privacy Policy (pages/Legal.tsx), or ''."""
+    privacy = LEGAL_PAGE.read_text().split("privacy: {", 1)[1]
+    found = re.search(r"\['" + re.escape(heading) + r"', '((?:[^'\\]|\\.)*)'\]", privacy)
+    return found.group(1) if found else ""
+
+
+class PrivacyPolicyTest(unittest.TestCase):
+    """Until 2026-10-09 the Privacy Policy never mentioned screenshots: not that
+    Anthropic reads them, nor what is stripped, nor when they are deleted."""
+
+    def test_the_policy_states_what_happens_to_a_screenshot(self):
+        text = privacy_section("Screenshots")
+        hours = lambda kept: f"{kept.total_seconds() / 3600:g} hours"
+        self.assertIn(f"{hours(image_store.IMAGE_TTL_UNUSED)} after upload", text)
+        self.assertIn(f"{hours(image_store.IMAGE_TTL_AFTER_USE)} after the last build", text)
+        self.assertIn(f"every {image_store.SWEEP_INTERVAL_SECONDS // 60} minutes", text)
+        for fact in ("sent to Anthropic", "EXIF", "deleting the chat", "closing your account",
+                     "player names", "Discord tags", "IP addresses"):
+            self.assertIn(fact, text)
 
 
 # ─── Sending screenshots to the model ─────────────────────────────────────────
