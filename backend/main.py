@@ -3543,12 +3543,26 @@ async def admin_stats(
     }
 
 
-# Blended EUR value of one spent credit, used only to estimate revenue in the
-# admin cost view. A single figure is now an approximation: per-credit price
-# ranges €0.50 (Starter) → €0.36 (Builder) → €0.32 (Studio) depending on which
-# pack was bought, and generations record credits spent, not which pack funded
-# them. 0.36 = the middle (Builder) pack's rate, taken as the blended proxy.
-_PRICE_PER_CREDIT_EUR = 0.36
+def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
+    """EUR one charged credit brought in, for the admin cost view's revenue
+    estimate, and how it was arrived at. Generations record credits spent, not
+    which pack funded them, so this is a blend: paid purchases' locked prices
+    over the credits they granted (a launch bonus dilutes it, as it should).
+    Until something is paid, the mean per-credit price of the packs on sale now.
+
+    This was a hardcoded €0.36 (the Builder rate) — above every pack at launch
+    prices (€0.307–0.349) and below every pack but Studio at regular ones
+    (€0.367–0.499)."""
+    from sqlalchemy import func
+
+    total_cents, total_credits = db.query(
+        func.coalesce(func.sum(Purchase.amount), 0),
+        func.coalesce(func.sum(Purchase.credits_granted), 0),
+    ).filter(Purchase.payment_status == "paid").one()
+    if total_credits:
+        return round(total_cents / 100 / total_credits, 4), "realised from paid purchases"
+    prices = [current_price_cents(k) / 100 / p["credits"] for k, p in CREDIT_PACKS.items()]
+    return round(sum(prices) / len(prices), 4), "no paid purchases yet — blended from current list prices"
 
 
 @app.get("/admin/costs", tags=["admin"])
@@ -3560,31 +3574,33 @@ async def admin_costs(
     verified against actual Anthropic spend.
 
     For each row: generation counts, credits charged (→ EUR revenue at the
-    blended per-credit estimate), summed token usage, the real USD cost priced
-    from that usage, and the average and worst cost per credit charged (USD and
-    EUR) against COST_FLOOR_PER_CREDIT. Rows: free plans (overhead), each
-    tier's builds, and — separately — its Fix my script runs and its builds
-    sent with screenshots (admin_metrics.cost_table). Only generations that
-    recorded a `model` (the Claude-backed ScriptForge flows) are included —
-    local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
-    the per-credit EUR figures are converted at USD_TO_EUR."""
+    realised per-credit rate, _price_per_credit_eur), summed token usage, the
+    real USD cost priced from that usage, and the average and worst cost per
+    credit charged (USD and EUR) against COST_FLOOR_PER_CREDIT. Rows: free
+    plans (overhead), each tier's builds, and — separately — its Fix my script
+    runs and its builds sent with screenshots (admin_metrics.cost_table). Only
+    generations that recorded a `model` (the Claude-backed ScriptForge flows)
+    are included — local-model generators cost no Anthropic tokens. Revenue is
+    EUR, cost USD; the per-credit EUR figures are converted at USD_TO_EUR."""
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
                      Generation.credits_charged, Generation.output.is_(None).label("failed"),
                      Generation.image_count)
             .filter(Generation.model != None).all())  # noqa: E711
+    price_per_credit, price_basis = _price_per_credit_eur(db)
     tiers = admin_metrics.cost_table(
         [(r.id, r.type, r.model, _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
           r.image_count or 0) for r in rows],
-        _PRICE_PER_CREDIT_EUR, plan_type=chat_store.PLAN_GENERATION_TYPE)
+        price_per_credit, plan_type=chat_store.PLAN_GENERATION_TYPE)
     return {
-        "price_per_credit_eur": _PRICE_PER_CREDIT_EUR,
+        "price_per_credit_eur": price_per_credit,
+        "price_per_credit_basis": price_basis,
         "usd_to_eur": admin_metrics.USD_TO_EUR,
         "cost_floor_eur": admin_metrics.COST_FLOOR_PER_CREDIT,
         "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
-                "revenue is credits charged × €0.36 (blended per-credit estimate; "
-                "actual €0.32–€0.50 by pack). Different currencies — adjust by your "
-                "EUR/USD rate for exact margin. Per-credit EUR figures use USD_TO_EUR "
-                "and are judged against the €0.30 cost floor.",
+                f"revenue is credits charged × €{price_per_credit:.4f} ({price_basis}). "
+                "Different currencies — adjust by your EUR/USD rate for exact margin. "
+                "Per-credit EUR figures use USD_TO_EUR and are judged against the "
+                "€0.30 cost floor.",
         "tiers": tiers,
     }
 

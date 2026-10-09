@@ -25,12 +25,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, get_db
+from models import Base, User, Generation, Purchase, get_db
 from auth import get_current_user
 import admin_metrics
 import model_tiers
 import ai_generator
 import main
+from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT, current_price_cents
 from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, leave, settle, text_of
 
 
@@ -547,9 +548,14 @@ class AdminCostsTest(unittest.TestCase):
         self.assertEqual(adv["generations"], 1)
         self.assertEqual(adv["successes"], 1)
         self.assertEqual(adv["credits_charged"], 4)
-        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.44 revenue.
+        # $0.135 real cost (0.02 cache-read + 0.115 output).
         self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
-        self.assertAlmostEqual(adv["revenue_eur"], 1.44, places=3)  # 4 credits × €0.36 blended
+        # Revenue is credits × the rate the endpoint reports. This pinned
+        # 4 × €0.36 while the rate was a hardcoded constant; the rate is now
+        # derived (and moves when the launch promo ends), so pin the relation.
+        rate = body["price_per_credit_eur"]
+        self.assertAlmostEqual(adv["revenue_eur"], round(4 * rate, 4), places=4)
+        self.assertIn("blended from current list prices", body["price_per_credit_basis"])
 
     def test_fixes_and_screenshot_builds_have_their_own_rows(self):
         save = main._save_generation
@@ -634,6 +640,54 @@ class AdminCostsTest(unittest.TestCase):
         self.assertEqual(std["input_tokens"], 2 * START_USAGE["input_tokens"])
         self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
         self.assertGreater(std["usd_cost"], 0)
+
+
+class PerCreditRateTest(unittest.TestCase):
+    """/admin/costs priced every charged credit at a hardcoded €0.36 (the old
+    Builder rate). Real gross per credit is €0.307–0.349 at launch prices and
+    €0.367–0.499 at regular ones, and a launch bonus dilutes it further, so the
+    revenue and margin it showed were off in whichever direction the price mix
+    went. The rate is now what paid purchases really brought in per credit."""
+
+    def setUp(self):
+        self.db = make_session()
+
+    def _paid(self, pid, pack, credits, amount, granted, status="paid"):
+        self.db.add(Purchase(id=pid, user_id=1, pack=pack, credits_purchased=credits,
+                             amount=amount, currency="eur", payment_status=status,
+                             credits_granted=granted, bonus_credits=max(granted - credits, 0)))
+        self.db.commit()
+
+    def test_falls_back_to_current_list_prices_when_nothing_is_paid(self):
+        rate, basis = main._price_per_credit_eur(self.db)
+        expected = sum(current_price_cents(k) / 100 / p["credits"]
+                       for k, p in CREDIT_PACKS.items()) / len(CREDIT_PACKS)
+        self.assertAlmostEqual(rate, round(expected, 4), places=4)
+        self.assertIn("no paid purchases yet", basis)
+
+    def test_uses_what_was_actually_charged(self):
+        self._paid("p1", "studio", 150, 4599, 150)          # launch Studio
+        self._paid("p2", "starter", 10, 499, 10)            # regular Starter
+        rate, basis = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round((45.99 + 4.99) / 160, 4), places=4)
+        self.assertIn("realised", basis)
+
+    def test_launch_bonus_credits_dilute_the_rate(self):
+        # 10 paid credits + 3 bonus = 13 granted for €3.49: the bonus brings in
+        # nothing, so the realised rate drops below the list price per credit.
+        self._paid("p3", "starter", 10, 349, 13)
+        rate, _ = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round(3.49 / 13, 4), places=4)
+        self.assertLess(rate, COST_FLOOR_PER_CREDIT)
+
+    def test_unpaid_purchases_are_ignored(self):
+        self._paid("p4", "studio", 150, 4599, 150)
+        self._paid("p5", "builder", 50, 1599, 0, status="pending")
+        rate, _ = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round(45.99 / 150, 4), places=4)
+
+    def test_the_old_hardcoded_rate_is_gone(self):
+        self.assertFalse(hasattr(main, "_PRICE_PER_CREDIT_EUR"))
 
 
 # ─── Fix my script: prices, budgets and the retry's cost guard ────────────────
