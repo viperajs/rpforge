@@ -470,9 +470,23 @@ def _prompt_profile(framework: str, nui: bool, images: bool = False):
     try:
         yield
     finally:
-        _generation_images.reset(img_token)
-        _generation_nui.reset(nui_token)
-        _generation_framework.reset(fw_token)
+        _reset_in_own_context(_generation_images, img_token)
+        _reset_in_own_context(_generation_nui, nui_token)
+        _reset_in_own_context(_generation_framework, fw_token)
+
+
+def _reset_in_own_context(var: ContextVar, token) -> None:
+    """Undo a _prompt_profile set(). A build stream whose consumer stopped at
+    its 'done' event, or broke off mid-loop, is left suspended inside the
+    profile, and asyncio closes it from a task of its own: another Context,
+    where the token can't be used (ValueError) and there is nothing to undo —
+    the value lives in the Context of the task that let the stream go. Before,
+    that ValueError went into a task nobody awaits ("Task exception was never
+    retrieved")."""
+    try:
+        var.reset(token)
+    except ValueError:
+        pass
 
 
 def image_blocks(images: "Optional[list[dict]]") -> "list[dict]":

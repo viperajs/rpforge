@@ -284,5 +284,63 @@ class NuiDesignModuleTest(unittest.TestCase):
         self.assertEqual(blocks[1]['text'], nui_design_prompt())
 
 
+class PromptProfileContextTest(unittest.TestCase):
+    """A build stream whose consumer stops at its 'done' event (or breaks off
+    mid-loop) is left suspended inside _prompt_profile. asyncio then closes it
+    from a task of its own — another Context, where the profile's tokens can't
+    be reset. That raised ValueError ("was created in a different Context")
+    into a task nobody awaits: "Task exception was never retrieved" in the log."""
+
+    def test_a_stream_dropped_inside_the_profile_closes_quietly(self):
+        async def build():
+            with ai._prompt_profile('ESX', True, True):
+                yield 'done', ai._generation_framework.get()
+                yield 'never', None
+
+        async def take_done():
+            async for kind, payload in build():
+                if kind == 'done':
+                    return payload   # drops the generator: asyncio's finaliser closes it
+
+        async def go():
+            problems = []
+            asyncio.get_running_loop().set_exception_handler(lambda loop, context: problems.append(context))
+            self.assertEqual(await take_done(), 'ESX')
+            for _ in range(5):
+                await asyncio.sleep(0)   # the finaliser's aclose() task runs
+            return problems
+
+        loop = asyncio.new_event_loop()
+        try:
+            problems = loop.run_until_complete(go())
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        finally:
+            loop.close()
+        import gc
+        gc.collect()   # a task whose exception nobody retrieved reports it when it is collected
+        self.assertEqual(problems, [])
+
+    def test_a_stream_closed_from_another_task_resets_nothing_there(self):
+        async def build():
+            with ai._prompt_profile('Qbox', True):
+                yield 'chunk'
+
+        async def go():
+            gen = build()
+            await gen.__anext__()
+            await asyncio.ensure_future(gen.aclose())   # raised ValueError before
+
+        asyncio.new_event_loop().run_until_complete(go())
+        # Closed in its own Context, the profile is undone as before.
+        async def same_context():
+            gen = build()
+            await gen.__anext__()
+            self.assertEqual(ai._generation_framework.get(), 'Qbox')
+            await gen.aclose()
+            self.assertIsNone(ai._generation_framework.get())
+            self.assertFalse(ai._generation_nui.get())
+        asyncio.new_event_loop().run_until_complete(same_context())
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
