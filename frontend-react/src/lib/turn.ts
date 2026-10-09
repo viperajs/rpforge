@@ -31,3 +31,17 @@ export function turnNotice(thread: ChatMessage[], knownIds: ReadonlySet<number>,
   if (thread.some((m) => m.role === 'assistant' && m.id > 0 && !knownIds.has(m.id))) return null;
   return turn.paid ? 'Connection lost before the server got this. Nothing was charged — send it again.' : PLAN_LOST;
 }
+
+// Turns on the user's own resource.
+const OWN_CODE_ACTIONS = new Set(['fix', 'convert']);
+
+/** What a failed turn records in the admin visit journey (lib/presence.ts
+ * trackEvent: fixed labels and our own messages, never user content). A fix
+ * or a conversion works on the user's own resource and its failures name that
+ * resource's files: a refusal (`code`, the server's error code) is logged by
+ * its code, a failed run by our own sentence, without the files listed after
+ * its dash or the AI's diagnosis of the code in its brackets. */
+export function failureLog(label: string, action: string, message: string, code?: string): string {
+  if (!OWN_CODE_ACTIONS.has(action)) return `${label} failed: ${message}`;
+  return `${label} failed: ${code ?? message.split(/ — | \(/)[0].replace(/[.\s]+$/, '')}`;
+}

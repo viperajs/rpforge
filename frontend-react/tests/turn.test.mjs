@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { turnNotice } from '../src/lib/turn.ts';
+import { failureLog, turnNotice } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -52,4 +52,31 @@ test("an earlier build's placeholder (another tab) is not this turn's answer", (
 test("messages the page only shows locally don't count as the server's", () => {
   const thread = [...before, msg(-5, 'assistant', 'error', 'local')];
   assert.notEqual(turnNotice(thread, known, LOST), null);
+});
+
+// What a failed turn logs to the admin visit journey (lib/presence.ts
+// trackEvent): fixed labels and our own messages, never user content. A fix or
+// a conversion works on the user's own resource, so its failures name that
+// resource's files, and a fix's can quote the AI's diagnosis of their code.
+
+test("a build's failure is logged with the server's message", () => {
+  assert.equal(failureLog('Build · Standard', 'build', 'AI generation failed. No credit was charged.'),
+    'Build · Standard failed: AI generation failed. No credit was charged.');
+});
+
+test("a fix's or a conversion's failure logs our own sentence, never the user's files", () => {
+  const unapplied = 'AI generation failed: the fix could not be applied or still fails the checks — '
+    + 'client/heist_admin.lua: a SEARCH block matches nothing. No credit was charged.';
+  assert.equal(failureLog('Fix · Standard', 'fix', unapplied),
+    'Fix · Standard failed: AI generation failed: the fix could not be applied or still fails the checks');
+  const nothing = 'AI generation failed: the AI found nothing to change in the code (its diagnosis: '
+    + 'Config.VaultCode in heist_admin.lua is nil). No credit was charged.';
+  assert.equal(failureLog('Fix · Standard', 'fix', nothing),
+    'Fix · Standard failed: AI generation failed: the AI found nothing to change in the code');
+  const cut = "AI generation failed: the converted resource is incomplete — declared file 'html/heist.png' was "
+    + 'never produced. Truncated output is not charged. No credit was charged.';
+  assert.equal(failureLog('Convert', 'convert', cut), 'Convert failed: AI generation failed: the converted resource is incomplete');
+  // A refusal before the run names the file first: its code is logged.
+  assert.equal(failureLog('Fix · Standard', 'fix', 'client/heist_admin.lua is in the resource twice. Nothing was charged.',
+    'duplicate'), 'Fix · Standard failed: duplicate');
 });

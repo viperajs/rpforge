@@ -9,7 +9,7 @@ import { useToast } from '../../lib/toast';
 import { copyToClipboard, fwClass, safeFilename, saveBlob } from '../../lib/format';
 import { DISCORD_URL } from '../../lib/scriptforge';
 import {
-  FixInputError, assembleFixedZip, codeOnlyZip, encodeText, fixSourceFor, readFixZip, rememberFixSource, zipBlob,
+  assembleFixedZip, codeOnlyZip, encodeText, fixErrorToast, fixSourceFor, readFixZip, rememberFixSource, zipBlob,
   type FixSource,
 } from '../../lib/fix';
 import type { ChatFile, FixInfo } from '../../lib/chat';
@@ -51,8 +51,9 @@ export default function FixCard({
       const blob = source ? await assembleFixedZip(source, result) : await codeOnlyZip(result, folder);
       saveBlob(`${folder}.zip`, blob);
     } catch (e) {
-      show(e instanceof FixInputError ? e.message
-        : "Couldn't build the zip — try again, or download the changed files only.", 'error');
+      const { message, log } = fixErrorToast(e,
+        "Couldn't build the zip — try again, or download the changed files only.");
+      show(message, 'error', log);
     } finally {
       setWorking(false);
     }
@@ -71,14 +72,16 @@ export default function FixCard({
       const src = await readFixZip(file, file.name);
       const missing = changes.filter((c) => c.status === 'modified' && !src.files.some((f) => f.name === c.name));
       if (missing.length) {
-        show(`That zip doesn't have ${missing.map((c) => c.name).join(', ')} — is it the resource you fixed?`, 'error');
+        show(`That zip doesn't have ${missing.map((c) => c.name).join(', ')} — is it the resource you fixed?`, 'error',
+          'Fix zip: re-attached zip lacks the fixed files');
         return;
       }
       setSource(src);
       if (generationId !== null) rememberFixSource(generationId, src);
       show('Got it — the download now has the whole resource.', 'success');
     } catch (e) {
-      show(e instanceof FixInputError ? e.message : "Couldn't read that zip.", 'error');
+      const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
+      show(message, 'error', log);
     } finally {
       setWorking(false);
     }

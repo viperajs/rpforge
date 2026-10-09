@@ -49,6 +49,15 @@ export class FixInputError extends Error {
   }
 }
 
+/** An error toast about a Fix zip: the message for the user, and what the
+ * admin visit journey logs instead (toast.tsx → trackEvent takes fixed labels
+ * and our own messages, never user content). A FixInputError's message names
+ * the user's files, so only its code is logged. */
+export function fixErrorToast(e: unknown, fallback: string): { message: string; log: string } {
+  return e instanceof FixInputError ? { message: e.message, log: `Fix zip: ${e.code}` }
+    : { message: fallback, log: fallback };
+}
+
 const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 const extension = (name: string) => {
   const base = baseName(name);

@@ -173,7 +173,8 @@ function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () 
       show(`Granted ${r.trial_credits} trial credits until ${formatShortDate(r.trial_expires_at)}`, 'success');
       onDone();
     } catch (e: any) {
-      show(e?.message || 'Failed', 'error');
+      // "<email> already had a trial": the visit journey logs the code, not the email.
+      show(e?.message || 'Failed', 'error', `Grant trial failed: ${e?.body?.detail?.error ?? e?.status ?? 'error'}`);
     } finally {
       setBusy(false);
     }

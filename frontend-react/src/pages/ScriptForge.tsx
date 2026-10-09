@@ -20,7 +20,7 @@ import {
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
-import { lostNotice, turnNotice } from '../lib/turn';
+import { failureLog, lostNotice, turnNotice } from '../lib/turn';
 import {
   EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
@@ -239,6 +239,7 @@ export default function ScriptForge() {
     let accepted = false;
     let done: SSEEvent | null = null;
     let localError: ChatMessage | null = null;
+    let refusal: string | undefined;  // the server's error code when it refused the turn
     let lost = false;  // the stream broke off without its done/error event
     // A paid turn isn't cancelled once its code has been written — the server
     // finishes the checks and saves the outcome in this chat.
@@ -252,7 +253,9 @@ export default function ScriptForge() {
         // The fixed resource is rebuilt from the user's zip, which only this tab has.
         if (opts.fixSource && typeof evt.generation_id === 'number') rememberFixSource(evt.generation_id, opts.fixSource);
       }
-      else if (evt?.type === 'error') trackEvent('error', `${label} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
+      else if (evt?.type === 'error') {
+        trackEvent('error', failureLog(label, body.action, typeof evt.message === 'string' ? evt.message : 'error'));
+      }
       else {
         lost = true;
         localError = localMessage('assistant', 'error', lostText);
@@ -265,11 +268,12 @@ export default function ScriptForge() {
         setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
       } else {
         if (detail.error === 'price_changed') reloadTiers();
+        if (e instanceof ApiError) refusal = typeof detail.error === 'string' ? detail.error : `HTTP ${e.status}`;
         lost = !(e instanceof ApiError);
         localError = localMessage('assistant', 'error', lost ? lostText : errorMessage(e));
       }
     } finally {
-      if (localError) trackEvent('error', `${label} failed: ${localError.content}`);
+      if (localError) trackEvent('error', failureLog(label, body.action, localError.content, refusal));
       resetLive();
       setStreamKind(null);
       inFlight.current = false;

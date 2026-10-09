@@ -6,8 +6,8 @@ import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
 import {
-  FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixPrice, parsePastedFiles, readFixZip,
-  type FixSource,
+  FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
+  readFixZip, type FixSource,
 } from '../../lib/fix';
 import {
   IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, formatBytes, screenshotProblem,
@@ -289,7 +289,8 @@ export default function Composer(p: Props) {
       setFixZip(await readFixZip(file, file.name));
       setFixPasting(false);
     } catch (e) {
-      show(e instanceof FixInputError ? e.message : "Couldn't read that zip.", 'error');
+      const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
+      show(message, 'error', log);
     } finally {
       setReading(false);
     }

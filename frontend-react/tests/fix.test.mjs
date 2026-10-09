@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {
   ESCROW_MESSAGE, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FixInputError, assembleFixedZip, binaryProblem,
-  classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixPrice, parsePastedFiles, readFixZip,
+  classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice, parsePastedFiles,
+  readFixZip,
 } from '../src/lib/fix.ts';
 
 // Fix my script, the browser half (src/lib/fix.ts): reading the zip, what is
@@ -209,6 +210,36 @@ test('a file saved as UTF-16 is not called encrypted', async () => {
   assert.equal(binaryProblem(noise), 'escrow');
   assert.equal(binaryProblem(new TextEncoder().encode('print(1)')), null);
   await reject(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': body }), 'x.zip'), 'utf16');
+});
+
+test("an error toast names the user's files; the visit journey logs only the error's code", async () => {
+  // Every error toast is logged to the admin visit journey (toast.tsx →
+  // trackEvent): fixed labels and our own messages, never user content. Until
+  // 2026-10-09 a Fix zip's refusal logged "client/HEIST_ADMIN.lua is in the
+  // resource twice." with the user's file name in it.
+  const secret = 'client/heist_admin.lua';
+  const caught = async (promise) => promise.then(() => assert.fail('not refused'), (e) => e);
+  const errors = [
+    await caught(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, [secret]: 'print(1)\n',
+      [secret.toUpperCase()]: 'print(2)\n' }), 'x.zip')),
+    await caught(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, [secret]: new Uint8Array([0x1b, 0x4c, 0x75, 0x61]) }), 'x.zip')),
+    await caught(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST,
+      [secret]: new Uint8Array([...'print(1)\n'].flatMap((c) => [c.charCodeAt(0), 0])) }), 'x.zip')),
+    await caught(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, [secret]: 'x'.repeat(FIX_MAX_CODE_BYTES) }), 'x.zip')),
+    await caught(Promise.resolve().then(() => parsePastedFiles(`=== ${secret.replace('.lua', '.ytd')} ===\nabc\n`))),
+    await caught(assembleFixedZip(await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': 'print(1)\n' }), 'x.zip'),
+      { files: [{ name: secret, content: 'print(10)\n' }], notes_file: null,
+        changes: [{ name: secret, status: 'modified', diff: '', added: 1, removed: 1 }] })),
+  ];
+  assert.deepEqual(errors.map((e) => e.code), ['duplicate', 'bytecode', 'utf16', 'too_large', 'not_code', 'zip_mismatch']);
+  for (const e of errors) {
+    const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
+    assert.equal(message, e.message);
+    assert.match(message, /heist_admin/i, e.code);                     // the user is told which file
+    assert.equal(log, `Fix zip: ${e.code}`);
+  }
+  assert.deepEqual(fixErrorToast(new Error('JSZip internals'), "Couldn't read that zip."),
+    { message: "Couldn't read that zip.", log: "Couldn't read that zip." });
 });
 
 test('without the original zip, the code files and the notes in a folder', async () => {
