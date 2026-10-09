@@ -348,7 +348,8 @@ def _created_table(statement: str) -> str:
 def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
     """Returns {uses_db, sql_files, create_statements, tables, auto_tables}.
     `auto_tables` lists the tables the resource's Lua creates on start when
-    that covers every table its .sql files define (else [])."""
+    that covers every table its .sql files define and they hold nothing but
+    those definitions (else [])."""
     code = _all_lua_code(files)
     sql_files = [f["name"] for f in files if f.get("name", "").lower().endswith(".sql")]
     uses_db = bool(
@@ -358,11 +359,15 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
     )
 
     create_statements: "list[str]" = []
+    schema_only = True  # the .sql files hold table definitions and comments, nothing else
     for f in files:
         if f.get("name", "").lower().endswith(".sql"):
-            create_statements.extend(
-                s.strip() for s in _create_statements(f.get("content", ""))
-            )
+            rest = f.get("content", "")
+            for statement in _create_statements(rest):
+                create_statements.append(statement.strip())
+                rest = rest.replace(statement, "", 1)
+            rest = re.sub(r"/\*.*?\*/|(?:--|#)[^\n]*", "", rest, flags=re.DOTALL)
+            schema_only = schema_only and not re.sub(r"[\s;]+", "", rest)
     sql_file_tables = [_created_table(s) for s in create_statements]
     # Parse SQL inside Lua strings, not the enclosing function call: its
     # closing parenthesis must never complete a truncated CREATE TABLE.
@@ -381,14 +386,15 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
         create_statements = lua_statements
     # The resource creates these itself on start (CREATE TABLE in a string its
     # Lua runs, comments excluded): nothing to import, as long as every table
-    # the .sql files define is one of them.
+    # the .sql files define is one of them and they define nothing else (items,
+    # a new column and seed rows still need the import).
     auto_tables = list(dict.fromkeys(
         _created_table(statement)
         for f in _lua_files(files)
         for sql in lua_string_literals(f.get("content", ""))
         for statement in _create_statements(sql)
     ))
-    auto_created = bool(auto_tables) and set(sql_file_tables) <= set(auto_tables)
+    auto_created = bool(auto_tables) and schema_only and set(sql_file_tables) <= set(auto_tables)
 
     tables: "list[str]" = []
     seen = set()

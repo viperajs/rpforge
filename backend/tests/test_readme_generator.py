@@ -453,6 +453,28 @@ dependencies { 'qb-core', 'ox_lib', 'oxmysql' }
         files = self._files()[:-1] + [{"name": "sql/install.sql", "content": extra}]
         self.assertEqual(extract_database_info(files, ["oxmysql"])["auto_tables"], [])
 
+    def test_a_sql_file_with_more_than_the_schema_still_needs_the_import(self):
+        """The Lua creating every table a .sql defines made the README call the
+        file an optional copy, "nothing to import" — also when it held the
+        items, a new column or seed rows (or held only those: no CREATE TABLE
+        at all), which then never reached the owner's database."""
+        for name, sql in (
+                ("sql/install.sql", self.SQL + "-- the packages\n"
+                                    "ALTER TABLE `users` ADD COLUMN `courier_xp` INT NOT NULL DEFAULT 0;\n"
+                                    "INSERT INTO `items` (`name`, `label`, `weight`) VALUES ('package', 'Package', 1);\n"),
+                ("items.sql", "INSERT INTO `items` (`name`, `label`, `weight`) VALUES ('package', 'Package', 1);\n")):
+            with self.subTest(name=name):
+                files = self._files()[:-1] + [{"name": name, "content": sql}]
+                self.assertEqual(extract_database_info(files, ["oxmysql"])["auto_tables"], [])
+                readme = build_readme(files, "ESX", "Courier job")
+                self.assertNotIn("nothing to import", readme)
+                self.assertIn(f"Run the included `{name}` against your server database", readme)
+                self.assertIn("Apply the database setup above.", readme)
+        # Comments and blank lines next to the schema are still just the schema.
+        files = self._files()[:-1] + [{"name": "sql/install.sql",
+                                       "content": "/* GoPostal */\n-- profiles\n" + self.SQL + "\n# end\n"}]
+        self.assertEqual(extract_database_info(files, ["oxmysql"])["auto_tables"], ["gopostal_profiles"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
