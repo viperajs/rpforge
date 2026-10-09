@@ -1092,7 +1092,7 @@ def _refund_credits(db: Session, user: User, cost: int = 1, trial: bool = False)
 
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
                     model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1,
-                    trial: bool = False):
+                    trial: bool = False, stop_reason: Optional[str] = None):
     """Record a failed generation (never charged — output is None) and surface
     an explicit no-credit-charged error to the user. Covers every non-streaming
     failure path: exceptions, timeouts, model errors, and unusable/empty output.
@@ -1101,9 +1101,10 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
     refund 4, not the default 1). When the failing call still hit Anthropic (e.g.
     unusable output), `model`/`usage` are recorded so the admin cost view sees the
     real spend even though 0 credits were charged. `trial` is what the gate
-    returned, so the refund goes back to the bucket the hold came from."""
+    returned, so the refund goes back to the bucket the hold came from.
+    `stop_reason` is every call's (ai_generator.Spend), for the billing line."""
     _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage,
-                     trial=trial)
+                     trial=trial, stop_reason=stop_reason)
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
 
 
@@ -1501,20 +1502,23 @@ async def gen_script(
     cost = tier_credits(tier)
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
+    spend = track_spend()  # what the calls cost, whatever happens after them
     try:
         output = await generate_script(req.description, req.framework, req.features or "", model=model)
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost, trial=trial)
+                        f"AI generation failed: {e}.", model=e.model, usage=spend.usage() or e.usage,
+                        cost=cost, trial=trial, stop_reason=spend.stop_reason())
     except Exception:
         logger.exception("script generation failed")
         _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.",
-                        model=model, cost=cost, trial=trial)
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason())
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
-                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"),
-                           trial=trial)
+                           credits_cost=cost, model=output.get("model"),
+                           usage=spend.usage() or output.get("usage"), trial=trial,
+                           stop_reason=spend.stop_reason())
     return {"generation_id": gen.id, "result": output,
             "tier": tier, "credits_charged": gen.credits_charged}
 
@@ -1555,6 +1559,7 @@ async def gen_script_chat(
     model = tier_model(tier)
     cost = tier_credits(tier)
     trial = _reserve_credits(db, current_user, cost, tier=tier)
+    spend = track_spend()  # what the calls cost, whatever happens after them
 
     try:
         output = await chat_script(
@@ -1569,7 +1574,8 @@ async def gen_script_chat(
             db, current_user, "script",
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
-            None, credits_cost=cost, model=e.model, usage=e.usage, trial=trial,
+            None, credits_cost=cost, model=e.model, usage=spend.usage() or e.usage, trial=trial,
+            stop_reason=spend.stop_reason(),
         )
         raise HTTPException(status_code=500, detail=f"AI generation failed: {e}. No credit was charged.")
     except Exception:
@@ -1578,7 +1584,8 @@ async def gen_script_chat(
             db, current_user, "script",
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
-            "AI generation failed.", cost=cost, trial=trial,
+            "AI generation failed.", model=model, usage=spend.usage(), cost=cost, trial=trial,
+            stop_reason=spend.stop_reason(),
         )
 
     if output.get("type") == "script":
@@ -1590,8 +1597,9 @@ async def gen_script_chat(
             "model":     tier,
         }
         gen = _save_generation(db, current_user, "script", input_params, result,
-                               credits_cost=cost, model=result.get("model"), usage=result.get("usage"),
-                               trial=trial)
+                               credits_cost=cost, model=result.get("model"),
+                               usage=spend.usage() or result.get("usage"), trial=trial,
+                               stop_reason=spend.stop_reason())
         return {
             "generation_id":   gen.id,
             "type":            "script",
@@ -1676,18 +1684,23 @@ async def gen_expand_prompt(
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
     _reserve_credits(db, current_user)
     output: Optional[dict] = None
+    spend = track_spend()  # what the call cost, whatever happens after it
     try:
         output = await expand_script_prompt(idea, req.framework)
     except Exception as exc:
         logger.exception("script_prompt generation failed")
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.",
-                        model=getattr(exc, "model", None), usage=getattr(exc, "usage", None))
+                        model=getattr(exc, "model", None) or PLAN_MODEL,
+                        usage=spend.usage() or getattr(exc, "usage", None), stop_reason=spend.stop_reason())
 
     if not ((output or {}).get("prompt") or "").strip():
-        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.")
+        _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.",
+                        model=PLAN_MODEL, usage=spend.usage() or (output or {}).get("usage"),
+                        stop_reason=spend.stop_reason())
 
     gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output,
-                           model=output.get("model"), usage=output.get("usage"))
+                           model=output.get("model"), usage=spend.usage() or output.get("usage"),
+                           stop_reason=spend.stop_reason())
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1711,19 +1724,22 @@ async def _run_convert(
     cost = tier_credits(tier)
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
+    spend = track_spend()  # what the calls cost, whatever happens after them
     try:
         output = await convert_script(code, from_framework, to_framework, model=model)
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
-                        f"AI generation failed: {e}.", model=e.model, usage=e.usage, cost=cost, trial=trial)
+                        f"AI generation failed: {e}.", model=e.model, usage=spend.usage() or e.usage,
+                        cost=cost, trial=trial, stop_reason=spend.stop_reason())
     except Exception:
         logger.exception("convert generation failed")
         _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.",
-                        model=model, cost=cost, trial=trial)
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason())
 
     gen = _save_generation(db, current_user, "convert", input_params, output,
-                           credits_cost=cost, model=output.get("model"), usage=output.get("usage"),
-                           trial=trial)
+                           credits_cost=cost, model=output.get("model"),
+                           usage=spend.usage() or output.get("usage"), trial=trial,
+                           stop_reason=spend.stop_reason())
     return gen, output
 
 

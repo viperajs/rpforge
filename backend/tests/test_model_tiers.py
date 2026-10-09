@@ -11,6 +11,7 @@ Covers:
 Run directly:  python3 tests/test_model_tiers.py
 """
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -509,6 +510,103 @@ class ScriptTierEndpointTest(unittest.TestCase):
         self.assertEqual(res.json()["detail"]["required"], 4)
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 2)  # gate blocked before any call
+
+
+class NonStreamingSpendTest(unittest.TestCase):
+    """The non-streaming /generate/* endpoints record what their Claude calls
+    cost when something unexpected fails after them (2026-10-09). Their
+    `except Exception` path recorded no usage, so a build whose first call and
+    correction retry were billed and whose checks then raised was priced at
+    €0 in /admin/costs and /admin/profit, with stop_reason n/a in its billing
+    line. Never charged either way."""
+
+    RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                "=== client.lua ===\n", "print('hi')\n"]
+    NO_MANIFEST = ["=== client.lua ===\n", "print('hi')\n"]
+    USAGE = {"input_tokens": 1200, "output_tokens": 6000, "cache_read_input_tokens": 30000,
+             "cache_creation_input_tokens": 5000}
+
+    def setUp(self):
+        self.db = make_session()
+        self.user = User(email="spend-ns@test.io", password_hash="x", credits=5, generations_used=0,
+                         email_verified=True)
+        self.db.add(self.user)
+        self.db.commit()
+        self.db.refresh(self.user)
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def stream(self, chunks):
+        return FakeMessageStream(chunks, usage=self.USAGE)
+
+    def post(self, path, payload, client, verify_fails_on=1):
+        real_verify = ai_generator.verify_pipeline.verify
+        runs = []
+
+        async def verify(*args, **kwargs):
+            runs.append(1)
+            if len(runs) == verify_fails_on:
+                raise RuntimeError("verifier bug")
+            return await real_verify(*args, **kwargs)
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                mock.patch.object(ai_generator.verify_pipeline, "verify", verify), \
+                self.assertLogs("rpforge", "INFO") as logs:
+            res = self.client.post(path, json=payload)
+        self.assertEqual(res.status_code, 500, res.text)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.assertEqual(client.streams, [])                     # every call was made
+        return [line for line in logs.output if "generation.billed" in line]
+
+    def recorded(self, billed, usage, stop_reason):
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertEqual(json.loads(gen.token_usage) if gen.token_usage else None, usage)
+        self.assertEqual(len(billed), 1)
+        self.assertIn(f"stop_reason={stop_reason} ", billed[0])
+        return gen
+
+    def test_script_records_the_first_call_and_the_retry(self):
+        billed = self.post("/generate/script", {"description": "a drug lab", "framework": "QBCore"},
+                           FakeAnthropic(self.stream(self.NO_MANIFEST), self.stream(self.RESOURCE)),
+                           verify_fails_on=2)
+        self.recorded(billed, {k: 2 * v for k, v in self.USAGE.items()}, "end_turn,end_turn")
+
+    def test_script_chat_records_its_call(self):
+        billed = self.post("/generate/script/chat",
+                           {"messages": [{"role": "user", "content": "a drug lab"}], "framework": "QBCore"},
+                           FakeAnthropic(self.stream(self.RESOURCE)))
+        self.recorded(billed, self.USAGE, "end_turn")
+
+    def test_convert_records_its_call(self):
+        code = "local QBCore = exports['qb-core']:GetCoreObject()\nprint('hi')\n"
+        billed = self.post("/generate/convert", {"code": code, "from_framework": "QBCore", "to_framework": "ESX"},
+                           FakeAnthropic(self.stream(self.RESOURCE)))
+        self.recorded(billed, self.USAGE, "end_turn")
+
+    def test_expand_prompt_records_its_call(self):
+        from types import SimpleNamespace
+        response = SimpleNamespace(content=[SimpleNamespace(type="text", text="Framework: QBCore. A drug lab.")],
+                                   stop_reason="end_turn", usage=SimpleNamespace(**self.USAGE))
+        client = SimpleNamespace(messages=SimpleNamespace(create=mock.AsyncMock(return_value=response)))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                mock.patch.object(ai_generator, "_plan_result", side_effect=RuntimeError("planner bug")), \
+                self.assertLogs("rpforge", "INFO") as logs:
+            res = self.client.post("/generate/expand-prompt", json={"idea": "a drug lab", "framework": "QBCore"})
+        self.assertEqual(res.status_code, 500, res.text)
+        billed = [line for line in logs.output if "generation.billed" in line]
+        gen = self.recorded(billed, self.USAGE, "end_turn")
+        self.assertEqual(gen.model, ai_generator.PLAN_MODEL)     # priced by /admin/costs
 
 
 # ─── Admin cost aggregation ───────────────────────────────────────────────────

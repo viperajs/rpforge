@@ -253,6 +253,7 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
     """Expand via the configured Anthropic client; no local Ollama required."""
     kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
     response = await _get_anthropic_client().messages.create(**kwargs)
+    _track_call(resp=response)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
                         framework, bg, resource_type, _states_type(resource_type, previous_plan))
 
