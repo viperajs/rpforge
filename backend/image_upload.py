@@ -1,7 +1,7 @@
 """Screenshot → script (2026-10-08): checking and cleaning an uploaded screenshot.
 
-A screenshot is a PNG, JPEG or WebP — read from its bytes, never its name — of
-at most MAX_UPLOAD_BYTES. Its pixel count is checked from the header before
+A screenshot is a PNG, JPEG, WebP or GIF — read from its bytes, never its name —
+of at most MAX_UPLOAD_BYTES. Its pixel count is checked from the header before
 anything is decoded (decompression bombs). Then:
 
   * the long side is brought down to MAX_LONG_SIDE px (Claude's vision models
@@ -17,7 +17,11 @@ anything is decoded (decompression bombs). Then:
   * only the pixels are copied into a fresh image, so no EXIF (GPS, camera,
     owner), ICC profile, XMP or PNG text chunk survives,
   * an animation keeps its first frame (a phone's multi-picture JPEG too),
-  * it is re-encoded in its own format.
+  * it is re-encoded in its own format (a GIF as a PNG; a palette image that
+    needs no scaling keeps its palette), and the result must fit
+    MAX_OUTPUT_BYTES: past it, a palette source scaled to truecolor goes back
+    to 256 colours, then the picture goes lossy (WebP to keep alpha, else
+    JPEG) at falling quality, and a picture that fits none is refused.
 
 Pure function over bytes in, bytes out — no I/O, no database. The endpoint runs
 one at a time (main.IMAGE_PROCESSING_SLOTS).
@@ -42,7 +46,10 @@ MAX_PIXELS = 1 << 24
 MAX_PIXELS_BY_FORMAT = {"WEBP": 1 << 22}
 _STRIP_ROWS = 256
 MIN_SIDE = 16
+# What is stored and sent to the model.
 FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+# Accepted too: Claude reads only a GIF's first frame, so that frame is kept, as a PNG.
+_STORED_AS = {"GIF": "PNG"}
 # A phone's multi-picture JPEG (MPO) is a JPEG whose first picture is the photo.
 _SAME_AS = {"MPO": "JPEG"}
 _TRANSPOSE = {
@@ -55,7 +62,14 @@ _TRANSPOSE = {
     8: Image.Transpose.ROTATE_90,
 }
 _SAVE = {"PNG": {"optimize": True}, "JPEG": {"quality": 90, "optimize": True}, "WEBP": {"quality": 90, "method": 4}}
-_NOT_AN_IMAGE = "That isn't a PNG, JPEG or WebP image."
+# What one stored screenshot may weigh. Anthropic measures an image by its
+# base64 string: 10 MB on its own API, 5 MB on Amazon Bedrock and Google Cloud.
+# 3.75 MB is 5,000,000 characters of base64, under both. The upload's size
+# says nothing about the output's: the first version turned a 2.5 MB palette
+# PNG into a 7.4 MB truecolor one (9.8 MB of base64).
+MAX_OUTPUT_BYTES = 3_750_000
+_LOSSY_QUALITIES = (80, 65, 50)
+_NOT_AN_IMAGE = "That isn't a PNG, JPEG, WebP or GIF image."
 
 
 class ImageRejected(ValueError):
@@ -113,6 +127,36 @@ def _reduce(image: Image.Image, size: tuple[int, int], mode: str) -> Image.Image
     return image.copy() if image.size == size else image.resize(size, Image.Resampling.LANCZOS)
 
 
+def _encodings(image: Image.Image, fmt: str, alpha: bool, transparency, requantize: bool):
+    """What to try, smallest loss first: `fmt` as it is (a palette image keeps
+    its palette and see-through entries), a palette source scaled to
+    truecolor back to 256 colours, then lossy — a JPEG or WebP in its own
+    format, a PNG as WebP when it has alpha to keep, else as JPEG — at falling
+    quality. Lazy: each step is only built when the one before was too big."""
+    yield fmt, image, {**_SAVE[fmt], **({"transparency": transparency} if transparency is not None else {})}
+    if requantize:
+        yield "PNG", image.quantize(256), _SAVE["PNG"]
+    lossy = fmt if fmt != "PNG" else ("WEBP" if alpha else "JPEG")
+    target = "RGBA" if alpha and lossy == "WEBP" else "RGB"
+    pixels = image if image.mode == target else image.convert(target)
+    for quality in _LOSSY_QUALITIES:
+        extra = {"alpha_quality": quality} if lossy == "WEBP" else {}
+        yield lossy, pixels, {**_SAVE[lossy], "quality": quality, **extra}
+
+
+def _encode(image: Image.Image, fmt: str, alpha: bool, transparency=None,
+            requantize: bool = False) -> tuple[str, bytes]:
+    """The first of _encodings within MAX_OUTPUT_BYTES, and the format it is
+    in. Raises ImageRejected when none fits."""
+    for out_fmt, pixels, options in _encodings(image, fmt, alpha, transparency, requantize):
+        out = io.BytesIO()
+        pixels.save(out, out_fmt, **options)
+        if out.tell() <= MAX_OUTPUT_BYTES:
+            return out_fmt, out.getvalue()
+    raise ImageRejected("That screenshot is too detailed to send, even compressed. Crop it to the UI, or scale it "
+                        "down, and try again.")
+
+
 def process_image(data: bytes) -> ProcessedImage:
     """Validate, strip and downscale one screenshot. Raises ImageRejected."""
     if not data:
@@ -121,21 +165,21 @@ def process_image(data: bytes) -> ProcessedImage:
         raise ImageRejected(f"That image is {len(data) / 1024 / 1024:.1f} MB — a screenshot can be up to "
                             f"{MAX_UPLOAD_BYTES // 1024 // 1024} MB.", status=413)
     try:
-        source = Image.open(io.BytesIO(data), formats=list(FORMATS))
+        source = Image.open(io.BytesIO(data), formats=list(FORMATS) + list(_STORED_AS))
     except Image.DecompressionBombError:
         raise ImageRejected("That image is far too large in pixels to be a screenshot.")
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
         raise ImageRejected(_NOT_AN_IMAGE)
     try:
         fmt = _SAME_AS.get(source.format, source.format)
-        if fmt not in FORMATS:
+        if fmt not in FORMATS and fmt not in _STORED_AS:
             raise ImageRejected(_NOT_AN_IMAGE)
         width, height = source.size
         limit = MAX_PIXELS_BY_FORMAT.get(fmt, MAX_PIXELS)
         if width * height > limit:
             if fmt == "WEBP":
                 raise ImageRejected(f"That image is {width}×{height} pixels — a WebP screenshot can be up to "
-                                    f"{limit / 1_000_000:.1f} megapixels (PNG and JPEG up to "
+                                    f"{limit / 1_000_000:.1f} megapixels (PNG, JPEG and GIF up to "
                                     f"{MAX_PIXELS / 1_000_000:.1f}). Crop it, scale it down or save it as PNG "
                                     "and try again.")
             raise ImageRejected(f"That image is {width}×{height} pixels — a screenshot can be up to "
@@ -143,7 +187,11 @@ def process_image(data: bytes) -> ProcessedImage:
         if min(width, height) < MIN_SIDE:
             raise ImageRejected("That image is too small to show a UI.")
         size = _fit(width, height)
-        mode = "RGB" if fmt == "JPEG" or not _has_alpha(source) else "RGBA"
+        alpha = fmt != "JPEG" and _has_alpha(source)
+        palette = source.mode == "P"
+        # Nothing to resample: a palette image keeps its palette (a byte a
+        # pixel, and exact). Scaled, it is resampled in truecolor.
+        mode = "P" if palette and size == (width, height) else "RGBA" if alpha else "RGB"
         try:
             source.draft(None, size)                          # JPEG: decode at 1/2–1/8 scale; others: no-op
             # Read before decoding (a PNG keeps its EXIF after the pixels and
@@ -162,11 +210,19 @@ def process_image(data: bytes) -> ProcessedImage:
         if orientation in _TRANSPOSE:
             small = small.transpose(_TRANSPOSE[orientation])
         # A brand-new image from the raw pixels: its `info` is empty, so
-        # nothing of the original's metadata can be written back out.
+        # nothing of the original's metadata can be written back out. A
+        # palette image's colours, and which of them are see-through, are its
+        # pixels, not metadata: they are carried over.
         clean = Image.frombytes(small.mode, small.size, small.tobytes())
-        out = io.BytesIO()
-        clean.save(out, fmt, **_SAVE[fmt])
+        transparency = None
+        if clean.mode == "P":
+            clean.putpalette(small.getpalette(small.palette.mode), small.palette.mode)
+            transparency = small.info.get("transparency")
+        out_fmt, out = _encode(clean, _STORED_AS.get(fmt, fmt), alpha, transparency,
+                               requantize=palette and clean.mode != "P")
+    except ImageRejected:
+        raise
     except (OSError, SyntaxError, ValueError):
         raise ImageRejected("That image is damaged and can't be read.")
-    return ProcessedImage(media_type=FORMATS[fmt], data=out.getvalue(), width=clean.width, height=clean.height,
+    return ProcessedImage(media_type=FORMATS[out_fmt], data=out, width=clean.width, height=clean.height,
                           original_width=width, original_height=height)

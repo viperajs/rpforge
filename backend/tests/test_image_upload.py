@@ -7,9 +7,11 @@ The Anthropic client is faked — nothing here calls the API.
 Run directly:  python3 tests/test_image_upload.py
 """
 import asyncio
+import base64
 import io
 import json
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -70,6 +72,41 @@ def huge_png_header(width, height):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
 
 
+def palette_png(side, seed=1, transparency=None):
+    """A palette PNG of noise: 2.5 MB at 1568², which came out of the first
+    version as a 7.4 MB truecolor PNG (9.8 MB of base64)."""
+    rnd = random.Random(seed)
+    im = Image.frombytes("P", (side, side), rnd.randbytes(side * side))
+    im.putpalette(rnd.randbytes(768))
+    buf = io.BytesIO()
+    im.save(buf, "PNG", **({"transparency": transparency} if transparency is not None else {}))
+    return buf.getvalue()
+
+
+def noise_png(size, mode="RGB", seed=2):
+    """Truecolor noise: a PNG can't compress it, so it is as big as its pixels."""
+    rnd = random.Random(seed)
+    buf = io.BytesIO()
+    Image.frombytes(mode, size, rnd.randbytes(size[0] * size[1] * len(mode))).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def gif_bytes(size=(320, 200), frames=((255, 0, 0),), transparency=None):
+    images = [Image.new("RGB", size, c) for c in frames]
+    for im in images:
+        for x in range(0, size[0], 20):
+            im.putpixel((x, x % size[1]), (255, 255, 255))
+    buf = io.BytesIO()
+    extra = {"transparency": transparency} if transparency is not None else {}
+    images[0].save(buf, "GIF", save_all=len(images) > 1, append_images=images[1:], duration=100, **extra)
+    return buf.getvalue()
+
+
+def as_sent(out):
+    """What the Anthropic API measures: the image's base64 string."""
+    return len(base64.b64encode(out.data))
+
+
 class ProcessTest(unittest.TestCase):
     def test_png_jpeg_and_webp_are_accepted_by_their_bytes(self):
         for fmt, media in (("PNG", "image/png"), ("JPEG", "image/jpeg"), ("WEBP", "image/webp")):
@@ -79,12 +116,138 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(Image.open(io.BytesIO(out.data)).format, fmt)
 
     def test_other_formats_and_non_images_are_refused(self):
-        for data in (picture("GIF"), picture("BMP"), b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        for data in (picture("BMP"), picture("TIFF"), b"<svg xmlns='http://www.w3.org/2000/svg'/>",
                      b"just text", b"\x89PNG\r\n\x1a\n" + b"\x00" * 40):
-            with self.assertRaises(ImageRejected):
+            with self.assertRaises(ImageRejected) as ctx:
                 process_image(data)
+            self.assertEqual(str(ctx.exception), "That isn't a PNG, JPEG, WebP or GIF image.")
         with self.assertRaises(ImageRejected):
             process_image(b"")
+
+    def test_a_gif_is_accepted_by_its_bytes_and_stored_as_a_png(self):
+        """Claude reads GIFs too, but only their first frame: the first frame is
+        what is kept, as a PNG."""
+        out = process_image(gif_bytes(frames=((255, 0, 0), (0, 255, 0))))
+        self.assertEqual((out.media_type, out.width, out.height), ("image/png", 320, 200))
+        im = Image.open(io.BytesIO(out.data))
+        self.assertEqual((im.format, getattr(im, "n_frames", 1)), ("PNG", 1))
+        self.assertEqual(im.convert("RGB").getpixel((5, 5)), (255, 0, 0))        # the first frame
+        big = process_image(gif_bytes(size=(3000, 1500)))
+        self.assertEqual((big.media_type, big.width, big.height), ("image/png", 1568, 784))
+
+    def test_a_gifs_transparency_is_kept(self):
+        im = Image.new("P", (200, 100), 0)
+        im.putpalette([255, 0, 0, 0, 0, 255] + [0] * 762)
+        im.paste(1, (0, 0, 100, 100))
+        buf = io.BytesIO()
+        im.save(buf, "GIF", transparency=0)
+        out = Image.open(io.BytesIO(process_image(buf.getvalue()).data)).convert("RGBA")
+        self.assertEqual(out.getpixel((150, 50))[3], 0)                          # see-through stays so
+        self.assertEqual(out.getpixel((50, 50)), (0, 0, 255, 255))
+
+    def test_gif_bombs_are_refused_before_decoding(self):
+        def claiming(width, height, frame=False):
+            data = bytearray(gif_bytes(size=(64, 64)))
+            if frame:      # the first frame's own size, past the logical screen
+                at = data.index(b"\x2c\x00\x00\x00\x00")
+                struct.pack_into("<HH", data, at + 5, width, height)
+            else:
+                struct.pack_into("<HH", data, 6, width, height)
+            return bytes(data)
+
+        for data, words in ((claiming(7000, 7000), "megapixels"), (claiming(5000, 4000, frame=True), "megapixels"),
+                            (claiming(65535, 65535), "too large")):
+            with self.assertRaises(ImageRejected) as ctx:
+                process_image(data)
+            self.assertIn(words, str(ctx.exception))
+
+    def test_a_palette_png_never_grows_past_what_the_api_takes(self):
+        """The first version turned a palette PNG into a truecolor one: a 2.5 MB
+        upload became 7.4 MB, 9.8 MB of base64, and Anthropic refuses an image
+        over 5 MB of base64 on Bedrock and Google Cloud (10 MB on its own API) —
+        the planner treated that 400 as an outage and every build failed."""
+        source = palette_png(1568)
+        self.assertLess(len(source), image_upload.MAX_UPLOAD_BYTES)
+        out = process_image(source)
+        self.assertLessEqual(as_sent(out), 5_000_000)
+        self.assertLessEqual(len(out.data), image_upload.MAX_OUTPUT_BYTES)
+        im = Image.open(io.BytesIO(out.data))
+        self.assertEqual((out.media_type, im.format, im.mode), ("image/png", "PNG", "P"))      # still a palette
+        original = Image.open(io.BytesIO(source)).convert("RGB")
+        self.assertEqual(im.convert("RGB").tobytes(), original.tobytes())                     # and lossless
+
+    def test_a_palette_png_that_is_scaled_down_stays_small(self):
+        for transparency in (None, 0):
+            out = process_image(palette_png(1700, transparency=transparency))
+            self.assertEqual((out.width, out.height), (1568, 1568))
+            self.assertLessEqual(as_sent(out), 5_000_000)
+            im = Image.open(io.BytesIO(out.data))
+            self.assertEqual(out.media_type, image_upload.FORMATS[im.format])      # says what was written
+            self.assertEqual(image_upload._has_alpha(im), transparency is not None)
+
+    def test_noise_at_the_upload_cap_is_compressed_to_fit(self):
+        """A PNG can't shrink noise: one just under the 5 MB upload cap stays
+        that big, so it goes lossy — JPEG when it's opaque, WebP to keep alpha."""
+        for mode, side, media in (("RGB", 1310, "image/jpeg"), ("RGBA", 1140, "image/webp")):
+            source = noise_png((side, side), mode)
+            self.assertLess(len(source), image_upload.MAX_UPLOAD_BYTES)
+            self.assertGreater(len(source), image_upload.MAX_OUTPUT_BYTES)
+            out = process_image(source)
+            self.assertLessEqual(as_sent(out), 5_000_000, mode)
+            im = Image.open(io.BytesIO(out.data))
+            self.assertEqual((out.media_type, image_upload.FORMATS[im.format]), (media, media))
+            self.assertEqual((im.size, im.mode), ((side, side), mode))
+
+    def test_a_lossy_screenshot_too_big_drops_its_quality_in_its_own_format(self):
+        """A JPEG or WebP over the limit at quality 90 is saved again at a lower
+        quality, in its own format (a WebP keeps its alpha)."""
+        for fmt, mode, media in (("JPEG", "RGB", "image/jpeg"), ("WEBP", "RGBA", "image/webp")):
+            source = io.BytesIO()
+            Image.frombytes(mode, (600, 600), random.Random(3).randbytes(600 * 600 * len(mode))).save(
+                source, fmt, quality=95)
+            natural = len(process_image(source.getvalue()).data)
+            with mock.patch.object(image_upload, "MAX_OUTPUT_BYTES", natural - 1):
+                out = process_image(source.getvalue())
+            self.assertLess(len(out.data), natural, fmt)
+            im = Image.open(io.BytesIO(out.data))
+            self.assertEqual((out.media_type, im.format, im.mode), (media, fmt, mode))
+
+    def test_an_image_that_fits_no_encoding_is_refused_cleanly(self):
+        with mock.patch.object(image_upload, "MAX_OUTPUT_BYTES", 5000):
+            with self.assertRaises(ImageRejected) as ctx:
+                process_image(noise_png((400, 400)))
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertIn("too detailed", str(ctx.exception))
+
+    def test_damaged_images_are_refused_never_a_crash(self):
+        """Truncated, bit-flipped, zero-sized, claiming huge sizes, garbage after
+        a good header: each is refused with a message (or still read), never a
+        500."""
+        samples = {"PNG": picture("PNG", size=(120, 80)), "JPEG": picture("JPEG", size=(120, 80), exif=exif_bytes(6)),
+                   "WEBP": picture("WEBP", size=(120, 80)), "GIF": gif_bytes(size=(120, 80), frames=((9, 9, 9),) * 2)}
+        rnd = random.Random(5)
+        cases = []
+        for fmt, data in samples.items():
+            cases += [data[:cut] for cut in (1, 3, 6, 8, 12, 16, 24, 33, 40, 60, len(data) // 2, len(data) - 2)]
+            cases.append(data[:30] + rnd.randbytes(4000))
+            for _ in range(60):
+                flipped = bytearray(data)
+                for _ in range(rnd.randint(1, 4)):
+                    flipped[rnd.randrange(min(len(data), 120))] = rnd.getrandbits(8)
+                cases.append(bytes(flipped))
+        for width, height in ((0, 100), (100, 0), (0, 0), (60000, 60000), (2**31 - 1, 1)):
+            cases.append(huge_png_header(width, height))
+            gif = bytearray(samples["GIF"])
+            struct.pack_into("<HH", gif, 6, min(width, 65535), min(height, 65535))
+            cases.append(bytes(gif))
+        for data in cases:
+            try:
+                out = process_image(data)
+            except ImageRejected as e:
+                self.assertIn(e.status, (400, 413))
+                self.assertTrue(str(e))
+                continue
+            self.assertLessEqual(len(out.data), image_upload.MAX_OUTPUT_BYTES)
 
     def test_over_five_megabytes_is_413(self):
         self.assertEqual(image_upload.MAX_UPLOAD_BYTES, 5 * 1024 * 1024)
@@ -178,6 +341,7 @@ class ProcessTest(unittest.TestCase):
             "JPEG": ("RGB", (4096, 4096), 100),         # decoded at a fraction of its size (draft)
             "PNG": ("RGBA", (4096, 4096), 150),         # decoded in full once, reduced a strip at a time
             "WEBP": ("RGBA", (4096, 1024), 150),        # libwebp's decoder: a quarter of the pixels
+            "GIF": ("RGB", (4096, 4096), 100),          # decoded as a palette, a byte a pixel
         }
         probe = ("import resource, sys\n"
                  "sys.path.insert(0, sys.argv[1])\n"
@@ -304,6 +468,40 @@ class UploadEndpointTest(ImageApiBase):
     def test_over_five_megabytes_is_refused(self):
         r = self.upload(b"\x89PNG" + os.urandom(image_upload.MAX_UPLOAD_BYTES + 100))
         self.assertEqual(r.status_code, 413)
+
+    def test_a_screenshot_over_the_2_mb_body_cap_is_accepted(self):
+        """The upload route has its own body limit (a 5 MB file + the multipart
+        envelope); every other route stops at 2 MB."""
+        data = noise_png((900, 900))
+        self.assertGreater(len(data), main.MAX_BODY_BYTES)
+        self.assertLess(len(data), image_upload.MAX_UPLOAD_BYTES)
+        r = self.upload(data)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["width"], r.json()["height"]), (900, 900))
+
+    def test_a_body_over_the_upload_limit_is_refused_before_the_route(self):
+        self.assertEqual(main.MAX_IMAGE_UPLOAD_BODY, 5_306_880)
+        with mock.patch.object(image_upload, "process_image") as processed:
+            r = self.upload(b"\x89PNG" + os.urandom(main.MAX_IMAGE_UPLOAD_BODY))
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"], f"Request body too large (over {main.MAX_IMAGE_UPLOAD_BODY} bytes).")
+        processed.assert_not_called()
+
+    def test_a_gif_upload_comes_back_as_a_png(self):
+        r = self.upload(gif_bytes(), "anim.gif", "image/gif")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["media_type"], "image/png")
+        got = self.client.get(f"/uploads/images/{r.json()['id']}")
+        self.assertEqual((got.headers["content-type"], got.content[:8]), ("image/png", b"\x89PNG\r\n\x1a\n"))
+
+    def test_damaged_uploads_are_400_not_500(self):
+        good = picture("PNG")
+        for data in (good[:20], good[:33] + os.urandom(2000), huge_png_header(0, 50), gif_bytes()[:30],
+                     b"RIFF\x00\x00\x00\x00WEBPVP8X", b"\xff\xd8\xff\xe0" + os.urandom(500)):
+            r = self.upload(data)
+            self.assertEqual(r.status_code, 400, data[:12])
+            self.assertEqual(r.json()["detail"]["error"], "bad_image")
+            self.assertTrue(r.json()["detail"]["message"])
 
     def test_only_the_owner_can_read_or_delete(self):
         image_id = self.upload().json()["id"]

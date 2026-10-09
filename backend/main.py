@@ -2428,8 +2428,8 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
 #
 # A screenshot is uploaded on its own as soon as it is picked, cleaned by
-# image_upload.process_image (no metadata, ≤ 1568 px), and sent with a plan or
-# build turn by id (ChatSendRequest.image_ids). image_store deletes it within
+# image_upload.process_image (no metadata, ≤ 1568 px, ≤ 3.75 MB once encoded),
+# and sent with a plan or build turn by id (ChatSendRequest.image_ids). image_store deletes it within
 # 24 hours: unused, 24 h after upload; used, 23 h 30 min after the last
 # generation that used it finished.
 
@@ -2451,9 +2451,9 @@ async def upload_image(
     current_user: User = Depends(require_verified_upload),
     db: Session = Depends(get_db),
 ):
-    """One PNG, JPEG or WebP screenshot, at most 5 MB. Returns its id and size,
-    never its bytes. Uploading is free; the build it goes with is priced as
-    usual."""
+    """One PNG, JPEG, WebP or GIF screenshot (a GIF's first frame, stored as a
+    PNG), at most 5 MB. Returns its id and size, never its bytes. Uploading is
+    free; the build it goes with is priced as usual."""
     data = await file.read(image_upload.MAX_UPLOAD_BYTES + 1)
     image_store.purge_expired(db)
     try:

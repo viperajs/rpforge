@@ -561,7 +561,7 @@ export default function Composer(p: Props) {
               type="button"
               className="chat-icon-btn"
               disabled={p.busy || shots.length >= MAX_IMAGES}
-              title="Attach a screenshot of a UI to rebuild (PNG, JPEG or WebP, up to 5 MB)"
+              title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 5 MB)"
               onClick={() => shotRef.current?.click()}
             >
               <Icon name="image" /> Screenshot
