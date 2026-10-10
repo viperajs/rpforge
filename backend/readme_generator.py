@@ -28,6 +28,15 @@ def _find_file(files: "list[dict]", name: str) -> Optional[dict]:
     return None
 
 
+def _config_path(files: "list[dict]", keep_files: "Optional[list[str]]" = None) -> Optional[str]:
+    """The resource's config.lua as it is named there (`shared/config.lua`
+    too, the root one first), counting one a conversion's upload left out;
+    None when it has none."""
+    names = [f.get("name", "") for f in files] + list(keep_files or [])
+    found = [n for n in names if n.rsplit("/", 1)[-1].lower() == "config.lua"]
+    return min(found, key=lambda n: n.count("/")) if found else None
+
+
 def _lua_files(files: "list[dict]") -> "list[dict]":
     return [f for f in files if f.get("name", "").lower().endswith(".lua")]
 
@@ -692,7 +701,11 @@ def build_readme(
         step += 1
         lines.append(f"{step}. Apply the database setup above.")
     step += 1
-    lines.append(f"{step}. Review `config.lua`, then restart the server (or `refresh` + `ensure {slug}`).")
+    # Only a config the resource has: the owner looked for a config.lua that
+    # was never there.
+    config = _config_path(files, keep_files)
+    review = f"Review `{config}`, then restart" if config else "Restart"
+    lines.append(f"{step}. {review} the server (or `refresh` + `ensure {slug}`).")
 
     if installation_notes:
         lines += ["", "## Notes from the Generator", "", installation_notes.strip()]

@@ -272,6 +272,29 @@ class BuildReadmeTest(unittest.TestCase):
         self.assertNotIn("## Required Items", md)
         self.assertNotIn("## Money Accounts", md)
         self.assertNotIn("## Database Setup", md)
+        self.assertNotIn("config.lua", md)
+
+    def test_config_step_only_names_a_config_the_resource_has(self):
+        """The last install step said "Review `config.lua`" for every resource,
+        also one that ships none (the server owner looked for a file that does
+        not exist). It names the resource's own config — in a folder too, or
+        one a conversion's upload left out — and otherwise just restarts."""
+        manifest = {"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gta5'"}
+        code = [{"name": "client.lua", "content": CLIENT},
+                {"name": "server.lua", "content": "RegisterCommand('lab', function(source) end)\n"}]
+        md = build_readme([manifest] + code, "QBCore", "Lab")
+        self.assertNotIn("config.lua", md)
+        self.assertIn("3. Restart the server (or `refresh` + `ensure lab`).", md)
+
+        md = build_readme(make_files(), "QBCore", "Lab")
+        self.assertIn("Review `config.lua`, then restart the server (or `refresh` + `ensure lab`).", md)
+
+        nested = [manifest, {"name": "shared/config.lua", "content": CONFIG}] + code
+        md = build_readme(nested, "QBCore", "Lab")
+        self.assertIn("3. Review `shared/config.lua`, then restart the server (or `refresh` + `ensure lab`).", md)
+
+        md = build_readme([manifest] + code, "QBCore", "Lab", keep_files=["config.lua"])
+        self.assertIn("Review `config.lua`, then restart the server", md)
 
     def test_installation_notes_appended(self):
         md = build_readme(make_files(), "QBCore", "Lab", "1. Do the thing")
