@@ -100,6 +100,16 @@ export function activePlanId(messages: Pick<ChatMessage, 'id' | 'role' | 'kind'>
   return messages[last].id;
 }
 
+/** When the page reads GET /chat/plan-status again by itself, in ms: once a
+ * free plan is left again (the server's `next_free_in`), while none is. With
+ * none left the composer can't send a plan, the only turn that asked again, so
+ * until 2026-10-10 the Plan switch said "0 left" until a reload. Null while a
+ * plan is left, and when a cap of 0 never frees one. */
+export function planStatusRecheckMs(status: { left: number; next_free_in?: number | null } | null): number | null {
+  if (!status || status.left > 0 || status.next_free_in == null) return null;
+  return Math.max(1, status.next_free_in) * 1000;
+}
+
 /** What the active plan's buttons allow, and whether the page shows its note on
  * a balance short of the picked tier (the price, the balance, a one-click
  * "Use <tier>" switch — lib/credits affordableTier — and Buy credits).

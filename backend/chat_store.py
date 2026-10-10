@@ -75,21 +75,21 @@ def plan_hourly_limit() -> int:
     return _env_limit("PLAN_HOURLY_LIMIT", _DEFAULT_PLAN_HOURLY_LIMIT)
 
 
+def _plans_since(db: Session, user_id: int, since: datetime):
+    return db.query(Generation).filter(
+        Generation.user_id == user_id,
+        Generation.type == PLAN_GENERATION_TYPE,
+        Generation.created_at >= since,
+    )
+
+
 def plans_used_since(db: Session, user_id: int, since: datetime) -> int:
     """Free plan messages created at or after `since`. Counted from the
     generations table (not an in-memory limiter) so a server restart cannot
     reset a cap. Plans that failed after the model started writing count too —
     they still cost Anthropic spend. A plan the provider never started (an
     outage) leaves no row: main._chat_plan_sse deletes it."""
-    return (
-        db.query(Generation)
-        .filter(
-            Generation.user_id == user_id,
-            Generation.type == PLAN_GENERATION_TYPE,
-            Generation.created_at >= since,
-        )
-        .count()
-    )
+    return _plans_since(db, user_id, since).count()
 
 
 def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
@@ -100,6 +100,31 @@ def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) 
 def plans_used_this_hour(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
     """Free plan messages in the rolling last hour."""
     return plans_used_since(db, user_id, (now or datetime.utcnow()) - timedelta(hours=1))
+
+
+def plans_free_in(db: Session, user_id: int, now: Optional[datetime] = None) -> Optional[int]:
+    """Seconds until a free plan is left again, or None while one is left (and
+    when a cap of 0 never frees one). A full rolling window frees one once the
+    plan that keeps it full has aged out of it; with both full, the later.
+    GET /chat/plan-status sends it so the page knows when to ask again — with
+    none left no plan turn could be sent, the only thing that asked again."""
+    now = now or datetime.utcnow()
+    free_at = None
+    for limit, window in ((plan_hourly_limit(), timedelta(hours=1)),
+                          (plan_daily_limit(), timedelta(hours=24))):
+        if limit == 0:
+            return None
+        plans = _plans_since(db, user_id, now - window)
+        over = plans.count() - limit
+        if over < 0:
+            continue
+        oldest = plans.with_entities(Generation.created_at).order_by(Generation.created_at).offset(over).first()
+        if oldest is not None:          # None: a plan the provider never started was deleted meanwhile
+            free_at = max(free_at or now, oldest[0] + window)
+    if free_at is None:
+        return None
+    # A plan still counts at exactly created_at + window (the >= above).
+    return int((free_at - now).total_seconds()) + 1
 
 
 def get_owned_conversation(db: Session, user_id: int, conversation_id: int) -> Optional[Conversation]:

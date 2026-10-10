@@ -3,6 +3,7 @@ import { apiFetch, ApiError } from './api';
 import { useAuth } from './auth';
 import type { ModelTiers } from '../types';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
+import { planStatusRecheckMs } from './plan';
 
 /** Shared by ScriptForge and the Converter (2026-10 redesign). */
 
@@ -34,9 +35,13 @@ export interface PlanStatus {
   daily_limit: number;
   used_today: number;
   left: number;
+  /** Seconds until a free plan is left again, while none is. */
+  next_free_in: number | null;
 }
 
-/** Free plans left (GET /chat/plan-status). null when logged out or unknown. */
+/** Free plans left (GET /chat/plan-status). null when logged out or unknown.
+ * With none left it asks again when one is free (lib/plan planStatusRecheckMs)
+ * and when the tab is shown again, since a timer sleeps with the computer. */
 export function usePlanStatus(): { status: PlanStatus | null; refresh: () => void } {
   const { token } = useAuth();
   const [status, setStatus] = useState<PlanStatus | null>(null);
@@ -45,6 +50,17 @@ export function usePlanStatus(): { status: PlanStatus | null; refresh: () => voi
     apiFetch<PlanStatus>('/chat/plan-status').then(setStatus).catch(() => setStatus(null));
   }, [token]);
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    if (status?.left !== 0) return;
+    const wait = planStatusRecheckMs(status);
+    const timer = wait === null ? undefined : window.setTimeout(refresh, wait);
+    const onShown = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onShown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onShown);
+    };
+  }, [status, refresh]);
   return { status, refresh };
 }
 

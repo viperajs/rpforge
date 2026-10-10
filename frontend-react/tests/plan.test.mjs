@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  activePlanId, joinPlan, planCardEditing, planControls, planFrameworkConflict, planTurn, splitPlan, statedFramework,
+  activePlanId, joinPlan, planCardEditing, planControls, planFrameworkConflict, planStatusRecheckMs, planTurn, splitPlan,
+  statedFramework,
 } from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
@@ -168,4 +169,17 @@ test('a balance short of the tier locks Generate only, and the note says why', (
   }
   // Prices not loaded yet: Generate waits for them, editing doesn't.
   assert.deepEqual(planControls({ ...state, short: false, priced: false }), { canGenerate: false, canEdit: true, shortNote: false });
+});
+
+// With no free plan left the composer can't send a plan, and a plan turn was
+// the only thing that read GET /chat/plan-status again: the Plan switch stayed
+// at "0 left" after the rolling hour freed one, until a reload.
+test('with no free plan left the page asks again once one is free', () => {
+  const full = { hourly_limit: 3, used_this_hour: 3, daily_limit: 20, used_today: 3, left: 0 };
+  assert.equal(planStatusRecheckMs({ ...full, next_free_in: 600 }), 600_000);
+  assert.equal(planStatusRecheckMs({ ...full, next_free_in: 0 }), 1000);       // never a busy loop
+  // A plan is left, or a cap of 0 never frees one: nothing to wait for.
+  assert.equal(planStatusRecheckMs({ ...full, used_this_hour: 1, left: 2, next_free_in: null }), null);
+  assert.equal(planStatusRecheckMs({ ...full, next_free_in: null }), null);
+  assert.equal(planStatusRecheckMs(null), null);
 });

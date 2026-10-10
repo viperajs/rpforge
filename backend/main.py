@@ -1902,7 +1902,9 @@ def _owned_conversation_or_404(db: Session, user: User, conversation_id: int) ->
 @app.get("/chat/plan-status", tags=["chat"])
 async def chat_plan_status(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """How many free plans the user has left, so the Plan switch can say it
-    before it is used. Both rolling windows count; `left` is the tighter one."""
+    before it is used. Both rolling windows count; `left` is the tighter one.
+    `next_free_in`: seconds until one is free again while none is left (the
+    page asks again then), else null."""
     hourly, daily = chat_store.plan_hourly_limit(), chat_store.plan_daily_limit()
     used_hour = chat_store.plans_used_this_hour(db, current_user.id)
     used_day = chat_store.plans_used_today(db, current_user.id)
@@ -1910,6 +1912,7 @@ async def chat_plan_status(current_user: User = Depends(get_current_user), db: S
         "hourly_limit": hourly, "used_this_hour": used_hour,
         "daily_limit": daily, "used_today": used_day,
         "left": max(0, min(hourly - used_hour, daily - used_day)),
+        "next_free_in": chat_store.plans_free_in(db, current_user.id),
     }
 
 

@@ -1617,7 +1617,40 @@ class PlanStepTest(ChatEndpointBase):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10", "PLAN_DAILY_LIMIT": "20"}):
             body = self.client.get("/chat/plan-status").json()
         self.assertEqual(body, {"hourly_limit": 10, "used_this_hour": 4,
-                                "daily_limit": 20, "used_today": 6, "left": 6})
+                                "daily_limit": 20, "used_today": 6, "left": 6, "next_free_in": None})
+
+    def _status_under(self, hourly, daily):
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": str(hourly), "PLAN_DAILY_LIMIT": str(daily)}):
+            return self.client.get("/chat/plan-status").json()
+
+    def test_plan_status_says_when_a_plan_is_free_again(self):
+        # The page asks again then: with none left no plan turn can be sent,
+        # and the Plan switch stayed at "0 left" until a reload.
+        self._old_plans(1, timedelta(minutes=50))
+        self._old_plans(2, timedelta(minutes=10))
+        body = self._status_under(3, 20)
+        self.assertEqual(body["left"], 0)
+        self.assertAlmostEqual(body["next_free_in"], 10 * 60, delta=5)    # the oldest leaves the hour
+
+    def test_next_free_plan_waits_for_both_windows(self):
+        self._old_plans(2, timedelta(hours=2))
+        self._old_plans(3, timedelta(minutes=10))
+        body = self._status_under(3, 5)                     # the hour frees one in 50 min, the day in 22 h
+        self.assertEqual(body["left"], 0)
+        self.assertAlmostEqual(body["next_free_in"], 22 * 3600, delta=5)
+
+    def test_next_free_plan_over_a_lowered_cap(self):
+        for minutes in (40, 30, 20, 10):
+            self._old_plans(1, timedelta(minutes=minutes))
+        body = self._status_under(3, 20)                    # 4 in the hour: two must leave it
+        self.assertAlmostEqual(body["next_free_in"], 30 * 60, delta=5)
+
+    def test_no_next_free_plan_while_one_is_left_or_plans_are_off(self):
+        self._old_plans(2, timedelta(minutes=10))
+        self.assertIsNone(self._status_under(3, 20)["next_free_in"])
+        body = self._status_under(0, 20)                    # a cap of 0 never frees one
+        self.assertEqual(body["left"], 0)
+        self.assertIsNone(body["next_free_in"])
 
     # ── never charged ───────────────────────────────────────────────────────
     def _assert_untouched(self, credits=5, trial=0):
@@ -1960,7 +1993,8 @@ class PlanOutcomeTest(ChatEndpointBase):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "3", "PLAN_DAILY_LIMIT": "10"}):
             self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
             self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 1,
-                                              "daily_limit": 10, "used_today": 1, "left": 2})
+                                              "daily_limit": 10, "used_today": 1, "left": 2,
+                                              "next_free_in": None})
             with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
                 self.events(self.send(action="plan", text="weed farm"))       # never started: not counted
             self.assertEqual(self._status()["left"], 2)
@@ -1968,8 +2002,10 @@ class PlanOutcomeTest(ChatEndpointBase):
                 self.assertEqual(self.send(action="plan", text="garage").status_code, 200)   # left mid-plan
             self.assertEqual(self._status()["left"], 1)
             self._plan(["Framework: QBCore. A drug lab where "], stop_reason="refusal")
-            self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 3,
-                                              "daily_limit": 10, "used_today": 3, "left": 0})
+            status = self._status()
+            self.assertAlmostEqual(status.pop("next_free_in"), 3600, delta=5)   # the first leaves the hour
+            self.assertEqual(status, {"hourly_limit": 3, "used_this_hour": 3,
+                                      "daily_limit": 10, "used_today": 3, "left": 0})
             r = self.send(action="plan", text="pawn shop")
         self.assertEqual(r.status_code, 429)
         self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 3)
