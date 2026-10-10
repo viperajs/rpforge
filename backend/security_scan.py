@@ -2717,8 +2717,10 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                 if other not in allowed:
                     file = next((f.name for f in lua_files if f.ast is not None and
                                  other in _framework_signals([f])), None)
+                    label = _FW_LABEL[fw]
+                    article = "an" if label[:1] in ("A", "E", "I", "O", "U") else "a"   # an ESX resource
                     out.append(_finding("framework-wrong-export", file, line,
-                                        f"{_FW_LABEL[other]} API used in a {_FW_LABEL[fw]} resource."))
+                                        f"{_FW_LABEL[other]} API used in {article} {label} resource."))
 
     # library globals without their import
     if manifest is not None:

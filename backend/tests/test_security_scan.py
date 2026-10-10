@@ -366,6 +366,15 @@ end)""")
         qb_in_qbox = resource("-- uses the qbx_core qb-core bridge")
         self.assertNotIn("framework-wrong-export", [r[0] for r in rules(qb_in_qbox, "Qbox")])
 
+    def test_framework_mismatch_reads_an_esx_resource(self):
+        # Shown in the README, RPFORGE_FIX.md and the verification panel.
+        qb_in_esx = resource("local QBCore = exports['qb-core']:GetCoreObject()")
+        found = [f for f in ss.scan(qb_in_esx, "ESX") if f["rule"] == "framework-wrong-export"]
+        self.assertEqual([f["message"] for f in found], ["QBCore API used in an ESX resource."])
+        esx_in_qb = resource("local ESX = exports['es_extended']:getSharedObject()")
+        found = [f for f in ss.scan(esx_in_qb, "QBCore") if f["rule"] == "framework-wrong-export"]
+        self.assertEqual([f["message"] for f in found], ["ESX API used in a QBCore resource."])
+
     def test_nui_html_cases(self):
         cases = {
             "el.innerHTML = `<span>${data.name}</span>`;": True,
