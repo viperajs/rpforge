@@ -478,26 +478,22 @@ export default function ScriptForge() {
                   </span>
                   <span className="text-subtle" aria-hidden="true">→</span>
                 </button>
-                {creditNote && <div className="mt-5 text-left">{creditNote}</div>}
               </div>
             ) : (
-              <>
-                <MessageList
-                  messages={messages}
-                  stream={stream}
-                  resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
-                  actions={{
-                    framework,
-                    onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
-                    generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
-                    canGenerate: controls.canGenerate,
-                    canEdit: controls.canEdit,
-                    onGenerate: generateFromPlan,
-                    onEdit: onPlanEdit,
-                  }}
-                />
-                {creditNote && !busy && <div className="chat-messages !pt-0">{creditNote}</div>}
-              </>
+              <MessageList
+                messages={messages}
+                stream={stream}
+                resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
+                actions={{
+                  framework,
+                  onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
+                  generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
+                  canGenerate: controls.canGenerate,
+                  canEdit: controls.canEdit,
+                  onGenerate: generateFromPlan,
+                  onEdit: onPlanEdit,
+                }}
+              />
             )}
           </div>
           <div className="chat-composer-wrap">
@@ -506,6 +502,10 @@ export default function ScriptForge() {
                 Couldn't load prices. <button type="button" className="link" onClick={reloadTiers}>Try again</button>
               </p>
             )}
+            {/* Why send or a plan's Generate is locked, right above them: at the
+                end of the thread or past the empty chat's cards it sat under
+                the fold, and only a grey button showed. */}
+            {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             <Composer
               key={composerKey}
               mode={mode}
