@@ -123,6 +123,16 @@ class PeriodCardsTest(unittest.TestCase):
         self.assertIsNone(p["today"]["margin_pct"])
         self.assertAlmostEqual(p["today"]["profit_eur"], -0.09)
 
+    def test_api_cost_card_keeps_sub_cent_precision(self):
+        """Three cheap builds cost €0.0243: the card (shown to a tenth of a cent
+        below €1) said €0.020 next to the chart's €0.024."""
+        o = overview(gens=[gen(NOW - timedelta(minutes=i), out=900) for i in range(1, 4)])
+        daily = sum(d["api_cost_eur"] for d in o["daily"])
+        for p in o["periods"]:
+            self.assertAlmostEqual(p["api_cost_eur"], 0.0243, places=4)
+            self.assertAlmostEqual(p["api_cost_eur"], daily, places=4)
+            self.assertAlmostEqual(p["profit_eur"], -0.0243, places=4)
+
 
 class TierCostTest(unittest.TestCase):
     """Average and worst case per tier, free plan calls included."""

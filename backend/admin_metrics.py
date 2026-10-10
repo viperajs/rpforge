@@ -608,8 +608,10 @@ def overview(
             "since": since.isoformat(),
             "revenue_eur": round(revenue, 2),
             "stripe_fees_eur": round(fees, 2),
-            "api_cost_eur": round(api, 2),
-            "profit_eur": round(profit, 2),
+            # Not to the cent: below €1 the card shows a tenth of a cent, as
+            # the chart note and the tier table beside it do.
+            "api_cost_eur": _round(api),
+            "profit_eur": _round(profit),
             "margin_pct": round(profit / revenue * 100, 1) if revenue > 0 else None,
             "purchases": len(p),
             "new_users": sum(1 for created, is_admin in users
