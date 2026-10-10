@@ -36,7 +36,8 @@ export default function Dashboard() {
   const t = useT();
   const { token, user } = useAuth();
   const { show } = useToast();
-  const { hash } = useLocation();
+  const location = useLocation();
+  const { hash } = location;
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const { credits, trial } = useCredits();
@@ -55,10 +56,16 @@ export default function Dashboard() {
       .finally(() => setLoading(false));
   }, [token]);
 
+  // A link inside the detail modal that stays on this page (Deploy to Server's
+  // "Pair one →" to #servers) does not remount it: close the modal, or it covers
+  // the section the link points at. Keyed on the navigation, not the hash — from
+  // /dashboard#servers that link is a replace to the same URL.
+  useEffect(() => { setDetail(null); }, [location.key]);
+
   // "My scripts" in the account menu links to #history.
   useEffect(() => {
     if (hash && !loading) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [hash, loading]);
+  }, [location.key, hash, loading]);
 
   async function loadMore() {
     try {
