@@ -11,14 +11,8 @@ export const DISCORD_URL = 'https://discord.gg/rfcWARKgpc';
 /** The model tiers a ScriptForge build can pick, cheapest first. */
 export const SCRIPT_TIERS = ['standard', 'advanced', 'pro'] as const;
 
-export const EXAMPLES = [
-  'Drug lab with 3 stations and police alerts',
-  'Mechanic job with an NUI repair menu',
-  'Bank heist with a hacking minigame',
-  'Player-owned shops with stock management',
-  'Speedometer and fuel HUD',
-  '/report command that pings online admins',
-];
+// The empty chat's build ideas and mode cards (lib/emptyState.ts).
+export { EXAMPLES, emptyState } from './emptyState';
 
 /** Credit prices come only from GET /models/tiers (backend model_tiers.py).
  * `null` until it answers — nothing is priced from a local copy. */

@@ -25,7 +25,7 @@ import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
 import {
-  EXAMPLES, SCRIPT_TIERS, activePlanId, creditsText, errorMessage, planControls, planTurn, readLastFramework,
+  SCRIPT_TIERS, activePlanId, creditsText, emptyState, errorMessage, planControls, planTurn, readLastFramework,
   saveLastFramework, usePlanStatus, useTiers,
 } from '../lib/scriptforge';
 
@@ -368,6 +368,8 @@ export default function ScriptForge() {
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
+  // Build ideas only in Generate mode, and cards only for the other modes.
+  const emptyExtras = emptyState(mode);
   const creditNote = !token ? null : outOfCredits ? (
     <div className="notice notice-accent">
       <Icon name="credits" />
@@ -438,6 +440,14 @@ export default function ScriptForge() {
                       everything else exactly as it was. A fix that doesn't pass the checks isn't charged.
                     </p>
                   </>
+                ) : mode === 'convert' ? (
+                  <>
+                    <h1 className="chat-empty-title">What are we converting?</h1>
+                    <p className="chat-empty-body">
+                      Attach a resource and move it between QBCore, ESX and Qbox. Every file comes back checked — a
+                      conversion that fails isn't charged.
+                    </p>
+                  </>
                 ) : (
                   <>
                     <h1 className="chat-empty-title">What are we building?</h1>
@@ -453,29 +463,39 @@ export default function ScriptForge() {
                     <button type="button" className="link" onClick={() => setAuthMode('login')}>log in</button> to generate. Your chats are saved to your account.
                   </p>
                 )}
-                <div className="chat-examples">
-                  {EXAMPLES.map((ex) => (
-                    <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
-                  <span className="icon-tile"><Icon name="convert" /></span>
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block font-semibold text-ink">Convert an existing script</span>
-                    <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
-                  </span>
-                  <span className="text-subtle" aria-hidden="true">→</span>
-                </button>
-                <button type="button" className="card card-link chat-convert-card !mt-3" onClick={() => setMode('fix')}>
-                  <span className="icon-tile"><Icon name="wrench" /></span>
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block font-semibold text-ink">Fix a broken script</span>
-                    <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
-                  </span>
-                  <span className="text-subtle" aria-hidden="true">→</span>
-                </button>
+                {emptyExtras.examples.length > 0 && (
+                  <div className="chat-examples">
+                    {emptyExtras.examples.map((ex) => (
+                      <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {emptyExtras.cards.includes('convert') && (
+                  <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
+                    <span className="icon-tile"><Icon name="convert" /></span>
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block font-semibold text-ink">Convert an existing script</span>
+                      <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
+                    </span>
+                    <span className="text-subtle" aria-hidden="true">→</span>
+                  </button>
+                )}
+                {emptyExtras.cards.includes('fix') && (
+                  <button
+                    type="button"
+                    className={`card card-link chat-convert-card${emptyExtras.cards.includes('convert') ? ' !mt-3' : ''}`}
+                    onClick={() => setMode('fix')}
+                  >
+                    <span className="icon-tile"><Icon name="wrench" /></span>
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block font-semibold text-ink">Fix a broken script</span>
+                      <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
+                    </span>
+                    <span className="text-subtle" aria-hidden="true">→</span>
+                  </button>
+                )}
               </div>
             ) : (
               <MessageList
