@@ -531,6 +531,18 @@ def _wanted(pattern, text: str) -> int:
     return count
 
 
+# A copied screenshot name's validation error ends with the correction turn's
+# instruction. The user never gets the code to replace it in, so a build
+# refused for one tells them what they can do instead (failed_validation): a
+# name they write themselves is theirs (own_words).
+_COPIED_NAME_FIX = ("the screenshot's store, brand and author names must not be copied. Replace it everywhere (UI, "
+                    "Config, event and resource names, SQL tables, comments, README) with a neutral placeholder name "
+                    "of your own.")
+_COPIED_NAME_ADVICE = ("A build never copies a store, brand or author name it reads in a screenshot. If the name is "
+                       "yours, write it in your message and build again; otherwise try again, or crop the name out "
+                       "of the screenshot.")
+
+
 def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "",
                             plan_edits: "Sequence[tuple[str, str]]" = ()) -> "list[str]":
     """Validation errors for each screenshot name found in a file's content or
@@ -567,11 +579,20 @@ def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: 
             hits += [f for f in found if f not in hits]
         if hits:
             as_ = f" (as {', '.join(repr(f) for f in seen_as)})" if seen_as else ""
-            errors.append(
-                f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])}{as_} — the "
-                "screenshot's store, brand and author names must not be copied. Replace it everywhere (UI, Config, "
-                "event and resource names, SQL tables, comments, README) with a neutral placeholder name of your own.")
+            errors.append(f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])}{as_} — "
+                          + _COPIED_NAME_FIX)
     return errors
+
+
+def failed_validation(errors: "list[str]") -> str:
+    """The UnusableOutputError message for a resource that still fails
+    validation after the correction attempt. A copied screenshot name is told
+    without the correction turn's instruction, and the advice comes once."""
+    told = [e[:-len(_COPIED_NAME_FIX)].rstrip(" —") if e.endswith(_COPIED_NAME_FIX) else e for e in errors]
+    message = "the generated code failed validation after the correction attempt — " + "; ".join(told)
+    if told != errors:
+        message += ". " + _COPIED_NAME_ADVICE
+    return message
 
 
 @contextmanager
@@ -1341,11 +1362,7 @@ async def _complete_validated(
     unrunnable = errors + blocking
     if (unrunnable and has_usable_files(files, require_fxmanifest=require_fxmanifest)
             and not _incomplete_reasons(files, truncated, external_files)):
-        raise UnusableOutputError(
-            "the generated code failed validation after the correction attempt — "
-            + "; ".join(unrunnable),
-            usage=total_usage, model=model,
-        )
+        raise UnusableOutputError(failed_validation(unrunnable), usage=total_usage, model=model)
 
     return {
         "files":             files,

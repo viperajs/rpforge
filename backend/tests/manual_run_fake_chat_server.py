@@ -188,9 +188,8 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
     files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
     copied = ai_generator.copied_screenshot_names(files, SCREENSHOT_NAMES, own_words, plan_edits) if images else []
     if copied:
-        raise ai_generator.UnusableOutputError(
-            "the generated code failed validation after the correction attempt — " + "; ".join(copied),
-            usage={"output_tokens": 900}, model=model)
+        raise ai_generator.UnusableOutputError(ai_generator.failed_validation(copied),
+                                               usage={"output_tokens": 900}, model=model)
     # The real verification pipeline, as a real build would run it (no model call).
     report = verify_pipeline.finalize(await verify_pipeline.verify(files, "QBCore", [], title))
     yield "done", {"title": title, "framework": "QBCore",

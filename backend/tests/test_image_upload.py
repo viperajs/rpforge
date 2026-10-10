@@ -1096,13 +1096,37 @@ class ScreenshotNamesTest(unittest.TestCase):
         result, retry = self._validate(first, self.RESOURCE.format(name="Corner Store"))
         correction = retry.calls[0][0][0][-1]["content"]
         self.assertIn("'MEGAMART' is a name from the screenshot", correction)
+        self.assertIn("Replace it everywhere", correction)                     # the model's instruction
         self.assertNotIn("MEGAMART", "".join(f["content"] for f in result["files"]))
 
     def test_a_name_still_copied_after_the_retry_is_not_delivered(self):
+        """The user is told the name and what they can do — write it in their
+        message if it is theirs. The correction turn's "Replace it everywhere …
+        with a neutral placeholder name of your own" reached them as it was:
+        an instruction to edit code they never get."""
         first = "SCREENSHOT NAMES: MEGAMART\n\n" + self.RESOURCE.format(name="MEGAMART")
         with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
             self._validate(first, self.RESOURCE.format(name="MegaMart"))
-        self.assertIn("MEGAMART", str(ctx.exception))
+        message = str(ctx.exception)
+        self.assertIn("'MEGAMART' is a name from the screenshot and appears in client.lua", message)
+        self.assertNotIn("Replace it everywhere", message)
+        self.assertNotIn("of your own", message)
+        self.assertIn("If the name is yours, write it in your message and build again", message)
+
+    def test_a_copied_name_beside_other_errors_is_told_once(self):
+        """Other validation errors keep their wording; the advice comes once,
+        after every copied name."""
+        copied = ai_generator.copied_screenshot_names(
+            [{"name": "client.lua", "content": "print('MEGAMART', 'Bob Guns')"}], ["MEGAMART", "Bob Guns"])
+        message = ai_generator.failed_validation(["client.lua: use X."] + copied)
+        self.assertTrue(message.startswith("the generated code failed validation after the correction attempt — "
+                                           "client.lua: use X."), message)
+        self.assertIn("'MEGAMART' is a name from the screenshot and appears in client.lua", message)
+        self.assertIn("'Bob Guns' is a name from the screenshot and appears in client.lua", message)
+        self.assertEqual(message.count("write it in your message"), 1)
+        self.assertNotIn("Replace it everywhere", message)
+        self.assertEqual(ai_generator.failed_validation(["client.lua: use X."]),
+                         "the generated code failed validation after the correction attempt — client.lua: use X.")
 
 
 class AsyncMockReturning:
@@ -1570,6 +1594,8 @@ class FakeServerTest(ImageApiBase):
                                expected_credits=1)
             self.assertEqual(failed["type"], "error", failed)
             self.assertIn("'Lab' is a name from the screenshot", failed["message"])
+            self.assertNotIn("Replace it everywhere", failed["message"])         # the real refusal's wording
+            self.assertIn("write it in your message", failed["message"])
             self.assertEqual(self.db.get(User, self.user_id).credits, 5)          # refunded
             image_id = self.upload().json()["id"]
             ok = self.send(action="build", text="A lab UI like this: process and pack", image_ids=[image_id],
