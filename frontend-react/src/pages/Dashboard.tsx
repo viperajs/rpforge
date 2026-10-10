@@ -12,6 +12,7 @@ import PairedServers from '../components/PairedServers';
 import FilesCard from '../components/chat/FilesCard';
 import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
+import { fetchAllPages } from '../lib/history';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { GenerationFeedback } from '../lib/feedback';
 import type { Generation } from '../types';
@@ -43,6 +44,7 @@ export default function Dashboard() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<Generation | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!token) { setLoading(false); return; }
@@ -103,8 +105,21 @@ export default function Dashboard() {
     );
   }
 
-  function exportAll(format: 'txt' | 'json') {
-    const gens = (history || []).filter((g) => g.output);
+  // Every generation, not just the pages the list has loaded: the files say
+  // "all". Read in the list's own page size — each row carries its files.
+  async function exportAll(format: 'txt' | 'json') {
+    setExporting(true);
+    let all: Generation[];
+    try {
+      all = await fetchAllPages((offset, limit) =>
+        apiFetch<Generation[]>(`/user/generations?limit=${limit}&offset=${offset}`), HISTORY_PAGE);
+    } catch {
+      show("Couldn't read your history, so nothing was exported — try again.", 'error');
+      return;
+    } finally {
+      setExporting(false);
+    }
+    const gens = all.filter((g) => g.output);
     if (!gens.length) { show('No successful generations to export.', 'info'); return; }
     if (format === 'json') {
       downloadFile(JSON.stringify(gens.map((g) => g.output), null, 2), 'rpforge_all.json', 'application/json');
@@ -169,8 +184,8 @@ export default function Dashboard() {
             <p className="text-xs text-subtle mt-0.5">Every script and conversion, newest first. Chats keep the full conversation.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => exportAll('txt')} className="btn-ghost">Export TXT</button>
-            <button onClick={() => exportAll('json')} className="btn-ghost">Export JSON</button>
+            <button onClick={() => exportAll('txt')} disabled={exporting} className="btn-ghost">Export TXT</button>
+            <button onClick={() => exportAll('json')} disabled={exporting} className="btn-ghost">Export JSON</button>
           </div>
         </div>
 
