@@ -124,17 +124,33 @@ export function formatBytes(bytes: number): string {
 
 interface Pictured { width: number; height: number; bytes: number }
 
+/** What became of the picked picture (`source`) on the way: fewer pixels,
+ * fewer bytes, or neither. A GIF's first frame as a PNG can weigh more than
+ * the GIF: never "compressed" then. */
+function reduced(sent: Pictured, source: Pictured | undefined, firstFrame: boolean): 'shrunk' | 'compressed' | null {
+  if (source && (source.width !== sent.width || source.height !== sent.height)) return 'shrunk';
+  return source && !firstFrame && source.bytes > sent.bytes ? 'compressed' : null;
+}
+
 /** What the composer's thumbnail says about the picture that is uploaded,
- * and what became of the picked one (`source`) on the way. */
+ * and what became of the picked one (`source`) on the way: its title and
+ * what a screen reader reads. */
 export function describeShot(sent: Pictured, source?: Pictured, firstFrame = false): string {
   const notes: string[] = firstFrame ? ["the GIF's first frame"] : [];
-  if (source && (source.width !== sent.width || source.height !== sent.height)) {
-    notes.push(`shrunk from ${source.width}×${source.height}, ${formatBytes(source.bytes)}`);
-  } else if (source && !firstFrame && source.bytes > sent.bytes) {
-    notes.push(`compressed from ${formatBytes(source.bytes)}`);
-  }
+  const how = reduced(sent, source, firstFrame);
+  if (how === 'shrunk') notes.push(`shrunk from ${source!.width}×${source!.height}, ${formatBytes(source!.bytes)}`);
+  if (how === 'compressed') notes.push(`compressed from ${formatBytes(source!.bytes)}`);
   const text = `${sent.width}×${sent.height} · ${formatBytes(sent.bytes)}`;
   return notes.length ? `${text} — ${notes.join(', ')}` : text;
+}
+
+/** The lines the thumbnail itself shows, short enough for its 96 px: the
+ * size that is uploaded and, when the picture was shrunk or compressed, what
+ * it weighed before. describeShot's sentence is only a title, and a phone
+ * never shows one. */
+export function shotCaption(sent: Pictured, source?: Pictured, firstFrame = false): string[] {
+  const size = formatBytes(sent.bytes);
+  return reduced(sent, source, firstFrame) ? [size, `from ${formatBytes(source!.bytes)}`] : [size];
 }
 
 // The line a screenshot build writes before its first file

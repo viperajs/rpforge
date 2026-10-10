@@ -10,7 +10,7 @@ import {
   readFixZip, sizeText, type FixSource,
 } from '../../lib/fix';
 import {
-  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, formatBytes, screenshotProblem,
+  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, screenshotProblem,
   screenshotsToAttach, sniffImageType,
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
@@ -30,9 +30,9 @@ export interface FixTurn {
 }
 
 /** A screenshot picked for the next Generate message: being read and shrunk
- * (no url yet), uploading (no id yet), or uploaded. `size`/`info` describe
+ * (no url yet), uploading (no id yet), or uploaded. `caption`/`info` describe
  * what is uploaded — the shrunk copy when the picture was too big. */
-interface Shot { key: number; id: number | null; url: string | null; name: string; size: string; info: string }
+interface Shot { key: number; id: number | null; url: string | null; name: string; caption: string[]; info: string }
 
 interface Props {
   mode: ComposerMode;
@@ -312,7 +312,7 @@ export default function Composer(p: Props) {
     const { take, problems } = screenshotsToAttach(files, shotsNow.current.length);
     problems.forEach((message) => show(message, 'error'));
     const added = take.map((file): Shot => (
-      { key: ++shotKeys, id: null, url: null, name: file.name || 'screenshot', size: '', info: '' }));
+      { key: ++shotKeys, id: null, url: null, name: file.name || 'screenshot', caption: [], info: '' }));
     if (!added.length) return;
     updateShots((s) => [...s, ...added]);
     added.forEach((shot, i) => void attachShot(shot, take[i]));
@@ -339,8 +339,7 @@ export default function Composer(p: Props) {
     }
     if (!holds(shot)) return;                     // removed while it was read
     const url = URL.createObjectURL(ready.file);
-    const size = formatBytes(ready.file.size);
-    updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, url, size, info: ready.info } : x)));
+    updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, url, caption: ready.caption, info: ready.info } : x)));
     try {
       const up = await uploadScreenshot(ready.file);
       if (!holds(shot)) {
@@ -630,7 +629,12 @@ export default function Composer(p: Props) {
               title={s.info || (s.url === null ? 'Reading the screenshot…' : undefined)}
             >
               {s.url && <img src={s.url} alt={s.name} />}
-              {s.size && <figcaption className="chat-shot-size"><span className="sr-only">{s.info}</span><span aria-hidden="true">{s.size}</span></figcaption>}
+              {s.caption.length > 0 && (
+                <figcaption className="chat-shot-size">
+                  <span className="sr-only">{s.info}</span>
+                  <span aria-hidden="true">{s.caption.map((line) => <span key={line} className="block">{line}</span>)}</span>
+                </figcaption>
+              )}
               <button type="button" className="chat-shot-remove" aria-label={`Remove ${s.name}`} onClick={() => removeShot(s.key)}>
                 <Icon name="close" />
               </button>

@@ -1,5 +1,5 @@
 import {
-  describeShot, formatBytes, ScreenshotError, shrinkPlan, shrunkProblem, MAX_IMAGE_BYTES, type ImageType,
+  describeShot, formatBytes, ScreenshotError, shotCaption, shrinkPlan, shrunkProblem, MAX_IMAGE_BYTES, type ImageType,
 } from './images';
 
 /** Screenshot → script: a picked picture made ready to upload, in the
@@ -14,6 +14,8 @@ export interface ReadyScreenshot {
   height: number;
   /** "1568×1176 · 1.2 MB — shrunk from 4000×3000, 7.1 MB" */
   info: string;
+  /** What the thumbnail shows: ["1.2 MB", "from 7.1 MB"] */
+  caption: string[];
 }
 
 interface Decoded { image: CanvasImageSource; width: number; height: number; close: () => void }
@@ -49,13 +51,17 @@ export async function readyScreenshot(file: File, type: ImageType): Promise<Read
     decoded = await decode(file);
   } catch {
     // The server reads more than some browsers do; within its limit it decides.
-    if (file.size <= MAX_IMAGE_BYTES) return { file, width: 0, height: 0, info: formatBytes(file.size) };
+    if (file.size <= MAX_IMAGE_BYTES) {
+      return { file, width: 0, height: 0, info: formatBytes(file.size), caption: [formatBytes(file.size)] };
+    }
     throw new ScreenshotError("Couldn't read that image to shrink it. Save it as PNG or JPEG and try again.");
   }
   try {
     const source = { width: decoded.width, height: decoded.height, bytes: file.size };
     const plan = shrinkPlan({ type, width: decoded.width, height: decoded.height, size: file.size });
-    if (!plan) return { file, width: source.width, height: source.height, info: describeShot(source) };
+    if (!plan) {
+      return { file, width: source.width, height: source.height, info: describeShot(source), caption: shotCaption(source) };
+    }
     const canvas = document.createElement('canvas');
     canvas.width = plan.width;
     canvas.height = plan.height;
@@ -73,11 +79,13 @@ export async function readyScreenshot(file: File, type: ImageType): Promise<Read
       smallest = Math.min(smallest ?? blob.size, blob.size);
       if (shrunkProblem(blob.size)) continue;
       const name = `${file.name.replace(/\.[^.]*$/, '') || 'screenshot'}.${EXTENSIONS[encoding.type]}`;
+      const sent = { width: plan.width, height: plan.height, bytes: blob.size };
       return {
         file: new File([blob], name, { type: encoding.type }),
         width: plan.width,
         height: plan.height,
-        info: describeShot({ width: plan.width, height: plan.height, bytes: blob.size }, source, type === 'image/gif'),
+        info: describeShot(sent, source, type === 'image/gif'),
+        caption: shotCaption(sent, source, type === 'image/gif'),
       };
     }
     throw new ScreenshotError((smallest !== null && shrunkProblem(smallest)) || CANT_SHRINK);

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LONG_SIDE, MAX_SOURCE_BYTES, TOO_MANY_SCREENSHOTS, describeShot, fitLongSide,
-  formatBytes, screenshotProblem, screenshotSlots, screenshotsToAttach, shrinkPlan, shrunkProblem, sniffImageType,
-  withoutScreenshotNames,
+  formatBytes, screenshotProblem, screenshotSlots, screenshotsToAttach, shotCaption, shrinkPlan, shrunkProblem,
+  sniffImageType, withoutScreenshotNames,
 } from '../src/lib/images.ts';
 
 // Screenshot → script, before an upload (src/lib/images.ts). The server checks
@@ -141,6 +141,24 @@ test('the size the user is shown', () => {
     "640×400 · 7 KB — the GIF's first frame");
   assert.equal(describeShot({ width: 1568, height: 1045, bytes: 400_000 }, { width: 3000, height: 2000, bytes: 2 * MB }, true),
     "1568×1045 · 391 KB — the GIF's first frame, shrunk from 3000×2000, 2.0 MB");
+});
+
+test("the thumbnail's own caption: what is uploaded, and what it weighed before", () => {
+  // describeShot's sentence is a hover title, which a phone never shows.
+  assert.deepEqual(shotCaption({ width: 800, height: 500, bytes: 2_365 }), ['2 KB']);
+  assert.deepEqual(shotCaption({ width: 800, height: 500, bytes: 2_365 }, { width: 800, height: 500, bytes: 2_365 }), ['2 KB']);
+  assert.deepEqual(shotCaption({ width: 1568, height: 882, bytes: 2_200_000 }, { width: 3840, height: 2160, bytes: 11_400_000 }),
+    ['2.1 MB', 'from 10.9 MB']);
+  assert.deepEqual(shotCaption({ width: 1500, height: 1500, bytes: 1_890_000 }, { width: 1500, height: 1500, bytes: 6_700_000 }),
+    ['1.8 MB', 'from 6.4 MB']);
+  // The GIF's first frame: "from" only when it was shrunk, as in describeShot.
+  assert.deepEqual(shotCaption({ width: 640, height: 400, bytes: 7_475 }, { width: 640, height: 400, bytes: 3_055 }, true), ['7 KB']);
+  assert.deepEqual(shotCaption({ width: 640, height: 400, bytes: 2_000 }, { width: 640, height: 400, bytes: 3_055 }, true), ['2 KB']);
+  assert.deepEqual(shotCaption({ width: 1568, height: 1045, bytes: 400_000 }, { width: 3000, height: 2000, bytes: 2 * MB }, true),
+    ['391 KB', 'from 2.0 MB']);
+  // Each line fits the 96 px thumbnail (about 15 characters at its size).
+  assert.ok(shotCaption({ width: 1568, height: 882, bytes: MB - 1 }, { width: 6000, height: 4000, bytes: MAX_SOURCE_BYTES - 1 })
+    .every((line) => line.length <= 15));
 });
 
 test("the build's SCREENSHOT NAMES line never shows in the live tail", () => {
