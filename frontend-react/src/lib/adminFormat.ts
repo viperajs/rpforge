@@ -1,5 +1,5 @@
-/** Number formatting and chart scales for the admin panel. Pure — no imports —
- * so tests/adminFormat.test.mjs can load it straight into node. */
+/** Number formatting, chart scales and list filters for the admin panel. Pure —
+ * no imports — so tests/adminFormat.test.mjs can load it straight into node. */
 
 const MINUS = '−';
 
@@ -63,3 +63,13 @@ export function shortDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
+
+/** Admin → Generations' Kind filter: each value is a generation type that
+ * GET /admin/generations?type= filters on. '' lists every kind but free plans. */
+export const GENERATION_KIND_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: 'All kinds' },
+  { value: 'script', label: 'Builds and updates' },
+  { value: 'convert', label: 'Conversions' },
+  { value: 'fix', label: 'Fixes' },
+  { value: 'chat_plan', label: 'Free plans' },
+];

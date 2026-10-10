@@ -163,7 +163,7 @@ function Charts({ data }: { data: OverviewData }) {
       </div>
       <ChartCard
         title="Generations per day, by tier"
-        hint="Paid generations delivered each day — builds, updates and conversions — by model tier. Failed runs and free plans are not counted here."
+        hint="Paid generations delivered each day — builds, updates, conversions and fixes — by model tier. Failed runs and free plans are not counted here."
         legend={<Legend items={tiers.map((s) => ({ label: s.label, color: s.color }))} />}
         chart={<StackedColumns days={days} series={tiers} format={count} label={`Generations per day by tier, last ${data.days} days`} />}
         table={<DayTable days={days} columns={[
@@ -173,7 +173,7 @@ function Charts({ data }: { data: OverviewData }) {
       />
       <ChartCard
         title="Outcomes"
-        hint="Every build and conversion attempt. After retry: the first answer had errors and the one automatic correction fixed it. Failed runs were never charged."
+        hint="Every build, conversion and fix attempt. After retry: the first answer had errors and the one automatic correction fixed it. Failed runs were never charged."
         note={<>
           Failed {share(r.failure_rate)} ({num(r.failed)} of {num(r.attempts)}) · needed the retry {share(r.retry_rate)} ({num(r.retried)} of {num(r.delivered)} delivered)
         </>}

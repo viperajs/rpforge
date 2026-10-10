@@ -7,8 +7,8 @@ Covers:
     table — free plan calls attributed to the build they led to, and the red
     cost alerts (Standard > €0.30 per credit, RPForge 2.0 > €1.20 per generation)
   - GET /admin/overview (admin only, real rows, retry flag read from the output)
-  - GET /admin/generations?q= (search by email, user id, generation id; plans
-    and failures as filters; no output payload)
+  - GET /admin/generations?q= (search by email, user id, generation id; plans,
+    fixes and failures as filters; no output payload)
   - GET /admin/payments?q= (search by email, purchase id, Stripe id; status)
 
 Every expected number below is worked out by hand from the PRICING table
@@ -384,6 +384,16 @@ class SeriesAndSplitTest(unittest.TestCase):
         self.assertAlmostEqual(r["failure_rate"], 0.2)
         self.assertAlmostEqual(r["retry_rate"], 0.25)       # retries among delivered runs
 
+    def test_fixes_count_in_the_tier_chart_and_the_outcomes(self):
+        # The charts' hints say "builds, updates, conversions and fixes":
+        # a fix is a paid run of its tier like a build, a plan is not.
+        t = NOW - timedelta(hours=1)
+        gens = [gen(t), gen(t, type="fix"), gen(t, type="fix", model=OPUS55, credits=4),
+                gen(t, type="fix", failed=True), plan(t, conv=4)]
+        o = overview(gens=gens, days=1)
+        self.assertEqual(o["daily"][-1]["by_tier"], {"standard": 2, "advanced": 0, "pro": 1})
+        self.assertEqual((o["reliability"]["attempts"], o["reliability"]["failed"]), (4, 1))
+
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
@@ -502,6 +512,14 @@ class GenerationListTest(EndpointTestCase):
     def test_filters(self):
         self.assertEqual(self.ids("/admin/generations?status=failed"), [self.b1.id])
         self.assertEqual(self.ids("/admin/generations?type=chat_plan"), [self.p1.id])
+
+    def test_fixes_listed_and_their_own_filter(self):
+        # The Kind filter's "Fixes" (lib/adminFormat.ts GENERATION_KIND_FILTERS) sends type=fix.
+        f1 = self._gen(self.alice, type="fix", output={"files": []}, params={"framework": "QBCore"})
+        self.assertEqual(self.ids("/admin/generations?type=fix"), [f1.id])
+        self.assertEqual(self.ids("/admin/generations")[0], f1.id)
+        row = self.client.get("/admin/generations?type=fix").json()["items"][0]
+        self.assertEqual((row["kind"], row["tier"]), ("Fix", "standard"))
 
     def test_row_shape(self):
         rows = {g["id"]: g for g in self.client.get("/admin/generations").json()["items"]}

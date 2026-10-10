@@ -5,7 +5,7 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur } from '../../lib/adminFormat';
+import { eur, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -41,7 +41,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
         <div>
           <h2 id="gens-title" className="panel-title">
             Generations
-            <Hint text="Builds, updates and conversions, newest first. Free chat plans only show with the Plans filter." />
+            <Hint text="Builds, updates, conversions and fixes, newest first. Free chat plans only show with the Free plans filter." />
           </h2>
           <p className="panel-note">Search an email, user:ID for one account, or #ID for one generation.</p>
         </div>
@@ -52,10 +52,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                    placeholder="Email, user:7 or #123" aria-label="Search generations" />
           </label>
           <select className="input-dark" value={type} onChange={(e) => setType(e.target.value)} aria-label="Kind">
-            <option value="">All kinds</option>
-            <option value="script">Builds and updates</option>
-            <option value="convert">Conversions</option>
-            <option value="chat_plan">Free plans</option>
+            {GENERATION_KIND_FILTERS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
           </select>
           <select className="input-dark" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Outcome">
             <option value="">Any outcome</option>

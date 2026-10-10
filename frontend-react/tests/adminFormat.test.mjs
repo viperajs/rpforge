@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eur, pct, niceScale, dayTicks, shortDay } from '../src/lib/adminFormat.ts';
+import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -45,4 +45,11 @@ test('dayTicks: first and last day always, evenly spaced between, at most max', 
 
 test('shortDay: a calendar date without a timezone shift', () => {
   assert.equal(shortDay('2026-10-06'), 'Oct 6');
+});
+
+test('GENERATION_KIND_FILTERS: the Generations tab can show only fixes', () => {
+  // Every value is a generation type GET /admin/generations?type= filters on;
+  // '' lists every kind but free plans, which only their own filter shows.
+  assert.deepEqual(GENERATION_KIND_FILTERS.map((k) => k.value), ['', 'script', 'convert', 'fix', 'chat_plan']);
+  assert.deepEqual(GENERATION_KIND_FILTERS.find((k) => k.value === 'fix'), { value: 'fix', label: 'Fixes' });
 });
