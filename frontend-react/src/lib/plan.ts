@@ -85,6 +85,20 @@ export function planCardEditing(editing: boolean, active: boolean): boolean {
   return editing && active;
 }
 
+/** The longest edited plan the server takes back, head and tail included
+ * (backend main.MAX_PLAN_CHARS). A revision may be longer: it is built as it
+ * is, and an edit of it has to be shortened first. */
+export const MAX_PLAN_CHARS = 16000;
+
+/** How many characters an edited plan is over MAX_PLAN_CHARS (0 when it fits,
+ * or when there is no edit), counted as the server counts: stripped, in code
+ * points. The card says so and keeps Generate off; its textarea had a
+ * maxLength of 15000 that stopped all typing in a longer plan without a word. */
+export function planEditOverBy(edited?: string | null): number {
+  if (!edited) return 0;
+  return Math.max(0, Array.from(edited.trim()).length - MAX_PLAN_CHARS);
+}
+
 /** A plan turn sent from the composer. While the active plan is being edited
  * the edit goes with it: the server revises the edit (and records it) rather
  * than the stored plan, which dropped the edit without a word. */

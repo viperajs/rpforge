@@ -50,6 +50,20 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** FastAPI's own 422 lists what the request's schema refused, each item with
+ * the input it refused: its sentences only. The whole list once became the
+ * message, an edited plan and all, shown as a chat turn's error and logged as
+ * its label. */
+function validationMessage(detail: any[]): string {
+  const why = detail
+    .filter((d) => typeof d?.msg === 'string')
+    .map((d) => {
+      const field = Array.isArray(d.loc) ? d.loc[d.loc.length - 1] : null;
+      return typeof field === 'string' && field !== 'body' ? `${d.msg} (${field})` : d.msg;
+    });
+  return why.length ? `The request was refused: ${why.join('; ')}.` : '';
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   let body: any = null;
   try {
@@ -60,6 +74,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
   if (!res.ok) {
     const message =
+      (Array.isArray(body?.detail) && validationMessage(body.detail)) ||
       (body && (body.detail?.message || body.detail)) ||
       body?.message ||
       `Request failed (${res.status})`;

@@ -73,3 +73,20 @@ test('an unreachable server never opened', async (t) => {
   assert.ok(error instanceof TypeError);
   assert.equal(opened, false);
 });
+
+// FastAPI's own 422 lists what the schema refused, each with the input it
+// refused: an edited plan over the cap came back whole as the turn's error,
+// and the start of it was logged as that error's label.
+test('a request the schema refused says why without echoing it', async (t) => {
+  const plan = 'Resource type: ECONOMIC\nA drying rack per station';
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ detail: [{
+    type: 'string_too_long', loc: ['body', 'plan'], msg: 'String should have at most 16000 characters',
+    input: plan, ctx: { max_length: 16000 },
+  }] }), { status: 422 }));
+  const { opened, error } = await consume({ action: 'build', plan });
+  assert.ok(error instanceof ApiError);
+  assert.equal(error.status, 422);
+  assert.equal(opened, false);
+  assert.equal(error.message, 'The request was refused: String should have at most 16000 characters (plan).');
+  assert.ok(!error.message.includes('drying rack'));
+});

@@ -9,9 +9,11 @@ Run directly:  python3 tests/test_chat.py
 import asyncio
 import json
 import os
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
@@ -1803,6 +1805,45 @@ class PlanStepTest(ChatEndpointBase):
             r = self.send(action="plan", text="add a cooldown", plan="PLAN v1 with a drying rack")
         self.assertEqual(r.status_code, 429)
         self.assertEqual([m.kind for m in chat_store.messages_for(self.db, self.cid)], ["text", "plan"])
+
+    # ── an edit longer than MAX_PLAN_CHARS ──────────────────────────────────
+    def test_an_edit_over_the_cap_is_refused_in_words(self):
+        # The cap was pydantic's own: a 422 whose detail echoed the whole plan,
+        # which the page showed as the turn's error and logged to site_events.
+        # A revision may be longer than an edit can be (plan_max_tokens).
+        self.seed_plan("PLAN v1")
+        edit = "PLAN v1\n" + "- a drying rack per station\n" * 600
+        self.assertGreater(len(edit), main.MAX_PLAN_CHARS)
+        for body in ({"action": "build", "model": "standard", "expected_credits": 1},
+                     {"action": "plan", "text": "add a cooldown"}):
+            r = self.send(plan=edit, **body)
+            self.assertEqual(r.status_code, 400, r.text[:300])
+            detail = r.json()["detail"]
+            self.assertEqual(detail["error"], "plan_too_long")
+            self.assertIn(f"{len(edit.strip()):,} characters", detail["message"])
+            self.assertIn(f"{main.MAX_PLAN_CHARS:,}", detail["message"])
+            self.assertTrue(detail["message"].endswith("Nothing was charged."))
+            self.assertNotIn("drying rack", r.text)
+        self.assertEqual([m.kind for m in chat_store.messages_for(self.db, self.cid)], ["text", "plan"])
+        self.assertEqual(self._plan_rows(), 0)
+        self._assert_untouched()
+
+    def test_an_edit_at_the_cap_is_built(self):
+        self.seed_plan("PLAN v1")
+        edit = "PLAN v1 " + "x" * (main.MAX_PLAN_CHARS - 8)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1, plan=edit))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_build_ok.calls, [edit])
+        self.assertEqual(self.reload_user().credits, 4)
+
+    def test_the_plan_card_counts_to_the_same_cap(self):
+        # lib/plan.ts MAX_PLAN_CHARS: the card says an edit is too long, and
+        # keeps Generate off, before the server would refuse it.
+        source = (Path(__file__).resolve().parents[2] / "frontend-react/src/lib/plan.ts").read_text()
+        m = re.search(r"export const MAX_PLAN_CHARS = ([\d_]+);", source)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1).replace("_", "")), main.MAX_PLAN_CHARS)
 
 
 

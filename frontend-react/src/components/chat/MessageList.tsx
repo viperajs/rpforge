@@ -5,7 +5,9 @@ import FixCard from './FixCard';
 import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { withoutScreenshotNames } from '../../lib/images';
-import { activePlanId, joinPlan, planCardEditing, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
+import {
+  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
+} from '../../lib/scriptforge';
 import { scrollKey } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
@@ -155,6 +157,8 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   // own "Framework:" line decides, as on the server.
   const edited = editor && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
   const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
+  // An edit goes back whole, and the server takes at most MAX_PLAN_CHARS of it.
+  const over = planEditOverBy(edited);
   // The page sends the edit with a change typed below; a card that stops being
   // the active plan, or leaves the page, takes it back.
   const onEdit = actions?.onEdit;
@@ -175,7 +179,6 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
           <textarea
             className="input-dark text-[0.9rem]"
             rows={12}
-            maxLength={15000}
             value={draft}
             aria-label="Edit the plan"
             onChange={(e) => setDraft(e.target.value)}
@@ -195,11 +198,20 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 </span>
               </p>
             )}
+            {over > 0 && (
+              <p className="notice notice-warn mb-3" role="alert">
+                <Icon name="warning" />
+                <span>
+                  An edited plan can be at most {MAX_PLAN_CHARS.toLocaleString('en-US')} characters, and this one
+                  is {over.toLocaleString('en-US')} over. Shorten it, or Cancel to generate the plan as it was written.
+                </span>
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={!actions.canGenerate || !!planFw || (editor && draft.trim().length < 3)}
+                disabled={!actions.canGenerate || !!planFw || over > 0 || (editor && draft.trim().length < 3)}
                 onClick={() => actions.onGenerate(edited)}
               >
                 <Icon name="sparkles" /> {actions.generateLabel}

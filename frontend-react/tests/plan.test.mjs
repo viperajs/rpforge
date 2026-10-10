@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  activePlanId, joinPlan, planCardEditing, planControls, planFrameworkConflict, planStatusRecheckMs, planTurn, splitPlan,
-  statedFramework,
+  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planControls, planEditOverBy, planFrameworkConflict,
+  planStatusRecheckMs, planTurn, splitPlan, statedFramework,
 } from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
@@ -182,4 +182,26 @@ test('with no free plan left the page asks again once one is free', () => {
   assert.equal(planStatusRecheckMs({ ...full, used_this_hour: 1, left: 2, next_free_in: null }), null);
   assert.equal(planStatusRecheckMs({ ...full, next_free_in: null }), null);
   assert.equal(planStatusRecheckMs(null), null);
+});
+
+// An edit goes back whole — the hidden type line and format tail too — and the
+// server takes at most MAX_PLAN_CHARS of it (backend main.MAX_PLAN_CHARS;
+// test_chat checks the two agree). A revision can be longer. The card's
+// textarea stopped all typing at 15000 without a word, and an edit over the
+// cap came back as a 422 that echoed the whole plan as the turn's error.
+test('an edit over the server\'s cap is caught before it is sent', () => {
+  assert.equal(MAX_PLAN_CHARS, 16000);
+  assert.equal(planEditOverBy(undefined), 0);                  // unchanged: the stored plan is built
+  const head = 'Resource type: ECONOMIC';
+  const body = `${BODY}\n${'- a drying rack per station\n'.repeat(545)}`;
+  assert.ok(body.length > 15000);
+  assert.equal(planEditOverBy(joinPlan(body, TAIL, head)), 0);
+  const longer = joinPlan(`${body}${'- a second press\n'.repeat(40)}`, TAIL, head);
+  assert.equal(planEditOverBy(longer), longer.length - MAX_PLAN_CHARS);
+  assert.ok(planEditOverBy(longer) > 0);
+  assert.equal(planEditOverBy('x'.repeat(16000)), 0);
+  assert.equal(planEditOverBy('x'.repeat(16001)), 1);
+  assert.equal(planEditOverBy(`\n ${'x'.repeat(16000)} \n`), 0);    // the server strips it first
+  // Counted as the server counts, in code points: an emoji is one there.
+  assert.equal(planEditOverBy('\u{1F33F}'.repeat(16000)), 0);
 });

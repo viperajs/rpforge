@@ -528,7 +528,7 @@ class ExpandPromptRequest(BaseModel):
 
 # An edited plan sent back with a build (~4k tokens). A revision of it gets
 # room to re-write it in full (ai_generator.plan_max_tokens, at most
-# PLAN_MAX_TOKENS).
+# PLAN_MAX_TOKENS). The Plan card counts to it too (lib/plan.ts).
 MAX_PLAN_CHARS = 16000
 
 class ConversationCreateRequest(BaseModel):
@@ -564,7 +564,10 @@ class ChatSendRequest(BaseModel):
     # thread's latest plan as the spec. With Plan off the client sends `text`
     # instead: the description itself is then the spec. On a plan turn it is
     # the plan as it stands in the editor, which the change in `text` revises.
-    plan: Optional[str] = Field(default="", max_length=MAX_PLAN_CHARS)
+    # Four times MAX_PLAN_CHARS, so an edit over it gets chat_send's
+    # plan_too_long naming its length rather than a 422 that echoed the whole
+    # plan back; the 2 MB body cap bounds it all.
+    plan: Optional[str] = Field(default="", max_length=4 * MAX_PLAN_CHARS)
     # fix: the resource's code files, the names of its other files (assets,
     # SQL… kept as they are, never sent to the model), the console error and
     # where the code came from (the zip's name). `text` is the optional note.
@@ -2585,6 +2588,17 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     if req.image_ids and req.action not in ("plan", "build"):
         raise HTTPException(status_code=400, detail={
             "error": "bad_images", "message": "Screenshots go with a Generate message. Nothing was charged."})
+    # A revision may be longer than an edit can be (plan_max_tokens): it is
+    # built as it is, and an edit of it has to be shortened first.
+    edit_chars = len((req.plan or "").strip())
+    if req.action in ("plan", "build") and edit_chars > MAX_PLAN_CHARS:
+        raise HTTPException(status_code=400, detail={
+            "error": "plan_too_long",
+            "message": (f"This plan is {edit_chars:,} characters as edited; an edited plan can be at most "
+                        f"{MAX_PLAN_CHARS:,}. Shorten it, or cancel the edit to use the plan as it was "
+                        "written. Nothing was charged."),
+            "limit": MAX_PLAN_CHARS,
+        })
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
