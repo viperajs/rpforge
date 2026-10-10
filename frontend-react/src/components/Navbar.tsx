@@ -1,10 +1,10 @@
 import Icon from './Icon';
-import { NavLink, Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
-import { navMenuKey } from '../lib/frame';
+import { accountLinks, navMenuKey } from '../lib/frame';
 
 type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
 
@@ -32,7 +32,7 @@ function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
   );
 }
 
-/** The signed-in user's menu: Account, Admin (admins only), Log out. */
+/** The signed-in user's menu: Account, My scripts, Admin (admins only), Log out. */
 function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
@@ -70,9 +70,9 @@ function AccountMenu() {
       {open && (
         <div className="menu" role="menu">
           <div className="px-3 py-2 text-xs text-subtle truncate">{user.email}</div>
-          <Link to="/dashboard" role="menuitem" className="menu-item"><Icon name="user" /> Account</Link>
-          <Link to="/dashboard#history" role="menuitem" className="menu-item"><Icon name="history" /> My scripts</Link>
-          {user.is_admin && <Link to="/admin" role="menuitem" className="menu-item"><Icon name="shield" /> Admin</Link>}
+          {accountLinks(user.is_admin).map((l) => (
+            <Link key={l.to} to={l.to} role="menuitem" className="menu-item"><Icon name={l.icon} /> {l.label}</Link>
+          ))}
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className="menu-item" onClick={logout}>Log out</button>
         </div>
@@ -90,8 +90,6 @@ export default function Navbar() {
   // Any navigation closes the drawer — otherwise it stays over the page.
   const closeOn = navMenuKey(location);
   useEffect(() => { setMenuOpen(false); }, [closeOn]);
-
-  const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
 
   return (
     <>
@@ -153,8 +151,14 @@ export default function Navbar() {
                 {user ? (
                   <>
                     <span className="px-3 py-1 text-xs text-subtle truncate">{user.email}</span>
-                    <NavLink to="/dashboard" className={mobileCls}>Account</NavLink>
-                    {user.is_admin && <NavLink to="/admin" className={mobileCls}>Admin</NavLink>}
+                    {accountLinks(user.is_admin).map((l) => {
+                      const on = l.active(location.pathname, location.hash);
+                      return (
+                        <Link key={l.to} to={l.to} className={`mobile-nav-link ${on ? 'active' : ''}`} aria-current={on ? 'page' : undefined}>
+                          {l.label}
+                        </Link>
+                      );
+                    })}
                     <button onClick={() => { setMenuOpen(false); logout(); }} className="mobile-nav-link text-left">
                       Log out
                     </button>

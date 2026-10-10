@@ -28,3 +28,21 @@ export const toastStackClasses =
  * /dashboard, Account on /dashboard, Convert or Fix in the chat — left the menu
  * or drawer open over it. */
 export const navMenuKey = (location: { key: string }): string => location.key;
+
+/** The signed-in user's entries, in order. The navbar's account menu and its
+ * phone drawer both render this list: each had its own, and the drawer never
+ * got My scripts when the menu did. `active` is the drawer's highlight, read
+ * from the hash too — Account and My scripts share /dashboard, and NavLink's
+ * path match lit both. */
+export type AccountLink = {
+  to: string;
+  label: string;
+  icon: 'user' | 'history' | 'shield';
+  active: (pathname: string, hash: string) => boolean;
+};
+
+export const accountLinks = (isAdmin: boolean): AccountLink[] => [
+  { to: '/dashboard', label: 'Account', icon: 'user', active: (p, h) => p === '/dashboard' && h !== '#history' },
+  { to: '/dashboard#history', label: 'My scripts', icon: 'history', active: (p, h) => p === '/dashboard' && h === '#history' },
+  ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: 'shield' as const, active: (p: string) => p === '/admin' }] : []),
+];

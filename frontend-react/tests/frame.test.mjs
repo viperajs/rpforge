@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryHistory, createPath } from '@remix-run/router';
-import { frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
+import { accountLinks, frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
 
 // The page frame (src/lib/frame.ts, used by components/Layout.tsx), the
-// toast stack beside it (used by lib/toast.tsx) and what closes the navbar's
-// menus (components/Navbar.tsx).
+// toast stack beside it (used by lib/toast.tsx), what closes the navbar's
+// menus and the account entries they list (components/Navbar.tsx).
 
 // Tailwind classes that make an element a stacking context.
 const stacking = (classes) => classes.split(/\s+/)
@@ -109,4 +109,22 @@ test('picking a navbar item closes the account menu and the phone drawer, also o
 test('the menus stay open while the location does not change', () => {
   const [, after] = click('/dashboard', '/dashboard#history');
   assert.equal(navMenuKey({ ...after }), navMenuKey(after));
+});
+
+test('the account menu and the phone drawer list the same entries: Account, My scripts, then Admin for admins', () => {
+  // The drawer had its own list and never got My scripts when the menu did:
+  // on a phone the history was only reachable by scrolling down the Account page.
+  const entries = (isAdmin) => accountLinks(isAdmin).map((l) => [l.label, l.to]);
+  assert.deepEqual(entries(false), [['Account', '/dashboard'], ['My scripts', '/dashboard#history']]);
+  assert.deepEqual(entries(true), [['Account', '/dashboard'], ['My scripts', '/dashboard#history'], ['Admin', '/admin']]);
+});
+
+test('the drawer highlights one account entry at most: Account and My scripts share /dashboard', () => {
+  const lit = (pathname, hash) => accountLinks(true).filter((l) => l.active(pathname, hash)).map((l) => l.label);
+  assert.deepEqual(lit('/dashboard', ''), ['Account']);
+  assert.deepEqual(lit('/dashboard', '#servers'), ['Account']);
+  assert.deepEqual(lit('/dashboard', '#history'), ['My scripts']);
+  assert.deepEqual(lit('/admin', ''), ['Admin']);
+  assert.deepEqual(lit('/pricing', ''), []);
+  assert.deepEqual(lit('/scriptforge', '#history'), []);
 });
