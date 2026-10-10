@@ -1791,6 +1791,23 @@ class PlanStepTest(ChatEndpointBase):
         self.assertEqual(main._plan_edits(msgs), [("PLAN v1 with a drying rack", "PLAN v1")])
         self._assert_untouched()
 
+    def test_a_revision_that_brings_no_plan_drops_the_edit_it_carried(self):
+        # The edit was recorded before the planner ran. When the revision then
+        # failed or its client left, the thread's latest plan was that hidden
+        # edit while the card showed the planner's plan: Generate built text
+        # the user could not see on the card.
+        for fake in (fake_plan_fail, fake_plan_disconnect):
+            with self.subTest(fake=fake.__name__):
+                self.setUp()
+                self.seed_plan("PLAN v1")
+                with mock.patch.object(main, "stream_expand_script_prompt", fake):
+                    self.events(self.send(action="plan", text="make the alert chance configurable",
+                                          plan="PLAN v1 with a drying rack"))
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertNotIn(("user", "plan"), [(m.role, m.kind) for m in msgs])
+                self.assertEqual(chat_store.latest_plan(msgs), "PLAN v1")
+                self.assertEqual(self.reload_user().credits, 5)
+
     def test_unchanged_plan_sent_with_a_change_is_not_recorded(self):
         self.seed_plan("PLAN v1")
         with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):

@@ -2052,7 +2052,17 @@ def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: Optio
     )
 
 
-async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int, generation_id: int):
+def _drop_edit(db: Session, conversation_id: int, message_id: Optional[int]) -> None:
+    """A plan turn that carried the card's edit (recorded before the planner
+    ran) and brought no plan: the edit goes too, so the thread's latest plan is
+    again the one the card shows — Generate builds what the user sees."""
+    if message_id is not None:
+        db.query(ChatMessage).filter(ChatMessage.id == message_id,
+                                     ChatMessage.conversation_id == conversation_id).delete(synchronize_session=False)
+
+
+async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int, generation_id: int,
+                         edit_message_id: Optional[int] = None):
     """SSE body for a free plan message. The `chat_plan` Generation row (id=
     generation_id) was already INSERTed by _chat_plan before this generator
     started running — before the cap check's result could possibly be stale —
@@ -2113,7 +2123,8 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     if usage:
                         gen.token_usage = json.dumps(usage)
                     _log_plan_billing(gen, usage, spend.stop_reason())
-                db.commit()
+            _drop_edit(db, conversation_id, edit_message_id)
+            db.commit()
             recorded = True
             msg = None
             try:
@@ -2145,6 +2156,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
             # left early says "cancelled" (_chat_on_abort): until 2026-10-10 a
             # reload showed the idea with no answer, its free plan used up.
             try:
+                _drop_edit(db, conversation_id, edit_message_id)
                 chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "error", _PLAN_LEFT_TEXT)
             except Exception:
                 logger.exception("chat plan left note not written")
@@ -2321,8 +2333,7 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         _set_title_if_new(conv, text)
-        if edited:
-            chat_store.add_message(db, conv.id, "user", "plan", edited)
+        edit_id = chat_store.add_message(db, conv.id, "user", "plan", edited).id if edited else None
         msg = chat_store.add_message(db, conv.id, "user", "text", text)
         image_store.attach(db, new_images, conv.id, msg.id)
     except BaseException:
@@ -2347,7 +2358,7 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     extra = {"images": _image_payload(images)} if images else {}
     events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision,
                                          classify_from=classify_from, **extra)
-    return _SSEResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id))
+    return _SSEResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id, edit_id))
 
 
 def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optional[str], list]":
