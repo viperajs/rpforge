@@ -37,7 +37,13 @@ test('a turn the server never got says so: nothing was charged', () => {
   assert.doesNotMatch(notice, /still finishes/);
 });
 
-test('a plan the client left mid-way: the server writes nothing, the page says it', () => {
+test("a plan the client left mid-way: the server's note stands alone", () => {
+  const thread = [...before, msg(3, 'user', 'text', 'add a cooldown'), msg(4, 'assistant', 'error',
+    'The connection closed before this plan finished, so it was cancelled. Plans are free — nothing was charged.')];
+  assert.equal(turnNotice(thread, known, { paid: false }), null);
+});
+
+test('a plan the client left, re-read before the server wrote its note: the page says it', () => {
   const thread = [...before, msg(3, 'user', 'text', 'add a cooldown')];
   assert.equal(turnNotice(thread, known, { paid: false }), 'Connection lost — no credits were charged.');
 });

@@ -2002,6 +2002,8 @@ async def chat_delete(conversation_id: int, current_user: User = Depends(get_cur
 
 _CANCELLED_TEXT = ("The connection closed before this finished, so it was cancelled. "
                    "No credits were charged.")
+_PLAN_LEFT_TEXT = ("The connection closed before this plan finished, so it was cancelled. "
+                   "Plans are free — nothing was charged, but it counts toward today's free plans.")
 
 
 def _chat_on_finish(db: Session, user_id: int, pending_id: int, kind: str):
@@ -2132,6 +2134,14 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     _log_plan_billing(gen, usage, spend.stop_reason())
             except Exception:
                 logger.exception("chat plan spend not recorded")
+                db.rollback()
+            # And the thread says what became of the idea, as a paid stream
+            # left early says "cancelled" (_chat_on_abort): until 2026-10-10 a
+            # reload showed the idea with no answer, its free plan used up.
+            try:
+                chat_store.add_owned_message(db, user_id, conversation_id, "assistant", "error", _PLAN_LEFT_TEXT)
+            except Exception:
+                logger.exception("chat plan left note not written")
                 db.rollback()
         db.close()
 

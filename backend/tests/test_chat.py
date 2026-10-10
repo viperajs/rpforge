@@ -2030,6 +2030,37 @@ class PlanOutcomeTest(ChatEndpointBase):
         self.assertEqual(r.status_code, 400)                  # nothing to build from
         self.assertEqual(self.reload_user().credits, 5)
 
+    def test_a_plan_left_mid_stream_says_so_in_the_thread(self):
+        # Until 2026-10-10 the thread kept the idea with no answer: a reload or
+        # a new tab showed neither a plan nor a word about it, though it used
+        # up a free plan. A paid stream left early says "cancelled" there.
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+
+                async def scenario():
+                    user = self.db.get(User, self.user_id)
+                    req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    self.db.close()
+                    await leave(response, lambda r: text_of(r) != "", how)
+                    pause.set()
+                    await settle()
+
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"], pause=pause))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                    asyncio.run(scenario())
+                thread = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+                self.assertEqual([(m["role"], m["kind"]) for m in thread],
+                                 [("user", "text"), ("assistant", "error")])
+                note = thread[-1]["content"]
+                self.assertIn("cancelled", note)
+                self.assertIn("Plans are free", note)
+                self.assertIn("counts toward today's free plans", note)   # the call was paid
+                self.assertEqual(self._status()["used_this_hour"], 1)
+                self.assertEqual(self.reload_user().credits, 5)
+
     def test_plan_status_matches_the_caps_after_every_outcome(self):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "3", "PLAN_DAILY_LIMIT": "10"}):
             self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")

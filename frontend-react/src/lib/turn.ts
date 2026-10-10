@@ -27,7 +27,8 @@ export function lostNotice(paid: boolean): string {
  * `knownIds`: the thread's message ids before the turn. A paid turn the
  * server has nothing for never reached it — its placeholder is written
  * before the stream opens — so nothing was charged. A plan whose client left
- * gets no message from the server at all. */
+ * gets the server's own "cancelled" note once the server sees it go (until
+ * 2026-10-10 none at all); a re-read before that has no note yet. */
 export function turnNotice(thread: ChatMessage[], knownIds: ReadonlySet<number>,
   turn: { paid: boolean }): string | null {
   if (thread.some((m) => m.role === 'assistant' && m.id > 0 && !knownIds.has(m.id))) return null;
