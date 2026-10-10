@@ -20,3 +20,11 @@ export function frameClasses(pathname: string): { frame: string; main: string; f
  * side (max-w-sm from right-6 had put it flush against the left edge at 375). */
 export const toastStackClasses =
   'fixed bottom-6 right-4 sm:right-6 z-[9999] flex flex-col gap-2 max-w-[calc(100%-2rem)] sm:max-w-sm';
+
+/** What the navbar's account menu and its phone drawer close on: every
+ * navigation, not only a new page. React Router gives each one its own key,
+ * also a hash or query change and a link to the URL already shown (a replace).
+ * Keyed on the pathname, a pick that stayed on the page — My scripts from
+ * /dashboard, Account on /dashboard, Convert or Fix in the chat — left the menu
+ * or drawer open over it. */
+export const navMenuKey = (location: { key: string }): string => location.key;

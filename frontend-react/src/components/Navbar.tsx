@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
+import { navMenuKey } from '../lib/frame';
 
 type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
 
@@ -36,9 +37,9 @@ function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const { pathname } = useLocation();
+  const closeOn = navMenuKey(useLocation());
 
-  useEffect(() => { setOpen(false); }, [pathname]);
+  useEffect(() => { setOpen(false); }, [closeOn]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -86,8 +87,9 @@ export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
-  // Route change closes the drawer — otherwise it stays over the new page.
-  useEffect(() => { setMenuOpen(false); }, [location.pathname]);
+  // Any navigation closes the drawer — otherwise it stays over the page.
+  const closeOn = navMenuKey(location);
+  useEffect(() => { setMenuOpen(false); }, [closeOn]);
 
   const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
 

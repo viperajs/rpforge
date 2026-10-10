@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frameClasses, toastStackClasses } from '../src/lib/frame.ts';
+import { createMemoryHistory, createPath } from '@remix-run/router';
+import { frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
 
-// The page frame (src/lib/frame.ts, used by components/Layout.tsx) and the
-// toast stack beside it (used by lib/toast.tsx).
+// The page frame (src/lib/frame.ts, used by components/Layout.tsx), the
+// toast stack beside it (used by lib/toast.tsx) and what closes the navbar's
+// menus (components/Navbar.tsx).
 
 // Tailwind classes that make an element a stacking context.
 const stacking = (classes) => classes.split(/\s+/)
@@ -72,4 +74,39 @@ test('from sm up the toast stack is where it was: 24 px from the right, at most 
     assert.equal(gaps.right, 24, `${width}`);
     assert.equal(gaps.width, 384, `${width}`);
   }
+});
+
+// A click on <Link to={to}> as react-router-dom 6 makes it (useLinkClickHandler),
+// on the history BrowserRouter is built on: a replace when the link points at
+// the URL already shown, else a push.
+function click(from, to) {
+  const history = createMemoryHistory({ initialEntries: [from] });
+  const before = history.location;
+  if (createPath(before) === to) history.replace(to); else history.push(to);
+  return [before, history.location];
+}
+
+test('picking a navbar item closes the account menu and the phone drawer, also on the page already shown', () => {
+  // Keyed on the pathname they stayed open over the page: My scripts from
+  // /dashboard covered the history's Export buttons, Convert on the chat its
+  // composer.
+  const picks = [
+    ['/pricing', '/dashboard#history'],                // to another page: always closed
+    ['/dashboard', '/dashboard#history'],              // My scripts from Account
+    ['/dashboard#history', '/dashboard'],              // Account from My scripts
+    ['/dashboard', '/dashboard'],                      // Account on Account (a replace)
+    ['/scriptforge', '/scriptforge?mode=convert'],     // Convert from ScriptForge
+    ['/scriptforge?mode=convert', '/scriptforge?mode=fix'],
+    ['/', '/'],                                        // Home on Home
+    ['/admin?tab=users', '/admin'],                    // Admin on an admin tab
+  ];
+  for (const [from, to] of picks) {
+    const [before, after] = click(from, to);
+    assert.notEqual(navMenuKey(after), navMenuKey(before), `${from} → ${to}`);
+  }
+});
+
+test('the menus stay open while the location does not change', () => {
+  const [, after] = click('/dashboard', '/dashboard#history');
+  assert.equal(navMenuKey({ ...after }), navMenuKey(after));
 });
