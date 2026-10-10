@@ -2,6 +2,7 @@ import Icon from '../components/Icon';
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { trackEvent } from './presence';
+import { toastStackClasses } from './frame';
 
 type ToastType = 'success' | 'error' | 'info';
 interface Toast {
@@ -40,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ show }}>
       {children}
-      <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 max-w-sm">
+      <div className={toastStackClasses}>
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div

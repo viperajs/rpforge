@@ -13,3 +13,10 @@ export function frameClasses(pathname: string): { frame: string; main: string; f
     ? { frame: 'h-dvh flex flex-col overflow-hidden', main: 'flex-1 min-h-0 flex flex-col relative', footer: false }
     : { frame: 'min-h-screen flex flex-col', main: 'flex-1 relative', footer: true };
 }
+
+/** The toast stack (lib/toast.tsx), fixed at the bottom right. It has no
+ * left inset, so a toast whose text wraps grows leftwards until max-width
+ * stops it: below sm that cap is the viewport minus the 16 px gutter on each
+ * side (max-w-sm from right-6 had put it flush against the left edge at 375). */
+export const toastStackClasses =
+  'fixed bottom-6 right-4 sm:right-6 z-[9999] flex flex-col gap-2 max-w-[calc(100%-2rem)] sm:max-w-sm';
