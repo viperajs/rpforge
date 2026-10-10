@@ -89,6 +89,7 @@ export default function ScriptForge() {
 
   const running = messages.some((m) => m.kind === 'pending');
   const hasBuild = messages.some((m) => m.kind === 'build');
+  const hasFix = messages.some((m) => m.kind === 'fix_request');
   const cost = tiers?.[tier]?.credits ?? null;
   const trialOk = !!tiers?.[tier]?.trial;
   const outOfCredits = !!token && credits === 0 && !trial;
@@ -497,6 +498,7 @@ export default function ScriptForge() {
               text={text}
               onText={setText}
               hasBuild={hasBuild}
+              hasFix={hasFix}
               busy={busy || loadingThread}
               paidLocked={running}
               blocked={mode === 'build' ? !planOn && short : outOfCredits}

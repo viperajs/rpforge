@@ -15,9 +15,10 @@ import {
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
+import { fixInputs, opensControls, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
 
-export type ComposerMode = 'build' | 'convert' | 'fix';
+export type { ComposerMode };
 type Tier = (typeof SCRIPT_TIERS)[number];
 
 /** A Fix my script turn, as the Composer hands it to the page. */
@@ -50,6 +51,8 @@ interface Props {
   onText: (t: string) => void;
   /** The thread already has a build — a message is then a change to it. */
   hasBuild: boolean;
+  /** The thread already has a fix request — Fix's introduction is left out. */
+  hasFix: boolean;
   busy: boolean;
   /** A paid build/convert is still running in this thread elsewhere. */
   paidLocked: boolean;
@@ -140,7 +143,7 @@ export default function Composer(p: Props) {
   const fixing = p.mode === 'fix';
   const building = p.mode === 'build';
   // Convert needs From picked, so its controls open even where they fold away.
-  useEffect(() => { if (converting || fixing) setControlsOpen(true); }, [converting, fixing]);
+  useEffect(() => { if (opensControls(p.mode)) setControlsOpen(true); }, [p.mode]);
   const hasCode = !!code && code.trim().length > 0;
   const convertKey = hasCode ? convertTier(code!) : null;
   const convertCost = convertKey ? p.tiers?.[convertKey]?.credits ?? null : null;
@@ -157,6 +160,7 @@ export default function Composer(p: Props) {
   const fixTiers = SCRIPT_TIERS.filter((k) => p.tiers?.[k]?.fix?.length);
   const fixCost = fixSource ? fixPrice(p.tiers, fixTier, fixSource.codeBytes) : null;
   const detected = useMemo(() => (fixSource ? detectFramework(fixSource.files) : null), [fixSource]);
+  const fixLayout = fixInputs({ attached: !!fixSource, pasting: fixPasting, errorText, threadHasFix: p.hasFix });
   // A fix runs on Standard or RPForge 2.0 only.
   useEffect(() => {
     if (fixing && fixTiers.length && !fixTiers.includes(fixTier)) setFixTier(fixTiers[0]);
@@ -193,7 +197,7 @@ export default function Composer(p: Props) {
 
   const rows = converting || fixing ? 1 : 2;
   const placeholder = converting ? 'Anything to keep in mind? (optional)'
-    : fixing ? 'Anything else we should know — what you expected to happen? (optional)'
+    : fixing ? 'What did you expect to happen? (optional)'
     : shots.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
     : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
     : 'Describe your script — English or Bulgarian';
@@ -605,7 +609,7 @@ export default function Composer(p: Props) {
           )}
           <textarea
             className="chat-paste chat-error-input"
-            rows={4}
+            rows={fixLayout.errorRows}
             value={errorText}
             maxLength={FIX_ERROR_MAX_CHARS}
             placeholder="Paste the console error — the red text from your server console or F8 (required)"
@@ -701,7 +705,7 @@ export default function Composer(p: Props) {
       {converting && p.tiers?.standard && p.tiers?.advanced && (
         <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
       )}
-      {fixing && !fixSource && !fixPasting && (
+      {fixing && fixLayout.intro && (
         <p className="chat-hint">
           Fix repairs your own resource from its console error. Only the code (.lua, .js, .html, .css, .json) is sent;
           stream files, images and sounds stay in your zip and come back exactly as they were. Zips up to 20 MB,
@@ -710,7 +714,8 @@ export default function Composer(p: Props) {
       )}
       {fixing && fixSource && !errorOk && <p className="chat-warning">Paste the console error — it's what the fix starts from.</p>}
       {fixing && fixTiers.length > 0 && (
-        <p className="chat-hint">
+        // The model's price list folds with the model below md.
+        <p className={`chat-hint ${controlsOpen ? '' : 'hidden md:block'}`}>
           {fixTiers.map((k) => `${p.tiers?.[k]?.label}: ${p.tiers?.[k]?.fix?.map((b) => `${b.credits} up to ${b.max_bytes / 1000} KB`).join(', ')}`).join(' · ')} of code.
           Not fixed? Not charged.
         </p>
