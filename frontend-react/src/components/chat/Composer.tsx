@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
@@ -191,12 +191,24 @@ export default function Composer(p: Props) {
     : planning ? 'Plan · free'
     : `${p.hasBuild ? 'Update' : 'Generate'} · ${cost !== null ? creditsText(cost) : '…'}`;
 
+  const rows = converting || fixing ? 1 : 2;
+  const placeholder = converting ? 'Anything to keep in mind? (optional)'
+    : fixing ? 'Anything else we should know — what you expected to happen? (optional)'
+    : shots.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
+    : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
+    : 'Describe your script — English or Bulgarian';
+
   function autoGrow() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }
+  // Fits its text, or its placeholder when empty (which wraps on a phone),
+  // re-measured whenever the text, the rows or the placeholder change — not
+  // only on a keystroke: a height measured in Convert (one row) kept the
+  // Generate box one row high, cutting off the screenshot placeholder.
+  useLayoutEffect(autoGrow, [p.text, rows, placeholder]);
 
   function clearCode() {
     setCode(null);
@@ -216,7 +228,6 @@ export default function Composer(p: Props) {
     if (!canSend || (building && shotsNow.current.some((s) => s.id === null))) return;
     const snapshot = { text: p.text, code, codeLabel, pasting };
     p.onText('');
-    requestAnimationFrame(autoGrow);
     let accepted: boolean;
     if (converting) {
       clearCode();
@@ -251,10 +262,7 @@ export default function Composer(p: Props) {
     if (accepted) return;
     // Nothing was sent — hand the input back, unless they've typed or
     // attached something new in the meantime.
-    if (!textRef.current) {
-      p.onText(snapshot.text);
-      requestAnimationFrame(autoGrow);
-    }
+    if (!textRef.current) p.onText(snapshot.text);
     if (snapshot.code !== null && codeRef.current === null) {
       setCode(snapshot.code);
       setCodeLabel(snapshot.codeLabel);
@@ -638,17 +646,13 @@ export default function Composer(p: Props) {
 
       <textarea
         ref={inputRef}
-        rows={converting || fixing ? 1 : 2}
+        rows={rows}
         className="chat-input"
         value={p.text}
         maxLength={converting || fixing ? 2000 : 6000}
-        placeholder={converting ? 'Anything to keep in mind? (optional)'
-          : fixing ? 'Anything else we should know — what you expected to happen? (optional)'
-          : shots.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
-          : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
-          : 'Describe your script — English or Bulgarian'}
+        placeholder={placeholder}
         aria-label={converting ? 'Note for the conversion' : fixing ? 'Note for the fix' : 'Message'}
-        onChange={(e) => { p.onText(e.target.value); autoGrow(); }}
+        onChange={(e) => p.onText(e.target.value)}
         onPaste={onPaste}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
