@@ -65,6 +65,18 @@ export function shortDay(day: string): string {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+/** The grey line under a tier's name in Admin → Overview's cost table — its
+ * model, its price and, for screenshot builds, how many screenshots — as
+ * separate parts. The table keeps each part whole and breaks the line only
+ * between them: as one unbreakable line, "claude-sonnet-5-5 · 1 credit ·
+ * 2 screenshots" made the Tier column 349 px wide and pushed the Ceiling
+ * column out of the 1070 px panel at every desktop width. */
+export function tierSubParts(row: { model: string; credits: number; credits_label?: string; images?: number }): string[] {
+  const parts = [row.model, row.credits_label ?? `${row.credits} credit${row.credits === 1 ? '' : 's'}`];
+  if (row.images) parts.push(`${row.images} screenshot${row.images === 1 ? '' : 's'}`);
+  return parts;
+}
+
 /** Admin → Generations' Kind filter: each value is a generation type that
  * GET /admin/generations?type= filters on. '' lists every kind but free plans. */
 export const GENERATION_KIND_FILTERS: { value: string; label: string }[] = [

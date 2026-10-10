@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import Icon from '../Icon';
 import Spinner from '../Spinner';
@@ -7,7 +7,7 @@ import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from 
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
 import type { Overview as OverviewData, OverviewPeriod, TierCostRow } from '../../lib/admin';
-import { eur, num, pct, share } from '../../lib/adminFormat';
+import { eur, num, pct, share, tierSubParts } from '../../lib/adminFormat';
 
 type PeriodKey = OverviewPeriod['key'];
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -282,9 +282,12 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               <tr key={t.tier} className={t.over_limit ? 'is-alert' : undefined}>
                 <td>
                   <div className="cell-strong">{t.label}</div>
-                  <div className="sub mono-id whitespace-nowrap">
-                    {t.model} · {t.credits_label ?? `${t.credits} credit${t.credits === 1 ? '' : 's'}`}
-                    {t.images ? ` · ${t.images} screenshot${t.images === 1 ? '' : 's'}` : ''}
+                  {/* Each part stays whole; the line wraps between them (a no-break
+                      space keeps the dot with the part before it). */}
+                  <div className="sub mono-id">
+                    {tierSubParts(t).map((part, i) => (
+                      <Fragment key={i}>{i > 0 && '\u00a0· '}<span className="whitespace-nowrap">{part}</span></Fragment>
+                    ))}
                   </div>
                 </td>
                 <td className="num">{num(t.generations)}</td>
