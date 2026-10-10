@@ -25,8 +25,13 @@ the real check (ai_generator.copied_screenshot_names, with what the user wrote)
 judges the canned files: "Lab" is in them (lab:process), so that build fails
 and is refunded, unless the user wrote the word. A real build would retry once
 first; the canned files never change, so this one fails as a build still
-copying after its retry does. Fix my script is not faked: it is refused
-without calling the model (the real key in backend/.env would be spent).
+copying after its retry does. Fix my script runs the real fixer — its
+prompt, the edits, the checks, the retry, the charge — on ModelStandIn, which
+adds a comment under the first line of the first code file it can comment
+(a resource that still doesn't compile is refused, as a real fix would be).
+FAKE_FIX=none answers with a diagnosis and no edit: the "nothing to change"
+refusal, refunded. The stand-in answers nothing but a fix and is this
+process's only client: the real key in backend/.env is never used.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -34,7 +39,9 @@ to run against Postgres so it can never touch production).
 """
 import asyncio
 import os
+import re
 import sys
+from contextvars import ContextVar
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -46,6 +53,7 @@ import verify_pipeline
 from auth import hash_password
 from models import SessionLocal, User, DATABASE_URL, create_tables
 from resource_name import script_title
+from stream_client import FakeMessageStream
 
 EMAIL = "chat-demo@rpforge.local"
 PASSWORD = "ChatDemo!2026"
@@ -212,11 +220,68 @@ async def fake_convert(code, from_framework, to_framework, model=None, note=""):
         yield event
 
 
+# Fix my script runs the real fixer — its prompt, the edits, the checks, the one
+# retry, the charge — with ModelStandIn as the model: it adds a comment under the
+# first line of the first code file it can comment. FAKE_FIX=none answers with a
+# diagnosis and no edit (the real "nothing to change" refusal, refunded).
+_FIX_COMMENTS = {"lua": "-- {}", "js": "// {}", "css": "/* {} */", "html": "<!-- {} -->", "htm": "<!-- {} -->"}
+_FIX_NOTE = "RP Forge stand-in fixer: no model was called"
+_FILE_HEADER_RE = re.compile(r"^=== (.+) ===$", re.MULTILINE)
+
+
+def _fix_answer(request: str) -> str:
+    code = request.split("The resource's code", 1)[-1]
+    headers = list(_FILE_HEADER_RE.finditer(code))
+    files = [(h.group(1), code[h.end() + 1:(headers[i + 1].start() if i + 1 < len(headers) else len(code))])
+             for i, h in enumerate(headers)]
+    files.sort(key=lambda f: not f[0].endswith(".lua"))
+    wrong = "WHAT WAS WRONG\n- The stand-in model read the error; it cannot tell what causes it.\n"
+    for name, content in files:
+        comment = _FIX_COMMENTS.get(name.rsplit(".", 1)[-1].lower())
+        line = next((line for line in content.split("\n") if line.strip()), None)
+        if os.getenv("FAKE_FIX") == "none" or comment is None or line is None:
+            continue
+        return (f"{wrong}\nWHAT I CHANGED\n- {name}: added a comment under its first line.\n\n"
+                f"=== {name} ===\n<<<<<<< SEARCH\n{line}\n=======\n{line}\n{comment.format(_FIX_NOTE)}\n"
+                ">>>>>>> REPLACE\n")
+    return wrong
+
+
+class ModelStandIn:
+    """The Anthropic client as the fixer uses it. It answers a fix request and
+    nothing else, so no other call in this process can reach a model."""
+
+    def __init__(self):
+        class Messages:
+            def stream(self, **kwargs):
+                system = "".join(block["text"] for block in kwargs.get("system") or [])
+                if not system.startswith("# RP Forge script fixer"):
+                    raise RuntimeError("only Fix my script has a model stand-in on this server")
+                request = kwargs["messages"][0]["content"]
+                answer = _fix_answer(request)
+                return FakeMessageStream(answer.splitlines(keepends=True),
+                                         usage={"input_tokens": (len(system) + len(request)) // 4,
+                                                "output_tokens": len(answer) // 3})
+
+        self.messages = Messages()
+
+
+# The run that set it (a fix: each paid stream runs in its own task) gets
+# ModelStandIn; every other caller keeps the client it would have had. Kept on
+# ai_generator so importing this file twice (as __main__ and by a test) wraps once.
+if not hasattr(ai_generator, "model_stand_in"):
+    ai_generator.model_stand_in = ContextVar("model_stand_in", default=None)
+    _real_client = ai_generator._get_anthropic_client
+    ai_generator._get_anthropic_client = lambda: ai_generator.model_stand_in.get() or _real_client()
+
+
 async def fake_fix(files, error_text, note, framework, *, model, tier, credits, other_files=(),
                    detected_reason="", source_name="", name_prefix=""):
-    """Fix my script is not faked: refused (and refunded) before any model call."""
-    raise ai_generator.UnusableOutputError("Fix my script is not faked on this server", usage={}, model=model)
-    yield  # an async generator, like the real one
+    ai_generator.model_stand_in.set(ModelStandIn())
+    async for event in ai_generator.stream_fix_script(
+            files, error_text, note, framework, model=model, tier=tier, credits=credits, other_files=other_files,
+            detected_reason=detected_reason, source_name=source_name, name_prefix=name_prefix):
+        yield event
 
 
 def fakes():
@@ -256,5 +321,8 @@ if __name__ == "__main__":
     seed_account()
     for name, stand_in in fakes().items():
         setattr(main, name, stand_in)
+    # The real key in backend/.env is never used: every Claude call this server
+    # makes goes to the stand-in, which refuses all but a fix.
+    ai_generator._anthropic_client = ModelStandIn()
     print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
     uvicorn.run(main.app, host="127.0.0.1", port=port)

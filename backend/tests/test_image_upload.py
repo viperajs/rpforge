@@ -1487,13 +1487,42 @@ class FakeServerTest(ImageApiBase):
             mine = inspect.signature(stand_in).parameters
             self.assertEqual([p for p in real if p not in mine], [], name)
 
-    def test_a_fix_never_reaches_the_model(self):
-        with mock.patch.object(ai_generator, "_get_anthropic_client", side_effect=AssertionError("model called")):
-            done = self.send(action="fix", expected_credits=1, error_text="SCRIPT ERROR: attempt to call a nil value",
-                             files=[{"name": "client.lua", "content": "print(1)\n"}], source_name="shop.zip")
+    def fix(self, files, **env):
+        """A fix with the live client made impossible: building one fails the test."""
+        import anthropic
+        with mock.patch.dict(os.environ, env), mock.patch.object(ai_generator, "_anthropic_client", None), \
+                mock.patch.object(anthropic, "AsyncAnthropic", side_effect=AssertionError("live API")):
+            return self.send(action="fix", expected_credits=1, source_name="shop.zip", files=files,
+                             error_text="SCRIPT ERROR: @shop/client.lua:2: attempt to call a nil value")
+
+    def test_a_fix_runs_the_real_fixer_on_a_stand_in_never_the_live_api(self):
+        """Fix my script was refused on this server (its stand-in raised), so the
+        fix flow — the edits, the checks, the charge, the files card — could not
+        be walked at all. It now runs the real fixer on a stand-in model."""
+        done = self.fix([{"name": "client.lua", "content": "local x = 1\nprint(x)\n"},
+                         {"name": "html/app.js", "content": "console.log(1);\n"}])
+        self.assertEqual(done["type"], "done", done)
+        message = done["chat_message"]
+        self.assertEqual(message["kind"], "fix")
+        files = {f["name"]: f["content"] for f in message["files"]}
+        self.assertEqual(files["client.lua"], "local x = 1\n-- RP Forge stand-in fixer: no model was called\nprint(x)\n")
+        self.assertEqual(files["html/app.js"], "console.log(1);\n")
+        self.assertIn("RPFORGE_FIX.md", files)
+        gen = self.db.query(Generation).filter(Generation.type == "fix").one()
+        self.assertEqual(gen.credits_charged, 1)
+        self.assertEqual(self.db.get(User, self.user_id).credits, 4)
+
+    def test_a_fix_that_changes_nothing_is_refunded(self):
+        done = self.fix([{"name": "client.lua", "content": "print(1)\n"}], FAKE_FIX="none")
         self.assertEqual(done["type"], "error", done)
-        self.assertIn("not faked", done["message"])
+        self.assertIn("nothing to change", done["message"])
         self.assertEqual(self.db.get(User, self.user_id).credits, 5)
+
+    def test_the_stand_in_answers_nothing_but_a_fix(self):
+        stand_in = self.fake.ModelStandIn()
+        with self.assertRaises(RuntimeError):
+            stand_in.messages.stream(model="claude-sonnet-5-5", max_tokens=10, messages=[],
+                                     system=[{"type": "text", "text": "You are ScriptForge"}])
 
     def send(self, **body):
         with mock.patch.multiple(main, **self.fake.fakes()):
