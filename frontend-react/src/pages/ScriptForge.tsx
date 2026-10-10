@@ -20,6 +20,7 @@ import {
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
+import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
@@ -33,9 +34,6 @@ type Tier = (typeof SCRIPT_TIERS)[number];
 // How often a thread with a build still running elsewhere (another tab, or
 // started before the page was left) is re-read until the build lands.
 const RUNNING_POLL_MS = 4000;
-
-/** `trialOnly`: the user has trial credits, but this tier can't take them. */
-interface Shortfall { required: number; balance: number; trialOnly: boolean }
 
 const asTier = (t: string): Tier => ((SCRIPT_TIERS as readonly string[]).includes(t) ? t as Tier : 'standard');
 
@@ -217,9 +215,8 @@ export default function ScriptForge() {
     const { label } = opts;
     if (!token) { trackEvent('action', `${label}: asked to sign up`); setAuthMode('register'); return false; }
     if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, opts.trialOk)) {
-      const trialOnly = !opts.trialOk && trial !== null;
       trackEvent('action', `${label}: showed credit packs (costs ${opts.cost}, has ${credits})`);
-      setShortfall({ required: opts.cost, balance: credits, trialOnly });
+      setShortfall(shortfallFor(opts.cost, credits, trial?.credits ?? 0, opts.trialOk));
       return false;
     }
     if (inFlight.current) return false;
@@ -276,9 +273,10 @@ export default function ScriptForge() {
       refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       if (e instanceof ApiError && e.status === 402) {
-        const trialOnly = detail.error === 'trial_standard_only';
         trackEvent('action', `${label}: showed credit packs`);
-        setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
+        // The server's verdict: `trial_standard_only` when the tier can't take the trial.
+        setShortfall(shortfallFor(detail.required ?? opts.cost, detail.credits ?? credits ?? 0,
+          detail.trial_credits ?? trial?.credits ?? 0, detail.error !== 'trial_standard_only'));
       } else {
         if (detail.error === 'price_changed') reloadTiers();
         if (e instanceof ApiError) refusal = typeof detail.error === 'string' ? detail.error : `HTTP ${e.status}`;
@@ -543,7 +541,9 @@ export default function ScriptForge() {
         open={shortfall !== null}
         required={shortfall?.required}
         balance={shortfall?.balance}
+        trial={shortfall?.trial}
         trialOnly={shortfall?.trialOnly}
+        oneBucket={shortfall?.oneBucket}
         onClose={() => setShortfall(null)}
       />
     </>

@@ -149,6 +149,10 @@ const EN: Dict = {
   'upgrade.title': 'Out of credits',
   'upgrade.titleShort': 'Not enough credits',
   'upgrade.needs': 'This costs {required} — you have {balance} left.',
+  'upgrade.needsTrial': 'This costs {required} — you have {balance} and {trial}.',
+  'upgrade.trialOne': '1 trial credit',
+  'upgrade.trialMany': '{n} trial credits',
+  'upgrade.oneBucket': 'One charge is paid whole from your paid or your trial credits, never from both together.',
   'upgrade.noExpiry': 'Credits never expire. Grab a pack and keep building.',
   'upgrade.later': 'Later',
 
@@ -384,6 +388,10 @@ const BG: Dict = {
   'upgrade.title': 'Нямаш кредити',
   'upgrade.titleShort': 'Недостатъчно кредити',
   'upgrade.needs': 'Това струва {required} — остават ти {balance}.',
+  'upgrade.needsTrial': 'Това струва {required} — имаш {balance} и {trial}.',
+  'upgrade.trialOne': '1 пробен кредит',
+  'upgrade.trialMany': '{n} пробни кредита',
+  'upgrade.oneBucket': 'Едно плащане идва изцяло от платените или от пробните кредити, никога от двете заедно.',
   'upgrade.noExpiry': 'Кредитите не изтичат. Вземи пакет и продължавай.',
   'upgrade.later': 'По-късно',
 
