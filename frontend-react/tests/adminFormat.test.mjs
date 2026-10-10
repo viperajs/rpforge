@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS } from '../src/lib/adminFormat.ts';
+import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -52,4 +52,15 @@ test('GENERATION_KIND_FILTERS: the Generations tab can show only fixes', () => {
   // '' lists every kind but free plans, which only their own filter shows.
   assert.deepEqual(GENERATION_KIND_FILTERS.map((k) => k.value), ['', 'script', 'convert', 'fix', 'chat_plan']);
   assert.deepEqual(GENERATION_KIND_FILTERS.find((k) => k.value === 'fix'), { value: 'fix', label: 'Fixes' });
+});
+
+test("changesOwnBalance: a credit change or trial on the admin's own row moves the navbar badge", () => {
+  // Admin → Users → Credits. The navbar badge (useCredits) re-reads
+  // /user/credits only on mount and on notifyCreditsChanged(); until
+  // 2026-10-10 a change to the admin's own balance left it stale until reload.
+  assert.equal(changesOwnBalance(7, 7), true);
+  assert.equal(changesOwnBalance(8, 7), false);
+  // The signed-in user not known yet: nothing to refresh.
+  assert.equal(changesOwnBalance(7, undefined), false);
+  assert.equal(changesOwnBalance(7, null), false);
 });

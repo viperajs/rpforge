@@ -1,5 +1,6 @@
-/** Number formatting, chart scales and list filters for the admin panel. Pure —
- * no imports — so tests/adminFormat.test.mjs can load it straight into node. */
+/** Number formatting, chart scales, list filters and small decisions for the
+ * admin panel. Pure — no imports — so tests/adminFormat.test.mjs can load it
+ * straight into node. */
 
 const MINUS = '−';
 
@@ -73,3 +74,11 @@ export const GENERATION_KIND_FILTERS: { value: string; label: string }[] = [
   { value: 'fix', label: 'Fixes' },
   { value: 'chat_plan', label: 'Free plans' },
 ];
+
+/** Whether a credit change or trial grant on user `targetId` (Admin → Users →
+ * Credits) moved the signed-in admin's own balance. The navbar badge reads
+ * /user/credits only on mount and on notifyCreditsChanged(), so that change
+ * must notify it, or the badge keeps the old balance until a reload. */
+export function changesOwnBalance(targetId: number, meId: number | null | undefined): boolean {
+  return meId !== null && meId !== undefined && targetId === meId;
+}

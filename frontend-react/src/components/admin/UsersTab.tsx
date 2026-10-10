@@ -4,7 +4,8 @@ import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import { adminFetch } from '../../lib/admin';
-import { num } from '../../lib/adminFormat';
+import { changesOwnBalance, num } from '../../lib/adminFormat';
+import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
 import type { AdminUser } from '../../types';
@@ -128,7 +129,12 @@ export default function UsersTab({ meId }: { meId?: number }) {
         </div>
       )}
       <AnimatePresence>
-        {editing && <CreditsModal user={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); void load(); }} />}
+        {editing && <CreditsModal user={editing} onClose={() => setEditing(null)} onDone={() => {
+          // The admin's own row: the navbar badge shows that balance too.
+          if (changesOwnBalance(editing.id, meId)) notifyCreditsChanged();
+          setEditing(null);
+          void load();
+        }} />}
       </AnimatePresence>
     </section>
   );
