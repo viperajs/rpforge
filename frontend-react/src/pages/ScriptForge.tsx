@@ -20,7 +20,7 @@ import {
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
-import { failureLog, lostNotice, turnNotice } from '../lib/turn';
+import { failureLog, lostNotice, turnMessage, turnNotice, withTurnMessage } from '../lib/turn';
 import {
   EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
@@ -238,7 +238,7 @@ export default function ScriptForge() {
     const shown = opts.userMessage ?? (opts.userText ? localMessage('user', 'text', opts.userText) : null);
     if (shown) setMessages((m) => [...m, shown]);
     let accepted = false;
-    let done: SSEEvent | null = null;
+    let ended: SSEEvent | null = null;  // the turn's done or error event
     let localError: ChatMessage | null = null;
     let refusal: string | undefined;  // the server's error code when it refused the turn
     let lost = false;  // the stream broke off without its done/error event
@@ -248,8 +248,8 @@ export default function ScriptForge() {
     const lostText = lostNotice(paid);
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; });
+      ended = evt;
       if (evt?.type === 'done') {
-        done = evt;
         trackEvent('action', `${label} finished`);
         // The fixed resource is rebuilt from the user's zip, which only this tab has.
         if (opts.fixSource && typeof evt.generation_id === 'number') rememberFixSource(evt.generation_id, opts.fixSource);
@@ -281,14 +281,15 @@ export default function ScriptForge() {
       notifyCreditsChanged();
       refreshPlanStatus();
       refreshList();
-      const fallback = done && !done.chat_message ? messageFromDone(done) : null;
+      // The turn's own message from its event (turnMessage) — or, when the
+      // server couldn't save one, the result its done event carries.
+      const own = turnMessage(ended) ?? (ended?.type === 'done' ? messageFromDone(ended) : null);
       try {
         const c = await getConversation(id);
         // Only if the user is still on this chat — otherwise this stream's
         // completion would clobber whatever thread they've switched to.
         if (activeIdRef.current === id) {
-          let next = c.messages;
-          if (fallback && !next.some((m) => m.generation_id === fallback.generation_id)) next = [...next, fallback];
+          const next = withTurnMessage(c.messages, own);
           // Lost: the server's own message for the turn is the one to show —
           // the "still running" placeholder of code already written (its checks
           // finish there, charged only if delivered; the poll above brings the
@@ -299,8 +300,7 @@ export default function ScriptForge() {
           setMessages(note ? [...next, note] : next);
         }
       } catch {
-        const extra = [fallback, localError].filter((m): m is ChatMessage => m !== null);
-        if (extra.length && activeIdRef.current === id) setMessages((m) => [...m, ...extra]);
+        if (activeIdRef.current === id) setMessages((m) => withTurnMessage(localError ? [...m, localError] : m, own));
       }
     }
     return accepted;

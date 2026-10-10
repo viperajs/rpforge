@@ -1,7 +1,9 @@
+import type { SSEEvent } from './api';
 import type { ChatMessage } from './chat';
 
-// A chat turn whose stream was lost before its done/error event. Pure, so
-// node's test runner covers it (tests/turn.test.mjs).
+// How a chat turn ends on the page: the message its done/error event carries,
+// and a turn whose stream was lost before that event. Pure, so node's test
+// runner covers it (tests/turn.test.mjs).
 
 const PLAN_LOST = 'Connection lost — no credits were charged.';
 
@@ -30,6 +32,24 @@ export function turnNotice(thread: ChatMessage[], knownIds: ReadonlySet<number>,
   turn: { paid: boolean }): string | null {
   if (thread.some((m) => m.role === 'assistant' && m.id > 0 && !knownIds.has(m.id))) return null;
   return turn.paid ? 'Connection lost before the server got this. Nothing was charged — send it again.' : PLAN_LOST;
+}
+
+/** The server's own message for a turn, from its done/error event: the
+ * build, fix, conversion or plan it saved in the thread, or its failure text.
+ * A done event that carries it leaves `result` out (main.py), so when the
+ * thread can't be re-read after the turn (a dropped connection, a 429, a
+ * restart) this is the only copy the page has: until 2026-10-10 it dropped
+ * it, and a delivered, charged build showed up only after a reload. */
+export function turnMessage(evt: SSEEvent | null): ChatMessage | null {
+  return (evt?.chat_message as ChatMessage | undefined) ?? null;
+}
+
+/** `thread` with the turn's own message after it, unless the thread already
+ * holds it (the same message, or a build of the same generation). */
+export function withTurnMessage(thread: ChatMessage[], own: ChatMessage | null): ChatMessage[] {
+  if (!own || thread.some((m) => m.id === own.id
+    || (own.generation_id != null && m.generation_id === own.generation_id))) return thread;
+  return [...thread, own];
 }
 
 // Turns on the user's own resource.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failureLog, turnNotice } from '../src/lib/turn.ts';
+import { failureLog, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -52,6 +52,44 @@ test("an earlier build's placeholder (another tab) is not this turn's answer", (
 test("messages the page only shows locally don't count as the server's", () => {
   const thread = [...before, msg(-5, 'assistant', 'error', 'local')];
   assert.notEqual(turnNotice(thread, known, LOST), null);
+});
+
+// A turn that ended with its done/error event, whose re-read of the thread
+// then failed (a dropped connection, the per-IP 429, a restart). The event
+// carries the server's own message for the turn: a done with `chat_message`
+// leaves `result` out (main.py), and until 2026-10-10 the page dropped it then
+// — the build was delivered and charged, the page showed only the user's
+// bubble and offered Generate again until a reload.
+
+const shown = [...before, msg(-9, 'user', 'text', 'add a cooldown')];
+const built = { ...msg(12, 'assistant', 'build'), generation_id: 7, files: [{ name: 'fxmanifest.lua', language: 'lua', content: '' }] };
+const builtDone = { type: 'done', generation_id: 7, tier: 'standard', credits_charged: 1, chat_message: built };
+
+test("a delivered build is shown from its done event when the thread can't be re-read", () => {
+  assert.deepEqual(withTurnMessage(shown, turnMessage(builtDone)), [...shown, built]);
+});
+
+test("a plan and a saved failure are shown from their events too", () => {
+  const plan = msg(17, 'assistant', 'plan', 'Build a speedometer HUD');
+  assert.deepEqual(withTurnMessage(shown, turnMessage({ type: 'done', chat_message: plan })), [...shown, plan]);
+  const failed = msg(18, 'assistant', 'error', 'AI generation failed: the resource is incomplete. No credit was charged.');
+  const evt = { type: 'error', message: failed.content, chat_message: failed };
+  assert.deepEqual(withTurnMessage(shown, turnMessage(evt)), [...shown, failed]);
+});
+
+test('a re-read that holds the turn shows its message once', () => {
+  const thread = [...before, msg(11, 'user', 'text', 'add a cooldown'), built];
+  assert.deepEqual(withTurnMessage(thread, turnMessage(builtDone)), thread);
+  // A build whose message couldn't be saved: the page builds one from the
+  // event's result, with a local id — the same generation is the same build.
+  const local = { ...built, id: -4 };
+  assert.deepEqual(withTurnMessage(thread, local), thread);
+});
+
+test('a lost stream has no message of its own', () => {
+  assert.equal(turnMessage(null), null);
+  assert.equal(turnMessage({ type: 'done', generation_id: 7, result: { files: [] } }), null);
+  assert.deepEqual(withTurnMessage(shown, null), shown);
 });
 
 // What a failed turn logs to the admin visit journey (lib/presence.ts
