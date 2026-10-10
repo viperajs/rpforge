@@ -2886,7 +2886,10 @@ async def deploy_servers(current_user: User = Depends(get_current_user), db: Ses
 @app.delete("/deploy/servers/{server_id}", tags=["deploy"])
 async def deploy_revoke(server_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Revoke a paired server: delete the row so its deploy token stops working
-    on the next request. Only the owner can revoke."""
+    on the next request. Only the owner can revoke. Its deployments still queued
+    or installing fail with it: no token can pick them up or report them any
+    more, so the web UI would poll them for good, and a companion paired again
+    under the same server_id would install what the owner gave up on."""
     server = (
         db.query(DeployServer)
         .filter(DeployServer.server_id == server_id, DeployServer.user_id == current_user.id)
@@ -2894,6 +2897,15 @@ async def deploy_revoke(server_id: str, current_user: User = Depends(get_current
     )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
+    db.query(Deployment).filter(
+        Deployment.server_id == server.server_id,
+        Deployment.user_id == current_user.id,
+        Deployment.status.in_(("queued", "installing")),
+    ).update({
+        "status": "failed",
+        "error": "The server was revoked before this deployment finished. Pair it again, then deploy again.",
+        "updated_at": datetime.utcnow(),
+    }, synchronize_session=False)
     db.delete(server)
     db.commit()
     return {"revoked": True, "server_id": server_id}

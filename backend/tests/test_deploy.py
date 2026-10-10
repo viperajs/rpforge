@@ -281,6 +281,34 @@ class DeployWebFlowTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.db.query(DeployServer).count(), 0)
 
+    def test_revoke_ends_in_flight_deployments(self):
+        # A revoked server's token can never pick up or report a deployment
+        # again, so one still queued or installing would poll as such forever.
+        srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "f" * 32)
+        queued = self.client.post("/deploy/queue", json={
+            "generation_id": make_script_generation(self.db, self.user).id,
+            "server_id": srv.server_id}).json()["deployment_id"]
+        installing = self.client.post("/deploy/queue", json={
+            "generation_id": make_script_generation(self.db, self.user, title="Shop").id,
+            "server_id": srv.server_id}).json()["deployment_id"]
+        staged = self.client.post("/deploy/queue", json={
+            "generation_id": make_script_generation(self.db, self.user, title="Garage").id,
+            "server_id": srv.server_id}).json()["deployment_id"]
+        self.db.query(Deployment).filter(Deployment.id == installing).update({"status": "installing"})
+        self.db.query(Deployment).filter(Deployment.id == staged).update(
+            {"status": "action_required", "error": "move deployed/garage/ and run `ensure garage`"})
+        self.db.commit()
+
+        self.assertEqual(self.client.delete(f"/deploy/servers/{srv.server_id}").status_code, 200)
+
+        for dep_id in (queued, installing):
+            st = self.client.get(f"/deploy/status/{dep_id}").json()
+            self.assertEqual(st["status"], "failed")
+            self.assertIn("revoked", st["error"])
+        st = self.client.get(f"/deploy/status/{staged}").json()
+        self.assertEqual(st["status"], "action_required")  # a finished one keeps its outcome
+        self.assertIn("ensure garage", st["error"])
+
     def test_queue_requires_owned_generation(self):
         srv, _ = make_paired_server(self.db, self.user, server_id="srv_" + "g" * 32)
         other = make_user(self.db, email="thief@test.io")
@@ -380,6 +408,16 @@ class DeployTokenFlowTest(unittest.TestCase):
         self.db.commit()
         r = self.client.get("/deploy/pending", headers=self._auth(self.token))
         self.assertEqual(r.status_code, 401)
+
+    def test_repair_after_revoke_gets_no_stale_deployment(self):
+        # The companion keeps its server_id, so pairing it again after a revoke
+        # must not install a deployment the owner gave up on by revoking.
+        sid = self.srv.server_id
+        self.client.delete(f"/deploy/servers/{sid}")
+        _, token = make_paired_server(self.db, self.user, server_id=sid)
+        r = self.client.get("/deploy/pending", headers=self._auth(token))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["pending"], [])
 
     def test_server_id_query_mismatch_forbidden(self):
         r = self.client.get("/deploy/pending?server_id=srv_" + "z" * 32,
