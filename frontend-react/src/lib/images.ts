@@ -82,6 +82,15 @@ export function screenshotsToAttach<F extends { size: number; type: string; name
   return { take, problems: [...problems] };
 }
 
+/** What a paste into the message box hands to screenshotsToAttach: every
+ * pasted file, like a drop, so one that is no screenshot gets its message —
+ * keeping only image/* files had passed over a file copied in Finder or
+ * Explorer without a word. A picture pasted without a name is given one. */
+export function pastedFiles(files: File[]): File[] {
+  return files.map((f, i) => (f.name || !f.type.startsWith('image/') ? f
+    : new File([f], `pasted-${i + 1}.png`, { type: f.type })));
+}
+
 /** Why the shrunk picture still can't be uploaded, or null. */
 export function shrunkProblem(bytes: number): string | null {
   if (bytes <= MAX_IMAGE_BYTES) return null;

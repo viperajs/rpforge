@@ -10,7 +10,7 @@ import {
   readFixZip, sizeText, type FixSource,
 } from '../../lib/fix';
 import {
-  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, screenshotProblem,
+  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, pastedFiles, screenshotProblem,
   screenshotsToAttach, sniffImageType,
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
@@ -399,10 +399,10 @@ export default function Composer(p: Props) {
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
     if (!building) return;
-    const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
-    if (images.length) {
-      e.preventDefault();
-      addShots(images.map((f, i) => new File([f], f.name || `pasted-${i + 1}.png`, { type: f.type })));
+    const files = pastedFiles(Array.from(e.clipboardData.files));
+    if (files.length) {
+      e.preventDefault();                         // a copied file would also paste its name as text
+      addShots(files);
     }
   }
 

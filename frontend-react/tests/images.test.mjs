@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LONG_SIDE, MAX_SOURCE_BYTES, TOO_MANY_SCREENSHOTS, describeShot, fitLongSide,
-  formatBytes, screenshotProblem, screenshotSlots, screenshotsToAttach, shotCaption, shrinkPlan, shrunkProblem,
-  sniffImageType, withoutScreenshotNames,
+  formatBytes, pastedFiles, screenshotProblem, screenshotSlots, screenshotsToAttach, shotCaption, shrinkPlan,
+  shrunkProblem, sniffImageType, withoutScreenshotNames,
 } from '../src/lib/images.ts';
 
 // Screenshot → script, before an upload (src/lib/images.ts). The server checks
@@ -86,6 +86,29 @@ test('a file that is no screenshot takes no slot', () => {
   const bare = f('screenshot', '');
   assert.deepEqual(screenshotsToAttach([bare, menu], 0), { take: [bare, menu], problems: [] });
   assert.deepEqual(screenshotsToAttach([menu], 2), { take: [], problems: [TOO_MANY_SCREENSHOTS] });
+});
+
+// A paste kept only image/* files, so a file copied in Finder or Explorer and
+// pasted (notes.txt, doc.pdf, res.zip) was dropped without a word — and its
+// name typed into the message — where a drop or the picker said why.
+test('a paste hands over every file, like a drop', () => {
+  const TYPE = 'Screenshots can be PNG, JPEG, WebP or GIF images.';
+  const txt = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+  const pdf = new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' });
+  const menu = new File([PNG], 'menu.png', { type: 'image/png' });
+  const names = (files) => files.map((f) => [f.name, f.type]);
+  assert.deepEqual(screenshotsToAttach(pastedFiles([txt]), 0).problems, [TYPE]);
+  assert.deepEqual(screenshotsToAttach(pastedFiles([txt, pdf]), 0).problems, [TYPE]);
+  const mixed = screenshotsToAttach(pastedFiles([txt, menu]), 0);
+  assert.deepEqual([names(mixed.take), mixed.problems], [[['menu.png', 'image/png']], [TYPE]]);
+  // A picture pasted from the clipboard can come without a name.
+  const bitmap = new File([PNG], '', { type: 'image/png' });
+  assert.deepEqual(names(pastedFiles([bitmap])), [['pasted-1.png', 'image/png']]);
+  // A file without one that says nothing about its type is left to its bytes;
+  // one that does keeps its type, never a .png name it would pass by.
+  assert.deepEqual(names(pastedFiles([new File(['x'], '', { type: '' })])), [['', '']]);
+  assert.deepEqual(screenshotsToAttach(pastedFiles([new File(['x'], '', { type: 'text/plain' })]), 0).problems, [TYPE]);
+  assert.deepEqual(pastedFiles([]), []);
 });
 
 test('the long side comes down to 1568 px, like the server does (image_upload._fit)', () => {
