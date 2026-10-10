@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixInputs, opensControls } from '../src/lib/composer.ts';
+import { controlsOnEntry, fixInputs } from '../src/lib/composer.ts';
 
 // The composer's room per mode (src/lib/composer.ts). Below md its controls
 // fold behind the summary row so the thread keeps the screen. Until 2026-10-10
@@ -11,9 +11,19 @@ import { fixInputs, opensControls } from '../src/lib/composer.ts';
 const FIX = { attached: false, pasting: false, errorText: '', threadHasFix: false };
 
 test("only Convert opens its controls on entry: its From has no default, Fix's model has one", () => {
-  assert.equal(opensControls('convert'), true);
-  assert.equal(opensControls('fix'), false);
-  assert.equal(opensControls('build'), false);
+  assert.equal(controlsOnEntry('convert'), true);
+  assert.equal(controlsOnEntry('fix'), null);
+  assert.equal(controlsOnEntry('build'), null);
+});
+
+test('a Convert the balance can\'t pay keeps its controls folded on entry', () => {
+  // At 0 credits the out-of-credits note sits above the composer: with
+  // Convert's controls open too, a 667 px phone had no thread left and the
+  // composer ran off the screen. Its From is useless until credits are in.
+  assert.equal(controlsOnEntry('convert', true), false);    // folds them, also once the balance loads
+  assert.equal(controlsOnEntry('convert', false), true);
+  assert.equal(controlsOnEntry('fix', true), null);
+  assert.equal(controlsOnEntry('build', true), null);       // Generate's tier picker stays where the user left it
 });
 
 test('the console-error box is two rows until a resource or an error is in', () => {

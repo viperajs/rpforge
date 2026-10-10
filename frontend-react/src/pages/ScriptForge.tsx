@@ -375,8 +375,14 @@ export default function ScriptForge() {
     <div className="notice notice-accent">
       <Icon name="credits" />
       <span>
-        You're out of credits. Plans are still free — turn Plan on to shape an idea.
-        To generate or convert, pick a credit pack; credits never expire. <Link to="/pricing" className="link">See pricing</Link>
+        You're out of credits.{' '}
+        {/* One line on a phone: above Convert's open controls the whole
+            sentence left the thread no room and pushed the composer off screen. */}
+        <span className="hidden md:inline">
+          Plans are still free — turn Plan on to shape an idea.
+          To generate or convert, pick a credit pack; credits never expire.{' '}
+        </span>
+        <Link to="/pricing" className="link">See pricing</Link>
       </span>
     </div>
   ) : controls.shortNote ? (

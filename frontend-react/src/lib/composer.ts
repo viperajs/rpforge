@@ -5,12 +5,16 @@
 
 export type ComposerMode = 'build' | 'convert' | 'fix';
 
-/** Whether entering a mode opens the controls even where they fold away
- * (below md, behind the summary row). Only Convert's: its From has no
- * default. Fix's one control, the model, has one, so it folds like Generate's
- * — Fix opened them on every entry and after every reload until 2026-10-10. */
-export function opensControls(mode: ComposerMode): boolean {
-  return mode === 'convert';
+/** What entering a mode (or its balance changing) does to the controls where
+ * they fold away (below md, behind the summary row): true opens them, false
+ * folds them, null leaves them as they are. Only Convert opens them: its From
+ * has no default. Fix's one control, the model, has one, so it folds like
+ * Generate's — Fix opened them on every entry and after every reload until
+ * 2026-10-10. A Convert the balance blocks folds them: with the out-of-credits
+ * note above the composer, its open controls left a 667 px phone no thread
+ * (the balance arrives after the first render, so this answers that change). */
+export function controlsOnEntry(mode: ComposerMode, blocked = false): boolean | null {
+  return mode === 'convert' ? !blocked : null;
 }
 
 /** Fix mode's inputs: the console-error box is two rows (its placeholder on a

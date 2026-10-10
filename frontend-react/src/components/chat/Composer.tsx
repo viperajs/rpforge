@@ -15,7 +15,7 @@ import {
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
-import { fixInputs, opensControls, type ComposerMode } from '../../lib/composer';
+import { controlsOnEntry, fixInputs, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
 
 export type { ComposerMode };
@@ -143,7 +143,10 @@ export default function Composer(p: Props) {
   const fixing = p.mode === 'fix';
   const building = p.mode === 'build';
   // Convert needs From picked, so its controls open even where they fold away.
-  useEffect(() => { if (opensControls(p.mode)) setControlsOpen(true); }, [p.mode]);
+  useEffect(() => {
+    const open = controlsOnEntry(p.mode, p.blocked);
+    if (open !== null) setControlsOpen(open);
+  }, [p.mode, p.blocked]);
   const hasCode = !!code && code.trim().length > 0;
   const convertKey = hasCode ? convertTier(code!) : null;
   const convertCost = convertKey ? p.tiers?.[convertKey]?.credits ?? null : null;
