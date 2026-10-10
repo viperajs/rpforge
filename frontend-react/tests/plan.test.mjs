@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinPlan, planFrameworkConflict, splitPlan, statedFramework } from '../src/lib/plan.ts';
+import { joinPlan, planCardEditing, planFrameworkConflict, splitPlan, statedFramework } from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
 // not for the user, are hidden and sent back unchanged.
@@ -110,4 +110,14 @@ test('an edited plan with the right framework line can be built', () => {
   assert.equal(planFrameworkConflict(null, 'ESX', 'Framework: QBCore. A shop.'), 'QBCore');
   assert.equal(planFrameworkConflict(null, 'ESX'), null);
   assert.equal(planFrameworkConflict('ESX', 'ESX'), null);
+});
+
+// A plan card keeps its state when the thread is re-read (the plan keeps its
+// id), so a card left in Edit when it was built from, or when a newer plan
+// came, stayed a textarea with no Generate or Cancel, and typing went nowhere.
+test('only the plan Generate builds is an editor', () => {
+  assert.equal(planCardEditing(true, true), true);
+  assert.equal(planCardEditing(false, true), false);
+  assert.equal(planCardEditing(true, false), false);    // built from, or superseded
+  assert.equal(planCardEditing(false, false), false);
 });

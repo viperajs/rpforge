@@ -73,3 +73,12 @@ export function planFrameworkConflict(serverFw: string | null | undefined, picke
   const fw = (edited ? statedFramework(edited) : null) || serverFw || null;
   return fw && fw !== picked ? fw : null;
 }
+
+/** Whether a plan card shows its editor: only while it is the plan Generate
+ * builds. A card keeps its state when the thread is re-read (the plan keeps its
+ * id), so one left in Edit when it was built from, or when a newer plan came,
+ * stayed a textarea with no buttons whose text went nowhere. The draft stays in
+ * the card: a build that fails leaves its plan the active one. */
+export function planCardEditing(editing: boolean, active: boolean): boolean {
+  return editing && active;
+}

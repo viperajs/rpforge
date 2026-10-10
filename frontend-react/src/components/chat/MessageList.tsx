@@ -5,7 +5,7 @@ import FixCard from './FixCard';
 import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { withoutScreenshotNames } from '../../lib/images';
-import { joinPlan, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
+import { joinPlan, planCardEditing, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
 import { scrollKey } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
@@ -145,10 +145,12 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   const { head, body, tail } = splitPlan(m.content);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
+  // Built from or superseded: its text again, never an editor with no buttons.
+  const editor = planCardEditing(editing, !!actions);
   // Building a plan in another framework than its text is written for is
   // refused by the server; say so before the click instead. An edited plan's
   // own "Framework:" line decides, as on the server.
-  const edited = editing && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
+  const edited = editor && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
   const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
 
   return (
@@ -158,7 +160,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
           <span className="badge badge-amber">Plan</span>
           <span className="text-xs text-subtle">Free · {actions ? 'edit it or generate it' : 'not charged'}</span>
         </div>
-        {editing ? (
+        {editor ? (
           <textarea
             className="input-dark text-[0.9rem]"
             rows={12}
@@ -178,7 +180,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 <span>
                   This plan is written for {planFw}.{' '}
                   <button type="button" className="link" onClick={() => actions.onUseFramework(planFw)}>Use {planFw}</button>
-                  {' '}or {editing ? 'start it' : 'edit it to start'} with &ldquo;Framework: {actions.framework}&rdquo;.
+                  {' '}or {editor ? 'start it' : 'edit it to start'} with &ldquo;Framework: {actions.framework}&rdquo;.
                 </span>
               </p>
             )}
@@ -186,12 +188,12 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={!actions.canGenerate || !!planFw || (editing && draft.trim().length < 3)}
+                disabled={!actions.canGenerate || !!planFw || (editor && draft.trim().length < 3)}
                 onClick={() => actions.onGenerate(edited)}
               >
                 <Icon name="sparkles" /> {actions.generateLabel}
               </button>
-              {editing ? (
+              {editor ? (
                 <button type="button" className="btn-ghost btn-sm" onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
               ) : (
                 <button type="button" className="btn-ghost btn-sm" disabled={!actions.canGenerate} onClick={() => setEditing(true)}>
@@ -200,7 +202,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
               )}
             </div>
             <p className="text-xs text-subtle mt-2">
-              {editing ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
+              {editor ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
             </p>
           </div>
         )}
