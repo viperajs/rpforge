@@ -1218,8 +1218,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                   trial: bool = False, image_count: int = 0) -> "_Relay":
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
-    ('committed', None), ('done', result) — forwarding chunk/file_start as SSE
-    and applying the exact same charge rule as the non-streaming endpoints on
+    ('committed', None), ('done', result) — forwarding chunk/file_start/committed
+    as SSE and applying the exact same charge rule as the non-streaming endpoints on
     completion: credits_cost on usable output, 0 on any failure
     (UnusableOutputError or otherwise). Never raises — a mid-stream failure
     becomes an 'error' SSE event so the connection closes cleanly instead of
@@ -1227,8 +1227,12 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
 
     The commit point: ('committed', None) says the model's first attempt has
     been streamed in full; the checks and the one correction retry come after
-    it, silently. The generator runs in a task of its own (`pipeline`) that
-    this body only relays, so a client that leaves before the commit point
+    it, silently. The client gets a {"type": "committed"} event right after
+    the last chunk, so the page can say the code is written and that leaving
+    no longer cancels (until 2026-10-10 it had no way to tell, and said
+    "Generating your script…" through the checks and the retry). The
+    generator runs in a task of its own (`pipeline`) that this body only
+    relays, so a client that leaves before the commit point
     cancels it (serve this body with _SSEResponse, which closes it however the
     response ends) — the model call stops, the hold is refunded and on_abort runs,
     as a closed tab always did — while one that leaves after it doesn't: the
@@ -1319,6 +1323,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                     committed = True
                     send(*held)
                     held = []
+                if kind == "committed":
+                    send(_sse({"type": "committed"}))
             user = db.get(User, user_id)
             if result is None:
                 # Stream ended without a usable result — treat as failure, release hold.

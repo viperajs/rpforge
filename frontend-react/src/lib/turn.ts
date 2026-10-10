@@ -1,5 +1,5 @@
 import type { SSEEvent } from './api';
-import type { ChatMessage, StreamState } from './chat';
+import type { ChatAction, ChatMessage, StreamState } from './chat';
 
 // How a chat turn ends on the page: the message its done/error event carries,
 // and a turn whose stream was lost before that event. Pure, so node's test
@@ -62,7 +62,51 @@ export function withTurnMessage(thread: ChatMessage[], own: ChatMessage | null):
  * composer. A re-read of an unchanged thread keeps the key. */
 export function scrollKey(messages: ChatMessage[], stream: StreamState | null): string {
   return `${messages.length} ${messages[messages.length - 1]?.id ?? '-'} `
-    + `${stream?.text.length ?? '-'} ${stream?.files.length ?? '-'}`;
+    + `${stream?.text.length ?? '-'} ${stream?.files.length ?? '-'} ${stream?.written ?? '-'}`;
+}
+
+const WRITING: Record<ChatAction, string> = {
+  plan: 'Writing a plan…', build: 'Generating your script…', fix: 'Finding the problem and fixing it…',
+  convert: 'Converting…',
+};
+const CHECKING: Record<Exclude<ChatAction, 'plan'>, string> = {
+  build: 'Checking your script…', fix: 'Checking the fix…', convert: 'Checking the conversion…',
+};
+
+/** What the live row says while a turn streams (MessageList): its label, the
+ * note under a paid turn, and how many of its files are written. A paid
+ * turn's code is written once the server's `committed` event arrives
+ * (main._sse_response's commit point): from then on it is being checked on
+ * the server, and closing the tab no longer cancels it. Until 2026-10-10 the
+ * page never knew: the row said "Generating your script…" through the checks
+ * and the correction retry, kept the last file "being written", and left the
+ * user to guess which half of its note applied. */
+export function streamStatus(stream: StreamState): { label: string; note: string; filesDone: number } {
+  const { kind, files, written } = stream;
+  if (kind === 'plan') return { label: WRITING.plan, note: '', filesDone: 0 };
+  const fix = kind === 'fix';
+  if (written) {
+    return {
+      label: CHECKING[kind],
+      note: (fix
+        ? 'The fix is written. The fixed resource is being checked now; if a check fails, the fix is corrected once. '
+        : 'The code is written. The files are being checked now; if a check fails, the draft is corrected once. ')
+        + 'You can keep using the site or close this tab: the checks finish on the server, the result is saved '
+        + 'in this chat, and it\'s charged only if it\'s delivered.',
+      filesDone: files.length,
+    };
+  }
+  return {
+    label: WRITING[kind],
+    note: (fix
+      ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected '
+        + 'once — and a fix that still fails isn\'t charged. '
+      : 'The files are checked automatically when they\'re done; if a check fails, the draft is corrected once. ')
+      + `You can keep using the site. Closing the tab while ${fix ? 'the fix' : 'the code'} is still being written `
+      + 'cancels it, and nothing is charged; once it\'s written, the checks finish on the server and the result is '
+      + 'saved in this chat.',
+    filesDone: Math.max(files.length - 1, 0),
+  };
 }
 
 /** Whether to delete the conversation a new chat's first turn created. The

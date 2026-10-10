@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discardRefusedChat, failureLog, scrollKey, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
+import {
+  discardRefusedChat, failureLog, scrollKey, settleTurn, streamStatus, turnMessage, turnNotice, withTurnMessage,
+} from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -187,8 +189,45 @@ test('a refused turn, its bubble swapped for the error notice, scrolls to the en
 
 test("a re-read of an unchanged thread doesn't scroll, the live row's growth does", () => {
   assert.equal(scrollKey([...before], null), scrollKey(before, null));
-  const live = { kind: 'build', text: 'local x', files: ['fxmanifest.lua'] };
+  const live = { kind: 'build', text: 'local x', files: ['fxmanifest.lua'], written: false };
   assert.notEqual(scrollKey(before, { ...live, text: 'local x = 1' }), scrollKey(before, live));
   assert.notEqual(scrollKey(before, { ...live, files: [...live.files, 'server.lua'] }), scrollKey(before, live));
   assert.notEqual(scrollKey(before, null), scrollKey(before, live));
+  // The row's label and note change once the code is written.
+  assert.notEqual(scrollKey(before, { ...live, written: true }), scrollKey(before, live));
+});
+
+// The live row of a paid turn (streamStatus). The server sends `committed`
+// once the code is written (main._sse_response's commit point): from then on
+// the checks finish on the server and closing the tab no longer cancels the
+// run. Until 2026-10-10 the page never knew: it said "Generating your
+// script…" through the checks and the correction retry, kept the last file
+// "being written", and left the user to guess which half of the note applied.
+
+const files = ['fxmanifest.lua', 'client.lua', 'server.lua'];
+
+test('while the code is being written, closing the tab cancels it for free', () => {
+  const s = streamStatus({ kind: 'build', text: 'local x', files, written: false });
+  assert.equal(s.label, 'Generating your script…');
+  assert.equal(s.filesDone, 2);   // the last one is still being written
+  assert.match(s.note, /Closing the tab while the code is still being written cancels it, and nothing is charged/);
+  assert.equal(streamStatus({ kind: 'fix', text: '', files: [], written: false }).filesDone, 0);
+});
+
+test('once it is written, the row says it is being checked and that leaving no longer cancels', () => {
+  const labels = { build: 'Checking your script…', fix: 'Checking the fix…', convert: 'Checking the conversion…' };
+  for (const [kind, label] of Object.entries(labels)) {
+    const s = streamStatus({ kind, text: 'local x', files, written: true });
+    assert.equal(s.label, label, kind);
+    assert.equal(s.filesDone, files.length, kind);
+    assert.match(s.note, /close this tab/, kind);
+    assert.match(s.note, /charged only if it's delivered/, kind);
+    assert.doesNotMatch(s.note, /cancel/, kind);
+  }
+});
+
+test('a plan streams with its own label and no note', () => {
+  const s = streamStatus({ kind: 'plan', text: 'Resource type: UTILITY', files: [], written: false });
+  assert.equal(s.label, 'Writing a plan…');
+  assert.equal(s.note, '');
 });

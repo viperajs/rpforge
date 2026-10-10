@@ -358,6 +358,25 @@ class CommitPointTest(unittest.TestCase):
                 self.assertTrue(pipeline.finished)         # the checks ran to the end
                 self.assert_charged_once()
 
+    def test_the_client_is_told_when_the_code_is_written(self):
+        # The page says the checks are running and that leaving no longer
+        # cancels only from this event on. Until 2026-10-10 none was sent: the
+        # row said "Generating your script…" through the checks and the retry,
+        # and the user could not tell whether closing the tab would be charged.
+        whole = self.run_stream(Pipeline(), lambda r: False, "send")
+        types = [e["type"] for e in sse_events(whole)]
+        self.assertEqual(types[-2:], ["committed", "done"])
+        self.assertEqual(types.count("committed"), 1)
+        self.assertEqual(text_of(whole[:types.index("committed")]), FULL_TEXT)
+        # A client that has it is past the commit point: leaving finishes the run.
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"})
+                self.run_stream(pipeline, lambda r: "committed" in [e["type"] for e in sse_events(r)], how)
+                self.assertTrue(pipeline.finished)
+                self.assert_charged_once()
+
     def test_a_failure_after_the_commit_point_is_refunded(self):
         for how in ("send", "cancel"):
             with self.subTest(how=how):

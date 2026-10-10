@@ -49,7 +49,7 @@ export default function ScriptForge() {
   const { credits, trial } = useCredits();
   const { tiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
   const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
-  const { live, queue, reset: resetLive } = useLiveStream();
+  const { live, queue, reset: resetLive, markWritten } = useLiveStream();
   const [params, setParams] = useSearchParams();
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -255,7 +255,8 @@ export default function ScriptForge() {
     const paid = body.action !== 'plan';
     const lostText = lostNotice(paid);
     try {
-      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; });
+      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; },
+        markWritten);
       ended = evt;
       if (evt?.type === 'done') {
         trackEvent('action', `${label} finished`);

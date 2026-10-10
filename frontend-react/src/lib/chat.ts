@@ -100,11 +100,13 @@ export interface SendBody {
   source_name?: string;
 }
 
-/** What the page shows while a stream is open. */
+/** What the page shows while a stream is open. `written`: the server said
+ * the code is written (its `committed` event) — leaving no longer cancels. */
 export interface StreamState {
   kind: ChatAction;
   text: string;
   files: string[];
+  written: boolean;
 }
 
 /** The server returns at most this many per page. */

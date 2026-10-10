@@ -8,7 +8,7 @@ import { withoutScreenshotNames } from '../../lib/images';
 import {
   MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
 } from '../../lib/scriptforge';
-import { scrollKey } from '../../lib/turn';
+import { scrollKey, streamStatus } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
@@ -263,9 +263,8 @@ function tail(text: string, lines = 12): string {
 function StreamingRow({ stream }: { stream: StreamState }) {
   // A screenshot build's SCREENSHOT NAMES line is for the server's check only.
   const live = stream.kind === 'plan' ? '' : withoutScreenshotNames(tail(stream.text));
-  const label = stream.kind === 'plan' ? 'Writing a plan…'
-    : stream.kind === 'build' ? 'Generating your script…'
-    : stream.kind === 'fix' ? 'Finding the problem and fixing it…' : 'Converting…';
+  // Once the code is written, it is being checked and leaving no longer cancels it.
+  const { label, note, filesDone } = streamStatus(stream);
   return (
     <div className="chat-row" aria-live="polite">
       <div className="chat-assistant">
@@ -278,20 +277,13 @@ function StreamingRow({ stream }: { stream: StreamState }) {
               <ul className="chat-file-progress">
                 {stream.files.map((f, i) => (
                   <li key={`${f}-${i}`} className="flex items-center gap-2">
-                    <Icon name={i < stream.files.length - 1 ? 'check' : 'code'} /> <span className="mono">{f}</span>
+                    <Icon name={i < filesDone ? 'check' : 'code'} /> <span className="mono">{f}</span>
                   </li>
                 ))}
               </ul>
             )}
             {live.trim() && <pre className="chat-live-tail">{live}</pre>}
-            <p className="text-xs text-subtle mt-3">
-              {stream.kind === 'fix'
-                ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected once — and a fix that still fails isn\'t charged. '
-                : 'The files are checked automatically when they\'re done; if a check fails, the draft is corrected once. '}
-              You can keep using the site. Closing the tab while {stream.kind === 'fix' ? 'the fix' : 'the code'} is
-              still being written cancels it, and nothing is charged; once it's written, the checks finish on the
-              server and the result is saved in this chat.
-            </p>
+            <p className="text-xs text-subtle mt-3">{note}</p>
           </>
         )}
       </div>
