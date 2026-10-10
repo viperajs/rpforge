@@ -20,7 +20,9 @@ import {
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
-import { failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../lib/turn';
+import {
+  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
+} from '../lib/turn';
 import {
   EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
@@ -222,6 +224,7 @@ export default function ScriptForge() {
     setStreamKind(body.action);
 
     let id: number;
+    const created = activeIdRef.current === null;
     try {
       id = activeIdRef.current ?? (await createConversation(framework, tier)).id;
     } catch (e) {
@@ -241,6 +244,7 @@ export default function ScriptForge() {
     let ended: SSEEvent | null = null;  // the turn's done or error event
     let localError: ChatMessage | null = null;
     let refusal: string | undefined;  // the server's error code when it refused the turn
+    let refused = false;  // the server answered before the stream opened (an ApiError)
     let lost = false;  // the stream broke off without its done/error event
     // A paid turn isn't cancelled once its code has been written — the server
     // finishes the checks and saves the outcome in this chat.
@@ -262,6 +266,7 @@ export default function ScriptForge() {
         localError = localMessage('assistant', 'error', lostText);
       }
     } catch (e) {
+      refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       if (e instanceof ApiError && e.status === 402) {
         const trialOnly = detail.error === 'trial_standard_only';
@@ -279,7 +284,6 @@ export default function ScriptForge() {
       setStreamKind(null);
       inFlight.current = false;
       refreshPlanStatus();
-      refreshList();
       // The turn's own message from its event (turnMessage) — or, when the
       // server couldn't save one, the result its done event carries.
       const own = turnMessage(ended) ?? (ended?.type === 'done' ? messageFromDone(ended) : null);
@@ -288,9 +292,14 @@ export default function ScriptForge() {
       await settleTurn(async () => {
         try {
           const c = await getConversation(id);
+          // A refused first turn wrote nothing: the empty chat it created goes,
+          // and the next send starts a new one (discardRefusedChat).
+          const discarded = discardRefusedChat({ created, refused }, c.messages)
+            && await deleteConversation(id).then(() => true, () => false);
           // Only if the user is still on this chat — otherwise this stream's
           // completion would clobber whatever thread they've switched to.
           if (activeIdRef.current === id) {
+            if (discarded) setActive(null);
             const next = withTurnMessage(c.messages, own);
             // Lost: the server's own message for the turn is the one to show —
             // the "still running" placeholder of code already written (its checks
@@ -305,6 +314,8 @@ export default function ScriptForge() {
           if (activeIdRef.current === id) setMessages((m) => withTurnMessage(localError ? [...m, localError] : m, own));
         }
       }, notifyCreditsChanged);
+      // After the thread, so a discarded chat is already gone from the list.
+      refreshList();
     }
     return accepted;
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failureLog, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
+import { discardRefusedChat, failureLog, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -112,6 +112,30 @@ test('the balance is re-read even when the thread re-read fails', async () => {
   await settleTurn(async () => { calls.push('thread'); throw new TypeError('Failed to fetch'); },
     () => calls.push('balance'));
   assert.deepEqual(calls, ['thread', 'balance']);
+});
+
+// A new chat's first turn creates the conversation before it is sent. When
+// the server refuses that turn before its stream opens (402, 409
+// framework_mismatch or price_changed, a plan's 429, 400 bad_images), it has
+// written nothing in it: until 2026-10-10 the empty conversation stayed in the
+// history as "New chat" once the user moved on, one per refused first turn.
+
+test('a refused first turn discards the empty chat it created', () => {
+  assert.equal(discardRefusedChat({ created: true, refused: true }, []), true);
+});
+
+test('a chat the user opened is kept, even an empty one', () => {
+  assert.equal(discardRefusedChat({ created: false, refused: true }, []), false);
+});
+
+test('a lost stream keeps the chat: the server may have the turn', () => {
+  assert.equal(discardRefusedChat({ created: true, refused: false }, []), false);
+});
+
+test('a refused turn the server still wrote something for keeps the chat', () => {
+  // A failure after the hold resolves its placeholder to "This could not start…".
+  const thread = [msg(1, 'user', 'text', 'drug lab'), msg(2, 'assistant', 'error', 'This could not start, so nothing ran.')];
+  assert.equal(discardRefusedChat({ created: true, refused: true }, thread), false);
 });
 
 // What a failed turn logs to the admin visit journey (lib/presence.ts

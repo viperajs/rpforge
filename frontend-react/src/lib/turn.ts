@@ -52,6 +52,17 @@ export function withTurnMessage(thread: ChatMessage[], own: ChatMessage | null):
   return [...thread, own];
 }
 
+/** Whether to delete the conversation a new chat's first turn created. The
+ * page creates it before sending the turn; when the server refused the turn
+ * before its stream opened (`refused`: a 402, a 409, a plan's 429, a 400) and
+ * the re-read `thread` is empty, it wrote nothing there and the chat is only
+ * an empty "New chat" row — until 2026-10-10 one stayed in the history for
+ * every refused first turn. Never a chat the user opened, nor a lost stream
+ * (the server may have the turn), nor one the server wrote a message in. */
+export function discardRefusedChat(turn: { created: boolean; refused: boolean }, thread: ChatMessage[]): boolean {
+  return turn.created && turn.refused && thread.length === 0;
+}
+
 // Turns on the user's own resource.
 const OWN_CODE_ACTIONS = new Set(['fix', 'convert']);
 
