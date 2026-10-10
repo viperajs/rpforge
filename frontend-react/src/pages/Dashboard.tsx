@@ -62,9 +62,16 @@ export default function Dashboard() {
   // /dashboard#servers that link is a replace to the same URL.
   useEffect(() => { setDetail(null); }, [location.key]);
 
-  // "My scripts" in the account menu links to #history.
+  // "My scripts" in the account menu links to #history. Scrolled two frames
+  // later: the phone drawer that link sits in closes on the same navigation
+  // and, being in the page's flow, moved the target by its own height mid-scroll.
   useEffect(() => {
-    if (hash && !loading) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!hash || loading) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() =>
+        document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    });
+    return () => cancelAnimationFrame(frame);
   }, [location.key, hash, loading]);
 
   async function loadMore() {
