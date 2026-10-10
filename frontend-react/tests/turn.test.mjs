@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failureLog, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
+import { failureLog, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -90,6 +90,28 @@ test('a lost stream has no message of its own', () => {
   assert.equal(turnMessage(null), null);
   assert.equal(turnMessage({ type: 'done', generation_id: 7, result: { files: [] } }), null);
   assert.deepEqual(withTurnMessage(shown, null), shown);
+});
+
+// The balance is re-read after the thread. A build left while its code was
+// still being written is cancelled and refunded on the server only once it
+// sees the client go: the page read the balance the moment its stream broke,
+// got the held one, and the thread then showed "...No credits were charged."
+// beside a navbar still one credit short (2026-10-10). The server refunds
+// before it writes "cancelled" (test_chat ChatCommitPointTest), so a balance
+// read after a thread that shows the outcome sees it too.
+
+test('the balance is re-read after the thread, so a refunded cancel shows the refund', async () => {
+  const calls = [];
+  await settleTurn(async () => { await new Promise((r) => setTimeout(r, 5)); calls.push('thread'); },
+    () => calls.push('balance'));
+  assert.deepEqual(calls, ['thread', 'balance']);
+});
+
+test('the balance is re-read even when the thread re-read fails', async () => {
+  const calls = [];
+  await settleTurn(async () => { calls.push('thread'); throw new TypeError('Failed to fetch'); },
+    () => calls.push('balance'));
+  assert.deepEqual(calls, ['thread', 'balance']);
 });
 
 // What a failed turn logs to the admin visit journey (lib/presence.ts

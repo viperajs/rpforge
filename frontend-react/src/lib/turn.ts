@@ -65,3 +65,17 @@ export function failureLog(label: string, action: string, message: string, code?
   if (!OWN_CODE_ACTIONS.has(action)) return `${label} failed: ${message}`;
   return `${label} failed: ${code ?? message.split(/ — | \(/)[0].replace(/[.\s]+$/, '')}`;
 }
+
+/** The end of a turn: re-read the thread, then the balance, also when the
+ * thread can't be re-read. A build left while its code was still being
+ * written is cancelled and refunded once the server sees the client go, and
+ * the server refunds before it writes "cancelled" (main._sse_response's
+ * abandon): a balance read after a thread that shows the outcome sees it.
+ * Until 2026-10-10 the page read the balance the moment its stream broke,
+ * before the refund, and nothing read it again (the poll only runs while a
+ * placeholder is on screen): the navbar kept the held balance under "No
+ * credits were charged". */
+export async function settleTurn(rereadThread: () => Promise<void>, rereadBalance: () => void): Promise<void> {
+  try { await rereadThread(); } catch { /* the page keeps what it shows */ }
+  rereadBalance();
+}

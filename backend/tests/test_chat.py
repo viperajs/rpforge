@@ -1222,6 +1222,23 @@ class ChatCommitPointTest(ChatEndpointBase):
                 self.assertEqual(msgs[-1].kind, "error")
                 self.assertIn("cancelled", msgs[-1].content)
 
+    def test_the_refund_is_in_before_the_thread_says_cancelled(self):
+        # The page re-reads the balance after the thread (lib/turn.ts
+        # settleTurn): a thread that shows "cancelled" must mean the hold is
+        # already back, or the navbar keeps the held balance.
+        self.seed_plan()
+        seen = []
+        resolve = chat_store.resolve_pending
+
+        def resolving(db, *args, **kwargs):
+            seen.append(db.get(User, self.user_id).credits)
+            return resolve(db, *args, **kwargs)
+
+        with mock.patch.object(chat_store, "resolve_pending", resolving):
+            self.leave(Pipeline(pause={"writing"}), lambda r: text_of(r) != "")
+        self.assertEqual(seen, [5])
+        self.assertIn("cancelled", chat_store.messages_for(self.db, self.cid)[-1].content)
+
     def test_a_check_failing_after_the_client_left_is_refunded_in_the_chat(self):
         self.seed_plan()
         self.leave(Pipeline(pause={"checks"}, fail=True), lambda r: text_of(r) == FULL_TEXT)
