@@ -276,6 +276,49 @@ class FixAndScreenshotRowsTest(unittest.TestCase):
         self.assertEqual(admin_metrics.COST_ALERTS["standard"]["limit_eur"], COST_FLOOR_PER_CREDIT)
 
 
+class LegacyPromptBuilderTest(unittest.TestCase):
+    """The old Prompt Builder (/generate/expand-prompt, type script_prompt) runs
+    on the planner's Sonnet 4.6, which LEGACY_MODEL_TIERS maps to Standard: its
+    calls were counted as Standard builds — in the tier table, the daily tiers,
+    the outcomes, the framework split and the cards. They are planner calls, so
+    they are none of those, and their cost is a source of its own."""
+
+    def setUp(self):
+        t = NOW - timedelta(days=1)
+        self.gens = [
+            gen(t, out=10_000, fw="QBCore", id=401),                                          # a build, €0.09
+            gen(t, type="script_prompt", model=SONNET46, out=3_000, credits=1, fw="ESX", id=402),   # €0.0405
+            gen(t, type="script_prompt", model=SONNET46, out=1_000, failed=True, fw="ESX", id=403),  # €0.0135
+        ]
+        self.out = overview(gens=self.gens)
+
+    def test_not_a_standard_build(self):
+        rows = {r["tier"]: r for r in self.out["tiers"]}
+        self.assertEqual(list(rows), ["standard", "advanced", "pro"])
+        s = rows["standard"]
+        self.assertEqual((s["generations"], s["failed"]), (1, 0))
+        self.assertAlmostEqual(s["worst_cost_eur"], 0.09, places=4)
+
+    def test_not_in_the_daily_tiers_outcomes_split_or_cards(self):
+        day = self.out["daily"][-2]
+        self.assertEqual(day["by_tier"], {"standard": 1, "advanced": 0, "pro": 0})
+        self.assertEqual((day["ok_first_try"], day["ok_after_retry"], day["failed"]), (1, 0, 0))
+        r = self.out["reliability"]
+        self.assertEqual((r["attempts"], r["delivered"], r["failed"]), (1, 1, 0))
+        self.assertEqual({f["framework"] for f in self.out["frameworks"]}, {"QBCore"})
+        week = {p["key"]: p for p in self.out["periods"]}["7d"]
+        self.assertEqual(week["generations"], 1)
+        self.assertEqual(week["credits_used"], 2)               # the credit it was charged was still used
+
+    def test_its_cost_is_a_source_of_its_own(self):
+        split = {r["key"]: r for r in self.out["cost_split"]}
+        self.assertEqual(set(split), {"standard", "prompts"})
+        self.assertEqual(split["prompts"]["label"], "Prompt Builder")
+        self.assertAlmostEqual(split["prompts"]["cost_eur"], 0.0405 + 0.0135, places=4)
+        self.assertAlmostEqual(split["standard"]["cost_eur"], 0.09, places=4)
+        self.assertEqual(self.out["plans"]["calls"], 0)          # not a free chat plan either
+
+
 class SeriesAndSplitTest(unittest.TestCase):
     def test_daily_series_oldest_first(self):
         gens = [
@@ -460,6 +503,17 @@ class GenerationListTest(EndpointTestCase):
         self.assertEqual((a2["title"], a2["framework"], a2["retried"]), ("Convert ESX → Qbox", "Qbox", True))
         self.assertEqual((b1["status"], b1["credits_charged"]), ("failed", 0))
         self.assertNotIn("output", a1)
+
+    def test_planner_calls_have_no_tier(self):
+        # The planner's Sonnet 4.6 maps to Standard for old builds; a plan or
+        # a Prompt Builder call is not a Standard generation.
+        p2 = self._gen(self.alice, type="script_prompt", model=SONNET46, out=2_500,
+                       output={"prompt": "spec"}, params={"framework": "ESX", "idea": "drug lab"})
+        prompt = {g["id"]: g for g in self.client.get("/admin/generations").json()["items"]}[p2.id]
+        plan_row = self.client.get("/admin/generations?type=chat_plan").json()["items"][0]
+        for row in (prompt, plan_row):
+            self.assertEqual((row["tier"], row["tier_label"]), (None, None))
+        self.assertEqual(prompt["kind"], "Prompt")
 
     def test_limit_is_capped(self):
         self.assertEqual(self.client.get("/admin/generations?limit=5000").status_code, 422)

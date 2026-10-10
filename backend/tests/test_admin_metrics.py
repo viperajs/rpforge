@@ -276,6 +276,19 @@ class ProfitTest(ApiTestCase):
         pro = out["tiers"][0]
         self.assertEqual((pro["tier"], pro["credits_spent"]), ("pro", 8))
 
+    def test_prompt_builder_calls_are_not_standard(self):
+        # The old Prompt Builder runs on the planner's Sonnet 4.6, which maps to
+        # Standard for old builds: it was summed into Standard's row.
+        now = datetime(2026, 9, 28, 12)
+        gens = [(now, "claude-sonnet-5-5", {"output_tokens": 10_000}, 1, "script"),
+                (now, "claude-sonnet-4-6", {"output_tokens": 2_500}, 1, "script_prompt"),
+                (now, "claude-sonnet-4-6", {"output_tokens": 2_000}, 0, "chat_plan")]
+        tiers = {t["tier"]: t for t in admin_metrics.profit_summary([], gens, now, usd_to_eur=0.9)["tiers"]}
+        self.assertEqual(set(tiers), {"standard", "script_prompt", "chat_plan"})
+        self.assertEqual((tiers["standard"]["generations"], tiers["standard"]["credits_spent"]), (1, 1))
+        self.assertEqual(tiers["script_prompt"]["label"], "Prompt Builder (legacy)")
+        self.assertEqual(tiers["script_prompt"]["credits_spent"], 1)
+
     def test_endpoint_counts_only_paid_and_all_ai_spend(self):
         self.db.add_all([
             Purchase(id="p1", user_id=self.user.id, pack="starter", credits_purchased=10,

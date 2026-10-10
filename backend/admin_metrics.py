@@ -190,6 +190,8 @@ def profit_summary(
     for _, model, _, credits, typ, cost in gens:
         if typ == plan_type:
             key, label = plan_type, "Free chat plans"
+        elif typ == PROMPT_TYPE:
+            key, label = PROMPT_TYPE, _KIND_LABELS["prompt"]
         else:
             key = tier_for_model(model) or (model or "unknown")
             label = TIERS.get(key, {}).get("label", model or "unknown")
@@ -316,20 +318,27 @@ class GenFact(NamedTuple):
 
 
 FIX_TYPE = "fix"
+# The old Prompt Builder (/generate/expand-prompt, 1 credit when delivered): a
+# planner call on the planner's Sonnet 4.6, which LEGACY_MODEL_TIERS maps to
+# Standard for old builds — never a build of any tier.
+PROMPT_TYPE = "script_prompt"
 
 
 def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan") -> str:
     """Which cost row a generation belongs to: 'plan' (free planner calls),
-    'fix' (Fix my script), 'screenshot' (a build or update sent with
-    screenshots) or 'build' (everything else: builds, updates, converts)."""
+    'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'screenshot' (a
+    build or update sent with screenshots) or 'build' (everything else:
+    builds, updates, converts)."""
     if gen_type == plan_type:
         return "plan"
+    if gen_type == PROMPT_TYPE:
+        return "prompt"
     if gen_type == FIX_TYPE:
         return "fix"
     return "screenshot" if (image_count or 0) > 0 else "build"
 
 
-_KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds"}
+_KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds", "prompt": "Prompt Builder (legacy)"}
 
 
 class PurchaseFact(NamedTuple):
@@ -487,17 +496,21 @@ def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int
                price_per_credit_eur: float, usd_to_eur: float = USD_TO_EUR,
                plan_type: str = "chat_plan") -> List[dict]:
     """GET /admin/costs: every generation that called Anthropic, grouped into
-    rows — free plans (overhead), each tier's builds, its fixes and its
-    screenshot builds — with token sums, real USD cost, estimated revenue, the
-    margin (EUR: the cost converted at `usd_to_eur`) and the average and worst
-    cost per credit charged (USD and EUR) against the cost floor. `rows` are
-    (id, type, model, usage, credits_charged, failed, image_count)."""
+    rows — free plans (overhead), the old Prompt Builder's calls, each tier's
+    builds, its fixes and its screenshot builds — with token sums, real USD
+    cost, estimated revenue, the margin (EUR: the cost converted at
+    `usd_to_eur`) and the average and worst cost per credit charged (USD and
+    EUR) against the cost floor. `rows` are (id, type, model, usage,
+    credits_charged, failed, image_count)."""
     buckets: Dict[str, dict] = {}
     for gen_id, gen_type, model, usage, credits, failed, image_count in rows:
         kind = generation_kind(gen_type, image_count, plan_type)
-        tier = tier_for_model(model)
+        # Planner calls belong to no tier, whatever their model maps to.
+        tier = None if kind in ("plan", "prompt") else tier_for_model(model)
         if kind == "plan":
             key, label = plan_type, "Free chat plans (overhead)"
+        elif kind == "prompt":
+            key, label = PROMPT_TYPE, _KIND_LABELS[kind]
         else:
             base = tier or model or "unknown"
             name = TIERS.get(base, {}).get("label", model or "unknown")
@@ -579,7 +592,7 @@ def overview(
     gens = list(generations)
     users = list(users)
     cost = {g.id: usage_cost_usd(g.model, g.usage) * usd_to_eur for g in gens}
-    real = lambda g: g.type != plan_type  # noqa: E731 — a generation, not a free plan
+    real = lambda g: g.type not in (plan_type, PROMPT_TYPE)  # noqa: E731 — a generation, not a planner call
 
     periods = []
     for key, label, since in _periods(now)[:3]:
@@ -661,18 +674,22 @@ def overview(
     }
 
     # Where the window's API money went: delivered runs per tier, failed runs,
-    # free plans. Disjoint buckets, biggest first, empty ones left out.
+    # free plans, the old Prompt Builder. Disjoint buckets, biggest first, empty
+    # ones left out.
     sources: Dict[str, float] = {}
     for g in window:
         if g.type == plan_type:
             key = "plans"
+        elif g.type == PROMPT_TYPE:
+            key = "prompts"
         elif g.failed:
             key = "failed"
         else:
             key = tier_for_model(g.model) or "other"
         sources[key] = sources.get(key, 0.0) + cost[g.id]
     source_labels = {**{k: cfg["label"] for k, cfg in TIERS.items()},
-                     "failed": "Failed runs", "plans": "Free plans", "other": "Other models"}
+                     "failed": "Failed runs", "plans": "Free plans", "prompts": "Prompt Builder",
+                     "other": "Other models"}
     spent = sum(sources.values())
     cost_split = [{"key": k, "label": source_labels.get(k, k), "cost_eur": _round(v),
                    "share": round(v / spent, 4) if spent else 0.0}

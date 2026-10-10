@@ -3703,12 +3703,12 @@ async def admin_costs(
     realised per-credit rate, _price_per_credit_eur), summed token usage, the
     real USD cost priced from that usage, the margin, and the average and
     worst cost per credit charged (USD and EUR) against COST_FLOOR_PER_CREDIT.
-    Rows: free plans (overhead), each tier's builds, and — separately — its
-    Fix my script runs and its builds sent with screenshots
-    (admin_metrics.cost_table). Only generations that recorded a `model` (the
-    Claude-backed ScriptForge flows) are included — local-model generators
-    cost no Anthropic tokens. Revenue is EUR, cost USD; the margin and the
-    per-credit EUR figures convert the cost at USD_TO_EUR."""
+    Rows: free plans (overhead), the old Prompt Builder's calls, each tier's
+    builds, and — separately — its Fix my script runs and its builds sent
+    with screenshots (admin_metrics.cost_table). Only generations that
+    recorded a `model` (the Claude-backed ScriptForge flows) are included —
+    local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
+    the margin and the per-credit EUR figures convert the cost at USD_TO_EUR."""
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
                      Generation.credits_charged, Generation.output.is_(None).label("failed"),
                      Generation.image_count)
@@ -3983,7 +3983,9 @@ async def admin_generations(
     items = []
     for r in rows[:limit]:
         params = _json_dict(r.input_params)
-        tier = tier_for_model(r.model)
+        # A planner call is no tier's, though its Sonnet 4.6 maps to Standard.
+        planner = r.type in (chat_store.PLAN_GENERATION_TYPE, admin_metrics.PROMPT_TYPE)
+        tier = None if planner else tier_for_model(r.model)
         kind = _GENERATION_KINDS.get(r.type) or (
             ("Update" if params.get("edit") else "Build") if r.type == "script" else r.type.capitalize())
         items.append({

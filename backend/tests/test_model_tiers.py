@@ -742,6 +742,27 @@ class AdminCostsTest(unittest.TestCase):
         self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
         self.assertGreater(std["usd_cost"], 0)
 
+    def test_prompt_builder_calls_have_a_row_of_their_own(self):
+        # The old Prompt Builder (type script_prompt) runs on the planner's
+        # Sonnet 4.6, which LEGACY_MODEL_TIERS maps to Standard for old builds:
+        # it was counted, and averaged, as a Standard build.
+        rows = {r["tier"]: r for r in admin_metrics.cost_table([
+            (1, "script", "claude-sonnet-5-5", {"output_tokens": 10_000}, 1, False, 0),          # $0.10
+            (2, "script_prompt", "claude-sonnet-4-6", {"output_tokens": 2_500}, 1, False, 0),    # $0.0375
+            (3, "script_prompt", "claude-sonnet-4-6", {"output_tokens": 1_000}, 0, True, 0),     # $0.015
+            (4, "chat_plan", "claude-sonnet-4-6", {"output_tokens": 2_000}, 0, False, 0),        # $0.03
+        ], 0.36)}
+        self.assertEqual(set(rows), {"standard", "script_prompt", "chat_plan"})
+        std = rows["standard"]
+        self.assertEqual((std["generations"], std["credits_charged"], std["base_tier"]), (1, 1, "standard"))
+        self.assertAlmostEqual(std["usd_cost"], 0.10, places=4)
+        prompt = rows["script_prompt"]
+        self.assertEqual((prompt["label"], prompt["kind"], prompt["base_tier"]),
+                         ("Prompt Builder (legacy)", "prompt", None))
+        self.assertEqual((prompt["successes"], prompt["failures"], prompt["credits_charged"]), (1, 1, 1))
+        self.assertAlmostEqual(prompt["usd_cost"], 0.0525, places=4)
+        self.assertIsNone(rows["chat_plan"]["base_tier"])                # free plans are no tier either
+
     def test_gross_margin_converts_the_usd_cost(self):
         # Revenue is EUR, Anthropic bills USD: €4 − $2 at $1 = €0.50 is €3,
         # where subtracting the USD figure as if it were EUR said €2.
