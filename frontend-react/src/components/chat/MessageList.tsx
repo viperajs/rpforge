@@ -6,6 +6,7 @@ import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { withoutScreenshotNames } from '../../lib/images';
 import { joinPlan, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
+import { scrollKey } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
@@ -33,12 +34,13 @@ export default function MessageList({ messages, stream, actions, resourceTitle }
   const lastPlanIdx = messages.reduce((acc, m, i) => (m.role === 'assistant' && m.kind === 'plan' ? i : acc), -1);
   const builtAfter = lastPlanIdx >= 0 && messages.slice(lastPlanIdx + 1).some((m) => m.kind === 'build' || m.kind === 'pending');
   const activePlanId = lastPlanIdx >= 0 && !builtAfter ? messages[lastPlanIdx].id : null;
+  const end = scrollKey(messages, stream);
 
   useEffect(() => {
     // Smooth-scrolling on every streamed frame queues animations on top of
     // each other; jump while streaming, glide for new messages.
     endRef.current?.scrollIntoView({ behavior: stream ? 'auto' : 'smooth', block: 'end' });
-  }, [messages.length, stream?.text.length, stream?.files.length]);
+  }, [end]);
 
   return (
     <div className="chat-messages">

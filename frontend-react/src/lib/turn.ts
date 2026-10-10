@@ -1,5 +1,5 @@
 import type { SSEEvent } from './api';
-import type { ChatMessage } from './chat';
+import type { ChatMessage, StreamState } from './chat';
 
 // How a chat turn ends on the page: the message its done/error event carries,
 // and a turn whose stream was lost before that event. Pure, so node's test
@@ -50,6 +50,18 @@ export function withTurnMessage(thread: ChatMessage[], own: ChatMessage | null):
   if (!own || thread.some((m) => m.id === own.id
     || (own.generation_id != null && m.generation_id === own.generation_id))) return thread;
   return [...thread, own];
+}
+
+/** What the thread's end looks like: MessageList scrolls to the end whenever
+ * this changes — a message added, the last one replaced, the live row's text
+ * or files growing. A turn the server refused before its stream opened has no
+ * row there, so the re-read thread plus the error notice takes the place of
+ * the page's own bubble for the turn: the count stays the same, and until
+ * 2026-10-10, when the count was the key, the notice stayed half under the
+ * composer. A re-read of an unchanged thread keeps the key. */
+export function scrollKey(messages: ChatMessage[], stream: StreamState | null): string {
+  return `${messages.length} ${messages[messages.length - 1]?.id ?? '-'} `
+    + `${stream?.text.length ?? '-'} ${stream?.files.length ?? '-'}`;
 }
 
 /** Whether to delete the conversation a new chat's first turn created. The

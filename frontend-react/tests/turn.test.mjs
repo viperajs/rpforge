@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discardRefusedChat, failureLog, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
+import { discardRefusedChat, failureLog, scrollKey, settleTurn, turnMessage, turnNotice, withTurnMessage } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
 // thread from the server; when the server has already written its own
@@ -163,4 +163,26 @@ test("a fix's or a conversion's failure logs our own sentence, never the user's 
   // A refusal before the run names the file first: its code is logged.
   assert.equal(failureLog('Fix · Standard', 'fix', 'client/heist_admin.lua is in the resource twice. Nothing was charged.',
     'duplicate'), 'Fix · Standard failed: duplicate');
+});
+
+// The thread scrolls to its end whenever scrollKey changes. A turn the server
+// refuses before its stream opens (409 framework_mismatch, a plan's 429,
+// busy, price_changed, bad_images) has no row on the server: the re-read
+// thread plus the error notice replaces the page's own bubble for the turn,
+// and the count stays the same. Until 2026-10-10 the key was the count alone,
+// so nothing scrolled and the notice — "…Nothing was charged." — sat half
+// under the composer.
+
+test('a refused turn, its bubble swapped for the error notice, scrolls to the end', () => {
+  const sent = [...before, msg(-5, 'user', 'text', 'make it use ESX')];
+  const refused = [...before, msg(-9, 'assistant', 'error', 'Your change asks for ESX, but QBCore is picked. Nothing was charged.')];
+  assert.notEqual(scrollKey(refused, null), scrollKey(sent, null));
+});
+
+test("a re-read of an unchanged thread doesn't scroll, the live row's growth does", () => {
+  assert.equal(scrollKey([...before], null), scrollKey(before, null));
+  const live = { kind: 'build', text: 'local x', files: ['fxmanifest.lua'] };
+  assert.notEqual(scrollKey(before, { ...live, text: 'local x = 1' }), scrollKey(before, live));
+  assert.notEqual(scrollKey(before, { ...live, files: [...live.files, 'server.lua'] }), scrollKey(before, live));
+  assert.notEqual(scrollKey(before, null), scrollKey(before, live));
 });
