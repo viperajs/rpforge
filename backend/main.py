@@ -3050,7 +3050,8 @@ async def deploy_pending(
 
     deps = (
         db.query(Deployment)
-        .filter(Deployment.server_id == server.server_id, Deployment.status == "queued")
+        .filter(Deployment.server_id == server.server_id, Deployment.user_id == server.user_id,
+                Deployment.status == "queued")
         .order_by(Deployment.created_at.asc())
         .all()
     )
@@ -3078,10 +3079,11 @@ async def deploy_files(
     db: Session = Depends(get_db),
 ):
     """Return a queued deployment's files to the companion and mark it
-    installing. The deployment must belong to THIS token's server — a token can
-    never read files for a deployment queued to a different server."""
+    installing. The deployment must belong to THIS token's server and its owner —
+    a token can never read files for a deployment queued to a different server,
+    nor one a previous owner of this server_id left behind."""
     dep = db.query(Deployment).filter(Deployment.id == deployment_id).first()
-    if dep is None or dep.server_id != server.server_id:
+    if dep is None or dep.server_id != server.server_id or dep.user_id != server.user_id:
         raise HTTPException(status_code=404, detail="Deployment not found")
 
     gen = db.query(Generation).filter(Generation.id == dep.generation_id).first()
@@ -3115,7 +3117,7 @@ async def deploy_status_report(
     if req.status not in ("installed", "action_required", "failed"):
         raise HTTPException(status_code=400, detail="status must be 'installed', 'action_required', or 'failed'")
     dep = db.query(Deployment).filter(Deployment.id == deployment_id).first()
-    if dep is None or dep.server_id != server.server_id:
+    if dep is None or dep.server_id != server.server_id or dep.user_id != server.user_id:
         raise HTTPException(status_code=404, detail="Deployment not found")
     dep.status = req.status
     dep.error = (req.error or "").strip()[:4000] if req.status in ("failed", "action_required") else ""

@@ -373,6 +373,27 @@ class DeployTokenFlowTest(unittest.TestCase):
     def _auth(self, token):
         return {"Authorization": f"Bearer {token}"}
 
+    def test_a_token_never_reaches_another_users_deployment(self):
+        """A server_id belongs to one user at a time, but a deployment outlives
+        its server row (a revoke before 2026-10-10 left queued ones behind).
+        When another account pairs that server_id later, its token must not get
+        the previous owner's deployments: they are that user's own code."""
+        other = make_user(self.db, email="previous-owner@test.io")
+        stale = Deployment(user_id=other.id, server_id=self.srv.server_id,
+                           generation_id=make_script_generation(self.db, other, title="Bank Heist").id,
+                           status="queued")
+        self.db.add(stale)
+        self.db.commit()
+        self.db.refresh(stale)
+        r = self.client.get("/deploy/pending", headers=self._auth(self.token))
+        self.assertEqual([p["deployment_id"] for p in r.json()["pending"]], [self.dep.id])
+        self.assertEqual(self.client.get(f"/deploy/files/{stale.id}", headers=self._auth(self.token)).status_code, 404)
+        r = self.client.post(f"/deploy/status/{stale.id}", headers=self._auth(self.token),
+                             json={"status": "installed"})
+        self.assertEqual(r.status_code, 404)
+        self.db.refresh(stale)
+        self.assertEqual(stale.status, "queued")
+
     def test_pending_lists_queued(self):
         r = self.client.get("/deploy/pending", headers=self._auth(self.token))
         self.assertEqual(r.status_code, 200, r.text)
