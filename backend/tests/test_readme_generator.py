@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 from readme_generator import (
+    build_fix_notes,
     build_readme,
     build_readme_file,
     extract_config_entries,
@@ -315,6 +316,19 @@ class BuildReadmeFileTest(unittest.TestCase):
 
     def test_skips_empty_output(self):
         self.assertIsNone(build_readme_file([], "QBCore", "x"))
+
+
+class FixNotesTest(unittest.TestCase):
+    def test_article_before_the_framework(self):
+        # ESX is said letter by letter ("ee-ess-ex"): an ESX resource.
+        def head(framework):
+            notes = build_fix_notes("Fix: shop.zip", framework, {"wrong": ["x"], "changed": ["y"]}, [])
+            return notes["content"].splitlines()[2]
+        self.assertEqual(head("ESX"), "Fixed by RP Forge ScriptForge (Fix my script) — an ESX resource.")
+        for framework in ("QBCore", "Qbox", "Standalone"):
+            with self.subTest(framework=framework):
+                self.assertEqual(head(framework),
+                                 f"Fixed by RP Forge ScriptForge (Fix my script) — a {framework} resource.")
 
 
 class ReadmeAuditRegressionTest(unittest.TestCase):

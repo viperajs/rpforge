@@ -755,10 +755,12 @@ def build_fix_notes(
     """The notes a fixed resource carries (RPFORGE_FIX.md at its root): the
     error, what was wrong, what changed, the per-file diffs and the automated
     checks. Never README.md — a fixed resource may have its own."""
+    # ESX is said letter by letter: "an ESX resource".
+    article = "an" if (framework or "")[:1].upper() in ("A", "E", "I", "O", "U") else "a"
     lines: "list[str]" = [
         f"# {title or 'Fixed resource'}",
         "",
-        f"Fixed by RP Forge ScriptForge (Fix my script) — a {framework} resource.",
+        f"Fixed by RP Forge ScriptForge (Fix my script) — {article} {framework} resource.",
         "",
     ]
     error = [line.rstrip() for line in (error_text or "").strip().splitlines()]
