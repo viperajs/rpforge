@@ -128,7 +128,9 @@ def _content_problem(name: str, content: str) -> "Optional[FixInputError]":
 
 
 def _kb(n: int) -> str:
-    return f"{n / 1000:.0f} KB" if n >= 1000 else f"{n} B"
+    # Rounded up: a size over a cap must never read as the cap ("has 250 KB of
+    # code. Fix takes up to 250 KB" for 250 001 B). lib/fix.ts sizeText agrees.
+    return f"{(n + 999) // 1000} KB" if n >= 1000 else f"{n} B"
 
 
 def prepare_fix_files(files: "list[dict]", other_files: "Iterable[str]" = ()) -> PreparedFix:

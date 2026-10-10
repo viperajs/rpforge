@@ -7,7 +7,7 @@ import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '..
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
 import {
   FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
-  readFixZip, type FixSource,
+  readFixZip, sizeText, type FixSource,
 } from '../../lib/fix';
 import {
   IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, formatBytes, screenshotProblem,
@@ -407,7 +407,7 @@ export default function Composer(p: Props) {
 
   const fixSummary = fixSource && (
     <>
-      {fixSource.files.length} code file{fixSource.files.length === 1 ? '' : 's'} sent ({Math.max(1, Math.round(fixSource.codeBytes / 1000))} KB)
+      {fixSource.files.length} code file{fixSource.files.length === 1 ? '' : 's'} sent ({sizeText(fixSource.codeBytes)})
       {fixSource.otherFiles.length > 0 && <> · {fixSource.otherFiles.length} other file{fixSource.otherFiles.length === 1 ? '' : 's'} kept as they are</>}
     </>
   );

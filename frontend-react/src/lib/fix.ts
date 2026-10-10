@@ -173,7 +173,9 @@ export function encodeText(text: string, encoding: string = 'utf-8'): Uint8Array
 
 export const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
-const kb = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} KB` : `${n} B`);
+// Rounded up: a size over a limit must never read as the limit (250 001 B as
+// "250 KB … up to 250 KB"). Backend fix_input._kb agrees.
+export const sizeText = (n: number) => (n >= 1000 ? `${Math.ceil(n / 1000)} KB` : `${n} B`);
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 
 function checkSize(files: FixFile[]): number {
@@ -189,9 +191,9 @@ function checkSize(files: FixFile[]): number {
   const sizes = files.map((f) => ({ name: f.name, size: utf8Length(f.content) }));
   const total = sizes.reduce((sum, f) => sum + f.size, 0);
   if (total > FIX_MAX_CODE_BYTES) {
-    const biggest = [...sizes].sort((a, b) => b.size - a.size).slice(0, 3).map((f) => `${f.name} (${kb(f.size)})`);
+    const biggest = [...sizes].sort((a, b) => b.size - a.size).slice(0, 3).map((f) => `${f.name} (${sizeText(f.size)})`);
     throw new FixInputError(
-      `This resource has ${kb(total)} of code. Fix takes up to ${kb(FIX_MAX_CODE_BYTES)} — leave out files that `
+      `This resource has ${sizeText(total)} of code. Fix takes up to ${sizeText(FIX_MAX_CODE_BYTES)} — leave out files that `
       + `have nothing to do with the error and try again. Biggest: ${biggest.join(', ')}.`, 'too_large');
   }
   return total;

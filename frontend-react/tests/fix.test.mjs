@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import {
   ESCROW_MESSAGE, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FixInputError, assembleFixedZip, binaryProblem,
   classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice, parsePastedFiles,
-  readFixZip, staleFixedFiles,
+  readFixZip, sizeText, staleFixedFiles,
 } from '../src/lib/fix.ts';
 
 // Fix my script, the browser half (src/lib/fix.ts): reading the zip, what is
@@ -64,6 +64,19 @@ test('code over 250 KB is refused and the biggest files are named', async () => 
   const exact = 'y'.repeat(FIX_MAX_CODE_BYTES - new TextEncoder().encode(MANIFEST).length);
   const ok = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': exact }), 'x.zip');
   assert.equal(ok.codeBytes, FIX_MAX_CODE_BYTES);
+});
+
+test('a size over a limit never reads as the limit', async () => {
+  // Rounded to the nearest KB, 250 001..250 499 B read "has 250 KB of code.
+  // Fix takes up to 250 KB": a refusal that gave no reason.
+  const over = 'y'.repeat(FIX_MAX_CODE_BYTES + 1 - new TextEncoder().encode(MANIFEST).length);
+  await assert.rejects(readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': over }), 'x.zip'),
+    (e) => e.code === 'too_large' && /has 251 KB of code\. Fix takes up to 250 KB/.test(e.message));
+  // The composer's "code files sent (… KB)" sits next to the price, whose
+  // brackets end at 60 KB and 250 KB.
+  assert.equal(sizeText(60_000), '60 KB');
+  assert.equal(sizeText(60_001), '61 KB');
+  assert.equal(sizeText(812), '812 B');
 });
 
 test('Asset Escrow is refused with its message, whatever form it takes', async () => {

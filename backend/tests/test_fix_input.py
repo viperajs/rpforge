@@ -113,6 +113,24 @@ class SizeCapTest(unittest.TestCase):
         self.assertIn("250 KB", str(ctx.exception))
         self.assertIn("a.lua", str(ctx.exception))      # names the biggest files
 
+    def test_a_size_over_a_cap_never_reads_as_the_cap(self):
+        # Rounded to the nearest KB, 250 001..250 500 B read "has 250 KB of
+        # code. Fix takes up to 250 KB": a refusal that gave no reason.
+        cap = fix_input.MAX_CODE_BYTES
+        for over in (1, 499, 500, 999):
+            with self.assertRaises(FixInputError, msg=over) as ctx:
+                prepare_fix_files([f("a.lua", "a" * cap), f("b.lua", "b" * over)], [])
+            self.assertIn("has 251 KB of code. Fix takes up to 250 KB", str(ctx.exception), over)
+            self.assertIn("a.lua (250 KB)", str(ctx.exception), over)     # an exact KB stays as it is
+        # The file paths' own cap is worded the same way.
+        names = [f"{i:03d}/" + "p" * 280 + ".lua" for i in range(80)]      # 80 × (288 + 12) = 24 000
+        names[0] = "x" + names[0]
+        files = [f(n, "x") for n in names]
+        self.assertEqual(sum(len(n) + fix_input.HEADER_OVERHEAD_BYTES for n in names), 24_001)
+        with self.assertRaises(FixInputError) as ctx:
+            prepare_fix_files(files, [])
+        self.assertIn("add up to 25 KB — Fix takes up to 24 KB", str(ctx.exception))
+
     def test_size_is_utf8_bytes_not_characters(self):
         prepared = prepare_fix_files([f("a.lua", "ж" * 10)], [])
         self.assertEqual(prepared.code_bytes, 20)
