@@ -58,7 +58,9 @@ export const creditsText = (n: number) => `${n} ${n === 1 ? 'credit' : 'credits'
 
 // The Plan step hides the lines a plan carries for the build and reads the
 // framework it is written for (lib/plan.ts).
-export { joinPlan, planCardEditing, planFrameworkConflict, planTurn, splitPlan } from './plan';
+export {
+  activePlanId, joinPlan, planCardEditing, planControls, planFrameworkConflict, planTurn, splitPlan,
+} from './plan';
 
 const LAST_FRAMEWORK_KEY = 'rpforge_last_framework';
 

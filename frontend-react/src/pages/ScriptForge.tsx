@@ -24,8 +24,8 @@ import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
 import {
-  EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, planTurn, readLastFramework, saveLastFramework,
-  usePlanStatus, useTiers,
+  EXAMPLES, SCRIPT_TIERS, activePlanId, creditsText, errorMessage, planControls, planTurn, readLastFramework,
+  saveLastFramework, usePlanStatus, useTiers,
 } from '../lib/scriptforge';
 
 type Tier = (typeof SCRIPT_TIERS)[number];
@@ -102,6 +102,9 @@ export default function ScriptForge() {
   const short = !!token && credits !== null && cost !== null && !covers(credits, trial, cost, trialOk);
   const switchTo = short && tiers ? affordableTier(
     Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k]).map((k) => [k, tiers[k]])), credits, trial) : null;
+  const controls = planControls({
+    busy, running, priced: cost !== null, short, mode, planOn, planWaiting: activePlanId(messages) !== null,
+  });
 
   useEffect(() => { saveLastFramework(framework); }, [framework]);
 
@@ -375,7 +378,7 @@ export default function ScriptForge() {
         To generate or convert, pick a credit pack; credits never expire. <Link to="/pricing" className="link">See pricing</Link>
       </span>
     </div>
-  ) : short && mode === 'build' && !planOn ? (
+  ) : controls.shortNote ? (
     <div className="notice notice-warn">
       <Icon name="credits" />
       <span>
@@ -487,7 +490,8 @@ export default function ScriptForge() {
                     framework,
                     onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
                     generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
-                    canGenerate: !busy && !running && cost !== null && !short,
+                    canGenerate: controls.canGenerate,
+                    canEdit: controls.canEdit,
                     onGenerate: generateFromPlan,
                     onEdit: onPlanEdit,
                   }}

@@ -1,3 +1,5 @@
+import type { ChatMessage } from './chat';
+
 /** The Plan step: the lines a planner prompt carries for the build rather than
  * for the user are hidden and sent back unchanged when the user edits it.
  * Pure, so tests/plan.test.mjs can run it. */
@@ -88,4 +90,31 @@ export function planCardEditing(editing: boolean, active: boolean): boolean {
  * than the stored plan, which dropped the edit without a word. */
 export function planTurn(text: string, edited?: string): { action: 'plan'; text: string; plan?: string } {
   return edited ? { action: 'plan', text, plan: edited } : { action: 'plan', text };
+}
+
+/** The plan Generate builds: the newest plan with nothing built from it yet
+ * (no build after it, nor one still running), or null. */
+export function activePlanId(messages: Pick<ChatMessage, 'id' | 'role' | 'kind'>[]): number | null {
+  const last = messages.reduce((acc, m, i) => (m.role === 'assistant' && m.kind === 'plan' ? i : acc), -1);
+  if (last < 0 || messages.slice(last + 1).some((m) => m.kind === 'build' || m.kind === 'pending')) return null;
+  return messages[last].id;
+}
+
+/** What the active plan's buttons allow, and whether the page shows its note on
+ * a balance short of the picked tier (the price, the balance, a one-click
+ * "Use <tier>" switch — lib/credits affordableTier — and Buy credits).
+ * `planWaiting`: a plan card is waiting for Generate (activePlanId). Editing a
+ * plan is free, so a short balance locks Generate only, and the note shows
+ * while the next message builds (Plan off) or a plan card waits, Plan on too:
+ * until 2026-10-10 Plan on hid it and locked Edit as well, two grey buttons
+ * and no word why. */
+export function planControls(s: {
+  busy: boolean; running: boolean; priced: boolean; short: boolean;
+  mode: string; planOn: boolean; planWaiting: boolean;
+}): { canGenerate: boolean; canEdit: boolean; shortNote: boolean } {
+  return {
+    canGenerate: !s.busy && !s.running && s.priced && !s.short,
+    canEdit: !s.busy && !s.running,
+    shortNote: s.short && s.mode === 'build' && (!s.planOn || s.planWaiting),
+  };
 }

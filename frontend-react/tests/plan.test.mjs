@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinPlan, planCardEditing, planFrameworkConflict, planTurn, splitPlan, statedFramework } from '../src/lib/plan.ts';
+import {
+  activePlanId, joinPlan, planCardEditing, planControls, planFrameworkConflict, planTurn, splitPlan, statedFramework,
+} from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
 // not for the user, are hidden and sent back unchanged.
@@ -131,4 +133,39 @@ test('a change typed while editing the plan carries the edit', () => {
     { action: 'plan', text: 'make the alert chance configurable', plan: edited });
   assert.deepEqual(planTurn('make the alert chance configurable'),
     { action: 'plan', text: 'make the alert chance configurable' });   // nothing edited
+});
+
+test('the plan Generate builds is the newest one nothing was built from', () => {
+  const msg = (id, role, kind) => ({ id, role, kind });
+  const plan = [msg(1, 'user', 'text'), msg(2, 'assistant', 'plan')];
+  assert.equal(activePlanId(plan), 2);
+  assert.equal(activePlanId([...plan, msg(3, 'user', 'text'), msg(4, 'assistant', 'plan')]), 4);
+  assert.equal(activePlanId([...plan, msg(3, 'assistant', 'error')]), 2);          // a failed build
+  assert.equal(activePlanId([...plan, msg(3, 'user', 'plan'), msg(4, 'assistant', 'pending')]), null);
+  assert.equal(activePlanId([...plan, msg(3, 'user', 'plan'), msg(4, 'assistant', 'build')]), null);
+  assert.equal(activePlanId([msg(1, 'user', 'plan'), msg(2, 'assistant', 'build')]), null);
+  assert.equal(activePlanId([]), null);
+});
+
+// With Plan on and a tier the balance can't pay, the plan card's Generate and
+// Edit were both disabled and the page hid its short-balance note, the one
+// with the "Use <tier>" switch: two grey buttons and no word why.
+test('a balance short of the tier locks Generate only, and the note says why', () => {
+  const state = { busy: false, running: false, priced: true, short: true, mode: 'build', planOn: true, planWaiting: true };
+  assert.deepEqual(planControls(state), { canGenerate: false, canEdit: true, shortNote: true });
+  assert.deepEqual(planControls({ ...state, planOn: false }), { canGenerate: false, canEdit: true, shortNote: true });
+  // Planning in a thread with no plan waiting is free: no note.
+  assert.equal(planControls({ ...state, planWaiting: false }).shortNote, false);
+  assert.equal(planControls({ ...state, planOn: false, planWaiting: false }).shortNote, true);  // the next message builds
+  // Convert and Fix price their own tiers; the note is about the build's.
+  assert.equal(planControls({ ...state, mode: 'fix' }).shortNote, false);
+  assert.deepEqual(planControls({ ...state, short: false }), { canGenerate: true, canEdit: true, shortNote: false });
+  // Mid-stream, or with a build still running, neither button works.
+  for (const busy of [{ busy: true }, { running: true }]) {
+    const c = planControls({ ...state, short: false, ...busy });
+    assert.equal(c.canGenerate, false);
+    assert.equal(c.canEdit, false);
+  }
+  // Prices not loaded yet: Generate waits for them, editing doesn't.
+  assert.deepEqual(planControls({ ...state, short: false, priced: false }), { canGenerate: false, canEdit: true, shortNote: false });
 });

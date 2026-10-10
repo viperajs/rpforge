@@ -5,7 +5,7 @@ import FixCard from './FixCard';
 import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { withoutScreenshotNames } from '../../lib/images';
-import { joinPlan, planCardEditing, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
+import { activePlanId, joinPlan, planCardEditing, planFrameworkConflict, splitPlan } from '../../lib/scriptforge';
 import { scrollKey } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
@@ -15,6 +15,8 @@ export interface PlanActions {
   /** "Generate · 1 credit" — the price is the selected tier's. */
   generateLabel: string;
   canGenerate: boolean;
+  /** Editing a plan is free: a balance short of the tier never locks it. */
+  canEdit: boolean;
   /** Generate the plan as it is, or as the user edited it. */
   onGenerate: (editedPlan?: string) => void;
   /** The plan as the user is editing it (undefined when unchanged): a change
@@ -34,9 +36,7 @@ interface Props {
  * from it yet gets Generate / Edit. */
 export default function MessageList({ messages, stream, actions, resourceTitle }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
-  const lastPlanIdx = messages.reduce((acc, m, i) => (m.role === 'assistant' && m.kind === 'plan' ? i : acc), -1);
-  const builtAfter = lastPlanIdx >= 0 && messages.slice(lastPlanIdx + 1).some((m) => m.kind === 'build' || m.kind === 'pending');
-  const activePlanId = lastPlanIdx >= 0 && !builtAfter ? messages[lastPlanIdx].id : null;
+  const activeId = activePlanId(messages);
   const end = scrollKey(messages, stream);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function MessageList({ messages, stream, actions, resourceTitle }
           key={m.id}
           m={m}
           prev={messages[i - 1]}
-          actions={m.id === activePlanId ? actions : null}
+          actions={m.id === activeId ? actions : null}
           resourceTitle={resourceTitle}
         />
       ))}
@@ -207,7 +207,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
               {editor ? (
                 <button type="button" className="btn-ghost btn-sm" onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
               ) : (
-                <button type="button" className="btn-ghost btn-sm" disabled={!actions.canGenerate} onClick={() => setEditing(true)}>
+                <button type="button" className="btn-ghost btn-sm" disabled={!actions.canEdit} onClick={() => setEditing(true)}>
                   <Icon name="pencil" /> Edit
                 </button>
               )}
