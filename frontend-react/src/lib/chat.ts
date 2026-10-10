@@ -216,24 +216,7 @@ export async function zipToBlocks(file: File): Promise<{ code: string; count: nu
   return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
 }
 
-// A '=== name ===' header line (optionally inside a comment) followed by a
-// newline starts a file block — backend ai_generator._FILE_BLOCK_RE, which the
-// server runs on the TRIMMED code. Horizontal whitespace only and a name that
-// starts and ends on a non-space keep it linear: the old `\s*[^\n=]+\s*` form
-// took seconds per keystroke on a '===' line followed by a long run of spaces.
-const FILE_HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?[ \t]*===[ \t]*[^\s=](?:[^\n=]*[^\s=])?[ \t]*===[^\n]*\n/gm;
-
-export function countFileBlocks(text: string): number {
-  return (text.trim().match(FILE_HEADER_RE) || []).length;
-}
-
-/** The converter's price tier for `code` — backend main._convert_tier: a whole
- * resource (2+ file blocks) is Advanced, a single file Standard. The button
- * shows this price and sends it as expected_credits, so a disagreement is
- * refused by the server instead of charged. */
-export function convertTier(code: string): 'standard' | 'advanced' {
-  return countFileBlocks(code) >= 2 ? 'advanced' : 'standard';
-}
+export { convertTier, countFileBlocks } from './convertBlocks';
 
 /** A message that exists only in the browser (optimistic user text, or an
  * error the server never saw). Negative ids never collide with real ones. */

@@ -1573,13 +1573,43 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
 _MULTI_FILE_MIN_BLOCKS = 2
 
 
+# A convert request's own files: '=== name ===' blocks, as the browser joins a
+# zip's files (lib/chat.ts zipToBlocks) or as the user pastes them. Unlike the
+# model's output, only a header that names a file starts a block — a Lua file's
+# section comments ('-- === Config ===') are its code — and a block is the
+# user's text as sent: no INSTALLATION split, no markdown cleanup (a README
+# keeps its '## Installation', fences and rules). lib/convertBlocks.ts counts
+# the same headers for the price the button shows.
+_CONVERT_HEADER_RE = re.compile(
+    rf"^{_DELIM_PREFIX}==={_HWS}([^\s=][^\n=]*\.[A-Za-z0-9]{{1,8}}){_HWS}===[^\n]*\n", re.MULTILINE)
+
+
+def _convert_blocks(code: str) -> "list[tuple[str, str]]":
+    heads = list(_CONVERT_HEADER_RE.finditer(code))
+    return [(m.group(1).strip(), code[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(code)])
+            for i, m in enumerate(heads)]
+
+
 def _detect_convert_files(code: str) -> "list[dict]":
     """Parse a paste in ScriptForge's '=== filename ===' delimited format.
     Returns [] when the input has fewer than _MULTI_FILE_MIN_BLOCKS blocks —
     that's single-file conversion, handled by the legacy code path unchanged."""
-    if len(_FILE_BLOCK_RE.findall(code)) < _MULTI_FILE_MIN_BLOCKS:
+    blocks = _convert_blocks(code)
+    if len(blocks) < _MULTI_FILE_MIN_BLOCKS:
         return []
-    files = parse_script_output(code)[0]
+    files: "list[dict]" = []
+    by_name: "dict[str, dict]" = {}
+    for name, content in blocks:
+        content = content.strip("\r\n")  # the blank line the blocks are joined with
+        if not content.strip():
+            continue
+        if name.lower() in by_name:      # a paste that names a file twice: one file
+            by_name[name.lower()]["content"] += "\n\n" + content
+            continue
+        entry = {"name": name, "language": _EXT_LANG.get(name.rsplit(".", 1)[-1].lower(), "lua"),
+                 "content": content}
+        by_name[name.lower()] = entry
+        files.append(entry)
     # A zip wrapped in a folder ('qb-lab/fxmanifest.lua', ...) must reach the
     # model — and the fxmanifest-keyed completeness checks on its output — as
     # a root-level resource. Otherwise _incomplete_reasons finds no
