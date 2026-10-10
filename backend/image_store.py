@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 from sqlalchemy.orm import Session
 
 from image_upload import ProcessedImage
@@ -132,16 +132,17 @@ def claim(db: Session, user_id: int, image_ids: "Iterable[int]", conversation_id
 
 
 def attach(db: Session, rows: "list[UploadedImage]", conversation_id: int, message_id: int) -> int:
-    """Put the images on the message they were sent with — never one already
-    sent with another message, or taken by another conversation's turn.
-    Returns how many."""
+    """Put the images on the message they were sent with, each at its place in
+    `rows` (the turn's image_ids order) — never one already sent with another
+    message, or taken by another conversation's turn. Returns how many."""
     ids = [r.id for r in rows]
     if not ids:
         return 0
     count = (db.query(UploadedImage)
              .filter(UploadedImage.id.in_(ids), UploadedImage.message_id.is_(None),
                      or_(UploadedImage.conversation_id.is_(None), UploadedImage.conversation_id == conversation_id))
-             .update({UploadedImage.conversation_id: conversation_id, UploadedImage.message_id: message_id},
+             .update({UploadedImage.conversation_id: conversation_id, UploadedImage.message_id: message_id,
+                      UploadedImage.position: case({i: n for n, i in enumerate(ids)}, value=UploadedImage.id)},
                      synchronize_session=False))
     db.commit()
     return count
@@ -162,14 +163,16 @@ def release(db: Session, rows: "list[UploadedImage]", conversation_id: int) -> N
 def images_for_turn(db: Session, msgs, now: Optional[datetime] = None) -> "list[UploadedImage]":
     """The screenshots a plan or build in this thread uses: those sent with the
     user's messages since the thread's last delivered build, still there, the
-    newest MAX_IMAGES_PER_MESSAGE, oldest first."""
+    newest MAX_IMAGES_PER_MESSAGE, oldest message first and each message's in
+    the order they were attached (never by id: see UploadedImage.position)."""
     last_build = max((i for i, m in enumerate(msgs) if m.role == "assistant" and m.kind == "build"
                       and m.generation_id), default=-1)
     message_ids = [m.id for m in msgs[last_build + 1:] if m.role == "user"]
     if not message_ids:
         return []
     rows = (_live(db.query(UploadedImage).filter(UploadedImage.message_id.in_(message_ids)), _now(now))
-            .order_by(UploadedImage.id.desc()).limit(MAX_IMAGES_PER_MESSAGE).all())
+            .order_by(UploadedImage.message_id.desc(), UploadedImage.position.desc(), UploadedImage.id.desc())
+            .limit(MAX_IMAGES_PER_MESSAGE).all())
     return list(reversed(rows))
 
 
@@ -224,14 +227,15 @@ def serialize(row, now: Optional[datetime] = None, present: Optional[bool] = Non
 
 
 def by_message(db: Session, message_ids: "Iterable[int]", now: Optional[datetime] = None) -> "dict[int, list[dict]]":
-    """The screenshots of each message, without loading their bytes."""
+    """The screenshots of each message, in the order they were attached,
+    without loading their bytes."""
     ids = list(message_ids or [])
     if not ids:
         return {}
     out: "dict[int, list[dict]]" = {}
     rows = (db.query(UploadedImage.id, UploadedImage.message_id, UploadedImage.media_type, UploadedImage.width,
                      UploadedImage.height, UploadedImage.expires_at, UploadedImage.data.isnot(None).label("present"))
-            .filter(UploadedImage.message_id.in_(ids)).order_by(UploadedImage.id).all())
+            .filter(UploadedImage.message_id.in_(ids)).order_by(UploadedImage.position, UploadedImage.id).all())
     for row in rows:
         out.setdefault(row.message_id, []).append(serialize(row, now, present=row.present))
     return out

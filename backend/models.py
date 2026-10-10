@@ -240,7 +240,8 @@ class UploadedImage(Base):
     while no generation used it, and IMAGE_TTL_AFTER_USE after the last
     generation that used it finished (image_store). The row stays so the chat
     can say a screenshot was there. Attached to the user message it was sent
-    with (`message_id`). Brand-new table — created by create_all, no migration.
+    with (`message_id`) at its place in that turn's image_ids (`position`).
+    Created by create_all; `position` came later (_migrate_uploaded_image_position).
     `data` is deferred: checking, attaching or listing images never reads it."""
     __tablename__ = "uploaded_images"
 
@@ -253,6 +254,11 @@ class UploadedImage(Base):
     data = deferred(Column(LargeBinary, nullable=True))
     conversation_id = Column(Integer, nullable=True, index=True)
     message_id = Column(Integer, nullable=True, index=True)
+    # Its place (0, 1) in the turn's image_ids — the order the user attached
+    # them. Ids are given as uploads finish, and the browser shrinks a big
+    # screenshot first, so the one attached first can get the higher id.
+    # NULL on rows sent before the column (they keep their id order).
+    position = Column(Integer, nullable=True)
     generation_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
@@ -463,6 +469,23 @@ def create_tables():
     _migrate_trial_credits(engine)
     _migrate_admin_audit(engine)
     _migrate_generation_images(engine)
+    _migrate_uploaded_image_position(engine)
+
+
+def _migrate_uploaded_image_position(target_engine):
+    """Additive migration (2026-10-10): `position` on a pre-existing
+    uploaded_images table. Added only if absent, so safe to re-run; rows sent
+    before it read NULL and keep their id order."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "uploaded_images" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("uploaded_images")]
+    if "position" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE uploaded_images ADD COLUMN position INTEGER"))
 
 
 def _migrate_generation_images(target_engine):

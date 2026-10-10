@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 from sqlalchemy import create_engine
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -40,7 +41,7 @@ import main
 import rate_limit
 from auth import get_current_user
 from image_upload import ImageRejected, process_image
-from models import Base, ChatMessage, Generation, UploadedImage, User, get_db
+from models import Base, ChatMessage, Generation, UploadedImage, User, _migrate_uploaded_image_position, get_db
 from stream_client import FakeAnthropic, FakeMessageStream
 
 
@@ -1321,6 +1322,28 @@ class ChatTurnTest(ImageApiBase):
         self.assertEqual(thread["messages"][0]["images"][0]["id"], image_id)
         self.assertTrue(thread["messages"][0]["images"][0]["available"])
 
+    def test_two_screenshots_keep_the_order_they_were_attached_in(self):
+        """The page uploads a screenshot once the browser has shrunk it, so the
+        one attached first can finish (and get its id) second. The user's
+        words say "the first" and "the second": the model and the thread get
+        them in the order image_ids lists them, not by id."""
+        for action, extra in (("plan", {}), ("build", {"expected_credits": 1})):
+            with self.subTest(action=action):
+                self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+                uploaded_first = self.upload(picture("PNG", size=(800, 600))).json()["id"]
+                attached_first = self.upload(picture("PNG", size=(1200, 700))).json()["id"]
+                sent = [attached_first, uploaded_first]
+                r = self.send(action=action, text="The first screenshot is the menu, the second the cart",
+                              image_ids=sent, **extra)
+                self.assertEqual(r.status_code, 200, r.text)
+                id_of = {self.db.get(UploadedImage, i).data: i for i in sent}
+                self.assertEqual([id_of[img["data"]] for img in self.turns.calls[-1][1]], sent)   # the model's order
+                thread = self.client.get(f"/chat/conversations/{self.cid}").json()
+                self.assertEqual([img["id"] for img in thread["messages"][0]["images"]], sent)    # the bubble's
+                if action == "plan":
+                    self.send(action="build", expected_credits=1)              # Generate on the plan card
+                    self.assertEqual([id_of[img["data"]] for img in self.turns.calls[-1][1]], sent)
+
     def test_a_screenshot_needs_words_with_it(self):
         image_id = self.upload().json()["id"]
         r = self.send(action="build", text="a shop", image_ids=[image_id], expected_credits=1)
@@ -1601,6 +1624,45 @@ class FakeServerTest(ImageApiBase):
             ok = self.send(action="build", text="A lab UI like this: process and pack", image_ids=[image_id],
                            fresh=True, expected_credits=1)
             self.assertEqual(ok["type"], "done", ok)
+
+
+class PositionMigrationTest(unittest.TestCase):
+    """`position` (the order a turn's image_ids listed its screenshots) came
+    after the table: a database made before it gets the column, and the rows
+    sent before it keep their id order."""
+
+    def _legacy_engine(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        with engine.begin() as conn:
+            conn.execute(sa_text(
+                "CREATE TABLE uploaded_images (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, "
+                "media_type VARCHAR NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, "
+                "size_bytes INTEGER NOT NULL, data BLOB, conversation_id INTEGER, message_id INTEGER, "
+                "generation_id INTEGER, created_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
+                "deleted_at DATETIME)"))
+            for image_id in (2, 1):
+                conn.execute(sa_text(
+                    "INSERT INTO uploaded_images (id, user_id, media_type, width, height, size_bytes, data, "
+                    "conversation_id, message_id, created_at, expires_at) VALUES "
+                    f"({image_id}, 1, 'image/png', 800, 450, 3, x'010203', 5, 9, '2026-10-09 10:00:00', "
+                    "'2099-01-01 00:00:00')"))
+        return engine
+
+    def test_adds_the_column_and_older_rows_keep_their_id_order(self):
+        engine = self._legacy_engine()
+        _migrate_uploaded_image_position(engine)
+        _migrate_uploaded_image_position(engine)                           # re-run: no "duplicate column"
+        self.assertIn("position", {c["name"] for c in sa_inspect(engine).get_columns("uploaded_images")})
+        db = sessionmaker(bind=engine)()
+        self.assertEqual([i["id"] for i in image_store.by_message(db, [9])[9]], [1, 2])
+        msgs = [SimpleNamespace(id=9, role="user", kind="text", generation_id=None)]
+        self.assertEqual([r.id for r in image_store.images_for_turn(db, msgs)], [1, 2])
+        db.close()
+
+    def test_create_tables_runs_it(self):
+        import inspect as pyinspect
+        import models
+        self.assertIn("_migrate_uploaded_image_position(engine)", pyinspect.getsource(models.create_tables))
 
 
 class ClaimRaceTest(unittest.TestCase):
