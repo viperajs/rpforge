@@ -17,6 +17,9 @@ export interface PlanActions {
   canGenerate: boolean;
   /** Generate the plan as it is, or as the user edited it. */
   onGenerate: (editedPlan?: string) => void;
+  /** The plan as the user is editing it (undefined when unchanged): a change
+   * typed below revises it. Must be stable — the card reports through it. */
+  onEdit: (editedPlan?: string) => void;
 }
 
 interface Props {
@@ -152,6 +155,14 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   // own "Framework:" line decides, as on the server.
   const edited = editor && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
   const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
+  // The page sends the edit with a change typed below; a card that stops being
+  // the active plan, or leaves the page, takes it back.
+  const onEdit = actions?.onEdit;
+  useEffect(() => {
+    if (!onEdit) return;
+    onEdit(edited);
+    return () => onEdit(undefined);
+  }, [onEdit, edited]);
 
   return (
     <div className="chat-row">

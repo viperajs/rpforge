@@ -562,7 +562,8 @@ class ChatSendRequest(BaseModel):
     fresh: bool = False                                             # build: ignore the thread's last build
     # build: the plan exactly as the user edited it (Plan on). It replaces the
     # thread's latest plan as the spec. With Plan off the client sends `text`
-    # instead: the description itself is then the spec.
+    # instead: the description itself is then the spec. On a plan turn it is
+    # the plan as it stands in the editor, which the change in `text` revises.
     plan: Optional[str] = Field(default="", max_length=MAX_PLAN_CHARS)
     # fix: the resource's code files, the names of its other files (assets,
     # SQL… kept as they are, never sent to the model), the console error and
@@ -2200,12 +2201,13 @@ def _own_words(msgs) -> str:
 
 
 def _plan_edits(msgs) -> "list[tuple[str, str]]":
-    """Each plan the user sent — one they edited before building, or a
-    description or change built with Plan off — with the planner's latest plan
-    before it ("" when there is none). What their version adds is theirs; what
-    it kept is the planner's. It is the planner's plan the page edits, even
-    after a failed build of an earlier edit: compared with that edit, a name
-    the planner wrote, edited out then and kept now, counted as the user's."""
+    """Each plan the user sent — one they edited before building or revising
+    it, or a description or change built with Plan off — with the planner's
+    latest plan before it ("" when there is none). What their version adds is
+    theirs; what it kept is the planner's. It is the planner's plan the page
+    edits, even after a failed build of an earlier edit: compared with that
+    edit, a name the planner wrote, edited out then and kept now, counted as
+    the user's."""
     edits, before = [], ""
     for m in msgs:
         if m.kind == "plan":
@@ -2271,6 +2273,13 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
             "limit": limit,
         })
     previous = chat_store.latest_plan(msgs)
+    # A change typed while the plan is being edited revises the edit, recorded
+    # before the change the way _build_spec records an edited plan. Revising
+    # the stored plan instead dropped the edit without a word.
+    edited = (req.plan or "").strip()
+    if not previous or edited == previous.strip():
+        edited = ""
+    previous = edited or previous
     # No previous plan (first message in the thread, or every earlier plan
     # failed) means there is nothing to revise — the CURRENT message is the
     # idea. When a previous plan exists, anchor the idea on the message right
@@ -2290,6 +2299,8 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         _set_title_if_new(conv, text)
+        if edited:
+            chat_store.add_message(db, conv.id, "user", "plan", edited)
         msg = chat_store.add_message(db, conv.id, "user", "text", text)
         image_store.attach(db, new_images, conv.id, msg.id)
     except BaseException:

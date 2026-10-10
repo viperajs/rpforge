@@ -82,3 +82,10 @@ export function planFrameworkConflict(serverFw: string | null | undefined, picke
 export function planCardEditing(editing: boolean, active: boolean): boolean {
   return editing && active;
 }
+
+/** A plan turn sent from the composer. While the active plan is being edited
+ * the edit goes with it: the server revises the edit (and records it) rather
+ * than the stored plan, which dropped the edit without a word. */
+export function planTurn(text: string, edited?: string): { action: 'plan'; text: string; plan?: string } {
+  return edited ? { action: 'plan', text, plan: edited } : { action: 'plan', text };
+}

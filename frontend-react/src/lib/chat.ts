@@ -87,7 +87,8 @@ export interface SendBody {
   expected_credits?: number;
   /** build: start over from the plan instead of editing the last build. */
   fresh?: boolean;
-  /** build: the plan as the user edited it. */
+  /** build: the plan as the user edited it. plan: the plan as it stands in
+   * the editor, which `text` revises. */
   plan?: string;
   /** plan/build: screenshots uploaded to /uploads/images. */
   image_ids?: number[];

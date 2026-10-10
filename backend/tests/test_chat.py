@@ -1732,6 +1732,45 @@ class PlanStepTest(ChatEndpointBase):
         self.assertEqual(fake_plan_ok.calls[-1],
                          {"idea": "drug lab", "previous_plan": "drug lab", "revision": "add police alert"})
 
+    # ── a change typed while the plan is being edited ───────────────────────
+    def test_change_typed_while_editing_revises_the_edit(self):
+        # The page sends the plan as it stands in the editor with a change
+        # typed below: the planner revises the edit, recorded before the change
+        # as a build of an edited plan records it. The stored plan used to be
+        # revised and the edit went nowhere.
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="make the alert chance configurable",
+                                       plan="PLAN v1 with a drying rack"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_plan_ok.calls[-1], {"idea": "drug lab", "previous_plan": "PLAN v1 with a drying rack",
+                                                  "revision": "make the alert chance configurable"})
+        self.assertEqual(fake_plan_ok.classify[-1], ["drug lab", "make the alert chance configurable"])
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual([(m.role, m.kind, m.content) for m in msgs], [
+            ("user", "text", "drug lab"), ("assistant", "plan", "PLAN v1"),
+            ("user", "plan", "PLAN v1 with a drying rack"),
+            ("user", "text", "make the alert chance configurable"),
+            ("assistant", "plan", "PLAN for make the alert chance configurable")])
+        self.assertEqual(chat_store.plan_requests(msgs), ["drug lab", "make the alert chance configurable"])
+        self.assertEqual(main._plan_edits(msgs), [("PLAN v1 with a drying rack", "PLAN v1")])
+        self._assert_untouched()
+
+    def test_unchanged_plan_sent_with_a_change_is_not_recorded(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add a cooldown", plan="PLAN v1"))
+        self.assertEqual(fake_plan_ok.calls[-1]["previous_plan"], "PLAN v1")
+        self.assertEqual([(m.role, m.kind) for m in chat_store.messages_for(self.db, self.cid)],
+                         [("user", "text"), ("assistant", "plan"), ("user", "text"), ("assistant", "plan")])
+
+    def test_refused_change_records_no_edit(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "0"}):
+            r = self.send(action="plan", text="add a cooldown", plan="PLAN v1 with a drying rack")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual([m.kind for m in chat_store.messages_for(self.db, self.cid)], ["text", "plan"])
+
 
 
 class ChatOwnershipTest(ChatEndpointBase):

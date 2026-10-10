@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { joinPlan, planCardEditing, planFrameworkConflict, splitPlan, statedFramework } from '../src/lib/plan.ts';
+import { joinPlan, planCardEditing, planFrameworkConflict, planTurn, splitPlan, statedFramework } from '../src/lib/plan.ts';
 
 // The Plan step (src/lib/plan.ts): the lines a plan carries for the build,
 // not for the user, are hidden and sent back unchanged.
@@ -120,4 +120,15 @@ test('only the plan Generate builds is an editor', () => {
   assert.equal(planCardEditing(false, true), false);
   assert.equal(planCardEditing(true, false), false);    // built from, or superseded
   assert.equal(planCardEditing(false, false), false);
+});
+
+// A change typed below while the plan is being edited revises the edit: the
+// plan turn carries it (the server records it before the change). It used to
+// send the change alone, so the stored plan was revised and the edit dropped.
+test('a change typed while editing the plan carries the edit', () => {
+  const edited = joinPlan(`${BODY}\n- A drying rack station`, TAIL);
+  assert.deepEqual(planTurn('make the alert chance configurable', edited),
+    { action: 'plan', text: 'make the alert chance configurable', plan: edited });
+  assert.deepEqual(planTurn('make the alert chance configurable'),
+    { action: 'plan', text: 'make the alert chance configurable' });   // nothing edited
 });

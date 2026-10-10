@@ -24,7 +24,7 @@ import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
 import {
-  EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
+  EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, planTurn, readLastFramework, saveLastFramework,
   usePlanStatus, useTiers,
 } from '../lib/scriptforge';
 
@@ -88,6 +88,10 @@ export default function ScriptForge() {
   const activeIdRef = useRef<number | null>(null);
   // Synchronous double-submit guard for the moment before `streamKind` renders.
   const inFlight = useRef(false);
+  // The active plan as the user is editing it, if they changed it: a change
+  // typed with Plan on revises it (lib/plan.ts planTurn).
+  const planEdit = useRef<string | undefined>(undefined);
+  const onPlanEdit = useCallback((edited?: string) => { planEdit.current = edited; }, []);
 
   const running = messages.some((m) => m.kind === 'pending');
   const hasBuild = messages.some((m) => m.kind === 'build');
@@ -328,7 +332,7 @@ export default function ScriptForge() {
     };
     const shots = imageIds.length ? ` + ${imageIds.length} screenshot${imageIds.length === 1 ? '' : 's'}` : '';
     if (planOn) {
-      return run({ action: 'plan', text: message, ...images },
+      return run({ ...planTurn(message, planEdit.current), ...images },
         { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
     return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images },
@@ -485,6 +489,7 @@ export default function ScriptForge() {
                     generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
                     canGenerate: !busy && !running && cost !== null && !short,
                     onGenerate: generateFromPlan,
+                    onEdit: onPlanEdit,
                   }}
                 />
                 {creditNote && !busy && <div className="chat-messages !pt-0">{creditNote}</div>}
