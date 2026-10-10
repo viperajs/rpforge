@@ -328,6 +328,12 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix, other_files: "Iterable
                               "line.")
             continue
         for n, edit in enumerate(block.edits, 1):
+            # A REPLACE line that is a marker: the edit before it lost its
+            # >>>>>>> REPLACE, and the next edit's markers became its code.
+            if _MARKER_LINE_RE.search(edit.replace):
+                errors.append(f"SEARCH block {n} for {name} has SEARCH/REPLACE marker lines in its replacement — "
+                              "end every edit with its own >>>>>>> REPLACE line.")
+                continue
             result, problem = _apply_edit(text, edit)
             if problem:
                 errors.append(f"SEARCH block {n} for {name} {problem}.")

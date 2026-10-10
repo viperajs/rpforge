@@ -179,6 +179,21 @@ class ApplyTest(unittest.TestCase):
         self.assertIn("marker lines", applied.errors[0])
         self.assertEqual(applied.added, [])
 
+    def test_an_edit_missing_its_replace_marker_never_writes_marker_lines(self):
+        """An answer that forgot one >>>>>>> REPLACE between two edits carried the
+        second edit's <<<<<<< SEARCH and ======= lines into the first edit's
+        replacement: it applied without an error, and an HTML or CSS file (no
+        syntax check) would have shipped with conflict markers in it."""
+        page = "<div>a</div>\n<p>x</p>\n"
+        files = [{"name": "html/index.html", "content": page, "encoding": "utf-8"}]
+        text = ("=== html/index.html ===\n<<<<<<< SEARCH\n<div>a</div>\n=======\n<div>b</div>\n"
+                "<<<<<<< SEARCH\n<p>x</p>\n=======\n<p>y</p>\n>>>>>>> REPLACE\n")
+        applied = apply_fix(files, parse_fix_response(text))
+        self.assertEqual(len(applied.errors), 1, applied.errors)
+        self.assertIn("REPLACE", applied.errors[0])
+        self.assertEqual(applied.changed, [])
+        self.assertEqual(applied.files[0]["content"], page)
+
     def test_a_new_file_may_not_take_the_name_of_a_file_that_was_not_sent(self):
         text = "=== html/app.js ===\nconsole.log('rebuilt');\n"
         applied = apply_fix(originals(), parse_fix_response(text), other_files=["html/App.js", "stream/car.ytd"])
