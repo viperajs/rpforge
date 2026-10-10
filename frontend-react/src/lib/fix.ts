@@ -356,14 +356,80 @@ export async function zipBlob(zip: JSZip): Promise<Blob> {
   return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
 }
 
+// Python's str.splitlines(), which numbers the lines of the server's diffs.
+const LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
+const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+
+/** A file's lines as the server diffs them (fix_edits.split_conventions): no
+ * BOM, CRLF read as LF. */
+function diffLines(text: string): string[] {
+  const lines = (text.startsWith('\ufeff') ? text.slice(1) : text).replace(/\r\n/g, '\n').split(LINE_BREAK_RE);
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+/** The lines a file had before its fix: the change's unified diff applied
+ * backwards to the fixed file. Null when that can't be read back — a diff cut
+ * short (the server caps them), or one that doesn't fit the file. */
+function linesBeforeFix(fixed: string[], diff: string): string[] | null {
+  const out: string[] = [];
+  let at = 0;
+  let inHunk = false;
+  for (const line of diff ? diff.split('\n') : []) {
+    const hunk = HUNK_RE.exec(line);
+    if (hunk) {
+      // '+c,0' is an empty range: the hunk sits after line c.
+      const start = hunk[2] === '0' ? Number(hunk[1]) : Number(hunk[1]) - 1;
+      if (start < at || start > fixed.length) return null;
+      for (; at < start; at += 1) out.push(fixed[at]);
+      inHunk = true;
+    } else if (!inHunk) {
+      continue;                                       // the --- / +++ header
+    } else if (line[0] === ' ' || line[0] === '+') {
+      if (fixed[at] !== line.slice(1)) return null;
+      if (line[0] === ' ') out.push(line.slice(1));
+      at += 1;
+    } else if (line[0] === '-') {
+      out.push(line.slice(1));
+    } else {
+      return null;                                    // '… (diff cut here)'
+    }
+  }
+  return [...out, ...fixed.slice(at)];
+}
+
+/** The changed files whose copy in `source` isn't the one that was fixed —
+ * another resource with the same file names, or this one edited since. The
+ * full download replaces each changed file whole, so it would drop that copy's
+ * own lines. A diff that can't be read back isn't judged. */
+export function staleFixedFiles(source: FixSource, result: FixResultFiles): string[] {
+  return result.changes.filter((c) => {
+    if (c.status !== 'modified') return false;
+    const mine = source.files.find((f) => f.name === c.name);
+    const fixed = result.files.find((f) => f.name === c.name);
+    if (!mine || !fixed) return false;
+    const before = linesBeforeFix(diffLines(fixed.content), c.diff);
+    const lines = diffLines(mine.content);
+    return before !== null && (before.length !== lines.length || before.some((line, i) => line !== lines[i]));
+  }).map((c) => c.name);
+}
+
 /** The fixed resource as a zip, rebuilt from the original: every entry the fix
  * didn't change is copied byte for byte (dates and permissions kept), changed
  * files are written in their own encoding, new files and the fix notes are
  * added inside the resource's folder. Throws FixInputError rather than hand
- * back a zip without part of the fix: a changed file that isn't in the zip, or
- * a new one the zip already has. */
+ * back a zip without part of the fix, or with the fix over a file it wasn't
+ * made from: a changed file that isn't in the zip or is another version of it,
+ * or a new one the zip already has. */
 export async function assembleFixedZip(source: FixSource, result: FixResultFiles): Promise<Blob> {
   if (!source.zip) throw new Error('No original zip to rebuild from');
+  const stale = staleFixedFiles(source, result);
+  if (stale.length) {
+    const one = stale.length === 1;
+    throw new FixInputError(`${stale.join(', ')} in this zip ${one ? "isn't" : "aren't"} the version that was fixed, `
+      + `so a full download would lose what is different in ${one ? 'it' : 'them'}. Use "Changed files only" instead.`,
+      'zip_mismatch');
+  }
   const original = await JSZip.loadAsync(await source.zip.arrayBuffer());
   const fixed = new Map(result.files.map((f) => [f.name, f]));
   const changed = new Set(result.changes.filter((c) => c.status === 'modified').map((c) => c.name));

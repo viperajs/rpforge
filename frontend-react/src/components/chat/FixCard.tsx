@@ -9,8 +9,8 @@ import { useToast } from '../../lib/toast';
 import { copyToClipboard, fwClass, safeFilename, saveBlob } from '../../lib/format';
 import { DISCORD_URL } from '../../lib/scriptforge';
 import {
-  assembleFixedZip, codeOnlyZip, encodeText, fixErrorToast, fixSourceFor, readFixZip, rememberFixSource, zipBlob,
-  type FixSource,
+  assembleFixedZip, codeOnlyZip, encodeText, fixErrorToast, fixSourceFor, readFixZip, rememberFixSource,
+  staleFixedFiles, zipBlob, type FixSource,
 } from '../../lib/fix';
 import type { ChatFile, FixInfo } from '../../lib/chat';
 import type { VerificationReport } from '../../lib/verification';
@@ -74,6 +74,15 @@ export default function FixCard({
       if (missing.length) {
         show(`That zip doesn't have ${missing.map((c) => c.name).join(', ')} — is it the resource you fixed?`, 'error',
           'Fix zip: re-attached zip lacks the fixed files');
+        return;
+      }
+      // Same names aren't enough: the download replaces each fixed file whole.
+      const stale = staleFixedFiles(src, result);
+      if (stale.length) {
+        const one = stale.length === 1;
+        show(`${stale.join(', ')} in that zip ${one ? "isn't" : "aren't"} the version you fixed, so the full download `
+          + `would lose what is different in ${one ? 'it' : 'them'}. Add the original ${fix.source_name}, or use `
+          + '"Changed files only".', 'error', 'Fix zip: re-attached zip has other versions of the fixed files');
         return;
       }
       setSource(src);

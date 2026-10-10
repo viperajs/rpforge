@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import {
   ESCROW_MESSAGE, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FixInputError, assembleFixedZip, binaryProblem,
   classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice, parsePastedFiles,
-  readFixZip,
+  readFixZip, staleFixedFiles,
 } from '../src/lib/fix.ts';
 
 // Fix my script, the browser half (src/lib/fix.ts): reading the zip, what is
@@ -142,7 +142,8 @@ test('the fixed zip copies every untouched entry byte for byte', async () => {
       { name: 'shared/new.lua', content: 'Shared = {}\n', encoding: 'utf-8' },
       { name: 'RPFORGE_FIX.md', content: '# Fix\n', encoding: 'utf-8' },
     ],
-    changes: [{ name: 'server.lua', status: 'modified', diff: '', added: 1, removed: 1 },
+    changes: [{ name: 'server.lua', status: 'modified', added: 1, removed: 1,
+      diff: '--- a/server.lua\n+++ b/server.lua\n@@ -1 +1 @@\n-local x = GetCoreObjects()\n+local x = GetCoreObject()' },
       { name: 'shared/new.lua', status: 'added', diff: '', added: 1, removed: 0 }],
     notes_file: 'RPFORGE_FIX.md',
   };
@@ -163,7 +164,8 @@ test('a changed windows-1252 file is written back in windows-1252', async () => 
   const src = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': latin }), 'x.zip');
   const file = src.files.find((f) => f.name === 'client.lua');
   const result = { files: [{ ...file, content: `${file.content}print(1)\n` }],
-    changes: [{ name: 'client.lua', status: 'modified', diff: '', added: 1, removed: 0 }], notes_file: null };
+    changes: [{ name: 'client.lua', status: 'modified', added: 1, removed: 0,
+      diff: '--- a/client.lua\n+++ b/client.lua\n@@ -1 +1,2 @@\n -- \u00e9\n+print(1)' }], notes_file: null };
   const fixed = await JSZip.loadAsync(await (await assembleFixedZip(src, result)).arrayBuffer());
   assert.deepEqual(await fixed.file('qb-shop/client.lua').async('uint8array'),
     new Uint8Array([...latin, 0x70, 0x72, 0x69, 0x6e, 0x74, 0x28, 0x31, 0x29, 0x0a]));
@@ -179,7 +181,8 @@ test('a zip two folders deep without a manifest: the fix lands in the right file
   const result = {
     files: [{ name: 'b/x.lua', content: 'print(10)\n', encoding: 'utf-8' }, { name: 'b/y.lua', content: 'print(2)\n', encoding: 'utf-8' },
       { name: 'b/RPFORGE_FIX.md', content: '# Fix\n', encoding: 'utf-8' }],
-    changes: [{ name: 'b/x.lua', status: 'modified', diff: '', added: 1, removed: 1 }],
+    changes: [{ name: 'b/x.lua', status: 'modified', added: 1, removed: 1,
+      diff: '--- a/b/x.lua\n+++ b/b/x.lua\n@@ -1 +1 @@\n-print(1)\n+print(10)' }],
     notes_file: 'b/RPFORGE_FIX.md',
   };
   const fixed = await JSZip.loadAsync(await (await assembleFixedZip(src, result)).arrayBuffer());
@@ -197,6 +200,56 @@ test('a fix that does not line up with the zip is never downloaded without it', 
   const taken = { files: [{ name: 'html/app.js', content: 'rebuilt()\n' }], notes_file: null,
     changes: [{ name: 'html/app.js', status: 'added', diff: '', added: 1, removed: 0 }] };
   await reject(assembleFixedZip(src, taken), 'zip_mismatch');
+});
+
+test('a zip whose fixed file is not the one that was fixed is refused, not mixed into the download', async () => {
+  // After a reload the card asks for the zip again, and the full download
+  // replaces each fixed file whole. Until 2026-10-10 any zip with the same
+  // file names passed: another resource got this one's manifest, and the
+  // resource edited since lost the edits in the fixed file.
+  const files = { 'fxmanifest.lua': MANIFEST, 'client.lua': 'print(1)\n',
+    'server.lua': '\ufeff-- shop\r\nlocal a = 1\r\nprint(a)\r\n' };
+  const result = { notes_file: null,
+    files: [
+      { name: 'fxmanifest.lua', content: MANIFEST.replace("game 'gta5'\n", "game 'gta5'\nlua54 'yes'\n"), encoding: 'utf-8' },
+      { name: 'client.lua', content: 'print(1)\n', encoding: 'utf-8' },
+      { name: 'server.lua', content: '\ufeff-- shop\r\nlocal a = 1\r\nlocal b = 2\r\nprint(a)\r\n', encoding: 'utf-8' }],
+    // As the server sends them (fix_edits.unified_diffs): LF text, no BOM.
+    changes: [
+      { name: 'fxmanifest.lua', status: 'modified', added: 1, removed: 0,
+        diff: "--- a/fxmanifest.lua\n+++ b/fxmanifest.lua\n@@ -1,5 +1,6 @@\n fx_version 'cerulean'\n game 'gta5'\n+lua54 'yes'\n \n client_script 'client.lua'\n server_script 'server.lua'" },
+      { name: 'server.lua', status: 'modified', added: 1, removed: 0,
+        diff: '--- a/server.lua\n+++ b/server.lua\n@@ -1,3 +1,4 @@\n -- shop\n local a = 1\n+local b = 2\n print(a)' }],
+  };
+  const fixedZip = async (entries, folder) => assembleFixedZip(await readFixZip(await zipOf(entries, folder), 'x.zip'), result);
+  const same = await JSZip.loadAsync(await (await fixedZip(files)).arrayBuffer());
+  assert.match(await same.file('qb-shop/fxmanifest.lua').async('string'), /lua54 'yes'/);
+  // Another resource with the same file names.
+  await reject(fixedZip({ ...files, 'fxmanifest.lua': "-- garage\nfx_version 'cerulean'\ngame 'gta5'\n" }, 'garage/'),
+    'zip_mismatch');
+  // This resource edited since, below the lines the fix touched.
+  await reject(fixedZip({ ...files, 'fxmanifest.lua': `${MANIFEST}dependency 'ox_lib'\n` }), 'zip_mismatch');
+  // Edited only in a file the fix didn't change: that file is the zip's.
+  const elsewhere = await JSZip.loadAsync(await (await fixedZip({ ...files, 'client.lua': 'print(2)\n' })).arrayBuffer());
+  assert.equal(await elsewhere.file('qb-shop/client.lua').async('string'), 'print(2)\n');
+});
+
+test("the card's re-attach check reads lines as the server's diff does, and never refuses the zip that was fixed", async () => {
+  // FixCard refuses such a zip when it is added (staleFixedFiles) instead of
+  // saying the download now has the whole resource. The server numbers diff
+  // lines with Python's splitlines(): U+2028 and a form feed end a line too.
+  const nui = "local s = 'a\u2028b'\n-- page\fbreak\nprint(s)\n";
+  const change = { name: 'nui.lua', status: 'modified', added: 1, removed: 0,
+    diff: '--- a/nui.lua\n+++ b/nui.lua\n@@ -3,3 +3,4 @@\n -- page\n break\n print(s)\n+print(1)' };
+  const result = { notes_file: null, changes: [change],
+    files: [{ name: 'fxmanifest.lua', content: MANIFEST }, { name: 'nui.lua', content: `${nui}print(1)\n` }] };
+  const src = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'nui.lua': nui }), 'qb-nui.zip');
+  assert.deepEqual(staleFixedFiles(src, result), []);
+  const edited = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'nui.lua': `-- v2\n${nui}` }), 'qb-nui.zip');
+  assert.deepEqual(staleFixedFiles(edited, result), ['nui.lua']);
+  // A diff the server cut short can't be read back; the zip that was fixed still passes.
+  const cut = { ...result, changes: [{ ...change, diff: `${change.diff.slice(0, change.diff.indexOf('\n print(s)'))}\n… (diff cut here)` }] };
+  assert.deepEqual(staleFixedFiles(src, cut), []);
 });
 
 test('a file saved as UTF-16 is not called encrypted', async () => {
