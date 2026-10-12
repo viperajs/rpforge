@@ -1,0 +1,8 @@
+# Mixkit audio: fetched by tools/fetch_audio.sh, not redistributed.
+inputs/music.mp3
+assets/sfx/*.wav
+# Footage stand-in: rebuilt by tools/prep_footage.sh (see README).
+inputs/footage.webm
+node_modules/
+# out/ is ignored repo-wide; the deliverables (film, keyframes, beat sheet) are
+# tracked explicitly with `git add -f`.

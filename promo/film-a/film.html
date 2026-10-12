@@ -1,0 +1,1366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RPForge Film A</title>
+<!--
+  RPForge launch film A — 1080x1920, 15 s, 120 BPM, one continuous take, loops.
+  Rendered frame by frame by tools/render.cjs: every style below is computed from
+  t inside seek(t). No CSS transitions, no timers, nothing carried between frames.
+  Beat map: BEATMAP.md. To reuse the film for another topic, change `copy` and the
+  footage (tools/prep_footage.sh); screenshots + inputs/shots.json are the rest.
+-->
+<style>
+@font-face { font-family: 'Outfit'; src: url(assets/fonts/Outfit.woff2) format('woff2'); font-weight: 100 900; font-display: block; }
+@font-face { font-family: 'Inter'; src: url(assets/fonts/Inter.woff2) format('woff2'); font-weight: 100 900; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url(assets/fonts/JetBrainsMono.woff2) format('woff2'); font-weight: 100 800; font-display: block; }
+:root { --bg: #0b0b0d; --card: #141417; --line: #2a2a2e; --accent: #f97316; --ink: #ffffff; --body: #a1a1aa; --red: #ef4444; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); }
+#frame { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: var(--bg);
+  font-family: 'Inter', sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#frame div, #frame canvas, #frame img, #frame svg { position: absolute; left: 0; top: 0; }
+.stage { width: 1080px; height: 1920px; transform-origin: 0 0; }
+.clip { overflow: hidden; }
+.mono { font-family: 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 500; }
+.nowrap { white-space: nowrap; }
+.shot { filter: url(#lift); }
+.glass { overflow: hidden; isolation: isolate; }
+.gclip { overflow: hidden; }
+.card { background: var(--card); box-shadow: inset 0 0 0 2px var(--line); }
+</style>
+</head>
+<body>
+<div id="frame"></div>
+<svg width="0" height="0" style="position:absolute">
+  <defs id="defs">
+    <!-- The site's background is #07070b; the film's canvas is #0b0b0d. Lifting the
+         screenshots' blacks by 4 levels makes them sit on the canvas without a seam. -->
+    <filter id="lift" color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="0.984" intercept="0.0157"/>
+        <feFuncG type="linear" slope="0.984" intercept="0.0157"/>
+        <feFuncB type="linear" slope="0.992" intercept="0.0078"/>
+      </feComponentTransfer>
+    </filter>
+  </defs>
+</svg>
+<script>
+'use strict';
+
+/* ============================================================================
+   COPY — every word, price and the URL in the film. Change this object (and the
+   footage) to reuse the film for another topic. Hard rule: at most 6 words on
+   screen at any moment — BEATMAP.md lists what is visible per beat.
+   ========================================================================== */
+const copy = {
+  topic: 'AI blocks an exploit in a FiveM script',
+  toast: 'AI blocked this exploit',          // frame 0, glass toast over the footage
+  prompt: 'Safe cash transfer',              // typed into the real prompt box (beat 4)
+  generate: 'Generate',                      // the button the price tag lands on
+  tag: '1 credit',                           // pops on the button before the click
+  denied: 'Exploit denied',                  // the only red moment (beat 10)
+  glassWord: '1 credit',                     // glass letters (beat 11)
+  tiers: [['Standard', 1], ['Advanced', 4], ['RPForge 2.0', 8]],
+  unit: ['credit', 'credits'],               // 1 credit / 4 credits
+  failed: 'Failed build',
+  free: 'FREE',
+  lines: ['No subscription.', 'Credits never expire.'],
+  packs: [['Starter', '€4.99'], ['Builder', '€19.99'], ['Studio', '€54.99']],
+  pick: 1,                                   // index of the pack the cursor buys
+  choose: 'Choose Builder',
+  pill: '€19.99 / 50 credits',
+  paid: 'Paid',
+  wordmark: 'RPForgeAI',
+  url: 'rpforge.co',
+};
+
+/* Inputs: screenshots + where things sit in them (tools/capture_ui.cjs writes
+   shots.json), and the all-intra footage (tools/prep_footage.sh). */
+const INPUTS = { shots: 'inputs/shots.json', footage: 'inputs/footage.webm', footageAt0: 0.8 };
+
+const W = 1080, H = 1920, DUR = 15, FPS = 60;
+const F = { x: 540, y: 960 };     // frame centre
+const Q = { x: 540, y: 912 };     // centre of the safe zone: top 15% (288px) and bottom 20% (384px) stay clear
+
+/* ============================================================================
+   MATH — springs are closed-form step responses; a value with many targets is
+   the sum of one spring per change, so every value is a pure function of t.
+   ========================================================================== */
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, p) => a + (b - a) * p;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const Ease = {
+  inOut: p => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2),
+  out: p => 1 - Math.pow(1 - p, 3),
+  in: p => p * p * p,
+  in2: p => p * p,
+  outExpo: p => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p)),
+  inOutQuart: p => (p < 0.5 ? 8 * p ** 4 : 1 - Math.pow(-2 * p + 2, 4) / 2),
+};
+function spring(t, w = 18, z = 0.7) {
+  if (t <= 0) return 0;
+  if (z >= 1) return 1 - Math.exp(-w * t) * (1 + w * t);
+  const wd = w * Math.sqrt(1 - z * z);
+  return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + (z * w / wd) * Math.sin(wd * t));
+}
+function kick(t, w = 30, z = 0.35) {           // impulse response, peak normalised to 1
+  if (t <= 0) return 0;
+  const wd = w * Math.sqrt(1 - z * z), tp = Math.atan(wd / (z * w)) / wd;
+  return Math.exp(-z * w * t) * Math.sin(wd * t) / (Math.exp(-z * w * tp) * Math.sin(wd * tp));
+}
+const Sh = {
+  spr: (w = 18, z = 0.7) => dt => spring(dt, w, z),
+  ease: (d, fn = Ease.inOut) => dt => (dt <= 0 ? 0 : fn(clamp(dt / d))),
+};
+function track(v0, keys, shape = Sh.spr()) {
+  return t => { let v = v0, prev = v0;
+    for (const [tk, vk, sh] of keys) { v += (vk - prev) * (sh || shape)(t - tk); prev = vk; }
+    return v; };
+}
+// A looping value: the previous loop's springs carry over into t = 0, so the
+// last frame flows into the first.
+function loopTrack(keys, shape = Sh.spr()) {
+  const vEnd = keys[keys.length - 1][1];
+  return t => { let v = vEnd, prev = vEnd;
+    for (const [tk, vk, sh] of keys) { const f = sh || shape; v += (vk - prev) * (f(t - tk) + f(t + DUR - tk)); prev = vk; }
+    return v; };
+}
+const trackPt = (p0, keys, shape, loop) => {
+  const mk = loop ? (k => loopTrack(k, shape)) : (k => track(p0[0], k, shape));
+  const fx = loop ? loopTrack(keys.map(([t, p, s]) => [t, p[0], s]), shape) : track(p0[0], keys.map(([t, p, s]) => [t, p[0], s]), shape);
+  const fy = loop ? loopTrack(keys.map(([t, p, s]) => [t, p[1], s]), shape) : track(p0[1], keys.map(([t, p, s]) => [t, p[1], s]), shape);
+  return t => ({ x: fx(t), y: fy(t) });
+};
+const lerpRect = (a, b, p) => ({ x: lerp(a.x, b.x, p), y: lerp(a.y, b.y, p), w: lerp(a.w, b.w, p), h: lerp(a.h, b.h, p),
+  r: lerp(a.r || 0, b.r || 0, p) });
+const rectC = (cx, cy, w, h, r = 0) => ({ x: cx - w / 2, y: cy - h / 2, w, h, r });
+const inter = (a, b) => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  return x2 > x && y2 > y ? { x, y, w: x2 - x, h: y2 - y } : null; };
+
+/* ============================================================================
+   DOM helpers
+   ========================================================================== */
+const frame = document.getElementById('frame');
+const defs = document.getElementById('defs');
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, parent, cls, css, text) {
+  const e = tag === 'svg' || tag === 'path' || tag === 'rect' || tag === 'circle' || tag === 'g'
+    ? document.createElementNS(SVGNS, tag) : document.createElement(tag);
+  if (cls) e.setAttribute('class', cls);
+  if (css) Object.assign(e.style, css);
+  if (text != null) e.textContent = text;
+  parent.appendChild(e);
+  return e;
+}
+const svgEl = (tag, parent, attrs) => { const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+const px = v => `${Math.round(v * 100) / 100}px`;
+function place(e, r) { e.style.left = px(r.x); e.style.top = px(r.y); e.style.width = px(r.w); e.style.height = px(r.h); }
+const show = (e, on) => { e.style.display = on ? '' : 'none'; return on; };
+const insetClip = (box, r) => `inset(${px(r.y - box.y)} ${px(box.x + box.w - r.x - r.w)} ${px(box.y + box.h - r.y - r.h)} ${px(r.x - box.x)} round ${px(Math.max(0, r.r || 0))})`;
+const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+
+/* Text that rises out of a mask line: a clipping box with the text inside. */
+function maskText(parent, text, css) {
+  const m = el('div', parent, 'clip', { height: css.height || '1.25em' });
+  const i = el('div', m, 'nowrap', css, text);
+  i.style.position = 'relative';
+  return { m, i };
+}
+// p = 0 hidden below the line, 1 at rest, 2 gone above. Height in px.
+function riseY(p, h) { return p <= 1 ? h * (1 - p) : -h * (p - 1); }
+
+/* ============================================================================
+   CAMERA — screen = Q + (world - P) * Z. Screen-Studio style: each stage has a
+   focus point P and zoom Z that move on springs; the cursor scales with Z.
+   ========================================================================== */
+const cam = (P, Z) => ({ P, Z });
+const camCSS = c => `matrix(${c.Z},0,0,${c.Z},${Q.x - c.P.x * c.Z},${Q.y - c.P.y * c.Z})`;
+const toS = (c, p) => ({ x: Q.x + (p.x - c.P.x) * c.Z, y: Q.y + (p.y - c.P.y) * c.Z });
+const toW = (c, s) => ({ x: c.P.x + (s.x - Q.x) / c.Z, y: c.P.y + (s.y - Q.y) / c.Z });
+const viewRect = c => { const a = toW(c, { x: 0, y: 0 }); return { x: a.x, y: a.y, w: W / c.Z, h: H / c.Z }; };
+const rectS2W = (c, r) => { const a = toW(c, r); return { x: a.x, y: a.y, w: r.w / c.Z, h: r.h / c.Z, r: (r.r || 0) / c.Z }; };
+
+/* ============================================================================
+   LIQUID GLASS — each glass element holds its own clone of the scene behind it.
+   The clone is filtered by an SVG feImage displacement map (a distance field of
+   the shape) through three feDisplacementMaps at slightly different scales, one
+   per colour channel, for chromatic edges; a rim light sits on top.
+   backdrop-filter:url() misreads displacement maps in Chromium, hence the clone.
+   ========================================================================== */
+let filterSeq = 0;
+function makeFilter() {
+  const id = `glass${++filterSeq}`;
+  const f = svgEl('filter', defs, { id, x: '0', y: '0', width: '100%', height: '100%',
+    primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
+  const img = svgEl('feImage', f, { result: 'map', preserveAspectRatio: 'none' });
+  const ch = ['R', 'G', 'B'], d = [];
+  ch.forEach((c, i) => {
+    d.push(svgEl('feDisplacementMap', f, { in: 'SourceGraphic', in2: 'map', xChannelSelector: 'R', yChannelSelector: 'G', result: `d${c}` }));
+    const m = ['0 0 0 0 0', '0 0 0 0 0', '0 0 0 0 0', '0 0 0 1 0']; m[i] = ['1 0 0 0 0', '0 1 0 0 0', '0 0 1 0 0'][i];
+    svgEl('feColorMatrix', f, { in: `d${c}`, type: 'matrix', values: m.join(' '), result: `c${c}` });
+  });
+  svgEl('feComposite', f, { in: 'cR', in2: 'cG', operator: 'arithmetic', k2: '1', k3: '1', result: 'rg' });
+  svgEl('feComposite', f, { in: 'rg', in2: 'cB', operator: 'arithmetic', k2: '1', k3: '1' });
+  return { id, img, d };
+}
+
+const decoded = new Map();
+function decodeURL(url) {
+  if (!decoded.has(url)) { const i = new Image(); i.src = url; decoded.set(url, i.decode().then(() => i)); }
+  if (decoded.size > 400) decoded.delete(decoded.keys().next().value);
+  return decoded.get(url);
+}
+
+const LIGHT = { x: -0.55, y: -0.83 };   // rim light from the top left
+// Displacement + highlight for one pixel, given distance inside the edge and
+// the outward normal. Sampling inward (offset = -n) makes the rim bend outward
+// like a convex lens; |d offset / d dist| < 1 so the image never folds over.
+function rimPixel(dist, nx, ny, bez, amp) {
+  let ox = 0, oy = 0;
+  if (dist < bez) { const u = 1 - dist / bez, m = amp * Math.pow(u, 2.5); ox = -nx * m; oy = -ny * m; }
+  const lit = nx * LIGHT.x + ny * LIGHT.y;
+  const e = Math.exp(-dist / 2.0), e2 = Math.exp(-dist / 9), e3 = Math.exp(-dist / 3.2);
+  const white = Math.min(1, e * (0.38 + 0.62 * Math.max(0, lit)) + e2 * Math.max(0, lit) * 0.16 + e3 * Math.max(0, -lit) * 0.34);
+  const dark = Math.exp(-Math.abs(dist - 6) / 4) * Math.max(0, -lit) * 0.12;
+  return [ox, oy, white, dark];
+}
+function encodeField(w, h, OX, OY, HW, HD, cover) {
+  let amp = 1e-6;
+  for (let i = 0; i < OX.length; i++) amp = Math.max(amp, Math.abs(OX[i]), Math.abs(OY[i]));
+  const mc = mkCanvas(w, h), mx = mc.getContext('2d'), mi = mx.createImageData(w, h), md = mi.data;
+  const hc = mkCanvas(w, h), hx = hc.getContext('2d'), hi = hx.createImageData(w, h), hd = hi.data;
+  for (let i = 0, k = 0; i < OX.length; i++, k += 4) {
+    md[k] = 128 + 127 * OX[i] / amp; md[k + 1] = 128 + 127 * OY[i] / amp; md[k + 2] = 128; md[k + 3] = 255;
+    const c = cover ? cover[i] : 1;
+    if (HW[i] >= HD[i]) { hd[k] = hd[k + 1] = hd[k + 2] = 255; hd[k + 3] = 255 * clamp(HW[i]) * c; }
+    else { hd[k] = hd[k + 1] = hd[k + 2] = 0; hd[k + 3] = 255 * clamp(HD[i]) * c; }
+  }
+  mx.putImageData(mi, 0, 0); hx.putImageData(hi, 0, 0);
+  return { url: mc.toDataURL(), hl: hc, amp };
+}
+// Rounded-rect field (analytic signed distance), optionally a magnifying lens.
+const fieldCache = new Map();
+function rrField(w, h, r, bez, amp, mag = 1, win = null) {
+  w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h)); r = Math.min(r, w / 2, h / 2);
+  win = win || { x: 0, y: 0, w, h };
+  const key = [w, h, Math.round(r), Math.round(bez), Math.round(amp * 10), mag.toFixed(3), Math.round(win.x), Math.round(win.y), Math.round(win.w), Math.round(win.h)].join();
+  if (fieldCache.has(key)) return fieldCache.get(key);
+  const ww = Math.max(1, Math.round(win.w)), wh = Math.max(1, Math.round(win.h));
+  const N = ww * wh, OX = new Float32Array(N), OY = new Float32Array(N), HW = new Float32Array(N), HD = new Float32Array(N), CV = new Float32Array(N);
+  const cx = w / 2, cy = h / 2, hx = w / 2 - r, hy = h / 2 - r;
+  for (let j = 0; j < wh; j++) for (let i = 0; i < ww; i++) {
+    const X = win.x + i + 0.5 - cx, Y = win.y + j + 0.5 - cy, k = j * ww + i;
+    const qx = Math.abs(X) - hx, qy = Math.abs(Y) - hy;
+    const sd = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    const dist = -sd;
+    if (dist < -1) continue;
+    let nx, ny;
+    if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); nx = Math.sign(X) * qx / l; ny = Math.sign(Y) * qy / l; }
+    else if (qx > qy) { nx = Math.sign(X); ny = 0; } else { nx = 0; ny = Math.sign(Y); }
+    const [ox, oy, hw, hd] = rimPixel(Math.max(0, dist), nx, ny, bez, amp);
+    OX[k] = ox; OY[k] = oy; HW[k] = hw; HD[k] = hd; CV[k] = clamp(dist + 0.5);
+    if (mag !== 1) { OX[k] -= X * (1 - 1 / mag); OY[k] -= Y * (1 - 1 / mag); }
+  }
+  const out = encodeField(ww, wh, OX, OY, HW, HD, CV);
+  if (fieldCache.size > 80) fieldCache.delete(fieldCache.keys().next().value);
+  fieldCache.set(key, out);
+  return out;
+}
+// Euclidean distance transform (Felzenszwalb & Huttenlocher), squared, in place.
+function edt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+}
+function distanceInside(alpha, w, h) {
+  const INF = 1e12, g = new Float64Array(w * h), n = Math.max(w, h);
+  for (let i = 0; i < w * h; i++) g[i] = alpha[i] > 0.5 ? INF : 0;
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) f[y] = g[y * w + x]; edt1d(f, h, d, v, z); for (let y = 0; y < h; y++) g[y * w + x] = d[y]; }
+  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = g[y * w + x]; edt1d(f, w, d, v, z); for (let x = 0; x < w; x++) g[y * w + x] = d[x]; }
+  const out = new Float32Array(w * h);
+  // Sub-pixel edge: the alpha's own coverage replaces the first half pixel.
+  for (let i = 0; i < w * h; i++) out[i] = alpha[i] > 0.5 ? Math.sqrt(g[i]) - 0.5 + (alpha[i] - 0.5) : alpha[i] - 0.5;
+  return out;
+}
+function blur3(a, w, h, passes = 2) {
+  let src = a, dst = new Float32Array(a.length);
+  for (let p = 0; p < passes; p++) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0, c = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; s += src[Y * w + X]; c++; }
+      dst[y * w + x] = s / c;
+    }
+    [src, dst] = [dst, src === a ? new Float32Array(a.length) : src];
+  }
+  return src;
+}
+// A field from any alpha shape (glass letters, goo): the canvas distance field
+// gives the displacement map, the mask and the highlights.
+function alphaField(alpha, w, h, bez, amp) {
+  const dist = distanceInside(alpha, w, h), ds = blur3(dist, w, h, 2);
+  const N = w * h, OX = new Float32Array(N), OY = new Float32Array(N), HW = new Float32Array(N), HD = new Float32Array(N);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x; if (alpha[k] <= 0.01) continue;
+    const gx = (ds[y * w + Math.min(w - 1, x + 1)] - ds[y * w + Math.max(0, x - 1)]) / 2;
+    const gy = (ds[Math.min(h - 1, y + 1) * w + x] - ds[Math.max(0, y - 1) * w + x]) / 2;
+    const l = Math.hypot(gx, gy) || 1;
+    const [ox, oy, hw, hd] = rimPixel(Math.max(0, dist[k]), -gx / l, -gy / l, bez, amp);
+    OX[k] = ox; OY[k] = oy; HW[k] = hw; HD[k] = hd;
+  }
+  const out = encodeField(w, h, OX, OY, HW, HD, alpha);
+  const mc = mkCanvas(w, h), mx = mc.getContext('2d'), mi = mx.createImageData(w, h);
+  for (let i = 0, k = 0; i < N; i++, k += 4) { mi.data[k] = mi.data[k + 1] = mi.data[k + 2] = 255; mi.data[k + 3] = 255 * alpha[i]; }
+  mx.putImageData(mi, 0, 0);
+  out.mask = mc.toDataURL();
+  const pad = 40, sc = mkCanvas(w + 2 * pad, h + 2 * pad), sx = sc.getContext('2d');
+  sx.filter = 'blur(14px)'; sx.globalAlpha = 0.55; sx.drawImage(mc, pad, pad);
+  const tint = sx.getImageData(0, 0, sc.width, sc.height);
+  for (let k = 0; k < tint.data.length; k += 4) tint.data[k] = tint.data[k + 1] = tint.data[k + 2] = 0;
+  sx.putImageData(tint, 0, 0); sc.pad = pad;
+  out.shadow = sc;
+  return out;
+}
+
+class Glass {
+  // mount(root) builds a clone of the scene behind this element and returns
+  // {update(t)}; lite = tint + rim only (glass seen through other glass).
+  constructor(parent, mount, o = {}) {
+    this.o = Object.assign({ tint: 'rgba(255,255,255,0.03)', chroma: 0.05, bez: 34, amp: 12, mag: 1, lite: false, shadow: false }, o);
+    this.sh = el('div', parent, '');
+    this.shc = el('canvas', parent, '');
+    this.el = el('div', parent, 'glass');
+    if (!this.o.lite) {
+      this.clip = el('div', this.el, 'gclip');
+      this.world = el('div', this.clip, '', { width: `${W}px`, height: `${H}px` });
+      this.backdrop = mount(this.world);
+      this.f = makeFilter();
+      this.clip.style.filter = `url(#${this.f.id})`;
+    }
+    this.tint = el('div', this.el, '', { width: '100%', height: '100%', background: this.o.tint });
+    this.hl = el('canvas', this.el, '', { width: '100%', height: '100%' });
+    this.content = el('div', this.el, '', { width: '100%', height: '100%' });
+    this.last = null;
+  }
+  // shape: {x,y,w,h,r} rounded rect in world units, or {x,y,w,h,field} for an
+  // alpha shape whose field was built at `res` pixels per world unit.
+  async set(t, shape, c, extra = {}) {
+    if (!show(this.el, !!shape)) { show(this.sh, false); show(this.shc, false); return; }
+    const o = Object.assign({}, this.o, extra);
+    place(this.el, shape);
+    this.tint.style.background = o.tint;
+    const lift = extra.lift || 0, zz = c.Z;
+    let field, res;
+    if (shape.field) {
+      field = shape.field; res = shape.res;
+      this.el.style.borderRadius = '0';
+      this.el.style.webkitMaskImage = this.el.style.maskImage = `url(${field.mask})`;
+      this.el.style.webkitMaskSize = this.el.style.maskSize = '100% 100%';
+      await decodeURL(field.mask);
+    } else {
+      this.el.style.maskImage = this.el.style.webkitMaskImage = 'none';
+      this.el.style.borderRadius = px(Math.min(shape.r, shape.w / 2, shape.h / 2));
+    }
+    if (shape.field) {
+      show(this.sh, false); show(this.shc, !!shape.field.shadow);
+      if (shape.field.shadow) {
+        const sc = shape.field.shadow, k = shape.w / shape.field.hl.width;
+        if (this.shcSrc !== sc) { this.shc.width = sc.width; this.shc.height = sc.height; this.shc.getContext('2d').drawImage(sc, 0, 0); this.shcSrc = sc; }
+        place(this.shc, { x: shape.x - sc.pad * k, y: shape.y - sc.pad * k + 10 / zz, w: sc.width * k, h: sc.height * k });
+      }
+    } else {
+      show(this.shc, false); show(this.sh, !o.lite);
+      place(this.sh, shape);
+      this.sh.style.borderRadius = px(Math.min(shape.r, shape.w / 2, shape.h / 2));
+      const oy = (10 + 26 * lift) / zz, bl = (30 + 40 * lift) / zz;
+      this.sh.style.boxShadow = `0 ${px(oy)} ${px(bl)} rgba(0,0,0,${(0.42 + 0.2 * lift).toFixed(3)})`;
+    }
+    if (o.lite) {
+      this.el.style.boxShadow = 'inset 0 0 0 1.5px rgba(255,255,255,0.22), inset 0 2px 1px rgba(255,255,255,0.18)';
+      this.hl.style.display = 'none';
+      return;
+    }
+    // Only the part of the glass inside the frame gets a clone (keeps the
+    // full-frame orb cheap): the window is in shape-local world units.
+    const view = viewRect(c);
+    const pad = 4 / c.Z;
+    const win = inter({ x: shape.x - pad, y: shape.y - pad, w: shape.w + 2 * pad, h: shape.h + 2 * pad }, view);
+    if (!win) { show(this.el, false); return; }
+    const lw = { x: win.x - shape.x, y: win.y - shape.y, w: win.w, h: win.h };
+    place(this.clip, lw);
+    this.world.style.left = px(-win.x); this.world.style.top = px(-win.y);
+    if (this.backdrop) await this.backdrop.update(t, c);
+    if (!field) {
+      // Rounded-rect fields are built only over the visible window, capped at
+      // ~1400px so a frame-filling orb stays affordable.
+      res = Math.min(c.Z, 1400 / Math.max(win.w, win.h));
+      const wr = { x: (lw.x) * res, y: (lw.y) * res, w: lw.w * res, h: lw.h * res };
+      // bez/amp are in screen px; the map has `res` px per world unit.
+      field = rrField(shape.w * res, shape.h * res, Math.min(shape.r, shape.w / 2, shape.h / 2) * res, o.bez * res / c.Z, o.amp * res / c.Z, o.mag, wr);
+      field.win = lw;
+    } else field.win = { x: 0, y: 0, w: shape.w, h: shape.h };
+    // feImage sits in the clip's user space.
+    const fw = field.win;
+    const img = this.f.img;
+    img.setAttribute('x', fw.x - lw.x); img.setAttribute('y', fw.y - lw.y);
+    img.setAttribute('width', fw.w); img.setAttribute('height', fw.h);
+    if (img.getAttribute('href') !== field.url) { await decodeURL(field.url); img.setAttribute('href', field.url); }
+    const sc = 2.008 * field.amp / res;
+    this.f.d.forEach((d, i) => d.setAttribute('scale', (sc * (1 + o.chroma * i)).toFixed(3)));
+    if (this.hlSrc !== field.hl) {
+      this.hl.width = field.hl.width; this.hl.height = field.hl.height;
+      this.hl.getContext('2d').drawImage(field.hl, 0, 0); this.hlSrc = field.hl;
+    }
+    this.hl.style.display = '';
+    place(this.hl, fw);
+  }
+}
+
+/* ============================================================================
+   ASSETS
+   ========================================================================== */
+let SH, IMG = {}, VIDEO, FOOT;
+async function loadImage(src) { const i = new Image(); i.src = src; await i.decode(); return i; }
+async function loadAssets() {
+  SH = await (await fetch(INPUTS.shots)).json();
+  for (const k of ['editor', 'result', 'pricing']) IMG[k] = await loadImage(`inputs/${SH[k].file}`);
+  // Footage: a blob URL (http.server can't range-seek video); all-intra, so
+  // every seek lands on a real frame. We await 'seeked' before drawing.
+  const blob = await (await fetch(INPUTS.footage)).blob();
+  VIDEO = document.createElement('video');
+  VIDEO.muted = true; VIDEO.preload = 'auto'; VIDEO.src = URL.createObjectURL(blob);
+  await new Promise((res, rej) => { VIDEO.onloadeddata = res; VIDEO.onerror = rej; });
+  const faces = ['800 100px Outfit', '400 40px Inter', '500 40px Inter', '600 40px Inter', '700 40px Inter', '800 40px Inter',
+    '500 40px "JetBrains Mono"'];
+  await Promise.all(faces.map(f => document.fonts.load(f, 'AaBb€1')));
+  await document.fonts.ready;
+}
+async function footageAt(time) {
+  const d = VIDEO.duration;
+  const target = clamp(time, 0, d - 1 / FPS);
+  if (Math.abs(VIDEO.currentTime - target) > 1e-4 || VIDEO.readyState < 2) {
+    await new Promise(res => { VIDEO.onseeked = res; VIDEO.currentTime = target; });
+  }
+}
+
+/* ============================================================================
+   TIMELINE — beat n starts at (n-1)*0.5 s. See BEATMAP.md.
+   ========================================================================== */
+const Bt = n => (n - 1) * 0.5;
+const STAGE = { O: [[0, 1.0], [14.2, 15.01]], E: [[1.0, 9.45]], P: [[9.45, 12.9]], C: [[12.9, 15.01]] };
+const inStage = (k, t) => STAGE[k].some(([a, b]) => t >= a && t < b);
+
+// Clicks (cursor press dips + ring) and the knob drag.
+const CLICKS = [0.5, 1.42, 2.5, 3.72, 6.05, 11.0, 11.55];
+const DRAG = [6.5, 7.8];
+
+/* SFX cues: t = where the sound's measured peak lands. tools/audio.py places them. */
+const CUES = [
+  { t: 0.00, s: 'toast-ping', g: 0.55 }, { t: 0.50, s: 'click', g: 0.9 }, { t: 0.86, s: 'iris-close', g: 0.8 },
+  { t: 1.02, s: 'iris-snap', g: 0.9 }, { t: 1.42, s: 'click', g: 0.5 }, { t: 1.62, s: 'typing', g: 0.55, len: 0.38 },
+  { t: 2.06, s: 'pop', g: 0.9 }, { t: 2.50, s: 'click', g: 0.9 }, { t: 2.78, s: 'progress', g: 0.7 },
+  { t: 3.08, s: 'paper-a', g: 0.6 }, { t: 3.24, s: 'paper-b', g: 0.5 }, { t: 3.55, s: 'reflow', g: 0.55 },
+  { t: 3.72, s: 'click', g: 0.8 }, { t: 4.00, s: 'zoom-hit', g: 0.9 }, { t: 4.58, s: 'denied', g: 0.55 },
+  { t: 5.02, s: 'glass-tap', g: 0.35 }, { t: 5.10, s: 'glass-tap', g: 0.3 }, { t: 5.18, s: 'glass-tap', g: 0.3 },
+  { t: 5.26, s: 'glass-tap', g: 0.3 }, { t: 5.34, s: 'glass-tap', g: 0.3 },
+  { t: 5.66, s: 'droplet', g: 0.8 }, { t: 5.86, s: 'glass-slide', g: 0.8 }, { t: 6.05, s: 'click', g: 0.8 },
+  { t: 6.08, s: 'adjust', g: 0.5 }, { t: 6.50, s: 'click', g: 0.45 }, { t: 6.76, s: 'tick', g: 0.8 },
+  { t: 7.16, s: 'tick', g: 0.8 }, { t: 7.75, s: 'free-impact', g: 0.85, len: 2.2 }, { t: 8.18, s: 'lift', g: 0.6 },
+  { t: 8.55, s: 'bubble', g: 0.7 }, { t: 9.22, s: 'expand', g: 0.6 }, { t: 9.62, s: 'line', g: 0.45 },
+  { t: 10.12, s: 'line', g: 0.45 }, { t: 10.62, s: 'cards', g: 0.6 }, { t: 11.00, s: 'click', g: 0.9 },
+  { t: 11.10, s: 'paint', g: 0.6 }, { t: 11.30, s: 'pop', g: 0.7 }, { t: 11.55, s: 'click', g: 0.9 },
+  { t: 11.62, s: 'morph', g: 0.6 }, { t: 12.12, s: 'paid', g: 0.7 }, { t: 12.72, s: 'flood', g: 0.38, len: 1.5 },
+  { t: 13.04, s: 'wordmark', g: 0.6 }, { t: 13.58, s: 'underline', g: 0.5 }, { t: 14.18, s: 'squeeze', g: 0.55 },
+  { t: 14.66, s: 'contract', g: 0.55 },
+];
+
+/* ============================================================================
+   BUILD
+   ========================================================================== */
+const ST = {};     // stages
+const G = {};      // derived geometry
+
+function geometry() {
+  const e = SH.editor, r = SH.result;
+  // Beat 6: the Generate button becomes this bar.
+  const btn = { x: e.button.x, y: e.button.y, w: e.button.w, h: e.button.h, r: e.button.radius };
+  G.btn = btn;
+  G.bar = rectC(540, btn.y + btn.h / 2, 920, 20, 10);
+  // Beats 7-8: the result card, cropped above the composer that overlapped it.
+  const cropH = r.code.y + r.code.h;
+  G.mapSrc = { x: 0, y: 0, w: r.w, h: cropH };
+  G.mapScale = 1000 / r.w;
+  G.map = rectC(540, G.bar.y + G.bar.h / 2, 1000, cropH * G.mapScale);
+  // The three tiles partition the map exactly, then reflow into the bento.
+  const head = { x: 0, y: 0, w: r.w, h: r.verify.y };
+  const verify = { x: 0, y: r.verify.y, w: r.w, h: r.tabs.y - r.verify.y };
+  const code = { x: 0, y: r.tabs.y, w: r.w, h: cropH - r.tabs.y };
+  const by = G.map.y + G.map.h / 2 - 410;           // bento: 820 tall, centred on the map
+  G.tiles = [
+    { src: code, to: code, rect: { x: 40, y: by, w: 1000, h: 600 } },
+    { src: head, to: { x: 0, y: 0, w: Math.min(r.w, r.head.w * 0.62), h: head.h }, rect: { x: 40, y: by + 620, w: 600, h: 200 } },
+    { src: verify, to: { x: r.w - 360, y: verify.y, w: 360, h: verify.h }, rect: { x: 660, y: by + 620, w: 380, h: 200 } },
+  ];
+  // Content placement inside a tile: crop `c` contain-fit into rect `R`.
+  G.fit = (c, R) => { const s = Math.min(R.w / c.w, R.h / c.h); return { s, ox: (R.w - c.w * s) / 2 - c.x * s, oy: (R.h - c.h * s) / 2 - c.y * s }; };
+  // The guard line inside the code tile, in world units.
+  const T = G.tiles[0], f = G.fit(T.to, T.rect), gd = r.guard;
+  G.guard = { x: T.rect.x + f.ox + gd.x * f.s, y: T.rect.y + f.oy + gd.y * f.s, w: gd.w * f.s, h: gd.h * f.s };
+  G.guardC = { x: G.guard.x + G.guard.w / 2, y: G.guard.y + G.guard.h / 2 };
+  // Glass section camera (beats 9-19): the guard line centred, zoomed 1.45x.
+  G.camGlass = cam(G.guardC, 1.45);
+  const S2W = (x, y) => toW(G.camGlass, { x, y });
+  const R2W = r => rectS2W(G.camGlass, r);
+  G.S2W = S2W; G.R2W = R2W;
+  G.word = { cx: 540, cy: 690, size: 236 };                       // screen
+  G.toolbar = rectC(540, 690, 640, 130, 65);
+  G.panel = { x: 70, y: 560, w: 940, h: 400, r: 56 };
+  G.stops = [170, 540, 910].map(x => ({ x, y: 850 }));
+  G.chip = rectC(540, 1180, 420, 92, 46);
+  G.free = { cx: 540, cy: 850 };
+  G.orbC = { x: 540, y: 912 };
+  // Pricing (stage P is identity at the handoff): the screenshot of the three packs.
+  const p = SH.pricing, ps = 1000 / p.w;
+  G.pricing = { x: 40, y: 1010 - p.h * ps / 2, w: 1000, h: p.h * ps, s: ps };
+  G.packFrom = ['Starter', 'Builder', 'Studio'].map(k => { const c = p.cards[k];
+    return { x: G.pricing.x + c.x * ps, y: G.pricing.y + c.y * ps, w: c.w * ps, h: c.h * ps, r: 14 * 2 * ps, src: c }; });
+  G.packTo = [0, 1, 2].map(i => ({ x: 40 + i * 340, y: 680, w: 320, h: 520, r: 28 }));
+  const pc = G.packTo[copy.pick];
+  G.chooseBtn = { x: pc.x + 24, y: pc.y + pc.h - 96, w: pc.w - 48, h: 64, r: 16 };
+  G.pill = rectC(pc.x + pc.w / 2, G.chooseBtn.y + 32, 330, 76, 38);
+  G.paid = rectC(pc.x + pc.w / 2, G.chooseBtn.y + 32, 172, 172, 86);
+  // Close: the toast on the footage (frame 0) and its badge.
+  G.toast = { x: 100, y: 876, w: 880, h: 168, r: 84 };
+  G.badge = { cx: G.toast.x + 84, cy: G.toast.y + 84, d: 112 };
+}
+
+/* ---------------------------------------------------------------- stage O -- */
+function buildO() {
+  const root = el('div', frame, 'stage');
+  const cv = el('canvas', root); cv.width = W; cv.height = H;
+  const toast = new Glass(root, wr => {
+    const c = el('canvas', wr); c.width = W; c.height = H;
+    return { update() { const x = c.getContext('2d'); x.drawImage(cv, 0, 0); } };
+  }, { tint: 'rgba(10,10,14,0.36)', bez: 46, amp: 16, chroma: 0.06 });
+  const badge = el('div', toast.content, '', { borderRadius: '50%', background: 'var(--accent)' });
+  badge.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" style="position:absolute;left:0;top:0"><g transform="translate(5.4 5.4) scale(0.55)" fill="none" stroke="#0b0b0d" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10v-6z"/><path d="m8.6 12.2 2.4 2.4 4.6-4.8"/></g></svg>`;
+  const txt = maskText(toast.content, copy.toast, { fontSize: '52px', fontWeight: '650', letterSpacing: '-0.01em', lineHeight: '72px', height: '72px', color: '#fff' });
+  ST.O = { root, cv, toast, badge, txt };
+}
+async function updateO(t) {
+  const O = ST.O;
+  if (!show(O.root, inStage('O', t))) return;
+  // Footage: 1.5 s of the clip, wrapping through the loop point.
+  const ft = INPUTS.footageAt0 + (t < 7.5 ? t : t - DUR);
+  await footageAt(ft);
+  O.cv.getContext('2d').drawImage(VIDEO, 0, 0, W, H);
+  // The toast pulses on the kick at t = 0 (impulse: zero at frame 0).
+  const pulse = 1 + 0.045 * kick(t, 26, 0.32);
+  const T = G.toast;
+  O.toast.el.style.transformOrigin = '50% 50%';
+  O.toast.el.style.transform = `scale(${pulse})`;
+  await O.toast.set(t, T, cam(Q, 1));
+  place(O.badge, { x: 28, y: 28, w: G.badge.d, h: G.badge.d });
+  // Text rises out of its mask line during beat 30 (rest by t = 15 = frame 0).
+  const rise = t > 7.5 ? spring(t - 14.58, 21, 0.92) : 1;
+  place(O.txt.m, { x: 168, y: 48, w: 680, h: 72 });
+  O.txt.i.style.transform = `translateY(${px(riseY(rise, 76))})`;
+}
+
+/* ------------------------------------------------------------------ iris -- */
+function buildIris() {
+  const s = el('svg', frame, '', { width: `${W}px`, height: `${H}px` });
+  s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const blades = [];
+  for (let i = 0; i < 6; i++) blades.push(svgEl('path', s, { fill: i % 2 ? '#141417' : '#121215', stroke: '#2a2a2e', 'stroke-width': '3', 'stroke-linejoin': 'round' }));
+  ST.iris = { s, blades };
+}
+// Six blades around a hexagonal aperture of circumradius r. Blade i = its two
+// vertices, both edge extensions out to the outer circle, and the SHORT arc.
+function irisPaths(c, r, rot, R) {
+  r = Math.max(r, 0.01);
+  const V = [...Array(6)].map((_, k) => ({ x: c.x + r * Math.cos(rot + k * Math.PI / 3), y: c.y + r * Math.sin(rot + k * Math.PI / 3) }));
+  const ext = (a, b) => {           // from b along a->b to the outer circle
+    const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy), ux = dx / l, uy = dy / l;
+    const fx = b.x - c.x, fy = b.y - c.y, B2 = fx * ux + fy * uy, C2 = fx * fx + fy * fy - R * R;
+    const s = -B2 + Math.sqrt(B2 * B2 - C2);
+    return { x: b.x + ux * s, y: b.y + uy * s };
+  };
+  const A = V.map((v, i) => ext(V[i], V[(i + 1) % 6]));    // end of edge i's extension (beyond V[i+1])
+  return V.map((v, i) => {
+    const v1 = V[(i + 1) % 6], a1 = A[i], a0 = A[(i + 5) % 6];
+    const ang = p => Math.atan2(p.y - c.y, p.x - c.x);
+    let d = ang(a0) - ang(a1); while (d <= -Math.PI) d += 2 * Math.PI; while (d > Math.PI) d -= 2 * Math.PI;
+    const sweep = d > 0 ? 1 : 0;
+    const f = n => n.toFixed(2);
+    return `M${f(v.x)} ${f(v.y)}L${f(v1.x)} ${f(v1.y)}L${f(a1.x)} ${f(a1.y)}A${R} ${R} 0 0 ${sweep} ${f(a0.x)} ${f(a0.y)}Z`;
+  });
+}
+function updateIris(t) {
+  const I = ST.iris;
+  if (!show(I.s, t >= 0.5 && t < 1.32)) return;
+  const R0 = 1300;
+  let r;
+  if (t < 1.0) r = R0 * (1 - Ease.inOut(prog(t, 0.5, 0.93)));    // close over the toast
+  else r = R0 * Ease.outExpo(prog(t, 1.0, 1.3));                   // snap open
+  const rot = -0.4 + (1 - r / R0) * 1.25;
+  const c = { x: G.toast.x + G.toast.w / 2, y: G.toast.y + G.toast.h / 2 };
+  irisPaths(c, r, rot, 2700).forEach((d, i) => I.blades[i].setAttribute('d', d));
+}
+
+/* ---------------------------------------------------------------- stage E -- */
+// Backdrop mounts (each can be mounted more than once: main scene + clones).
+function mountTiles(root) {
+  const R = SH.result;
+  const mk = () => { const d = el('div', root, 'clip'); const i = el('img', d, 'shot'); i.src = IMG.result.src; i.style.width = px(R.w); i.style.height = px(R.h); i.style.transformOrigin = '0 0'; return { d, i }; };
+  const panels = [...Array(9)].map(mk);
+  const shade = panels.map(p => el('div', p.d, '', { width: '100%', height: '100%' }));
+  const tiles = G.tiles.map(() => { const t = mk(); t.d.style.background = '#0f0f14'; return t; });
+  const bar = el('div', root, '', { background: 'var(--accent)', borderRadius: '10px' });
+  return {
+    update(t) {
+      // Beat 7: the bar narrows to the centre panel and the map unfolds from
+      // behind it, centre first, then the plus, then the corners (2D only).
+      const M = G.map, s = G.mapScale, pw = M.w / 3, ph = M.h / 3;
+      const mapOn = t >= 2.98 && t < 3.5;
+      const barOn = t >= 2.98 && t < 3.16;
+      if (show(bar, barOn)) {
+        const n = spring(t - 2.98, 34, 0.9);
+        const r = lerpRect(G.bar, rectC(540, G.bar.y + 10, pw, 20, 10), n);
+        r.h *= 1 - Ease.inOut(prog(t, 3.04, 3.16));
+        r.y = M.y + M.h / 2 - r.h / 2;
+        place(bar, r);
+      }
+      const order = [[1, 1, 3.04, 'y', 0.5], [0, 1, 3.12, 'y', 1], [2, 1, 3.12, 'y', 0], [1, 0, 3.15, 'x', 1], [1, 2, 3.15, 'x', 0],
+        [0, 0, 3.25, 'x', 1], [0, 2, 3.25, 'x', 0], [2, 0, 3.28, 'x', 1], [2, 2, 3.28, 'x', 0]];
+      order.forEach(([row, col, t0, ax, org], i) => {
+        const P = panels[i];
+        if (!show(P.d, mapOn && t >= t0)) return;
+        const k = Math.min(1, spring(t - t0, 30, 0.82));
+        const full = { x: M.x + col * pw, y: M.y + row * ph, w: pw, h: ph };
+        const r = { ...full };
+        if (ax === 'y') { r.h = ph * k; r.y = full.y + (ph - r.h) * org; } else { r.w = pw * k; r.x = full.x + (pw - r.w) * org; }
+        place(P.d, r);
+        // The folded part reads as paper turning away from the light.
+        const sx = ax === 'x' ? k : 1, sy = ax === 'y' ? k : 1;
+        if (ax === 'x') P.i.style.transform = `translate(${px(-col * pw * sx)},${px(-row * ph)}) scale(${s * sx},${s})`;
+        else P.i.style.transform = `translate(${px(-col * pw)},${px(-row * ph * sy)}) scale(${s},${s * sy})`;
+        shade[i].style.background = `rgba(0,0,0,${(0.55 * (1 - k)).toFixed(3)})`;
+      });
+      // Beat 8: three tiles that partition the map, reflowing into a bento.
+      const tilesOn = t >= 3.5;
+      G.tiles.forEach((T, i) => {
+        const P = tiles[i];
+        if (!show(P.d, tilesOn)) return;
+        const k = spring(t - (3.5 + i * 0.04), 17, 0.78);
+        const from = { x: M.x + T.src.x * s, y: M.y + T.src.y * s, w: T.src.w * s, h: T.src.h * s, r: 0 };
+        const r = lerpRect(from, { ...T.rect, r: 26 }, k);
+        const crop = lerpRect(T.src, T.to, clamp(k));
+        place(P.d, r);
+        P.d.style.borderRadius = px(r.r);
+        P.d.style.boxShadow = `inset 0 0 0 ${px(2 * clamp(k))} #2a2a2e`;
+        const f = G.fit(crop, r);
+        P.i.style.transform = `translate(${px(f.ox)},${px(f.oy)}) scale(${f.s})`;
+      });
+    },
+  };
+}
+function mountRed(root) {
+  const s = el('svg', root, '', { overflow: 'visible', width: '10px', height: '10px' });
+  const box = svgEl('rect', s, { fill: 'none', stroke: '#ef4444', 'stroke-width': '3', rx: '8' });
+  const lab = maskText(root, copy.denied, { fontSize: '36px', fontWeight: '750', color: '#fff', lineHeight: '58px', height: '58px', letterSpacing: '-0.01em' });
+  lab.i.style.background = '#ef4444'; lab.i.style.borderRadius = '14px';
+  return {
+    update(t) {
+      const on = t >= 4.48 && t < 5.2;
+      show(s, on); show(lab.m, on);
+      if (!on) return;
+      const g = G.guard, pad = 9;
+      const r = { x: g.x - pad, y: g.y - pad, w: g.w + 2 * pad, h: g.h + 2 * pad };
+      box.setAttribute('x', r.x); box.setAttribute('y', r.y); box.setAttribute('width', r.w); box.setAttribute('height', r.h);
+      const per = 2 * (r.w + r.h);
+      const draw = Ease.inOut(prog(t, 4.5, 4.7)) * (1 - Ease.in(prog(t, 5.0, 5.14)));
+      box.setAttribute('stroke-dasharray', `${per}`);
+      box.setAttribute('stroke-dashoffset', `${per * (1 - draw)}`);
+      const w = 330;
+      place(lab.m, { x: G.guardC.x - w / 2, y: r.y + r.h + 8, w, h: 58 });
+      lab.i.style.textAlign = 'center'; lab.i.style.width = px(w);
+      const p = spring(t - 4.56, 22, 0.75) + (t > 5.0 ? spring(t - 5.0, 26, 1) : 0);
+      lab.i.style.transform = `translateY(${px(t > 5.0 ? 60 * spring(t - 5.0, 26, 1) : riseY(p, 60))})`;
+    },
+  };
+}
+// The slider panel's contents (readout, track, stops, labels, knob).
+function mountPanelContent(root) {
+  const C = G.camGlass, z = C.Z;
+  const tb = el('div', root, '');
+  const icon = el('div', tb, '');
+  icon.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" style="position:absolute;left:0;top:0" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>`;
+  const read = el('div', root, 'clip');
+  const nums = copy.tiers.map(([, n]) => el('div', read, 'nowrap', { fontWeight: '700', letterSpacing: '-0.02em', color: '#fff' },
+    `${n} ${n === 1 ? copy.unit[0] : copy.unit[1]}`));
+  const track = el('div', root, '', { background: '#3a3a40', borderRadius: '4px' });
+  const fill = el('div', root, '', { background: 'var(--accent)', borderRadius: '4px' });
+  const stops = G.stops.map(() => el('div', root, '', { borderRadius: '50%', background: '#fff' }));
+  const labels = copy.tiers.map(([name]) => maskText(root, name, { fontSize: `${30 / z}px`, lineHeight: `${38 / z}px`, height: `${38 / z}px`, color: '#a1a1aa' }));
+  labels.forEach(l => l.i.classList.add('mono'));
+  const knob = el('div', root, '', { borderRadius: '50%', background: '#fff' });
+  return {
+    update(t) {
+      const on = t >= 5.75 && t < 7.62;
+      [tb, read, track, fill, knob, ...stops].forEach(e => show(e, on));
+      labels.forEach(l => show(l.m, on));
+      if (!on) return;
+      const S2W = G.S2W;
+      // Toolbar: icon + the cost, then the cost becomes the panel's readout.
+      const tbIn = spring(t - 5.84, 24, 0.7), tbOut = spring(t - 6.06, 28, 1);
+      const iconP = S2W(300, 690), isz = 54 / z * tbIn * (1 - tbOut);
+      place(icon, { x: iconP.x - isz / 2, y: iconP.y - isz / 2, w: isz, h: isz });
+      const m = spring(t - 6.06, 16, 0.86);
+      const from = S2W(350, 690 - 30), to = S2W(130, 590);
+      const fs = lerp(46, 84, m) / z;
+      const rp = { x: lerp(from.x, to.x, m), y: lerp(from.y, to.y, m) };
+      place(read, { x: rp.x, y: rp.y, w: 600 / z, h: fs * 1.25 });
+      // The count rolls 1 -> 4 -> 8 as the knob reaches each stop.
+      const ticks = [5.84, 6.76, 7.16];
+      nums.forEach((n, i) => {
+        n.style.fontSize = px(fs); n.style.lineHeight = px(fs * 1.25);
+        const pin = i === 0 ? spring(t - ticks[0], 22, 0.8) : spring(t - ticks[i], 26, 0.78);
+        const pout = i < 2 ? spring(t - ticks[i + 1], 26, 1) : 0;
+        const exit = spring(t - 7.45, 26, 1);
+        n.style.transform = `translateY(${px(fs * 1.25 * ((1 - pin) - pout - (i === 2 ? exit : 0)))})`;
+      });
+      // Slider (beat 13), exits as the lens leaves (beat 16).
+      const out = spring(t - 7.45, 26, 1);
+      const tr = Ease.inOut(prog(t, 6.14, 6.36)) * (1 - Ease.in(prog(t, 7.45, 7.58)));
+      const a = S2W(G.stops[0].x, G.stops[0].y), b = S2W(G.stops[2].x, G.stops[2].y), th = 8 / z;
+      show(track, tr > 0.001);
+      place(track, { x: a.x, y: a.y - th / 2, w: (b.x - a.x) * tr, h: th });
+      const kx = knobX(t);
+      show(fill, tr > 0.001);
+      place(fill, { x: a.x, y: a.y - th / 2, w: Math.max(0, Math.min(kx - a.x, (b.x - a.x) * tr)), h: th });
+      stops.forEach((s, i) => {
+        const p = S2W(G.stops[i].x, G.stops[i].y), d = 18 / z * spring(t - (6.2 + i * 0.05), 26, 0.55) * (1 - out);
+        place(s, { x: p.x - d / 2, y: p.y - d / 2, w: d, h: d });
+        s.style.background = kx >= p.x - 1 ? '#f97316' : '#fff';
+      });
+      labels.forEach((l, i) => {
+        const p = S2W(G.stops[i].x, G.stops[i].y + 32), w = 330 / z;
+        const x = i === 0 ? p.x - 14 / z : i === 1 ? p.x - w / 2 : p.x - w + 14 / z;
+        place(l.m, { x, y: p.y, w, h: 38 / z });
+        l.i.style.width = px(w); l.i.style.textAlign = ['left', 'center', 'right'][i];
+        const pr = spring(t - (6.26 + i * 0.05), 22, 0.8) + spring(t - 7.45, 26, 1);
+        l.i.style.transform = `translateY(${px(riseY(pr, 40 / z))})`;
+      });
+      // Knob: pops in on stop 0; while held it becomes the glass lens.
+      const kp = S2W(G.stops[0].x, G.stops[0].y);
+      const kd = 56 / z * spring(t - 6.3, 24, 0.55) * (1 - spring(t - 6.5, 30, 1));
+      const ky = t < 6.5 ? kp.y : cursorE(t).y;
+      place(knob, { x: kx - kd / 2, y: ky - kd / 2, w: kd, h: kd });
+    },
+  };
+}
+function mountChip(root) {
+  const chip = el('div', root, 'card', { borderRadius: '999px', display: 'flex' });
+  const x = el('div', chip, '');
+  x.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" style="position:absolute;left:0;top:0" fill="none" stroke="#a1a1aa" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>`;
+  const lab = el('div', chip, 'mono nowrap', { color: '#e4e4e7' }, copy.failed);
+  return {
+    update(t) {
+      if (!show(chip, t >= 7.3 && t < 9.4)) return;
+      const z = G.camGlass.Z, k = spring(t - 7.32, 24, 0.55);
+      const r = G.R2W(G.chip), s = clamp(k, 0, 1.2);
+      place(chip, r);
+      chip.style.transform = `scale(${s})`; chip.style.transformOrigin = '50% 50%';
+      chip.style.boxShadow = `inset 0 0 0 ${px(2 / z)} #2a2a2e`;
+      place(x, { x: 30 / z, y: (r.h - 30 / z) / 2, w: 30 / z, h: 30 / z });
+      lab.style.fontSize = px(30 / z); lab.style.left = px(76 / z); lab.style.top = px((r.h - 40 / z) / 2); lab.style.lineHeight = px(40 / z);
+    },
+  };
+}
+function mountFree(root) {
+  const f = el('div', root, 'nowrap', { fontFamily: 'Outfit', fontWeight: '800', color: '#fff', letterSpacing: '-0.03em' }, copy.free);
+  return {
+    update(t) {
+      if (!show(f, t >= 7.75 && t < 9.4)) return;
+      const z = G.camGlass.Z, c = G.S2W(G.free.cx, G.free.cy), fs = 340 / z;
+      f.style.fontSize = px(fs); f.style.lineHeight = px(fs);
+      const w = 1000 / z;
+      place(f, { x: c.x - w / 2, y: c.y - fs / 2, w, h: fs });
+      f.style.textAlign = 'center';
+      // Lands: drops in from 1.7x scale on a stiff spring.
+      const s = lerp(1.7, 1, spring(t - 7.75, 30, 0.5));
+      f.style.transform = `scale(${s})`; f.style.transformOrigin = '50% 60%';
+    },
+  };
+}
+function mountPriceCircle(root) {
+  const d = el('div', root, 'clip', { background: 'var(--bg)' });
+  const i = el('img', d, 'shot'); i.src = IMG.pricing.src;
+  return {
+    update(t) {
+      if (!show(d, t >= 8.5 && t < 9.47)) return;
+      const r = orbRadiusS(t) * (t < 9.0 ? spring(t - 8.5, 20, 0.85) : 1);
+      const c = G.S2W(G.orbC.x, G.orbC.y), rw = r / G.camGlass.Z;
+      place(d, { x: c.x - rw, y: c.y - rw, w: 2 * rw, h: 2 * rw });
+      d.style.borderRadius = '50%';
+      const pr = G.R2W(G.pricing);
+      place(i, { x: pr.x - (c.x - rw), y: pr.y - (c.y - rw), w: pr.w, h: pr.h });
+    },
+  };
+}
+// Glass shapes over time (screen units -> world).
+function orbRadiusS(t) {   // screen px
+  const lens = 85;
+  const a = lerp(lens, 280, spring(t - 8.0, 16, 0.78));
+  return t < 9.0 ? a : lerp(280, 1260, Ease.inOut(prog(t, 9.0, 9.38)));
+}
+function lensShape(t) {    // the knob held -> lens -> orb (world rect)
+  if (t < 6.5 || t >= 9.45) return null;
+  const z = G.camGlass.Z;
+  const cap = G.R2W({ ...rectC(G.chip.x + G.chip.w / 2, G.chip.y + G.chip.h / 2, G.chip.w + 36, G.chip.h + 36), r: (G.chip.h + 36) / 2 });
+  const capK = spring(t - 7.62, 16, 0.62);           // the lens spreads over the chip like a drop
+  if (t < 8.0) {
+    const c = cursorE(t), d = lerp(56, 170, spring(t - 6.5, 22, 0.7)) / z;
+    return lerpRect({ x: c.x - d / 2, y: c.y - d / 2, w: d, h: d, r: d / 2 }, cap, capK);
+  }
+  // Beat 17: it lifts into a glass orb.
+  const c1 = G.S2W(G.orbC.x, G.orbC.y), k = spring(t - 8.0, 14, 0.85);
+  const r = orbRadiusS(t) / z;
+  return lerpRect(cap, { x: c1.x - r, y: c1.y - r, w: 2 * r, h: 2 * r, r }, t < 9.0 ? k : 1);
+}
+function panelRR(t) {     // rounded-rect phase of the word glass (world)
+  const z = G.camGlass.Z;
+  const drop = rectC(540, G.toolbar.y + G.toolbar.h / 2, 130, 130, 65);
+  let r = lerpRect(drop, G.toolbar, spring(t - 5.76, 15, 0.55));
+  r = lerpRect(r, G.panel, spring(t - 6.06, 15, 0.82));
+  let w = G.R2W(r);
+  if (t >= 7.5) { const l = lensShape(t); w = lerpRect(w, l, Ease.inOut(prog(t, 7.5, 7.7))); }
+  return w;
+}
+
+// Glass word: per-glyph distance fields (cached), composed per frame; then the
+// goo melt (blur + alpha threshold, the sharp letters composited atop).
+const WORD = {};
+function buildWord() {
+  const z = G.camGlass.Z, fs = G.word.size, font = `800 ${fs}px Outfit`;
+  const mc = mkCanvas(10, 10).getContext('2d'); mc.font = font;
+  const text = copy.glassWord, total = mc.measureText(text).width;
+  const pad = 30, h = Math.round(fs * 1.2) + 2 * pad;
+  WORD.w = Math.round(total) + 2 * pad; WORD.h = h; WORD.pad = pad; WORD.font = font; WORD.base = pad + fs * 0.93;
+  WORD.glyphs = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === ' ') continue;
+    const x0 = mc.measureText(text.slice(0, i)).width, gw = mc.measureText(text[i]).width;
+    const c = mkCanvas(Math.ceil(gw) + 2 * pad, h), g = c.getContext('2d');
+    g.font = font; g.fillStyle = '#fff'; g.fillText(text[i], pad, WORD.base);
+    const a = g.getImageData(0, 0, c.width, c.height).data, alpha = new Float32Array(c.width * c.height);
+    for (let k = 0; k < alpha.length; k++) alpha[k] = a[k * 4 + 3] / 255;
+    WORD.glyphs.push({ ch: text[i], x: x0, w: gw, cw: c.width, alpha, canvas: c });
+  }
+  WORD.glyphs.forEach(gl => {
+    const f = alphaField(gl.alpha, gl.cw, h, 40, 15);
+    gl.field = f;
+    gl.mapImg = null;
+  });
+}
+async function wordShape(t) {
+  // Returns {x,y,w,h,field,res} (world) for beats 11-12, else null.
+  if (t < 5.0 || t >= 5.76) return null;
+  const z = G.camGlass.Z, N = WORD.glyphs.length;
+  const wS = { x: G.word.cx - WORD.w / 2, y: G.word.cy - WORD.h / 2, w: WORD.w, h: WORD.h };
+  const key = `w${Math.round(t * 240)}`;
+  const alpha = new Float32Array(WORD.w * WORD.h);
+  const cv = mkCanvas(WORD.w, WORD.h), cx = cv.getContext('2d');
+  const melt = Ease.inOut(prog(t, 5.5, 5.74));
+  const ctr = { x: WORD.w / 2, y: WORD.h / 2 };
+  let anyGlyph = false;
+  if (melt <= 0) {
+    // Beat 11: letters pop in one by one, each from zero on a spring.
+    const mapC = mkCanvas(WORD.w, WORD.h), mx = mapC.getContext('2d');
+    mx.fillStyle = 'rgb(128,128,128)'; mx.fillRect(0, 0, WORD.w, WORD.h);
+    const hlC = mkCanvas(WORD.w, WORD.h), hx = hlC.getContext('2d');
+    let amp = 1e-6; WORD.glyphs.forEach(g => (amp = Math.max(amp, g.field.amp)));
+    for (let i = 0; i < N; i++) {
+      const g = WORD.glyphs[i], s = Math.max(0, spring(t - (5.0 + i * 0.055), 26, 0.5));
+      if (s < 0.01) continue; anyGlyph = true;
+      const gx = g.x, gcx = gx + g.w / 2 + WORD.pad, gcy = WORD.h / 2;
+      const tf = (ctx) => { ctx.setTransform(s, 0, 0, s, gcx - s * gcx, gcy - s * gcy); };
+      if (!g.mapImg) { g.mapImg = await decodeURL(g.field.url); g.maskImg = await decodeURL(g.field.mask); }
+      tf(cx); cx.drawImage(g.maskImg, gx, 0);
+      tf(mx); mx.drawImage(g.mapImg, gx, 0);       // per-glyph map values are scaled to that glyph's amp
+      tf(hx); hx.drawImage(g.field.hl, gx, 0);
+    }
+    if (!anyGlyph) return null;
+    const pad = 40, shC = mkCanvas(WORD.w + 2 * pad, WORD.h + 2 * pad), shx = shC.getContext('2d');
+    shx.drawImage(cv, pad, pad); shC.pad = pad;
+    const shD = mkCanvas(shC.width, shC.height), sdx = shD.getContext('2d');
+    sdx.filter = 'blur(14px)'; sdx.globalAlpha = 0.55; sdx.drawImage(shC, 0, 0);
+    const sd = sdx.getImageData(0, 0, shD.width, shD.height);
+    for (let k = 0; k < sd.data.length; k += 4) sd.data[k] = sd.data[k + 1] = sd.data[k + 2] = 0;
+    sdx.putImageData(sd, 0, 0); shD.pad = pad;
+    const field = { url: mapC.toDataURL(), mask: cv.toDataURL(), hl: hlC, shadow: shD, amp: WORD.glyphs.reduce((m, g) => Math.max(m, g.field.amp), 0) };
+    const r = G.R2W(wS);
+    return { ...r, field, res: z };
+  }
+  // Beat 12: the letters run together into one droplet.
+  cx.filter = `blur(${(6 + 22 * melt).toFixed(2)}px)`;
+  cx.fillStyle = '#fff';
+  for (let i = 0; i < N; i++) {
+    const g = WORD.glyphs[i];
+    const gcx = g.x + g.w / 2 + WORD.pad, gcy = WORD.h / 2;
+    const s = lerp(1, 0.18, melt), mxp = lerp(gcx, ctr.x, Ease.in2(melt)), myp = lerp(gcy, ctr.y, Ease.in2(melt));
+    cx.setTransform(s, 0, 0, s, mxp - s * gcx, myp - s * gcy);
+    cx.drawImage(g.canvas, g.x, 0);
+  }
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  const rr = 65 * Ease.out(melt);
+  cx.beginPath(); cx.arc(ctr.x, ctr.y, rr, 0, Math.PI * 2); cx.fill();
+  const a = cx.getImageData(0, 0, WORD.w, WORD.h).data;
+  // Alpha threshold (the goo), then the sharp source atop it.
+  const sharp = mkCanvas(WORD.w, WORD.h), sx = sharp.getContext('2d');
+  for (let i = 0; i < N; i++) {
+    const g = WORD.glyphs[i], gcx = g.x + g.w / 2 + WORD.pad, gcy = WORD.h / 2;
+    const s = lerp(1, 0.18, melt), mxp = lerp(gcx, ctr.x, Ease.in2(melt)), myp = lerp(gcy, ctr.y, Ease.in2(melt));
+    sx.setTransform(s, 0, 0, s, mxp - s * gcx, myp - s * gcy); sx.drawImage(g.canvas, g.x, 0);
+  }
+  sx.setTransform(1, 0, 0, 1, 0, 0); sx.beginPath(); sx.fillStyle = '#fff'; sx.arc(ctr.x, ctr.y, rr, 0, Math.PI * 2); sx.fill();
+  const b = sx.getImageData(0, 0, WORD.w, WORD.h).data;
+  for (let k = 0; k < alpha.length; k++) {
+    const goo = clamp((a[k * 4 + 3] / 255 - 0.42) * 6);
+    alpha[k] = Math.max(goo, b[k * 4 + 3] / 255);
+  }
+  const field = alphaField(alpha, WORD.w, WORD.h, 40, 15);
+  const r = G.R2W(wS);
+  return { ...r, field, res: z };
+}
+
+function buildE() {
+  const root = el('div', frame, 'stage');
+  // Editor screenshot card (iris opens onto it as a circle -> rounded rect).
+  const ed = el('div', root, '', { width: `${W}px`, height: `${H}px` });
+  const edImg = el('img', ed, 'shot', { width: `${W}px`, height: `${H}px` }); edImg.src = IMG.editor.src;
+  const inp = SH.editor.input;
+  const typed = el('div', ed, 'nowrap', { fontSize: px(inp.fontSize), lineHeight: px(inp.lineHeight), color: '#f3f4f6', fontWeight: '400' });
+  const caret = el('div', ed, '', { background: 'var(--accent)', width: '4px', borderRadius: '2px' });
+  const btnTrack = el('div', ed, '', { background: '#2a2a2e' });
+  const btnFill = el('div', ed, '', { background: 'var(--accent)' });
+  const btnLab = maskText(ed, copy.generate, { fontSize: px(SH.editor.button.fontSize * 1.05), fontWeight: '650', color: '#fff', lineHeight: px(SH.editor.button.h), height: px(SH.editor.button.h), textAlign: 'center' });
+  const tag = el('div', ed, 'nowrap', { background: '#fff', color: '#0b0b0d', fontWeight: '750', borderRadius: '999px', textAlign: 'center', letterSpacing: '-0.01em' }, copy.tag);
+  const tiles = mountTiles(root);
+  const red = mountRed(root);
+  // The glass word / droplet / toolbar / panel refracts the result tiles.
+  const gPanel = new Glass(root, wr => { const a = mountTiles(wr), b = mountRed(wr); return { update(t) { a.update(t); b.update(t); } }; },
+    { tint: 'rgba(12,12,16,0.5)', bez: 30, amp: 11, chroma: 0.06 });
+  const panelContent = mountPanelContent(root);
+  const chip = mountChip(root);
+  const free = mountFree(root);
+  const priceCircle = mountPriceCircle(root);
+  // The lens (and later the orb) sees the tiles, the panel, the chip, FREE
+  // and the pricing circle.
+  const gLens = new Glass(root, wr => {
+    const parts = [mountTiles(wr), mountRed(wr)];
+    const lite = new Glass(wr, null, { lite: true, tint: 'rgba(10,10,14,0.74)' });
+    parts.push(mountPanelContent(wr), mountChip(wr), mountFree(wr), mountPriceCircle(wr));
+    return { async update(t, c) { await lite.set(t, t >= 5.76 && t < 7.72 ? panelRR(t) : null, c);
+      for (const p of parts) p.update(t, c); } };
+  }, { tint: 'rgba(255,255,255,0.02)', bez: 40, amp: 14, mag: 1.38, chroma: 0.07, shadow: true });
+  ST.E = { root, ed, edImg, typed, caret, btnTrack, btnFill, btnLab, tag, tiles, red, gPanel, panelContent, chip, free, priceCircle, gLens };
+}
+
+// Stage E camera.
+let camE;
+function buildCamE() {
+  const comp = SH.editor.composer, btn = G.btn, inp = SH.editor.input;
+  const P0 = [Q.x, Q.y];
+  const keys = [
+    // Beat 4: the typed prompt fills the frame; beat 5: the camera follows the
+    // cursor to the button and its price tag.
+    [1.34, [inp.textX + 250, inp.textY + inp.lineHeight / 2], Sh.spr(8, 1)],
+    [1.86, [btn.x + btn.w / 2 - 20, btn.y + btn.h / 2 - 50], Sh.spr(12, 1)],
+    [2.55, [540, G.bar.y + 10], Sh.spr(9, 1)],
+    [3.72, [G.guardC.x, G.guardC.y], Sh.ease(0.28, Ease.inOutQuart)],
+  ];
+  const P = trackPt(P0, keys, Sh.spr(9, 1));
+  const lz = track(0, [[1.34, Math.log(1.5), Sh.spr(8, 1)], [1.86, Math.log(1.4), Sh.spr(12, 1)], [2.55, Math.log(1.06), Sh.spr(9, 1)], [3.72, Math.log(G.camGlass.Z), Sh.ease(0.28, Ease.inOutQuart)]]);
+  camE = t => {
+    // Landing on the second hit (beat 9) and FREE (beat 16) kick the zoom.
+    const z = Math.exp(lz(t)) * (1 + 0.025 * kick(t - 4.0, 24, 0.4) + 0.06 * kick(t - 7.75, 20, 0.38));
+    return cam(P(t), z);
+  };
+}
+// Stage E cursor (world).
+let cursorE, cursorP, cursorO;
+function buildCursors() {
+  const inp = SH.editor.input, btn = G.btn, S2W = G.S2W;
+  cursorO = trackPt(null, [[14.0, [930, 1430]], [14.55, [640, 1004], Sh.spr(7, 1)]], Sh.spr(9, 1), true);
+  const startE = [640, 1004];
+  const W2 = p => [p.x, p.y];
+  cursorE = trackPt(startE, [
+    [1.12, [inp.textX + 60, inp.y + inp.h / 2 + 10]],
+    [1.95, [btn.x + btn.w * 0.62, btn.y + btn.h * 0.62]],
+    [3.32, [G.guard.x + G.guard.w * 0.33, G.guard.y + G.guard.h * 0.7]],
+    [4.35, W2(S2W(840, 1120))],
+    [5.55, W2(S2W(300, 690))],
+    [6.15, W2(S2W(G.stops[0].x, G.stops[0].y))],
+    [6.52, W2(S2W(G.stops[1].x, G.stops[1].y)), Sh.spr(14, 0.92)],
+    [6.92, W2(S2W(G.stops[2].x, G.stops[2].y)), Sh.spr(14, 0.92)],
+    [7.4, W2(S2W(G.chip.x + G.chip.w / 2, G.chip.y + G.chip.h / 2)), Sh.spr(12, 0.9)],
+    [8.1, W2(S2W(800, 1330))],
+  ], Sh.spr(12, 0.86));
+  const handoff = toS(G.camGlass, cursorE(9.45));
+  const pc = G.packTo[copy.pick];
+  cursorP = trackPt([handoff.x, handoff.y], [
+    [10.55, [pc.x + pc.w * 0.55, pc.y + pc.h * 0.45]],
+    [11.15, [G.chooseBtn.x + G.chooseBtn.w * 0.6, G.chooseBtn.y + G.chooseBtn.h * 0.62]],
+    [11.72, [G.chooseBtn.x + G.chooseBtn.w + 40, G.chooseBtn.y + 150]],
+  ], Sh.spr(12, 0.86));
+}
+function knobX(t) {
+  const a = G.S2W(G.stops[0].x, 0).x, b = G.S2W(G.stops[2].x, 0).x;
+  if (t < 6.5) return a;
+  return clamp(cursorE(t).x, a, b + 1e-3);
+}
+
+async function updateE(t) {
+  const E = ST.E;
+  if (!show(E.root, inStage('E', t))) return;
+  const c = camE(t);
+  E.root.style.transform = camCSS(c);
+  // Editor card: iris opening (circle -> rounded rect), then it contracts into
+  // the progress bar (beat 6).
+  const edOn = t < 3.0;
+  if (show(E.ed, edOn)) {
+    const rho = 380 * spring(t - 1.0, 30, 0.62);
+    const circ = rectC(F.x, G.toast.y + G.toast.h / 2, 2 * rho, 2 * rho, rho);
+    let r = lerpRect(circ, { x: 0, y: 0, w: W, h: H, r: 64 }, spring(t - 1.1, 15, 0.9));
+    r = lerpRect(r, G.bar, Ease.inOut(prog(t, 2.62, 2.96)));
+    E.ed.style.clipPath = insetClip({ x: 0, y: 0, w: W, h: H }, r);
+    // Beat 4: the prompt types in.
+    const inp = SH.editor.input, n = Math.round(copy.prompt.length * prog(t, 1.5, 1.9));
+    E.typed.textContent = copy.prompt.slice(0, n);
+    E.typed.style.left = px(inp.textX); E.typed.style.top = px(inp.textY);
+    const tw = E.typed.getBoundingClientRect().width / c.Z;
+    const blinkOn = (t < 1.92 && t >= 1.42) || Math.floor((t - 1.92) / 0.24) % 2 === 1;
+    show(E.caret, t >= 1.42 && t < 2.5 && blinkOn);
+    place(E.caret, { x: inp.textX + tw + 3, y: inp.textY + inp.lineHeight * 0.12, w: 4, h: inp.lineHeight * 0.78 });
+  }
+  // Generate button -> progress bar.
+  if (edOn) {
+    const m = spring(t - 2.5, 20, 0.82);
+    const r = lerpRect(G.btn, G.bar, m);
+    place(E.btnTrack, r); E.btnTrack.style.borderRadius = px(r.r);
+    let f = 1;
+    if (t >= 2.5) f = t < 2.62 ? 1 - Ease.in(prog(t, 2.5, 2.6)) : Ease.inOut(prog(t, 2.62, 2.95));
+    place(E.btnFill, { x: r.x, y: r.y, w: r.w * f, h: r.h }); E.btnFill.style.borderRadius = px(r.r);
+    show(E.btnTrack, t >= 2.5);
+    place(E.btnLab.m, G.btn); E.btnLab.i.style.width = px(G.btn.w);
+    E.btnLab.i.style.transform = `translateY(${px(t < 2.5 ? 0 : G.btn.h * spring(t - 2.5, 30, 1))})`;
+    // Beat 5: the price tag pops from zero on a spring, before the click.
+    const tagS = spring(t - 2.0, 22, 0.48) * (1 - spring(t - 2.5, 30, 1));
+    const tw = 170, th = 58;
+    place(E.tag, { x: G.btn.x + G.btn.w - tw * 0.86, y: G.btn.y - th * 0.62, w: tw, h: th });
+    E.tag.style.fontSize = '30px'; E.tag.style.lineHeight = px(th);
+    E.tag.style.transform = `scale(${Math.max(0, tagS)}) rotate(-4deg)`; E.tag.style.transformOrigin = '30% 100%';
+    show(E.tag, tagS > 0.001);
+  }
+  E.tiles.update(t, c);
+  E.red.update(t, c);
+  // Glass word -> goo -> droplet -> toolbar -> panel -> into the lens.
+  let shape = null;
+  if (t >= 5.0 && t < 5.76) shape = await wordShape(t);
+  else if (t >= 5.76 && t < 7.72) shape = panelRR(t);
+  const dark = t < 5.76 ? 0 : t < 6.06 ? 0.5 : lerp(0.5, 0.74, clamp(spring(t - 6.06, 15, 0.9)));
+  await E.gPanel.set(t, shape, c, { tint: dark > 0 ? `rgba(10,10,14,${dark.toFixed(3)})` : 'rgba(255,255,255,0.07)' });
+  E.panelContent.update(t, c);
+  E.chip.update(t, c);
+  E.free.update(t, c);
+  E.priceCircle.update(t, c);
+  const ls = lensShape(t);
+  const lift = t >= 8.0 ? spring(t - 8.0, 14, 0.9) * (1 - prog(t, 9.0, 9.3)) : 0;
+  await E.gLens.set(t, ls, c, { lift, bez: ls && ls.w * c.Z > 400 ? 70 : 40, amp: ls && ls.w * c.Z > 400 ? 24 : 14,
+    mag: lerp(lerp(1.38, 1.12, spring(t - 7.62, 16, 1)), 1.0, spring(t - 8.0, 14, 1)) });
+}
+
+/* ---------------------------------------------------------------- stage P -- */
+function buildP() {
+  const root = el('div', frame, 'stage');
+  const bg = el('div', root, '', { width: `${W}px`, height: `${H}px`, background: 'var(--bg)' });
+  const rest = el('div', root, 'clip');
+  const restImg = el('img', rest, 'shot'); restImg.src = IMG.pricing.src;
+  const lines = copy.lines.map(s => ({ hair: el('div', root, '', { background: '#2a2a2e', height: '2px' }),
+    txt: maskText(root, s, { fontSize: '74px', fontWeight: '700', letterSpacing: '-0.03em', lineHeight: '92px', height: '92px', color: '#fff' }) }));
+  const cards = copy.packs.map(([name, price], i) => {
+    const d = el('div', root, 'clip card');
+    const shot = el('img', d, 'shot'); shot.src = IMG.pricing.src;
+    const paint = el('div', d, '', { background: 'var(--accent)' });
+    const mk = (color, sub) => {
+      const box = el('div', d, '', { width: '100%', height: '100%' });
+      const n = maskText(box, name, { fontSize: '24px', lineHeight: '32px', height: '32px', color: sub });
+      n.i.classList.add('mono');
+      const p = maskText(box, price, { fontSize: '62px', fontWeight: '800', letterSpacing: '-0.03em', lineHeight: '76px', height: '76px', color });
+      return { box, n, p };
+    };
+    const base = mk('#fff', '#a1a1aa');
+    const dark = mk('#0b0b0d', 'rgba(11,11,13,0.72)');
+    return { d, shot, paint, base, dark };
+  });
+  const btn = el('div', root, 'clip', { background: '#0b0b0d' });
+  const btnTxt = maskText(btn, copy.choose, { fontSize: '26px', fontWeight: '650', color: '#fff', lineHeight: '64px', height: '64px', textAlign: 'center' });
+  const pillTxt = maskText(btn, copy.pill, { fontSize: '26px', fontWeight: '650', color: '#fff', lineHeight: '76px', height: '76px', textAlign: 'center' });
+  const check = el('svg', btn, '', { overflow: 'visible' });
+  check.setAttribute('viewBox', '0 0 132 132');
+  const checkPath = svgEl('path', check, { d: 'M42 62 l16 16 l32 -34', fill: 'none', stroke: '#f97316', 'stroke-width': '9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  const paidTxt = maskText(btn, copy.paid, { fontSize: '22px', fontWeight: '650', color: '#fff', lineHeight: '28px', height: '28px', textAlign: 'center' });
+  const flood = el('div', root, '', { background: '#000', borderRadius: '50%' });
+  const dot = el('div', root, '', { background: 'var(--accent)', borderRadius: '50%' });
+  ST.P = { root, bg, rest, restImg, lines, cards, btn, btnTxt, pillTxt, check, checkPath, paidTxt, flood, dot };
+}
+let camP;
+function buildCamP() {
+  const pc = G.packTo[copy.pick];
+  const P = trackPt([Q.x, Q.y], [
+    [11.05, [pc.x + pc.w / 2, pc.y + pc.h / 2 + 20]],
+  ], Sh.spr(10, 0.96));
+  const lz = track(0, [[11.05, Math.log(2.0)]], Sh.spr(10, 0.96));
+  camP = t => cam(P(t), Math.exp(lz(t)));
+}
+function updateP(t) {
+  const P = ST.P;
+  if (!show(P.root, inStage('P', t))) return;
+  const c = camP(t);
+  P.root.style.transform = camCSS(c);
+  // The rest of the screenshot (gaps, footnote) contracts behind the cards.
+  const restOn = t < 10.75;
+  if (show(P.rest, restOn)) {
+    const k = Ease.inOut(prog(t, 10.55, 10.72));
+    const R = G.pricing, mid = R.y + R.h / 2;
+    place(P.rest, { x: R.x, y: lerp(R.y, mid, k), w: R.w, h: R.h * (1 - k) });
+    place(P.restImg, { x: 0, y: -lerp(0, R.h / 2, k), w: R.w, h: R.h });
+  }
+  // Beats 20-21: two lines rise out of a mask line; they sink again at beat 22.
+  P.lines.forEach((L, i) => {
+    const t0 = 9.5 + i * 0.5, y = 540 + i * 104;
+    const hair = Ease.inOut(prog(t, t0, t0 + 0.14)) * (1 - Ease.inOut(prog(t, 10.5 + i * 0.03, 10.64 + i * 0.03)));
+    show(L.hair, hair > 0.001);
+    place(L.hair, { x: 70 + (1 - hair) * 0 + (t > 10.5 ? (940) * (1 - hair) : 0), y: y + 94, w: 940 * hair, h: 2 });
+    const p = spring(t - (t0 + 0.06), 20, 0.82) + spring(t - (10.5 + i * 0.03), 26, 1);
+    show(L.txt.m, p > 0.001 && p < 1.999);
+    place(L.txt.m, { x: 70, y, w: 940, h: 92 });
+    L.txt.i.style.transform = `translateY(${px(p <= 1 ? 96 * (1 - p) : 96 * (p - 1))})`;
+  });
+  // Beat 22: the screenshot reflows into the three pack cards.
+  P.cards.forEach((C, i) => {
+    const k = spring(t - (10.55 + i * 0.05), 15, 0.8);
+    const from = G.packFrom[i], to = { ...G.packTo[i] };
+    if (i !== copy.pick) to.x += Math.sign(i - copy.pick) * 520 * spring(t - 11.04, 13, 0.9);
+    const r = lerpRect(from, to, k);
+    place(C.d, r); C.d.style.borderRadius = px(r.r);
+    // Screenshot crop, sliding up out of the card while the new content rises.
+    const s = G.pricing.s * (r.w / from.w);
+    const swap = spring(t - (10.62 + i * 0.05), 18, 0.9);
+    const sh = from.src;
+    C.shot.style.width = px(SH.pricing.w * s); C.shot.style.height = px(SH.pricing.h * s);
+    C.shot.style.left = px(-sh.x * s); C.shot.style.top = px(-sh.y * s - swap * r.h * 1.05);
+    show(C.shot, swap < 0.999);
+    // Content (base + the dark copy revealed by the orange paint).
+    const sel = i === copy.pick;
+    const paintK = sel ? Ease.inOut(prog(t, 11.02, 11.26)) : 0;
+    show(C.paint, paintK > 0);
+    place(C.paint, { x: 0, y: 0, w: r.w * paintK, h: r.h });
+    [C.base, C.dark].forEach((L, j) => {
+      L.box.style.clipPath = j === 0 ? 'none' : `inset(0 ${px(r.w * (1 - paintK))} 0 0)`;
+      show(L.box, j === 0 || paintK > 0);
+      place(L.n.m, { x: 28, y: 36, w: r.w - 40, h: 32 });
+      place(L.p.m, { x: 26, y: 92, w: r.w - 30, h: 76 });
+      const rp = swap;
+      L.n.i.style.transform = `translateY(${px(riseY(rp, 34))})`;
+      L.p.i.style.transform = `translateY(${px(riseY(spring(t - (10.68 + i * 0.05), 18, 0.85), 80))})`;
+    });
+    C.d.style.boxShadow = `inset 0 0 0 2px ${paintK > 0.5 ? 'rgba(0,0,0,0)' : '#2a2a2e'}`;
+  });
+  // Beats 23-26: Choose Builder -> black pill -> Paid circle -> flood.
+  const bOn = t >= 11.28 && t < 12.95;
+  show(P.btn, bOn);
+  if (bOn) {
+    const pop = spring(t - 11.28, 22, 0.55);
+    let r = lerpRect({ ...G.chooseBtn }, G.pill, spring(t - 11.55, 20, 0.72));
+    r = lerpRect(r, G.paid, spring(t - 12.0, 18, 0.7));
+    place(P.btn, r); P.btn.style.borderRadius = px(Math.min(r.r, r.h / 2));
+    P.btn.style.transform = `scale(${Math.max(0, pop)})`; P.btn.style.transformOrigin = '50% 50%';
+    // Each text that swaps inside the morphing shape has its own mask.
+    const ch = P.btnTxt, pl = P.pillTxt, pd = P.paidTxt;
+    place(ch.m, { x: 0, y: (r.h - 64) / 2, w: r.w, h: 64 }); ch.i.style.width = px(r.w);
+    ch.i.style.transform = `translateY(${px(-66 * spring(t - 11.55, 28, 1))})`;
+    place(pl.m, { x: 0, y: (r.h - 76) / 2, w: r.w, h: 76 }); pl.i.style.width = px(r.w);
+    pl.i.style.transform = `translateY(${px(riseY(spring(t - 11.6, 22, 0.86) + spring(t - 12.0, 28, 1), 78))})`;
+    show(pl.m, t >= 11.55);
+    // Paid: the check draws, the word rises; both shrink into the orange period.
+    const cs = 1 - Ease.in(prog(t, 12.44, 12.56));
+    place(P.check, { x: r.w / 2 - 66 * cs, y: r.h / 2 - 86 * cs, w: 132 * cs, h: 132 * cs });
+    const draw = Ease.out(prog(t, 12.08, 12.28));
+    P.checkPath.setAttribute('stroke-dasharray', '80'); P.checkPath.setAttribute('stroke-dashoffset', `${80 * (1 - draw)}`);
+    show(P.check, t >= 12.06 && cs > 0.01);
+    place(pd.m, { x: 0, y: r.h / 2 + 18, w: r.w, h: 28 }); pd.i.style.width = px(r.w);
+    pd.i.style.transform = `translateY(${px(riseY(spring(t - 12.14, 22, 0.86) + spring(t - 12.42, 30, 1), 30))})`;
+    show(pd.m, t >= 12.1 && t < 12.56);
+  }
+  // Beat 26: the circle floods the frame edge to edge in ~0.3 s (overscaled
+  // past the far corners — the frame is tall, so the height decides).
+  const fl = Ease.inOut(prog(t, 12.55, 12.85));
+  const pc = { x: G.paid.x + G.paid.w / 2, y: G.paid.y + G.paid.h / 2 }, sc = toS(c, pc);
+  show(P.flood, t >= 12.5);
+  const need = Math.hypot(Math.max(sc.x, W - sc.x), Math.max(sc.y, H - sc.y)) / c.Z + 40 / c.Z;
+  const fr = lerp(G.paid.w / 2, need, fl);
+  place(P.flood, { x: pc.x - fr, y: pc.y - fr, w: 2 * fr, h: 2 * fr });
+  // The orange period rides the flood up to the centre, where the wordmark grows.
+  const dOn = t >= 12.5;
+  show(P.dot, dOn);
+  const ds = toW(c, { x: lerp(sc.x, Q.x, Ease.inOut(prog(t, 12.6, 12.88))), y: lerp(sc.y, Q.y, Ease.inOut(prog(t, 12.6, 12.88))) });
+  const dd = 30 / c.Z;
+  place(P.dot, { x: ds.x - dd / 2, y: ds.y - dd / 2, w: dd, h: dd });
+}
+
+/* ---------------------------------------------------------------- stage C -- */
+const WM = {};
+function buildC() {
+  const root = el('div', frame, 'stage');
+  const black = el('div', root, '', { width: `${W}px`, height: `${H}px`, background: '#000' });
+  const mark = el('div', root, '', { width: `${W}px`, height: `${H}px`, transformOrigin: `${Q.x}px ${Q.y}px` });
+  const fs = 150, font = `800 ${fs}px Outfit`;
+  const mc = mkCanvas(10, 10).getContext('2d'); mc.font = font;
+  const word = copy.wordmark;
+  WM.fs = fs; WM.Wl = mc.measureText(word).width; WM.dot = 30;
+  WM.gap = 7;
+  WM.base = Q.y + WM.dot / 2;
+  const letters = [...word].map((ch, i) => {
+    const off = mc.measureText(word.slice(0, i)).width, w = mc.measureText(word.slice(0, i + 1)).width - off;
+    const d = el('div', mark, 'nowrap', { fontFamily: 'Outfit', fontWeight: '800', fontSize: `${fs}px`, lineHeight: `${fs}px`, color: '#fff', transformOrigin: '0 0' }, ch);
+    return { d, off, w };
+  });
+  const url = maskText(mark, copy.url, { fontSize: '44px', lineHeight: '56px', height: '56px', color: '#a1a1aa', fontFamily: '"JetBrains Mono", monospace', fontWeight: '500', letterSpacing: '0.04em' });
+  const under = el('div', mark, '', { background: 'var(--accent)', height: '3px' });
+  const dot = el('div', root, '', { background: 'var(--accent)', borderRadius: '50%' });
+  ST.C = { root, black, mark, letters, url, under, dot };
+}
+function wordK(t) {
+  const open = spring(t - 13.0, 15, 0.6);
+  return open * (1 - Ease.in(prog(t, 14.02, 14.24)));
+}
+function updateC(t) {
+  const C = ST.C;
+  if (!show(C.root, inStage('C', t))) return;
+  // Black, then it contracts into the toast pill on the footage (beats 29-30).
+  const T = G.toast;
+  const full = { x: 0, y: 0, w: W, h: H, r: 0 };
+  let br = lerpRect(full, T, spring(t - 14.22, 15, 0.92));
+  const bc = { x: G.badge.cx - 54, y: G.badge.cy - 54, w: 108, h: 108, r: 54 };
+  br = lerpRect(br, bc, Ease.inOut(prog(t, 14.5, 14.8)));
+  C.black.style.clipPath = insetClip(full, br);
+  show(C.black, t < 14.82);
+  // A slow keynote push-in while the wordmark is up (no hold longer than 0.5 s).
+  const push = 1 + 0.045 * Ease.inOut(prog(t, 13.2, 14.15));
+  C.mark.style.transform = `scale(${push})`;
+  // Wordmark: every letter sits at (its offset from the period) * k and is
+  // drawn k wide, so the letters stay touching as they spring out and squeeze.
+  const k = Math.max(0, wordK(t));
+  const D = 540 + (k * WM.Wl - WM.dot) / 2;            // left edge of the period
+  C.letters.forEach(L => {
+    show(L.d, k > 0.002);
+    const x = D - WM.gap * k - k * (WM.Wl - L.off);
+    L.d.style.transform = `translate(${px(x)},${px(WM.base - WM.fs * 0.93)}) scale(${k},1)`;
+  });
+  // URL below in mono; its underline draws across (beat 28).
+  const up = spring(t - 13.2, 20, 0.85) + spring(t - 14.0, 28, 1);
+  show(C.url.m, up > 0.001 && up < 1.999);
+  const uw = 340;
+  place(C.url.m, { x: 540 - uw / 2, y: 996, w: uw, h: 56 }); C.url.i.style.width = px(uw); C.url.i.style.textAlign = 'center';
+  C.url.i.style.transform = `translateY(${px(up <= 1 ? 58 * (1 - up) : 58 * (up - 1))})`;
+  const ul = Ease.inOut(prog(t, 13.5, 13.74)), ur = Ease.inOut(prog(t, 14.0, 14.12));
+  const uLeft = 540 - 136, uFull = 272;
+  show(C.under, ul > 0 && ur < 1);
+  place(C.under, { x: uLeft, y: 1058, w: uFull * ul * (1 - ur), h: 3 });
+  // The orange period: from the flood, at the end of the wordmark, then it
+  // grows into the toast's badge.
+  let cx = D + WM.dot / 2, cy = WM.base - WM.dot / 2, d = WM.dot;
+  if (t < 13.0) { cx = 540; cy = 912; }
+  else { const settle = prog(t, 13.0, 13.06); cy = lerp(912, cy, settle); }
+  cx = Q.x + (cx - Q.x) * push; cy = Q.y + (cy - Q.y) * push; d *= push;
+  const g = spring(t - 14.24, 17, 0.8);
+  cx = lerp(cx, G.badge.cx, g); cy = lerp(cy, G.badge.cy, g); d = lerp(d, G.badge.d, g);
+  place(C.dot, { x: cx - d / 2, y: cy - d / 2, w: d, h: d });
+}
+
+/* ---------------------------------------------------------------- cursor -- */
+function buildCursor() {
+  const layer = el('div', frame, '', { width: `${W}px`, height: `${H}px`, pointerEvents: 'none' });
+  const ring = el('div', layer, '', { borderRadius: '50%', border: '0 solid #fff' });
+  const cur = el('svg', layer, '', { width: '58px', height: '82px', overflow: 'visible', transformOrigin: '0 0' });
+  cur.setAttribute('viewBox', '0 0 22 31');
+  svgEl('path', cur, { d: 'M1.5 1.5v23.2l5.6-5.5 3.7 8.7 4.1-1.8-3.7-8.4h7.8z', fill: '#fff', stroke: '#0b0b0d', 'stroke-width': '1.6', 'stroke-linejoin': 'round' });
+  ST.K = { layer, ring, cur };
+}
+function updateCursor(t) {
+  const K = ST.K;
+  let p, z;
+  if (inStage('E', t)) { const c = camE(t); p = toS(c, cursorE(t)); z = c.Z; }
+  else if (inStage('P', t)) { const c = camP(t); p = toS(c, cursorP(t)); z = c.Z; }
+  else { p = cursorO(t); z = 1; }
+  // Hidden through the flood and the wordmark; pops back for the loop.
+  const hide = spring(t - 12.42, 30, 1) * (1 - spring(t - 14.3, 24, 0.6));
+  const pop = t < 7.5 ? 1 : 1 - hide;
+  let press = 1;
+  for (const tc of CLICKS) press -= 0.17 * Math.max(0, kick(t - tc, 26, 0.7));
+  press -= 0.1 * (spring(t - DRAG[0], 30, 1) - spring(t - DRAG[1], 30, 1));
+  const s = Math.max(0, z * press * pop) * 1.0;
+  show(K.cur, s > 0.01);
+  K.cur.style.transform = `translate(${px(p.x - 4 * s)},${px(p.y - 4 * s)}) scale(${s})`;
+  // Click ring: a thin circle that grows while its stroke thins away.
+  let ringOn = false;
+  for (const tc of CLICKS) {
+    const q = (t - tc) / 0.32;
+    if (q >= 0 && q < 1) { ringOn = true; const r = (14 + 46 * Ease.out(q)) * z, sw = 5 * (1 - q) * z;
+      place(K.ring, { x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r }); K.ring.style.borderWidth = px(sw); }
+  }
+  show(K.ring, ringOn);
+}
+
+/* ============================================================================
+   SEEK — the only entry point. Pure: everything is derived from t.
+   ========================================================================== */
+async function seek(t) {
+  t = ((t % DUR) + DUR) % DUR;
+  await updateO(t);
+  updateIris(t);
+  await updateE(t);
+  updateP(t);
+  updateC(t);
+  updateCursor(t);
+  // Two frames so feImage/mask loads that were awaited above are painted.
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+}
+
+async function init() {
+  await loadAssets();
+  geometry();
+  buildCamE(); buildCursors(); buildCamP();
+  buildO(); buildE(); buildIris(); buildP(); buildC(); buildCursor();
+  buildWord();
+  window.FILM = { width: W, height: H, duration: DUR, fps: FPS, cues: CUES, copy };
+  window.seek = seek;
+  await seek(0);
+  window.READY = true;
+}
+init().catch(e => { window.FILM_ERROR = String(e && e.stack || e); console.error(e); });
+</script>
+</body>
+</html>
