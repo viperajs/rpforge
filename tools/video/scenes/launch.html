@@ -1,0 +1,1273 @@
+<!doctype html>
+<!--
+  RP Forge launch film — 15 s, 1920x1080, 60 fps, rendered frame by frame by
+  ../frames.js with 4 motion-blur subframes per frame.
+
+  Every element is a pure function of t (no CSS animations, no timers, no
+  Math.random), so any frame can be rendered alone and in any order — which is
+  what lets frames.js split the work across several browsers. render(t, tf)
+  gets the subframe time t for motion and the frame time tf for cuts, so a cut
+  never smears two shots into one frame.
+
+  The cut is locked to a 128 BPM grid: 32 beats = 8 bars = exactly 15 s. Bar
+  numbers below are 1-based; window.SFX builds the soundtrack (../sfx.js) on
+  the same grid, so every hit lands on a cut.
+
+  Timeline (seconds):
+    0.000  bar 1  DESCRIBE   "Describe a FiveM script." + the ScriptForge composer typing a prompt
+    1.875  bar 2  IGNITE     Build is clicked; the prompt's letters spiral into a forge core, which implodes
+    3.750  bar 3  FORGE      flash + shockwave; seven file windows burst out into a 3D carousel
+    5.625  bar 4  VERIFY     whip pan; server/main.lua is scanned line by line, checks punch in, "Failed means free."
+    7.500  bar 5  FRAMEWORKS QBCore / ESX / Qbox slam in on three beats, "Or convert between them."
+    9.375  bar 6  ANYTHING   eight resource types, one per eighth note
+   11.250  bar 7  LOGO       half a beat of silence; anvil, bracket and chevron slam together white-hot,
+                             cool to the brand gradient, wordmark + NOW LIVE · rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#07070b}
+body{font-family:Inter,sans-serif;color:#f0f0f5;-webkit-font-smoothing:antialiased}
+.abs{position:absolute}
+.scene{position:absolute;inset:0;display:none}
+.display{font-family:Outfit;font-weight:900;letter-spacing:-.045em;line-height:.94}
+.grad{background:linear-gradient(95deg,#ea4d17 0%,#f97316 42%,#fbbf24 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono",monospace}
+.mask{display:block;overflow:hidden;padding:.02em .08em .16em;margin:-.02em -.08em -.16em}
+.mask>span{display:inline-block}
+
+/* ---------- camera + shared background ---------- */
+#cam{position:absolute;inset:0;transform-origin:50% 50%}
+#bg{inset:0;background:radial-gradient(120% 90% at 50% 40%,#0c0c12 0%,#07070b 60%)}
+#grid{left:-80px;top:-80px;width:2080px;height:1240px;
+  background-image:radial-gradient(rgba(255,255,255,.16) 1.3px,transparent 1.8px);background-size:46px 46px;
+  -webkit-mask-image:radial-gradient(52% 58% at 50% 50%,#000 0%,transparent 100%)}
+#glowA{width:1500px;height:1500px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.24) 0%,rgba(249,115,22,.07) 32%,transparent 62%)}
+#glowB{width:1300px;height:1300px;border-radius:50%;
+  background:radial-gradient(circle,rgba(239,68,68,.17) 0%,rgba(239,68,68,.05) 38%,transparent 64%)}
+
+/* ---------- HUD ---------- */
+#hud{position:absolute;inset:0;font-family:"JetBrains Mono";font-size:15px;letter-spacing:.2em;
+  text-transform:uppercase;color:rgba(240,240,245,.52)}
+.corner{position:absolute;width:26px;height:26px;border:0 solid rgba(255,255,255,.3)}
+.c1{left:44px;top:44px;border-left-width:2px;border-top-width:2px}
+.c2{right:44px;top:44px;border-right-width:2px;border-top-width:2px}
+.c3{left:44px;bottom:44px;border-left-width:2px;border-bottom-width:2px}
+.c4{right:44px;bottom:44px;border-right-width:2px;border-bottom-width:2px}
+#hudTL{left:88px;top:50px;display:flex;gap:12px;align-items:center}
+#hudTL b{font-family:Outfit;font-weight:800;letter-spacing:.24em;color:#f0f0f5}
+#hudTL i{width:7px;height:7px;background:#f97316;display:block;transform:rotate(45deg)}
+#hudTR{right:88px;top:50px;display:flex;gap:12px;align-items:center}
+#rec{width:9px;height:9px;border-radius:50%;background:#ef4444;display:block;box-shadow:0 0 10px #ef4444}
+#hudBL{left:88px;bottom:50px;display:flex;gap:14px}
+#hudBL b{color:#fb923c;font-weight:600}
+#hudBR{right:88px;bottom:50px}
+#prog{left:420px;right:420px;bottom:58px;height:2px;background:rgba(255,255,255,.08)}
+#progFill{height:100%;background:linear-gradient(90deg,#ea4d17,#fbbf24);width:0}
+.tickm{position:absolute;top:-4px;width:1px;height:10px;background:rgba(255,255,255,.22)}
+
+/* ---------- 1 DESCRIBE ---------- */
+#s1Eyebrow{left:150px;top:282px;display:flex;align-items:center;gap:14px;font-family:"JetBrains Mono";font-size:18px;
+  letter-spacing:.3em;color:#fb923c;text-transform:uppercase}
+#s1Eyebrow i{width:10px;height:10px;background:#f97316;display:block;transform:rotate(45deg)}
+#s1Head{left:150px;top:330px;font-size:150px}
+#composerWrap{left:960px;top:330px;width:860px;height:520px;perspective:1800px}
+#composer{position:relative;width:860px;background:linear-gradient(180deg,#14141c,#0c0c12);border:1.5px solid rgba(255,255,255,.1);
+  border-radius:26px;padding:26px 28px 24px;box-shadow:0 60px 140px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06)}
+.cRow{display:flex;align-items:center;gap:10px}
+.fw{display:flex;align-items:center;gap:9px;padding:9px 14px 9px 10px;border-radius:12px;border:1.5px solid rgba(255,255,255,.08);
+  background:#15151d;font:600 18px Inter;color:#a1a1aa}
+.fw img{width:24px;height:24px;border-radius:6px;display:block}
+.fw.on{border-color:rgba(249,115,22,.6);background:rgba(249,115,22,.1);color:#f0f0f5}
+.plan{margin-left:auto;display:flex;align-items:center;gap:10px;font:600 17px Inter;color:#71717a}
+.sw{width:40px;height:22px;border-radius:99px;background:#26262f;position:relative;display:block}
+.sw::after{content:'';position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#71717a}
+#cText{position:relative;font:500 40px/1.4 Inter;color:#f0f0f5;height:170px;margin:24px 4px 20px;letter-spacing:-.012em}
+#cText .w{white-space:nowrap}
+#cText .ch{display:inline-block}
+#cText .ch.sp{display:inline}
+#ph{position:absolute;left:0;top:0;color:#3f3f4c}
+#caret{position:absolute;width:3px;height:44px;background:#f97316;box-shadow:0 0 14px #f97316}
+.seg{display:flex;background:#15151d;border:1.5px solid rgba(255,255,255,.07);border-radius:12px;padding:4px}
+.seg b{font:600 16px Inter;color:#71717a;padding:8px 14px;border-radius:9px}
+.seg b.on{background:#262630;color:#f0f0f5}
+#send{margin-left:auto;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#f97316,#ef4444);border-radius:14px;
+  padding:14px 22px;font:700 20px Outfit;color:#fff;box-shadow:0 10px 30px rgba(249,115,22,.35)}
+#send em{font-style:normal;opacity:.78;font-weight:700}
+.ripple{position:absolute;border:2px solid #fb923c;border-radius:18px}
+#pointer{position:absolute;left:0;top:0;width:40px;height:40px;filter:drop-shadow(0 6px 12px rgba(0,0,0,.6))}
+
+/* ---------- 2 IGNITE ---------- */
+#rings{left:460px;top:40px;width:1000px;height:1000px}
+#rays{left:360px;top:-60px;width:1200px;height:1200px;border-radius:50%;mix-blend-mode:screen;
+  -webkit-mask-image:radial-gradient(circle,#000 6%,rgba(0,0,0,.45) 28%,transparent 60%)}
+#core{left:810px;top:390px;width:300px;height:300px;border-radius:50%;mix-blend-mode:screen;
+  background:radial-gradient(circle,#fff 0%,#fff3d6 8%,#fdba74 17%,#f97316 30%,rgba(239,68,68,.35) 48%,transparent 70%)}
+#forgeLabel{left:0;right:0;top:948px;display:flex;justify-content:center;align-items:center;gap:22px;font-family:"JetBrains Mono";
+  font-size:17px;letter-spacing:.34em;color:#a1a1aa}
+#forgeLabel b{color:#fb923c;font-weight:600;letter-spacing:.1em}
+#forgeBar{width:240px;height:3px;background:rgba(255,255,255,.1);position:relative;overflow:hidden}
+#forgeFill{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#ea4d17,#fbbf24)}
+
+/* ---------- 3 FORGE ---------- */
+#stage{left:0;top:0;width:1920px;height:1080px;perspective:1500px;perspective-origin:50% 46%}
+#ring{position:absolute;left:960px;top:575px;transform-style:preserve-3d}
+.panel{position:absolute;left:-340px;top:-215px;width:680px;height:430px;border-radius:18px;overflow:hidden;
+  background:linear-gradient(180deg,#121219,#0a0a0f);border:1.5px solid rgba(255,255,255,.11);box-shadow:0 40px 90px rgba(0,0,0,.55)}
+.pBar{height:44px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.025)}
+.pBar i{width:11px;height:11px;border-radius:50%;background:#2a2a35;display:block}
+.pName{margin-left:10px;font:600 15px "JetBrains Mono";color:#d4d4d8}
+.pTag{margin-left:auto;font:700 12px Inter;letter-spacing:.08em;text-transform:uppercase;color:#34d399;background:rgba(52,211,153,.1);
+  border:1px solid rgba(52,211,153,.32);padding:4px 9px;border-radius:7px}
+.pCode{padding:14px 18px;font:400 15px/1.62 "JetBrains Mono";color:#d4d4d8;white-space:pre}
+.k{color:#ff8a4c}.s{color:#a3e635}.n{color:#fcd34d}.f{color:#7dd3fc}.c{color:#5b5b6b}.p{color:#8b8b96}
+.cc{display:inline-block;width:9px;height:18px;background:#f97316;vertical-align:-3px;box-shadow:0 0 10px #f97316}
+#s3Head{left:0;right:0;top:96px;text-align:center;font-size:118px;display:flex;justify-content:center;gap:.24em}
+#s3Head .mask{display:inline-block}
+#chips{left:0;right:0;top:950px;display:flex;justify-content:center;gap:12px}
+.chip{font:500 17px "JetBrains Mono";color:#d4d4d8;padding:10px 16px;border-radius:11px;background:rgba(19,19,26,.88);
+  border:1.5px solid rgba(255,255,255,.1);display:flex;align-items:center;gap:9px}
+.chip i{width:8px;height:8px;border-radius:50%;background:#34d399;display:block;box-shadow:0 0 8px #34d399}
+
+/* ---------- 4 VERIFY ---------- */
+#s4Inner{position:absolute;inset:0}
+#edWrap{left:96px;top:100px;width:930px;height:880px;perspective:2000px}
+#editor{position:relative;width:930px;height:880px;border-radius:22px;overflow:hidden;transform-origin:0% 50%;
+  background:linear-gradient(180deg,#121219,#0a0a0f);border:1.5px solid rgba(255,255,255,.11);box-shadow:0 60px 140px rgba(0,0,0,.65)}
+#editor .pBar{height:52px}
+#edBody{position:relative;padding:14px 0}
+.ln{position:relative;height:24px;display:flex;align-items:center;font:400 16px "JetBrains Mono";white-space:pre;color:#d4d4d8}
+.ln .no{width:56px;text-align:right;padding-right:14px;color:#3a3a46;font-size:13px}
+.ln .ok{width:24px;height:24px;display:flex;align-items:center;justify-content:center}
+.ln .ok svg{width:13px;height:13px}
+.ln .hl{position:absolute;inset:0;background:linear-gradient(90deg,rgba(52,211,153,.16),rgba(52,211,153,0) 75%)}
+.tag{position:absolute;right:20px;top:-1px;font:600 13px "JetBrains Mono";color:#34d399;background:rgba(9,9,13,.94);
+  border:1.5px solid rgba(52,211,153,.5);padding:3px 10px 3px 8px;border-radius:8px;display:flex;gap:7px;align-items:center;letter-spacing:.04em}
+.tag svg{width:12px;height:12px}
+#beam{position:absolute;left:0;right:0;height:2px;background:#ffedd5;box-shadow:0 0 16px 3px rgba(249,115,22,.9),0 0 70px 14px rgba(249,115,22,.3)}
+#beamTrail{position:absolute;left:0;right:0;height:160px;background:linear-gradient(0deg,rgba(249,115,22,.18),rgba(249,115,22,0))}
+#s4Right{left:1096px;top:118px;width:730px}
+.eyebrowS{font:500 17px "JetBrains Mono";letter-spacing:.3em;color:#fb923c;text-transform:uppercase;margin-bottom:22px;height:22px}
+#s4Title{font-size:100px}
+.checks{margin-top:40px;display:flex;flex-direction:column;gap:14px}
+.check{display:flex;align-items:center;gap:20px;padding:17px 22px;border-radius:18px;background:rgba(19,19,26,.85);border:1.5px solid rgba(255,255,255,.08)}
+.check svg{width:46px;height:46px;flex:none}
+.check b{display:block;font:700 27px Outfit;letter-spacing:-.01em}
+.check small{display:block;font:500 15px "JetBrains Mono";color:#71717a;margin-top:3px;letter-spacing:.04em}
+#free{margin-top:24px;display:flex;align-items:center;gap:26px;padding:22px 26px;border-radius:20px;
+  background:linear-gradient(135deg,rgba(249,115,22,.17),rgba(239,68,68,.08));border:1.5px solid rgba(249,115,22,.5)}
+#price{position:relative;height:48px;width:170px;overflow:hidden;flex:none}
+#price span{position:absolute;left:0;top:0;height:48px;display:flex;align-items:center;font:800 32px Outfit;white-space:nowrap}
+#priceOld{color:#fdba74}
+#priceNew{color:#34d399}
+#strike{position:absolute;left:-2px;top:23px;height:4px;background:#ef4444;border-radius:2px;box-shadow:0 0 10px #ef4444}
+#freeText b{display:block;font:900 40px Outfit;letter-spacing:-.03em;line-height:1.05}
+#freeText small{display:block;font:500 17px Inter;color:#a1a1aa;margin-top:4px}
+
+/* ---------- 5 FRAMEWORKS ---------- */
+.col{position:absolute;top:0;width:640px;height:1080px;overflow:hidden;background:#08080c}
+.colGlow{position:absolute;inset:0}
+.colWipe{position:absolute;inset:0}
+.colIn{position:absolute;inset:0}
+.tile{position:absolute;left:210px;top:282px;width:220px;height:220px;border-radius:50px;overflow:hidden;
+  box-shadow:0 40px 90px rgba(0,0,0,.65),0 0 0 1.5px rgba(255,255,255,.08)}
+.tile img{width:100%;height:100%;display:block}
+.fwName{position:absolute;left:0;right:0;top:572px;text-align:center;font-size:108px}
+.fwSub{position:absolute;left:0;right:0;top:712px;text-align:center;font:500 21px "JetBrains Mono";letter-spacing:.22em;color:#71717a}
+.colLine{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,.08)}
+#band{left:0;top:838px;width:1920px;height:150px;transform-origin:0 50%;overflow:hidden;
+  background:linear-gradient(95deg,#ea4d17,#f97316 50%,#fbbf24)}
+#bandText{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:30px;font-size:82px;color:#0a0a0f}
+#bandText svg{width:96px;height:66px}
+#dim{inset:0;background:#000}
+
+/* ---------- 6 ANYTHING ---------- */
+#m6bg{inset:0}
+#m6svg{left:0;top:0}
+#m6word{left:0;right:0;top:0;height:1080px;display:flex;align-items:center;justify-content:center;font-size:280px;white-space:nowrap}
+#m6idx{left:150px;top:200px;font:600 22px "JetBrains Mono";letter-spacing:.3em}
+#m6lab{right:150px;top:200px;font:600 22px "JetBrains Mono";letter-spacing:.3em}
+#m6cap{left:0;right:0;top:790px;text-align:center;font:600 26px "JetBrains Mono";letter-spacing:.32em;text-transform:uppercase}
+
+/* ---------- 7 LOGO ---------- */
+#heat{left:-240px;top:-260px;width:2400px;height:1600px;mix-blend-mode:screen;
+  background:radial-gradient(closest-side,rgba(249,115,22,.32),rgba(239,68,68,.1) 45%,transparent 100%)}
+#floor{left:0;width:1920px;height:2px;transform-origin:50% 50%;
+  background:linear-gradient(90deg,transparent,rgba(251,146,60,.85) 28%,#fff7ed 50%,rgba(251,146,60,.85) 72%,transparent)}
+#floorGlint{width:260px;height:36px;margin-top:-17px;
+  background:radial-gradient(50% 50% at 50% 50%,rgba(255,240,220,.9),rgba(249,115,22,.25) 40%,transparent 70%);mix-blend-mode:screen}
+#markWrap{left:0;top:0;width:1233px;height:618px;transform-origin:0 0}
+#mark{overflow:visible;display:block}
+#wordBlock{left:845px;top:280px;white-space:nowrap}
+#eye7{font:600 21px "JetBrains Mono";letter-spacing:.32em;color:#fb923c;height:28px}
+#wordmark{font-family:Outfit;font-weight:800;font-size:178px;letter-spacing:-.035em;line-height:1.02;margin-top:6px}
+#tagline{font:700 33px Outfit;color:#a1a1aa;letter-spacing:-.005em;margin-top:10px}
+#tagline span{display:inline-block;margin-right:.24em}
+#cta{left:0;right:0;top:704px;display:flex;justify-content:center;align-items:center;gap:22px}
+#live{display:flex;align-items:center;gap:13px;font:600 19px "JetBrains Mono";letter-spacing:.26em;color:#34d399;
+  border:1.5px solid rgba(52,211,153,.45);background:rgba(52,211,153,.08);border-radius:999px;padding:15px 26px}
+#liveDot{width:11px;height:11px;border-radius:50%;background:#34d399;position:relative;box-shadow:0 0 10px #34d399}
+#livePing{position:absolute;inset:0;border-radius:50%;border:2px solid #34d399}
+#url{position:relative;font:800 46px Outfit;letter-spacing:-.01em;color:#fff;background:linear-gradient(135deg,#f97316,#ef4444);
+  padding:16px 40px 18px;border-radius:18px;box-shadow:0 24px 70px rgba(249,115,22,.4);overflow:hidden}
+#urlShine{position:absolute;top:-20px;bottom:-20px;width:90px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg)}
+
+/* ---------- post ---------- */
+#fx{position:absolute;left:0;top:0;mix-blend-mode:screen}
+#streak{position:absolute;left:-300px;width:2520px;height:90px;mix-blend-mode:screen;
+  background:radial-gradient(50% 50% at 50% 50%,rgba(255,226,190,.95),rgba(249,115,22,.4) 28%,rgba(249,115,22,0) 70%)}
+#flash{position:absolute;inset:0;background:#ffe6cc;opacity:0}
+#vig{position:absolute;inset:0;background:radial-gradient(ellipse 78% 74% at 50% 50%,transparent 52%,rgba(0,0,0,.62) 100%)}
+#grain{position:absolute;left:0;top:0;width:1920px;height:1080px;mix-blend-mode:overlay;opacity:.13;image-rendering:pixelated}
+</style>
+
+<svg width="0" height="0" style="position:absolute">
+  <!-- Chromatic aberration: split R and B, offset them apart, screen back together. -->
+  <filter id="ca" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="r"/>
+    <feOffset in="r" dx="0" dy="0" id="caR" result="ro"/>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="g"/>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="b"/>
+    <feOffset in="b" dx="0" dy="0" id="caB" result="bo"/>
+    <feBlend in="ro" in2="g" mode="screen" result="rg"/>
+    <feBlend in="rg" in2="bo" mode="screen"/>
+  </filter>
+</svg>
+
+<div id="cam">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="glowA"></div>
+  <div class="abs" id="glowB"></div>
+  <div class="abs" id="grid"></div>
+
+  <!-- ======================= 1 DESCRIBE ======================= -->
+  <div class="scene" id="s1">
+    <div class="abs" id="s1Eyebrow"><i></i><span></span></div>
+    <div class="abs display" id="s1Head">
+      <span class="mask"><span>Describe</span></span>
+      <span class="mask"><span>a FiveM</span></span>
+      <span class="mask"><span class="grad">script.</span></span>
+    </div>
+    <div class="abs" id="composerWrap">
+      <div id="composer">
+        <div class="cRow">
+          <span class="fw on"><img src="../../../frontend-react/public/frameworks/qbcore.png">QBCore</span>
+          <span class="fw"><img src="../../../frontend-react/public/frameworks/esx.png">ESX</span>
+          <span class="fw"><img src="../../../frontend-react/public/frameworks/qbox.png" style="background:#1c160d">Qbox</span>
+          <span class="plan">Plan <i class="sw"></i></span>
+        </div>
+        <div id="cText"><span id="ph">Describe your script…</span><span id="cChars"></span><i id="caret"></i></div>
+        <div class="cRow">
+          <div class="seg"><b class="on">Standard</b><b>Advanced</b><b>RPForge 2.0</b></div>
+          <div id="send">Build <em>· 1 credit</em></div>
+        </div>
+        <div class="ripple" id="rip1"></div><div class="ripple" id="rip2"></div>
+      </div>
+    </div>
+    <svg id="pointer" viewBox="0 0 40 40"><path d="M6 3 L6 33 L13.5 26 L18.5 37 L23.5 34.8 L18.6 24 L28.5 24 Z" fill="#fff" stroke="#0a0a0f" stroke-width="2" stroke-linejoin="round"/></svg>
+  </div>
+
+  <!-- ======================= 2 IGNITE ======================= -->
+  <div class="scene" id="s2">
+    <div class="abs" id="rays"></div>
+    <svg class="abs" id="rings" viewBox="-500 -500 1000 1000">
+      <defs><path id="rtp" d="M -372 0 A 372 372 0 1 1 372 0 A 372 372 0 1 1 -372 0"/></defs>
+      <g id="r0"><circle r="128" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-dasharray="64 16" opacity=".9"/></g>
+      <g id="r1"><circle r="196" fill="none" stroke="#f0f0f5" stroke-width="16" stroke-dasharray="1.6 10.7" opacity=".28"/></g>
+      <g id="r2"><circle id="r2c" r="270" fill="none" stroke="url(#ringGrad)" stroke-width="5" stroke-linecap="round"/></g>
+      <g id="r3"><text font-family="JetBrains Mono" font-size="17" letter-spacing="7" fill="#a1a1aa" opacity=".7">
+        <textPath href="#rtp">PARSE · PLAN · WRITE · LINT · SCAN · VERIFY · PARSE · PLAN · WRITE · LINT · SCAN · VERIFY ·</textPath></text></g>
+      <g id="r4"><circle r="430" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1.5" stroke-dasharray="2 14"/></g>
+      <linearGradient id="ringGrad" x1="-270" y1="0" x2="270" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#ea4d17"/><stop offset="1" stop-color="#fbbf24"/></linearGradient>
+    </svg>
+    <div class="abs" id="core"></div>
+    <div class="abs" id="forgeLabel"><span>FORGING</span><div id="forgeBar"><div id="forgeFill"></div></div><b id="pct">000%</b></div>
+  </div>
+
+  <!-- ======================= 3 FORGE ======================= -->
+  <div class="scene" id="s3">
+    <div class="abs" id="stage"><div id="ring"></div></div>
+    <div class="abs display" id="s3Head">
+      <span class="mask"><span>Get</span></span><span class="mask"><span>every</span></span><span class="mask"><span class="grad">file.</span></span>
+    </div>
+    <div class="abs" id="chips"></div>
+  </div>
+
+  <!-- ======================= 4 VERIFY ======================= -->
+  <div class="scene" id="s4"><div id="s4Inner">
+    <div class="abs" id="edWrap">
+      <div id="editor">
+        <div class="pBar"><i></i><i></i><i></i><span class="pName">server/main.lua</span><span class="pTag" id="edTag">verifying</span></div>
+        <div id="edBody"><div id="beamTrail"></div><div id="beam"></div></div>
+      </div>
+    </div>
+    <div class="abs" id="s4Right">
+      <div class="eyebrowS" id="s4Eye"></div>
+      <div class="display" id="s4Title">
+        <span class="mask"><span>Checked</span></span>
+        <span class="mask"><span class="grad">automatically.</span></span>
+      </div>
+      <div class="checks">
+        <div class="check" id="ck0"></div>
+        <div class="check" id="ck1"></div>
+        <div class="check" id="ck2"></div>
+      </div>
+      <div id="free">
+        <div id="price"><span id="priceOld">1 credit</span><span id="priceNew">0 credits</span><div id="strike"></div></div>
+        <div id="freeText"><b>Failed means free.</b><small>Credits are only spent on a working result.</small></div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- ======================= 5 FRAMEWORKS ======================= -->
+  <div class="scene" id="s5">
+    <div id="cols"></div>
+    <div class="abs" id="dim"></div>
+    <div class="abs" id="band"><div class="display" id="bandText">
+      <span>Or convert between them</span>
+      <svg viewBox="0 0 110 76" fill="none" stroke="#0a0a0f" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 22 H96 M76 4 L98 22 L76 40"/><path d="M102 54 H14 M34 36 L12 54 L34 72"/></svg>
+    </div></div>
+  </div>
+
+  <!-- ======================= 6 ANYTHING ======================= -->
+  <div class="scene" id="s6">
+    <div class="abs" id="m6bg"></div>
+    <svg class="abs" id="m6svg" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+    <div class="abs display" id="m6word"></div>
+    <div class="abs" id="m6idx"></div>
+    <div class="abs" id="m6lab">RESOURCE TYPE</div>
+    <div class="abs" id="m6cap"></div>
+  </div>
+
+  <!-- ======================= 7 LOGO ======================= -->
+  <div class="scene" id="s7">
+    <div id="s7Zoom" class="abs" style="inset:0">
+      <div class="abs" id="heat"></div>
+      <div class="abs" id="floor"><div class="abs" id="floorGlint"></div></div>
+      <div class="abs" id="markWrap">
+        <svg id="mark" width="1233" height="618" viewBox="0 0 1233 618">
+          <defs>
+            <linearGradient id="mg" x1="0" y1="0" x2="1233" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#e94c17"/><stop offset=".5" stop-color="#f36e16"/><stop offset="1" stop-color="#fa9616"/></linearGradient>
+            <linearGradient id="hot" x1="0" y1="0" x2="0" y2="618" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#fffdf6"/><stop offset=".6" stop-color="#ffe9c2"/><stop offset="1" stop-color="#ffc36e"/></linearGradient>
+            <linearGradient id="shineG" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+            <clipPath id="markClip"><path class="dA"/><path class="dB"/><path class="dC"/></clipPath>
+          </defs>
+          <g id="pA"><path class="dA" fill="url(#mg)"/><path class="dA" fill="url(#hot)" id="hA"/></g>
+          <g id="pB"><path class="dB" fill="url(#mg)"/><path class="dB" fill="url(#hot)" id="hB"/></g>
+          <g id="pC"><path class="dC" fill="url(#mg)"/><path class="dC" fill="url(#hot)" id="hC"/></g>
+          <g clip-path="url(#markClip)"><rect id="shine" y="-80" width="260" height="780" fill="url(#shineG)"/></g>
+        </svg>
+      </div>
+      <div class="abs" id="wordBlock">
+        <div id="eye7"></div>
+        <div id="wordmark">RP <span class="grad">Forge</span></div>
+        <div id="tagline"></div>
+      </div>
+      <div class="abs" id="cta">
+        <span id="live"><span id="liveDot"><i id="livePing"></i></span>NOW LIVE</span>
+        <span id="url">rpforge.co<i id="urlShine"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="fx" width="1920" height="1080"></canvas>
+</div>
+
+<!-- HUD sits outside the camera: it is the "viewfinder", it doesn't shake. -->
+<div id="hud">
+  <div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+  <div class="abs" id="hudTL"><b>RP FORGE</b><i></i><span id="hudTLs"></span></div>
+  <div class="abs" id="hudTR"><i id="rec"></i><span id="tc"></span></div>
+  <div class="abs" id="hudBL"><b id="secNum"></b><span id="secName"></span></div>
+  <div class="abs" id="hudBR">RPFORGE.CO</div>
+  <div class="abs" id="prog"><div id="progFill"></div></div>
+</div>
+<div id="streak"></div>
+<div id="flash"></div>
+<div id="vig"></div>
+<canvas id="grain" width="960" height="540"></canvas>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1920, height: 1080, duration: 15, fps: 60, subframes: 4, shutter: .5 };
+
+// ===================================================================== grid
+const B = 60 / 128, bt = n => n * B;
+const S1 = 0, S2 = bt(4), S3 = bt(8), S4 = bt(12), S5 = bt(16), S6 = bt(20), S7 = bt(24);
+const TA = bt(25), TB = bt(25.5), TC = bt(26);          // anvil, bracket, chevron hits
+
+const easeInExpo = p => (p <= 0 ? 0 : Math.pow(2, 10 * p - 10));
+const easeInQuad = p => p * p;
+const easeOutQuint = p => 1 - Math.pow(1 - p, 5);
+const decay = (t, t0, k) => (t < t0 ? 0 : Math.exp(-(t - t0) * k));
+const vis = (el, on) => { el.style.display = on ? 'block' : 'none'; return on; };
+const mix = (a, b, p) => a.map((v, i) => Math.round(lerp(v, b[i], p)));
+const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const svgEl = (tag, attrs) => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(' ')}/>`;
+const CHECK = c => `<svg viewBox="0 0 14 14"><path d="M2.5 7.4 L5.6 10.3 L11.5 3.8" fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+// Scramble-decode: characters past p*len show glyphs that change as p moves.
+const GLY = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&/<>_';
+function scramble(str, p, seed = 0) {
+  const n = str.length, tick = Math.floor(p * 28);
+  let out = '';
+  for (let i = 0; i < n; i++) {
+    const c = str[i];
+    if (c === ' ' || i < p * n) out += c;
+    else if (p <= 0) out += ' ';
+    else out += GLY[Math.floor(hash(i * 13.7 + seed + tick * 3.1) * GLY.length)];
+  }
+  return out;
+}
+
+// ===================================================================== files
+const SERVER = `local QBCore = exports['qb-core']:GetCoreObject()
+local active, lastHeist = {}, 0
+
+RegisterNetEvent('bank_heist:start', function(bankId)
+    local src = source
+    local bank = Config.Banks[bankId]
+    if not bank or active[src] then return end
+    if os.time() - lastHeist < Config.Cooldown then return end
+    local cops = QBCore.Functions.GetDutyCount('police')
+    if cops < Config.MinPolice then return end
+
+    active[src] = { bank = bankId, started = os.time() }
+    TriggerClientEvent('bank_heist:openHack', src, Config.HackTime)
+end)
+
+RegisterNetEvent('bank_heist:finish', function()
+    local src = source
+    local job = active[src]
+    if not job then return end
+    active[src] = nil
+    local bank = Config.Banks[job.bank]
+    local ped = GetPlayerPed(src)
+    if #(GetEntityCoords(ped) - bank.coords) > 3.0 then return end
+
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    lastHeist = os.time()
+    TriggerClientEvent('bank_heist:alarm', -1, bank.coords)
+    local cut = math.random(Config.Reward.min, Config.Reward.max)
+    Player.Functions.AddMoney('cash', cut, 'bank-heist')
+end)`;
+// Lines of SERVER the scan beam tags on its way down.
+const NOTES = { 6: 'one at a time', 7: 'cooldown', 9: 'police on duty', 21: 'distance check', 29: 'server-side payout' };
+
+const FILES = [
+  ['fxmanifest.lua', 'lua', `fx_version 'cerulean'
+game 'gta5'
+lua54 'yes'
+
+name 'bank_heist'
+description 'Bank heist with a hacking minigame'
+
+shared_scripts { '@ox_lib/init.lua', 'config.lua' }
+client_scripts { 'client/main.lua' }
+server_scripts { 'server/main.lua' }
+
+ui_page 'html/index.html'
+files { 'html/index.html', 'html/app.js' }
+
+dependencies { 'qb-core', 'ox_lib', 'ox_target' }`],
+  ['config.lua', 'lua', `Config = {}
+
+Config.Cooldown  = 45 * 60   -- seconds
+Config.MinPolice = 4
+Config.HackTime  = 20
+
+Config.Reward = { min = 18000, max = 32000 }
+
+Config.Banks = {
+    { label = 'Fleeca Legion', coords = vec3(147.0, -1045.1, 29.4) },
+    { label = 'Fleeca Alta',   coords = vec3(311.2, -284.1, 54.2) },
+    { label = 'Pacific Standard', coords = vec3(253.4, 228.4, 101.7) },
+}`],
+  ['client/main.lua', 'lua', `local hacking = false
+
+RegisterNetEvent('bank_heist:openHack', function(time)
+    hacking = true
+    SetNuiFocus(true, true)
+    SendNUIMessage({ action = 'open', time = time })
+end)
+
+RegisterNUICallback('done', function(data, cb)
+    SetNuiFocus(false, false)
+    hacking = false
+    if data.success then
+        TriggerServerEvent('bank_heist:finish')
+    end
+    cb('ok')
+end)`],
+  ['server/main.lua', 'lua', SERVER],
+  ['html/index.html', 'html', `<!doctype html>
+<html>
+<head>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="hack" class="hidden">
+    <header>SECURITY PANEL</header>
+    <div id="grid"></div>
+    <div id="timer">20</div>
+  </div>
+  <script src="app.js"><\/script>
+</body>
+</html>`],
+  ['html/app.js', 'js', `const post = (name, data) =>
+  fetch(\`https://\${GetParentResourceName()}/\${name}\`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+
+window.addEventListener('message', ({ data }) => {
+  switch (data.action) {
+    case 'open':
+      openPanel(data.time);
+      break;
+  }
+});
+
+function finish(success) {
+  closePanel();
+  post('done', { success });
+}`],
+  ['README.md', 'md', `# Bank Heist
+
+Hack a bank's security panel before the alarm trips.
+
+## Install
+1. Copy bank_heist into resources/
+2. Add ensure bank_heist to server.cfg
+
+## Dependencies
+- qb-core, ox_lib, ox_target
+
+## Verification
+- Lua 5.4 compile: passed
+- Security scan: 0 critical, 0 high`],
+];
+
+function tokenize(src, lang) {
+  const out = [];
+  const push = (c, s) => { const l = out[out.length - 1]; if (l && l[0] === c) l[1] += s; else out.push([c, s]); };
+  if (lang === 'md') {
+    src.split('\n').forEach((line, i) => { if (i) push('', '\n'); push(line.startsWith('#') ? 'k' : /^\s*[-\d]/.test(line) ? 'p' : '', line); });
+    return out;
+  }
+  const KW = { lua: /^(local|function|end|if|then|else|return|for|in|do|not|and|or|nil|true|false)\b/,
+               js: /^(const|let|function|return|if|else|switch|case|break|true|false|null)\b/ }[lang];
+  const COM = { lua: /^--[^\n]*/, js: /^\/\/[^\n]*/ }[lang];
+  let s = src, m;
+  while (s.length) {
+    if (COM && (m = s.match(COM))) push('c', m[0]);
+    else if ((m = s.match(/^'[^'\n]*'|^"[^"\n]*"|^`[^`]*`/))) push('s', m[0]);
+    else if (lang === 'html' && (m = s.match(/^<\/?[a-zA-Z!][\w-]*|^\/?>/))) push('k', m[0]);
+    else if ((m = s.match(/^\d+(\.\d+)?/))) push('n', m[0]);
+    else if (KW && (m = s.match(KW))) push('k', m[0]);
+    else if ((m = s.match(/^[A-Za-z_]\w*(?=\s*\()/))) push('f', m[0]);
+    else if ((m = s.match(/^[A-Za-z_]\w*/))) push('', m[0]);
+    else if ((m = s.match(/^[{}()[\],.=<>+\-*/#:;~]/))) push('p', m[0]);
+    else { m = [s[0]]; push('', m[0]); }
+    s = s.slice(m[0].length);
+  }
+  return out;
+}
+function codeHTML(tokens, n, caret) {
+  let html = '', left = n;
+  for (const [c, s] of tokens) {
+    if (left <= 0) break;
+    const part = s.length > left ? s.slice(0, left) : s; left -= part.length;
+    html += c ? `<span class="${c}">${esc(part)}</span>` : esc(part);
+  }
+  return html + (caret ? '<span class="cc"></span>' : '');
+}
+
+// ===================================================================== build DOM
+const PROMPT = 'Bank heist with a hacking minigame, police alerts and a 45-minute cooldown.';
+const TYPE_A = .16, TYPE_B = 1.6;
+const charT = i => TYPE_A + (TYPE_B - TYPE_A) * i / PROMPT.length;
+const LIFT_A = 2.02, LIFT_STEP = .0095, GLYPH_D = .82;
+const liftT = i => LIFT_A + i * LIFT_STEP;
+
+{ // prompt: one span per character, words kept whole so the final layout is fixed from frame 0
+  let html = '', i = 0;
+  for (const word of PROMPT.split(' ')) {
+    if (i) { html += `<span class="ch sp" data-i="${i}"> </span>`; i++; }
+    html += '<span class="w">' + [...word].map(c => `<span class="ch" data-i="${i++}">${esc(c)}</span>`).join('') + '</span>';
+  }
+  $('cChars').innerHTML = html;
+}
+const CHARS = [...document.querySelectorAll('#cChars .ch')];
+
+const PANELS = FILES.map(([name, lang, src], i) => {
+  const el = document.createElement('div'); el.className = 'panel';
+  el.innerHTML = `<div class="pBar"><i></i><i></i><i></i><span class="pName">${name}</span><span class="pTag">QBCore</span></div><pre class="pCode"></pre>`;
+  $('ring').appendChild(el);
+  return { el, code: el.querySelector('.pCode'), tokens: tokenize(src, lang), len: src.length, shown: -1 };
+});
+$('chips').innerHTML = FILES.map(([n]) => `<span class="chip"><i></i>${n}</span>`).join('');
+const CHIPS = [...document.querySelectorAll('.chip')];
+
+const ED_LINES = SERVER.split('\n');
+const LH = 24;
+$('edBody').insertAdjacentHTML('afterbegin', ED_LINES.map((l, i) =>
+  `<div class="ln"><div class="hl"></div><span class="no">${i + 1}</span><span class="ok">${CHECK('#34d399')}</span><span>${codeHTML(tokenize(l, 'lua'), 1e9)}</span>` +
+  (NOTES[i] ? `<span class="tag">${CHECK('#34d399')}${NOTES[i]}</span>` : '') + '</div>').join(''));
+const LNS = [...document.querySelectorAll('.ln')];
+
+const CHECKS = [['Compiles as Lua 5.4', 'the real Lua 5.4 compiler, CfxLua-aware'], ['Security scan', '0 critical · 0 high'], ['Manifest + NUI wiring', 'every file declared, every callback wired']];
+CHECKS.forEach(([b, s], i) => {
+  $('ck' + i).innerHTML = `<svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="20" fill="rgba(52,211,153,.1)" stroke="#34d399" stroke-width="2.5" stroke-dasharray="126" stroke-dashoffset="126" transform="rotate(-90 23 23)"/>` +
+    `<path d="M14 23.5 L20.5 30 L32.5 16.5" fill="none" stroke="#34d399" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="30" stroke-dashoffset="30"/></svg><div><b>${b}</b><small>${s}</small></div>`;
+});
+
+const FW = [['QBCore', 'qb-core', 'qbcore.png', [220, 24, 63], ''], ['ESX', 'es_extended', 'esx.png', [253, 152, 0], ''], ['Qbox', 'qbx_core', 'qbox.png', [245, 197, 24], 'background:linear-gradient(160deg,#2a2112,#120e08)']];
+$('cols').innerHTML = FW.map(([n, sub, img, c, tileBg], i) => `<div class="col" style="left:${i * 640}px">
+  <div class="colGlow" style="background:radial-gradient(80% 60% at 50% 100%,${rgb(c, .3)},transparent 70%),radial-gradient(60% 40% at 50% 36%,${rgb(c, .1)},transparent 70%)"></div>
+  <div class="colIn"><div class="tile" style="${tileBg}"><img src="../../../frontend-react/public/frameworks/${img}"></div>
+  <div class="fwName display"><span class="mask"><span>${n}</span></span></div><div class="fwSub">${sub}</div></div>
+  <div class="colWipe" style="background:${rgb(c)}"></div>${i ? '<div class="colLine" style="left:0"></div>' : ''}</div>`).join('');
+const COLS = [...document.querySelectorAll('.col')];
+
+const TAG = 'Describe a FiveM script. Get every file.'.split(' ');
+$('tagline').innerHTML = TAG.map(w => `<span>${w}</span>`).join('');
+const TAGW = [...document.querySelectorAll('#tagline span')];
+
+// The mark, traced from promo/logo/mark.png (99.3% overlap with the raster).
+const D = {
+  A: 'M2 53 L380.5 53 L409.5 166 L410.5 1.5 L887.5 1.5 L643.5 616.5 L359.5 616.5 L360 513.5 C370 513.5 514 504 514 384 C514 364 490 309.5 425 309.5 C115 309.5 2 98 2 53 Z',
+  B: 'M957.5 1.5 L1230.5 1.5 L1230.5 103.5 L1026.5 103.5 L862 513.5 L1048.5 513.5 L1048.5 616.5 L713.5 616.5 Z',
+  C: 'M1049.5 154.5 L1141.5 154.5 L1230 308.5 L1141.5 462.5 L1049.5 462.5 L1137.5 308.5 Z',
+};
+for (const k of 'ABC') document.querySelectorAll('.d' + k).forEach(p => p.setAttribute('d', D[k]));
+
+// progress-bar ticks, one per bar
+$('prog').insertAdjacentHTML('beforeend', Array.from({ length: 9 }, (_, i) => `<i class="tickm" style="left:${i / 8 * 100}%"></i>`).join(''));
+
+// Grain: six noise tiles, picked per frame.
+const GRAIN = Array.from({ length: 6 }, (_, k) => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'), im = x.createImageData(256, 256);
+  for (let i = 0; i < 256 * 256; i++) { const v = Math.floor(hash(i * .7317 + k * 911.3) * 255); im.data.set([v, v, v, 255], i * 4); }
+  x.putImageData(im, 0, 0); return c;
+});
+
+// ===================================================================== camera
+const IMPACTS = [ // time, shake px, decay /s
+  [S2, 5, 10], [S3, 30, 5.5], [7.031, 7, 10], [S5, 12, 9], [bt(17), 12, 9], [bt(18), 12, 9], [bt(19), 8, 9],
+  ...Array.from({ length: 8 }, (_, k) => [S6 + k * B / 2, k === 7 ? 12 : 7, 13]),
+  [TA, 36, 5], [TB, 16, 7], [TC, 15, 7],
+];
+function camera(t) {
+  let x = 0, y = 0, r = 0;
+  for (const [t0, a, k] of IMPACTS) {
+    const dt = t - t0; if (dt < 0 || dt > 1.5) continue;
+    const amp = a * Math.exp(-dt * k);
+    x += amp * noise(dt * 34, t0 * 7.1); y += amp * noise(dt * 34, t0 * 7.1 + 3); r += amp * .035 * noise(dt * 26, t0 * 7.1 + 6);
+  }
+  // building tremor while the core implodes
+  const trem = 9 * easeInCubic(prog(t, 3.2, S3));
+  x += trem * noise(t * 40, 91); y += trem * noise(t * 40, 92);
+  // a slow handheld drift everywhere but the montage
+  if (t < S6 || t >= S7) { x += 3 * noise(t * .9, 5); y += 3 * noise(t * .9, 6); }
+  let zoom = t < S3 ? 1 + .06 * easeInCubic(prog(t, 3.25, S3)) : 1;
+  if (t >= S6 && t < S7) zoom = 1 + .05 * Math.exp(-((t - S6) % (B / 2)) * 14);
+  return { x, y, r, zoom };
+}
+const caAmount = t => 16 * decay(t, S3, 7) + 10 * decay(t, TA, 7) + 5 * decay(t, TB, 9) + 5 * decay(t, TC, 9)
+  + 7 * easeInCubic(prog(t, 3.3, S3)) * (t < S3 ? 1 : 0)
+  + (t >= S6 && t < S7 ? 5 * Math.exp(-((t - S6) % (B / 2)) * 16) : 0) + 4 * decay(t, S5, 10) + 4 * decay(t, bt(17), 10) + 4 * decay(t, bt(18), 10);
+
+// ===================================================================== particles
+const fx = $('fx'), ctx = fx.getContext('2d');
+const SPARK = [[0, [190, 40, 20]], [.3, [251, 120, 40]], [.6, [255, 196, 120]], [1, [255, 250, 236]]];
+function sparkCol(h) { for (let i = 1; i < SPARK.length; i++) if (h <= SPARK[i][0]) return mix(SPARK[i - 1][1], SPARK[i][1], (h - SPARK[i - 1][0]) / (SPARK[i][0] - SPARK[i - 1][0])); return SPARK[3][1]; }
+
+// Bursts: analytic paths (linear drag + gravity), so any frame is computable alone.
+const BURSTS = [
+  { t: S3, x: 960, y: 540, n: 340, a0: 0, a1: 6.283, v0: 600, v1: 2900, g: 700, drag: 2.6, life: 1.5, seed: 11, w: 2.6 },
+  ...[0, 1, 2].map(i => ({ t: S5 + i * B, x: 320 + 640 * i, y: 1085, n: 46, a0: -2.2, a1: -.94, v0: 700, v1: 2000, g: 1500, drag: 1.6, life: 1, seed: 30 + i, w: 2.2 })),
+];
+const SHOCKS = [
+  { t: S3, x: 960, y: 540, r1: 1400, life: .95, a: .95, w0: 28 },
+  { t: S3 + .05, x: 960, y: 540, r1: 900, life: .7, a: .5, w0: 8 },
+];
+function sparks(t, b) {
+  const dt = t - b.t; if (dt < 0 || dt > b.life + .5) return;
+  const k = b.drag;
+  for (let i = 0; i < b.n; i++) {
+    const h1 = hash(i * 3.17 + b.seed), h2 = hash(i * 7.73 + b.seed + 1), h3 = hash(i * 1.31 + b.seed + 2), h4 = hash(i * 5.91 + b.seed + 3);
+    const life = b.life * (.3 + .7 * h3), age = dt - h4 * .04;
+    if (age < 0 || age > life) continue;
+    const ang = lerp(b.a0, b.a1, h1), sp = lerp(b.v0, b.v1, h2 * h2);
+    const pos = a => { const e = (1 - Math.exp(-k * a)) / k; return [b.x + Math.cos(ang) * sp * e, b.y + Math.sin(ang) * sp * e + .5 * b.g * a * a]; };
+    const [x1, y1] = pos(age), [x0, y0] = pos(Math.max(0, age - .018));
+    const heat = 1 - age / life, c = sparkCol(heat), w = b.w * (.35 + .65 * heat);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = rgb(c, .22 * Math.min(1, heat * 1.6)); ctx.lineWidth = w * 4;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.strokeStyle = rgb(c, Math.min(1, heat * 1.8)); ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 + .01, y1); ctx.stroke();
+  }
+}
+function shock(t, s) {
+  const dt = t - s.t; if (dt < 0 || dt > s.life) return;
+  const p = dt / s.life, r = lerp(s.r0 || 10, s.r1, easeOutCubic(p));
+  ctx.strokeStyle = rgb([255, 200, 140], Math.pow(1 - p, 1.6) * s.a); ctx.lineWidth = lerp(s.w0, 1, p);
+  ctx.beginPath(); ctx.ellipse(s.x, s.y, r, r * (s.sy || 1), 0, 0, Math.PI * 2); ctx.stroke();
+}
+function embers(t, amount) {
+  for (let i = 0; i < 110; i++) {
+    const h1 = hash(i + .5), h2 = hash(i * 2.3 + 9), h3 = hash(i * 4.1 + 3), h4 = hash(i * 6.7 + 1);
+    const speed = 35 + 110 * h2, span = 1300;
+    const y = 1150 - ((h1 * span + t * speed) % span);
+    const x = h3 * 1920 + Math.sin(t * (.5 + h4) + i) * 40 * (.4 + h2);
+    const r = .8 + 2.6 * h4 * h4;
+    const fl = .55 + .45 * Math.sin(t * (3 + 6 * h2) + i * 1.7);
+    const a = amount * fl * clamp((1150 - y) / 260) * clamp(y / 300 + .2);
+    if (a <= .01) continue;
+    const c = sparkCol(.45 + .5 * h1);
+    ctx.fillStyle = rgb(c, a * .16); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, 6.283); ctx.fill();
+    ctx.fillStyle = rgb(c, a); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+  }
+}
+
+// ===================================================================== 1 DESCRIBE
+const S1LINES = [...document.querySelectorAll('#s1Head .mask > span')];
+function renderS1(t) {
+  const out = prog(t, 1.95, 2.2);
+  $('s1Eyebrow').style.opacity = clamp(t * 8 + .5) * (1 - out);
+  $('s1Eyebrow').lastChild.textContent = scramble('ScriptForge — step 01', prog(t, -.05, .5), 3);
+  S1LINES.forEach((el, i) => {
+    const pin = easeOutExpo(prog(t, -.12 + i * .075, .6 + i * .075));
+    const pout = easeInCubic(prog(t, 1.93 + i * .05, 2.22 + i * .05));
+    el.style.transform = `translateY(${(1 - pin) * 115 - pout * 115}%) rotate(${(1 - pin) * 5}deg)`;
+  });
+
+  // composer swings in, drifts, then dissolves as its letters leave
+  const pin = easeOutExpo(prog(t, -.06, 1.0)), drift = easeInOut(prog(t, .8, 2.1));
+  const pOut = prog(t, 2.04, 2.6);
+  const ry = lerp(36, 14, pin) - 7 * drift, rx = lerp(-12, 4, pin) - 2 * drift, z = lerp(-520, 0, pin) + 50 * drift - 260 * easeInCubic(pOut);
+  style($('composer'), {
+    transform: `translateZ(${z}px) rotateY(${ry}deg) rotateX(${rx}deg)`,
+    opacity: clamp(pin * 1.6) * (1 - easeInCubic(pOut)),
+    filter: pOut > 0 ? `blur(${pOut * 10}px)` : 'none',
+  });
+
+  // typing: each character appears hot orange and cools to white
+  $('ph').style.opacity = t < TYPE_A ? 1 : 0;
+  let last = -1;
+  CHARS.forEach((el, i) => {
+    const age = t - charT(i);
+    if (age < 0) { el.style.opacity = 0; return; }
+    last = i;
+    const lifted = t >= liftT(i);
+    const h = clamp(1 - age / .22);
+    el.style.opacity = lifted ? 0 : 1;
+    el.style.color = h > 0 ? rgb(mix([240, 240, 245], [251, 146, 60], h)) : '';
+    el.style.transform = h > 0 ? `translateY(${h * h * 8}px)` : '';
+    el.style.textShadow = h > 0 ? `0 0 ${18 * h}px rgba(249,115,22,${h})` : '';
+  });
+  // caret: after the last typed character; blinks on the 8th notes when idle
+  const typing = t >= TYPE_A && t < TYPE_B + .05;
+  const caret = $('caret');
+  const ref = CHARS[Math.max(0, last)];
+  const cx = last < 0 ? 0 : ref.offsetLeft + ref.offsetWidth, cy = last < 0 ? 6 : ref.offsetTop + 6;
+  style(caret, { left: cx + 2 + 'px', top: cy + 'px',
+    opacity: t > 2.0 ? 0 : typing || Math.floor(t / (B / 2)) % 2 === 0 ? 1 : 0 });
+
+  // Build: pointer glides in, click on the downbeat of bar 2, two ripples
+  const send = $('send');
+  const press = t < S2 - .05 ? 0 : t < S2 ? prog(t, S2 - .05, S2) : Math.max(0, 1 - (t - S2) / .14);
+  send.style.transform = `scale(${1 - .08 * press})`;
+  send.style.boxShadow = `0 10px ${30 + 50 * decay(t, S2, 5)}px rgba(249,115,22,${.35 + .5 * decay(t, S2, 5)})`;
+  const sr = { x: send.offsetLeft, y: send.offsetTop, w: send.offsetWidth, h: send.offsetHeight };
+  ['rip1', 'rip2'].forEach((id, k) => {
+    const p = prog(t, S2 + k * .07, S2 + k * .07 + .5), g = 70 * easeOutCubic(p);
+    style($(id), { left: sr.x - g + 'px', top: sr.y - g + 'px', width: sr.w + 2 * g + 'px', height: sr.h + 2 * g + 'px',
+      opacity: p > 0 && p < 1 ? (1 - p) * .9 : 0, borderRadius: 14 + g * .6 + 'px' });
+  });
+  const r = send.getBoundingClientRect();
+  const tx = r.left + r.width * .55, ty = r.top + r.height * .55;
+  const pp = easeInOut(prog(t, 1.32, S2 - .07));
+  const click = t >= S2 - .05 && t < S2 + .12 ? .86 : 1;
+  style($('pointer'), {
+    transform: `translate(${lerp(1700, tx, pp) - 6}px,${lerp(1010, ty, pp) - 3}px) scale(${click})`,
+    opacity: clamp((t - 1.32) * 8) * (1 - prog(t, 2.05, 2.25)),
+  });
+}
+
+// glyph launch positions: the composer's pose at LIFT_A, measured once (layout is deterministic)
+let GLYPHS = null;
+function measureGlyphs() {
+  vis($('s1'), true); renderS1(LIFT_A);
+  return CHARS.map(el => {
+    const r = el.getBoundingClientRect();
+    return { ch: el.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2, size: 40 * r.height / el.offsetHeight };
+  });
+}
+function glyphs(t) {
+  const cx = 960, cy = 540;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  GLYPHS.forEach((g, i) => {
+    if (g.ch === ' ') return;
+    const p = (t - liftT(i)) / GLYPH_D; if (p < 0 || p >= 1) return;
+    const dx = g.x - cx, dy = g.y - cy, r0 = Math.hypot(dx, dy), a0 = Math.atan2(dy, dx);
+    const e = easeInCubic(p), r = r0 * (1 - e);
+    const a = a0 + 2.6 * easeInQuad(p) * (.75 + .5 * hash(i * 1.7));
+    const lift = Math.sin(Math.PI * Math.min(1, p * 2.4)) * 46 * (1 - p);
+    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r - lift;
+    const c = p < .45 ? mix([240, 240, 245], [251, 146, 60], p / .45) : mix([251, 146, 60], [255, 236, 200], (p - .45) / .55);
+    ctx.globalAlpha = p > .86 ? (1 - p) / .14 : 1;
+    ctx.shadowColor = 'rgba(249,115,22,.9)'; ctx.shadowBlur = 8 + 18 * p;
+    ctx.font = `600 ${g.size * (1 - .78 * e)}px Inter`;
+    ctx.fillStyle = rgb(c);
+    ctx.save(); ctx.translate(x, y); ctx.rotate((a - a0) * .6); ctx.fillText(g.ch, 0, 0); ctx.restore();
+  });
+  ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+}
+
+// ===================================================================== 2 IGNITE
+function renderS2(t) {
+  const pin = easeOutExpo(prog(t, 2.04, 2.75));
+  const pim = prog(t, 3.28, 3.73), implode = easeInExpo(pim);
+  const absorbed = easeInOut(prog(t, 2.35, 3.4));
+  const ringS = lerp(.45, 1, pin) * (1 - .97 * implode);
+  const spin = 1 + 12 * pim * pim;
+  [['r0', 46], ['r1', -22], ['r2', 78], ['r3', -13], ['r4', 9]].forEach(([id, sp], i) => {
+    const a = sp * (t - 2) * spin + i * 40;
+    $(id).setAttribute('transform', `scale(${ringS * (1 + i * .015 * Math.sin(t * 3 + i))}) rotate(${a})`);
+  });
+  $('rings').style.opacity = clamp(pin * 1.4) * (1 - prog(t, 3.7, S3));
+  // arc ring draws on, then becomes three arcs
+  const C2 = 2 * Math.PI * 270, arc = C2 * lerp(.02, .24, easeOutCubic(prog(t, 2.06, 2.7)));
+  $('r2c').setAttribute('stroke-dasharray', `${arc} ${C2 / 3 - arc}`);
+
+  const flick = 1 + .07 * noise(t * 30, 4) + .05 * Math.sin(t * 61);
+  let coreS = (.14 + .86 * absorbed) * flick * (1 + .5 * implode);
+  coreS *= 1 - .88 * easeInExpo(prog(t, 3.6, S3));
+  style($('core'), { transform: `scale(${coreS * clamp((t - 2.02) * 6)})` });
+  style($('rays'), { transform: `rotate(${t * 34}deg) scale(${.6 + .6 * absorbed - .5 * implode})`, opacity: .9 * absorbed * (1 - implode),
+    background: `repeating-conic-gradient(from 0deg,rgba(251,146,60,0) 0deg,rgba(251,146,60,.5) 3deg,rgba(255,220,180,.0) 7deg,rgba(0,0,0,0) 22deg)` });
+  const pct = Math.floor(100 * easeInOut(prog(t, 2.12, 3.42)));
+  $('pct').textContent = String(pct).padStart(3, '0') + '%';
+  $('forgeFill').style.width = pct + '%';
+  style($('forgeLabel'), { opacity: clamp((t - 2.15) * 6) * (1 - prog(t, 3.42, 3.56)),
+    transform: `translateY(${(1 - easeOutExpo(prog(t, 2.15, 2.6))) * 30}px)` });
+  $('forgeLabel').firstChild.textContent = scramble(pct >= 100 ? 'FORGED' : 'FORGING', prog(t, 2.15, 2.45), 8);
+}
+
+// ===================================================================== 3 FORGE
+const S3H = [...document.querySelectorAll('#s3Head .mask > span')];
+function renderS3(t) {
+  const t3 = t - S3;
+  const pb = easeOutExpo(clamp(t3 / 1.0));
+  const R = 900 * pb;
+  const pw = prog(t, 5.4, 5.68);
+  const phi = -170 * (1 - pb) + 17 * t3 + 340 * easeInCubic(pw);
+  const sc = lerp(.15, 1, easeOutCubic(clamp(t3 / .55)));
+  style($('stage'), { transform: `translateX(${-1700 * easeInCubic(prog(t, 5.5, 5.74))}px)` });
+  PANELS.forEach((P, i) => {
+    const th = (phi + i * 360 / PANELS.length) * Math.PI / 180;
+    const x = R * Math.sin(th), z = R * Math.cos(th) - 700 * pb, y = (-Math.cos(th) * 80 + 18) * pb;
+    const depth = (Math.cos(th) + 1) / 2;
+    P.el.style.transform = `translate3d(${x}px,${y}px,${z}px) rotateY(${-Math.atan2(Math.sin(th), Math.cos(th)) * 180 / Math.PI * .22}deg) scale(${sc})`;
+    P.el.style.filter = `blur(${((1 - depth) * 3.5).toFixed(2)}px) brightness(${(.42 + .58 * depth).toFixed(3)})`;
+    P.el.style.opacity = clamp(t3 * 12);
+    const pr = clamp((t - (S3 + .1 + i * .07)) / 1.3);
+    const n = Math.floor(P.len * pr);
+    if (n !== P.shown) { P.code.innerHTML = codeHTML(P.tokens, n, pr > 0 && pr < 1); P.shown = n; }
+  });
+  S3H.forEach((el, i) => {
+    const p = easeOutExpo(prog(t, S3 + .1 + i * .09, S3 + .6 + i * .09));
+    el.style.transform = `translateY(${(1 - p) * 115}%) rotate(${(1 - p) * 6}deg)`;
+  });
+  $('s3Head').style.transform = `translateX(${-900 * easeInCubic(prog(t, 5.48, 5.72))}px)`;
+  CHIPS.forEach((el, i) => {
+    const p = prog(t, S3 + B / 2 + i * B / 4, S3 + B / 2 + i * B / 4 + .32);
+    style(el, { opacity: clamp(p * 4), transform: `translateY(${(1 - easeOutBack(p, 2.2)) * 24}px) scale(${lerp(.7, 1, easeOutBack(p, 2.2))})` });
+  });
+  $('chips').style.transform = `translateX(${-900 * easeInCubic(prog(t, 5.46, 5.7))}px)`;
+}
+
+// ===================================================================== 4 VERIFY
+const BEAM_A = 5.8, BEAM_B = 7.0, ED_H = ED_LINES.length * LH;
+const beamY = t => ED_H * easeInOut(prog(t, BEAM_A, BEAM_B));
+const PASS = ED_LINES.map((_, i) => { // when the beam crosses each line's middle
+  const target = (i * LH + LH / 2) / ED_H; let lo = 0, hi = 1;
+  for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (easeInOut(m) < target) lo = m; else hi = m; }
+  return BEAM_A + lo * (BEAM_B - BEAM_A);
+});
+const CK = [bt(13), bt(13.5), bt(14)];           // 6.094, 6.328, 6.563
+const S4T = [...document.querySelectorAll('#s4Title .mask > span')];
+function renderS4(t) {
+  const pin = easeOutExpo(prog(t, 5.52, 6.0));
+  style($('s4Inner'), { transform: `translateX(${(1 - pin) * 1700}px) skewX(${-(1 - pin) * 16}deg)` });
+  $('editor').style.transform = `rotateY(${lerp(16, 7, pin) + 3 * prog(t, 6, S5)}deg)`;
+  const by = beamY(t), scanning = t > BEAM_A - .05 && t < BEAM_B + .1;
+  style($('beam'), { top: 14 + by + 'px', opacity: scanning ? 1 : 0 });
+  style($('beamTrail'), { top: 14 + by - 160 + 'px', opacity: scanning ? 1 : 0 });
+  LNS.forEach((el, i) => {
+    const age = t - PASS[i];
+    el.children[2].style.opacity = age < 0 ? 0 : 1;
+    el.children[2].style.transform = `scale(${age < 0 ? 0 : lerp(1.8, 1, easeOutExpo(clamp(age / .18)))})`;
+    el.children[0].style.opacity = age < 0 ? 0 : NOTES[i] ? .35 + .65 * Math.exp(-age * 4) : Math.exp(-age * 5);
+    const tag = el.querySelector('.tag');
+    if (tag) { const p = easeOutExpo(clamp(age / .3)); style(tag, { opacity: age < 0 ? 0 : p, transform: `translateX(${(1 - p) * 40}px)` }); }
+  });
+  const done = t > BEAM_B;
+  $('edTag').textContent = done ? 'verified' : 'verifying';
+  $('s4Eye').textContent = scramble('Every build, before you get it', prog(t, 5.62, 6.1), 21);
+  S4T.forEach((el, i) => {
+    const p = easeOutExpo(prog(t, 5.66 + i * .08, 6.15 + i * .08));
+    el.style.transform = `translateY(${(1 - p) * 115}%) rotate(${(1 - p) * 5}deg)`;
+  });
+  CK.forEach((t0, i) => {
+    const el = $('ck' + i), p = easeOutExpo(prog(t, t0 - .05, t0 + .35));
+    style(el, { opacity: clamp(p * 3), transform: `translateX(${(1 - p) * 60}px)`,
+      borderColor: `rgba(52,211,153,${.08 + .6 * decay(t, t0, 4)})`, boxShadow: `0 0 ${40 * decay(t, t0, 4)}px rgba(52,211,153,${.35 * decay(t, t0, 4)})` });
+    const [ring, tick] = el.querySelectorAll('circle,path');
+    ring.setAttribute('stroke-dashoffset', 126 * (1 - easeOutCubic(prog(t, t0, t0 + .22))));
+    tick.setAttribute('stroke-dashoffset', 30 * (1 - easeOutCubic(prog(t, t0 + .1, t0 + .26))));
+  });
+  // "1 credit" gets struck through on the beat, then rolls to "0 credits"
+  const pf = easeOutExpo(prog(t, 6.72, 7.05));
+  style($('free'), { opacity: clamp(pf * 3), transform: `translateY(${(1 - pf) * 40}px)` });
+  const TS = bt(15);
+  $('strike').style.width = 150 * easeOutCubic(prog(t, TS, TS + .12)) + 'px';
+  const roll = easeInOut(prog(t, TS + .16, TS + .34));
+  $('priceOld').style.transform = `translateY(${-roll * 48}px)`;
+  $('strike').style.transform = `translateY(${-roll * 48}px)`;
+  $('priceNew').style.transform = `translateY(${(1 - roll) * 48}px)`;
+  $('free').style.boxShadow = `0 0 ${60 * decay(t, TS + .25, 3)}px rgba(249,115,22,${.45 * decay(t, TS + .25, 3)})`;
+}
+
+// ===================================================================== 5 FRAMEWORKS
+const COLT = [S5, bt(17), bt(18)];
+function renderS5(t) {
+  COLS.forEach((col, i) => {
+    const lt = t - COLT[i];
+    const wipe = col.querySelector('.colWipe'), inner = col.querySelector('.colIn'), glow = col.querySelector('.colGlow');
+    if (lt < .1) style(wipe, { transformOrigin: '50% 100%', transform: `scaleY(${easeOutCubic(clamp(lt / .1))})` });
+    else style(wipe, { transformOrigin: '50% 0%', transform: `scaleY(${1 - easeInOut(prog(lt, .1, .34))})` });
+    inner.style.display = lt >= .1 ? 'block' : 'none';
+    const tp = prog(lt, .1, .5);
+    col.querySelector('.tile').style.transform = `translateY(${Math.sin(t * 2.2 + i * 1.3) * 7}px) scale(${lerp(.55, 1, easeOutBack(tp, 1.7))}) rotate(${(1 - easeOutCubic(tp)) * (i - 1) * 8}deg)`;
+    col.querySelector('.fwName .mask > span').style.transform = `translateY(${(1 - easeOutExpo(prog(lt, .13, .55))) * 115}%)`;
+    col.querySelector('.fwSub').style.opacity = prog(lt, .22, .45);
+    col.querySelector('.fwSub').textContent = scramble(FW[i][1], prog(lt, .2, .5), 40 + i);
+    glow.style.opacity = lt < .1 ? 0 : .7 + .3 * Math.exp(-(lt % (2 * B)) * 5);
+    col.style.transform = `translateX(${(1 - easeOutExpo(prog(lt, 0, .3))) * 50 * (i - 1)}px)`;
+  });
+  const pb = easeOutExpo(prog(t, bt(19) - .03, bt(19) + .32));
+  style($('band'), { transform: `scaleX(${pb})`, opacity: pb > 0 ? 1 : 0 });
+  style($('bandText'), { transform: `translateX(${(1 - pb) * -260}px)` });
+  $('bandText').querySelector('svg').style.transform = `translateX(${Math.sin((t - bt(19)) * 9) * 6}px)`;
+  $('dim').style.opacity = .5 * pb;
+}
+
+// ===================================================================== 6 ANYTHING
+const BLACK = '#0a0a0f', WHITE = '#f4f4f7', OR = '#f97316';
+const SLOTS = [
+  { w: 'HUDs', cap: 'health · armor · hunger', bg: '#07070b', fg: WHITE, decor: lt => [OR, '#34d399', '#60a5fa'].map((c, k) => {
+      const r = 380 + k * 36, C = 2 * Math.PI * r, f = easeOutCubic(clamp(lt / .2)) * [.72, .55, .86][k];
+      return svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: 'rgba(255,255,255,.07)', 'stroke-width': 14 }) +
+        svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: c, 'stroke-width': 14, 'stroke-linecap': 'round', 'stroke-dasharray': `${C * f} ${C}`, transform: `rotate(${-90 + k * 20} 960 540)` });
+    }).join('') },
+  { w: 'Heists', cap: 'vault · drill · hack', bg: OR, fg: BLACK, decor: lt => {
+      let s = svgEl('circle', { cx: 960, cy: 540, r: 470, fill: 'none', stroke: 'rgba(0,0,0,.16)', 'stroke-width': 3 }) + svgEl('circle', { cx: 960, cy: 540, r: 360, fill: 'none', stroke: 'rgba(0,0,0,.12)', 'stroke-width': 24, 'stroke-dasharray': '3 22' });
+      const rot = -40 + 160 * easeOutExpo(clamp(lt / .22));
+      for (let k = 0; k < 60; k++) { const a = (k * 6 + rot) * Math.PI / 180, r1 = 430, r2 = k % 5 ? 448 : 462;
+        s += svgEl('line', { x1: 960 + r1 * Math.cos(a), y1: 540 + r1 * Math.sin(a), x2: 960 + r2 * Math.cos(a), y2: 540 + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.28)', 'stroke-width': k % 5 ? 2 : 4 }); }
+      return s; } },
+  { w: 'Jobs', cap: 'routes · pay · vehicles', bg: '#07070b', fg: 'transparent', stroke: OR, decor: lt => {
+      const pts = [[120, 860], [430, 700], [700, 860], [1010, 640], [1290, 820], [1560, 600], [1820, 760]];
+      const d = 'M' + pts.map(p => p.join(' ')).join(' L'), len = 2200;
+      return svgEl('path', { d, fill: 'none', stroke: 'rgba(249,115,22,.65)', 'stroke-width': 5, 'stroke-dasharray': `14 14`, 'stroke-dashoffset': -lt * 260, opacity: .9 }) + svgEl('rect', { x: 0, y: 0, width: 1920 * (1 - easeOutCubic(clamp(lt / .2))), height: 1080, fill: '#07070b', transform: 'translate(1920 0) scale(-1 1)' }) +
+        pts.map(([x, y], k) => svgEl('circle', { cx: x, cy: y, r: 9, fill: OR, opacity: clamp(lt * 10 - k * .6) })).join(''); } },
+  { w: 'Shops', cap: 'stock · prices · basket', bg: '#ef4444', fg: WHITE, decor: lt => {
+      let s = '';
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 12; c++) {
+        const k = r * 12 + c, p = clamp(lt * 7 - hash(k) * .9), sz = 108 * easeOutBack(p, 1.6);
+        if (p > 0) s += svgEl('rect', { x: 120 + c * 142 + 54 - sz / 2, y: 190 + r * 142 + 54 - sz / 2, width: sz, height: sz, rx: 18, fill: 'rgba(255,255,255,.1)' });
+      }
+      return s; } },
+  { w: 'Garages', cap: 'storage · impound · keys', bg: '#07070b', fg: 'grad', decor: lt => {
+      let s = '';
+      for (let k = 0; k < 26; k++) { const y = 80 + hash(k * 3.3) * 920, len = 160 + 520 * hash(k * 5.1), x = 1920 - ((hash(k) * 2400 + lt * (3200 + 2400 * hash(k * 9))) % 2600);
+        s += svgEl('line', { x1: x, y1: y, x2: x + len, y2: y, stroke: k % 3 ? 'rgba(249,115,22,.45)' : 'rgba(255,255,255,.25)', 'stroke-width': 1 + 3 * hash(k * 7), 'stroke-linecap': 'round' }); }
+      return s; } },
+  { w: 'MDTs', cap: 'records · warrants · fines', bg: '#efeff3', fg: BLACK, decor: lt => {
+      const p = easeOutExpo(clamp(lt / .2)), w = lerp(1300, 1560, p), h = lerp(700, 860, p);
+      let s = svgEl('rect', { x: 960 - w / 2, y: 540 - h / 2, width: w, height: h, rx: 46, fill: 'none', stroke: 'rgba(10,10,15,.14)', 'stroke-width': 5 });
+      for (let k = 0; k < 3; k++) s += svgEl('circle', { cx: 960 - w / 2 + 50 + k * 26, cy: 540 - h / 2 + 46, r: 8, fill: 'rgba(10,10,15,.16)' });
+      for (let k = 0; k < 4; k++) s += svgEl('rect', { x: 960 - w / 2 + 50, y: 540 + h / 2 - 140 + k * 26, width: (260 + 380 * hash(k + 4)) * p, height: 10, rx: 5, fill: 'rgba(10,10,15,.08)' });
+      return s; } },
+  { w: 'Minigames', cap: 'lockpick · hack · skill checks', bg: '#07070b', fg: WHITE, split: true, decor: lt => {
+      const r = 440, C = 2 * Math.PI * r, a = (lt * 900 + 30) * Math.PI / 180;
+      return svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: 'rgba(255,255,255,.08)', 'stroke-width': 16 }) +
+        svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: OR, 'stroke-width': 16, 'stroke-dasharray': `${C * .09} ${C}`, transform: 'rotate(-20 960 540)' }) +
+        svgEl('circle', { cx: 960 + r * Math.cos(a), cy: 540 + r * Math.sin(a), r: 16, fill: '#fff' }); } },
+  { w: 'Anything.', cap: 'if you can describe it', bg: 'linear-gradient(110deg,#e94c17,#f97316 50%,#fbbf24)', fg: BLACK, decor: lt => {
+      let s = '';
+      for (let k = 0; k < 40; k++) { const a = (k * 9 + lt * 40) * Math.PI / 180, r1 = 300 + 60 * easeOutExpo(clamp(lt / .2)), r2 = 1400;
+        s += svgEl('line', { x1: 960 + r1 * Math.cos(a), y1: 540 + r1 * Math.sin(a), x2: 960 + r2 * Math.cos(a), y2: 540 + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.08)', 'stroke-width': 26 }); }
+      return s; } },
+];
+function renderS6(t, tf) {
+  const slot = clamp(Math.floor((tf - S6) / (B / 2)), 0, 7), S = SLOTS[slot];
+  const lt = Math.max(0, t - (S6 + slot * B / 2));
+  $('m6bg').style.background = S.bg;
+  $('m6svg').innerHTML = S.decor(lt);
+  const w = $('m6word'), p = easeOutExpo(clamp(lt / .2));
+  w.textContent = S.w;
+  w.className = 'abs display' + (S.fg === 'grad' ? ' grad' : '');
+  style(w, {
+    color: S.fg === 'grad' ? '' : S.fg,
+    webkitTextStroke: S.stroke ? `4px ${S.stroke}` : '',
+    letterSpacing: `${lerp(.05, -.045, p)}em`,
+    transform: `scale(${lerp(1.24, 1, p)}) translateX(${(slot % 2 ? 1 : -1) * (1 - p) * 60}px)`,
+    textShadow: S.split ? `${-10 * (1 - p) - 4}px 0 rgba(255,40,80,.85),${10 * (1 - p) + 4}px 0 rgba(40,210,255,.85)` : '',
+  });
+  const dim = S.fg === BLACK ? 'rgba(10,10,15,.6)' : 'rgba(240,240,245,.55)';
+  style($('m6idx'), { color: dim }); style($('m6lab'), { color: dim });
+  $('m6idx').textContent = `${String(slot + 1).padStart(2, '0')} / 08`;
+  style($('m6cap'), { color: S.fg === BLACK ? 'rgba(10,10,15,.72)' : S.stroke || OR });
+  $('m6cap').textContent = scramble(S.cap, clamp(lt / .1), slot * 9);
+}
+
+// ===================================================================== 7 LOGO
+const MARK_C = { x: 960, y: 488, s: 660 / 1233 };      // where it lands
+const MARK_F = { x: 589, y: 436, s: 400 / 1233 };      // beside the wordmark
+const toScreen = (m, sx, sy) => [m.x + (sx - 616.5) * m.s, m.y + (sy - 309) * m.s];
+const LOGO_BURSTS = (() => {
+  const L = toScreen(MARK_C, 360, 616), Rr = toScreen(MARK_C, 643, 616), top = toScreen(MARK_C, 650, 2);
+  const bB = toScreen(MARK_C, 713, 616), bT = toScreen(MARK_C, 958, 2), cT = toScreen(MARK_C, 1230, 308);
+  return [
+    { t: TA, x: L[0], y: L[1], n: 150, a0: Math.PI + .03, a1: Math.PI + .55, v0: 700, v1: 3000, g: 1300, drag: 1.9, life: 1.3, seed: 51, w: 2.6 },
+    { t: TA, x: Rr[0], y: Rr[1], n: 150, a0: -.55, a1: -.03, v0: 700, v1: 3000, g: 1300, drag: 1.9, life: 1.3, seed: 52, w: 2.6 },
+    { t: TA, x: top[0], y: top[1], n: 70, a0: -Math.PI + .5, a1: -.5, v0: 400, v1: 1500, g: 1500, drag: 2, life: 1, seed: 53, w: 2 },
+    { t: TB, x: bB[0], y: bB[1], n: 70, a0: -Math.PI + .2, a1: -Math.PI / 2 - .2, v0: 500, v1: 2000, g: 1300, drag: 2, life: 1, seed: 54, w: 2.2 },
+    { t: TB, x: bT[0], y: bT[1], n: 60, a0: -2.4, a1: -1.2, v0: 500, v1: 1800, g: 1300, drag: 2, life: 1, seed: 55, w: 2.2 },
+    { t: TC, x: cT[0], y: cT[1], n: 80, a0: -.8, a1: .8, v0: 500, v1: 2200, g: 1100, drag: 2.2, life: 1, seed: 56, w: 2.2 },
+  ];
+})();
+BURSTS.push(...LOGO_BURSTS);
+const FLOOR_Y = toScreen(MARK_C, 0, 616)[1] + 1;
+SHOCKS.push({ t: TA, x: 900, y: FLOOR_Y, r1: 1250, sy: .07, life: .85, a: .9, w0: 12 }, { t: TA, x: 960, y: MARK_C.y, r1: 700, life: .55, a: .35, w0: 6 });
+
+function renderS7(t) {
+  const pm = easeInOut(prog(t, 12.4, 12.9));
+  const M = { x: lerp(MARK_C.x, MARK_F.x, pm), y: lerp(MARK_C.y, MARK_F.y, pm), s: lerp(MARK_C.s, MARK_F.s, pm) };
+  style($('markWrap'), { transform: `translate(${M.x - 616.5 * M.s}px,${M.y - 309 * M.s}px) scale(${M.s})` });
+  style($('s7Zoom'), { transform: `scale(${1 + .035 * easeOutCubic(prog(t, 13, 15))})` });
+
+  // anvil falls, squashes on the hit
+  let ay = 0, sx = 1, sy = 1;
+  if (t < TA) ay = -1500 * (1 - easeInQuad(prog(t, TA - .25, TA)));
+  else { const dt = t - TA, s = .1 * Math.exp(-dt * 8) * Math.cos(dt * 36); sy = 1 - s; sx = 1 + s * .55; }
+  $('pA').setAttribute('transform', `translate(0 ${ay}) translate(500 616) scale(${sx} ${sy}) translate(-500 -616)`);
+  $('pA').style.opacity = t < TA - .25 ? 0 : 1;
+  // bracket slides in from the right, stretched while it flies
+  let bx = 0, smear = 1;
+  if (t < TB) { const p = prog(t, TB - .17, TB); bx = 1900 * (1 - easeInCubic(p)); smear = 1 + .7 * p; }
+  else { const dt = t - TB; bx = -30 * Math.exp(-dt * 11) * Math.sin(dt * 42); }
+  $('pB').setAttribute('transform', `translate(${bx} 0) translate(713 0) scale(${smear} 1) translate(-713 0)`);
+  $('pB').style.opacity = t < TB - .17 ? 0 : 1;
+  // chevron flies away from the camera into place
+  let cs = 1;
+  if (t < TC) cs = lerp(6, 1, easeInCubic(prog(t, TC - .2, TC)));
+  else { const dt = t - TC; cs = 1 + .08 * Math.exp(-dt * 9) * Math.cos(dt * 38); }
+  $('pC').setAttribute('transform', `translate(1140 308) scale(${cs}) translate(-1140 -308)`);
+  $('pC').style.opacity = t < TC - .2 ? 0 : clamp(prog(t, TC - .2, TC) * 4);
+  // white-hot metal cooling to the brand gradient
+  const hA = t < TA ? 1 : Math.exp(-(t - TA) * 1.7), hB = t < TB ? 1 : Math.exp(-(t - TB) * 1.7), hC = t < TC ? 1 : Math.exp(-(t - TC) * 1.7);
+  $('hA').style.opacity = hA; $('hB').style.opacity = hB; $('hC').style.opacity = hC;
+  const heat = Math.max(t >= TA - .25 ? hA : 0, t >= TB - .17 ? hB : 0, t >= TC - .2 ? hC : 0);
+  $('mark').style.filter = `drop-shadow(0 0 ${20 + 70 * heat}px rgba(249,115,22,${.35 + .55 * heat})) drop-shadow(0 0 ${6 + 18 * heat}px rgba(255,200,140,${.25 + .5 * heat}))`;
+  style($('heat'), { opacity: (t < TA ? .25 * prog(t, S7, TA) : .55 + .45 * heat) * (1 + .08 * Math.sin(t * 3.1)),
+    transform: `translate(${(M.x - 960) * .8}px,${(M.y - 540) * .8}px)` });
+  // light sweep across the cooled mark
+  $('shine').setAttribute('x', lerp(-600, 1500, easeInOut(prog(t, 13.95, 14.7))));
+  $('shine').setAttribute('transform', 'skewX(-22)');
+
+  // hairline floor: grows in the silence, flashes on the hit, fades as the mark moves
+  const fl = easeInOut(prog(t, S7 + .02, TA - .05));
+  style($('floor'), { top: FLOOR_Y + 'px', transform: `scaleX(${fl})`,
+    opacity: (.35 + .65 * decay(t, TA, 3)) * (1 - prog(t, 12.4, 12.9)), filter: `brightness(${1 + 2 * decay(t, TA, 5)})` });
+  $('floorGlint').style.left = lerp(300, 1500, easeInOut(prog(t, S7, TA))) + 'px';
+  $('floorGlint').style.opacity = t < TA ? clamp((t - S7) * 5) : decay(t, TA, 8);
+
+  // wordmark unrolls from behind the mark
+  const pw = easeOutExpo(prog(t, 12.8, 13.3));
+  style($('wordBlock'), { clipPath: `inset(-30% ${(1 - pw) * 100}% -30% -5%)`, transform: `translateX(${(1 - pw) * -70}px)` });
+  $('eye7').textContent = scramble('FIVEM · QBCORE · ESX · QBOX', prog(t, 12.85, 13.35), 77);
+  TAGW.forEach((el, i) => {
+    const p = easeOutCubic(prog(t, 13.0 + i * .04, 13.45 + i * .04));
+    style(el, { opacity: p, transform: `translateY(${(1 - p) * 26}px)`, color: i >= 4 ? '#e4e4e7' : '' });
+  });
+  const pl = prog(t, 13.1, 13.45), pu = prog(t, 13.2, 13.6);
+  style($('live'), { opacity: clamp(pl * 3), transform: `scale(${lerp(.6, 1, easeOutBack(pl, 2))})` });
+  style($('url'), { opacity: clamp(pu * 3), transform: `translateY(${(1 - easeOutBack(pu, 1.6)) * 30}px) scale(${lerp(.85, 1, easeOutBack(pu, 1.6))})` });
+  const ping = ((t - bt(28)) % B + B) % B / B;
+  style($('livePing'), { transform: `scale(${1 + 2.4 * ping})`, opacity: t > bt(28) ? 1 - ping : 0 });
+  $('urlShine').style.left = lerp(-140, 520, easeInOut(prog(t, 14.15, 14.75))) + 'px';
+}
+
+// ===================================================================== HUD + background
+const SECTIONS = [[S1, '01', 'Describe'], [S2, '02', 'Ignite'], [S3, '03', 'Forge'], [S4, '04', 'Verify'], [S5, '05', 'Frameworks'], [S6, '06', 'Anything']];
+function renderHUD(t, tf) {
+  const on = tf < S7;
+  $('hud').style.display = on ? 'block' : 'none';
+  if (!on) return;
+  const light = tf >= S6 ? (SLOTS[clamp(Math.floor((tf - S6) / (B / 2)), 0, 7)].fg === BLACK) : false;
+  $('hud').style.color = light ? 'rgba(10,10,15,.6)' : '';
+  $('hudTL').querySelector('b').style.color = light ? BLACK : '';
+  document.querySelectorAll('.corner').forEach(c => (c.style.borderColor = light ? 'rgba(10,10,15,.35)' : ''));
+  $('hudTLs').textContent = scramble('Launch film', prog(t, 0, .5), 2);
+  const fr = Math.round(tf * 60);
+  $('tc').textContent = `00:00:${String(Math.floor(fr / 60)).padStart(2, '0')}:${String(fr % 60).padStart(2, '0')}`;
+  $('rec').style.opacity = Math.floor(t / B * 2) % 2 ? .25 : 1;
+  let k = 0; while (k + 1 < SECTIONS.length && tf >= SECTIONS[k + 1][0]) k++;
+  const [s0, num, name] = SECTIONS[k], p = prog(t, s0, s0 + .3);
+  $('secNum').textContent = num;
+  $('secName').textContent = scramble(name, p, k * 5);
+  $('progFill').style.width = (t / 15 * 100) + '%';
+}
+
+function renderBG(t, tf) {
+  const g = tf < S2 ? .55 : tf < S3 ? lerp(.55, .2, prog(t, S2, 2.4)) : tf < S4 ? .45 : tf < S5 ? .35 : tf >= S7 ? .14 : 0;
+  style($('grid'), { opacity: g, transform: `translate(${(t * 14) % 46}px,${(-t * 9) % 46}px)` });
+  const glow = tf < S2 ? 1 : tf < S3 ? .5 : tf < S5 ? .8 : tf >= S7 ? .55 : 0;
+  const [ax, ay] = tf < S2 ? [1350, 620] : tf < S3 ? [960, 540] : tf < S4 ? [960, 620] : [1400, 560];
+  style($('glowA'), { opacity: glow, transform: `translate(${ax - 750 + 110 * noise(t * .35, 1)}px,${ay - 750 + 80 * noise(t * .35, 2)}px)` });
+  style($('glowB'), { opacity: glow * .9, transform: `translate(${ax - 1100 + 140 * noise(t * .3, 3)}px,${ay - 500 + 90 * noise(t * .3, 4)}px)` });
+}
+
+// ===================================================================== frame
+window.render = function (t, tf = t) {
+  // Scenes measure layout (getBoundingClientRect); clear the camera first so the
+  // previous frame's shake never leaks into this one.
+  style($('cam'), { transform: 'none', filter: 'none' });
+  if (!GLYPHS) GLYPHS = measureGlyphs();
+  renderBG(t, tf);
+  if (vis($('s1'), tf < 2.7)) renderS1(t);
+  if (vis($('s2'), tf >= 1.98 && tf < S3)) renderS2(t);
+  if (vis($('s3'), tf >= S3 && tf < 5.76)) renderS3(t);
+  if (vis($('s4'), tf >= 5.5 && tf < S5)) renderS4(t);
+  if (vis($('s5'), tf >= S5 && tf < S6)) renderS5(t);
+  if (vis($('s6'), tf >= S6 && tf < S7)) renderS6(t, tf);
+  if (vis($('s7'), tf >= S7)) renderS7(t);
+  renderHUD(t, tf);
+
+  // particles
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 1920, 1080);
+  ctx.globalCompositeOperation = 'lighter';
+  const emb = tf < S2 ? .5 : tf < S3 ? .75 : tf < S4 ? .55 : tf < S5 ? .3 : tf < S7 ? 0 : 1;
+  if (emb) embers(t, emb);
+  if (tf >= LIFT_A && tf < S3 + .05) glyphs(t);
+  for (const b of BURSTS) sparks(t, b);
+  for (const s of SHOCKS) shock(t, s);
+  ctx.globalCompositeOperation = 'source-over';
+
+  // camera
+  const c = camera(t);
+  const ca = caAmount(t);
+  style($('cam'), { transform: `translate(${c.x}px,${c.y}px) rotate(${c.r}deg) scale(${c.zoom})`, filter: ca > .4 ? 'url(#ca)' : 'none' });
+  $('caR').setAttribute('dx', ca); $('caB').setAttribute('dx', -ca);
+
+  // flash + anamorphic streak
+  const flash = .9 * decay(t, S3, 15) + .55 * decay(t, TA, 13) + .3 * decay(t, TB, 12) + .25 * decay(t, TC, 12) + .08 * decay(t, S2, 16)
+    + (t >= S6 && t < S7 ? .12 * Math.exp(-((t - S6) % (B / 2)) * 22) : 0) + .15 * decay(t, S5, 14) + .15 * decay(t, bt(17), 14) + .15 * decay(t, bt(18), 14);
+  $('flash').style.opacity = Math.min(1, flash);
+  const st = Math.max(decay(t, S3, 4), decay(t, TA, 4), .6 * decay(t, TB, 6), .6 * decay(t, TC, 6), tf >= S2 && tf < S3 ? .5 * easeInCubic(prog(t, 2.6, S3)) : 0);
+  style($('streak'), { top: (t >= S7 ? MARK_C.y : 540) - 45 + 'px', opacity: st, transform: `scaleX(${.6 + .6 * st}) scaleY(${.5 + .7 * st})` });
+
+  // grain
+  const gctx = $('grain').getContext('2d'), fi = Math.round(tf * 60);
+  gctx.setTransform(1, 0, 0, 1, 0, 0);
+  gctx.fillStyle = gctx.createPattern(GRAIN[fi % 6], 'repeat');
+  gctx.translate(-Math.floor(hash(fi) * 256), -Math.floor(hash(fi + .5) * 256));
+  gctx.fillRect(0, 0, 960 + 256, 540 + 256);
+};
+
+// ===================================================================== sound
+// Everything below is on the 128 BPM grid: bt(n) is beat n.
+const sc = (from, to) => ({ t0: from, b: B, end: to, depth: .62 });
+const CH = { Fm: [53, 56, 60, 63, 67], Db: [49, 53, 56, 60, 63], Ab: [44, 56, 60, 63, 70], Eb: [51, 55, 58, 63, 65], Dbmaj9: [49, 56, 60, 63, 65, 68], AbAdd: [44, 51, 56, 60, 63, 70, 72] };
+const ROOT = { Fm: 41, Db: 37, Ab: 44, Eb: 39 };
+const BARCH = { 2: 'Fm', 3: 'Db', 4: 'Ab', 5: 'Eb' };            // bars 3–6 (0-based bar index → chord)
+const sfx = [];
+const cue = (t, k, o = {}) => sfx.push({ t, k, ...o });
+
+// bar 1–2: a held dark chord, the typing, ticking hats, a riser into the drop
+cue(0, 'boom', { g: .45 });
+cue(0, 'pad', { n: CH.Fm, d: S3 - .05, a: .05, c0: 500, c1: 1700, g: .9, rv: .25 });
+cue(0, 'sub', { n: 29, d: S3 - .1, g: .5 });
+[...PROMPT].forEach((c, i) => { if (c !== ' ' && i % 2 === 0) cue(charT(i), 'key', { g: .9 }); });
+for (let k = 0; k < 12; k++) cue(bt(2) + k * B / 2, 'hat2', { g: .25 + k * .04, pan: k % 2 ? .25 : -.25 });
+cue(S2 - .02, 'pop'); cue(S2, 'thump', { g: .8 }); cue(S2, 'tick', { f: 2400 });
+cue(S2, 'riser2', { d: S3 - S2 - .06, g: .5, rv: .2 });
+cue(2.35, 'reverse', { d: S3 - 2.35 - .03, g: .45 });
+for (let i = 0; i < PROMPT.length; i += 3) cue(liftT(i) + GLYPH_D * .9, 'tick', { f: 1800 + 40 * i, g: .55, pan: hash(i) - .5 });
+for (let k = 0; k < 4; k++) cue(bt(6) + k * B / 2, 'snare', { g: .25 + k * .06 });
+for (let k = 0; k < 4; k++) cue(bt(7) + k * B / 4, 'snare', { g: .38 + k * .04 });
+for (let k = 0; k < 3; k++) cue(bt(7.5) + k * B / 8, 'snare', { g: .5 + k * .05 });
+
+// bars 3–6: the groove
+cue(S3, 'boom', { g: 1 }); cue(S3, 'crash', { g: .9, rv: .3 }); cue(S3, 'hit', { g: .5 }); cue(S3, 'whoosh', { g: .8 }); cue(S3 + .02, 'glitch');
+for (let bar = 2; bar < 6; bar++) {
+  const t0 = bar * 4 * B, ch = BARCH[bar];
+  cue(t0, 'pad', { n: CH[ch], d: 4 * B, a: .02, c0: 1400, c1: 2600, sc: sc(t0, t0 + 4 * B), g: 1, rv: .2 });
+  cue(t0, 'sub', { n: ROOT[ch] - 12, d: 4 * B - .05, sc: sc(t0, t0 + 4 * B), g: .8 });
+  for (let b = 0; b < 4; b++) {
+    const tb = t0 + b * B;
+    cue(tb, 'kick2');
+    cue(tb + B / 2, 'bass', { n: ROOT[ch], d: B / 2 - .04 });
+    cue(tb + B / 2, b % 2 ? 'ohat' : 'hat2', { g: .8, pan: .2 });
+    cue(tb + B / 4, 'hat2', { g: .35, pan: -.3 }); cue(tb + 3 * B / 4, 'hat2', { g: .35, pan: -.3 });
+    if (b % 2) cue(tb, 'clap', { g: .8, rv: .3 });
+  }
+}
+// forge: chips pop on 16ths, whip into verify
+CHIPS.forEach((_, i) => cue(S3 + B / 2 + i * B / 4, 'tick', { f: 2600 + i * 180, g: .7 }));
+cue(5.4, 'sweep', { d: .34, f0: 500, f1: 7000, p0: .6, p1: -.6, g: .9 });
+// verify: scanner, three checks rising, the price strike
+cue(BEAM_A, 'scan', { d: BEAM_B - BEAM_A, g: .8 });
+CK.forEach((t0, i) => { cue(t0, 'blip', { n: i * 2 + 2, g: 1.2, rv: .25 }); cue(t0, 'tick', { f: 3600, g: .6 }); });
+cue(bt(15), 'stamp', { g: .6 }); cue(bt(15) + .2, 'chime', { g: .7, rv: .3 });
+// frameworks: a stab and a swipe on each slam, a sweep for the band
+COLT.forEach((t0, i) => { cue(t0, 'stab', { n: CH.Ab.slice(1).map(m => m + 12 * (i === 2 ? 1 : 0)), g: .9, rv: .25 }); cue(t0, 'sweep', { d: .22, f0: 3000, f1: 600, g: .5 }); cue(t0, 'thump', { g: .7 }); });
+cue(bt(19) - .05, 'sweep', { d: .4, f0: 400, f1: 5000, p0: -.7, p1: .7, g: .9 }); cue(bt(19), 'stab', { n: CH.Ab.slice(1), g: .8, rv: .3 });
+// anything: a stab on every eighth, climbing; snare roll + riser into the silence
+const STAB = [[51, 58, 63, 67], [55, 58, 63, 70], [58, 63, 67, 70], [55, 58, 63, 67], [58, 63, 67, 70], [63, 67, 70, 75], [60, 63, 67, 70], [63, 67, 70, 75]];
+STAB.forEach((n, k) => { cue(S6 + k * B / 2, 'stab', { n, g: .75 + k * .03, rv: .2 }); cue(S6 + k * B / 2, 'glitch', { g: .6 }); });
+for (let k = 0; k < 8; k++) cue(bt(22) + k * B / 4, 'snare', { g: .25 + k * .045 });
+cue(bt(21), 'riser2', { d: S7 - bt(21) - .02, g: .45 });
+
+// bar 7: half a beat of near-silence, then the three hammer blows
+cue(S7, 'drone', { n: 29, d: TA - S7 + .05, g: .45 });
+cue(S7 + .02, 'reverse', { d: TA - S7 - .03, g: .75 });
+cue(TA, 'clang', { f: 620, g: 1.1, rv: .45 }); cue(TA, 'boom', { g: 1 }); cue(TA, 'crash', { g: .8, rv: .3 }); cue(TA, 'kick2');
+cue(TB, 'clang', { f: 830, g: .7, pan: .3, rv: .45 }); cue(TB, 'thump', { g: .6 }); cue(TB - .12, 'whoosh', { g: .4 });
+cue(TC, 'clang', { f: 1110, g: .65, pan: .45, rv: .5 }); cue(TC, 'thump', { g: .55 }); cue(TC - .15, 'sweep', { d: .16, f0: 6000, f1: 800, g: .5 });
+cue(TC, 'pad', { n: CH.Dbmaj9, d: bt(28) - TC, a: .5, c0: 900, c1: 2600, g: .9, rv: .35 });
+cue(TC, 'sub', { n: 25, d: bt(28) - TC, g: .7 });
+cue(12.45, 'sweep', { d: .55, f0: 300, f1: 2400, p0: .4, p1: -.4, g: .45 });
+for (let k = 0; k < 6; k++) cue(12.72 + k * .07, 'tick', { f: 2000 + k * 300, g: .5, pan: (k % 2) - .5 });
+// bar 8: resolve to A-flat, CTA chime, the light sweep sparkles
+cue(bt(28), 'pad', { n: CH.AbAdd, d: 15 - bt(28) - .3, a: .3, c0: 1600, c1: 3200, g: .95, rv: .4 });
+cue(bt(28), 'sub', { n: 32, d: 15 - bt(28) - .4, g: .65 });
+cue(bt(28), 'chime', { g: .9, rv: .4 }); cue(bt(28), 'kick2', { g: .5 });
+cue(13.95, 'shimmer', { c: 9, seed: 2, g: 1, rv: .6 }); cue(14.15, 'shimmer', { c: 6, seed: 5, gap: .07, g: .7, rv: .6 });
+window.SFX = sfx;
+</script>
