@@ -91,6 +91,19 @@ node tools/video/frames.js tools/video/scenes/launch.html promo/rpforge-launch.m
 node tools/video/frames.js tools/video/scenes/launch.html part.mp4 --from 11 --to 15 --subframes 1   # бърз преглед на част
 ```
 
+Пълният рендер отнема ~20 мин на 4 ядра и излиза ~32 MB (CRF 17).
+Commit-натият `promo/rpforge-launch.mp4` е прекодиран до ~15 MB (SSIM 0.989
+спрямо мастера), със звука −1.5 dB, за да не клипва след AAC:
+
+```bash
+F=tools/video/bin/ffmpeg
+$F -i master.mp4 -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p -an v.mp4
+$F -i v.mp4 -i master.wav -map 0:v -map 1:a -c:v copy -af volume=-1.5dB -c:a aac -b:a 192k \
+   -shortest -movflags +faststart promo/rpforge-launch.mp4
+```
+(`master.wav` е `synth(window.SFX, 15)` от `sfx.js` — същото, което
+`frames.js` пише до mp4-ката по време на рендера.)
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
