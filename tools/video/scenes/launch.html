@@ -220,7 +220,7 @@ body{font-family:Inter,sans-serif;color:#f0f0f5;-webkit-font-smoothing:antialias
   background:radial-gradient(50% 50% at 50% 50%,rgba(255,226,190,.95),rgba(249,115,22,.4) 28%,rgba(249,115,22,0) 70%)}
 #flash{position:absolute;inset:0;background:#ffe6cc;opacity:0}
 #vig{position:absolute;inset:0;background:radial-gradient(ellipse 78% 74% at 50% 50%,transparent 52%,rgba(0,0,0,.62) 100%)}
-#grain{position:absolute;left:0;top:0;width:1920px;height:1080px;mix-blend-mode:overlay;opacity:.13;image-rendering:pixelated}
+#grain{position:absolute;left:0;top:0;width:1920px;height:1080px;mix-blend-mode:overlay;opacity:.1;image-rendering:pixelated}
 </style>
 
 <svg width="0" height="0" style="position:absolute">
@@ -750,7 +750,7 @@ function renderS1(t) {
   S1LINES.forEach((el, i) => {
     const pin = easeOutExpo(prog(t, -.12 + i * .075, .6 + i * .075));
     const pout = easeInCubic(prog(t, 1.93 + i * .05, 2.22 + i * .05));
-    el.style.transform = `translateY(${(1 - pin) * 115 - pout * 115}%) rotate(${(1 - pin) * 5}deg)`;
+    el.style.transform = `translateY(${(1 - pin) * 115 - pout * 150}%) rotate(${(1 - pin) * 5}deg)`;
   });
 
   // composer swings in, drifts, then dissolves as its letters leave
@@ -1193,7 +1193,8 @@ window.render = function (t, tf = t) {
   style($('streak'), { top: (t >= S7 ? MARK_C.y : 540) - 45 + 'px', opacity: st, transform: `scaleX(${.6 + .6 * st}) scaleY(${.5 + .7 * st})` });
 
   // grain
-  const gctx = $('grain').getContext('2d'), fi = Math.round(tf * 60);
+  // 30 Hz grain: film-like, and half the noise for the encoder to chase.
+  const gctx = $('grain').getContext('2d'), fi = Math.floor(Math.round(tf * 60) / 2);
   gctx.setTransform(1, 0, 0, 1, 0, 0);
   gctx.fillStyle = gctx.createPattern(GRAIN[fi % 6], 'repeat');
   gctx.translate(-Math.floor(hash(fi) * 256), -Math.floor(hash(fi + .5) * 256));
