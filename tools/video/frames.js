@@ -25,6 +25,7 @@
  *   ... --no-audio                                    без звук
  *   ... --from 3.5 --to 6                             само част (без звук)
  *   ... --subframes 1 --workers 2                     замяна на настройките на сцената
+ *   node frames.js "сцена.html#tall" изход.mp4        #… стига до сцената като location.hash
  */
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');

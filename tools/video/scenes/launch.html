@@ -1,7 +1,10 @@
 <!doctype html>
 <!--
-  RP Forge launch film — 15 s, 1920x1080, 60 fps, rendered frame by frame by
-  ../frames.js with 4 motion-blur subframes per frame.
+  RP Forge launch film — 15 s, 60 fps, rendered frame by frame by ../frames.js
+  with 4 motion-blur subframes per frame. Two cuts of the same timeline and
+  soundtrack: launch.html is 1920x1080, launch.html#tall is 1080x1920 for
+  Shorts / Reels / TikTok (portrait layout keeps text clear of the platforms'
+  caption bar and side buttons).
 
   Every element is a pure function of t (no CSS animations, no timers, no
   Math.random), so any frame can be rendered alone and in any order — which is
@@ -221,6 +224,54 @@ body{font-family:Inter,sans-serif;color:#f0f0f5;-webkit-font-smoothing:antialias
 #flash{position:absolute;inset:0;background:#ffe6cc;opacity:0}
 #vig{position:absolute;inset:0;background:radial-gradient(ellipse 78% 74% at 50% 50%,transparent 52%,rgba(0,0,0,.62) 100%)}
 #grain{position:absolute;left:0;top:0;width:1920px;height:1080px;mix-blend-mode:overlay;opacity:.1;image-rendering:pixelated}
+
+/* ---------- portrait (launch.html#tall, 1080x1920) ----------
+   Platforms cover roughly the top 200 px, the bottom 400 px and a strip on the
+   right with their own UI, so everything that has to be read sits in between. */
+html.tall,html.tall body{width:1080px;height:1920px}
+html.tall #grid{width:1240px;height:2080px}
+html.tall #hud{font-size:13px}
+html.tall #prog{left:250px;right:250px}
+html.tall #s1Eyebrow{left:110px;top:318px}
+html.tall #s1Head{left:110px;top:370px;font-size:172px}
+html.tall #composerWrap{left:90px;top:950px;width:900px}
+html.tall #composer{width:900px}
+html.tall #rings{left:40px;top:420px}
+html.tall #rays{left:-60px;top:320px}
+html.tall #core{left:390px;top:770px}
+html.tall #forgeLabel{top:1440px}
+html.tall #stage{width:1080px;height:1920px;perspective:1700px;perspective-origin:50% 50%}
+html.tall #ring{left:540px;top:955px}
+html.tall .panel{left:-430px;top:-200px;width:860px;height:400px}
+html.tall #s3Head{top:205px;font-size:116px}
+html.tall #chips{top:1455px;left:80px;right:80px;flex-wrap:wrap;row-gap:12px}
+html.tall #edWrap{left:149px;top:180px;transform:scale(.84);transform-origin:0 0}
+html.tall #editor{transform-origin:50% 0%}
+html.tall #s4Right{left:110px;top:930px;width:860px}
+html.tall #s4Eye{display:none}
+html.tall #s4Title{font-size:82px}
+html.tall .checks{margin-top:26px;gap:12px}
+html.tall .check{padding:12px 20px}
+html.tall #free{margin-top:18px;padding:18px 24px}
+html.tall .col{width:1080px;height:420px}
+html.tall .colLine{top:0;bottom:auto;left:0 !important;right:0;width:auto;height:1px}
+html.tall .tile{left:100px;top:110px;width:200px;height:200px;border-radius:46px}
+html.tall .fwName{left:360px;right:auto;top:122px;text-align:left;font-size:124px}
+html.tall .fwSub{left:366px;right:auto;top:262px;text-align:left}
+html.tall #band{top:1400px;width:1080px;height:140px}
+html.tall #bandText{font-size:64px;gap:22px}
+html.tall #bandText svg{width:80px;height:56px}
+html.tall #m6word{height:1840px;font-size:250px}
+html.tall #m6idx{left:110px;top:300px;font-size:20px}
+html.tall #m6lab{right:110px;top:300px;font-size:20px}
+html.tall #m6cap{top:1170px;font-size:23px;letter-spacing:.24em}
+html.tall #heat{left:-660px;top:120px}
+html.tall #floor{width:1080px}
+html.tall #wordBlock{left:0;right:0;top:838px;text-align:center}
+html.tall #wordmark{font-size:176px}
+html.tall #tagline{font-size:36px}
+html.tall #cta{top:1196px}
+html.tall #streak{left:-720px;width:2520px}
 </style>
 
 <svg width="0" height="0" style="position:absolute">
@@ -396,7 +447,12 @@ body{font-family:Inter,sans-serif;color:#f0f0f5;-webkit-font-smoothing:antialias
 
 <script src="lib.js"></script>
 <script>
-window.SCENE = { width: 1920, height: 1080, duration: 15, fps: 60, subframes: 4, shutter: .5 };
+// Portrait cut: the same beats, re-laid out. CX/CY is the frame's focal point —
+// in portrait it sits above centre, clear of the platforms' caption bar.
+const TALL = location.hash === '#tall';
+if (TALL) document.documentElement.classList.add('tall');
+const W = TALL ? 1080 : 1920, H = TALL ? 1920 : 1080, CX = W / 2, CY = TALL ? 920 : 540;
+window.SCENE = { width: W, height: H, duration: 15, fps: 60, subframes: 4, shutter: .5 };
 
 // ===================================================================== grid
 const B = 60 / 128, bt = n => n * B;
@@ -631,8 +687,11 @@ CHECKS.forEach(([b, s], i) => {
 });
 
 const FW = [['QBCore', 'qb-core', 'qbcore.png', [220, 24, 63], ''], ['ESX', 'es_extended', 'esx.png', [253, 152, 0], ''], ['Qbox', 'qbx_core', 'qbox.png', [245, 197, 24], 'background:linear-gradient(160deg,#2a2112,#120e08)']];
-$('cols').innerHTML = FW.map(([n, sub, img, c, tileBg], i) => `<div class="col" style="left:${i * 640}px">
-  <div class="colGlow" style="background:radial-gradient(80% 60% at 50% 100%,${rgb(c, .3)},transparent 70%),radial-gradient(60% 40% at 50% 36%,${rgb(c, .1)},transparent 70%)"></div>
+const ROW0 = 120, ROWH = 420;                       // portrait: three rows instead of columns
+$('cols').innerHTML = FW.map(([n, sub, img, c, tileBg], i) => `<div class="col" style="${TALL ? `top:${ROW0 + i * ROWH}px` : `left:${i * 640}px`}">
+  <div class="colGlow" style="background:${TALL
+    ? `radial-gradient(70% 90% at 0% 50%,${rgb(c, .3)},transparent 70%),radial-gradient(40% 60% at 20% 50%,${rgb(c, .1)},transparent 70%)`
+    : `radial-gradient(80% 60% at 50% 100%,${rgb(c, .3)},transparent 70%),radial-gradient(60% 40% at 50% 36%,${rgb(c, .1)},transparent 70%)`}"></div>
   <div class="colIn"><div class="tile" style="${tileBg}"><img src="../../../frontend-react/public/frameworks/${img}"></div>
   <div class="fwName display"><span class="mask"><span>${n}</span></span></div><div class="fwSub">${sub}</div></div>
   <div class="colWipe" style="background:${rgb(c)}"></div>${i ? '<div class="colLine" style="left:0"></div>' : ''}</div>`).join('');
@@ -688,18 +747,22 @@ const caAmount = t => 16 * decay(t, S3, 7) + 10 * decay(t, TA, 7) + 5 * decay(t,
   + (t >= S6 && t < S7 ? 5 * Math.exp(-((t - S6) % (B / 2)) * 16) : 0) + 4 * decay(t, S5, 10) + 4 * decay(t, bt(17), 10) + 4 * decay(t, bt(18), 10);
 
 // ===================================================================== particles
-const fx = $('fx'), ctx = fx.getContext('2d');
+const fx = $('fx');
+fx.width = W; fx.height = H;
+style($('grain'), { width: W + 'px', height: H + 'px' }); $('grain').width = W / 2; $('grain').height = H / 2;
+$('m6svg').setAttribute('width', W); $('m6svg').setAttribute('height', H); $('m6svg').setAttribute('viewBox', `0 0 ${W} ${H}`);
+const ctx = fx.getContext('2d');
 const SPARK = [[0, [190, 40, 20]], [.3, [251, 120, 40]], [.6, [255, 196, 120]], [1, [255, 250, 236]]];
 function sparkCol(h) { for (let i = 1; i < SPARK.length; i++) if (h <= SPARK[i][0]) return mix(SPARK[i - 1][1], SPARK[i][1], (h - SPARK[i - 1][0]) / (SPARK[i][0] - SPARK[i - 1][0])); return SPARK[3][1]; }
 
 // Bursts: analytic paths (linear drag + gravity), so any frame is computable alone.
 const BURSTS = [
-  { t: S3, x: 960, y: 540, n: 340, a0: 0, a1: 6.283, v0: 600, v1: 2900, g: 700, drag: 2.6, life: 1.5, seed: 11, w: 2.6 },
-  ...[0, 1, 2].map(i => ({ t: S5 + i * B, x: 320 + 640 * i, y: 1085, n: 46, a0: -2.2, a1: -.94, v0: 700, v1: 2000, g: 1500, drag: 1.6, life: 1, seed: 30 + i, w: 2.2 })),
+  { t: S3, x: CX, y: CY, n: 340, a0: 0, a1: 6.283, v0: 600, v1: 2900, g: 700, drag: 2.6, life: 1.5, seed: 11, w: 2.6 },
+  ...[0, 1, 2].map(i => ({ t: S5 + i * B, ...(TALL ? { x: -5, y: ROW0 + i * ROWH + 330, a0: -.8, a1: .05 } : { x: 320 + 640 * i, y: 1085, a0: -2.2, a1: -.94 }), n: 46, v0: 700, v1: 2000, g: 1500, drag: 1.6, life: 1, seed: 30 + i, w: 2.2 })),
 ];
 const SHOCKS = [
-  { t: S3, x: 960, y: 540, r1: 1400, life: .95, a: .95, w0: 28 },
-  { t: S3 + .05, x: 960, y: 540, r1: 900, life: .7, a: .5, w0: 8 },
+  { t: S3, x: CX, y: CY, r1: 1400, life: .95, a: .95, w0: 28 },
+  { t: S3 + .05, x: CX, y: CY, r1: 900, life: .7, a: .5, w0: 8 },
 ];
 function sparks(t, b) {
   const dt = t - b.t; if (dt < 0 || dt > b.life + .5) return;
@@ -728,12 +791,12 @@ function shock(t, s) {
 function embers(t, amount) {
   for (let i = 0; i < 110; i++) {
     const h1 = hash(i + .5), h2 = hash(i * 2.3 + 9), h3 = hash(i * 4.1 + 3), h4 = hash(i * 6.7 + 1);
-    const speed = 35 + 110 * h2, span = 1300;
-    const y = 1150 - ((h1 * span + t * speed) % span);
-    const x = h3 * 1920 + Math.sin(t * (.5 + h4) + i) * 40 * (.4 + h2);
+    const speed = 35 + 110 * h2, span = H + 220;
+    const y = H + 70 - ((h1 * span + t * speed) % span);
+    const x = h3 * W + Math.sin(t * (.5 + h4) + i) * 40 * (.4 + h2);
     const r = .8 + 2.6 * h4 * h4;
     const fl = .55 + .45 * Math.sin(t * (3 + 6 * h2) + i * 1.7);
-    const a = amount * fl * clamp((1150 - y) / 260) * clamp(y / 300 + .2);
+    const a = amount * fl * clamp((H + 70 - y) / 260) * clamp(y / 300 + .2);
     if (a <= .01) continue;
     const c = sparkCol(.45 + .5 * h1);
     ctx.fillStyle = rgb(c, a * .16); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, 6.283); ctx.fill();
@@ -756,7 +819,9 @@ function renderS1(t) {
   // composer swings in, drifts, then dissolves as its letters leave
   const pin = easeOutExpo(prog(t, -.06, 1.0)), drift = easeInOut(prog(t, .8, 2.1));
   const pOut = prog(t, 2.04, 2.6);
-  const ry = lerp(36, 14, pin) - 7 * drift, rx = lerp(-12, 4, pin) - 2 * drift, z = lerp(-520, 0, pin) + 50 * drift - 260 * easeInCubic(pOut);
+  const ry = TALL ? lerp(24, 5, pin) - 3 * drift : lerp(36, 14, pin) - 7 * drift;
+  const rx = TALL ? lerp(34, 12, pin) - 5 * drift : lerp(-12, 4, pin) - 2 * drift;
+  const z = lerp(-520, 0, pin) + 50 * drift - 260 * easeInCubic(pOut);
   style($('composer'), {
     transform: `translateZ(${z}px) rotateY(${ry}deg) rotateX(${rx}deg)`,
     opacity: clamp(pin * 1.6) * (1 - easeInCubic(pOut)),
@@ -801,7 +866,7 @@ function renderS1(t) {
   const pp = easeInOut(prog(t, 1.32, S2 - .07));
   const click = t >= S2 - .05 && t < S2 + .12 ? .86 : 1;
   style($('pointer'), {
-    transform: `translate(${lerp(1700, tx, pp) - 6}px,${lerp(1010, ty, pp) - 3}px) scale(${click})`,
+    transform: `translate(${lerp(TALL ? 1000 : 1700, tx, pp) - 6}px,${lerp(TALL ? 1760 : 1010, ty, pp) - 3}px) scale(${click})`,
     opacity: clamp((t - 1.32) * 8) * (1 - prog(t, 2.05, 2.25)),
   });
 }
@@ -816,7 +881,7 @@ function measureGlyphs() {
   });
 }
 function glyphs(t) {
-  const cx = 960, cy = 540;
+  const cx = CX, cy = CY;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   GLYPHS.forEach((g, i) => {
     if (g.ch === ' ') return;
@@ -878,9 +943,11 @@ function renderS3(t) {
   style($('stage'), { transform: `translateX(${-1700 * easeInCubic(prog(t, 5.5, 5.74))}px)` });
   PANELS.forEach((P, i) => {
     const th = (phi + i * 360 / PANELS.length) * Math.PI / 180;
-    const x = R * Math.sin(th), z = R * Math.cos(th) - 700 * pb, y = (-Math.cos(th) * 80 + 18) * pb;
-    const depth = (Math.cos(th) + 1) / 2;
-    P.el.style.transform = `translate3d(${x}px,${y}px,${z}px) rotateY(${-Math.atan2(Math.sin(th), Math.cos(th)) * 180 / Math.PI * .22}deg) scale(${sc})`;
+    const z = R * Math.cos(th) - 700 * pb, depth = (Math.cos(th) + 1) / 2;
+    const face = Math.atan2(Math.sin(th), Math.cos(th)) * 180 / Math.PI * .22;
+    P.el.style.transform = TALL   // portrait: the wheel turns about the horizontal axis
+      ? `translate3d(${-Math.cos(th) * 30 * pb}px,${R * .56 * Math.sin(th)}px,${z}px) rotateX(${face}deg) scale(${sc})`
+      : `translate3d(${R * Math.sin(th)}px,${(-Math.cos(th) * 80 + 18) * pb}px,${z}px) rotateY(${-face}deg) scale(${sc})`;
     P.el.style.filter = `blur(${((1 - depth) * 3.5).toFixed(2)}px) brightness(${(.42 + .58 * depth).toFixed(3)})`;
     P.el.style.opacity = clamp(t3 * 12);
     const pr = clamp((t - (S3 + .1 + i * .07)) / 1.3);
@@ -912,7 +979,7 @@ const S4T = [...document.querySelectorAll('#s4Title .mask > span')];
 function renderS4(t) {
   const pin = easeOutExpo(prog(t, 5.52, 6.0));
   style($('s4Inner'), { transform: `translateX(${(1 - pin) * 1700}px) skewX(${-(1 - pin) * 16}deg)` });
-  $('editor').style.transform = `rotateY(${lerp(16, 7, pin) + 3 * prog(t, 6, S5)}deg)`;
+  $('editor').style.transform = TALL ? `rotateX(${lerp(14, 5, pin) + 2 * prog(t, 6, S5)}deg)` : `rotateY(${lerp(16, 7, pin) + 3 * prog(t, 6, S5)}deg)`;
   const by = beamY(t), scanning = t > BEAM_A - .05 && t < BEAM_B + .1;
   style($('beam'), { top: 14 + by + 'px', opacity: scanning ? 1 : 0 });
   style($('beamTrail'), { top: 14 + by - 160 + 'px', opacity: scanning ? 1 : 0 });
@@ -957,8 +1024,9 @@ function renderS5(t) {
   COLS.forEach((col, i) => {
     const lt = t - COLT[i];
     const wipe = col.querySelector('.colWipe'), inner = col.querySelector('.colIn'), glow = col.querySelector('.colGlow');
-    if (lt < .1) style(wipe, { transformOrigin: '50% 100%', transform: `scaleY(${easeOutCubic(clamp(lt / .1))})` });
-    else style(wipe, { transformOrigin: '50% 0%', transform: `scaleY(${1 - easeInOut(prog(lt, .1, .34))})` });
+    const ax = TALL ? 'X' : 'Y';   // the colour block sweeps across a row, up a column
+    if (lt < .1) style(wipe, { transformOrigin: TALL ? '0% 50%' : '50% 100%', transform: `scale${ax}(${easeOutCubic(clamp(lt / .1))})` });
+    else style(wipe, { transformOrigin: TALL ? '100% 50%' : '50% 0%', transform: `scale${ax}(${1 - easeInOut(prog(lt, .1, .34))})` });
     inner.style.display = lt >= .1 ? 'block' : 'none';
     const tp = prog(lt, .1, .5);
     col.querySelector('.tile').style.transform = `translateY(${Math.sin(t * 2.2 + i * 1.3) * 7}px) scale(${lerp(.55, 1, easeOutBack(tp, 1.7))}) rotate(${(1 - easeOutCubic(tp)) * (i - 1) * 8}deg)`;
@@ -980,47 +1048,48 @@ const BLACK = '#0a0a0f', WHITE = '#f4f4f7', OR = '#f97316';
 const SLOTS = [
   { w: 'HUDs', cap: 'health · armor · hunger', bg: '#07070b', fg: WHITE, decor: lt => [OR, '#34d399', '#60a5fa'].map((c, k) => {
       const r = 380 + k * 36, C = 2 * Math.PI * r, f = easeOutCubic(clamp(lt / .2)) * [.72, .55, .86][k];
-      return svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: 'rgba(255,255,255,.07)', 'stroke-width': 14 }) +
-        svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: c, 'stroke-width': 14, 'stroke-linecap': 'round', 'stroke-dasharray': `${C * f} ${C}`, transform: `rotate(${-90 + k * 20} 960 540)` });
+      return svgEl('circle', { cx: CX, cy: CY, r, fill: 'none', stroke: 'rgba(255,255,255,.07)', 'stroke-width': 14 }) +
+        svgEl('circle', { cx: CX, cy: CY, r, fill: 'none', stroke: c, 'stroke-width': 14, 'stroke-linecap': 'round', 'stroke-dasharray': `${C * f} ${C}`, transform: `rotate(${-90 + k * 20} ${CX} ${CY})` });
     }).join('') },
   { w: 'Heists', cap: 'vault · drill · hack', bg: OR, fg: BLACK, decor: lt => {
-      let s = svgEl('circle', { cx: 960, cy: 540, r: 470, fill: 'none', stroke: 'rgba(0,0,0,.16)', 'stroke-width': 3 }) + svgEl('circle', { cx: 960, cy: 540, r: 360, fill: 'none', stroke: 'rgba(0,0,0,.12)', 'stroke-width': 24, 'stroke-dasharray': '3 22' });
+      let s = svgEl('circle', { cx: CX, cy: CY, r: 470, fill: 'none', stroke: 'rgba(0,0,0,.16)', 'stroke-width': 3 }) + svgEl('circle', { cx: CX, cy: CY, r: 360, fill: 'none', stroke: 'rgba(0,0,0,.12)', 'stroke-width': 24, 'stroke-dasharray': '3 22' });
       const rot = -40 + 160 * easeOutExpo(clamp(lt / .22));
       for (let k = 0; k < 60; k++) { const a = (k * 6 + rot) * Math.PI / 180, r1 = 430, r2 = k % 5 ? 448 : 462;
-        s += svgEl('line', { x1: 960 + r1 * Math.cos(a), y1: 540 + r1 * Math.sin(a), x2: 960 + r2 * Math.cos(a), y2: 540 + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.28)', 'stroke-width': k % 5 ? 2 : 4 }); }
+        s += svgEl('line', { x1: CX + r1 * Math.cos(a), y1: CY + r1 * Math.sin(a), x2: CX + r2 * Math.cos(a), y2: CY + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.28)', 'stroke-width': k % 5 ? 2 : 4 }); }
       return s; } },
   { w: 'Jobs', cap: 'routes · pay · vehicles', bg: '#07070b', fg: 'transparent', stroke: OR, decor: lt => {
-      const pts = [[120, 860], [430, 700], [700, 860], [1010, 640], [1290, 820], [1560, 600], [1820, 760]];
+      const pts = [[120, 320], [430, 160], [700, 320], [1010, 100], [1290, 280], [1560, 60], [1820, 220]].map(([x, y]) => [x * W / 1920, CY + y]);
       const d = 'M' + pts.map(p => p.join(' ')).join(' L'), len = 2200;
-      return svgEl('path', { d, fill: 'none', stroke: 'rgba(249,115,22,.65)', 'stroke-width': 5, 'stroke-dasharray': `14 14`, 'stroke-dashoffset': -lt * 260, opacity: .9 }) + svgEl('rect', { x: 0, y: 0, width: 1920 * (1 - easeOutCubic(clamp(lt / .2))), height: 1080, fill: '#07070b', transform: 'translate(1920 0) scale(-1 1)' }) +
+      return svgEl('path', { d, fill: 'none', stroke: 'rgba(249,115,22,.65)', 'stroke-width': 5, 'stroke-dasharray': `14 14`, 'stroke-dashoffset': -lt * 260, opacity: .9 }) + svgEl('rect', { x: 0, y: 0, width: W * (1 - easeOutCubic(clamp(lt / .2))), height: H, fill: '#07070b', transform: `translate(${W} 0) scale(-1 1)` }) +
         pts.map(([x, y], k) => svgEl('circle', { cx: x, cy: y, r: 9, fill: OR, opacity: clamp(lt * 10 - k * .6) })).join(''); } },
   { w: 'Shops', cap: 'stock · prices · basket', bg: '#ef4444', fg: WHITE, decor: lt => {
       let s = '';
-      for (let r = 0; r < 5; r++) for (let c = 0; c < 12; c++) {
+      const NC = TALL ? 7 : 12, NR = TALL ? 11 : 5, x0 = TALL ? CX - NC * 71 + 71 : 174, y0 = TALL ? CY - NR * 71 + 71 : 244;
+      for (let r = 0; r < NR; r++) for (let c = 0; c < NC; c++) {
         const k = r * 12 + c, p = clamp(lt * 7 - hash(k) * .9), sz = 108 * easeOutBack(p, 1.6);
-        if (p > 0) s += svgEl('rect', { x: 120 + c * 142 + 54 - sz / 2, y: 190 + r * 142 + 54 - sz / 2, width: sz, height: sz, rx: 18, fill: 'rgba(255,255,255,.1)' });
+        if (p > 0) s += svgEl('rect', { x: x0 + c * 142 - sz / 2, y: y0 + r * 142 - sz / 2, width: sz, height: sz, rx: 18, fill: 'rgba(255,255,255,.1)' });
       }
       return s; } },
   { w: 'Garages', cap: 'storage · impound · keys', bg: '#07070b', fg: 'grad', decor: lt => {
       let s = '';
-      for (let k = 0; k < 26; k++) { const y = 80 + hash(k * 3.3) * 920, len = 160 + 520 * hash(k * 5.1), x = 1920 - ((hash(k) * 2400 + lt * (3200 + 2400 * hash(k * 9))) % 2600);
+      for (let k = 0; k < 26; k++) { const y = 80 + hash(k * 3.3) * (H - 160), len = 160 + 520 * hash(k * 5.1), x = W - ((hash(k) * 2400 + lt * (3200 + 2400 * hash(k * 9))) % (W + 680));
         s += svgEl('line', { x1: x, y1: y, x2: x + len, y2: y, stroke: k % 3 ? 'rgba(249,115,22,.45)' : 'rgba(255,255,255,.25)', 'stroke-width': 1 + 3 * hash(k * 7), 'stroke-linecap': 'round' }); }
       return s; } },
   { w: 'MDTs', cap: 'records · warrants · fines', bg: '#efeff3', fg: BLACK, decor: lt => {
-      const p = easeOutExpo(clamp(lt / .2)), w = lerp(1300, 1560, p), h = lerp(700, 860, p);
-      let s = svgEl('rect', { x: 960 - w / 2, y: 540 - h / 2, width: w, height: h, rx: 46, fill: 'none', stroke: 'rgba(10,10,15,.14)', 'stroke-width': 5 });
-      for (let k = 0; k < 3; k++) s += svgEl('circle', { cx: 960 - w / 2 + 50 + k * 26, cy: 540 - h / 2 + 46, r: 8, fill: 'rgba(10,10,15,.16)' });
-      for (let k = 0; k < 4; k++) s += svgEl('rect', { x: 960 - w / 2 + 50, y: 540 + h / 2 - 140 + k * 26, width: (260 + 380 * hash(k + 4)) * p, height: 10, rx: 5, fill: 'rgba(10,10,15,.08)' });
+      const p = easeOutExpo(clamp(lt / .2)), w = TALL ? lerp(760, 900, p) : lerp(1300, 1560, p), h = TALL ? lerp(1180, 1380, p) : lerp(700, 860, p);
+      let s = svgEl('rect', { x: CX - w / 2, y: CY - h / 2, width: w, height: h, rx: 46, fill: 'none', stroke: 'rgba(10,10,15,.14)', 'stroke-width': 5 });
+      for (let k = 0; k < 3; k++) s += svgEl('circle', { cx: CX - w / 2 + 50 + k * 26, cy: CY - h / 2 + 46, r: 8, fill: 'rgba(10,10,15,.16)' });
+      for (let k = 0; k < 4; k++) s += svgEl('rect', { x: CX - w / 2 + 50, y: CY + h / 2 - 140 + k * 26, width: (260 + 380 * hash(k + 4)) * p, height: 10, rx: 5, fill: 'rgba(10,10,15,.08)' });
       return s; } },
   { w: 'Minigames', cap: 'lockpick · hack · skill checks', bg: '#07070b', fg: WHITE, split: true, decor: lt => {
       const r = 440, C = 2 * Math.PI * r, a = (lt * 900 + 30) * Math.PI / 180;
-      return svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: 'rgba(255,255,255,.08)', 'stroke-width': 16 }) +
-        svgEl('circle', { cx: 960, cy: 540, r, fill: 'none', stroke: OR, 'stroke-width': 16, 'stroke-dasharray': `${C * .09} ${C}`, transform: 'rotate(-20 960 540)' }) +
-        svgEl('circle', { cx: 960 + r * Math.cos(a), cy: 540 + r * Math.sin(a), r: 16, fill: '#fff' }); } },
+      return svgEl('circle', { cx: CX, cy: CY, r, fill: 'none', stroke: 'rgba(255,255,255,.08)', 'stroke-width': 16 }) +
+        svgEl('circle', { cx: CX, cy: CY, r, fill: 'none', stroke: OR, 'stroke-width': 16, 'stroke-dasharray': `${C * .09} ${C}`, transform: `rotate(-20 ${CX} ${CY})` }) +
+        svgEl('circle', { cx: CX + r * Math.cos(a), cy: CY + r * Math.sin(a), r: 16, fill: '#fff' }); } },
   { w: 'Anything.', cap: 'if you can describe it', bg: 'linear-gradient(110deg,#e94c17,#f97316 50%,#fbbf24)', fg: BLACK, decor: lt => {
       let s = '';
-      for (let k = 0; k < 40; k++) { const a = (k * 9 + lt * 40) * Math.PI / 180, r1 = 300 + 60 * easeOutExpo(clamp(lt / .2)), r2 = 1400;
-        s += svgEl('line', { x1: 960 + r1 * Math.cos(a), y1: 540 + r1 * Math.sin(a), x2: 960 + r2 * Math.cos(a), y2: 540 + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.08)', 'stroke-width': 26 }); }
+      for (let k = 0; k < 40; k++) { const a = (k * 9 + lt * 40) * Math.PI / 180, r1 = 300 + 60 * easeOutExpo(clamp(lt / .2)), r2 = TALL ? 1500 : 1400;
+        s += svgEl('line', { x1: CX + r1 * Math.cos(a), y1: CY + r1 * Math.sin(a), x2: CX + r2 * Math.cos(a), y2: CY + r2 * Math.sin(a), stroke: 'rgba(0,0,0,.08)', 'stroke-width': 26 }); }
       return s; } },
 ];
 function renderS6(t, tf) {
@@ -1030,6 +1099,13 @@ function renderS6(t, tf) {
   $('m6svg').innerHTML = S.decor(lt);
   const w = $('m6word'), p = easeOutExpo(clamp(lt / .2));
   w.textContent = S.w;
+  if (S.size === undefined) {
+    style(w, { fontSize: '', letterSpacing: '-.045em', transform: 'none' });
+    const r = document.createRange(); r.selectNodeContents(w);
+    const width = r.getBoundingClientRect().width, max = W - (TALL ? 220 : 140);
+    S.size = width > max ? parseFloat(getComputedStyle(w).fontSize) * max / width : 0;
+  }
+  w.style.fontSize = S.size ? S.size + 'px' : '';
   w.className = 'abs display' + (S.fg === 'grad' ? ' grad' : '');
   style(w, {
     color: S.fg === 'grad' ? '' : S.fg,
@@ -1046,8 +1122,8 @@ function renderS6(t, tf) {
 }
 
 // ===================================================================== 7 LOGO
-const MARK_C = { x: 960, y: 488, s: 660 / 1233 };      // where it lands
-const MARK_F = { x: 589, y: 436, s: 400 / 1233 };      // beside the wordmark
+const MARK_C = TALL ? { x: 540, y: 800, s: 820 / 1233 } : { x: 960, y: 488, s: 660 / 1233 };  // where it lands
+const MARK_F = TALL ? { x: 540, y: 690, s: 500 / 1233 } : { x: 589, y: 436, s: 400 / 1233 };  // above / beside the wordmark
 const toScreen = (m, sx, sy) => [m.x + (sx - 616.5) * m.s, m.y + (sy - 309) * m.s];
 const LOGO_BURSTS = (() => {
   const L = toScreen(MARK_C, 360, 616), Rr = toScreen(MARK_C, 643, 616), top = toScreen(MARK_C, 650, 2);
@@ -1063,7 +1139,7 @@ const LOGO_BURSTS = (() => {
 })();
 BURSTS.push(...LOGO_BURSTS);
 const FLOOR_Y = toScreen(MARK_C, 0, 616)[1] + 1;
-SHOCKS.push({ t: TA, x: 900, y: FLOOR_Y, r1: 1250, sy: .07, life: .85, a: .9, w0: 12 }, { t: TA, x: 960, y: MARK_C.y, r1: 700, life: .55, a: .35, w0: 6 });
+SHOCKS.push({ t: TA, x: CX - 60, y: FLOOR_Y, r1: 1250, sy: .07, life: .85, a: .9, w0: 12 }, { t: TA, x: CX, y: MARK_C.y, r1: 700, life: .55, a: .35, w0: 6 });
 
 function renderS7(t) {
   const pm = easeInOut(prog(t, 12.4, 12.9));
@@ -1095,7 +1171,7 @@ function renderS7(t) {
   const heat = Math.max(t >= TA - .25 ? hA : 0, t >= TB - .17 ? hB : 0, t >= TC - .2 ? hC : 0);
   $('mark').style.filter = `drop-shadow(0 0 ${20 + 70 * heat}px rgba(249,115,22,${.35 + .55 * heat})) drop-shadow(0 0 ${6 + 18 * heat}px rgba(255,200,140,${.25 + .5 * heat}))`;
   style($('heat'), { opacity: (t < TA ? .25 * prog(t, S7, TA) : .55 + .45 * heat) * (1 + .08 * Math.sin(t * 3.1)),
-    transform: `translate(${(M.x - 960) * .8}px,${(M.y - 540) * .8}px)` });
+    transform: `translate(${(M.x - CX) * .8}px,${(M.y - CY) * .8}px)` });
   // light sweep across the cooled mark
   $('shine').setAttribute('x', lerp(-600, 1500, easeInOut(prog(t, 13.95, 14.7))));
   $('shine').setAttribute('transform', 'skewX(-22)');
@@ -1104,12 +1180,14 @@ function renderS7(t) {
   const fl = easeInOut(prog(t, S7 + .02, TA - .05));
   style($('floor'), { top: FLOOR_Y + 'px', transform: `scaleX(${fl})`,
     opacity: (.35 + .65 * decay(t, TA, 3)) * (1 - prog(t, 12.4, 12.9)), filter: `brightness(${1 + 2 * decay(t, TA, 5)})` });
-  $('floorGlint').style.left = lerp(300, 1500, easeInOut(prog(t, S7, TA))) + 'px';
+  $('floorGlint').style.left = lerp(TALL ? 120 : 300, TALL ? 820 : 1500, easeInOut(prog(t, S7, TA))) + 'px';
   $('floorGlint').style.opacity = t < TA ? clamp((t - S7) * 5) : decay(t, TA, 8);
 
   // wordmark unrolls from behind the mark
   const pw = easeOutExpo(prog(t, 12.8, 13.3));
-  style($('wordBlock'), { clipPath: `inset(-30% ${(1 - pw) * 100}% -30% -5%)`, transform: `translateX(${(1 - pw) * -70}px)` });
+  style($('wordBlock'), TALL   // portrait: opens from the centre and rises out from under the mark
+    ? { clipPath: `inset(-30% ${(1 - pw) * 50}% -30% ${(1 - pw) * 50}%)`, transform: `translateY(${(1 - pw) * -50}px)` }
+    : { clipPath: `inset(-30% ${(1 - pw) * 100}% -30% -5%)`, transform: `translateX(${(1 - pw) * -70}px)` });
   $('eye7').textContent = scramble('FIVEM · QBCORE · ESX · QBOX', prog(t, 12.85, 13.35), 77);
   TAGW.forEach((el, i) => {
     const p = easeOutCubic(prog(t, 13.0 + i * .04, 13.45 + i * .04));
@@ -1148,7 +1226,8 @@ function renderBG(t, tf) {
   const g = tf < S2 ? .55 : tf < S3 ? lerp(.55, .2, prog(t, S2, 2.4)) : tf < S4 ? .45 : tf < S5 ? .35 : tf >= S7 ? .14 : 0;
   style($('grid'), { opacity: g, transform: `translate(${(t * 14) % 46}px,${(-t * 9) % 46}px)` });
   const glow = tf < S2 ? 1 : tf < S3 ? .5 : tf < S5 ? .8 : tf >= S7 ? .55 : 0;
-  const [ax, ay] = tf < S2 ? [1350, 620] : tf < S3 ? [960, 540] : tf < S4 ? [960, 620] : [1400, 560];
+  const [ax, ay] = TALL ? (tf < S2 ? [CX + 160, CY + 360] : tf < S3 ? [CX, CY] : tf < S4 ? [CX, CY + 120] : [CX + 220, CY])
+    : tf < S2 ? [1350, 620] : tf < S3 ? [960, 540] : tf < S4 ? [960, 620] : [1400, 560];
   style($('glowA'), { opacity: glow, transform: `translate(${ax - 750 + 110 * noise(t * .35, 1)}px,${ay - 750 + 80 * noise(t * .35, 2)}px)` });
   style($('glowB'), { opacity: glow * .9, transform: `translate(${ax - 1100 + 140 * noise(t * .3, 3)}px,${ay - 500 + 90 * noise(t * .3, 4)}px)` });
 }
@@ -1170,7 +1249,7 @@ window.render = function (t, tf = t) {
   renderHUD(t, tf);
 
   // particles
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 1920, 1080);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
   ctx.globalCompositeOperation = 'lighter';
   const emb = tf < S2 ? .5 : tf < S3 ? .75 : tf < S4 ? .55 : tf < S5 ? .3 : tf < S7 ? 0 : 1;
   if (emb) embers(t, emb);
@@ -1190,7 +1269,7 @@ window.render = function (t, tf = t) {
     + (t >= S6 && t < S7 ? .12 * Math.exp(-((t - S6) % (B / 2)) * 22) : 0) + .15 * decay(t, S5, 14) + .15 * decay(t, bt(17), 14) + .15 * decay(t, bt(18), 14);
   $('flash').style.opacity = Math.min(1, flash);
   const st = Math.max(decay(t, S3, 4), decay(t, TA, 4), .6 * decay(t, TB, 6), .6 * decay(t, TC, 6), tf >= S2 && tf < S3 ? .5 * easeInCubic(prog(t, 2.6, S3)) : 0);
-  style($('streak'), { top: (t >= S7 ? MARK_C.y : 540) - 45 + 'px', opacity: st, transform: `scaleX(${.6 + .6 * st}) scaleY(${.5 + .7 * st})` });
+  style($('streak'), { top: (t >= S7 ? MARK_C.y : CY) - 45 + 'px', opacity: st, transform: `scaleX(${.6 + .6 * st}) scaleY(${.5 + .7 * st})` });
 
   // grain
   // 30 Hz grain: film-like, and half the noise for the encoder to chase.
@@ -1198,7 +1277,7 @@ window.render = function (t, tf = t) {
   gctx.setTransform(1, 0, 0, 1, 0, 0);
   gctx.fillStyle = gctx.createPattern(GRAIN[fi % 6], 'repeat');
   gctx.translate(-Math.floor(hash(fi) * 256), -Math.floor(hash(fi + .5) * 256));
-  gctx.fillRect(0, 0, 960 + 256, 540 + 256);
+  gctx.fillRect(0, 0, W / 2 + 256, H / 2 + 256);
 };
 
 // ===================================================================== sound
