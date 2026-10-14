@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fastapi.testclient import TestClient
 
+import admin_metrics
 import main
+import model_tiers
 import pricing
 from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION
@@ -52,6 +54,24 @@ class CostFloorTest(unittest.TestCase):
     def test_net_formula(self):
         # Studio launch: 4599 − 1.4% − 25 = 4509.614c over 150 credits.
         self.assertAlmostEqual(pricing.net_per_credit_eur(4599, 150), 4509.614 / 150 / 100)
+
+    def test_every_fix_price_row_stays_under_the_floor(self):
+        """Fix my script (model_tiers.FIX_TIERS): the worst first call of each
+        price row — the biggest code its bracket allows at 2 bytes a token, the
+        longest error and note, a cold system-prompt cache and the whole output
+        budget — costs at most COST_FLOOR_PER_CREDIT per credit charged. The one
+        retry is held under the same line by model_tiers.fix_retry_max_tokens
+        (tests/test_model_tiers.py FixRetryGuardTest)."""
+        fx = admin_metrics.USD_TO_EUR
+        for tier in model_tiers.fix_tier_keys():
+            for row in model_tiers.fix_brackets(tier):
+                worst_usd = model_tiers.fix_first_call_worst_usd(
+                    tier, row["max_bytes"], model_tiers.FIX_SYSTEM_PROMPT_MAX_BYTES)
+                per_credit = worst_usd * fx / row["credits"]
+                self.assertLessEqual(per_credit, COST_FLOOR_PER_CREDIT,
+                                     f"fix {tier} ≤{row['max_bytes']} B: €{per_credit:.4f} per credit")
+                limit_usd = model_tiers.fix_cost_limit_usd(row["credits"], fx)
+                self.assertAlmostEqual(limit_usd * fx / row["credits"], COST_FLOOR_PER_CREDIT)
 
 
 class DiscountTest(unittest.TestCase):

@@ -195,6 +195,36 @@ class MultiFileDetectionTest(unittest.TestCase):
         names = [f["name"] for f in ai_generator._detect_convert_files(code)]
         self.assertEqual(names, ["fxmanifest.lua", "client.lua", "html/index.html"])
 
+    def test_a_files_own_section_comments_are_not_files(self):
+        """The model-output parser read '-- === Config ===' as a file header: one
+        Lua file with two section comments was priced as a whole resource
+        (Advanced) and split into files named Config and Events, the lines
+        above the first comment lost before the model saw them."""
+        code = ("local QBCore = exports['qb-core']:GetCoreObject()\nlocal cooldown = {}\n"
+                "-- === Config ===\nConfig = {}\nConfig.Price = 100\n"
+                "-- === Events ===\nRegisterNetEvent('shop:buy', function() end)\n")
+        self.assertFalse(ai_generator.is_multi_file_convert(code))
+        self.assertEqual(ai_generator._detect_convert_files(code), [])
+
+    def test_section_comments_inside_a_resource_stay_in_their_file(self):
+        client = "local QBCore = exports['qb-core']:GetCoreObject()\n-- === Config ===\nlocal price = 5\n"
+        code = serialize_files_as_blocks([{"name": "fxmanifest.lua", "content": "client_script 'client.lua'\n"},
+                                          {"name": "client.lua", "content": client}])
+        files = ai_generator._detect_convert_files(code)
+        self.assertEqual([f["name"] for f in files], ["fxmanifest.lua", "client.lua"])
+        self.assertEqual(files[1]["content"], client.rstrip("\n"))
+
+    def test_a_readme_reaches_the_model_as_written(self):
+        """The model-output cleanup ran on the user's files: a README lost its
+        '## Installation' section and everything after it, its code fences,
+        '---' rules and '> ' notes."""
+        readme = ("# Shop\n\n> Requires ox_lib.\n\n---\n\n## Installation\n\n```cfg\nensure shop\n```\n\n"
+                  "## Config\nEdit config.lua.\n")
+        code = serialize_files_as_blocks([{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\n"},
+                                          {"name": "README.md", "content": readme}])
+        files = ai_generator._detect_convert_files(code)
+        self.assertEqual(files[1]["content"], readme.rstrip("\n"))
+
     def test_header_detection_is_linear_on_long_whitespace_runs(self):
         # Was cubic: 2000 chars took 3.6s, 20k about an hour — on the single
         # API worker, before the credit gate.

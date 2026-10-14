@@ -7,11 +7,31 @@ Not part of the automated suite (the test_*.py loop skips manual_* files).
 
 FAKE_BUILD_SECONDS=30 stretches every build/convert to about that long — enough
 to leave the page mid-build and come back to the "still building" state.
+FAKE_CHECK_SECONDS=20 makes the checks after the code is written take that long:
+leaving then no longer cancels — the build lands in the chat and is charged.
 FAKE_VARIANT=insecure builds a server.lua that pays a client-supplied amount, so
 the real verification pipeline (which runs on every fake build) has findings
 to show in the files card and the README. FAKE_VARIANT=transfer builds a correct
 give-cash resource (call-form manifest, CfxLua `?[`, a balance-checked transfer)
 that the pipeline must pass without a critical/high finding.
+FAKE_VARIANT=target_fallback writes plans the way the real planner does: the
+picked framework on the first line and "ox_target when it is started, else
+qb-target" — an ESX or Standalone plan must stay buildable in its framework.
+
+Screenshots (Generate mode) go through as on the real server: the plan says
+it was made from them, and a build sent them writes its SCREENSHOT NAMES line
+first. FAKE_SCREENSHOT_NAMES="MEGAMART; Lab" makes it list those names, and
+the real check (ai_generator.copied_screenshot_names, with what the user wrote)
+judges the canned files: "Lab" is in them (lab:process), so that build fails
+and is refunded, unless the user wrote the word. A real build would retry once
+first; the canned files never change, so this one fails as a build still
+copying after its retry does. Fix my script runs the real fixer — its
+prompt, the edits, the checks, the retry, the charge — on ModelStandIn, which
+adds a comment under the first line of the first code file it can comment
+(a resource that still doesn't compile is refused, as a real fix would be).
+FAKE_FIX=none answers with a diagnosis and no edit: the "nothing to change"
+refusal, refunded. The stand-in answers nothing but a fix and is this
+process's only client: the real key in backend/.env is never used.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -19,7 +39,9 @@ to run against Postgres so it can never touch production).
 """
 import asyncio
 import os
+import re
 import sys
+from contextvars import ContextVar
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -30,6 +52,8 @@ import main
 import verify_pipeline
 from auth import hash_password
 from models import SessionLocal, User, DATABASE_URL, create_tables
+from resource_name import script_title
+from stream_client import FakeMessageStream
 
 EMAIL = "chat-demo@rpforge.local"
 PASSWORD = "ChatDemo!2026"
@@ -47,11 +71,34 @@ async def _type(text, delay=0.03):
         yield word + " "
 
 
-async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):
+# The names a build sent screenshots says it read in them (FAKE_SCREENSHOT_NAMES),
+# filtered as the real SCREENSHOT NAMES line is.
+SCREENSHOT_NAMES = ai_generator.screenshot_names(f"SCREENSHOT NAMES: {os.getenv('FAKE_SCREENSHOT_NAMES', 'none')}")
+
+
+def _look(images):
+    """The Look & feel line a plan made from screenshots carries."""
+    if not images:
+        return ""
+    return (f"Look & feel: as in the {len(images)} screenshot{'s' if len(images) > 1 else ''} attached — "
+            "dark sidebar of categories, item grid, cart on the right; neutral placeholder names.\n")
+
+
+def _stored(body, idea, framework, previous_plan, revision, classify_from, images):
+    """The plan as the real planner stores it: its type on the first line
+    (ai_generator._plan_result) — Python's type, or for a screenshot turn the
+    pick a real planner makes (ECONOMIC here, never below the words' type)."""
+    _, _, rtype, floor = ai_generator._plan_request(idea, framework, previous_plan, revision, classify_from, images)
+    spec = ai_generator._prompt_builder_spec()
+    return spec.with_type_line(body, rtype or spec.at_least(spec.ECONOMIC, floor))
+
+
+async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
-              "- Police alert on processing\n- All values in config.lua\n\n"
+              "- Police alert on processing\n- All values in config.lua\n"
+            + _look(images) + "\n"
               "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
               "Events: lab:process (client -> server), lab:alert (server -> client)\n"
               "Config options: Config.Cooldown = 300, Config.AlertChance = 20\n"
@@ -61,10 +108,36 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
               "No markdown code fences anywhere in the output.")
     async for chunk in _type(body):
         yield "chunk", chunk
-    yield "done", {"prompt": body, "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+    yield "done", {"prompt": _stored(body, idea, framework, previous_plan, revision, classify_from, images),
+                   "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
+
+
+async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None,
+                                    images=None):
+    """A plan the way the real planner writes it: the framework on its first
+    line, one interaction method picked at runtime (UNIVERSAL_RULES)."""
+    body = (f"Framework: {framework}. A pawn shop: {idea}.\n"
+            + (f"Change requested: {revision}\n" if revision else "")
+            + "- Interaction: ox_target when it is started, else qb-target, else ox_lib's lib.showTextUI "
+              "with E, detected at runtime.\n"
+              "- The server checks the player is within 3.0 m of the counter before paying.\n"
+              "- All values in config.lua\n"
+            + _look(images) + "\n"
+              "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+              "Events: pawn:sell (client -> server)\n"
+              "Config options: Config.Distance = 3.0\n"
+              "Dependencies: ox_lib, oxmysql\n\n"
+              "Output every file with a === filename.ext === delimiter line above it.\n"
+              "fxmanifest.lua must declare game 'gta5' (never 'gtav').\n"
+              "No markdown code fences anywhere in the output.")
+    async for chunk in _type(body):
+        yield "chunk", chunk
+    yield "done", {"prompt": _stored(body, idea, framework, previous_plan, revision, classify_from, images),
+                   "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
+CHECK_SECONDS = float(os.getenv("FAKE_CHECK_SECONDS", "0"))
 
 if os.getenv("FAKE_VARIANT") == "insecure":
     FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
@@ -99,15 +172,24 @@ elif os.getenv("FAKE_VARIANT") == "transfer":
                 "end)\n")
 
 
-async def _fake_files(model, title):
+async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
     words = sum(len(c.split(" ")) for _, c in FILES)
     delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
+    if images:
+        # A build sent screenshots lists the names it reads in them first.
+        yield "chunk", f"SCREENSHOT NAMES: {'; '.join(SCREENSHOT_NAMES) or 'none'}\n\n"
     for i, (name, content) in enumerate(FILES, start=1):
         yield "chunk", f"=== {name} ===\n"
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
         async for chunk in _type(content, delay):
             yield "chunk", chunk
+    yield "committed", None  # the code is written; the checks finish even if the client leaves
+    await asyncio.sleep(CHECK_SECONDS)
     files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
+    copied = ai_generator.copied_screenshot_names(files, SCREENSHOT_NAMES, own_words, plan_edits) if images else []
+    if copied:
+        raise ai_generator.UnusableOutputError(ai_generator.failed_validation(copied),
+                                               usage={"output_tokens": 900}, model=model)
     # The real verification pipeline, as a real build would run it (no model call).
     report = verify_pipeline.finalize(await verify_pipeline.verify(files, "QBCore", [], title))
     yield "done", {"title": title, "framework": "QBCore",
@@ -117,19 +199,100 @@ async def _fake_files(model, title):
                    "model": model, "usage": {"output_tokens": 900}}
 
 
-async def fake_build(description, framework, features="", model=None):
-    async for event in _fake_files(model, description[:80]):
+async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+    # The title the real build gives it (a plan's type and framework lines are no title).
+    async for event in _fake_files(model, script_title(description), images, own_words, plan_edits):
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None):
-    async for event in _fake_files(model, "Updated: " + plan[:70]):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
+    # As stream_edit_script: titled from the spec like a build (so an update keeps
+    # its README heading and resources/ folder), and a name already in the
+    # resource being updated is not a copy.
+    async for event in _fake_files(model, script_title(plan), images,
+                                   f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits):
         yield event
 
 
 async def fake_convert(code, from_framework, to_framework, model=None, note=""):
     async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
         yield event
+
+
+# Fix my script runs the real fixer — its prompt, the edits, the checks, the one
+# retry, the charge — with ModelStandIn as the model: it adds a comment under the
+# first line of the first code file it can comment. FAKE_FIX=none answers with a
+# diagnosis and no edit (the real "nothing to change" refusal, refunded).
+_FIX_COMMENTS = {"lua": "-- {}", "js": "// {}", "css": "/* {} */", "html": "<!-- {} -->", "htm": "<!-- {} -->"}
+_FIX_NOTE = "RP Forge stand-in fixer: no model was called"
+_FILE_HEADER_RE = re.compile(r"^=== (.+) ===$", re.MULTILINE)
+
+
+def _fix_answer(request: str) -> str:
+    code = request.split("The resource's code", 1)[-1]
+    headers = list(_FILE_HEADER_RE.finditer(code))
+    files = [(h.group(1), code[h.end() + 1:(headers[i + 1].start() if i + 1 < len(headers) else len(code))])
+             for i, h in enumerate(headers)]
+    files.sort(key=lambda f: not f[0].endswith(".lua"))
+    wrong = "WHAT WAS WRONG\n- The stand-in model read the error; it cannot tell what causes it.\n"
+    for name, content in files:
+        comment = _FIX_COMMENTS.get(name.rsplit(".", 1)[-1].lower())
+        line = next((line for line in content.split("\n") if line.strip()), None)
+        if os.getenv("FAKE_FIX") == "none" or comment is None or line is None:
+            continue
+        return (f"{wrong}\nWHAT I CHANGED\n- {name}: added a comment under its first line.\n\n"
+                f"=== {name} ===\n<<<<<<< SEARCH\n{line}\n=======\n{line}\n{comment.format(_FIX_NOTE)}\n"
+                ">>>>>>> REPLACE\n")
+    return wrong
+
+
+class ModelStandIn:
+    """The Anthropic client as the fixer uses it. It answers a fix request and
+    nothing else, so no other call in this process can reach a model."""
+
+    def __init__(self):
+        class Messages:
+            def stream(self, **kwargs):
+                system = "".join(block["text"] for block in kwargs.get("system") or [])
+                if not system.startswith("# RP Forge script fixer"):
+                    raise RuntimeError("only Fix my script has a model stand-in on this server")
+                request = kwargs["messages"][0]["content"]
+                answer = _fix_answer(request)
+                return FakeMessageStream(answer.splitlines(keepends=True),
+                                         usage={"input_tokens": (len(system) + len(request)) // 4,
+                                                "output_tokens": len(answer) // 3})
+
+        self.messages = Messages()
+
+
+# The run that set it (a fix: each paid stream runs in its own task) gets
+# ModelStandIn; every other caller keeps the client it would have had. Kept on
+# ai_generator so importing this file twice (as __main__ and by a test) wraps once.
+if not hasattr(ai_generator, "model_stand_in"):
+    ai_generator.model_stand_in = ContextVar("model_stand_in", default=None)
+    _real_client = ai_generator._get_anthropic_client
+    ai_generator._get_anthropic_client = lambda: ai_generator.model_stand_in.get() or _real_client()
+
+
+async def fake_fix(files, error_text, note, framework, *, model, tier, credits, other_files=(),
+                   detected_reason="", source_name="", name_prefix=""):
+    ai_generator.model_stand_in.set(ModelStandIn())
+    async for event in ai_generator.stream_fix_script(
+            files, error_text, note, framework, model=model, tier=tier, credits=credits, other_files=other_files,
+            detected_reason=detected_reason, source_name=source_name, name_prefix=name_prefix):
+        yield event
+
+
+def fakes():
+    """main's model streams → their stand-ins (what __main__ installs)."""
+    return {
+        "stream_expand_script_prompt": (fake_plan_target_fallback if os.getenv("FAKE_VARIANT") == "target_fallback"
+                                        else fake_plan),
+        "stream_generate_script": fake_build,
+        "stream_edit_script": fake_edit,
+        "stream_convert_script": fake_convert,
+        "stream_fix_script": fake_fix,
+    }
 
 
 def seed_account():
@@ -155,9 +318,10 @@ def seed_account():
 if __name__ == "__main__":
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8000
     seed_account()
-    main.stream_expand_script_prompt = fake_plan
-    main.stream_generate_script = fake_build
-    main.stream_edit_script = fake_edit
-    main.stream_convert_script = fake_convert
+    for name, stand_in in fakes().items():
+        setattr(main, name, stand_in)
+    # The real key in backend/.env is never used: every Claude call this server
+    # makes goes to the stand-in, which refuses all but a fix.
+    ai_generator._anthropic_client = ModelStandIn()
     print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
     uvicorn.run(main.app, host="127.0.0.1", port=port)

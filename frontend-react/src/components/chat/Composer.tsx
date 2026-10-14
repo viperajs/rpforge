@@ -1,13 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
+import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
+import {
+  FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
+  readFixZip, sizeText, type FixSource,
+} from '../../lib/fix';
+import {
+  IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, pastedFiles, screenshotProblem,
+  screenshotsToAttach, sniffImageType,
+} from '../../lib/images';
+import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
+import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
+import { controlsOnEntry, fixInputs, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
 
-export type ComposerMode = 'build' | 'convert';
+export type { ComposerMode };
 type Tier = (typeof SCRIPT_TIERS)[number];
+
+/** A Fix my script turn, as the Composer hands it to the page. */
+export interface FixTurn {
+  source: FixSource;
+  errorText: string;
+  note: string;
+  tier: Tier;
+  cost: number;
+}
+
+/** A screenshot picked for the next Generate message: being read and shrunk
+ * (no url yet), uploading (no id yet), or uploaded. `caption`/`info` describe
+ * what is uploaded — the shrunk copy when the picture was too big. */
+interface Shot { key: number; id: number | null; url: string | null; name: string; caption: string[]; info: string }
 
 interface Props {
   mode: ComposerMode;
@@ -25,6 +51,8 @@ interface Props {
   onText: (t: string) => void;
   /** The thread already has a build — a message is then a change to it. */
   hasBuild: boolean;
+  /** The thread already has a fix request — Fix's introduction is left out. */
+  hasFix: boolean;
   busy: boolean;
   /** A paid build/convert is still running in this thread elsewhere. */
   paidLocked: boolean;
@@ -32,13 +60,19 @@ interface Props {
   blocked: boolean;
   /** Each resolves true once the server accepted the turn; false gives the
    * user their input back (sign-in needed, too few credits, plan limit…). */
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (text: string, imageIds: number[]) => Promise<boolean>;
   onConvert: (code: string, from: Framework, note: string, cost: number, tierKey: string) => Promise<boolean>;
+  onFix: (turn: FixTurn) => Promise<boolean>;
+  /** Signed in: screenshots are uploaded the moment they are picked. */
+  signedIn: boolean;
 }
 
+let shotKeys = 0;
+
 /** Bottom input. Above it, the controls a message uses: framework, model and
- * the Plan switch — or, in Convert mode, From → To. The send button always
- * says what it costs before anything is sent. */
+ * the Plan switch — or, in Convert mode, From → To; in Fix mode the framework
+ * (detected from the resource) and the model. The send button always says
+ * what it costs before anything is sent. */
 export default function Composer(p: Props) {
   const { show } = useToast();
   const [code, setCode] = useState<string | null>(null);
@@ -48,31 +82,128 @@ export default function Composer(p: Props) {
   // so the source is always the user's explicit pick.
   const [from, setFrom] = useState<Framework | null>(null);
   const [controlsOpen, setControlsOpen] = useState(false);
+  // Fix my script
+  const [fixZip, setFixZip] = useState<FixSource | null>(null);
+  const [fixPasting, setFixPasting] = useState(false);
+  const [fixPaste, setFixPaste] = useState('');
+  const [errorText, setErrorText] = useState('');
+  const [fixTier, setFixTier] = useState<Tier>('standard');
+  const [reading, setReading] = useState(false);
+  // Screenshots (Generate)
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const fixFileRef = useRef<HTMLInputElement>(null);
+  const shotRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Read after an await, to see whether the user typed/attached again since.
   const codeRef = useRef(code);
   codeRef.current = code;
   const textRef = useRef(p.text);
   textRef.current = p.text;
+  // The screenshots as they are right now, set together with the state: two
+  // pastes in a row (or a paste while a pick is still being read) see each
+  // other's slot before React renders either, so there are never more than
+  // MAX_IMAGES. The ones it drops without sending — removed mid-upload, or
+  // left behind when the composer goes away (a thread switch, New chat, a
+  // reload or a closed tab) — are deleted, not left waiting.
+  const shotsNow = useRef<Shot[]>([]);
+  const updateShots = (next: (s: Shot[]) => Shot[]) => {
+    shotsNow.current = next(shotsNow.current);
+    setShots(shotsNow.current);
+  };
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const s of shotsNow.current) {
+        if (s.url) URL.revokeObjectURL(s.url);
+        if (s.id !== null) void deleteScreenshot(s.id).catch(() => { /* it expires anyway */ });
+      }
+    };
+  }, []);
+  // A reload or a closed tab never unmounts the composer. Best effort: the
+  // server deletes a screenshot 24 hours after upload, or when newer ones
+  // need the room. Back from the back/forward cache, they are gone.
+  useEffect(() => {
+    const onPageHide = () => {
+      const left = shotsNow.current.filter((s) => s.id !== null);
+      if (!left.length) return;
+      for (const s of left) void deleteScreenshot(s.id!, { keepalive: true }).catch(() => { /* it expires anyway */ });
+      left.forEach((s) => s.url && URL.revokeObjectURL(s.url));
+      updateShots((list) => list.filter((s) => !left.includes(s)));
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
 
   const converting = p.mode === 'convert';
+  const fixing = p.mode === 'fix';
+  const building = p.mode === 'build';
   // Convert needs From picked, so its controls open even where they fold away.
-  useEffect(() => { if (converting) setControlsOpen(true); }, [converting]);
+  useEffect(() => {
+    const open = controlsOnEntry(p.mode, p.blocked);
+    if (open !== null) setControlsOpen(open);
+  }, [p.mode, p.blocked]);
   const hasCode = !!code && code.trim().length > 0;
   const convertKey = hasCode ? convertTier(code!) : null;
   const convertCost = convertKey ? p.tiers?.[convertKey]?.credits ?? null : null;
   const cost = p.tiers?.[p.tier]?.credits ?? null;
-  const planning = !converting && p.planOn;
+  const planning = building && p.planOn;
+
+  // Fix: the pasted code is read as you type; a zip once, when attached.
+  const pasted = useMemo<FixSource | FixInputError | null>(() => {
+    if (!fixPasting || !fixPaste.trim()) return null;
+    try { return parsePastedFiles(fixPaste, errorText); } catch (e) { return e as FixInputError; }
+  }, [fixPasting, fixPaste, errorText]);
+  const fixSource: FixSource | null = fixZip ?? (pasted && !(pasted instanceof FixInputError) ? pasted : null);
+  const fixProblem = pasted instanceof FixInputError ? pasted.message : null;
+  const fixTiers = SCRIPT_TIERS.filter((k) => p.tiers?.[k]?.fix?.length);
+  const fixCost = fixSource ? fixPrice(p.tiers, fixTier, fixSource.codeBytes) : null;
+  const detected = useMemo(() => (fixSource ? detectFramework(fixSource.files) : null), [fixSource]);
+  const fixLayout = fixInputs({ attached: !!fixSource, pasting: fixPasting, errorText, threadHasFix: p.hasFix });
+  // A fix runs on Standard or RPForge 2.0 only.
+  useEffect(() => {
+    if (fixing && fixTiers.length && !fixTiers.includes(fixTier)) setFixTier(fixTiers[0]);
+  }, [fixing, fixTiers, fixTier]);
+  // The detected framework is picked for the user when it changes (a new zip,
+  // or a paste that now reads differently) — never on every keystroke, and not
+  // when a refused fix hands the same resource back, so a framework they
+  // picked by hand stays picked.
+  const lastDetected = useRef<string | null>(null);
+  const onFramework = p.onFramework;
+  useEffect(() => {
+    const fw = detected?.framework ?? null;
+    if (!fw) return;
+    if (fw !== lastDetected.current) onFramework(fw);
+    lastDetected.current = fw;
+  }, [detected?.framework, onFramework]);
+
+  const shotsReady = shots.every((s) => s.id !== null);
+  const shotsTextOk = !shots.length || p.text.trim().length >= SCREENSHOT_TEXT_MIN_CHARS;
+  const errorOk = errorText.trim().length >= FIX_ERROR_MIN_CHARS;
 
   const canSend = !p.busy && (converting
     ? hasCode && !!from && from !== p.framework && !p.paidLocked && convertCost !== null && !p.blocked
-    : p.text.trim().length >= 3 && (planning ? p.plansLeft !== 0 : cost !== null && !p.paidLocked && !p.blocked));
+    : fixing
+      ? !!fixSource && errorOk && fixCost !== null && !p.paidLocked && !p.blocked && !reading
+      : p.text.trim().length >= 3 && shotsReady && shotsTextOk
+        && (planning ? p.plansLeft !== 0 : cost !== null && !p.paidLocked && !p.blocked));
 
   const sendLabel = converting
     ? `Convert to ${p.framework}${convertCost !== null ? ` · ${creditsText(convertCost)}` : ''}`
+    : fixing ? `Fix${fixCost !== null ? ` · ${creditsText(fixCost)}` : ''}`
     : planning ? 'Plan · free'
     : `${p.hasBuild ? 'Update' : 'Generate'} · ${cost !== null ? creditsText(cost) : '…'}`;
+
+  const rows = converting || fixing ? 1 : 2;
+  const placeholder = converting ? 'Anything to keep in mind? (optional)'
+    : fixing ? 'What did you expect to happen? (optional)'
+    : shots.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
+    : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
+    : 'Describe your script — English or Bulgarian';
 
   function autoGrow() {
     const el = inputRef.current;
@@ -80,6 +211,11 @@ export default function Composer(p: Props) {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }
+  // Fits its text, or its placeholder when empty (which wraps on a phone),
+  // re-measured whenever the text, the rows or the placeholder change — not
+  // only on a keystroke: a height measured in Convert (one row) kept the
+  // Generate box one row high, cutting off the screenshot placeholder.
+  useLayoutEffect(autoGrow, [p.text, rows, placeholder]);
 
   function clearCode() {
     setCode(null);
@@ -87,25 +223,53 @@ export default function Composer(p: Props) {
     setPasting(false);
   }
 
+  function clearFix() {
+    setFixZip(null);
+    setFixPasting(false);
+    setFixPaste('');
+    setErrorText('');
+  }
+
   async function submit() {
-    if (!canSend) return;
+    // A screenshot pasted since the last render is still being read.
+    if (!canSend || (building && shotsNow.current.some((s) => s.id === null))) return;
     const snapshot = { text: p.text, code, codeLabel, pasting };
     p.onText('');
-    requestAnimationFrame(autoGrow);
     let accepted: boolean;
     if (converting) {
       clearCode();
       accepted = await p.onConvert(snapshot.code!, from!, snapshot.text.trim(), convertCost!, convertKey!);
+    } else if (fixing) {
+      const turn = { source: fixSource!, errorText: errorText.trim(), note: snapshot.text.trim(), tier: fixTier,
+        cost: fixCost! };
+      const kept = { fixZip, fixPasting, fixPaste, errorText };
+      clearFix();
+      accepted = await p.onFix(turn);
+      if (!accepted && !textRef.current) {
+        setFixZip(kept.fixZip);
+        setFixPasting(kept.fixPasting);
+        setFixPaste(kept.fixPaste);
+        setErrorText(kept.errorText);
+      }
     } else {
-      accepted = await p.onSend(snapshot.text.trim());
+      // Out of the composer while the turn runs, like the text: the message
+      // shows them now, and the composer never deletes one that was sent.
+      const sent = shotsNow.current;
+      updateShots(() => []);
+      accepted = await p.onSend(snapshot.text.trim(), sent.map((s) => s.id!));
+      if (accepted || !alive.current || shotsNow.current.length) {
+        sent.forEach((s) => s.url && URL.revokeObjectURL(s.url));
+        // Not sent, and nowhere to go back to (the page was left, or others
+        // were attached since).
+        if (!accepted) sent.forEach((s) => void deleteScreenshot(s.id!).catch(() => { /* it expires anyway */ }));
+      } else {
+        updateShots(() => sent);
+      }
     }
     if (accepted) return;
     // Nothing was sent — hand the input back, unless they've typed or
     // attached something new in the meantime.
-    if (!textRef.current) {
-      p.onText(snapshot.text);
-      requestAnimationFrame(autoGrow);
-    }
+    if (!textRef.current) p.onText(snapshot.text);
     if (snapshot.code !== null && codeRef.current === null) {
       setCode(snapshot.code);
       setCodeLabel(snapshot.codeLabel);
@@ -133,19 +297,163 @@ export default function Composer(p: Props) {
     }
   }
 
+  async function onFixFile(file: File) {
+    if (!file.name.toLowerCase().endsWith('.zip')) { show('Attach the resource as a .zip.', 'error'); return; }
+    setReading(true);
+    try {
+      setFixZip(await readFixZip(file, file.name));
+      setFixPasting(false);
+    } catch (e) {
+      const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
+      show(message, 'error', log);
+    } finally {
+      setReading(false);
+    }
+  }
+
+  /** Picked, pasted or dropped: each that may be a screenshot takes its slot
+   * at once, then is read, shrunk when it is too big (lib/imageShrink.ts) and
+   * uploaded. */
+  function addShots(files: File[]) {
+    if (!p.signedIn) { show('Sign in to attach screenshots.', 'info'); return; }
+    const { take, problems } = screenshotsToAttach(files, shotsNow.current.length);
+    problems.forEach((message) => show(message, 'error'));
+    const added = take.map((file): Shot => (
+      { key: ++shotKeys, id: null, url: null, name: file.name || 'screenshot', caption: [], info: '' }));
+    if (!added.length) return;
+    updateShots((s) => [...s, ...added]);
+    added.forEach((shot, i) => void attachShot(shot, take[i]));
+  }
+
+  const holds = (shot: Shot) => alive.current && shotsNow.current.some((x) => x.key === shot.key);
+
+  async function attachShot(shot: Shot, file: File) {
+    // Messages are our own and never name the file: error toasts are logged.
+    const refuse = (message: string) => {
+      if (!holds(shot)) return;
+      show(message, 'error');
+      updateShots((s) => s.filter((x) => x.key !== shot.key));
+    };
+    let ready: ReadyScreenshot;
+    try {
+      const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      const problem = screenshotProblem(file, head);
+      if (problem) { refuse(problem); return; }
+      ready = await readyScreenshot(file, sniffImageType(head)!);
+    } catch (e) {
+      refuse(e instanceof ScreenshotError ? e.message : "Couldn't read that image.");
+      return;
+    }
+    if (!holds(shot)) return;                     // removed while it was read
+    const url = URL.createObjectURL(ready.file);
+    updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, url, caption: ready.caption, info: ready.info } : x)));
+    try {
+      const up = await uploadScreenshot(ready.file);
+      if (!holds(shot)) {
+        // Removed while it uploaded, or the composer is gone.
+        void deleteScreenshot(up.id).catch(() => { /* it expires anyway */ });
+        return;
+      }
+      rememberLocalScreenshot(up.id, ready.file);
+      updateShots((s) => s.map((x) => (x.key === shot.key ? { ...x, id: up.id } : x)));
+    } catch (e) {
+      if (!holds(shot)) return;
+      URL.revokeObjectURL(url);
+      refuse(e instanceof ApiError ? e.message : "Couldn't upload that screenshot.");
+    }
+  }
+
+  function removeShot(key: number) {
+    const shot = shotsNow.current.find((x) => x.key === key);
+    if (!shot) return;
+    updateShots((s) => s.filter((x) => x.key !== key));
+    if (shot.url) URL.revokeObjectURL(shot.url);
+    if (shot.id !== null) void deleteScreenshot(shot.id).catch(() => { /* it expires anyway */ });
+  }
+
+  // Drag and drop onto the composer, in Generate mode only: elsewhere a drop
+  // is left alone. Entering a child element fires a leave on its parent, so
+  // the drop state is counted, not toggled.
+  const draggingFiles = (e: DragEvent) => building && Array.from(e.dataTransfer.types).includes('Files');
+
+  function onDragEnter(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDropping(true);
+  }
+
+  function onDragOver(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();                           // the drop lands here, not as a page that opens the file
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onDragLeave(e: DragEvent<HTMLFormElement>) {
+    if (!draggingFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDropping(false);
+  }
+
+  function onDrop(e: DragEvent<HTMLFormElement>) {
+    dragDepth.current = 0;
+    setDropping(false);
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length) addShots(files);
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!building) return;
+    const files = pastedFiles(Array.from(e.clipboardData.files));
+    if (files.length) {
+      e.preventDefault();                         // a copied file would also paste its name as text
+      addShots(files);
+    }
+  }
+
   const tierLabel = p.tiers?.[p.tier]?.label ?? p.tier;
   const summary = converting
     ? `${from ?? 'From ?'} → ${p.framework}`
+    : fixing ? `Fix · ${p.framework} · ${p.tiers?.[fixTier]?.label ?? fixTier}${fixCost !== null ? ` · ${creditsText(fixCost)}` : ''}`
     : `${tierLabel} · ${cost !== null ? creditsText(cost) : '…'} · Plan ${p.planOn ? 'on' : 'off'}`;
 
+  const fixSummary = fixSource && (
+    <>
+      {fixSource.files.length} code file{fixSource.files.length === 1 ? '' : 's'} sent ({sizeText(fixSource.codeBytes)})
+      {fixSource.otherFiles.length > 0 && <> · {fixSource.otherFiles.length} other file{fixSource.otherFiles.length === 1 ? '' : 's'} kept as they are</>}
+    </>
+  );
+
   return (
-    <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form
+      className={`chat-composer ${dropping ? 'is-dropping' : ''}`}
+      onSubmit={(e) => { e.preventDefault(); void submit(); }}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dropping && (
+        <div className="chat-drop-hint" aria-hidden="true">
+          <Icon name="image" />
+          {shots.length >= MAX_IMAGES ? `${MAX_IMAGES} screenshots are the most for one message` : 'Drop a screenshot to attach it'}
+        </div>
+      )}
       {!converting && (
         // The framework is the one choice that is always on screen, on every width.
         <div className="composer-fw">
           <span className="composer-label hidden md:inline">Framework</span>
           <FrameworkChips value={p.framework} onChange={p.onFramework} label="Framework" />
         </div>
+      )}
+      {fixing && detected && (
+        <p className="chat-hint !mt-0 mb-2">
+          {detected.framework === p.framework
+            ? <>Detected {detected.framework} — {detected.reason}.</>
+            : <>You picked {p.framework}; the code looks like {detected.framework} ({detected.reason}).</>}
+        </p>
       )}
 
       {/* Below md the rest folds into one summary row to keep the thread visible. */}
@@ -172,6 +480,29 @@ export default function Composer(p: Props) {
               <FrameworkChips value={p.framework} onChange={p.onFramework} label="Convert to" disabled={from ? [from] : []} />
             </div>
           </>
+        ) : fixing ? (
+          <div className="composer-control composer-control-row">
+            <div className="mini-seg" role="group" aria-label="Model">
+              {fixTiers.map((key) => {
+                const price = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={fixTier === key}
+                    title={p.tiers?.[key]?.fix ? p.tiers[key].fix!.map((b) => `${creditsText(b.credits)} up to ${b.max_bytes / 1000} KB of code`).join(' · ') : undefined}
+                    onClick={() => setFixTier(key)}
+                  >
+                    {p.tiers?.[key]?.label ?? key}
+                    <span className="mini-seg-cost">
+                      <Icon name="credits" />{price ?? '…'}
+                      <span className="sr-only"> {price === 1 ? 'credit' : 'credits'}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ) : (
           <div className="composer-control composer-control-row">
             <div className="mini-seg" role="group" aria-label="Model">
@@ -241,17 +572,99 @@ export default function Composer(p: Props) {
         if (f) void onFile(f);
       }} />
 
+      {fixing && (
+        <>
+          {fixZip ? (
+            <div className="chat-attachment">
+              <Icon name="archive" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{fixZip.label}</span>
+                <span className="block text-xs text-subtle">{fixSummary}</span>
+              </span>
+              <button type="button" className="chat-icon-btn" onClick={() => setFixZip(null)}><Icon name="close" /> Remove</button>
+            </div>
+          ) : fixPasting ? (
+            <>
+              <textarea
+                className="chat-paste"
+                rows={6}
+                value={fixPaste}
+                placeholder={'=== fxmanifest.lua ===\n...\n=== client/main.lua ===\n...   (or one file on its own)'}
+                onChange={(e) => setFixPaste(e.target.value)}
+                aria-label="Paste the resource's files"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-subtle mb-1">
+                <span>{fixProblem ? <span className="text-amber-300">{fixProblem}</span> : fixSummary}</span>
+                <button type="button" className="chat-icon-btn" onClick={() => { setFixPasting(false); setFixPaste(''); }}>
+                  <Icon name="close" /> Cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="chat-attach-row">
+              <button type="button" className="btn-outline btn-sm" disabled={p.busy || reading} onClick={() => fixFileRef.current?.click()}>
+                <Icon name="paperclip" /> {reading ? 'Reading…' : 'Attach the resource (.zip)'}
+              </button>
+              <button type="button" className="chat-icon-btn" disabled={p.busy} onClick={() => setFixPasting(true)}>
+                or paste its files
+              </button>
+            </div>
+          )}
+          <textarea
+            className="chat-paste chat-error-input"
+            rows={fixLayout.errorRows}
+            value={errorText}
+            maxLength={FIX_ERROR_MAX_CHARS}
+            placeholder="Paste the console error — the red text from your server console or F8 (required)"
+            aria-label="Console error"
+            onChange={(e) => setErrorText(e.target.value)}
+          />
+        </>
+      )}
+      <input ref={fixFileRef} type="file" accept=".zip,application/zip" className="hidden" onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = '';
+        if (f) void onFixFile(f);
+      }} />
+
+      {building && shots.length > 0 && (
+        <div className="chat-shots" aria-label="Screenshots">
+          {shots.map((s) => (
+            <figure
+              key={s.key}
+              className={`chat-shot ${s.url === null ? 'is-preparing' : s.id === null ? 'is-uploading' : ''}`}
+              title={s.info || (s.url === null ? 'Reading the screenshot…' : undefined)}
+            >
+              {s.url && <img src={s.url} alt={s.name} />}
+              {s.caption.length > 0 && (
+                <figcaption className="chat-shot-size">
+                  <span className="sr-only">{s.info}</span>
+                  <span aria-hidden="true">{s.caption.map((line) => <span key={line} className="block">{line}</span>)}</span>
+                </figcaption>
+              )}
+              <button type="button" className="chat-shot-remove" aria-label={`Remove ${s.name}`} onClick={() => removeShot(s.key)}>
+                <Icon name="close" />
+              </button>
+            </figure>
+          ))}
+        </div>
+      )}
+      <input ref={shotRef} type="file" accept={IMAGE_ACCEPT} multiple className="hidden" onChange={(e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length) addShots(files);
+      }} />
+
       <textarea
         ref={inputRef}
-        rows={converting ? 1 : 2}
+        rows={rows}
         className="chat-input"
         value={p.text}
-        maxLength={converting ? 2000 : 6000}
-        placeholder={converting ? 'Anything to keep in mind? (optional)'
-          : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
-          : 'Describe your script — English or Bulgarian'}
-        aria-label={converting ? 'Note for the conversion' : 'Message'}
-        onChange={(e) => { p.onText(e.target.value); autoGrow(); }}
+        maxLength={converting || fixing ? 2000 : 6000}
+        placeholder={placeholder}
+        aria-label={converting ? 'Note for the conversion' : fixing ? 'Note for the fix' : 'Message'}
+        onChange={(e) => p.onText(e.target.value)}
+        onPaste={onPaste}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -261,13 +674,29 @@ export default function Composer(p: Props) {
       />
 
       <div className="chat-composer-bar">
-        <div className="mode-toggle" role="group" aria-label="Mode">
-          <button type="button" aria-pressed={!converting} disabled={p.busy} onClick={() => p.onMode('build')}>
-            <Icon name="sparkles" /> Generate
-          </button>
-          <button type="button" aria-pressed={converting} disabled={p.busy} onClick={() => p.onMode('convert')}>
-            <Icon name="convert" /> Convert
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="mode-toggle" role="group" aria-label="Mode">
+            <button type="button" aria-pressed={building} disabled={p.busy} onClick={() => p.onMode('build')}>
+              <Icon name="sparkles" /> Generate
+            </button>
+            <button type="button" aria-pressed={converting} disabled={p.busy} onClick={() => p.onMode('convert')}>
+              <Icon name="convert" /> Convert
+            </button>
+            <button type="button" aria-pressed={fixing} disabled={p.busy} onClick={() => p.onMode('fix')}>
+              <Icon name="wrench" /> Fix
+            </button>
+          </div>
+          {building && (
+            <button
+              type="button"
+              className="chat-icon-btn"
+              disabled={p.busy || shots.length >= MAX_IMAGES}
+              title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 20 MB — big ones are shrunk first). You can also paste or drop one here."
+              onClick={() => shotRef.current?.click()}
+            >
+              <Icon name="image" /> Screenshot
+            </button>
+          )}
         </div>
         <button type="submit" className="btn-primary btn-sm" disabled={!canSend}>
           {sendLabel}
@@ -279,7 +708,29 @@ export default function Composer(p: Props) {
       {converting && p.tiers?.standard && p.tiers?.advanced && (
         <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
       )}
-      {!converting && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}
+      {fixing && fixLayout.intro && (
+        <p className="chat-hint">
+          Fix repairs your own resource from its console error. Only the code (.lua, .js, .html, .css, .json) is sent;
+          stream files, images and sounds stay in your zip and come back exactly as they were. Zips up to 20 MB,
+          code up to 250 KB. Asset Escrow (encrypted) resources can't be fixed.
+        </p>
+      )}
+      {fixing && fixSource && !errorOk && <p className="chat-warning">Paste the console error — it's what the fix starts from.</p>}
+      {fixing && fixTiers.length > 0 && (
+        // The model's price list folds with the model below md.
+        <p className={`chat-hint ${controlsOpen ? '' : 'hidden md:block'}`}>
+          {fixTiers.map((k) => `${p.tiers?.[k]?.label}: ${p.tiers?.[k]?.fix?.map((b) => `${b.credits} up to ${b.max_bytes / 1000} KB`).join(', ')}`).join(' · ')} of code.
+          Not fixed? Not charged.
+        </p>
+      )}
+      {building && shots.length > 0 && (
+        <p className={shotsTextOk ? 'chat-hint' : 'chat-warning'}>
+          {shotsTextOk
+            ? 'The screenshot is rebuilt as an original UI — its layout, colors and flow; logos and brand names are replaced. Screenshots are deleted within 24 hours.'
+            : `Say what the UI does (at least ${SCREENSHOT_TEXT_MIN_CHARS} characters) — the screenshot only shows how it looks.`}
+        </p>
+      )}
+      {!converting && !fixing && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}
       {p.paidLocked && <p className="chat-warning">A build is still running in this chat.</p>}
     </form>
   );

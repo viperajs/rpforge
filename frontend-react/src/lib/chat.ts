@@ -2,20 +2,44 @@ import JSZip from 'jszip';
 import { apiFetch, streamSSE, type SSEEvent } from './api';
 import type { VerificationReport } from './verification';
 import type { GenerationFeedback } from './feedback';
+import type { FixChange } from './fix';
+import type { Screenshot } from './imageApi';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
 
-export type ChatAction = 'plan' | 'build' | 'convert';
+export type ChatAction = 'plan' | 'build' | 'convert' | 'fix';
 
-export interface ChatFile { name: string; language: string; content: string }
+export interface ChatFile { name: string; language: string; content: string; encoding?: string }
+
+/** A Fix my script request as the thread shows it (message kind fix_request). */
+export interface FixRequestInfo {
+  source: string;
+  error: string;
+  note: string;
+  framework: string;
+  files: number;
+  other_files: number;
+  code_bytes: number;
+}
+
+/** A finished fix (message kind fix): the summary, the per-file diffs and
+ * what was left as it was. Its files are the whole fixed code. */
+export interface FixInfo {
+  summary: { wrong: string[]; changed: string[] } | null;
+  changes: FixChange[] | null;
+  unchanged_count: number | null;
+  other_files_count: number | null;
+  source_name: string | null;
+  notes_file: string | null;
+}
 
 export interface ChatMessage {
   id: number;
   role: 'user' | 'assistant';
   /** `pending` = a paid build/convert still streaming (possibly started in
    * another tab, or before the page was left). */
-  kind: 'text' | 'plan' | 'build' | 'convert' | 'error' | 'pending';
+  kind: 'text' | 'plan' | 'build' | 'convert' | 'fix' | 'fix_request' | 'error' | 'pending';
   content: string;
   generation_id: number | null;
   created_at: string;
@@ -32,6 +56,12 @@ export interface ChatMessage {
   /** Messages with files: the user's own rating of that resource, null if
    * not rated yet. */
   feedback?: GenerationFeedback | null;
+  /** fix: what was wrong, what changed, the diffs. */
+  fix?: FixInfo;
+  /** fix_request: the user's fix request. */
+  fix_request?: FixRequestInfo;
+  /** User messages: the screenshots sent with it (kept 24 h). */
+  images?: Screenshot[];
 }
 
 export interface ConversationSummary {
@@ -57,13 +87,26 @@ export interface SendBody {
   expected_credits?: number;
   /** build: start over from the plan instead of editing the last build. */
   fresh?: boolean;
+  /** build: the plan as the user edited it. plan: the plan as it stands in
+   * the editor, which `text` revises. */
+  plan?: string;
+  /** plan/build: screenshots uploaded to /uploads/images. */
+  image_ids?: number[];
+  /** fix: the resource's code files, its other files' names, the console
+   * error and where the code came from. */
+  files?: { name: string; content: string; encoding: string }[];
+  other_files?: string[];
+  error_text?: string;
+  source_name?: string;
 }
 
-/** What the page shows while a stream is open. */
+/** What the page shows while a stream is open. `written`: the server said
+ * the code is written (its `committed` event) — leaving no longer cancels. */
 export interface StreamState {
   kind: ChatAction;
   text: string;
   files: string[];
+  written: boolean;
 }
 
 /** The server returns at most this many per page. */
@@ -91,8 +134,8 @@ export const renameConversation = (id: number, title: string) =>
 export const deleteConversation = (id: number) =>
   apiFetch<{ deleted: boolean }>(`/chat/conversations/${id}`, { method: 'DELETE' });
 
-export function sendMessage(id: number, body: SendBody): AsyncGenerator<SSEEvent> {
-  return streamSSE(`/chat/conversations/${id}/message`, body);
+export function sendMessage(id: number, body: SendBody, onOpen?: () => void): AsyncGenerator<SSEEvent> {
+  return streamSSE(`/chat/conversations/${id}/message`, body, onOpen);
 }
 
 export type DayGroup = 'Today' | 'Yesterday' | 'Earlier';
@@ -176,24 +219,7 @@ export async function zipToBlocks(file: File): Promise<{ code: string; count: nu
   return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
 }
 
-// A '=== name ===' header line (optionally inside a comment) followed by a
-// newline starts a file block — backend ai_generator._FILE_BLOCK_RE, which the
-// server runs on the TRIMMED code. Horizontal whitespace only and a name that
-// starts and ends on a non-space keep it linear: the old `\s*[^\n=]+\s*` form
-// took seconds per keystroke on a '===' line followed by a long run of spaces.
-const FILE_HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?[ \t]*===[ \t]*[^\s=](?:[^\n=]*[^\s=])?[ \t]*===[^\n]*\n/gm;
-
-export function countFileBlocks(text: string): number {
-  return (text.trim().match(FILE_HEADER_RE) || []).length;
-}
-
-/** The converter's price tier for `code` — backend main._convert_tier: a whole
- * resource (2+ file blocks) is Advanced, a single file Standard. The button
- * shows this price and sends it as expected_credits, so a disagreement is
- * refused by the server instead of charged. */
-export function convertTier(code: string): 'standard' | 'advanced' {
-  return countFileBlocks(code) >= 2 ? 'advanced' : 'standard';
-}
+export { convertTier, countFileBlocks } from './convertBlocks';
 
 /** A message that exists only in the browser (optimistic user text, or an
  * error the server never saw). Negative ids never collide with real ones. */

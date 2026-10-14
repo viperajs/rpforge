@@ -76,12 +76,98 @@ _COMPILED_FRAMEWORK = {
 }
 
 
+# A plan names its framework on its first line ("Framework: ESX." —
+# prompt_builder_spec's UNIVERSAL_RULES; the planner's "Resource type:" line
+# may come before it). That line is what the plan is written for, whatever
+# other resources the rest of it mentions.
+_FRAMEWORK_LINE = re.compile(r"^[\s>*_#`-]*framework[*_`\s]*:(.*)$", re.IGNORECASE)
+_FRAMEWORK_NAMES = {
+    "Qbox": re.compile(r"\bqbox\b|\bqbx(?:_core)?\b", re.IGNORECASE),
+    "QBCore": re.compile(r"\bqb[- ]?core\b", re.IGNORECASE),
+    "ESX": re.compile(r"\besx\b|\bes_extended\b", re.IGNORECASE),
+    "Standalone": re.compile(r"\bstandalone\b|\bno framework\b|\bnone\b", re.IGNORECASE),
+}
+
+# A resource named as one option among others ("ox_target when it is started,
+# else qb-target", "qb-inventory if present", "ox_target or qb-target") is
+# something the script can work with, not the framework it is written for, so
+# it does not vote. A framework core (qb-core, es_extended, qbx_core) always does.
+_ADDON = r"(?:qb-(?!core\b)[a-z][\w-]*|esx_[a-z]\w*)"
+_ADDON_RESOURCE = re.compile(r"\b" + _ADDON, re.IGNORECASE)
+_ADDON_OR = re.compile(rf"(?<=\bor )\b{_ADDON}|\b{_ADDON}(?= or\b)", re.IGNORECASE)
+_ALTERNATIVES = re.compile(
+    r"\b(?:else|otherwise|fall(?:s|ing)?[- ]?back|optional(?:ly)?)\b"
+    r"|\b(?:if|when)\b[^.;\n]{0,40}?\b(?:present|started|running|available|installed|found)\b",
+    re.IGNORECASE,
+)
+# A sentence or a line ("lib.showTextUI" is no sentence end).
+_CLAUSE = re.compile(r"(?:[^.!?;\n]|[.!?](?=\S))+")
+
+
+def _stated_framework(text: str) -> Optional[str]:
+    """The framework a "Framework: X" line among the text's first three
+    non-empty lines names first; None without one."""
+    head = [line for line in text.splitlines() if line.strip()][:3]
+    for line in head:
+        m = _FRAMEWORK_LINE.match(line)
+        if not m:
+            continue
+        named = [(hit.start(), fw) for fw, p in _FRAMEWORK_NAMES.items() if (hit := p.search(m.group(1)))]
+        if named:
+            return min(named)[1]
+    return None
+
+
+def _without_alternatives(text: str) -> str:
+    def clause(m: "re.Match") -> str:
+        part = m.group(0)
+        return _ADDON_RESOURCE.sub("", part) if _ALTERNATIVES.search(part) else _ADDON_OR.sub("", part)
+    return _CLAUSE.sub(clause, text)
+
+
+# A framework a change moves away from or rules out ("instead of QBCore", "from
+# QBCore to ESX", "remove the qb-core dependency", "don't use ESX exports") is
+# not the one it asks for.
+_AWAY_FROM = re.compile(
+    r"\b(?:instead of|rather than|than|from|away from|off|not|no|no longer|without|never|avoid|remove|drop"
+    r"|replace|\w+n['’]t)\b(?:\W+\w+)?\W*$",
+    re.IGNORECASE,
+)
+
+
+def changed_framework(text: str) -> Optional[str]:
+    """The framework the newest "Requested change:" that names one asks for
+    (main._build_spec appends a Plan-off change to the plan it changes): the
+    change is the user's latest word, the plan's header line an older one.
+    Only a framework named outright counts ("ESX", "qbx_core"), not a resource
+    or API that votes for one, and a change naming two it doesn't move away
+    from names none."""
+    for change in reversed(_CHANGES.split(text)[1:]):
+        named = set()
+        for fw, pattern in _FRAMEWORK_NAMES.items():
+            for hit in pattern.finditer(change):
+                if hit.group(0).lower() == "none" or _AWAY_FROM.search(change, max(0, hit.start() - 40),
+                                                                       hit.start()):
+                    continue
+                named.add(fw)
+        if len(named) == 1:
+            return named.pop()
+    return None
+
+
 def detect_framework(text: str) -> Optional[str]:
     """Return 'Qbox' | 'QBCore' | 'ESX' | 'Standalone' when the text clearly
-    signals a framework, else None. Most-matches wins; ties go to the stronger
-    (earlier-listed) framework."""
+    signals a framework, else None. The newest requested change that names a
+    framework decides (until 2026-10-10 a plan's header outranked "make it
+    for ESX instead"), then a "Framework: X" header line; otherwise
+    most-matches wins, ties going to the stronger (earlier-listed) framework,
+    and a resource named only as an alternative doesn't count."""
     if not text:
         return None
+    stated = changed_framework(text) or _stated_framework(text)
+    if stated:
+        return stated
+    text = _without_alternatives(text)
     scores = {}
     for fw, patterns in _COMPILED_FRAMEWORK.items():
         score = sum(1 for p in patterns if p.search(text))
@@ -104,35 +190,109 @@ _NUI_YES = re.compile(
     r"|\bscreen\b|\bpanel\b|\bscoreboard\b|\bdashboard\b|\btablets?\b|\bmdts?\b|\bchat ?box\b|\bchat (?:ui|theme|window)\b",
     re.IGNORECASE,
 )
-_DB_NO = re.compile(
-    r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b"
-    r"|\bin[- ]memory\b|\bconfig[- ]only\b",
+# "screen" naming no page: where a notification shows ("on screen") and the
+# game's own effects (DoScreenFadeOut, a screen shake). Read as a UI, the
+# newest change "show a notification on screen" overrode "Command only, no UI".
+_NOT_A_UI_SCREEN = re.compile(
+    r"\bon[- ]screen\b"
+    r"|\bscreen[- ]?(?:fades?|fading|effects?|fx|shakes?|shaking|flash(?:es)?|blur|tint|filters?)\b"
+    r"|\bscreen (?:goes|turns|fades)\b"
+    r"|\b(?:fade|flash|shake|blur|tint|blacken|darken)(?:s|d|ed|es|ing)?(?: (?:out|in))?"
+    r" (?:the |your |their |a player's )?screen\b",
     re.IGNORECASE,
 )
+# A database ban said outright ...
+_DB_NO = re.compile(
+    r"\bno (database|db|sql|persistence)\b|\bwithout (a )?(database|db)\b",
+    re.IGNORECASE,
+)
+# ... or by saying where state lives, which a plan says of one piece of state
+# while it stores another in a database ("State: in memory per session; items
+# persisted in oxmysql" — the planner's UTILITY template asks for that line).
+_DB_NO_WEAK = re.compile(r"\bin[- ]memory\b|\bconfig[- ]only\b", re.IGNORECASE)
 _DB_YES = re.compile(
     r"\bdatabase\b|\bmysql\b|\boxmysql\b|\bsql\b|\bpersist\w*\b|\bsav\w+ (to|in)\b"
     r"|\bstor\w+ (vehicles|items|data|money)\b|\bowned\b|\bacross restarts?\b"
     r"|\bbetween (server )?restarts?\b",
     re.IGNORECASE,
 )
+# The database named as something to use.
+_DB_NAMED = re.compile(r"\b(?:database|db|sql|mysql|oxmysql|mysql-async|ghmattimysql)\b", re.IGNORECASE)
+# A negation within the three words before a mention: "no database", "nothing
+# persists", "instead of the database", "isn't persisted".
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|nothing|nor|without|avoid|instead of|\w+n['’]t)\b(?:\W+\w+){0,3}\W*$",
+    re.IGNORECASE,
+)
+_CLAUSE_BREAK = re.compile(r"[.!?](?=\s)|[;:\n]")
+
+# main._build_spec appends each change the user asks for to the spec it
+# changes, after this marker; the newest change is the user's latest word.
+REQUESTED_CHANGE = "Requested change:"
+_CHANGES = re.compile(r"\n\s*" + re.escape(REQUESTED_CHANGE) + r"\s*")
+
+
+def latest_nui_need(parts) -> Optional[bool]:
+    """Whether the newest of `parts` (the request, then each change to it,
+    oldest first) that says anything about an on-screen UI asks for one;
+    within one part an explicit "no UI" wins. None when no part says either.
+    An early "no ui" once beat every later "add a menu". A screen that is no
+    page (_NOT_A_UI_SCREEN) says nothing about a UI."""
+    for part in reversed(list(parts)):
+        if _NUI_NO.search(part):
+            return False
+        if _NUI_YES.search(_NOT_A_UI_SCREEN.sub(" ", part)):
+            return True
+    return None
 
 
 def detect_needs(text: str) -> "dict[str, Optional[bool]]":
     """Infer whether the script needs an NUI and/or a database.
     True/False when the text signals it either way, None when unknown.
-    Explicit negations win over positive keywords."""
+    Explicit negations win over positive keywords — what a ban forbids is
+    forbids_database's call — except that the newest requested change that
+    says anything about a UI decides."""
     needs: "dict[str, Optional[bool]]" = {"nui": None, "database": None}
     if not text:
         return needs
-    if _NUI_NO.search(text):
-        needs["nui"] = False
-    elif _NUI_YES.search(text):
-        needs["nui"] = True
-    if _DB_NO.search(text):
+    needs["nui"] = latest_nui_need(_CHANGES.split(text))
+    if _DB_NO.search(text) or _DB_NO_WEAK.search(text):
         needs["database"] = False
     elif _DB_YES.search(text):
         needs["database"] = True
     return needs
+
+
+def _asked(text: str, pattern: "re.Pattern[str]") -> bool:
+    """Whether `pattern` matches somewhere no negation in its clause precedes."""
+    for match in pattern.finditer(text):
+        clause = _CLAUSE_BREAK.split(text[max(0, match.start() - 60):match.start()])[-1]
+        if not _NEGATED_BEFORE.search(clause):
+            return True
+    return False
+
+
+def forbids_database(text: str) -> bool:
+    """Whether the text bans a database — what the validator refuses a build
+    over, and what the build prompt's "No database needed" line states.
+
+    detect_needs lets any negation win, which a plan defeats: it says where
+    each piece of state lives, and a paid build was refused for using the
+    oxmysql its plan listed next to "State: in memory per session". So an
+    outright ban ("no database") holds unless the same text names the
+    database to use ("ground drops: no persistence … Dependencies: qb-core,
+    oxmysql"), and a weak one ("in memory", "config-only") unless anything
+    there asks for storage at all. The newest requested change that says
+    anything about storage decides."""
+    for part in reversed(_CHANGES.split(text or "")):
+        strong, weak = _DB_NO.search(part), _DB_NO_WEAK.search(part)
+        named = _asked(part, _DB_NAMED)
+        wanted = named or _asked(part, _DB_YES)
+        if (strong and not named) or (weak and not wanted):
+            return True
+        if strong or weak or wanted:
+            return False
+    return False
 
 
 # ─── Resource-type defaults (used to enrich vague prompts) ────────────────────
@@ -271,7 +431,7 @@ def preprocess_description(description: str, framework: str) -> dict:
             "ready-to-import schema file (sql/install.sql) and reference it in a "
             "comment in fxmanifest.lua."
         )
-    elif needs["database"] is False:
+    elif needs["database"] is False and forbids_database(description):
         hints.append("No database needed — keep all state in config.lua tables and memory.")
 
     if vague and type_info:

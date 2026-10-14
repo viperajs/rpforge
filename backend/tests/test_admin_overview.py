@@ -7,8 +7,8 @@ Covers:
     table — free plan calls attributed to the build they led to, and the red
     cost alerts (Standard > €0.30 per credit, RPForge 2.0 > €1.20 per generation)
   - GET /admin/overview (admin only, real rows, retry flag read from the output)
-  - GET /admin/generations?q= (search by email, user id, generation id; plans
-    and failures as filters; no output payload)
+  - GET /admin/generations?q= (search by email, user id, generation id; plans,
+    fixes and failures as filters; no output payload)
   - GET /admin/payments?q= (search by email, purchase id, Stripe id; status)
 
 Every expected number below is worked out by hand from the PRICING table
@@ -123,6 +123,16 @@ class PeriodCardsTest(unittest.TestCase):
         self.assertIsNone(p["today"]["margin_pct"])
         self.assertAlmostEqual(p["today"]["profit_eur"], -0.09)
 
+    def test_api_cost_card_keeps_sub_cent_precision(self):
+        """Three cheap builds cost €0.0243: the card (shown to a tenth of a cent
+        below €1) said €0.020 next to the chart's €0.024."""
+        o = overview(gens=[gen(NOW - timedelta(minutes=i), out=900) for i in range(1, 4)])
+        daily = sum(d["api_cost_eur"] for d in o["daily"])
+        for p in o["periods"]:
+            self.assertAlmostEqual(p["api_cost_eur"], 0.0243, places=4)
+            self.assertAlmostEqual(p["api_cost_eur"], daily, places=4)
+            self.assertAlmostEqual(p["profit_eur"], -0.0243, places=4)
+
 
 class TierCostTest(unittest.TestCase):
     """Average and worst case per tier, free plan calls included."""
@@ -211,6 +221,114 @@ class TierCostTest(unittest.TestCase):
         self.assertIsNone(rows[0]["worst_cost_eur"])
 
 
+class FixAndScreenshotRowsTest(unittest.TestCase):
+    """Fix my script and builds sent with screenshots (2026-10-08) get rows of
+    their own — never mixed into a tier's build row — judged per credit actually
+    charged: fixes at the cost floor on every tier, screenshot builds by their
+    tier's own alert."""
+
+    def setUp(self):
+        t = NOW - timedelta(days=1)
+        step = lambda n: t + timedelta(minutes=n)  # noqa: E731
+        self.gens = [
+            gen(step(0), out=10_000, id=301),                                            # a plain build, €0.09
+            gen(step(1), type="fix", out=20_000, credits=1, id=302),                     # €0.18 per credit
+            gen(step(2), type="fix", out=40_000, credits=2, id=303),                     # €0.36 = €0.18 per credit
+            gen(step(3), type="fix", out=5_000, failed=True, id=304),                    # €0.045, not charged
+            gen(step(4), type="fix", model=OPUS55, out=70_000, credits=4, id=305),       # €1.26 = €0.315 per credit
+            plan(step(5), conv=40),                                                       # €0.027, led to 306
+            gen(step(6), out=30_000, conv=40, id=306)._replace(image_count=2),           # €0.27 + €0.027
+            gen(step(7), model=OPUS55, out=40_000, credits=8, id=307)._replace(image_count=1),   # €0.72
+        ]
+        self.rows = {r["tier"]: r for r in overview(gens=self.gens)["tiers"]}
+
+    def test_rows_and_their_order(self):
+        self.assertEqual(list(self.rows), ["standard", "advanced", "pro", "fix:standard", "fix:pro",
+                                           "screenshot:standard", "screenshot:pro"])
+        self.assertEqual(self.rows["fix:standard"]["label"], "Fix · Standard")
+        self.assertEqual(self.rows["screenshot:pro"]["label"], "Screenshot builds · RPForge 2.0")
+
+    def test_build_rows_keep_only_plain_builds(self):
+        s = self.rows["standard"]
+        self.assertEqual((s["generations"], s["failed"]), (1, 0))
+        self.assertAlmostEqual(s["worst_cost_eur"], 0.09, places=4)
+        self.assertEqual(self.rows["pro"]["generations"], 0)
+
+    def test_fixes_are_judged_per_credit_charged_at_the_floor(self):
+        f = self.rows["fix:standard"]
+        self.assertEqual((f["generations"], f["failed"], f["kind"]), (2, 1, "fix"))
+        self.assertEqual((f["credits"], f["credits_label"]), (1, "1–2 credits"))
+        self.assertAlmostEqual(f["api_cost_eur"], 0.585, places=4)          # 0.18 + 0.36 + 0.045
+        self.assertAlmostEqual(f["worst_cost_eur"], 0.36, places=4)
+        self.assertEqual(f["worst_generation_id"], 303)
+        self.assertAlmostEqual(f["worst_per_credit_eur"], 0.18, places=4)
+        self.assertEqual((f["limit_eur"], f["limit_basis"]), (0.30, "per_credit"))
+        self.assertFalse(f["over_limit"])
+        self.assertAlmostEqual(f["ceiling_eur"], 16384 * 10 / 1e6 * FX, places=4)
+        p = self.rows["fix:pro"]
+        self.assertAlmostEqual(p["worst_per_credit_eur"], 0.315, places=4)
+        self.assertEqual(p["credits_label"], "4–6 credits")
+        self.assertTrue(p["over_limit"])
+
+    def test_screenshot_builds_use_their_tiers_alert(self):
+        s = self.rows["screenshot:standard"]
+        self.assertEqual((s["generations"], s["images"]), (1, 2))
+        self.assertAlmostEqual(s["worst_per_credit_eur"], 0.297, places=4)   # the plan counts with it
+        self.assertFalse(s["over_limit"])
+        p = self.rows["screenshot:pro"]
+        self.assertAlmostEqual(p["worst_cost_eur"], 0.72, places=4)
+        self.assertEqual((p["limit_eur"], p["limit_basis"]), (1.20, "per_generation"))
+        self.assertFalse(p["over_limit"])
+
+    def test_the_floor_is_the_pricing_constant(self):
+        from pricing import COST_FLOOR_PER_CREDIT
+        self.assertEqual(admin_metrics.FIX_COST_ALERT["limit_eur"], COST_FLOOR_PER_CREDIT)
+        self.assertEqual(admin_metrics.COST_ALERTS["standard"]["limit_eur"], COST_FLOOR_PER_CREDIT)
+
+
+class LegacyPromptBuilderTest(unittest.TestCase):
+    """The old Prompt Builder (/generate/expand-prompt, type script_prompt) runs
+    on the planner's Sonnet 4.6, which LEGACY_MODEL_TIERS maps to Standard: its
+    calls were counted as Standard builds — in the tier table, the daily tiers,
+    the outcomes, the framework split and the cards. They are planner calls, so
+    they are none of those, and their cost is a source of its own."""
+
+    def setUp(self):
+        t = NOW - timedelta(days=1)
+        self.gens = [
+            gen(t, out=10_000, fw="QBCore", id=401),                                          # a build, €0.09
+            gen(t, type="script_prompt", model=SONNET46, out=3_000, credits=1, fw="ESX", id=402),   # €0.0405
+            gen(t, type="script_prompt", model=SONNET46, out=1_000, failed=True, fw="ESX", id=403),  # €0.0135
+        ]
+        self.out = overview(gens=self.gens)
+
+    def test_not_a_standard_build(self):
+        rows = {r["tier"]: r for r in self.out["tiers"]}
+        self.assertEqual(list(rows), ["standard", "advanced", "pro"])
+        s = rows["standard"]
+        self.assertEqual((s["generations"], s["failed"]), (1, 0))
+        self.assertAlmostEqual(s["worst_cost_eur"], 0.09, places=4)
+
+    def test_not_in_the_daily_tiers_outcomes_split_or_cards(self):
+        day = self.out["daily"][-2]
+        self.assertEqual(day["by_tier"], {"standard": 1, "advanced": 0, "pro": 0})
+        self.assertEqual((day["ok_first_try"], day["ok_after_retry"], day["failed"]), (1, 0, 0))
+        r = self.out["reliability"]
+        self.assertEqual((r["attempts"], r["delivered"], r["failed"]), (1, 1, 0))
+        self.assertEqual({f["framework"] for f in self.out["frameworks"]}, {"QBCore"})
+        week = {p["key"]: p for p in self.out["periods"]}["7d"]
+        self.assertEqual(week["generations"], 1)
+        self.assertEqual(week["credits_used"], 2)               # the credit it was charged was still used
+
+    def test_its_cost_is_a_source_of_its_own(self):
+        split = {r["key"]: r for r in self.out["cost_split"]}
+        self.assertEqual(set(split), {"standard", "prompts"})
+        self.assertEqual(split["prompts"]["label"], "Prompt Builder")
+        self.assertAlmostEqual(split["prompts"]["cost_eur"], 0.0405 + 0.0135, places=4)
+        self.assertAlmostEqual(split["standard"]["cost_eur"], 0.09, places=4)
+        self.assertEqual(self.out["plans"]["calls"], 0)          # not a free chat plan either
+
+
 class SeriesAndSplitTest(unittest.TestCase):
     def test_daily_series_oldest_first(self):
         gens = [
@@ -265,6 +383,16 @@ class SeriesAndSplitTest(unittest.TestCase):
         self.assertEqual((r["attempts"], r["delivered"], r["retried"], r["failed"]), (5, 4, 1, 1))
         self.assertAlmostEqual(r["failure_rate"], 0.2)
         self.assertAlmostEqual(r["retry_rate"], 0.25)       # retries among delivered runs
+
+    def test_fixes_count_in_the_tier_chart_and_the_outcomes(self):
+        # The charts' hints say "builds, updates, conversions and fixes":
+        # a fix is a paid run of its tier like a build, a plan is not.
+        t = NOW - timedelta(hours=1)
+        gens = [gen(t), gen(t, type="fix"), gen(t, type="fix", model=OPUS55, credits=4),
+                gen(t, type="fix", failed=True), plan(t, conv=4)]
+        o = overview(gens=gens, days=1)
+        self.assertEqual(o["daily"][-1]["by_tier"], {"standard": 2, "advanced": 0, "pro": 1})
+        self.assertEqual((o["reliability"]["attempts"], o["reliability"]["failed"]), (4, 1))
 
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
@@ -344,6 +472,15 @@ class OverviewEndpointTest(EndpointTestCase):
         self.assertEqual(today["paying_users"], 1)
         self.assertEqual(len(body["daily"]), 7)
 
+    def test_the_ceiling_adds_one_plan_call_at_the_planners_output_ceiling(self):
+        from ai_generator import PLAN_MAX_TOKENS
+        rows = {r["tier"]: r for r in self.client.get("/admin/overview").json()["tiers"]}
+        plan_usd = PLAN_MAX_TOKENS * 15 / 1e6                       # Sonnet 4.6 output
+        for tier in ("standard", "advanced", "pro"):
+            self.assertAlmostEqual(rows[tier]["ceiling_eur"],
+                                   (admin_metrics.output_ceiling_usd(tier) + plan_usd) * admin_metrics.USD_TO_EUR,
+                                   places=4)
+
 
 class GenerationListTest(EndpointTestCase):
     def setUp(self):
@@ -376,6 +513,14 @@ class GenerationListTest(EndpointTestCase):
         self.assertEqual(self.ids("/admin/generations?status=failed"), [self.b1.id])
         self.assertEqual(self.ids("/admin/generations?type=chat_plan"), [self.p1.id])
 
+    def test_fixes_listed_and_their_own_filter(self):
+        # The Kind filter's "Fixes" (lib/adminFormat.ts GENERATION_KIND_FILTERS) sends type=fix.
+        f1 = self._gen(self.alice, type="fix", output={"files": []}, params={"framework": "QBCore"})
+        self.assertEqual(self.ids("/admin/generations?type=fix"), [f1.id])
+        self.assertEqual(self.ids("/admin/generations")[0], f1.id)
+        row = self.client.get("/admin/generations?type=fix").json()["items"][0]
+        self.assertEqual((row["kind"], row["tier"]), ("Fix", "standard"))
+
     def test_row_shape(self):
         rows = {g["id"]: g for g in self.client.get("/admin/generations").json()["items"]}
         a1, a2, b1 = rows[self.a1.id], rows[self.a2.id], rows[self.b1.id]
@@ -386,6 +531,17 @@ class GenerationListTest(EndpointTestCase):
         self.assertEqual((a2["title"], a2["framework"], a2["retried"]), ("Convert ESX → Qbox", "Qbox", True))
         self.assertEqual((b1["status"], b1["credits_charged"]), ("failed", 0))
         self.assertNotIn("output", a1)
+
+    def test_planner_calls_have_no_tier(self):
+        # The planner's Sonnet 4.6 maps to Standard for old builds; a plan or
+        # a Prompt Builder call is not a Standard generation.
+        p2 = self._gen(self.alice, type="script_prompt", model=SONNET46, out=2_500,
+                       output={"prompt": "spec"}, params={"framework": "ESX", "idea": "drug lab"})
+        prompt = {g["id"]: g for g in self.client.get("/admin/generations").json()["items"]}[p2.id]
+        plan_row = self.client.get("/admin/generations?type=chat_plan").json()["items"][0]
+        for row in (prompt, plan_row):
+            self.assertEqual((row["tier"], row["tier_label"]), (None, None))
+        self.assertEqual(prompt["kind"], "Prompt")
 
     def test_limit_is_capped(self):
         self.assertEqual(self.client.get("/admin/generations?limit=5000").status_code, 422)

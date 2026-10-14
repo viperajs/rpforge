@@ -194,6 +194,73 @@ class UncheckedRemoveThenAddTest(unittest.TestCase):
     def test_remove_and_add_in_separate_handlers_pass(self):
         self.assertEqual(find_unchecked_remove_then_add(SEPARATE_HANDLERS), [])
 
+    def test_helpers_that_return_the_removal_pass(self):
+        # A Standard screenshot build (2026-10-08) wrote a charge() and a
+        # give() helper, one after the other; its handler checked charge()'s
+        # result. Both attempts were refused as "Add after an unchecked Remove".
+        lua = (
+            "local function charge(Player, method, amount)\n"
+            "    return Player.Functions.RemoveMoney(method, amount, 'shop-purchase')\n"
+            "end\n"
+            "\n"
+            "local function give(Player, name, qty)\n"
+            "    return Player.Functions.AddItem(name, qty)\n"
+            "end\n"
+            "\n"
+            "RegisterNetEvent('shop:buy', function(cart, method)\n"
+            "    local Player = QBCore.Functions.GetPlayer(source)\n"
+            "    if not charge(Player, method, total) then return end\n"
+            "    for _, e in ipairs(cart) do give(Player, e.name, e.qty) end\n"
+            "end)\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_a_helper_that_returns_the_captured_result_passes(self):
+        lua = (
+            "local function charge(Player, amount)\n"
+            "    local paid = Player.Functions.RemoveMoney('bank', amount, 'shop')\n"
+            "    return paid\n"
+            "end\n"
+            "local function give(Player, name)\n"
+            "    Player.Functions.AddItem(name, 1)\n"
+            "end\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_a_new_function_does_not_inherit_an_unchecked_removal(self):
+        lua = (
+            "local function takeFee(Player)\n"
+            "    Player.Functions.RemoveMoney('cash', 5)\n"
+            "end\n"
+            "function GiveStarterPack(Player)\n"
+            "    Player.Functions.AddItem('water_bottle', 1)\n"
+            "end\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_a_closure_inside_the_handler_does_not_hide_an_unchecked_removal(self):
+        # Only a top-level function starts fresh: this payout is the handler's.
+        lua = (
+            "RegisterNetEvent('shop:buy', function()\n"
+            "    local Player = QBCore.Functions.GetPlayer(source)\n"
+            "    Player.Functions.RemoveMoney('cash', 100)\n"
+            "    local function grant()\n"
+            "        Player.Functions.AddItem('bread', 1)\n"
+            "    end\n"
+            "    grant()\n"
+            "end)\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [(3, 5)])
+
+    def test_a_helper_that_removes_and_pays_unchecked_is_still_flagged(self):
+        lua = (
+            "local function sell(Player, item, price)\n"
+            "    Player.Functions.RemoveItem(item, 1)\n"
+            "    Player.Functions.AddMoney('cash', price, 'sale')\n"
+            "end\n"
+        )
+        self.assertEqual(find_unchecked_remove_then_add(lua), [(2, 3)])
+
     def test_esx_variants_flagged(self):
         lua = (
             "RegisterServerEvent('sell')\n"

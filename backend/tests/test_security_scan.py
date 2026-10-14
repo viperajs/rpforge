@@ -307,6 +307,40 @@ end""")
 end""")
         self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
 
+    def test_sql_constant_derived_from_config_is_not_flagged(self):
+        # A generated qb-inventory replacement (2026-10-08): a column name from
+        # Config, checked and defaulted once at the top — twice reported high.
+        files = resource("""local COLUMN = (type(Config.InventoryColumn) == 'string' and Config.InventoryColumn:match('^[%w_]+$')) and Config.InventoryColumn or 'inventory'
+local TABLE = Config.StashTable or 'stashes'
+local function flush(cid, items)
+    MySQL.prepare(('UPDATE players SET %s = ? WHERE citizenid = ?'):format(COLUMN), { json.encode(items), cid })
+end
+local function load(cid)
+    return MySQL.single.await(('SELECT %s AS inv FROM players WHERE citizenid = ?'):format(COLUMN), { cid })
+end
+local function stash(id)
+    return MySQL.single.await('SELECT * FROM ' .. TABLE .. ' WHERE id = ?', { id })
+end
+local function inline(id)
+    return MySQL.single.await('SELECT * FROM ' .. (Config.StashTable or 'stashes') .. ' WHERE id = ?', { id })
+end""")
+        self.assertNotIn("sql-string-concat", [r[0] for r in rules(files)])
+
+    def test_sql_name_that_is_not_a_server_constant_is_flagged(self):
+        for label, server in (
+            ("reassigned", """local TABLE = 'stashes'
+RegisterNetEvent('x:table', function(name) TABLE = name end)
+local function load(id) return MySQL.single.await('SELECT * FROM ' .. TABLE .. ' WHERE id = ?', { id }) end"""),
+            ("shadowed by a parameter", """local COLUMN = 'inventory'
+RegisterNetEvent('x:load', function(COLUMN)
+    MySQL.single.await(('SELECT %s FROM players WHERE citizenid = ?'):format(COLUMN), { 'a' })
+end)"""),
+            ("from a call", """local who = GetPlayerName(1)
+local function load() return MySQL.single.await("SELECT * FROM players WHERE name = '" .. who .. "'") end"""),
+        ):
+            with self.subTest(label):
+                self.assertIn("sql-string-concat", [r[0] for r in rules(resource(server))])
+
     def test_sql_placeholders_are_clean(self):
         files = resource("""RegisterNetEvent('x:y', function(title)
     MySQL.query('SELECT * FROM t WHERE title = ?', { title })
@@ -332,6 +366,15 @@ end)""")
         qb_in_qbox = resource("-- uses the qbx_core qb-core bridge")
         self.assertNotIn("framework-wrong-export", [r[0] for r in rules(qb_in_qbox, "Qbox")])
 
+    def test_framework_mismatch_reads_an_esx_resource(self):
+        # Shown in the README, RPFORGE_FIX.md and the verification panel.
+        qb_in_esx = resource("local QBCore = exports['qb-core']:GetCoreObject()")
+        found = [f for f in ss.scan(qb_in_esx, "ESX") if f["rule"] == "framework-wrong-export"]
+        self.assertEqual([f["message"] for f in found], ["QBCore API used in an ESX resource."])
+        esx_in_qb = resource("local ESX = exports['es_extended']:getSharedObject()")
+        found = [f for f in ss.scan(esx_in_qb, "QBCore") if f["rule"] == "framework-wrong-export"]
+        self.assertEqual([f["message"] for f in found], ["ESX API used in a QBCore resource."])
+
     def test_nui_html_cases(self):
         cases = {
             "el.innerHTML = `<span>${data.name}</span>`;": True,
@@ -349,6 +392,27 @@ end)""")
                 found = [f for f in ss.scan([{"name": "html/script.js", "content": src}])
                          if f["rule"] == "nui-html-injection"]
                 self.assertEqual(bool(found), flagged)
+
+    def test_runtime_detected_integrations_are_not_undeclared_dependencies(self):
+        # qb-gopostal hard-depended on darktrovx's `interact`; the server did
+        # not have it and FiveM refused to start the resource. An integration
+        # the code detects with GetResourceState first must stay out of
+        # dependencies, so the scanner must not ask for it.
+        def undeclared(client):
+            return [f["message"] for f in ss.scan(resource("print('ok')", client=client))
+                    if f["rule"] == "manifest-undeclared-dependency"]
+        self.assertEqual(undeclared("""if GetResourceState('ox_target') == 'started' then
+    exports.ox_target:addSphereZone({ coords = vec3(0, 0, 0), radius = 1.5 })
+end"""), [])
+        self.assertEqual(undeclared("""local function started(name) return GetResourceState(name) == 'started' end
+if started('qb-target') then exports['qb-target']:AddCircleZone('depot', vector3(0, 0, 0), 1.5, {}) end"""), [])
+        self.assertEqual(undeclared("exports.interact:AddInteraction({ coords = vec3(0, 0, 0) })"),
+                         ["exports['interact'] is used but 'interact' is not in dependencies."])
+        # Checking one resource does not excuse another.
+        self.assertEqual(len(undeclared("""if GetResourceState('ox_target') == 'started' then
+    exports.ox_target:addSphereZone({})
+end
+exports.interact:AddInteraction({})""")), 1)
 
     def test_funcref_type_checks(self):
         esx = "local ESX = exports['es_extended']:getSharedObject()\n"

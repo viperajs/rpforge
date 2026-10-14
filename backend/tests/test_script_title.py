@@ -61,6 +61,15 @@ class SpecHeaderTest(unittest.TestCase):
                 "Create a speedometer HUD in km/h that hides when not in a vehicle.")
         self.assertEqual(script_title(plan), "Speedometer HUD in km/h that hides when not in a vehicle")
 
+    def test_the_planners_type_line_is_not_the_title(self):
+        # A plan made from a screenshot opens with the type the planner picked
+        # (prompt_builder_spec.with_type_line); a build's spec may add changes.
+        plan = ("Resource type: ECONOMIC\nFramework: QBCore (not specified — defaulting to QBCore). "
+                "Build a corner shop NUI with a cart and a pay button.\n- Items: water, bread")
+        self.assertEqual(script_title(plan), "Corner shop NUI with a cart and a pay button")
+        self.assertEqual(script_title(f"{plan}\n\nRequested change: make it blue"),
+                         "Corner shop NUI with a cart and a pay button")
+
     def test_markdown_markers_and_bold_labels_are_stripped(self):
         self.assertEqual(script_title("**Framework:** Qbox (qbx_core).\n\n**Resource type:** ECONOMIC\n\n"
                                       "A weed selling script where players sell weed_baggy to NPCs."),

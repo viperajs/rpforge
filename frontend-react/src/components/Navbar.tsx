@@ -1,21 +1,23 @@
 import Icon from './Icon';
-import { NavLink, Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
+import { accountLinks, navMenuKey } from '../lib/frame';
 
 type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
 
-const isConvert = (search: string) => new URLSearchParams(search).get('mode') === 'convert';
+const chatMode = (search: string) => new URLSearchParams(search).get('mode');
 
-// Convert opens the chat in Convert mode — the converter has no page of its
-// own. The chat keeps ?mode=convert in the URL while that mode is on, so
-// exactly one of ScriptForge / Convert is highlighted.
+// Convert and Fix open the chat in their mode — neither has a page of its
+// own. The chat keeps ?mode=convert / ?mode=fix in the URL while that mode is
+// on, so exactly one of ScriptForge / Convert / Fix is highlighted.
 const LINKS: NavItem[] = [
   { to: '/', label: 'Home', active: (p) => p === '/' },
-  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !isConvert(s) },
-  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && isConvert(s) },
+  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !['convert', 'fix'].includes(chatMode(s) ?? '') },
+  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'convert' },
+  { to: '/scriptforge?mode=fix', label: 'Fix', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'fix' },
   { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
 ];
 
@@ -30,14 +32,14 @@ function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
   );
 }
 
-/** The signed-in user's menu: Account, Admin (admins only), Log out. */
+/** The signed-in user's menu: Account, My scripts, Admin (admins only), Log out. */
 function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const { pathname } = useLocation();
+  const closeOn = navMenuKey(useLocation());
 
-  useEffect(() => { setOpen(false); }, [pathname]);
+  useEffect(() => { setOpen(false); }, [closeOn]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -68,9 +70,9 @@ function AccountMenu() {
       {open && (
         <div className="menu" role="menu">
           <div className="px-3 py-2 text-xs text-subtle truncate">{user.email}</div>
-          <Link to="/dashboard" role="menuitem" className="menu-item"><Icon name="user" /> Account</Link>
-          <Link to="/dashboard#history" role="menuitem" className="menu-item"><Icon name="history" /> My scripts</Link>
-          {user.is_admin && <Link to="/admin" role="menuitem" className="menu-item"><Icon name="shield" /> Admin</Link>}
+          {accountLinks(user.is_admin).map((l) => (
+            <Link key={l.to} to={l.to} role="menuitem" className="menu-item"><Icon name={l.icon} /> {l.label}</Link>
+          ))}
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className="menu-item" onClick={logout}>Log out</button>
         </div>
@@ -85,10 +87,9 @@ export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
-  // Route change closes the drawer — otherwise it stays over the new page.
-  useEffect(() => { setMenuOpen(false); }, [location.pathname]);
-
-  const mobileCls = ({ isActive }: { isActive: boolean }) => `mobile-nav-link ${isActive ? 'active' : ''}`;
+  // Any navigation closes the drawer — otherwise it stays over the page.
+  const closeOn = navMenuKey(location);
+  useEffect(() => { setMenuOpen(false); }, [closeOn]);
 
   return (
     <>
@@ -150,8 +151,14 @@ export default function Navbar() {
                 {user ? (
                   <>
                     <span className="px-3 py-1 text-xs text-subtle truncate">{user.email}</span>
-                    <NavLink to="/dashboard" className={mobileCls}>Account</NavLink>
-                    {user.is_admin && <NavLink to="/admin" className={mobileCls}>Admin</NavLink>}
+                    {accountLinks(user.is_admin).map((l) => {
+                      const on = l.active(location.pathname, location.hash);
+                      return (
+                        <Link key={l.to} to={l.to} className={`mobile-nav-link ${on ? 'active' : ''}`} aria-current={on ? 'page' : undefined}>
+                          {l.label}
+                        </Link>
+                      );
+                    })}
                     <button onClick={() => { setMenuOpen(false); logout(); }} className="mobile-nav-link text-left">
                       Log out
                     </button>

@@ -9,9 +9,11 @@ Run directly:  python3 tests/test_chat.py
 import asyncio
 import json
 import os
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
@@ -304,7 +306,8 @@ class StreamPlannerTest(unittest.TestCase):
         self.assertEqual([e for e in events if e[0] == "chunk"], [("chunk", "PLAN "), ("chunk", "TEXT")])
         kind, result = events[-1]
         self.assertEqual(kind, "done")
-        self.assertTrue(result["prompt"].startswith("PLAN TEXT"))
+        # The plan opens with its type, the next revision's floor.
+        self.assertTrue(result["prompt"].startswith("Resource type: ECONOMIC\nPLAN TEXT"))
         self.assertEqual(result["model"], ai_generator.PLAN_MODEL)
         self.assertEqual(result["usage"]["output_tokens"], 20)
         self.assertEqual(captured["model"], ai_generator.PLAN_MODEL)
@@ -323,8 +326,46 @@ class StreamPlannerTest(unittest.TestCase):
         self.assertIn("COMPLETE revised prompt", content)
 
     def test_truncated_plan_raises(self):
-        with self.assertRaises(ai_generator.UnusableOutputError):
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
             self._run(["PLAN"], stop_reason="max_tokens")
+        self.assertIn("too long to write in one go", str(cm.exception))
+        # A first plan has no plan to shorten yet.
+        self.assertIn("smaller first version", str(cm.exception))
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
+            self._run(["PLAN"], stop_reason="max_tokens", previous_plan="OLD PLAN", revision="add a cooldown")
+        self.assertIn("too long to write in one go", str(cm.exception))
+        self.assertIn("smaller change", str(cm.exception))
+
+    def test_a_first_plan_keeps_its_budget(self):
+        # Every plan is free (20 a day per account), so a first plan, written
+        # from a short idea, keeps the 4096 tokens it always had: 8192 for
+        # every call raised a zero-credit account's worst day by ~70%.
+        _, captured = self._run(["PLAN"])
+        self.assertEqual(captured["max_tokens"], ai_generator.PLAN_FIRST_MAX_TOKENS)
+        self.assertEqual(ai_generator.PLAN_FIRST_MAX_TOKENS, 4096)
+
+    def test_a_revision_has_room_to_rewrite_the_plan_it_revises(self):
+        # A revision re-writes the whole plan: a hand edit of up to
+        # MAX_PLAN_CHARS (about 4 characters a token), or a Plan-off spec grown
+        # by "Requested change:" lines, plus the change itself.
+        def budget(previous):
+            _, captured = self._run(["PLAN 2"], previous_plan=previous, revision="add a 10 min cooldown")
+            return captured["max_tokens"]
+
+        self.assertEqual(budget("Framework: QBCore. A drug lab.\n- 3 stations"), ai_generator.PLAN_FIRST_MAX_TOKENS)
+        largest = "- " + "x" * (main.MAX_PLAN_CHARS - 2)
+        self.assertGreaterEqual(budget(largest), main.MAX_PLAN_CHARS // 4 + 1024)
+        self.assertLessEqual(budget(largest), ai_generator.PLAN_MAX_TOKENS)
+        self.assertLess(budget("y" * 8000), budget("y" * 12000))         # it grows with the plan
+        self.assertEqual(budget("z" * 200_000), ai_generator.PLAN_MAX_TOKENS)   # never past the cap
+        # The cap is what the admin cost table counts a plan call at.
+        self.assertEqual(ai_generator.PLAN_MAX_TOKENS, 8192)
+
+    def test_a_refused_plan_is_not_a_plan(self):
+        # The text written before a refusal is no plan to build from.
+        with self.assertRaises(ai_generator.UnusableOutputError) as cm:
+            self._run(["Framework: QBCore. A drug lab where ", "players"], stop_reason="refusal")
+        self.assertIn("declined", str(cm.exception))
 
     def test_empty_plan_raises(self):
         with self.assertRaises(ai_generator.UnusableOutputError):
@@ -368,7 +409,7 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertIn("Revised specification", content)
         self.assertIn("Cooldown is 10 minutes", content)
         self.assertEqual(captured["model"], "claude-opus-4-8")
-        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(events[-1][1]["model"], "claude-opus-4-8")
         self.assertEqual(captured["finish"][3], "Drug lab. Cooldown is 10 minutes.")
 
@@ -390,7 +431,7 @@ class StreamEditScriptTest(unittest.TestCase):
             "Drug lab with 3 stations", "QBCore", "", model="claude-sonnet-5-5"))
         self.assertIn("Drug lab with 3 stations", captured["messages"][0]["content"])
         self.assertNotIn("Revised specification", captured["messages"][0]["content"])
-        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "done"])
+        self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(captured["finish"][3], "Drug lab with 3 stations")
 
 
@@ -463,6 +504,8 @@ class SseOnFinishTest(unittest.TestCase):
 from fastapi.testclient import TestClient
 from models import get_db
 from auth import get_current_user
+from stream_client import (FINAL_USAGE, FULL_TEXT, START_USAGE, FakeAnthropic, FakeMessageStream, Pipeline, leave,
+                           settle, text_of)
 
 
 class ChatApiBase(unittest.TestCase):
@@ -948,6 +991,88 @@ class ChatReviewFixesTest(ChatEndpointBase):
         plan = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][-1]
         self.assertEqual(plan["framework"], "QBCore")
 
+    # The planner names one interaction method, picked at runtime ("ox_target
+    # when it is started, else qb-target") — UNIVERSAL_RULES ask for exactly
+    # that. The qb-target fallback tied with the "ESX" of the first line and
+    # the tie went to QBCore: the card said "This plan is written for QBCore",
+    # Generate stayed disabled and the server answered 409.
+    ESX_PLAN = ("Framework: ESX. A pawn shop where players sell valuables for cash.\n"
+                "- Interaction: ox_target when it is started, else qb-target, else ox_lib's "
+                "lib.showTextUI with E, detected at runtime.\n"
+                "- The server checks the player is within 3.0 m of the counter before paying.\n\n"
+                "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+                "Events: pawn:sell (client -> server)\n"
+                "Config options: Config.Distance = 3.0\n"
+                "Dependencies: ox_lib, oxmysql")
+    STANDALONE_PLAN = ("Framework: Standalone. A /report command that pings online admins.\n"
+                       "- Interaction: ox_target when it is started, else qb-target, else the chat command.\n"
+                       "Dependencies: none")
+
+    def test_a_plans_framework_line_decides_not_its_target_fallback(self):
+        for plan, framework in ((self.ESX_PLAN, "ESX"), (self.STANDALONE_PLAN, "Standalone")):
+            with self.subTest(framework=framework):
+                self.seed_plan(plan)
+                card = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][-1]
+                self.assertEqual(card["framework"], framework)
+                credits = self.reload_user().credits
+                with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+                    ev = self.events(self.send(action="build", model="standard", framework=framework, fresh=True))
+                self.assertEqual(ev[-1]["type"], "done")
+                self.assertEqual(self.reload_user().credits, credits - 1)
+                # ... and the build prompt targets it too, never "overriding" the pick.
+                prompt, resolved = ai_generator._build_user_prompt(plan, framework, "")
+                self.assertEqual(resolved, framework)
+                self.assertNotIn("overriding", prompt)
+
+    def test_a_plan_written_for_another_framework_is_still_refused(self):
+        self.seed_plan("Framework: QBCore. A drug lab with 3 stations.\n"
+                       "- Interaction: ox_target when it is started, else qb-target.\n"
+                       "Dependencies: qb-core, ox_lib")
+        r = self.send(action="build", model="standard", framework="ESX")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["plan_framework"], "QBCore")
+        self.assertEqual(self.reload_user().credits, 5)
+
+    LICENSE_PLAN = ("Framework: QBCore (qb-core, ox_lib)\nResource type: ECONOMIC\n"
+                    "Build a weapon license shop at City Hall.\n"
+                    "Interaction: ox_target when it is started, else qb-target.\n"
+                    "Files: fxmanifest.lua, client.lua, server.lua, config.lua\nEvents: rpforge:license:buy\n"
+                    "Config options: Config.Price\nDependencies: qb-core, ox_lib")
+    TO_ESX = "make it for ESX instead (es_extended, xPlayer.removeAccountMoney, esx_license)"
+
+    def test_a_plan_off_change_to_the_picked_framework_builds_it(self):
+        """The plan's header outranked the newest Requested change, so this was
+        refused with "Your description asks for QBCore" and, once QBCore was
+        picked as told, charged for a QBCore build of a spec whose newest
+        change asks for ESX (2026-10-10)."""
+        self.seed_plan(self.LICENSE_PLAN)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", framework="ESX", text=self.TO_ESX))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(self.reload_user().credits, 4)
+        spec = fake_build_ok.calls[-1]
+        self.assertTrue(spec.endswith(f"Requested change: {self.TO_ESX}"))
+        prompt, resolved = ai_generator._build_user_prompt(spec, "ESX", "")
+        self.assertEqual(resolved, "ESX")
+        self.assertNotIn("overriding", prompt)
+
+    def test_a_plan_off_change_to_another_framework_is_refused_with_its_own_words(self):
+        self.seed_plan(self.LICENSE_PLAN)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):      # if it ever got through
+            r = self.send(action="build", model="standard", framework="QBCore", text=self.TO_ESX)
+        self.assertEqual(r.status_code, 409)
+        detail = r.json()["detail"]
+        self.assertEqual((detail["error"], detail["plan_framework"]), ("framework_mismatch", "ESX"))
+        self.assertIn("Your change asks for ESX", detail["message"])
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(len(chat_store.messages_for(self.db, self.cid)), 2)       # the thread is untouched
+        # A change that names no framework: the plan's is the one in the way.
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            r = self.send(action="build", model="standard", framework="ESX", text="add a 10 minute cooldown")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("This plan is written for QBCore", r.json()["detail"]["message"])
+        self.assertNotIn("Your description", r.json()["detail"]["message"])
+
     def test_price_that_differs_from_the_button_is_refused_uncharged(self):
         self.seed_plan()
         r = self.send(action="build", model="advanced", expected_credits=1)
@@ -1040,6 +1165,169 @@ class ChatReviewFixesTest(ChatEndpointBase):
         self.assertEqual(fake_plan_ok.classify,
                          [None, ["speedometer hud", "make it green"],
                           ["speedometer hud", "make it green", "charge $50 to unlock it"]])
+
+
+class ChatCommitPointTest(ChatEndpointBase):
+    """A paid turn whose client leaves (2026-10-09, main._sse_response): while
+    the code is still being written that cancels it, uncharged; once it has
+    been written the checks finish on the server and the outcome lands in the
+    thread the user reopens. Before, leaving during the checks refunded a
+    build whose whole first draft the client already had."""
+
+    def leave(self, pipeline, until, action="build", stream="stream_generate_script", how="cancel", **body):
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            req = main.ChatSendRequest(action=action, model="standard", **body)
+            with mock.patch.object(main, stream, pipeline.events):
+                response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+            self.db.close()                      # the request's session; the run writes through its own
+            await leave(response, until, how)
+            pipeline.release()
+            await settle()
+        asyncio.run(scenario())
+
+    def thread(self):
+        return self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+
+    def test_leaving_after_the_code_is_written_still_lands_in_the_chat(self):
+        for how in ("cancel", "send"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.seed_plan()
+                self.leave(Pipeline(pause={"checks"}), lambda r: text_of(r) == FULL_TEXT, how=how)
+                gen = self.db.query(Generation).filter(Generation.type == "script").one()
+                self.assertEqual(gen.credits_charged, 1)
+                self.assertEqual(self.reload_user().credits, 4)
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertIsNone(chat_store.running_message(msgs))    # the placeholder became the build
+                self.assertEqual((msgs[-1].kind, msgs[-1].generation_id), ("build", gen.id))
+                self.assertEqual(sum(m.kind in ("build", "error", "pending") for m in msgs), 1)
+                last = self.thread()[-1]
+                self.assertEqual(last["kind"], "build")
+                self.assertTrue(last["files"])
+
+    def test_leaving_while_the_code_is_written_cancels_the_build(self):
+        # "send": the client went while an event was being sent to it, which
+        # Starlette ends without closing the body (2026-10-10) — the build
+        # went on to its commit point and was charged, the thread got it.
+        for how in ("cancel", "send"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.seed_plan()
+                pipeline = Pipeline(pause={"writing"})
+                self.leave(pipeline, lambda r: text_of(r) != "", how=how)
+                self.assertTrue(pipeline.cancelled)
+                self.assertEqual(self.reload_user().credits, 5)
+                self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertIsNone(chat_store.running_message(msgs))
+                self.assertEqual(msgs[-1].kind, "error")
+                self.assertIn("cancelled", msgs[-1].content)
+
+    def test_the_refund_is_in_before_the_thread_says_cancelled(self):
+        # The page re-reads the balance after the thread (lib/turn.ts
+        # settleTurn): a thread that shows "cancelled" must mean the hold is
+        # already back, or the navbar keeps the held balance.
+        self.seed_plan()
+        seen = []
+        resolve = chat_store.resolve_pending
+
+        def resolving(db, *args, **kwargs):
+            seen.append(db.get(User, self.user_id).credits)
+            return resolve(db, *args, **kwargs)
+
+        with mock.patch.object(chat_store, "resolve_pending", resolving):
+            self.leave(Pipeline(pause={"writing"}), lambda r: text_of(r) != "")
+        self.assertEqual(seen, [5])
+        self.assertIn("cancelled", chat_store.messages_for(self.db, self.cid)[-1].content)
+
+    def test_a_check_failing_after_the_client_left_is_refunded_in_the_chat(self):
+        self.seed_plan()
+        self.leave(Pipeline(pause={"checks"}, fail=True), lambda r: text_of(r) == FULL_TEXT)
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "error")
+        self.assertIn("No credit was charged", msgs[-1].content)
+
+    def test_a_conversion_left_after_it_was_written_lands_in_the_chat(self):
+        self.leave(Pipeline(pause={"checks"}), lambda r: text_of(r) == FULL_TEXT, action="convert",
+                   stream="stream_convert_script", code="print('esx')", from_framework="ESX", framework="QBCore")
+        self.assertEqual(self.reload_user().credits, 4)
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "convert")
+
+
+class PlanSpendTest(ChatEndpointBase):
+    """A free plan's Anthropic spend is recorded whatever happens to it
+    (2026-10-09): /admin/costs prices the chat_plan rows, and a plan whose
+    client left, whose call broke off or that came back empty recorded none."""
+
+    def plan_row(self):
+        gen = self.db.query(Generation).filter(Generation.type == "chat_plan").one()
+        return gen, json.loads(gen.token_usage) if gen.token_usage else None
+
+    def test_a_plan_left_mid_stream_records_what_was_spent(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+
+                async def scenario():
+                    user = self.db.get(User, self.user_id)
+                    req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    self.db.close()
+                    await leave(response, lambda r: text_of(r) != "", how)
+                    # Recorded once the response has ended — not whenever the
+                    # garbage collector gets to a plan Starlette left
+                    # suspended mid-send (2026-10-10).
+                    self.assertEqual(self.plan_row()[1], START_USAGE)
+                    pause.set()
+                    await settle()
+
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"], pause=pause))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                    asyncio.run(scenario())
+                gen, usage = self.plan_row()
+                self.assertIsNone(gen.output)
+                self.assertEqual(gen.model, ai_generator.PLAN_MODEL)
+                self.assertEqual(usage, START_USAGE)
+
+    def test_a_plan_call_broken_off_records_what_the_api_reported(self):
+        client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"],
+                                                 error=RuntimeError("overloaded mid-stream")))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.plan_row()[1], START_USAGE)
+
+    def test_an_empty_plan_records_its_usage(self):
+        async def empty_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):
+            yield "chunk", " "
+            yield "done", {"prompt": "  ", "model": "claude-sonnet-4-6", "usage": {"input_tokens": 2400,
+                                                                                  "output_tokens": 3}}
+        with mock.patch.object(main, "stream_expand_script_prompt", empty_plan):
+            ev = self.events(self.send(action="plan", text="drug lab"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.plan_row()[1], {"input_tokens": 2400, "output_tokens": 3})
+
+    def test_the_plan_billing_line_has_the_real_stop_reason_and_cache_writes(self):
+        for stop_reason, outcome in (("end_turn", "done"), ("max_tokens", "error")):
+            with self.subTest(stop_reason=stop_reason):
+                self.setUp()
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT"], stop_reason=stop_reason))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                     self.assertLogs("rpforge", "INFO") as logs:
+                    ev = self.events(self.send(action="plan", text="drug lab"))
+                self.assertEqual(ev[-1]["type"], outcome)
+                billed = [line for line in logs.output if "generation.billed" in line]
+                self.assertEqual(len(billed), 1)
+                self.assertIn(f"stop_reason={stop_reason} ", billed[0])
+                self.assertIn("cache_write=5000", billed[0])
+                self.assertEqual(self.plan_row()[1], FINAL_USAGE)
 
 
 class ChatSessionReleaseTest(unittest.TestCase):
@@ -1331,7 +1619,40 @@ class PlanStepTest(ChatEndpointBase):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10", "PLAN_DAILY_LIMIT": "20"}):
             body = self.client.get("/chat/plan-status").json()
         self.assertEqual(body, {"hourly_limit": 10, "used_this_hour": 4,
-                                "daily_limit": 20, "used_today": 6, "left": 6})
+                                "daily_limit": 20, "used_today": 6, "left": 6, "next_free_in": None})
+
+    def _status_under(self, hourly, daily):
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": str(hourly), "PLAN_DAILY_LIMIT": str(daily)}):
+            return self.client.get("/chat/plan-status").json()
+
+    def test_plan_status_says_when_a_plan_is_free_again(self):
+        # The page asks again then: with none left no plan turn can be sent,
+        # and the Plan switch stayed at "0 left" until a reload.
+        self._old_plans(1, timedelta(minutes=50))
+        self._old_plans(2, timedelta(minutes=10))
+        body = self._status_under(3, 20)
+        self.assertEqual(body["left"], 0)
+        self.assertAlmostEqual(body["next_free_in"], 10 * 60, delta=5)    # the oldest leaves the hour
+
+    def test_next_free_plan_waits_for_both_windows(self):
+        self._old_plans(2, timedelta(hours=2))
+        self._old_plans(3, timedelta(minutes=10))
+        body = self._status_under(3, 5)                     # the hour frees one in 50 min, the day in 22 h
+        self.assertEqual(body["left"], 0)
+        self.assertAlmostEqual(body["next_free_in"], 22 * 3600, delta=5)
+
+    def test_next_free_plan_over_a_lowered_cap(self):
+        for minutes in (40, 30, 20, 10):
+            self._old_plans(1, timedelta(minutes=minutes))
+        body = self._status_under(3, 20)                    # 4 in the hour: two must leave it
+        self.assertAlmostEqual(body["next_free_in"], 30 * 60, delta=5)
+
+    def test_no_next_free_plan_while_one_is_left_or_plans_are_off(self):
+        self._old_plans(2, timedelta(minutes=10))
+        self.assertIsNone(self._status_under(3, 20)["next_free_in"])
+        body = self._status_under(0, 20)                    # a cap of 0 never frees one
+        self.assertEqual(body["left"], 0)
+        self.assertIsNone(body["next_free_in"])
 
     # ── never charged ───────────────────────────────────────────────────────
     def _assert_untouched(self, credits=5, trial=0):
@@ -1445,6 +1766,101 @@ class PlanStepTest(ChatEndpointBase):
             self.events(self.send(action="plan", text="add police alert"))
         self.assertEqual(fake_plan_ok.calls[-1],
                          {"idea": "drug lab", "previous_plan": "drug lab", "revision": "add police alert"})
+
+    # ── a change typed while the plan is being edited ───────────────────────
+    def test_change_typed_while_editing_revises_the_edit(self):
+        # The page sends the plan as it stands in the editor with a change
+        # typed below: the planner revises the edit, recorded before the change
+        # as a build of an edited plan records it. The stored plan used to be
+        # revised and the edit went nowhere.
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            ev = self.events(self.send(action="plan", text="make the alert chance configurable",
+                                       plan="PLAN v1 with a drying rack"))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_plan_ok.calls[-1], {"idea": "drug lab", "previous_plan": "PLAN v1 with a drying rack",
+                                                  "revision": "make the alert chance configurable"})
+        self.assertEqual(fake_plan_ok.classify[-1], ["drug lab", "make the alert chance configurable"])
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertEqual([(m.role, m.kind, m.content) for m in msgs], [
+            ("user", "text", "drug lab"), ("assistant", "plan", "PLAN v1"),
+            ("user", "plan", "PLAN v1 with a drying rack"),
+            ("user", "text", "make the alert chance configurable"),
+            ("assistant", "plan", "PLAN for make the alert chance configurable")])
+        self.assertEqual(chat_store.plan_requests(msgs), ["drug lab", "make the alert chance configurable"])
+        self.assertEqual(main._plan_edits(msgs), [("PLAN v1 with a drying rack", "PLAN v1")])
+        self._assert_untouched()
+
+    def test_a_revision_that_brings_no_plan_drops_the_edit_it_carried(self):
+        # The edit was recorded before the planner ran. When the revision then
+        # failed or its client left, the thread's latest plan was that hidden
+        # edit while the card showed the planner's plan: Generate built text
+        # the user could not see on the card.
+        for fake in (fake_plan_fail, fake_plan_disconnect):
+            with self.subTest(fake=fake.__name__):
+                self.setUp()
+                self.seed_plan("PLAN v1")
+                with mock.patch.object(main, "stream_expand_script_prompt", fake):
+                    self.events(self.send(action="plan", text="make the alert chance configurable",
+                                          plan="PLAN v1 with a drying rack"))
+                msgs = chat_store.messages_for(self.db, self.cid)
+                self.assertNotIn(("user", "plan"), [(m.role, m.kind) for m in msgs])
+                self.assertEqual(chat_store.latest_plan(msgs), "PLAN v1")
+                self.assertEqual(self.reload_user().credits, 5)
+
+    def test_unchanged_plan_sent_with_a_change_is_not_recorded(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_ok):
+            self.events(self.send(action="plan", text="add a cooldown", plan="PLAN v1"))
+        self.assertEqual(fake_plan_ok.calls[-1]["previous_plan"], "PLAN v1")
+        self.assertEqual([(m.role, m.kind) for m in chat_store.messages_for(self.db, self.cid)],
+                         [("user", "text"), ("assistant", "plan"), ("user", "text"), ("assistant", "plan")])
+
+    def test_refused_change_records_no_edit(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "0"}):
+            r = self.send(action="plan", text="add a cooldown", plan="PLAN v1 with a drying rack")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual([m.kind for m in chat_store.messages_for(self.db, self.cid)], ["text", "plan"])
+
+    # ── an edit longer than MAX_PLAN_CHARS ──────────────────────────────────
+    def test_an_edit_over_the_cap_is_refused_in_words(self):
+        # The cap was pydantic's own: a 422 whose detail echoed the whole plan,
+        # which the page showed as the turn's error and logged to site_events.
+        # A revision may be longer than an edit can be (plan_max_tokens).
+        self.seed_plan("PLAN v1")
+        edit = "PLAN v1\n" + "- a drying rack per station\n" * 600
+        self.assertGreater(len(edit), main.MAX_PLAN_CHARS)
+        for body in ({"action": "build", "model": "standard", "expected_credits": 1},
+                     {"action": "plan", "text": "add a cooldown"}):
+            r = self.send(plan=edit, **body)
+            self.assertEqual(r.status_code, 400, r.text[:300])
+            detail = r.json()["detail"]
+            self.assertEqual(detail["error"], "plan_too_long")
+            self.assertIn(f"{len(edit.strip()):,} characters", detail["message"])
+            self.assertIn(f"{main.MAX_PLAN_CHARS:,}", detail["message"])
+            self.assertTrue(detail["message"].endswith("Nothing was charged."))
+            self.assertNotIn("drying rack", r.text)
+        self.assertEqual([m.kind for m in chat_store.messages_for(self.db, self.cid)], ["text", "plan"])
+        self.assertEqual(self._plan_rows(), 0)
+        self._assert_untouched()
+
+    def test_an_edit_at_the_cap_is_built(self):
+        self.seed_plan("PLAN v1")
+        edit = "PLAN v1 " + "x" * (main.MAX_PLAN_CHARS - 8)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1, plan=edit))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_build_ok.calls, [edit])
+        self.assertEqual(self.reload_user().credits, 4)
+
+    def test_the_plan_card_counts_to_the_same_cap(self):
+        # lib/plan.ts MAX_PLAN_CHARS: the card says an edit is too long, and
+        # keeps Generate off, before the server would refuse it.
+        source = (Path(__file__).resolve().parents[2] / "frontend-react/src/lib/plan.ts").read_text()
+        m = re.search(r"export const MAX_PLAN_CHARS = ([\d_]+);", source)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1).replace("_", "")), main.MAX_PLAN_CHARS)
 
 
 
@@ -1575,6 +1991,218 @@ class ChatHistoryPersistsTest(unittest.TestCase):
         self.assertTrue(build["resource_name"])
         with self.Session() as s:
             self.assertEqual(s.get(User, self.user_id).credits, 9)
+
+
+class PlanOutcomeTest(ChatEndpointBase):
+    """A planner call that ends without a usable plan (2026-10-09): what the
+    user is told, that nothing of it is saved as a plan, and how GET
+    /chat/plan-status counts it — always as the caps do."""
+
+    def _plan(self, chunks, stop_reason="end_turn", text="drug lab with 3 stations"):
+        with mock.patch.object(ai_generator, "_get_anthropic_client",
+                               return_value=fake_anthropic(chunks, stop_reason)):
+            return self.events(self.send(action="plan", text=text))
+
+    def _status(self):
+        return self.client.get("/chat/plan-status").json()
+
+    def test_a_plan_cut_off_at_the_ceiling_says_how_to_get_one(self):
+        # It used to stream, vanish and say "Prompt Builder returned empty or
+        # incomplete output".
+        ev = self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
+        self.assertEqual(ev[-1]["type"], "error")
+        message = ev[-1]["message"]
+        self.assertIn("too long to write in one go", message)
+        self.assertIn("smaller first version", message)
+        self.assertIn("Plans are free", message)
+        self.assertNotIn("empty or incomplete", message)
+        self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+        # It cost a real call, so it is one of the free plans.
+        self.assertEqual(self._status()["used_this_hour"], 1)
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_a_revision_gets_room_for_the_plan_it_rewrites(self):
+        long_plan = "Framework: QBCore. A drug lab with 3 stations.\n" + "- a station rule\n" * 900
+        self._plan([long_plan])
+        stored = chat_store.latest_plan(chat_store.messages_for(self.db, self.cid))
+        self.assertGreater(len(stored), 15000)
+        captured = {}
+        with mock.patch.object(ai_generator, "_get_anthropic_client",
+                               return_value=fake_anthropic(["PLAN"], "max_tokens", captured)):
+            ev = self.events(self.send(action="plan", text="add a 10 min cooldown"))
+        self.assertIn(stored[:40], captured["messages"][0]["content"])
+        self.assertEqual(captured["max_tokens"], ai_generator.plan_max_tokens(stored))
+        self.assertGreater(captured["max_tokens"], ai_generator.PLAN_FIRST_MAX_TOKENS)
+        self.assertLessEqual(captured["max_tokens"], ai_generator.PLAN_MAX_TOKENS)
+        # Cut off anyway: the message fits a revision.
+        self.assertIn("smaller change", ev[-1]["message"])
+        self.assertEqual(stored, chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+
+    def test_a_refused_plan_is_never_saved_as_a_plan(self):
+        ev = self._plan(["Framework: QBCore. A drug lab where ", "players"], stop_reason="refusal")
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertIn("declined", ev[-1]["message"])
+        self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+        r = self.send(action="build", model="standard")
+        self.assertEqual(r.status_code, 400)                  # nothing to build from
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_a_plan_left_mid_stream_says_so_in_the_thread(self):
+        # Until 2026-10-10 the thread kept the idea with no answer: a reload or
+        # a new tab showed neither a plan nor a word about it, though it used
+        # up a free plan. A paid stream left early says "cancelled" there.
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+
+                async def scenario():
+                    user = self.db.get(User, self.user_id)
+                    req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    self.db.close()
+                    await leave(response, lambda r: text_of(r) != "", how)
+                    pause.set()
+                    await settle()
+
+                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"], pause=pause))
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                    asyncio.run(scenario())
+                thread = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+                self.assertEqual([(m["role"], m["kind"]) for m in thread],
+                                 [("user", "text"), ("assistant", "error")])
+                note = thread[-1]["content"]
+                self.assertIn("cancelled", note)
+                self.assertIn("Plans are free", note)
+                self.assertIn("counts toward today's free plans", note)   # the call was paid
+                self.assertEqual(self._status()["used_this_hour"], 1)
+                self.assertEqual(self.reload_user().credits, 5)
+
+    def test_plan_status_matches_the_caps_after_every_outcome(self):
+        with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "3", "PLAN_DAILY_LIMIT": "10"}):
+            self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
+            self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 1,
+                                              "daily_limit": 10, "used_today": 1, "left": 2,
+                                              "next_free_in": None})
+            with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
+                self.events(self.send(action="plan", text="weed farm"))       # never started: not counted
+            self.assertEqual(self._status()["left"], 2)
+            with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_disconnect):
+                self.assertEqual(self.send(action="plan", text="garage").status_code, 200)   # left mid-plan
+            self.assertEqual(self._status()["left"], 1)
+            self._plan(["Framework: QBCore. A drug lab where "], stop_reason="refusal")
+            status = self._status()
+            self.assertAlmostEqual(status.pop("next_free_in"), 3600, delta=5)   # the first leaves the hour
+            self.assertEqual(status, {"hourly_limit": 3, "used_this_hour": 3,
+                                      "daily_limit": 10, "used_today": 3, "left": 0})
+            r = self.send(action="plan", text="pawn shop")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 3)
+
+
+def _screenshot_png():
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (800, 450), (30, 120, 200))
+    for x in range(0, 800, 50):
+        im.putpixel((x, x % 450), (255, 255, 255))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+class ScreenshotBuildRefusalTest(ChatEndpointBase):
+    """A screenshot build the model refuses, or answers without files ("I
+    can't read this image"), through the real build pipeline: never charged,
+    from either bucket."""
+
+    def setUp(self):
+        super().setUp()
+        import rate_limit
+        rate_limit.image_upload_user_limiter.reset()
+        rate_limit.image_upload_ip_limiter.reset()
+
+    def _build_answered(self, *streams):
+        r = self.client.post("/uploads/images", files={"file": ("shot.png", _screenshot_png(), "image/png")})
+        self.assertEqual(r.status_code, 200, r.text)
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=FakeAnthropic(*streams)):
+            return self.events(self.send(action="build", model="standard", expected_credits=1,
+                                         text="A shop UI like this one, buy items with cash",
+                                         image_ids=[r.json()["id"]]))
+
+    def _no_files(self, stop_reason):
+        return [FakeMessageStream(["I can't read this image."], stop_reason=stop_reason) for _ in range(2)]
+
+    def test_paid_credits_come_back(self):
+        for stop_reason in ("refusal", "end_turn"):
+            with self.subTest(stop_reason=stop_reason):
+                ev = self._build_answered(*self._no_files(stop_reason))
+                self.assertEqual(ev[-1]["type"], "error")
+                self.assertEqual(self.reload_user().credits, 5)
+        charged = [g.credits_charged for g in self.db.query(Generation).filter(Generation.type == "script")]
+        self.assertEqual(charged, [0, 0])
+        self.assertEqual(self.db.query(CreditLedger).count(), 0)
+
+    def test_files_written_before_a_refusal_are_not_delivered(self):
+        # The refusal cut the answer off: what came before it is not the
+        # resource that was asked for, however complete it looks.
+        resource = ["SCREENSHOT NAMES: none\n\n=== fxmanifest.lua ===\n",
+                    "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                    "=== client.lua ===\n", "print('hi')\n"]
+        ev = self._build_answered(FakeMessageStream(resource, stop_reason="refusal"))
+        self.assertEqual(ev[-1]["type"], "error")
+        self.assertEqual(self.reload_user().credits, 5)
+
+    def test_trial_credits_come_back_to_the_trial(self):
+        u = self.reload_user()
+        u.credits, u.trial_credits = 0, 3
+        u.trial_expires_at = datetime.utcnow() + timedelta(days=3)
+        self.db.commit()
+        for stop_reason in ("refusal", "end_turn"):
+            with self.subTest(stop_reason=stop_reason):
+                ev = self._build_answered(*self._no_files(stop_reason))
+                self.assertEqual(ev[-1]["type"], "error")
+                u = self.reload_user()
+                self.assertEqual((u.credits, u.trial_credits), (0, 3))
+
+
+class FirstAnswerRetryTest(ChatEndpointBase):
+    """The one correction retry after a first build answer that can't be
+    delivered: a refusal (stop_reason "refusal") ends the build at once — asked
+    again it refuses again, and the retry would only add spend — while an
+    answer that is merely invalid (no files, no manifest) keeps it, and a
+    retry that writes the resource is delivered and charged once. Nothing
+    undelivered is ever charged."""
+
+    RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                "=== client.lua ===\n", "print('hi')\n"]
+
+    def _build(self, first):
+        client = FakeAnthropic(first, FakeMessageStream(self.RESOURCE))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1,
+                                       text="a drug lab with three stations"))
+        return ev, 2 - len(client.streams)
+
+    def test_a_refused_first_answer_is_not_retried(self):
+        for chunks in (["I can't help with that."], self.RESOURCE):   # with or without files before it
+            with self.subTest(chunks=chunks[0]):
+                ev, calls = self._build(FakeMessageStream(chunks, stop_reason="refusal"))
+                self.assertEqual(calls, 1)
+                self.assertEqual(ev[-1]["type"], "error")
+                self.assertIn("declined", ev[-1]["message"])
+                self.assertEqual(self.reload_user().credits, 5)
+
+    def test_an_answer_without_files_keeps_its_retry(self):
+        prose = ["Here is how I would build it: three stations and a cooldown."]
+        for chunks in (prose, ["=== client.lua ===\n", "print('hi')\n"]):
+            with self.subTest(chunks=chunks[0]):
+                credits = self.reload_user().credits
+                ev, calls = self._build(FakeMessageStream(chunks))
+                self.assertEqual(calls, 2)
+                self.assertEqual(ev[-1]["type"], "done")
+                self.assertEqual(self.reload_user().credits, credits - 1)
+                self.cid = self.create()["id"]   # the next build is a first build again
 
 
 if __name__ == "__main__":

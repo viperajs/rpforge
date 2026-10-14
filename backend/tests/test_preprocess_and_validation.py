@@ -12,9 +12,11 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
 from script_preprocess import (
+    REQUESTED_CHANGE,
     detect_framework,
     detect_needs,
     detect_resource_type,
+    forbids_database,
     is_vague,
     preprocess_description,
 )
@@ -87,6 +89,77 @@ class DetectFrameworkTest(unittest.TestCase):
         text = "local QBCore = exports['qb-core']:GetCoreObject(); QBCore.Functions.GetPlayer(src)"
         self.assertEqual(detect_framework(text), "QBCore")
 
+    # A plan states its framework on its first line, and the planner names the
+    # interaction resource as a runtime fallback ("ox_target when it is
+    # started, else qb-target"): that qb-target tied with "ESX" and the tie
+    # went to QBCore, so an ESX or Standalone plan was refused as a QBCore one.
+    PLAN_ESX = ("Framework: ESX. A pawn shop where players sell valuables for cash.\n"
+                "- Interaction: ox_target when it is started, else qb-target, else ox_lib's "
+                "lib.showTextUI with E, detected at runtime.\n"
+                "- The server checks the player is within 3.0 m of the counter before paying.\n\n"
+                "Files: fxmanifest.lua, config.lua, client.lua, server.lua\n"
+                "Events: pawn:sell (client -> server)\n"
+                "Config options: Config.Distance = 3.0\n"
+                "Dependencies: ox_lib, oxmysql")
+
+    def test_a_plans_framework_line_decides(self):
+        self.assertEqual(detect_framework(self.PLAN_ESX), "ESX")
+        standalone = ("Framework: Standalone. A /report command that pings online admins.\n"
+                      "- Interaction: ox_target when it is started, else qb-target, else a chat command.\n"
+                      "Dependencies: none")
+        self.assertEqual(detect_framework(standalone), "Standalone")
+        # After the planner's "Resource type:" line, in its bold spelling, with
+        # a qualifier — and the first framework the line names, not a later one.
+        self.assertEqual(detect_framework("Resource type: ECONOMIC\n**Framework:** ESX Legacy (not QBCore).\n"
+                                          "Uses qb-inventory and qb-target."), "ESX")
+        self.assertEqual(detect_framework("Framework: QBCore (not specified — defaulting to QBCore)\n"
+                                          "A shop for es_extended servers too."), "QBCore")
+        self.assertEqual(detect_framework("Framework: Qbox (qbx_core). Needs qb-target."), "Qbox")
+
+    def test_the_newest_change_that_names_a_framework_decides(self):
+        """A Plan-off change is appended to the plan as "Requested change: …"
+        (main._build_spec), and the plan's header won over it: "make it for
+        ESX instead" on a QBCore plan was refused for ESX and, with QBCore
+        picked, built QBCore under a change asking for ESX (2026-10-10). The
+        newest change is the user's latest word, as for the UI and the
+        database; one that only mentions a framework it moves away from or
+        rules out names none."""
+        plan = ("Framework: QBCore (qb-core, ox_lib)\nBuild a weapon license shop at City Hall.\n"
+                "Interaction: ox_target when it is started, else qb-target.\nDependencies: qb-core, ox_lib")
+
+        def spec(*changes):
+            return plan + "".join(f"\n\nRequested change: {c}" for c in changes)
+
+        for changes, framework in (
+                (["make it for ESX instead (es_extended, xPlayer.removeAccountMoney, esx_license)"], "ESX"),
+                (["convert this to Qbox (qbx_core)"], "Qbox"), (["make it for ESX instead of QBCore"], "ESX"),
+                (["convert it from QBCore to ESX"], "ESX"), (["make it standalone"], "Standalone"),
+                (["switch to ESX", "add a 10 minute cooldown"], "ESX"),
+                (["switch to ESX", "actually switch back to QBCore"], "QBCore"),
+                (["add a 10 minute cooldown"], "QBCore"), (["none of the items stack"], "QBCore"),
+                (["don't use ESX exports, keep it QBCore"], "QBCore")):
+            self.assertEqual(detect_framework(spec(*changes)), framework, changes)
+        esx = self.PLAN_ESX
+        for change in ("remove the qb-core dependency", "replace qb-core with es_extended",
+                       "don't use QBCore exports", "no qbx_core anywhere"):
+            self.assertEqual(detect_framework(f"{esx}\n\nRequested change: {change}"), "ESX", change)
+
+    def test_a_framework_line_deep_in_the_text_is_not_the_header(self):
+        text = "A drug lab using QBCore.Functions and qb-target.\n\n\n- one\n- two\n- three\nFramework: ESX"
+        self.assertEqual(detect_framework(text), "QBCore")
+
+    def test_an_optional_fallback_resource_does_not_vote(self):
+        self.assertEqual(detect_framework("An ESX pawn shop. Interaction: ox_target when it is started, "
+                                          "else qb-target."), "ESX")
+        self.assertEqual(detect_framework("A standalone /report command; uses qb-target if present"),
+                         "Standalone")
+        self.assertEqual(detect_framework("ESX job, falls back to qb-inventory when ox_inventory is missing"),
+                         "ESX")
+        self.assertIsNone(detect_framework("a pawn shop with ox_target, otherwise qb-target"))
+        # Named outright, it still counts.
+        self.assertEqual(detect_framework("hook into qb-inventory and qb-target"), "QBCore")
+        self.assertEqual(detect_framework("A pawn shop using qb-target for the counter"), "QBCore")
+
 
 # ─── NUI / database detection ─────────────────────────────────────────────────
 
@@ -114,6 +187,90 @@ class DetectNeedsTest(unittest.TestCase):
         needs = detect_needs("do the thing")
         self.assertIsNone(needs["nui"])
         self.assertIsNone(needs["database"])
+
+    def test_newest_requested_change_about_a_ui_decides(self):
+        # A Plan-off build of "/heal command only, no ui" plus a change asking
+        # for a menu was told "No NUI needed — do not generate html/ files".
+        spec = f"/heal command only, no ui\n\n{REQUESTED_CHANGE} add a menu to pick the target"
+        self.assertTrue(detect_needs(spec)["nui"])
+        self.assertTrue(ai_generator.wants_nui_design(spec))
+        hints = preprocess_description(spec, "QBCore")["hints"]
+        self.assertFalse(any(h.startswith("No NUI needed") for h in hints), hints)
+        self.assertFalse(detect_needs(f"a heal menu\n\n{REQUESTED_CHANGE} drop the menu, no ui")["nui"])
+        # A change that says nothing about a UI leaves the spec's word standing.
+        self.assertFalse(detect_needs(f"/heal command only, no ui\n\n{REQUESTED_CHANGE} 30 second cooldown")["nui"])
+
+    def test_screen_in_a_notification_or_an_effect_asks_for_no_ui(self):
+        # "show a notification on screen" or "a screen fade" is a native, not
+        # an NUI page. Read as one, the newest change overrode "Command only,
+        # no UI": the paid build was told to generate html/index.html and got
+        # the NUI design module.
+        base = "Framework: ESX. /heal heals the nearest player. Command only, no UI."
+        for change in ("show a notification on screen when healed", "add a screen fade effect",
+                       "fade the screen to black while healing", "shake the screen and show on-screen text"):
+            spec = f"{base}\n\n{REQUESTED_CHANGE} {change}"
+            self.assertFalse(detect_needs(spec)["nui"], change)
+            hints = preprocess_description(spec, "ESX")["hints"]
+            self.assertFalse(any("needs an NUI" in h for h in hints), (change, hints))
+            self.assertFalse(ai_generator.wants_nui_design(spec), change)
+        self.assertIsNone(detect_needs("/heal command that shows a notification on screen")["nui"])
+        # A screen that is a page still is one, and still overrides the ban.
+        for change in ("add a death screen", "add a loading screen with music", "show a full screen menu"):
+            self.assertTrue(detect_needs(f"{base}\n\n{REQUESTED_CHANGE} {change}")["nui"], change)
+
+
+# Lines of a real plan (2026-10-08, an inventory built from a screenshot): its
+# "in memory" refused the paid build for using the oxmysql it planned.
+INVENTORY_PLAN = (
+    "Framework: QBCore. Build a complete inventory UI replacement that visually matches the attached screenshot.\n"
+    "- State: in memory per session; item data persisted in the existing `player_inventory` column via "
+    "`QBCore.Functions.GetPlayer` and `Player.Functions.Save()`; ground/stash slots stored in oxmysql "
+    "`stashes` table (id, label, slots JSON, maxweight).\n"
+    "Files: fxmanifest.lua, config.lua, server/main.lua, client/main.lua, html/index.html\n"
+    "Dependencies: qb-core, oxmysql\n"
+)
+
+
+class DatabaseBanTest(unittest.TestCase):
+    """forbids_database: the ban the validator enforces by refusing a build."""
+
+    def test_explicit_bans(self):
+        for text in ("config only, no database", "delivery job, no SQL", "garage without a database",
+                     "store owned vehicles, no database", "persist it with KVP, no database",
+                     "Standalone, no database: no oxmysql or MySQL"):
+            with self.subTest(text=text):
+                self.assertTrue(forbids_database(text))
+
+    def test_state_kept_only_in_memory_is_a_ban(self):
+        for text in ("keep everything in memory",
+                     "State: in memory for the session; nothing persists across restarts.",
+                     "kept in memory, the data isn't persisted"):
+            with self.subTest(text=text):
+                self.assertTrue(forbids_database(text))
+
+    def test_plan_that_stores_other_state_is_no_ban(self):
+        self.assertFalse(forbids_database(INVENTORY_PLAN))
+        # Persistence outweighs "in memory" without naming the database too.
+        self.assertFalse(forbids_database(
+            "State: in memory per session; item data persisted via Player.Functions.Save()."))
+
+    def test_negation_beside_a_named_database_is_no_ban(self):
+        self.assertFalse(forbids_database(
+            "Ground drops: no persistence, they vanish on restart. Player items are saved with oxmysql."))
+        self.assertFalse(forbids_database(
+            "No DB writes from the client; the server saves every slot to the database."))
+
+    def test_newest_requested_change_decides(self):
+        def change(spec, text):
+            return f"{spec}\n\n{REQUESTED_CHANGE} {text}"
+        self.assertTrue(forbids_database(change(INVENTORY_PLAN, "no database, keep everything in memory")))
+        self.assertTrue(forbids_database(change("A delivery job, no database.", "make the buttons blue")))
+        self.assertFalse(forbids_database(change("A delivery job, no database.", "save each payout to the database")))
+
+    def test_nothing_said_is_no_ban(self):
+        for text in ("", "a drift scoreboard", "a garage with owned vehicles"):
+            with self.subTest(text=text):
+                self.assertFalse(forbids_database(text))
 
 
 # ─── Resource-type defaults + vagueness ───────────────────────────────────────
@@ -165,6 +322,13 @@ class PreprocessDescriptionTest(unittest.TestCase):
         self.assertEqual(pre["framework"], "ESX")
         self.assertTrue(any("overriding" in h for h in pre["hints"]))
 
+    def test_a_plan_is_built_for_the_framework_its_first_line_names(self):
+        # The chat's framework_mismatch guard and the build prompt read a plan
+        # the same way: an ESX plan with a qb-target fallback is built for ESX.
+        pre = preprocess_description(DetectFrameworkTest.PLAN_ESX, "ESX")
+        self.assertEqual(pre["framework"], "ESX")
+        self.assertFalse(any("overriding" in h for h in pre["hints"]))
+
     def test_explicit_negation_beats_type_default(self):
         pre = preprocess_description("garage script but no database", "QBCore")
         self.assertFalse(pre["needs_database"])
@@ -179,6 +343,15 @@ class PreprocessDescriptionTest(unittest.TestCase):
         self.assertIn("No NUI needed", hints)
         self.assertIn("No database needed", hints)
         self.assertIn("complete garage resource", hints)
+
+    def test_plan_that_stores_data_gets_no_database_ban_hint(self):
+        # The build prompt told the model "No database needed" next to a plan
+        # listing oxmysql — the hint only states a ban the validator enforces.
+        for spec in (INVENTORY_PLAN,
+                     "Ground drops: no persistence. Player items are saved with oxmysql."):
+            with self.subTest(spec=spec[:40]):
+                hints = "\n".join(preprocess_description(spec, "QBCore")["hints"])
+                self.assertNotIn("No database needed", hints)
 
     def test_each_override_avoids_conflicting_default_spec(self):
         for idea, forbidden in (

@@ -1,0 +1,491 @@
+import JSZip from 'jszip';
+
+/** Fix my script (2026-10-08), the browser half: read the user's resource zip,
+ * decide what is sent to the model (backend fix_input.py applies the same rules
+ * to what it receives), refuse Asset Escrow, and — once the fix is back —
+ * rebuild the whole resource from the original zip: every file the fix didn't
+ * touch is copied byte for byte. Pure (no API calls), so node --test loads it. */
+
+export const ESCROW_MESSAGE = 'This resource is encrypted (Asset Escrow). Only its author can edit it.';
+export const FIX_MAX_ZIP_BYTES = 20 * 1024 * 1024;
+/** Same as backend model_tiers.FIX_MAX_CODE_BYTES: UTF-8 bytes of the code sent. */
+export const FIX_MAX_CODE_BYTES = 250_000;
+export const FIX_MAX_CODE_FILES = 300;
+export const FIX_ERROR_MIN_CHARS = 10;
+export const FIX_ERROR_MAX_CHARS = 8000;
+const CODE_EXTENSIONS = new Set(['lua', 'js', 'html', 'htm', 'css', 'json']);
+const IGNORED_DIRS = new Set(['node_modules', '.git', '__macosx', 'stream']);
+const MINIFIED_LINE_CHARS = 3000;
+const MINIFIABLE = new Set(['js', 'css', 'json']);
+const SKIP_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
+const MANIFEST_NAMES = new Set(['fxmanifest.lua', '__resource.lua']);
+
+export type TextEncodingName = 'utf-8' | 'windows-1252';
+
+export interface FixFile { name: string; content: string; encoding: TextEncodingName }
+
+/** What the user attached: the code files sent, the names of everything else,
+ * and — for a zip — the zip itself, to rebuild the fixed resource from. */
+export interface FixSource {
+  kind: 'zip' | 'paste';
+  label: string;
+  files: FixFile[];
+  otherFiles: string[];
+  codeBytes: number;
+  rootPrefix: string;
+  zip: Blob | null;
+}
+
+/** One file of a finished fix, as the server returns it. */
+export interface FixedFile { name: string; content: string; language?: string; encoding?: string }
+export interface FixChange { name: string; status: 'modified' | 'added'; diff: string; added: number; removed: number }
+export interface FixResultFiles { files: FixedFile[]; changes: FixChange[]; notes_file?: string | null }
+
+export class FixInputError extends Error {
+  code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** An error toast about a Fix zip: the message for the user, and what the
+ * admin visit journey logs instead (toast.tsx → trackEvent takes fixed labels
+ * and our own messages, never user content). A FixInputError's message names
+ * the user's files, so only its code is logged. */
+export function fixErrorToast(e: unknown, fallback: string): { message: string; log: string } {
+  return e instanceof FixInputError ? { message: e.message, log: `Fix zip: ${e.code}` }
+    : { message: fallback, log: fallback };
+}
+
+const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
+const extension = (name: string) => {
+  const base = baseName(name);
+  return base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toLowerCase() : '';
+};
+
+export function isSafePath(name: string): boolean {
+  if (!name || name.startsWith('/') || name.includes('\\') || name.includes(':')) return false;
+  return name.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+}
+
+export function isEscrowName(name: string): boolean {
+  return baseName(name).toLowerCase().endsWith('.fxap');
+}
+
+export function isMinified(name: string, content?: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.min.js') || lower.endsWith('.min.css')) return true;
+  if (content && MINIFIABLE.has(extension(name))) {
+    return content.split('\n').some((line) => line.length > MINIFIED_LINE_CHARS);
+  }
+  return false;
+}
+
+/** 'code' is sent to the model; 'other' stays in the zip untouched. */
+export function classifyPath(name: string, content?: string): 'code' | 'other' {
+  const dirs = name.split('/').slice(0, -1);
+  if (dirs.some((d) => IGNORED_DIRS.has(d.toLowerCase()))) return 'other';
+  if (!CODE_EXTENSIONS.has(extension(name))) return 'other';
+  return isMinified(name, content) ? 'other' : 'code';
+}
+
+/** Text saved as UTF-16: a UTF-16 BOM, or Latin text with a NUL in every
+ * other byte — an escrow file's NULs fall anywhere, about one byte in 256.
+ * Mirror of backend fix_input.looks_utf16. */
+export function looksUtf16(bytes: Uint8Array): boolean {
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return true;
+  const n = Math.min(bytes.length, 2000);
+  let nuls = 0;
+  let odd = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (bytes[i] === 0) {
+      nuls += 1;
+      odd += i % 2;
+    }
+  }
+  return nuls >= Math.max(2, Math.floor(n / 4)) && (odd >= 0.9 * nuls || odd <= 0.1 * nuls);
+}
+
+export const utf16Message = (name: string) => `${name} is saved as UTF-16 text. Save it as UTF-8 (in VS Code: `
+  + 'the encoding in the status bar → Save with Encoding → UTF-8) and try again.';
+
+/** Escrow output starts with 'FXAP' (or is binary); compiled Lua with ESC
+ * 'Lua'; a UTF-16 file has NULs too, but isn't encrypted. */
+export function binaryProblem(bytes: Uint8Array): 'escrow' | 'bytecode' | 'utf16' | null {
+  const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  const head = String.fromCharCode(...bytes.subarray(start, start + 4));
+  if (head === '\x1bLua') return 'bytecode';
+  if (head === 'FXAP') return 'escrow';
+  if (looksUtf16(bytes)) return 'utf16';
+  if (bytes.includes(0)) return 'escrow';
+  return null;
+}
+
+/** Mirror of backend zip_extract.resource_root_prefix. */
+export function resourceRootPrefix(names: string[]): string {
+  const manifests = names.filter((n) => MANIFEST_NAMES.has(baseName(n).toLowerCase()));
+  if (manifests.length === 1 && manifests[0].includes('/')) {
+    const prefix = manifests[0].slice(0, manifests[0].lastIndexOf('/') + 1);
+    return names.every((n) => n.startsWith(prefix)) ? prefix : '';
+  }
+  if (manifests.length) return '';
+  const firsts = new Set(names.map((n) => n.split('/')[0]));
+  return names.length > 0 && names.every((n) => n.includes('/')) && firsts.size === 1 ? `${[...firsts][0]}/` : '';
+}
+
+// ─── Text encodings ─────────────────────────────────────────────────────────
+
+// windows-1252's 0x80-0x9F block; the browser's decoder maps its five unused
+// bytes to the C1 code points of the same value, which encode back as is.
+const CP1252_HIGH: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x02c6: 0x88,
+  0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93,
+  0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b,
+  0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f, 0x81: 0x81, 0x8d: 0x8d, 0x8f: 0x8f, 0x90: 0x90, 0x9d: 0x9d,
+};
+
+/** UTF-8 when the bytes are valid UTF-8 (a BOM stays in the text, so it is
+ * written back), otherwise windows-1252 — lossless for any byte. */
+export function decodeText(bytes: Uint8Array): { text: string; encoding: TextEncodingName } {
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), encoding: 'utf-8' };
+  } catch {
+    return { text: new TextDecoder('windows-1252').decode(bytes), encoding: 'windows-1252' };
+  }
+}
+
+/** The bytes of a file in its own encoding. A windows-1252 file that gained a
+ * character that encoding can't hold is written as UTF-8 instead. */
+export function encodeText(text: string, encoding: string = 'utf-8'): Uint8Array<ArrayBuffer> {
+  if (encoding === 'windows-1252') {
+    const out = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      const b = c < 0x80 || (c >= 0xa0 && c <= 0xff) ? c : CP1252_HIGH[c];
+      if (b === undefined) return new TextEncoder().encode(text);
+      out[i] = b;
+    }
+    return out;
+  }
+  return new TextEncoder().encode(text);
+}
+
+export const utf8Length = (text: string) => new TextEncoder().encode(text).length;
+
+// Rounded up: a size over a limit must never read as the limit (250 001 B as
+// "250 KB … up to 250 KB"). Backend fix_input._kb agrees.
+export const sizeText = (n: number) => (n >= 1000 ? `${Math.ceil(n / 1000)} KB` : `${n} B`);
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+
+function checkSize(files: FixFile[]): number {
+  const seen = new Set<string>();
+  for (const f of files) {
+    if (seen.has(f.name.toLowerCase())) throw new FixInputError(`${f.name} is in the resource twice.`, 'duplicate');
+    seen.add(f.name.toLowerCase());
+  }
+  if (files.length > FIX_MAX_CODE_FILES) {
+    throw new FixInputError(`That's more than ${FIX_MAX_CODE_FILES} code files. Fix takes one resource at a time.`,
+      'too_many_files');
+  }
+  const sizes = files.map((f) => ({ name: f.name, size: utf8Length(f.content) }));
+  const total = sizes.reduce((sum, f) => sum + f.size, 0);
+  if (total > FIX_MAX_CODE_BYTES) {
+    const biggest = [...sizes].sort((a, b) => b.size - a.size).slice(0, 3).map((f) => `${f.name} (${sizeText(f.size)})`);
+    throw new FixInputError(
+      `This resource has ${sizeText(total)} of code. Fix takes up to ${sizeText(FIX_MAX_CODE_BYTES)} — leave out files that `
+      + `have nothing to do with the error and try again. Biggest: ${biggest.join(', ')}.`, 'too_large');
+  }
+  return total;
+}
+
+const sortFiles = (files: FixFile[]) => files.sort((a, b) => {
+  const am = a.name.toLowerCase() === 'fxmanifest.lua' ? 0 : 1;
+  const bm = b.name.toLowerCase() === 'fxmanifest.lua' ? 0 : 1;
+  return am - bm || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+});
+
+/** Read a resource zip for Fix my script. Throws FixInputError for a zip over
+ * 20 MB, Asset Escrow, compiled Lua, no code, or code over 250 KB. */
+export async function readFixZip(zipFile: Blob, label: string): Promise<FixSource> {
+  if (zipFile.size > FIX_MAX_ZIP_BYTES) {
+    throw new FixInputError(`That zip is ${mb(zipFile.size)}. Fix takes zips up to 20 MB — leave out stream/ and `
+      + 'other assets; only the code is needed.', 'zip_too_large');
+  }
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
+  } catch {
+    throw new FixInputError("That isn't a zip file we can read.", 'bad_zip');
+  }
+  const entries = Object.values(zip.files).filter((f) => !f.dir && !f.name.startsWith('__MACOSX/')
+    && !SKIP_NAMES.has(baseName(f.name)) && isSafePath(f.name));
+  if (entries.some((f) => isEscrowName(f.name))) throw new FixInputError(ESCROW_MESSAGE, 'escrow');
+  const prefix = resourceRootPrefix(entries.map((f) => f.name));
+  const files: FixFile[] = [];
+  const otherFiles: string[] = [];
+  for (const entry of entries) {
+    const name = entry.name.slice(prefix.length);
+    if (classifyPath(name) !== 'code') { otherFiles.push(name); continue; }
+    const bytes = await entry.async('uint8array');
+    const problem = binaryProblem(bytes);
+    if (problem === 'escrow') throw new FixInputError(ESCROW_MESSAGE, 'escrow');
+    if (problem === 'bytecode') {
+      throw new FixInputError(`${name} is compiled Lua bytecode, not source code. Only its source can be fixed.`,
+        'bytecode');
+    }
+    if (problem === 'utf16') throw new FixInputError(utf16Message(name), 'utf16');
+    const { text, encoding } = decodeText(bytes);
+    if (classifyPath(name, text) !== 'code') { otherFiles.push(name); continue; }
+    files.push({ name, content: text, encoding });
+  }
+  if (!files.length) {
+    throw new FixInputError('No code files in that zip — Fix needs the .lua, .js, .html, .css and .json files.',
+      'no_files');
+  }
+  const codeBytes = checkSize(files);
+  return { kind: 'zip', label, files: sortFiles(files), otherFiles: otherFiles.sort(), codeBytes,
+    rootPrefix: prefix, zip: zipFile };
+}
+
+const HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?[ \t]*===[ \t]*([^\s=](?:[^\n=]*[^\s=])?)[ \t]*===[^\n]*$/;
+// '@my-res/client/main.lua:42' or 'nui://my-res/html/app.js:7' (the resource's
+// name comes first), or a bare 'client/main.lua:42'.
+const ERROR_FILE_RE = /(@|nui:\/\/)?([A-Za-z0-9_\-./[\]]+\.(?:lua|js|html?|css|json))\s*:\s*\d+/i;
+
+/** Pasted code: '=== path ===' blocks (a whole resource), or one file — named
+ * after the file the console error points at, else script.lua. */
+export function parsePastedFiles(text: string, errorText = ''): FixSource {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const files: FixFile[] = [];
+  let current: { name: string; body: string[] } | null = null;
+  const flush = () => {
+    if (current && current.body.join('\n').trim()) {
+      files.push({ name: current.name, content: `${current.body.join('\n').replace(/^\n+|\n+$/g, '')}\n`, encoding: 'utf-8' });
+    }
+  };
+  for (const line of lines) {
+    const m = HEADER_RE.exec(line);
+    if (m && /\.[A-Za-z0-9]{1,6}$/.test(m[1].trim())) {
+      flush();
+      current = { name: m[1].trim().replace(/^\.\//, ''), body: [] };
+    } else if (current) {
+      current.body.push(line);
+    }
+  }
+  flush();
+  if (!files.length && text.trim()) {
+    const m = ERROR_FILE_RE.exec(errorText);
+    const path = m ? m[2].replace(/^\/+/, '') : '';
+    const guess = m?.[1] && path.includes('/') ? path.slice(path.indexOf('/') + 1) : path;
+    files.push({ name: guess && isSafePath(guess) ? guess : 'script.lua', content: text, encoding: 'utf-8' });
+  }
+  if (files.some((f) => f.content.replace(/^﻿/, '').startsWith('FXAP'))) {
+    throw new FixInputError(ESCROW_MESSAGE, 'escrow');
+  }
+  for (const f of files) {
+    if (!isSafePath(f.name) || classifyPath(f.name, f.content) !== 'code') {
+      throw new FixInputError(`${f.name} can't be sent to Fix — only .lua, .js, .html, .css and .json files.`,
+        'not_code');
+    }
+  }
+  if (!files.length) throw new FixInputError('Paste the code first.', 'no_files');
+  const codeBytes = checkSize(files);
+  return { kind: 'paste', label: 'Pasted code', files: sortFiles(files), otherFiles: [], codeBytes,
+    rootPrefix: '', zip: null };
+}
+
+// ─── Framework ──────────────────────────────────────────────────────────────
+
+export type FixFramework = 'QBCore' | 'ESX' | 'Qbox' | 'Standalone';
+
+const MANIFEST_SIGNALS: [FixFramework, RegExp][] = [
+  ['Qbox', /['"]qbx_core['"]|@qbx_core\//],
+  ['ESX', /['"]es_extended['"]|@es_extended\//],
+  ['QBCore', /['"]qb-core['"]|@qb-core\//],
+];
+const CODE_SIGNALS: [FixFramework, RegExp][] = [
+  ['Qbox', /\bexports\.qbx_core\b|\bexports\[\s*['"]qbx_core['"]\s*\]|\bQBX\.PlayerData\b/g],
+  ['ESX', /\bexports\[\s*['"]es_extended['"]\s*\]|esx:getSharedObject|\bESX\.(?:GetPlayerFromId|GetPlayerData|RegisterServerCallback|TriggerServerCallback|ShowNotification|RegisterUsableItem|GetExtendedPlayers)\b|\bxPlayer\.(?:addAccountMoney|removeAccountMoney|getAccount|addInventoryItem|removeInventoryItem|job)\b/g],
+  ['QBCore', /\bexports\[\s*['"]qb-core['"]\s*\]|\bQBCore\.(?:Functions|Shared|Commands|Player)\b|\bQBCore:(?:Client|Server):/g],
+];
+
+/** Mirror of backend fix_input.detect_framework: the manifest first, then
+ * the code (most uses wins), else Standalone. */
+export function detectFramework(files: { name: string; content: string }[]): { framework: FixFramework; reason: string } {
+  const manifest = files.find((f) => MANIFEST_NAMES.has(f.name.toLowerCase()));
+  if (manifest) {
+    for (const [fw, re] of MANIFEST_SIGNALS) {
+      const m = re.exec(manifest.content);
+      if (m) return { framework: fw, reason: `${manifest.name} names ${m[0].replace(/['"]/g, '')}` };
+    }
+  }
+  let best: { fw: FixFramework; count: number; where: string; what: string } | null = null;
+  for (const [fw, re] of CODE_SIGNALS) {
+    let count = 0;
+    let first: { where: string; what: string } | null = null;
+    for (const f of files) {
+      if (extension(f.name) !== 'lua') continue;
+      for (const m of f.content.matchAll(re)) {
+        count += 1;
+        if (!first) first = { where: f.name, what: m[0] };
+      }
+    }
+    if (count && first && (!best || count > best.count)) best = { fw, count, ...first };
+  }
+  if (best) return { framework: best.fw, reason: `${best.where} uses ${best.what}` };
+  return { framework: 'Standalone', reason: 'no framework found in fxmanifest.lua or the code' };
+}
+
+// ─── Price ──────────────────────────────────────────────────────────────────
+
+export interface FixBracket { max_bytes: number; credits: number }
+
+/** The fix price of `codeBytes` on `tier`, from GET /models/tiers (backend
+ * model_tiers.FIX_TIERS); null when the tier has no fix or the code is over. */
+export function fixPrice(tiers: Record<string, { fix?: FixBracket[] | null }> | null, tier: string,
+  codeBytes: number): number | null {
+  const brackets = tiers?.[tier]?.fix;
+  if (!brackets?.length) return null;
+  const hit = [...brackets].sort((a, b) => a.max_bytes - b.max_bytes).find((b) => codeBytes <= b.max_bytes);
+  return hit ? hit.credits : null;
+}
+
+// ─── The fixed resource ─────────────────────────────────────────────────────
+
+export async function zipBlob(zip: JSZip): Promise<Blob> {
+  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
+}
+
+// Python's str.splitlines(), which numbers the lines of the server's diffs.
+const LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
+const HUNK_RE = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+
+/** A file's lines as the server diffs them (fix_edits.split_conventions): no
+ * BOM, CRLF read as LF. */
+function diffLines(text: string): string[] {
+  const lines = (text.startsWith('\ufeff') ? text.slice(1) : text).replace(/\r\n/g, '\n').split(LINE_BREAK_RE);
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+/** The lines a file had before its fix: the change's unified diff applied
+ * backwards to the fixed file. Null when that can't be read back — a diff cut
+ * short (the server caps them), or one that doesn't fit the file. */
+function linesBeforeFix(fixed: string[], diff: string): string[] | null {
+  const out: string[] = [];
+  let at = 0;
+  let inHunk = false;
+  for (const line of diff ? diff.split('\n') : []) {
+    const hunk = HUNK_RE.exec(line);
+    if (hunk) {
+      // '+c,0' is an empty range: the hunk sits after line c.
+      const start = hunk[2] === '0' ? Number(hunk[1]) : Number(hunk[1]) - 1;
+      if (start < at || start > fixed.length) return null;
+      for (; at < start; at += 1) out.push(fixed[at]);
+      inHunk = true;
+    } else if (!inHunk) {
+      continue;                                       // the --- / +++ header
+    } else if (line[0] === ' ' || line[0] === '+') {
+      if (fixed[at] !== line.slice(1)) return null;
+      if (line[0] === ' ') out.push(line.slice(1));
+      at += 1;
+    } else if (line[0] === '-') {
+      out.push(line.slice(1));
+    } else {
+      return null;                                    // '… (diff cut here)'
+    }
+  }
+  return [...out, ...fixed.slice(at)];
+}
+
+/** The changed files whose copy in `source` isn't the one that was fixed —
+ * another resource with the same file names, or this one edited since. The
+ * full download replaces each changed file whole, so it would drop that copy's
+ * own lines. A diff that can't be read back isn't judged. */
+export function staleFixedFiles(source: FixSource, result: FixResultFiles): string[] {
+  return result.changes.filter((c) => {
+    if (c.status !== 'modified') return false;
+    const mine = source.files.find((f) => f.name === c.name);
+    const fixed = result.files.find((f) => f.name === c.name);
+    if (!mine || !fixed) return false;
+    const before = linesBeforeFix(diffLines(fixed.content), c.diff);
+    const lines = diffLines(mine.content);
+    return before !== null && (before.length !== lines.length || before.some((line, i) => line !== lines[i]));
+  }).map((c) => c.name);
+}
+
+/** The fixed resource as a zip, rebuilt from the original: every entry the fix
+ * didn't change is copied byte for byte (dates and permissions kept), changed
+ * files are written in their own encoding, new files and the fix notes are
+ * added inside the resource's folder. Throws FixInputError rather than hand
+ * back a zip without part of the fix, or with the fix over a file it wasn't
+ * made from: a changed file that isn't in the zip or is another version of it,
+ * or a new one the zip already has. */
+export async function assembleFixedZip(source: FixSource, result: FixResultFiles): Promise<Blob> {
+  if (!source.zip) throw new Error('No original zip to rebuild from');
+  const stale = staleFixedFiles(source, result);
+  if (stale.length) {
+    const one = stale.length === 1;
+    throw new FixInputError(`${stale.join(', ')} in this zip ${one ? "isn't" : "aren't"} the version that was fixed, `
+      + `so a full download would lose what is different in ${one ? 'it' : 'them'}. Use "Changed files only" instead.`,
+      'zip_mismatch');
+  }
+  const original = await JSZip.loadAsync(await source.zip.arrayBuffer());
+  const fixed = new Map(result.files.map((f) => [f.name, f]));
+  const changed = new Set(result.changes.filter((c) => c.status === 'modified').map((c) => c.name));
+  const added = result.changes.filter((c) => c.status === 'added').map((c) => c.name);
+  const notes = result.notes_file || null;
+  const out = new JSZip();
+  const written = new Set<string>();
+  for (const entry of Object.values(original.files)) {
+    if (entry.dir) {
+      out.folder(entry.name);
+      continue;
+    }
+    const rel = entry.name.startsWith(source.rootPrefix) ? entry.name.slice(source.rootPrefix.length) : entry.name;
+    const options = { binary: true, date: entry.date, unixPermissions: entry.unixPermissions,
+      dosPermissions: entry.dosPermissions, comment: entry.comment, createFolders: false };
+    const replacement = changed.has(rel) || rel === notes ? fixed.get(rel) : undefined;
+    if (replacement) {
+      out.file(entry.name, encodeText(replacement.content, replacement.encoding), options);
+    } else {
+      out.file(entry.name, await entry.async('uint8array'), options);
+    }
+    written.add(rel);
+  }
+  const missing = [...changed].filter((name) => !written.has(name));
+  const taken = added.filter((name) => written.has(name));
+  if (missing.length || taken.length) {
+    throw new FixInputError(`The fixed ${[...missing, ...taken].join(', ')} doesn't line up with this zip, so `
+      + 'a full download would miss part of the fix. Use "Changed files only" instead.', 'zip_mismatch');
+  }
+  for (const name of [...added, ...(notes ? [notes] : [])]) {
+    const f = fixed.get(name);
+    if (f && !written.has(name)) out.file(source.rootPrefix + name, encodeText(f.content, f.encoding));
+  }
+  return zipBlob(out);
+}
+
+/** Without the original zip (after a reload): the fixed code files and the
+ * notes, in a folder — the assets stay where the user has them. */
+export async function codeOnlyZip(result: FixResultFiles, folder: string): Promise<Blob> {
+  const out = new JSZip();
+  const dir = out.folder(folder)!;
+  for (const f of result.files) dir.file(f.name, encodeText(f.content, f.encoding));
+  return zipBlob(out);
+}
+
+// The zips users fixed in this tab, by the fix's generation id, so its card
+// can rebuild the full resource. Gone after a reload: the card then asks for
+// the zip again.
+const sources = new Map<number, FixSource>();
+
+export function rememberFixSource(generationId: number, source: FixSource): void {
+  if (source.zip) sources.set(generationId, source);
+}
+
+export function fixSourceFor(generationId: number | null): FixSource | null {
+  return generationId === null ? null : sources.get(generationId) ?? null;
+}

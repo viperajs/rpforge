@@ -346,6 +346,29 @@ class RetryLoopTest(unittest.TestCase):
         self.assertIn("compile error", str(caught.exception))
         self.assertEqual(caught.exception.usage["output_tokens"], 5)
 
+    def test_a_retry_call_that_fails_keeps_a_deliverable_first_draft(self):
+        # The first draft only had findings: an API error on the correction call
+        # used to fail (and refund) a build that could have been delivered.
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(side_effect=RuntimeError("overloaded"))) as m:
+            with self.assertLogs("ai_generator", level="ERROR"):
+                out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False,
+                                                           {"output_tokens": 2}, framework="QBCore",
+                                                           description="job"))
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual(out["raw"], INSECURE)
+        self.assertFalse(out["verification"]["retried"])
+        self.assertEqual(out["usage"]["output_tokens"], 2)
+
+    def test_a_retry_call_that_fails_on_broken_code_is_refused_with_the_first_usage(self):
+        with mock.patch.object(ai_generator, "_claude_complete",
+                               mock.AsyncMock(side_effect=RuntimeError("overloaded"))):
+            with self.assertLogs("ai_generator", level="ERROR"):
+                with self.assertRaises(ai_generator.UnusableOutputError) as caught:
+                    run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
+                                                         {"output_tokens": 2}, framework="QBCore", description="job"))
+        self.assertEqual(caught.exception.usage["output_tokens"], 2)
+
     def test_compile_error_fixed_by_retry_delivers(self):
         with mock.patch.object(ai_generator, "_claude_complete",
                                mock.AsyncMock(return_value=(SECURE, False, {}))):

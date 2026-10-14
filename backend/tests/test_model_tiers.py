@@ -11,6 +11,7 @@ Covers:
 Run directly:  python3 tests/test_model_tiers.py
 """
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -25,11 +26,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, get_db
+from models import Base, User, Generation, Purchase, get_db
 from auth import get_current_user
+import admin_metrics
 import model_tiers
 import ai_generator
 import main
+from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT, current_price_cents
+from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, leave, settle, text_of
 
 
 def make_session():
@@ -508,6 +512,103 @@ class ScriptTierEndpointTest(unittest.TestCase):
         self.assertEqual(self.user.credits, 2)  # gate blocked before any call
 
 
+class NonStreamingSpendTest(unittest.TestCase):
+    """The non-streaming /generate/* endpoints record what their Claude calls
+    cost when something unexpected fails after them (2026-10-09). Their
+    `except Exception` path recorded no usage, so a build whose first call and
+    correction retry were billed and whose checks then raised was priced at
+    €0 in /admin/costs and /admin/profit, with stop_reason n/a in its billing
+    line. Never charged either way."""
+
+    RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+                "=== client.lua ===\n", "print('hi')\n"]
+    NO_MANIFEST = ["=== client.lua ===\n", "print('hi')\n"]
+    USAGE = {"input_tokens": 1200, "output_tokens": 6000, "cache_read_input_tokens": 30000,
+             "cache_creation_input_tokens": 5000}
+
+    def setUp(self):
+        self.db = make_session()
+        self.user = User(email="spend-ns@test.io", password_hash="x", credits=5, generations_used=0,
+                         email_verified=True)
+        self.db.add(self.user)
+        self.db.commit()
+        self.db.refresh(self.user)
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.client = TestClient(main.app)
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def stream(self, chunks):
+        return FakeMessageStream(chunks, usage=self.USAGE)
+
+    def post(self, path, payload, client, verify_fails_on=1):
+        real_verify = ai_generator.verify_pipeline.verify
+        runs = []
+
+        async def verify(*args, **kwargs):
+            runs.append(1)
+            if len(runs) == verify_fails_on:
+                raise RuntimeError("verifier bug")
+            return await real_verify(*args, **kwargs)
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                mock.patch.object(ai_generator.verify_pipeline, "verify", verify), \
+                self.assertLogs("rpforge", "INFO") as logs:
+            res = self.client.post(path, json=payload)
+        self.assertEqual(res.status_code, 500, res.text)
+        self.assertIn("No credit was charged", res.json()["detail"])
+        self.assertEqual(client.streams, [])                     # every call was made
+        return [line for line in logs.output if "generation.billed" in line]
+
+    def recorded(self, billed, usage, stop_reason):
+        self.db.refresh(self.user)
+        self.assertEqual(self.user.credits, 5)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertEqual(json.loads(gen.token_usage) if gen.token_usage else None, usage)
+        self.assertEqual(len(billed), 1)
+        self.assertIn(f"stop_reason={stop_reason} ", billed[0])
+        return gen
+
+    def test_script_records_the_first_call_and_the_retry(self):
+        billed = self.post("/generate/script", {"description": "a drug lab", "framework": "QBCore"},
+                           FakeAnthropic(self.stream(self.NO_MANIFEST), self.stream(self.RESOURCE)),
+                           verify_fails_on=2)
+        self.recorded(billed, {k: 2 * v for k, v in self.USAGE.items()}, "end_turn,end_turn")
+
+    def test_script_chat_records_its_call(self):
+        billed = self.post("/generate/script/chat",
+                           {"messages": [{"role": "user", "content": "a drug lab"}], "framework": "QBCore"},
+                           FakeAnthropic(self.stream(self.RESOURCE)))
+        self.recorded(billed, self.USAGE, "end_turn")
+
+    def test_convert_records_its_call(self):
+        code = "local QBCore = exports['qb-core']:GetCoreObject()\nprint('hi')\n"
+        billed = self.post("/generate/convert", {"code": code, "from_framework": "QBCore", "to_framework": "ESX"},
+                           FakeAnthropic(self.stream(self.RESOURCE)))
+        self.recorded(billed, self.USAGE, "end_turn")
+
+    def test_expand_prompt_records_its_call(self):
+        from types import SimpleNamespace
+        response = SimpleNamespace(content=[SimpleNamespace(type="text", text="Framework: QBCore. A drug lab.")],
+                                   stop_reason="end_turn", usage=SimpleNamespace(**self.USAGE))
+        client = SimpleNamespace(messages=SimpleNamespace(create=mock.AsyncMock(return_value=response)))
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
+                mock.patch.object(ai_generator, "_plan_result", side_effect=RuntimeError("planner bug")), \
+                self.assertLogs("rpforge", "INFO") as logs:
+            res = self.client.post("/generate/expand-prompt", json={"idea": "a drug lab", "framework": "QBCore"})
+        self.assertEqual(res.status_code, 500, res.text)
+        billed = [line for line in logs.output if "generation.billed" in line]
+        gen = self.recorded(billed, self.USAGE, "end_turn")
+        self.assertEqual(gen.model, ai_generator.PLAN_MODEL)     # priced by /admin/costs
+
+
 # ─── Admin cost aggregation ───────────────────────────────────────────────────
 
 class AdminCostsTest(unittest.TestCase):
@@ -545,9 +646,260 @@ class AdminCostsTest(unittest.TestCase):
         self.assertEqual(adv["generations"], 1)
         self.assertEqual(adv["successes"], 1)
         self.assertEqual(adv["credits_charged"], 4)
-        # $0.135 real cost (0.02 cache-read + 0.115 output); €1.44 revenue.
+        # $0.135 real cost (0.02 cache-read + 0.115 output).
         self.assertAlmostEqual(adv["usd_cost"], 0.135, places=3)
-        self.assertAlmostEqual(adv["revenue_eur"], 1.44, places=3)  # 4 credits × €0.36 blended
+        # Revenue is credits × the rate the endpoint reports. This pinned
+        # 4 × €0.36 while the rate was a hardcoded constant; the rate is now
+        # derived (and moves when the launch promo ends), so pin the relation.
+        rate = body["price_per_credit_eur"]
+        self.assertAlmostEqual(adv["revenue_eur"], round(4 * rate, 4), places=4)
+        self.assertIn("blended from current list prices", body["price_per_credit_basis"])
+        # The margin is EUR: the USD cost is converted before it is subtracted.
+        self.assertAlmostEqual(adv["gross_margin_eur"],
+                               round(adv["revenue_eur"] - 0.135 * body["usd_to_eur"], 4), places=4)
+
+    def test_fixes_and_screenshot_builds_have_their_own_rows(self):
+        save = main._save_generation
+        db, u = self.db, self.admin
+        save(db, u, "script", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 10_000, "output_tokens": 8_000})                                   # $0.10
+        save(db, u, "fix", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 30_000, "output_tokens": 6_000})                                   # $0.12
+        save(db, u, "fix", {}, {"files": [1]}, credits_cost=2, model="claude-sonnet-5-5",
+             usage={"input_tokens": 120_000, "output_tokens": 16_000})                                 # $0.40
+        save(db, u, "fix", {}, None, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 5_000, "output_tokens": 1_000})                                    # failed $0.02
+        save(db, u, "script", {}, {"files": [1]}, credits_cost=1, model="claude-sonnet-5-5",
+             usage={"input_tokens": 12_000, "output_tokens": 40_000}, image_count=2)                   # $0.424
+        rows = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}
+        self.assertEqual(set(rows), {"standard", "fix:standard", "screenshot:standard"})
+
+        build = rows["standard"]
+        self.assertEqual((build["generations"], build["kind"]), (1, "build"))
+        self.assertAlmostEqual(build["usd_cost"], 0.10, places=4)
+
+        fix = rows["fix:standard"]
+        self.assertEqual((fix["label"], fix["generations"], fix["successes"], fix["failures"]),
+                         ("Fix · Standard", 3, 2, 1))
+        self.assertEqual(fix["credits_charged"], 3)
+        self.assertAlmostEqual(fix["usd_cost"], 0.54, places=4)
+        self.assertAlmostEqual(fix["avg_usd_per_credit"], 0.18, places=4)           # failed run's cost included
+        self.assertAlmostEqual(fix["worst_usd_per_credit"], 0.20, places=4)         # the 2-credit fix
+        self.assertAlmostEqual(fix["worst_eur_per_credit"], 0.20 * admin_metrics.USD_TO_EUR, places=4)
+        self.assertEqual(fix["cost_floor_eur"], 0.30)
+        self.assertFalse(fix["over_floor"])
+
+        shot = rows["screenshot:standard"]
+        self.assertEqual((shot["label"], shot["images"], shot["avg_input_tokens"]),
+                         ("Screenshot builds · Standard", 2, 12_000))
+        self.assertAlmostEqual(shot["worst_usd_per_credit"], 0.424, places=4)
+        self.assertTrue(shot["over_floor"])                                         # €0.36 at $1 = €0.86
+
+    def test_a_fix_over_the_floor_is_flagged(self):
+        main._save_generation(self.db, self.admin, "fix", {}, {"files": [1]}, credits_cost=1,
+                              model="claude-sonnet-5-5", usage={"input_tokens": 120_000, "output_tokens": 16_000})
+        fix = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}["fix:standard"]
+        self.assertAlmostEqual(fix["worst_usd_per_credit"], 0.40, places=4)
+        self.assertTrue(fix["over_floor"])
+        self.assertEqual(fix["worst_generation_id"], self.db.query(Generation).one().id)
+
+    def test_builds_that_failed_or_lost_their_client_count_their_spend(self):
+        # One build broke off mid-call, one was left before its code was
+        # written: neither was charged, both cost what the API reported.
+        model = model_tiers.tier_model("standard")
+        self.admin.credits = 2
+        self.db.commit()
+        pause = asyncio.Event()
+
+        async def run(until=None):
+            trial = main._reserve_credits(self.db, self.admin, 1, tier="standard")
+            body = main._sse_response(ai_generator.stream_generate_script("drug lab", "QBCore", model=model),
+                                      self.db, self.admin.id, "script", {}, 1, fallback_model=model, trial=trial)
+            if until is None:
+                [item async for item in body]
+            else:
+                await leave(body, until, "cancel")
+                pause.set()
+            await settle()
+
+        async def scenario():
+            await run()
+            await run(until=lambda r: text_of(r) != "")
+
+        chunks = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\n", "=== client.lua ===\n", "print(1)\n"]
+        client = FakeAnthropic(FakeMessageStream(chunks, error=RuntimeError("overloaded mid-stream")),
+                               FakeMessageStream(chunks, pause=pause))
+        # Its own loop: asyncio.run would leave none behind for the get_event_loop() tests.
+        loop = asyncio.new_event_loop()
+        try:
+            with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+                loop.run_until_complete(scenario())
+        finally:
+            loop.close()
+        std = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}["standard"]
+        self.assertEqual((std["generations"], std["failures"], std["credits_charged"]), (2, 2, 0))
+        self.assertEqual(std["input_tokens"], 2 * START_USAGE["input_tokens"])
+        self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
+        self.assertGreater(std["usd_cost"], 0)
+
+    def test_prompt_builder_calls_have_a_row_of_their_own(self):
+        # The old Prompt Builder (type script_prompt) runs on the planner's
+        # Sonnet 4.6, which LEGACY_MODEL_TIERS maps to Standard for old builds:
+        # it was counted, and averaged, as a Standard build.
+        rows = {r["tier"]: r for r in admin_metrics.cost_table([
+            (1, "script", "claude-sonnet-5-5", {"output_tokens": 10_000}, 1, False, 0),          # $0.10
+            (2, "script_prompt", "claude-sonnet-4-6", {"output_tokens": 2_500}, 1, False, 0),    # $0.0375
+            (3, "script_prompt", "claude-sonnet-4-6", {"output_tokens": 1_000}, 0, True, 0),     # $0.015
+            (4, "chat_plan", "claude-sonnet-4-6", {"output_tokens": 2_000}, 0, False, 0),        # $0.03
+        ], 0.36)}
+        self.assertEqual(set(rows), {"standard", "script_prompt", "chat_plan"})
+        std = rows["standard"]
+        self.assertEqual((std["generations"], std["credits_charged"], std["base_tier"]), (1, 1, "standard"))
+        self.assertAlmostEqual(std["usd_cost"], 0.10, places=4)
+        prompt = rows["script_prompt"]
+        self.assertEqual((prompt["label"], prompt["kind"], prompt["base_tier"]),
+                         ("Prompt Builder (legacy)", "prompt", None))
+        self.assertEqual((prompt["successes"], prompt["failures"], prompt["credits_charged"]), (1, 1, 1))
+        self.assertAlmostEqual(prompt["usd_cost"], 0.0525, places=4)
+        self.assertIsNone(rows["chat_plan"]["base_tier"])                # free plans are no tier either
+
+    def test_gross_margin_converts_the_usd_cost(self):
+        # Revenue is EUR, Anthropic bills USD: €4 − $2 at $1 = €0.50 is €3,
+        # where subtracting the USD figure as if it were EUR said €2.
+        rows = [(1, "script", "claude-opus-4-8", {"output_tokens": 80_000}, 4, False, 0)]  # $2.00
+        [row] = admin_metrics.cost_table(rows, 1.0, usd_to_eur=0.5)
+        self.assertAlmostEqual(row["usd_cost"], 2.0, places=4)
+        self.assertEqual(row["revenue_eur"], 4.0)
+        self.assertAlmostEqual(row["gross_margin_eur"], 3.0, places=4)
+
+
+class PerCreditRateTest(unittest.TestCase):
+    """/admin/costs priced every charged credit at a hardcoded €0.36 (the old
+    Builder rate). Real gross per credit is €0.307–0.349 at launch prices and
+    €0.367–0.499 at regular ones, and a launch bonus dilutes it further, so the
+    revenue and margin it showed were off in whichever direction the price mix
+    went. The rate is now what paid purchases really brought in per credit."""
+
+    def setUp(self):
+        self.db = make_session()
+
+    def _paid(self, pid, pack, credits, amount, granted, status="paid"):
+        self.db.add(Purchase(id=pid, user_id=1, pack=pack, credits_purchased=credits,
+                             amount=amount, currency="eur", payment_status=status,
+                             credits_granted=granted, bonus_credits=max(granted - credits, 0)))
+        self.db.commit()
+
+    def test_falls_back_to_current_list_prices_when_nothing_is_paid(self):
+        rate, basis = main._price_per_credit_eur(self.db)
+        expected = sum(current_price_cents(k) / 100 / p["credits"]
+                       for k, p in CREDIT_PACKS.items()) / len(CREDIT_PACKS)
+        self.assertAlmostEqual(rate, round(expected, 4), places=4)
+        self.assertIn("no paid purchases yet", basis)
+
+    def test_uses_what_was_actually_charged(self):
+        self._paid("p1", "studio", 150, 4599, 150)          # launch Studio
+        self._paid("p2", "starter", 10, 499, 10)            # regular Starter
+        rate, basis = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round((45.99 + 4.99) / 160, 4), places=4)
+        self.assertIn("realised", basis)
+
+    def test_launch_bonus_credits_dilute_the_rate(self):
+        # 10 paid credits + 3 bonus = 13 granted for €3.49: the bonus brings in
+        # nothing, so the realised rate drops below the list price per credit.
+        self._paid("p3", "starter", 10, 349, 13)
+        rate, _ = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round(3.49 / 13, 4), places=4)
+        self.assertLess(rate, COST_FLOOR_PER_CREDIT)
+
+    def test_unpaid_purchases_are_ignored(self):
+        self._paid("p4", "studio", 150, 4599, 150)
+        self._paid("p5", "builder", 50, 1599, 0, status="pending")
+        rate, _ = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round(45.99 / 150, 4), places=4)
+
+    def test_the_old_hardcoded_rate_is_gone(self):
+        self.assertFalse(hasattr(main, "_PRICE_PER_CREDIT_EUR"))
+
+
+# ─── Fix my script: prices, budgets and the retry's cost guard ────────────────
+
+class FixPricingTest(unittest.TestCase):
+    """Fix prices live in model_tiers (2026-10-08): Standard 1 credit up to
+    60 KB of code and 2 up to 250 KB, RPForge 2.0 4 / 6. Advanced has no fix."""
+
+    def test_brackets(self):
+        cases = {("standard", 0): 1, ("standard", 60_000): 1, ("standard", 60_001): 2,
+                 ("standard", 250_000): 2, ("pro", 1): 4, ("pro", 60_000): 4,
+                 ("pro", 60_001): 6, ("pro", 250_000): 6}
+        for (tier, size), credits in cases.items():
+            self.assertEqual(model_tiers.fix_credits(tier, size), credits, (tier, size))
+
+    def test_over_the_cap_or_no_fix_tier_raises(self):
+        self.assertEqual(model_tiers.FIX_MAX_CODE_BYTES, 250_000)
+        for tier, size in (("standard", 250_001), ("pro", 10**7), ("advanced", 10),
+                           ("", 10), ("premium", 10), ("standard", -1)):
+            with self.assertRaises(ValueError, msg=(tier, size)):
+                model_tiers.fix_credits(tier, size)
+
+    def test_fix_tiers_and_their_models(self):
+        self.assertEqual(model_tiers.fix_tier_keys(), ("standard", "pro"))
+        self.assertEqual(model_tiers.fix_brackets("standard"),
+                         [{"max_bytes": 60_000, "credits": 1}, {"max_bytes": 250_000, "credits": 2}])
+        self.assertEqual(model_tiers.fix_brackets("pro"),
+                         [{"max_bytes": 60_000, "credits": 4}, {"max_bytes": 250_000, "credits": 6}])
+        self.assertEqual(model_tiers.fix_brackets("advanced"), [])
+        self.assertEqual(model_tiers.fix_max_tokens("standard"), 16384)
+        self.assertEqual(model_tiers.fix_max_tokens("pro"), 49152)
+
+    def test_catalog_exposes_fix_prices(self):
+        catalog = TestClient(main.app).get("/models/tiers").json()
+        self.assertEqual(catalog["standard"]["fix"], model_tiers.fix_brackets("standard"))
+        self.assertEqual(catalog["pro"]["fix"], model_tiers.fix_brackets("pro"))
+        self.assertIsNone(catalog["advanced"]["fix"])
+        self.assertEqual(catalog["standard"]["credits"], 1)        # the build price is untouched
+
+
+class FixRetryGuardTest(unittest.TestCase):
+    """The one correction retry of a fix runs only with an output budget that
+    keeps the whole generation under credits × COST_FLOOR_PER_CREDIT."""
+
+    def _first(self, tier, code_bytes, output):
+        system = model_tiers.FIX_SYSTEM_PROMPT_MAX_BYTES / model_tiers.FIX_BYTES_PER_TOKEN
+        request = model_tiers.fix_request_tokens(code_bytes)
+        return {"input_tokens": int(request), "output_tokens": output,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": int(system)}
+
+    def test_retry_never_pushes_a_fix_over_its_limit(self):
+        for tier in model_tiers.fix_tier_keys():
+            model = model_tiers.tier_model(tier)
+            price = model_tiers.PRICING[model]
+            for row in model_tiers.fix_brackets(tier):
+                limit = row["credits"] * 0.30 / 0.86
+                for output in range(500, model_tiers.fix_max_tokens(tier) + 1, 500):
+                    usage = self._first(tier, row["max_bytes"], output)
+                    spent = model_tiers.usage_cost_usd(model, usage)
+                    retry = model_tiers.fix_retry_max_tokens(tier, limit, spent, usage)
+                    if retry is None:
+                        continue
+                    retry_input = (usage["input_tokens"] + usage["cache_creation_input_tokens"]
+                                   + output + model_tiers.FIX_RETRY_PROMPT_TOKENS)
+                    total = spent + (retry_input * price["input"] + retry * price["output"]) / 1e6
+                    self.assertLessEqual(total, limit + 1e-9, (tier, row, output))
+                    self.assertGreaterEqual(retry, output, (tier, row, output))
+                    self.assertLessEqual(output + retry, model_tiers.fix_max_tokens(tier))
+
+    def test_small_first_answer_gets_a_retry(self):
+        usage = self._first("standard", 20_000, 3000)
+        spent = model_tiers.usage_cost_usd("claude-sonnet-5-5", usage)
+        self.assertIsNotNone(model_tiers.fix_retry_max_tokens("standard", 0.30 / 0.86, spent, usage))
+
+    def test_no_retry_once_the_money_is_spent(self):
+        usage = self._first("standard", 60_000, 9000)
+        self.assertIsNone(model_tiers.fix_retry_max_tokens("standard", 0.30 / 0.86, 0.34, usage))
+
+    def test_no_retry_when_the_rest_of_the_budget_is_smaller_than_the_first_answer(self):
+        usage = self._first("pro", 1000, 30_000)
+        self.assertIsNone(model_tiers.fix_retry_max_tokens("pro", 100.0, 0.0, usage))
 
 
 if __name__ == "__main__":

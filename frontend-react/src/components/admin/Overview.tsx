@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import Icon from '../Icon';
 import Spinner from '../Spinner';
@@ -7,7 +7,7 @@ import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from 
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
 import type { Overview as OverviewData, OverviewPeriod, TierCostRow } from '../../lib/admin';
-import { eur, num, pct, share } from '../../lib/adminFormat';
+import { eur, num, pct, share, tierSubParts } from '../../lib/adminFormat';
 
 type PeriodKey = OverviewPeriod['key'];
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -163,7 +163,7 @@ function Charts({ data }: { data: OverviewData }) {
       </div>
       <ChartCard
         title="Generations per day, by tier"
-        hint="Paid generations delivered each day — builds, updates and conversions — by model tier. Failed runs and free plans are not counted here."
+        hint="Paid generations delivered each day — builds, updates, conversions and fixes — by model tier. Failed runs and free plans are not counted here."
         legend={<Legend items={tiers.map((s) => ({ label: s.label, color: s.color }))} />}
         chart={<StackedColumns days={days} series={tiers} format={count} label={`Generations per day by tier, last ${data.days} days`} />}
         table={<DayTable days={days} columns={[
@@ -173,7 +173,7 @@ function Charts({ data }: { data: OverviewData }) {
       />
       <ChartCard
         title="Outcomes"
-        hint="Every build and conversion attempt. After retry: the first answer had errors and the one automatic correction fixed it. Failed runs were never charged."
+        hint="Every build, conversion and fix attempt. After retry: the first answer had errors and the one automatic correction fixed it. Failed runs were never charged."
         note={<>
           Failed {share(r.failure_rate)} ({num(r.failed)} of {num(r.attempts)}) · needed the retry {share(r.retry_rate)} ({num(r.retried)} of {num(r.delivered)} delivered)
         </>}
@@ -272,9 +272,9 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               {head('Failed', 'Attempts that failed and were not charged. Their API cost is still in the average.')}
               {head('Average', 'Everything this tier cost — paid runs, failed runs and the plan calls before them — divided by the paid generations.')}
               {head('Worst case', 'The most expensive single paid generation: its own cost plus the free plan calls that led to it.')}
-              {head('Per credit', "The worst case divided by the tier's price in credits.")}
-              {head('Limit', 'The worst case turns red past this. Standard: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0: €1.20 per generation. Advanced has none.')}
-              {head('Ceiling', "The most one generation can cost in output tokens: both attempts using the tier's whole token limit, plus one plan call. Input tokens come on top.")}
+              {head('Per credit', 'The worst case divided by the credits it was charged (a fix costs more credits for more code).')}
+              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0 builds: €1.20 per generation. Advanced has none. Screenshot builds use their tier\'s limit.')}
+              {head('Ceiling', "The most one generation can cost in output tokens: the tier's whole output budget (shared by the first try and the correction), plus one plan call. Input tokens come on top.")}
             </tr>
           </thead>
           <tbody>
@@ -282,7 +282,13 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               <tr key={t.tier} className={t.over_limit ? 'is-alert' : undefined}>
                 <td>
                   <div className="cell-strong">{t.label}</div>
-                  <div className="sub mono-id whitespace-nowrap">{t.model} · {t.credits} credit{t.credits === 1 ? '' : 's'}</div>
+                  {/* Each part stays whole; the line wraps between them (a no-break
+                      space keeps the dot with the part before it). */}
+                  <div className="sub mono-id">
+                    {tierSubParts(t).map((part, i) => (
+                      <Fragment key={i}>{i > 0 && '\u00a0· '}<span className="whitespace-nowrap">{part}</span></Fragment>
+                    ))}
+                  </div>
                 </td>
                 <td className="num">{num(t.generations)}</td>
                 <td className="num">{num(t.failed)}</td>

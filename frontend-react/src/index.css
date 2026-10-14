@@ -627,7 +627,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 
 /* Input bar */
 .chat-composer-wrap { padding: 0 16px 10px; }
-.chat-composer { max-width: 800px; margin: 0 auto; padding: 10px 12px; border-radius: 18px; border: 1px solid var(--line-strong); background: #101017; }
+.chat-composer { position: relative; max-width: 800px; margin: 0 auto; padding: 10px 12px; border-radius: 18px; border: 1px solid var(--line-strong); background: #101017; }
 .chat-composer:focus-within { border-color: rgba(249, 115, 22, 0.4); }
 .composer-summary { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 4px; font-size: 0.8rem; color: var(--muted); }
 .composer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
@@ -659,8 +659,52 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .chat-warning { margin-top: 6px; font-size: 0.75rem; color: #fcd34d; }
 .chat-hint { margin-top: 6px; font-size: 0.72rem; color: var(--subtle); }
 
+/* Screenshot → script (2026-10-08): thumbnails in the composer and on sent
+   messages. Fix my script: the request bubble, the error box, the summary and
+   the per-file diff. */
+.chat-shots { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.chat-shots-sent { margin: 2px 0 8px; }
+.chat-shot { position: relative; display: flex; align-items: center; justify-content: center; width: 96px; height: 64px; overflow: hidden; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface-2); }
+.chat-shot img { width: 100%; height: 100%; object-fit: cover; }
+.chat-shot a { display: block; width: 100%; height: 100%; }
+.chat-shot.is-uploading img { opacity: 0.45; }
+.chat-shot.is-uploading::after, .chat-shot.is-preparing::after { content: ''; position: absolute; width: 18px; height: 18px; border-radius: 9999px; border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: var(--accent); animation: chat-spin 0.8s linear infinite; }
+@keyframes chat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chat-shot.is-uploading::after, .chat-shot.is-preparing::after { animation: none; } }
+/* The size of what is uploaded (the shrunk copy when the picture was too big). */
+.chat-shot-size { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 6px; background: rgba(0, 0, 0, 0.68); color: #f4f4f5; font-size: 0.62rem; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+/* A file dragged over the composer in Generate mode. */
+.chat-composer.is-dropping { border-color: var(--accent); }
+.chat-drop-hint { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border-radius: inherit; border: 2px dashed var(--accent); background: rgba(16, 16, 23, 0.92); color: #fed7aa; font-size: 0.9rem; font-weight: 500; text-align: center; pointer-events: none; }
+.chat-shot.is-gone { flex-direction: column; gap: 2px; font-size: 0.68rem; color: var(--subtle); }
+.chat-shot-loading { width: 100%; height: 100%; background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); }
+.chat-shot-remove { position: absolute; top: 3px; right: 3px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 9999px; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 0.75rem; }
+.chat-shot-remove:hover { background: rgba(0, 0, 0, 0.9); }
+.chat-error-input { font-size: 0.72rem; }
+.chat-fix-request { min-width: min(100%, 320px); }
+.chat-error-pre { margin-top: 8px; max-height: 9.5em; overflow: auto; padding: 8px 10px; border-radius: 10px; background: #0a0a0f; border: 1px solid var(--line); font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; line-height: 1.5; color: #fca5a5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fix-reattach { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 0.82rem; color: #fed7aa; }
+.fix-summary { display: grid; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 0.875rem; color: #d1d5db; }
+.fix-summary h4 { margin-bottom: 4px; font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.fix-summary ul { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; list-style: disc; }
+.fix-summary li { overflow-wrap: anywhere; }
+@media (min-width: 768px) { .fix-summary { grid-template-columns: 1fr 1fr; } }
+.fix-file .chat-code-head .mini-seg { width: auto; }
+.diff-view { max-height: 520px; overflow: auto; margin: 0; padding: 10px 0; background: #111827; font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 0.75rem; line-height: 1.55; }
+.diff-view span { display: block; padding: 0 14px; white-space: pre; }
+.diff-add { background: rgba(52, 211, 153, 0.12); color: #a7f3d0; }
+.diff-del { background: rgba(239, 68, 68, 0.12); color: #fca5a5; }
+.diff-hunk { color: #93c5fd; background: rgba(59, 130, 246, 0.08); }
+.diff-file { color: var(--subtle); }
+.diff-ctx { color: #9ca3af; }
+.diff-count { font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; }
+.diff-count-add { color: #34d399; }
+.diff-count-del { color: #f87171; }
+
 @media (pointer: coarse) {
   .fw-chip, .mini-seg button, .mode-toggle button, .composer-summary, .chat-search, .chat-conv-title { min-height: 44px; }
+  .chat-shot { width: 132px; height: 88px; }
+  .chat-shot-remove { width: 44px; height: 44px; top: 0; right: 0; border-radius: 0 10px 0 10px; }
 }
 @media (min-width: 768px) {
   .composer-summary { display: none; }

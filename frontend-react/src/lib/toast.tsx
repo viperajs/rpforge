@@ -2,6 +2,7 @@ import Icon from '../components/Icon';
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { trackEvent } from './presence';
+import { toastStackClasses } from './frame';
 
 type ToastType = 'success' | 'error' | 'info';
 interface Toast {
@@ -11,7 +12,10 @@ interface Toast {
 }
 
 interface ToastContextValue {
-  show: (message: string, type?: ToastType) => void;
+  /** `log`: what an error toast records in the admin visit journey instead of
+   * `message`, when the message carries the user's own content (a file name,
+   * an email) — that journey takes fixed labels and our own messages only. */
+  show: (message: string, type?: ToastType, log?: string) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | undefined>(undefined);
@@ -26,9 +30,9 @@ const BG: Record<ToastType, string> = {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const show = useCallback((message: string, type: ToastType = 'info') => {
+  const show = useCallback((message: string, type: ToastType = 'info', log?: string) => {
     // Errors the visitor saw feed the admin panel's visit journeys.
-    if (type === 'error') trackEvent('error', message);
+    if (type === 'error') trackEvent('error', log ?? message);
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, message, type }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
@@ -37,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ show }}>
       {children}
-      <div className="fixed bottom-6 right-6 z-[9999] flex flex-col gap-2 max-w-sm">
+      <div className={toastStackClasses}>
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div

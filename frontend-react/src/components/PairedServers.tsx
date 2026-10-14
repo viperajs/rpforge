@@ -6,6 +6,7 @@ import {
   listServers, createPairCode, revokeServer, isOnline, lastSeenLabel, companionDownloadUrl,
   type PairedServer,
 } from '../lib/deploy';
+import { newlyPaired, pairingPollDelay } from '../lib/pairing';
 
 /**
  * Settings section: manage the servers the rpforge_deploy companion has paired
@@ -19,12 +20,45 @@ export default function PairedServers() {
   const [pairing, setPairing] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const [expiresIn, setExpiresIn] = useState<number>(10);
+  // The latest code issued: when, for how long, and the list as it stood then.
+  const [issued, setIssued] = useState<{ at: number; minutes: number; before: PairedServer[] | null } | null>(null);
 
   async function refresh() {
     try { setServers(await listServers()); }
     catch { setServers([]); }
   }
   useEffect(() => { refresh(); }, []);
+
+  // The companion pairs from the game server, so nothing tells this page:
+  // re-read the list while the code can still be used (also after Done), and
+  // once a server that was not there before is in it, say so and close the
+  // modal so the list shows it.
+  useEffect(() => {
+    if (!issued) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const next = () => {
+      const delay = pairingPollDelay({ issuedAt: issued.at, expiresInMinutes: issued.minutes, now: Date.now() });
+      if (delay === null) return;
+      timer = window.setTimeout(async () => {
+        try {
+          const list = await listServers();
+          if (stopped) return;
+          setServers(list);
+          const paired = newlyPaired(issued.before, list);
+          if (paired.length) {
+            setIssued(null);
+            setModalOpen(false);
+            show(`Server "${paired[0].name}" paired.`, 'success');
+            return;
+          }
+        } catch { /* try again on the next tick */ }
+        if (!stopped) next();
+      }, delay);
+    };
+    next();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [issued]);
 
   function openPairingModal() {
     setCode(null);
@@ -33,12 +67,14 @@ export default function PairedServers() {
 
   function closePairingModal() {
     setModalOpen(false);
+    refresh();
   }
 
   async function pair() {
     setPairing(true);
     try {
       const r = await createPairCode();
+      setIssued({ at: Date.now(), minutes: r.expires_in_minutes, before: servers });
       setCode(r.code);
       setExpiresIn(r.expires_in_minutes);
     } catch (e: any) {

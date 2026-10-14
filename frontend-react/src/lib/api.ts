@@ -1,5 +1,6 @@
+// `?.`: node's test runner imports this file without Vite's env.
 export const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
+  (import.meta.env?.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
 
 /**
  * The API is hosted on a platform that spins the instance down when idle, so
@@ -49,6 +50,20 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** FastAPI's own 422 lists what the request's schema refused, each item with
+ * the input it refused: its sentences only. The whole list once became the
+ * message, an edited plan and all, shown as a chat turn's error and logged as
+ * its label. */
+function validationMessage(detail: any[]): string {
+  const why = detail
+    .filter((d) => typeof d?.msg === 'string')
+    .map((d) => {
+      const field = Array.isArray(d.loc) ? d.loc[d.loc.length - 1] : null;
+      return typeof field === 'string' && field !== 'body' ? `${d.msg} (${field})` : d.msg;
+    });
+  return why.length ? `The request was refused: ${why.join('; ')}.` : '';
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   let body: any = null;
   try {
@@ -59,6 +74,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
   if (!res.ok) {
     const message =
+      (Array.isArray(body?.detail) && validationMessage(body.detail)) ||
       (body && (body.detail?.message || body.detail)) ||
       body?.message ||
       `Request failed (${res.status})`;
@@ -98,10 +114,10 @@ export async function apiFetchForm<T = any>(path: string, formData: FormData): P
 }
 
 /** One event from an SSE stream endpoint — `type` plus whatever fields that
- * event carries (chunk: text; file_start: name/index/total; done:
- * generation_id/result; error: message). */
+ * event carries (chunk: text; file_start: name/index/total; committed: none,
+ * the code is written; done: generation_id/result; error: message). */
 export interface SSEEvent {
-  type: 'chunk' | 'file_start' | 'done' | 'error';
+  type: 'chunk' | 'file_start' | 'committed' | 'done' | 'error';
   [key: string]: any;
 }
 
@@ -110,8 +126,10 @@ export interface SSEEvent {
  * header — so this reads the fetch body stream directly and splits it on the
  * SSE '\n\n' event boundary. A non-2xx response (e.g. 402 insufficient credits,
  * returned before the stream ever opens) is surfaced as an ApiError exactly
- * like apiFetch, not as a stream event. */
-export async function* streamSSE(path: string, body: any): AsyncGenerator<SSEEvent> {
+ * like apiFetch, not as a stream event. `onOpen` runs once the server has
+ * answered 200 — it has the request then, even if the connection breaks
+ * before the first event (a network error, not an ApiError). */
+export async function* streamSSE(path: string, body: any, onOpen?: () => void): AsyncGenerator<SSEEvent> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -122,6 +140,7 @@ export async function* streamSSE(path: string, body: any): AsyncGenerator<SSEEve
     await handleResponse(res); // always throws for a non-ok response
     return;
   }
+  onOpen?.();
   if (!res.body) return;
 
   const reader = res.body.getReader();

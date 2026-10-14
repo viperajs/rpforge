@@ -39,6 +39,9 @@ test('buildCsp: scripts by hash and named origin only, the API in connect-src', 
   assert.deepEqual(d['base-uri'], ["'self'"]);
   assert.ok(d['frame-src'].includes('https://accounts.google.com/gsi/'));
   assert.equal(d['frame-ancestors'], undefined);   // ignored in a <meta>; sent as a header (vercel.json)
+  // Screenshots are shown from object URLs: the composer's shrunk copy, and a
+  // sent one fetched with the login header (src/lib/imageApi.ts).
+  assert.ok(d['img-src'].includes('blob:'));
 });
 
 test('injectCsp: the meta right after the charset, before every script', () => {

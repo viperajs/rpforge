@@ -1,0 +1,4 @@
+[ script:qb-broken-shop] Error parsing script @qb-broken-shop/client.lua in resource qb-broken-shop: @qb-broken-shop/client.lua:16: unexpected symbol near ')'
+[ script:qb-broken-shop] Failed to load script client.lua.
+[ script:qb-broken-shop] SCRIPT ERROR: @qb-broken-shop/server.lua:1: No such export GetCoreObjects in resource qb-core
+[ script:qb-broken-shop] > fn (@qb-broken-shop/server.lua:1)

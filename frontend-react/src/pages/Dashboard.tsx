@@ -10,18 +10,20 @@ import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
 import FilesCard from '../components/chat/FilesCard';
+import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
+import { fetchAllPages } from '../lib/history';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { GenerationFeedback } from '../lib/feedback';
 import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />,
-  script: <Icon name="code" />, convert: <Icon name="convert" />, from_prompt: <Icon name="sparkles" />,
+  script: <Icon name="code" />, convert: <Icon name="convert" />, fix: <Icon name="wrench" />, from_prompt: <Icon name="sparkles" />,
   script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />,
 };
 const TYPE_LABELS: Record<string, string> = {
-  lore: 'Gang lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Conversion',
+  lore: 'Gang lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Conversion', fix: 'Fix',
   from_prompt: 'AI generated', script_prompt: 'Script prompt', chat_plan: 'Plan',
 };
 // Older generations load a page at a time ("Show more").
@@ -34,7 +36,8 @@ export default function Dashboard() {
   const t = useT();
   const { token, user } = useAuth();
   const { show } = useToast();
-  const { hash } = useLocation();
+  const location = useLocation();
+  const { hash } = location;
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const { credits, trial } = useCredits();
@@ -42,6 +45,7 @@ export default function Dashboard() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<Generation | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!token) { setLoading(false); return; }
@@ -52,10 +56,23 @@ export default function Dashboard() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  // "My scripts" in the account menu links to #history.
+  // A link inside the detail modal that stays on this page (Deploy to Server's
+  // "Pair one →" to #servers) does not remount it: close the modal, or it covers
+  // the section the link points at. Keyed on the navigation, not the hash — from
+  // /dashboard#servers that link is a replace to the same URL.
+  useEffect(() => { setDetail(null); }, [location.key]);
+
+  // "My scripts" in the account menu links to #history. Scrolled two frames
+  // later: the phone drawer that link sits in closes on the same navigation
+  // and, being in the page's flow, moved the target by its own height mid-scroll.
   useEffect(() => {
-    if (hash && !loading) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [hash, loading]);
+    if (!hash || loading) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() =>
+        document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.key, hash, loading]);
 
   async function loadMore() {
     try {
@@ -102,8 +119,21 @@ export default function Dashboard() {
     );
   }
 
-  function exportAll(format: 'txt' | 'json') {
-    const gens = (history || []).filter((g) => g.output);
+  // Every generation, not just the pages the list has loaded: the files say
+  // "all". Read in the list's own page size — each row carries its files.
+  async function exportAll(format: 'txt' | 'json') {
+    setExporting(true);
+    let all: Generation[];
+    try {
+      all = await fetchAllPages((offset, limit) =>
+        apiFetch<Generation[]>(`/user/generations?limit=${limit}&offset=${offset}`), HISTORY_PAGE);
+    } catch {
+      show("Couldn't read your history, so nothing was exported — try again.", 'error');
+      return;
+    } finally {
+      setExporting(false);
+    }
+    const gens = all.filter((g) => g.output);
     if (!gens.length) { show('No successful generations to export.', 'info'); return; }
     if (format === 'json') {
       downloadFile(JSON.stringify(gens.map((g) => g.output), null, 2), 'rpforge_all.json', 'application/json');
@@ -168,8 +198,8 @@ export default function Dashboard() {
             <p className="text-xs text-subtle mt-0.5">Every script and conversion, newest first. Chats keep the full conversation.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => exportAll('txt')} className="btn-ghost">Export TXT</button>
-            <button onClick={() => exportAll('json')} className="btn-ghost">Export JSON</button>
+            <button onClick={() => exportAll('txt')} disabled={exporting} className="btn-ghost">Export TXT</button>
+            <button onClick={() => exportAll('json')} disabled={exporting} className="btn-ghost">Export JSON</button>
           </div>
         </div>
 
@@ -288,7 +318,23 @@ function DetailModal({ gen, onClose, onFeedbackSaved }: {
           <button onClick={onClose} aria-label="Close" className="icon-btn flex-shrink-0"><Icon name="close" /></button>
         </div>
 
-        {files.length > 0 && (
+        {files.length > 0 && gen.type === 'fix' && (
+          <FixCard
+            files={files}
+            title={result.title || ''}
+            generationId={gen.id}
+            framework={result.framework}
+            resourceName={gen.resource_name}
+            fix={{ summary: result.summary ?? null, changes: result.changes ?? null,
+              unchanged_count: result.unchanged_count ?? null, other_files_count: result.other_files_count ?? null,
+              source_name: result.source_name ?? null, notes_file: result.notes_file ?? null }}
+            verification={result.verification}
+            feedback={gen.feedback}
+            onFeedbackSaved={(fb) => onFeedbackSaved(gen.id, fb)}
+          />
+        )}
+
+        {files.length > 0 && gen.type !== 'fix' && (
           <FilesCard
             files={files}
             title={result.title || ''}

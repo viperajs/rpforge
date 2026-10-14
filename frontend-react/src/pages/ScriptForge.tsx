@@ -6,7 +6,7 @@ import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
-import Composer, { type ComposerMode } from '../components/chat/Composer';
+import Composer, { type ComposerMode, type FixTurn } from '../components/chat/Composer';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
 import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
@@ -19,9 +19,14 @@ import {
   type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { rememberFixSource, type FixSource } from '../lib/fix';
+import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import {
-  EXAMPLES, SCRIPT_TIERS, creditsText, errorMessage, readLastFramework, saveLastFramework,
-  usePlanStatus, useTiers,
+  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
+} from '../lib/turn';
+import {
+  SCRIPT_TIERS, activePlanId, creditsText, emptyState, errorMessage, planControls, planTurn, readLastFramework,
+  saveLastFramework, usePlanStatus, useTiers,
 } from '../lib/scriptforge';
 
 type Tier = (typeof SCRIPT_TIERS)[number];
@@ -29,9 +34,6 @@ type Tier = (typeof SCRIPT_TIERS)[number];
 // How often a thread with a build still running elsewhere (another tab, or
 // started before the page was left) is re-read until the build lands.
 const RUNNING_POLL_MS = 4000;
-
-/** `trialOnly`: the user has trial credits, but this tier can't take them. */
-interface Shortfall { required: number; balance: number; trialOnly: boolean }
 
 const asTier = (t: string): Tier => ((SCRIPT_TIERS as readonly string[]).includes(t) ? t as Tier : 'standard');
 
@@ -47,7 +49,7 @@ export default function ScriptForge() {
   const { credits, trial } = useCredits();
   const { tiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
   const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
-  const { live, queue, reset: resetLive } = useLiveStream();
+  const { live, queue, reset: resetLive, markWritten } = useLiveStream();
   const [params, setParams] = useSearchParams();
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -61,12 +63,13 @@ export default function ScriptForge() {
   const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
   const [tier, setTier] = useState<Tier>('standard');
   const [planOn, setPlanOn] = useState(false);
-  // The mode lives in the URL (?mode=convert), so the navbar can tell
-  // ScriptForge and Convert apart and a reload keeps it.
-  const mode: ComposerMode = params.get('mode') === 'convert' ? 'convert' : 'build';
+  // The mode lives in the URL (?mode=convert, ?mode=fix), so the navbar can
+  // tell ScriptForge, Convert and Fix apart and a reload keeps it.
+  const urlMode = params.get('mode');
+  const mode: ComposerMode = urlMode === 'convert' || urlMode === 'fix' ? urlMode : 'build';
   const setMode = useCallback((next: ComposerMode) => {
     const q = new URLSearchParams(window.location.search);
-    if (next === 'convert') q.set('mode', 'convert'); else q.delete('mode');
+    if (next === 'build') q.delete('mode'); else q.set('mode', next);
     setParams(q, { replace: true });
   }, [setParams]);
   const [text, setText] = useState('');
@@ -83,15 +86,23 @@ export default function ScriptForge() {
   const activeIdRef = useRef<number | null>(null);
   // Synchronous double-submit guard for the moment before `streamKind` renders.
   const inFlight = useRef(false);
+  // The active plan as the user is editing it, if they changed it: a change
+  // typed with Plan on revises it (lib/plan.ts planTurn).
+  const planEdit = useRef<string | undefined>(undefined);
+  const onPlanEdit = useCallback((edited?: string) => { planEdit.current = edited; }, []);
 
   const running = messages.some((m) => m.kind === 'pending');
   const hasBuild = messages.some((m) => m.kind === 'build');
+  const hasFix = messages.some((m) => m.kind === 'fix_request');
   const cost = tiers?.[tier]?.credits ?? null;
   const trialOk = !!tiers?.[tier]?.trial;
   const outOfCredits = !!token && credits === 0 && !trial;
   const short = !!token && credits !== null && cost !== null && !covers(credits, trial, cost, trialOk);
   const switchTo = short && tiers ? affordableTier(
     Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k]).map((k) => [k, tiers[k]])), credits, trial) : null;
+  const controls = planControls({
+    busy, running, priced: cost !== null, short, mode, planOn, planWaiting: activePlanId(messages) !== null,
+  });
 
   useEffect(() => { saveLastFramework(framework); }, [framework]);
 
@@ -195,15 +206,17 @@ export default function ScriptForge() {
   }
 
   /** Runs one turn. Resolves true once the server accepted it (the stream
-   * opened) — false tells the Composer to give the user their input back. */
+   * opened, even if the connection broke after that: the server has the
+   * message and its screenshots) — false tells the Composer to give the user
+   * their input back. */
   async function run(body: Omit<SendBody, 'framework' | 'model'> & { model?: string },
-    opts: { userText?: string; cost: number; trialOk: boolean; label: string }): Promise<boolean> {
+    opts: { userText?: string; userMessage?: ChatMessage; cost: number; trialOk: boolean; label: string;
+      fixSource?: FixSource }): Promise<boolean> {
     const { label } = opts;
     if (!token) { trackEvent('action', `${label}: asked to sign up`); setAuthMode('register'); return false; }
     if (opts.cost > 0 && credits !== null && !covers(credits, trial, opts.cost, opts.trialOk)) {
-      const trialOnly = !opts.trialOk && trial !== null;
       trackEvent('action', `${label}: showed credit packs (costs ${opts.cost}, has ${credits})`);
-      setShortfall({ required: opts.cost, balance: credits, trialOnly });
+      setShortfall(shortfallFor(opts.cost, credits, trial?.credits ?? 0, opts.trialOk));
       return false;
     }
     if (inFlight.current) return false;
@@ -215,6 +228,7 @@ export default function ScriptForge() {
     setStreamKind(body.action);
 
     let id: number;
+    const created = activeIdRef.current === null;
     try {
       id = activeIdRef.current ?? (await createConversation(framework, tier)).id;
     } catch (e) {
@@ -225,58 +239,120 @@ export default function ScriptForge() {
     }
     if (activeIdRef.current === null) setActive(id);
 
-    if (opts.userText) setMessages((m) => [...m, localMessage('user', 'text', opts.userText!)]);
+    // What the thread held before this turn: anything new the server writes
+    // in it is this turn's (see turnNotice).
+    const knownIds = new Set(messages.map((m) => m.id));
+    const shown = opts.userMessage ?? (opts.userText ? localMessage('user', 'text', opts.userText) : null);
+    if (shown) setMessages((m) => [...m, shown]);
     let accepted = false;
-    let done: SSEEvent | null = null;
+    let ended: SSEEvent | null = null;  // the turn's done or error event
     let localError: ChatMessage | null = null;
+    let refusal: string | undefined;  // the server's error code when it refused the turn
+    let refused = false;  // the server answered before the stream opened (an ApiError)
+    let lost = false;  // the stream broke off without its done/error event
+    // A paid turn isn't cancelled once its code has been written — the server
+    // finishes the checks and saves the outcome in this chat.
+    const paid = body.action !== 'plan';
+    const lostText = lostNotice(paid);
     try {
-      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue);
-      accepted = true;
-      if (evt?.type === 'done') { done = evt; trackEvent('action', `${label} finished`); }
-      else if (evt?.type === 'error') trackEvent('error', `${label} failed: ${typeof evt.message === 'string' ? evt.message : 'error'}`);
-      else localError = localMessage('assistant', 'error', 'Connection lost — no credits were charged.');
+      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; },
+        markWritten);
+      ended = evt;
+      if (evt?.type === 'done') {
+        trackEvent('action', `${label} finished`);
+        // The fixed resource is rebuilt from the user's zip, which only this tab has.
+        if (opts.fixSource && typeof evt.generation_id === 'number') rememberFixSource(evt.generation_id, opts.fixSource);
+      }
+      else if (evt?.type === 'error') {
+        trackEvent('error', failureLog(label, body.action, typeof evt.message === 'string' ? evt.message : 'error'));
+      }
+      else {
+        lost = true;
+        localError = localMessage('assistant', 'error', lostText);
+      }
     } catch (e) {
+      refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       if (e instanceof ApiError && e.status === 402) {
-        const trialOnly = detail.error === 'trial_standard_only';
         trackEvent('action', `${label}: showed credit packs`);
-        setShortfall({ required: detail.required ?? opts.cost, balance: detail.credits ?? credits ?? 0, trialOnly });
+        // The server's verdict: `trial_standard_only` when the tier can't take the trial.
+        setShortfall(shortfallFor(detail.required ?? opts.cost, detail.credits ?? credits ?? 0,
+          detail.trial_credits ?? trial?.credits ?? 0, detail.error !== 'trial_standard_only'));
       } else {
         if (detail.error === 'price_changed') reloadTiers();
-        localError = localMessage('assistant', 'error', errorMessage(e));
+        if (e instanceof ApiError) refusal = typeof detail.error === 'string' ? detail.error : `HTTP ${e.status}`;
+        lost = !(e instanceof ApiError);
+        localError = localMessage('assistant', 'error', lost ? lostText : errorMessage(e));
       }
     } finally {
-      if (localError) trackEvent('error', `${label} failed: ${localError.content}`);
+      if (localError) trackEvent('error', failureLog(label, body.action, localError.content, refusal));
       resetLive();
       setStreamKind(null);
       inFlight.current = false;
-      notifyCreditsChanged();
       refreshPlanStatus();
-      refreshList();
-      const fallback = done && !done.chat_message ? messageFromDone(done) : null;
-      try {
-        const c = await getConversation(id);
-        // Only if the user is still on this chat — otherwise this stream's
-        // completion would clobber whatever thread they've switched to.
-        if (activeIdRef.current === id) {
-          let next = c.messages;
-          if (fallback && !next.some((m) => m.generation_id === fallback.generation_id)) next = [...next, fallback];
-          setMessages(localError ? [...next, localError] : next);
+      // The turn's own message from its event (turnMessage) — or, when the
+      // server couldn't save one, the result its done event carries.
+      const own = turnMessage(ended) ?? (ended?.type === 'done' ? messageFromDone(ended) : null);
+      // The balance after the thread: once it shows the turn's outcome, the
+      // charge or refund is in (settleTurn).
+      await settleTurn(async () => {
+        try {
+          const c = await getConversation(id);
+          // A refused first turn wrote nothing: the empty chat it created goes,
+          // and the next send starts a new one (discardRefusedChat).
+          const discarded = discardRefusedChat({ created, refused }, c.messages)
+            && await deleteConversation(id).then(() => true, () => false);
+          // Only if the user is still on this chat — otherwise this stream's
+          // completion would clobber whatever thread they've switched to.
+          if (activeIdRef.current === id) {
+            if (discarded) setActive(null);
+            const next = withTurnMessage(c.messages, own);
+            // Lost: the server's own message for the turn is the one to show —
+            // the "still running" placeholder of code already written (its checks
+            // finish there, charged only if delivered; the poll above brings the
+            // outcome), the result, or its "cancelled". A note only when it has
+            // none, and then one that says what happened.
+            const notice = lost ? turnNotice(next, knownIds, { paid }) : null;
+            const note = lost ? (notice ? localMessage('assistant', 'error', notice) : null) : localError;
+            setMessages(note ? [...next, note] : next);
+          }
+        } catch {
+          if (activeIdRef.current === id) setMessages((m) => withTurnMessage(localError ? [...m, localError] : m, own));
         }
-      } catch {
-        const extra = [fallback, localError].filter((m): m is ChatMessage => m !== null);
-        if (extra.length && activeIdRef.current === id) setMessages((m) => [...m, ...extra]);
-      }
+      }, notifyCreditsChanged);
+      // After the thread, so a discarded chat is already gone from the list.
+      refreshList();
     }
     return accepted;
   }
 
-  function send(message: string): Promise<boolean> {
+  function send(message: string, imageIds: number[] = []): Promise<boolean> {
+    const images = imageIds.length ? { image_ids: imageIds } : {};
+    const userMessage = {
+      ...localMessage('user', 'text', message),
+      ...(imageIds.length ? { images: imageIds.map((id) => ({ id, media_type: '', width: 0, height: 0, available: true, expires_at: null })) } : {}),
+    };
+    const shots = imageIds.length ? ` + ${imageIds.length} screenshot${imageIds.length === 1 ? '' : 's'}` : '';
     if (planOn) {
-      return run({ action: 'plan', text: message }, { userText: message, cost: 0, trialOk: true, label: 'Plan' });
+      return run({ ...planTurn(message, planEdit.current), ...images },
+        { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
-    return run({ action: 'build', text: message, expected_credits: cost ?? undefined },
-      { userText: message, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}` });
+    return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images },
+      { userMessage, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}${shots}` });
+  }
+
+  function fix(turn: FixTurn): Promise<boolean> {
+    const { source } = turn;
+    const userMessage: ChatMessage = {
+      ...localMessage('user', 'fix_request', turn.errorText),
+      fix_request: { source: source.label, error: turn.errorText, note: turn.note, framework,
+        files: source.files.length, other_files: source.otherFiles.length, code_bytes: source.codeBytes },
+    };
+    return run({
+      action: 'fix', model: turn.tier, text: turn.note, error_text: turn.errorText, source_name: source.label,
+      files: source.files, other_files: source.otherFiles, expected_credits: turn.cost,
+    }, { userMessage, cost: turn.cost, trialOk: !!tiers?.[turn.tier]?.trial,
+      label: `Fix · ${tiers?.[turn.tier]?.label ?? turn.tier}`, fixSource: source });
   }
 
   function generateFromPlan(editedPlan?: string) {
@@ -293,15 +369,23 @@ export default function ScriptForge() {
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
+  // Build ideas only in Generate mode, and cards only for the other modes.
+  const emptyExtras = emptyState(mode);
   const creditNote = !token ? null : outOfCredits ? (
     <div className="notice notice-accent">
       <Icon name="credits" />
       <span>
-        You're out of credits. Plans are still free — turn Plan on to shape an idea.
-        To generate or convert, pick a credit pack; credits never expire. <Link to="/pricing" className="link">See pricing</Link>
+        You're out of credits.{' '}
+        {/* One line on a phone: above Convert's open controls the whole
+            sentence left the thread no room and pushed the composer off screen. */}
+        <span className="hidden md:inline">
+          Plans are still free — turn Plan on to shape an idea.
+          To generate or convert, pick a credit pack; credits never expire.{' '}
+        </span>
+        <Link to="/pricing" className="link">See pricing</Link>
       </span>
     </div>
-  ) : short && mode === 'build' && !planOn ? (
+  ) : controls.shortNote ? (
     <div className="notice notice-warn">
       <Icon name="credits" />
       <span>
@@ -355,49 +439,86 @@ export default function ScriptForge() {
               </div>
             ) : empty ? (
               <div className="chat-empty">
-                <h1 className="chat-empty-title">What are we building?</h1>
-                <p className="chat-empty-body">
-                  Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
-                </p>
+                {mode === 'fix' ? (
+                  <>
+                    <h1 className="chat-empty-title">What's broken?</h1>
+                    <p className="chat-empty-body">
+                      Attach the resource and paste the console error. You get it back fixed — every change shown,
+                      everything else exactly as it was. A fix that doesn't pass the checks isn't charged.
+                    </p>
+                  </>
+                ) : mode === 'convert' ? (
+                  <>
+                    <h1 className="chat-empty-title">What are we converting?</h1>
+                    <p className="chat-empty-body">
+                      Attach a resource and move it between QBCore, ESX and Qbox. Every file comes back checked — a
+                      conversion that fails isn't charged.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h1 className="chat-empty-title">What are we building?</h1>
+                    <p className="chat-empty-body">
+                      Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
+                      You can attach a screenshot of a UI to rebuild it.
+                    </p>
+                  </>
+                )}
                 {!token && (
                   <p className="mt-3 text-sm text-subtle">
                     <button type="button" className="link" onClick={() => setAuthMode('register')}>Sign up</button> or{' '}
                     <button type="button" className="link" onClick={() => setAuthMode('login')}>log in</button> to generate. Your chats are saved to your account.
                   </p>
                 )}
-                <div className="chat-examples">
-                  {EXAMPLES.map((ex) => (
-                    <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
-                  <span className="icon-tile"><Icon name="convert" /></span>
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block font-semibold text-ink">Convert an existing script</span>
-                    <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
-                  </span>
-                  <span className="text-subtle" aria-hidden="true">→</span>
-                </button>
-                {creditNote && <div className="mt-5 text-left">{creditNote}</div>}
+                {emptyExtras.examples.length > 0 && (
+                  <div className="chat-examples">
+                    {emptyExtras.examples.map((ex) => (
+                      <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {emptyExtras.cards.includes('convert') && (
+                  <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
+                    <span className="icon-tile"><Icon name="convert" /></span>
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block font-semibold text-ink">Convert an existing script</span>
+                      <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
+                    </span>
+                    <span className="text-subtle" aria-hidden="true">→</span>
+                  </button>
+                )}
+                {emptyExtras.cards.includes('fix') && (
+                  <button
+                    type="button"
+                    className={`card card-link chat-convert-card${emptyExtras.cards.includes('convert') ? ' !mt-3' : ''}`}
+                    onClick={() => setMode('fix')}
+                  >
+                    <span className="icon-tile"><Icon name="wrench" /></span>
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block font-semibold text-ink">Fix a broken script</span>
+                      <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
+                    </span>
+                    <span className="text-subtle" aria-hidden="true">→</span>
+                  </button>
+                )}
               </div>
             ) : (
-              <>
-                <MessageList
-                  messages={messages}
-                  stream={stream}
-                  resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
-                  actions={{
-                    framework,
-                    onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
-                    generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
-                    canGenerate: !busy && !running && cost !== null && !short,
-                    onGenerate: generateFromPlan,
-                  }}
-                />
-                {creditNote && !busy && <div className="chat-messages !pt-0">{creditNote}</div>}
-              </>
+              <MessageList
+                messages={messages}
+                stream={stream}
+                resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
+                actions={{
+                  framework,
+                  onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
+                  generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
+                  canGenerate: controls.canGenerate,
+                  canEdit: controls.canEdit,
+                  onGenerate: generateFromPlan,
+                  onEdit: onPlanEdit,
+                }}
+              />
             )}
           </div>
           <div className="chat-composer-wrap">
@@ -406,6 +527,10 @@ export default function ScriptForge() {
                 Couldn't load prices. <button type="button" className="link" onClick={reloadTiers}>Try again</button>
               </p>
             )}
+            {/* Why send or a plan's Generate is locked, right above them: at the
+                end of the thread or past the empty chat's cards it sat under
+                the fold, and only a grey button showed. */}
+            {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             <Composer
               key={composerKey}
               mode={mode}
@@ -421,11 +546,14 @@ export default function ScriptForge() {
               text={text}
               onText={setText}
               hasBuild={hasBuild}
+              hasFix={hasFix}
               busy={busy || loadingThread}
               paidLocked={running}
               blocked={mode === 'build' ? !planOn && short : outOfCredits}
               onSend={send}
               onConvert={convert}
+              onFix={fix}
+              signedIn={!!token}
             />
             {token && credits !== null && !outOfCredits && (
               <p className="chat-hint text-center">
@@ -440,7 +568,9 @@ export default function ScriptForge() {
         open={shortfall !== null}
         required={shortfall?.required}
         balance={shortfall?.balance}
+        trial={shortfall?.trial}
         trialOnly={shortfall?.trialOnly}
+        oneBucket={shortfall?.oneBucket}
         onClose={() => setShortfall(null)}
       />
     </>

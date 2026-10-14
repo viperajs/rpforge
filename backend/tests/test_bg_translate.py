@@ -81,6 +81,39 @@ class TranslationTest(unittest.TestCase):
         self.assertIn("minimum grade", tr("минимален ранг"))
         self.assertIn("progress bar", tr("прогрес бар"))
 
+    def test_fee_is_not_a_taxi(self):
+        # "такса" (a fee) shares its stem with "такси" (a taxi): "такса за
+        # паркиране" reached the Prompt Builder as "taxi for parkirane", a paid job.
+        self.assertEqual(tr("такса за паркиране"), "fee for parking")
+        self.assertEqual(tr("таксата"), "fee")
+        self.assertEqual(tr("таксито"), "taxi")
+        # "таблетка" is a pill, "бус" a van.
+        self.assertEqual(tr("таблетка"), "pill")
+        self.assertEqual(tr("бусът"), "van")
+
+    def test_paid_job_vocabulary(self):
+        # Transliterated ("avtobus", "poshtalyon", "darvar") these never matched
+        # a paid-job signal.
+        cases = {
+            "шофьор на автобус с маршрут и 10 спирки": ("bus driver", "route", "10", "stops"),
+            "събиране на боклук": ("garbage collection",),
+            "доставка на колети": ("parcel delivery",),
+            "работа като пощальон": ("postman",),
+            "рибар, ловец и фермер": ("fisherman", "hunter", "farmer"),
+            "дървар на смяна": ("lumberjack", "on duty"),
+            "платена работа за електротехник": ("paid", "electrician"),
+            "автобусен шофьор": ("bus driver",),
+            "сметосъбирач": ("garbage collector",),
+            "гопостал и постоп": ("GoPostal", "PostOP"),
+        }
+        for bg, words in cases.items():
+            out = tr(bg)
+            self.assertNotRegex(out, r"[Ѐ-ӿ]")
+            for word in words:
+                self.assertIn(word, out, out)
+        # "смяна" (a shift) must not take over "смени" (change).
+        self.assertIn("change", tr("смени цвета"))
+
     def test_unknown_words_are_transliterated_not_dropped(self):
         out = tr("искам скрипт за Мездра")
         self.assertNotRegex(out, r"[Ѐ-ӿ]")

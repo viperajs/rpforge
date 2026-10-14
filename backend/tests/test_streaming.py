@@ -7,9 +7,16 @@ Covers:
   - Credit gate still blocks BEFORE the stream opens (402, no SSE body)
   - convert/stream's file_start events carry the known total for multi-file input
   - The non-streaming endpoints are unaffected (still work exactly as before)
+  - The commit point (2026-10-09): leaving while the code is written cancels
+    and refunds; leaving after it lets the checks finish and charges a
+    delivered result once — nobody gets the whole first draft for free
+  - Real Anthropic spend on every outcome (2026-10-09): a run that ends with
+    no result, raises, is cut short mid-call or loses its client still records
+    what its calls cost, and the billing line names every call's stop reason
 
 Run directly:  python3 tests/test_streaming.py
 """
+import asyncio
 import json
 import os
 import sys
@@ -18,15 +25,18 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, get_db
+from models import Base, User, Generation, Conversation, ChatMessage, get_db
 from auth import get_current_user
 import ai_generator
 import main
+from stream_client import (FIRST_DRAFT, FULL_TEXT, FINAL_USAGE, START_USAGE, FakeAnthropic, FakeMessageStream,
+                           Pipeline, asgi_post, leave, settle, sse_events, text_of)
 
 
 def make_session():
@@ -107,11 +117,9 @@ class StreamEndpointTest(unittest.TestCase):
         self.user_id = self.user.id  # captured while still attached — see reload_user()
 
         def override_db():
-            # Mirrors models.get_db's real finally: db.close() — the streaming
-            # endpoints resume writing AFTER this closes (StreamingResponse
-            # iterates its body after the endpoint function returns), so a test
-            # override that skips the close would miss any bug in how the SSE
-            # tail re-attaches its DB objects post-close.
+            # Mirrors models.get_db's real finally: db.close(), which FastAPI
+            # runs once the response has ended. The streams write through a
+            # session of their own (main._stream_session), never this one.
             try:
                 yield self.db
             finally:
@@ -186,6 +194,22 @@ class StreamEndpointTest(unittest.TestCase):
         g = self.db.query(Generation).one()
         self.assertEqual(g.credits_charged, 0)
 
+    def test_a_failure_that_ends_a_sentence_reads_once(self):
+        """Validation errors end with a period ("...a neutral placeholder name
+        of your own."), and the message added another: "own.. No credit was
+        charged." in the chat."""
+        async def failing(*a, **kw):
+            yield "chunk", "x"
+            raise ai_generator.UnusableOutputError(
+                "the generated code failed validation after the correction attempt — client.lua: use X.",
+                usage={"output_tokens": 5}, model="claude-sonnet-5-5")
+
+        with mock.patch.object(main, "stream_generate_script", failing):
+            res = self.client.post("/generate/script/stream", json={"description": "a hud", "framework": "QBCore"})
+        self.assertEqual(parse_sse(res.text)[-1]["message"],
+                         "AI generation failed: the generated code failed validation after the correction attempt "
+                         "— client.lua: use X. No credit was charged.")
+
     def test_insufficient_credits_blocks_before_stream_opens(self):
         self.user.credits = 0
         self.db.commit()
@@ -253,6 +277,599 @@ class StreamEndpointTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.user = self.reload_user()
         self.assertEqual(self.user.credits, 4)
+
+
+# ─── The commit point (2026-10-09) ────────────────────────────────────────────
+#
+# The first attempt streams to the client live; the checks and the one
+# correction retry run silently after it. A client that read the whole first
+# draft and left during the checks used to be refunded — free code. Now
+# leaving before the first attempt is written cancels and refunds as before,
+# and leaving after it lets the run finish on the server, charged only when
+# delivered.
+
+class CommitPointTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="commit@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+        self.finished, self.aborted = [], []
+
+    def credits(self):
+        u = self.db.get(User, self.user_id)
+        self.db.refresh(u)
+        return u.credits
+
+    def on_finish(self, gen, error):
+        self.finished.append((gen.id if gen is not None else None, error))
+        return {}
+
+    def run_stream(self, pipeline, until, how):
+        """Hold a Standard credit, stream `pipeline`, leave per stream_client.leave,
+        then release the pipeline and let it run out. Returns what the client got."""
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            received = await leave(body, until, how)
+            pipeline.release()
+            await settle()
+            return received
+        return asyncio.run(scenario())
+
+    def assert_refunded(self):
+        self.assertEqual(self.credits(), 5)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 0)
+        self.assertIsNone(gen.output)
+
+    def assert_charged_once(self):
+        self.assertEqual(self.credits(), 4)
+        gen = self.db.query(Generation).one()
+        self.assertEqual(gen.credits_charged, 1)
+        self.assertIsNotNone(gen.output)
+        self.assertEqual(self.finished, [(gen.id, None)])
+        self.assertEqual(self.aborted, [])
+
+    def test_leaving_while_the_code_is_written_cancels_and_refunds(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"writing"})
+                got = self.run_stream(pipeline, lambda r: text_of(r) != "", how)
+                self.assertNotEqual(text_of(got), FULL_TEXT)
+                self.assert_refunded()
+                self.assertTrue(pipeline.cancelled)        # the model call stops
+                self.assertFalse(pipeline.finished)
+                self.assertEqual((self.aborted, self.finished), ([True], []))
+
+    def test_leaving_after_the_code_is_written_finishes_and_charges_once(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"})
+                got = self.run_stream(pipeline, lambda r: text_of(r) == FULL_TEXT, how)
+                self.assertEqual(text_of(got), FULL_TEXT)
+                self.assertTrue(pipeline.finished)         # the checks ran to the end
+                self.assert_charged_once()
+
+    def test_the_client_is_told_when_the_code_is_written(self):
+        # The page says the checks are running and that leaving no longer
+        # cancels only from this event on. Until 2026-10-10 none was sent: the
+        # row said "Generating your script…" through the checks and the retry,
+        # and the user could not tell whether closing the tab would be charged.
+        whole = self.run_stream(Pipeline(), lambda r: False, "send")
+        types = [e["type"] for e in sse_events(whole)]
+        self.assertEqual(types[-2:], ["committed", "done"])
+        self.assertEqual(types.count("committed"), 1)
+        self.assertEqual(text_of(whole[:types.index("committed")]), FULL_TEXT)
+        # A client that has it is past the commit point: leaving finishes the run.
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"})
+                self.run_stream(pipeline, lambda r: "committed" in [e["type"] for e in sse_events(r)], how)
+                self.assertTrue(pipeline.finished)
+                self.assert_charged_once()
+
+    def test_a_failure_after_the_commit_point_is_refunded(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pipeline = Pipeline(pause={"checks"}, fail=True)
+                self.run_stream(pipeline, lambda r: text_of(r) == FULL_TEXT, how)
+                self.assert_refunded()
+                self.assertEqual(len(self.finished), 1)
+                gen_id, error = self.finished[0]
+                self.assertIsNone(gen_id)
+                self.assertIn("No credit was charged", error)
+                self.assertEqual(self.aborted, [])
+
+    def test_the_last_chunk_waits_for_the_commit_point(self):
+        # The model has written everything but its stream has not ended yet:
+        # the client must not hold the complete draft while leaving still refunds.
+        pipeline = Pipeline(pause={"finishing"})
+        got = self.run_stream(pipeline, lambda r: text_of(r) == "".join(FIRST_DRAFT[:-1]), "cancel")
+        self.assertEqual(text_of(got), "".join(FIRST_DRAFT[:-1]))
+        self.assert_refunded()
+
+    def test_leaving_after_the_outcome_is_saved_reconciles_once(self):
+        # The run finishes while the client still holds the last chunk unread
+        # of the done event; closing then must neither refund nor save twice.
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            pipeline = Pipeline()
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            got = []
+            while text_of(got) != FULL_TEXT:
+                got.append(await body.__anext__())
+            await settle()
+            self.assertTrue(pipeline.finished)
+            await body.aclose()
+        asyncio.run(scenario())
+        self.assert_charged_once()
+
+    def test_a_client_gone_before_the_first_event_is_refunded(self):
+        # Starlette cancels the response before it asks the body for anything
+        # when the client is gone by the time its first send (the headers) is
+        # waiting — the body never starts, so nothing of it ever ran to release
+        # the hold (2026-10-10): the credit was gone, with no generation row.
+        async def scenario():
+            from stream_client import SCOPE_2_3
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            pipeline = Pipeline(pause={"writing"})
+            body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            got = []
+
+            async def receive():
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                await asyncio.sleep(0)            # a send is a real wait (the middleware's stream)
+                got.append(message)
+
+            await main._SSEResponse(body)({**SCOPE_2_3, "method": "POST", "path": "/", "raw_path": b"/",
+                                           "headers": []}, receive, send)
+            pipeline.release()
+            await settle()
+            return got, pipeline
+
+        got, pipeline = asyncio.run(scenario())
+        self.assertEqual([m for m in got if m.get("body")], [])
+        self.assertFalse(pipeline.finished)
+        self.assert_refunded()
+        self.assertEqual((self.aborted, self.finished), ([True], []))
+
+    def test_no_client_gets_the_whole_first_draft_for_free(self):
+        # Leave after every possible number of events: whoever saw the complete
+        # first draft was charged, and every run was reconciled exactly once.
+        self.setUp()
+        whole = self.run_stream(Pipeline(), lambda r: False, "send")
+        self.assertEqual(sse_events(whole)[-1]["type"], "done")
+        for k in range(1, len(whole)):
+            with self.subTest(events_read=k):
+                self.setUp()
+                got = self.run_stream(Pipeline(), lambda r, k=k: len(r) >= k, "send")
+                gen = self.db.query(Generation).one()
+                self.assertEqual(self.credits(), 5 - gen.credits_charged)
+                self.assertEqual(len(self.finished) + len(self.aborted), 1)
+                if text_of(got) == FULL_TEXT:
+                    self.assertEqual(gen.credits_charged, 1, f"free first draft after {k} events")
+
+
+class RequestSessionTest(unittest.TestCase):
+    """A run whose client left after the commit point never touches the
+    request's session again (2026-10-09). FastAPI 0.142 runs get_db's finally
+    once the response has ended, in a worker thread, while that run is still
+    saving on the event loop: in one shared Session the teardown's close met
+    the save's commit — the request failed, or the save found its transaction
+    closed and refunded a build whose whole first draft the client had.
+
+    Driven through the whole app on a file database, with a get_db that is
+    the real one plus a hold: its close waits until the run starts saving in
+    the request's session (if it ever does), so the two always meet."""
+
+    def setUp(self):
+        import tempfile
+        from sqlalchemy import event
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/stream.db", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
+        db = self.Session()
+        user = User(email="session@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        db.add(user)
+        db.commit()
+        self.user_id = user.id
+        conv = Conversation(user_id=user.id, framework="QBCore", tier="standard")
+        db.add(conv)
+        db.commit()
+        self.cid = conv.id
+        db.close()
+        import threading
+        self.torn_down, self.saving = threading.Event(), threading.Event()
+        self.late = []  # transactions the request's session began after its response ended
+
+        def began(session, transaction, connection):
+            if self.torn_down.is_set():
+                self.late.append(threading.current_thread().name)
+
+        def flushed(session, context):
+            if self.torn_down.is_set():
+                self.saving.set()
+                import time
+                time.sleep(0.2)  # the save is mid-commit while the teardown closes
+
+        def override_db():
+            db = self.Session()
+            event.listen(db, "after_begin", began)
+            event.listen(db, "after_flush", flushed)
+            try:
+                yield db
+            finally:
+                self.torn_down.set()
+                self.saving.wait(0.5)
+                db.close()
+
+        def current_user(db=Depends(get_db)):
+            return db.get(User, self.user_id)
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.tmp.cleanup()
+
+    def leave_after_commit(self, path, payload):
+        """Read the whole first draft, leave, release the checks once the
+        request is being torn down. Returns what the app call raised, if anything."""
+        pipeline = Pipeline(pause={"checks"})
+
+        async def scenario():
+            with mock.patch.object(main, "stream_generate_script", pipeline.events):
+                got, call, _ = await asgi_post(main.app, path, payload, lambda r: text_of(r) == FULL_TEXT)
+                self.assertEqual(text_of(got), FULL_TEXT)
+                for _ in range(1000):
+                    if self.torn_down.is_set():
+                        break
+                    await asyncio.sleep(0.005)
+                self.assertTrue(self.torn_down.is_set(), "get_db was never torn down")
+                pipeline.release()
+                try:
+                    await asyncio.wait_for(call, 10)
+                    error = None
+                except Exception as e:
+                    error = e
+                await settle()
+            self.assertTrue(pipeline.finished)
+            return error
+
+        with self.assertLogs("rpforge", "INFO") as logs:
+            error = asyncio.run(scenario())
+        return error, logs.output
+
+    def assert_charged_once(self, error, logs):
+        self.assertIsNone(error)
+        self.assertFalse([line for line in logs if "failed" in line], logs)
+        self.assertEqual(self.late, [], "the run used the request's session after its response ended")
+        db = self.Session()
+        try:
+            self.assertEqual(db.get(User, self.user_id).credits, 4)
+            gen = db.query(Generation).one()
+            self.assertEqual(gen.credits_charged, 1)
+            self.assertIsNotNone(gen.output)
+            return db.query(ChatMessage).order_by(ChatMessage.id).all()
+        finally:
+            db.close()
+
+    def test_script_stream(self):
+        self.assert_charged_once(*self.leave_after_commit(
+            "/generate/script/stream", {"description": "a drug lab", "framework": "QBCore", "model": "standard"}))
+
+    def test_chat_build(self):
+        # The chat's hooks write the thread's message: they use the run's session too.
+        msgs = self.assert_charged_once(*self.leave_after_commit(
+            f"/chat/conversations/{self.cid}/message",
+            {"action": "build", "text": "a drug lab with three stations", "framework": "QBCore",
+             "model": "standard", "expected_credits": 1}))
+        self.assertEqual(msgs[-1].kind, "build")
+
+
+class LeftMidSendTest(unittest.TestCase):
+    """A client that leaves while an event is being sent to it (2026-10-10),
+    through the whole app. Starlette then cancels the task sending the
+    response inside that send and never closes the body: the relay stayed
+    suspended at its yield, so its "cancel a run before the commit point"
+    never ran, and the run went on to charge a build the client had left
+    while it was still being written — unless the garbage collector happened
+    to finalise the relay first (disabled here, so it can't rescue the run).
+    Every paid stream's response closes its body itself."""
+
+    PATHS = {
+        "/generate/script/stream": ("stream_generate_script",
+                                    {"description": "a drug lab", "framework": "QBCore", "model": "standard"}),
+        "/convert/stream": ("stream_convert_script",
+                            {"code": "local x = 1", "from_framework": "ESX", "to_framework": "QBCore"}),
+        "chat build": ("stream_generate_script",
+                       {"action": "build", "text": "a drug lab with three stations", "framework": "QBCore",
+                        "model": "standard", "expected_credits": 1}),
+    }
+
+    def setUp(self):
+        import gc
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/left.db", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
+        db = self.Session()
+        user = User(email="left@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        self.user_id = user.id
+        conv = Conversation(user_id=user.id, framework="QBCore", tier="standard")
+        db.add(conv)
+        db.commit()
+        self.cid = conv.id
+        db.close()
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        def current_user(db=Depends(get_db)):
+            return db.get(User, self.user_id)
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = current_user
+        from rate_limit import api_limiter, generate_user_limiter, generate_ip_limiter
+        for limiter in (api_limiter, generate_user_limiter, generate_ip_limiter):
+            limiter.reset()
+        self.gc_was_enabled = gc.isenabled()
+        gc.disable()
+
+    def tearDown(self):
+        import gc
+        if self.gc_was_enabled:
+            gc.enable()
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        self.tmp.cleanup()
+
+    def leave_mid_send(self, name):
+        stream, payload = self.PATHS[name]
+        path = f"/chat/conversations/{self.cid}/message" if name == "chat build" else name
+        # More events at once than the middleware layers in front of the
+        # response take in while the client isn't reading: the response's
+        # task is in the middle of a send when Starlette cancels it.
+        pipeline = Pipeline(pause={"writing"}, burst=12)
+
+        async def scenario():
+            with mock.patch.object(main, stream, pipeline.events):
+                got, call, release = await asgi_post(main.app, path, payload, lambda r: text_of(r) != "",
+                                                     how="send")
+                for _ in range(200):          # Starlette notices the client left
+                    if pipeline.cancelled:
+                        break
+                    await asyncio.sleep(0)
+                pipeline.release()            # a run nobody stopped writes on, to its commit point
+                for _ in range(200):
+                    await asyncio.sleep(0)
+                release()
+                await asyncio.wait_for(call, 10)
+                await settle()
+            return got
+
+        got = asyncio.run(scenario())
+        self.assertNotEqual(text_of(got), FULL_TEXT)
+        return pipeline
+
+    def test_leaving_while_an_event_is_sent_cancels_the_run_and_refunds(self):
+        for name in self.PATHS:
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                pipeline = self.leave_mid_send(name)
+                self.assertTrue(pipeline.cancelled, "the model call went on after the client left")
+                self.assertFalse(pipeline.finished)
+                db = self.Session()
+                try:
+                    self.assertEqual(db.get(User, self.user_id).credits, 5)
+                    gen = db.query(Generation).one()
+                    self.assertEqual((gen.credits_charged, gen.output), (0, None))
+                    if name == "chat build":
+                        last = db.query(ChatMessage).order_by(ChatMessage.id.desc()).first()
+                        self.assertEqual(last.kind, "error")
+                        self.assertIn("cancelled", last.content)
+                finally:
+                    db.close()
+
+
+class CommitMarkerTest(unittest.TestCase):
+    """Every paid stream marks its commit point right after the model's first
+    attempt has streamed, before its checks and correction retry."""
+
+    @staticmethod
+    async def first_attempt(*args, **kwargs):
+        yield "chunk", "=== fxmanifest.lua ===\n"
+        yield "file_start", {"name": "fxmanifest.lua", "index": 1, "total": None}
+        yield "chunk", "fx_version 'cerulean'\n"
+        yield "final", {"raw": "RAW", "truncated": False, "usage": {"output_tokens": 5}}
+
+    def kinds(self, stream, finish_name):
+        """The events `stream` yields when its checks (`finish_name`) fail."""
+        seen = []
+
+        async def checks_fail(*args, **kwargs):
+            seen.append("checks")
+            raise ai_generator.UnusableOutputError("failed validation", usage={}, model="m")
+
+        async def run():
+            async for kind, _ in stream():
+                seen.append(kind)
+
+        with mock.patch.object(ai_generator, "_claude_stream", self.first_attempt), \
+             mock.patch.object(ai_generator, finish_name, checks_fail):
+            with self.assertRaises(ai_generator.UnusableOutputError):
+                asyncio.run(run())
+        return seen
+
+    def test_every_paid_stream_marks_the_commit_point_before_its_checks(self):
+        files = [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"},
+                 {"name": "client.lua", "content": "print(1)"}]
+        multi = "=== fxmanifest.lua ===\nfx_version 'cerulean'\n=== client.lua ===\nprint(1)\n"
+        streams = {
+            "build": (lambda: ai_generator.stream_generate_script("drug lab", "QBCore"), "_finish_script"),
+            "update": (lambda: ai_generator.stream_edit_script(files, "drug lab", "QBCore"), "_finish_script"),
+            "convert one file": (lambda: ai_generator.stream_convert_script("print(1)", "ESX", "QBCore"),
+                                 "_finish_convert_single"),
+            "convert a resource": (lambda: ai_generator.stream_convert_script(multi, "ESX", "QBCore"),
+                                   "_finish_convert_multi"),
+            "fix": (lambda: ai_generator.stream_fix_script(
+                files, "SCRIPT ERROR: @client.lua:1", "", "QBCore", model="claude-sonnet-5-5", tier="standard",
+                credits=1), "_finish_fix"),
+        }
+        for name, (stream, finish_name) in streams.items():
+            with self.subTest(stream=name):
+                self.assertEqual(self.kinds(stream, finish_name),
+                                 ["chunk", "file_start", "chunk", "committed", "checks"])
+
+
+# /admin/costs and /admin/profit price generations.token_usage. A run that
+# failed or lost its client used to record none of what its Claude calls had
+# cost: no result, an unexpected error, a call cut short, a client gone before
+# the commit point — every one of them was €0 of Anthropic spend.
+
+STANDARD = "claude-sonnet-5-5"
+RESOURCE = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n",
+            "=== client.lua ===\n", "print('hi')\n"]
+NO_MANIFEST = ["=== client.lua ===\n", "print('hi')\n"]
+
+
+def doubled(usage):
+    return {k: 2 * v for k, v in usage.items()}
+
+
+def plus(a, b):
+    return {k: a[k] + b[k] for k in a}
+
+
+class SpendRecordedTest(unittest.TestCase):
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="spend@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+        self.aborted = []
+
+    def run_stream(self, client, events, until=None, how="cancel", pause=None):
+        """Hold a Standard credit and stream `events()` against `client` — to the
+        end, or leaving once `until(received)` holds (stream_client.leave)."""
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            body = main._sse_response(events(), self.db, self.user_id, "script", {}, 1, fallback_model=STANDARD,
+                                      on_abort=lambda: self.aborted.append(True), trial=trial)
+            if until is None:
+                got = [item async for item in body]
+            else:
+                got = await leave(body, until, how)
+                pause.set()
+            await settle()
+            return got
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+            return asyncio.run(scenario())
+
+    def recorded(self):
+        """The run's one Generation row (refunded) and the usage it recorded."""
+        gen = self.db.query(Generation).one()
+        user = self.db.get(User, self.user_id)
+        self.db.refresh(user)
+        self.assertEqual((user.credits, gen.credits_charged), (5, 0))
+        return json.loads(gen.token_usage) if gen.token_usage else None
+
+    @staticmethod
+    def build():
+        return ai_generator.stream_generate_script("drug lab", "QBCore", model=STANDARD)
+
+    def test_a_stream_that_ends_without_a_result_records_its_calls(self):
+        async def no_result():
+            async for kind, payload in ai_generator._claude_stream([{"role": "user", "content": "x"}],
+                                                                   model=STANDARD):
+                if kind != "final":
+                    yield kind, payload
+        events = parse_sse("".join(self.run_stream(FakeAnthropic(FakeMessageStream(RESOURCE)), no_result)))
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.recorded(), FINAL_USAGE)
+
+    def test_an_unexpected_error_after_the_retry_records_both_calls(self):
+        real_verify = ai_generator.verify_pipeline.verify
+        runs = []
+
+        async def verify(*args, **kwargs):
+            runs.append(1)
+            if len(runs) == 2:
+                raise RuntimeError("verifier bug")
+            return await real_verify(*args, **kwargs)
+
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST), FakeMessageStream(RESOURCE))
+        with mock.patch.object(ai_generator.verify_pipeline, "verify", verify):
+            self.run_stream(client, self.build)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(self.recorded(), doubled(FINAL_USAGE))
+
+    def test_a_call_cut_short_records_what_the_api_reported(self):
+        client = FakeAnthropic(FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        self.run_stream(client, self.build)
+        self.assertEqual(self.recorded(), START_USAGE)
+
+    def test_a_retry_cut_short_is_counted_in_the_refused_build(self):
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
+                               FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        self.run_stream(client, self.build)
+        self.assertEqual(self.recorded(), plus(FINAL_USAGE, START_USAGE))
+
+    def test_leaving_before_the_commit_point_records_what_was_spent(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+                pause = asyncio.Event()
+                client = FakeAnthropic(FakeMessageStream(RESOURCE, pause=pause))
+                self.run_stream(client, self.build, until=lambda r: text_of(r) != "", how=how, pause=pause)
+                self.assertEqual(self.aborted, [True])
+                self.assertEqual(self.recorded(), START_USAGE)
+
+    def test_the_billing_line_names_each_calls_stop_reason_and_the_cache_writes(self):
+        client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
+                               FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
+        with self.assertLogs("rpforge", "INFO") as logs:
+            self.run_stream(client, self.build)
+        billed = [line for line in logs.output if "generation.billed" in line]
+        self.assertEqual(len(billed), 1)
+        self.assertIn("stop_reason=end_turn,interrupted", billed[0])
+        self.assertIn("cache_write=10000", billed[0])
 
 
 if __name__ == "__main__":

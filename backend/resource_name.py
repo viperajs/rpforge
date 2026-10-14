@@ -53,7 +53,10 @@ def slugify_resource(title: str) -> str:
 
 
 def _find_manifest(files: "list[dict]") -> Optional[dict]:
-    return next((f for f in files or [] if (f.get("name") or "").lower() == "fxmanifest.lua"), None)
+    """The resource's own fxmanifest.lua: the root one — or the shallowest, for
+    a fix whose files keep the folder the user's zip had them in."""
+    manifests = [f for f in files or [] if (f.get("name") or "").rsplit("/", 1)[-1].lower() == "fxmanifest.lua"]
+    return min(manifests, key=lambda f: f["name"].count("/"), default=None)
 
 
 def declared_resource_name(files: "list[dict]") -> Optional[str]:

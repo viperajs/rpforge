@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;width:1600px;height:900px;background:linear-gradient(135deg,#1d2b3a,#0b1118);font-family:Arial,Helvetica,sans-serif;display:flex;align-items:center;justify-content:center}
+.shop{width:1060px;height:620px;background:#f4f1ea;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.5);display:flex;overflow:hidden}
+.side{width:230px;background:#1f7a4d;color:#fff;padding:26px 22px;display:flex;flex-direction:column;gap:14px}
+.logo{font-size:30px;font-weight:900;letter-spacing:2px;background:#ffd23f;color:#1f7a4d;padding:8px 10px;border-radius:8px;text-align:center}
+.cat{padding:10px 12px;border-radius:8px;font-weight:bold}.cat.on{background:rgba(255,255,255,.18)}
+.main{flex:1;padding:26px 28px;display:flex;flex-direction:column}
+h1{margin:0 0 4px;font-size:26px;color:#1d2b3a}.sub{color:#6b7280;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.item{background:#fff;border-radius:12px;padding:14px;border:2px solid #e5e1d6}
+.pic{height:86px;border-radius:8px;background:#ffe9a8;display:flex;align-items:center;justify-content:center;font-size:40px}
+.name{font-weight:bold;margin-top:10px;color:#1d2b3a}.price{color:#1f7a4d;font-weight:900;font-size:20px;margin-top:4px}
+.add{margin-top:10px;width:100%;padding:8px;border:0;border-radius:8px;background:#1f7a4d;color:#fff;font-weight:bold}
+.cart{width:260px;background:#fffdf7;border-left:2px solid #e5e1d6;padding:24px 20px;display:flex;flex-direction:column}
+.cart h2{margin:0 0 12px;font-size:20px;color:#1d2b3a}.line{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed #d6d0c0;color:#374151}
+.total{display:flex;justify-content:space-between;font-weight:900;font-size:20px;margin:16px 0;color:#1d2b3a}
+.pay{display:flex;gap:8px;margin-bottom:12px}.pay div{flex:1;text-align:center;padding:9px;border-radius:8px;border:2px solid #1f7a4d;font-weight:bold;color:#1f7a4d}.pay .on{background:#1f7a4d;color:#fff}
+.buy{padding:14px;border:0;border-radius:10px;background:#ffd23f;color:#1d2b3a;font-weight:900;font-size:18px}
+.wm{position:absolute;right:30px;bottom:20px;color:rgba(255,255,255,.55);font-size:15px}
+</style></head><body>
+<div class="shop"><div class="side"><div class="logo">MEGAMART</div><div class="cat on">🥪 Food</div><div class="cat">🥤 Drinks</div><div class="cat">🔧 Tools</div><div class="cat">📱 Electronics</div></div>
+<div class="main"><h1>Food</h1><div class="sub">Pick what you need, pay at the till.</div><div class="grid">
+<div class="item"><div class="pic">🥪</div><div class="name">Sandwich</div><div class="price">$5</div><button class="add">Add to cart</button></div>
+<div class="item"><div class="pic">🍩</div><div class="name">Donut</div><div class="price">$3</div><button class="add">Add to cart</button></div>
+<div class="item"><div class="pic">🌯</div><div class="name">Burrito</div><div class="price">$7</div><button class="add">Add to cart</button></div>
+<div class="item"><div class="pic">🍫</div><div class="name">Chocolate</div><div class="price">$2</div><button class="add">Add to cart</button></div>
+<div class="item"><div class="pic">🥗</div><div class="name">Salad</div><div class="price">$6</div><button class="add">Add to cart</button></div>
+<div class="item"><div class="pic">🍎</div><div class="name">Apple</div><div class="price">$1</div><button class="add">Add to cart</button></div>
+</div></div>
+<div class="cart"><h2>Cart</h2><div class="line"><span>2× Sandwich</span><span>$10</span></div><div class="line"><span>1× Donut</span><span>$3</span></div><div class="line"><span>1× Apple</span><span>$1</span></div>
+<div style="flex:1"></div><div class="total"><span>Total</span><span>$14</span></div><div class="pay"><div class="on">Cash</div><div>Bank</div></div><button class="buy">BUY NOW</button></div></div>
+<div class="wm">made by xX_Scripts · tebex.io/xxscripts</div>
+</body></html>

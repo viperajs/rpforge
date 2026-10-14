@@ -16,6 +16,7 @@ import re
 from typing import Optional
 
 from resource_name import resource_name
+from script_validator import lua_string_literals
 
 # ─── File helpers ─────────────────────────────────────────────────────────────
 
@@ -25,6 +26,15 @@ def _find_file(files: "list[dict]", name: str) -> Optional[dict]:
         if f.get("name", "").lower() == name:
             return f
     return None
+
+
+def _config_path(files: "list[dict]", keep_files: "Optional[list[str]]" = None) -> Optional[str]:
+    """The resource's config.lua as it is named there (`shared/config.lua`
+    too, the root one first), counting one a conversion's upload left out;
+    None when it has none."""
+    names = [f.get("name", "") for f in files] + list(keep_files or [])
+    found = [n for n in names if n.rsplit("/", 1)[-1].lower() == "config.lua"]
+    return min(found, key=lambda n: n.count("/")) if found else None
 
 
 def _lua_files(files: "list[dict]") -> "list[dict]":
@@ -65,6 +75,25 @@ def extract_dependencies(manifest_content: str) -> "list[str]":
             seen.add(name.lower())
             deps.append(name)
     return deps
+
+
+# Dependencies whose GitHub source download does not run: only the release zip
+# carries the built files. ox_lib's source has no web build ("Unable to load UI.
+# Build ox_lib or download the latest release"), and every resource that loads
+# ox_lib then fails with it (qb-gopostal's `interact`: "No such export
+# AddInteraction"); oxmysql's source has no fxmanifest.lua at all.
+_RELEASE_ONLY = {
+    "ox_lib": "https://github.com/overextended/ox_lib/releases/latest/download/ox_lib.zip",
+    "oxmysql": "https://github.com/overextended/oxmysql/releases/latest/download/oxmysql.zip",
+}
+
+
+def _dependency_line(dep: str) -> str:
+    url = _RELEASE_ONLY.get(dep.lower())
+    if not url:
+        return f"- `{dep}`"
+    return (f"- `{dep}` — install the release build ({url}), not GitHub's "
+            "\"Code → Download ZIP\": the source download is not built and does not run.")
 
 
 def extract_runtime_constraints(manifest_content: str) -> "list[str]":
@@ -154,6 +183,82 @@ def _item_definition(name: str) -> str:
     )
 
 
+# ─── Jobs ─────────────────────────────────────────────────────────────────────
+# A job the code checks for must exist in the framework before anyone can work
+# it. qb-gopostal checked for `gopostal`, which QBCore does not ship, and its
+# README never said so: the server owner had to find qb-core/shared/jobs.lua.
+
+_JOB_FIELD = r"(?:\bjob|getJob\(\))\.name\b"
+_JOB_VALUE = r"""(?:['"](\w+)['"]|(Config(?:\.\w+)+))"""
+_JOB_CHECK_RES = (
+    re.compile(rf"{_JOB_FIELD}\s*[=~]=\s*{_JOB_VALUE}"),
+    re.compile(rf"{_JOB_VALUE}\s*[=~]=\s*[\w.:\[\]'\"()]*?{_JOB_FIELD}"),
+)
+
+# The jobs each framework ships (qb-core and qbx_core shared/jobs.lua; ESX
+# installs only `unemployed`, and the job resources nearly every ESX server
+# runs add police, ambulance and mechanic).
+_DEFAULT_JOBS = {
+    "QBCore": {"unemployed", "bus", "judge", "lawyer", "reporter", "trucker", "tow", "garbage",
+               "vineyard", "hotdog", "police", "ambulance", "realestate", "taxi", "cardealer",
+               "mechanic", "mechanic2", "mechanic3", "beeker", "bennys"},
+    "Qbox": {"unemployed", "police", "bcso", "sasp", "ambulance", "realestate", "taxi", "bus",
+             "cardealer", "mechanic", "judge", "lawyer", "reporter", "trucker", "tow", "garbage",
+             "vineyard", "hotdog"},
+    "ESX": {"unemployed", "police", "ambulance", "mechanic"},
+}
+
+
+def extract_required_jobs(files: "list[dict]", framework: str) -> "list[str]":
+    """Job names the code compares the player's job with (directly or through
+    a Config string) that the framework does not ship. Empty for Standalone."""
+    defaults = _DEFAULT_JOBS.get(framework)
+    if defaults is None:
+        return []
+    code = re.sub(r"--[^\n]*", "", _all_lua_code(files))
+    cfg_map = _config_string_map(files)
+    jobs: "list[str]" = []
+    for pattern in _JOB_CHECK_RES:
+        for literal, ref in pattern.findall(code):
+            name = (literal or cfg_map.get(ref, "")).strip()
+            if name and name.lower() not in defaults and name not in jobs:
+                jobs.append(name)
+    return jobs
+
+
+def _job_label(name: str) -> str:
+    return name.replace("_", " ").title()
+
+
+def _job_setup_lines(jobs: "list[str]", framework: str) -> "list[str]":
+    names = ", ".join(f"`{j}`" for j in jobs)
+    noun, it = ("job", "it") if len(jobs) == 1 else ("jobs", "them")
+    lines = ["## Job Setup", "",
+             f"This script checks for the {names} {noun}, which {framework} does not ship. "
+             f"If your server does not have {it} yet, add {it}"]
+    if framework == "ESX":
+        lines[-1] += " to the database, then run `/refreshjobs` (or restart):"
+        lines += ["", "```sql"]
+        for j in jobs:
+            lines.append(f"INSERT INTO `jobs` (`name`, `label`) VALUES ('{j}', '{_job_label(j)}');")
+            lines.append("INSERT INTO `job_grades` (`job_name`, `grade`, `name`, `label`, `salary`, "
+                         f"`skin_male`, `skin_female`) VALUES ('{j}', 0, 'employee', 'Employee', 50, '{{}}', '{{}}');")
+    else:
+        qbox = framework == "Qbox"
+        where = ("`qbx_core/shared/jobs.lua`" if qbox
+                 else "`QBCore.Shared.Jobs` in `qb-core/shared/jobs.lua`")
+        lines[-1] += f" to {where} and restart the server:"
+        lines += ["", "```lua"]
+        grade = "[0]" if qbox else "['0']"
+        for j in jobs:
+            key = f"['{j}']" if qbox or not re.fullmatch(r"[A-Za-z_]\w*", j) else j
+            lines.append(f"{key} = {{ label = '{_job_label(j)}', defaultDuty = true, offDutyPay = false, "
+                         f"grades = {{ {grade} = {{ name = 'Employee', payment = 50 }} }} }},")
+    lines += ["```", "", f"Then give {'it' if len(jobs) == 1 else 'one'} to a player with "
+              f"`/setjob <id> {jobs[0]} 0`.", ""]
+    return lines
+
+
 # ─── Money accounts ───────────────────────────────────────────────────────────
 
 _MONEY_ACCOUNT_RE = re.compile(
@@ -235,14 +340,27 @@ def _create_statements(sql: str) -> "list[str]":
     return statements
 
 
+# `ON DUPLICATE KEY UPDATE label = ...` names a column, not a table: that
+# UPDATE is matched (and consumed) by the first branch, which captures nothing.
+# Not a lookbehind — KEY and UPDATE may sit on different lines.
 _SQL_TABLE_REF_RE = re.compile(
-    r"(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
+    r"\bKEY\s+UPDATE\b|\b(?:FROM|INTO|UPDATE)\s+`?(\w+)`?", re.IGNORECASE
 )
 _SQL_VERB_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
 
 
+_CREATED_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?", re.IGNORECASE)
+
+
+def _created_table(statement: str) -> str:
+    return _CREATED_TABLE_RE.match(statement).group(1).lower()
+
+
 def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
-    """Returns {uses_db, sql_files, create_statements, tables}."""
+    """Returns {uses_db, sql_files, create_statements, tables, auto_tables}.
+    `auto_tables` lists the tables the resource's Lua creates on start when
+    that covers every table its .sql files define and they hold nothing but
+    those definitions (else [])."""
     code = _all_lua_code(files)
     sql_files = [f["name"] for f in files if f.get("name", "").lower().endswith(".sql")]
     uses_db = bool(
@@ -252,24 +370,42 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
     )
 
     create_statements: "list[str]" = []
+    schema_only = True  # the .sql files hold table definitions and comments, nothing else
     for f in files:
         if f.get("name", "").lower().endswith(".sql"):
-            create_statements.extend(
-                s.strip() for s in _create_statements(f.get("content", ""))
-            )
+            rest = f.get("content", "")
+            for statement in _create_statements(rest):
+                create_statements.append(statement.strip())
+                rest = rest.replace(statement, "", 1)
+            rest = re.sub(r"/\*.*?\*/|(?:--|#)[^\n]*", "", rest, flags=re.DOTALL)
+            schema_only = schema_only and not re.sub(r"[\s;]+", "", rest)
+    sql_file_tables = [_created_table(s) for s in create_statements]
+    # Parse SQL inside Lua strings, not the enclosing function call: its
+    # closing parenthesis must never complete a truncated CREATE TABLE.
+    lua_statements: "list[str]" = []
+    literals = re.finditer(
+        r"\[(=*)\[(.*?)\]\1\]|'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"",
+        code, re.DOTALL,
+    )
+    for literal in literals:
+        sql = literal.group(2)
+        if sql is None:
+            sql = literal.group(3) if literal.group(3) is not None else literal.group(4)
+            sql = re.sub(r"\\(['\"\\])", r"\1", sql)
+        lua_statements.extend(_create_statements(sql))
     if not create_statements:
-        # Parse SQL inside Lua strings, not the enclosing function call: its
-        # closing parenthesis must never complete a truncated CREATE TABLE.
-        literals = re.finditer(
-            r"\[(=*)\[(.*?)\]\1\]|'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"",
-            code, re.DOTALL,
-        )
-        for literal in literals:
-            sql = literal.group(2)
-            if sql is None:
-                sql = literal.group(3) if literal.group(3) is not None else literal.group(4)
-                sql = re.sub(r"\\(['\"\\])", r"\1", sql)
-            create_statements.extend(_create_statements(sql))
+        create_statements = lua_statements
+    # The resource creates these itself on start (CREATE TABLE in a string its
+    # Lua runs, comments excluded): nothing to import, as long as every table
+    # the .sql files define is one of them and they define nothing else (items,
+    # a new column and seed rows still need the import).
+    auto_tables = list(dict.fromkeys(
+        _created_table(statement)
+        for f in _lua_files(files)
+        for sql in lua_string_literals(f.get("content", ""))
+        for statement in _create_statements(sql)
+    ))
+    auto_created = bool(auto_tables) and schema_only and set(sql_file_tables) <= set(auto_tables)
 
     tables: "list[str]" = []
     seen = set()
@@ -278,7 +414,7 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
         if not _SQL_VERB_RE.search(sql):
             continue
         for t in _SQL_TABLE_REF_RE.findall(sql):
-            if t.lower() not in seen:
+            if t and t.lower() not in seen:
                 seen.add(t.lower())
                 tables.append(t)
 
@@ -287,6 +423,7 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
         "sql_files": sql_files,
         "create_statements": create_statements,
         "tables": tables,
+        "auto_tables": auto_tables if auto_created else [],
     }
 
 
@@ -393,6 +530,7 @@ def build_readme(
     deps = extract_dependencies(manifest["content"]) if manifest else []
     constraints = extract_runtime_constraints(manifest["content"]) if manifest else []
     items = extract_items(files)
+    jobs = extract_required_jobs(files, framework)
     accounts = extract_money_accounts(files)
     db = extract_database_info(files, deps)
     config_entries = extract_config_entries(files)
@@ -414,7 +552,7 @@ def build_readme(
     if deps:
         lines.append("Make sure these resources are installed and started **before** this one:")
         lines.append("")
-        lines.extend(f"- `{d}`" for d in deps)
+        lines.extend(_dependency_line(d) for d in deps)
     else:
         lines.append("No external resource dependencies declared in `fxmanifest.lua`.")
     lines.append("")
@@ -463,6 +601,9 @@ def build_readme(
             lines.extend(f"- `{i}`" for i in items)
             lines.append("")
 
+    if jobs:
+        lines += _job_setup_lines(jobs, framework)
+
     if accounts:
         lines += ["## Money Accounts", ""]
         lines.append("Accounts used by this script: " + ", ".join(f"`{a}`" for a in accounts))
@@ -481,12 +622,19 @@ def build_readme(
         lines += ["## Database Setup", ""]
         lines.append("This resource uses **oxmysql** — it must be installed and started first.")
         lines.append("")
-        if db["sql_files"]:
+        if db["auto_tables"]:
+            lines.append("It creates its tables (" + ", ".join(f"`{t}`" for t in db["auto_tables"])
+                         + ") itself when it starts, so there is nothing to import.")
+            lines.extend(f"`{name}` has the same schema if you prefer to create them yourself."
+                         for name in db["sql_files"])
+            lines.append("")
+        elif db["sql_files"]:
             for name in db["sql_files"]:
                 lines.append(f"Run the included `{name}` against your server database before first start.")
             lines.append("")
         if db["create_statements"] and not db["sql_files"]:
-            lines.append("Run this SQL against your server database before first start:")
+            lines.append("The schema, for reference:" if db["auto_tables"]
+                         else "Run this SQL against your server database before first start:")
             lines += ["", "```sql"]
             for stmt in db["create_statements"]:
                 lines.append(stmt if stmt.endswith(";") else stmt + ";")
@@ -545,11 +693,19 @@ def build_readme(
     else:
         step = 2
     lines.append(f"{step}. Add `ensure {slug}` to your `server.cfg`.")
-    if db["uses_db"]:
+    if jobs:
+        step += 1
+        noun, it = ("job", "it") if len(jobs) == 1 else ("jobs", "them")
+        lines.append(f"{step}. Add the {noun} from Job Setup if your server does not have {it} yet.")
+    if db["uses_db"] and not db["auto_tables"]:
         step += 1
         lines.append(f"{step}. Apply the database setup above.")
     step += 1
-    lines.append(f"{step}. Review `config.lua`, then restart the server (or `refresh` + `ensure {slug}`).")
+    # Only a config the resource has: the owner looked for a config.lua that
+    # was never there.
+    config = _config_path(files, keep_files)
+    review = f"Review `{config}`, then restart" if config else "Restart"
+    lines.append(f"{step}. {review} the server (or `refresh` + `ensure {slug}`).")
 
     if installation_notes:
         lines += ["", "## Notes from the Generator", "", installation_notes.strip()]
@@ -578,3 +734,60 @@ def build_readme_file(
         "language": "markdown",
         "content": build_readme(files, framework, title, installation_notes, verification, keep_files),
     }
+
+
+# ─── Fix my script: RPFORGE_FIX.md ────────────────────────────────────────────
+
+FIX_NOTES_NAME = "RPFORGE_FIX.md"
+_FIX_ERROR_LINES = 25
+
+
+def build_fix_notes(
+    title: str,
+    framework: str,
+    summary: dict,
+    changes: "list[dict]",
+    error_text: str = "",
+    verification: Optional[dict] = None,
+    unchanged_count: int = 0,
+    other_files_count: int = 0,
+) -> dict:
+    """The notes a fixed resource carries (RPFORGE_FIX.md at its root): the
+    error, what was wrong, what changed, the per-file diffs and the automated
+    checks. Never README.md — a fixed resource may have its own."""
+    # ESX is said letter by letter: "an ESX resource".
+    article = "an" if (framework or "")[:1].upper() in ("A", "E", "I", "O", "U") else "a"
+    lines: "list[str]" = [
+        f"# {title or 'Fixed resource'}",
+        "",
+        f"Fixed by RP Forge ScriptForge (Fix my script) — {article} {framework} resource.",
+        "",
+    ]
+    error = [line.rstrip() for line in (error_text or "").strip().splitlines()]
+    if error:
+        lines += ["## The error", "", "```"] + error[:_FIX_ERROR_LINES]
+        if len(error) > _FIX_ERROR_LINES:
+            lines.append(f"… ({len(error) - _FIX_ERROR_LINES} more lines)")
+        lines += ["```", ""]
+    for heading, key in (("What was wrong", "wrong"), ("What I changed", "changed")):
+        items = (summary or {}).get(key) or []
+        if items:
+            lines += [f"## {heading}", ""] + [f"- {_md(item)}" for item in items] + [""]
+    kept = []
+    if unchanged_count:
+        kept.append(f"{unchanged_count} other code file{'s' if unchanged_count != 1 else ''}")
+    if other_files_count:
+        kept.append(f"{other_files_count} asset/data file{'s' if other_files_count != 1 else ''}")
+    lines += ["## Changed files", ""]
+    for c in changes:
+        lines.append(f"- `{c['name']}` — {c.get('status', 'modified')}, +{c.get('added', 0)} / -{c.get('removed', 0)} lines")
+    if kept:
+        lines += ["", "Everything else is exactly as you uploaded it (" + " and ".join(kept) + ")."]
+    lines += ["", "## How to apply", "",
+              "Replace the resource folder on your server with this one (or copy the changed files over the "
+              "old ones), then restart it — `ensure` it again or restart the server.", ""]
+    for c in changes:
+        if c.get("diff"):
+            lines += [f"### `{c['name']}`", "", "```diff", c["diff"], "```", ""]
+    lines += render_verification(verification)
+    return {"name": FIX_NOTES_NAME, "language": "markdown", "content": "\n".join(lines).rstrip() + "\n"}

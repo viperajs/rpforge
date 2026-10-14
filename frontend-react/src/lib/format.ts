@@ -35,6 +35,19 @@ export function fwClass(fw?: string | null): string {
   return 'fw-standalone';
 }
 
+/** Save a Blob as a download. */
+export function saveBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Revoking in the same tick can cancel the download in Firefox and Safari.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function safeFilename(title: string): string {
   return title.replace(/[^a-z0-9_\-]/gi, '_').toLowerCase().slice(0, 40) || 'rpforge';
 }

@@ -1,8 +1,14 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import FilesCard from './FilesCard';
+import FixCard from './FixCard';
+import ImageThumbs from './ImageThumbs';
 import type { ChatMessage, StreamState } from '../../lib/chat';
-import { joinPlan, splitPlan } from '../../lib/scriptforge';
+import { withoutScreenshotNames } from '../../lib/images';
+import {
+  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
+} from '../../lib/scriptforge';
+import { scrollKey, streamStatus } from '../../lib/turn';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
@@ -11,8 +17,13 @@ export interface PlanActions {
   /** "Generate · 1 credit" — the price is the selected tier's. */
   generateLabel: string;
   canGenerate: boolean;
+  /** Editing a plan is free: a balance short of the tier never locks it. */
+  canEdit: boolean;
   /** Generate the plan as it is, or as the user edited it. */
   onGenerate: (editedPlan?: string) => void;
+  /** The plan as the user is editing it (undefined when unchanged): a change
+   * typed below revises it. Must be stable — the card reports through it. */
+  onEdit: (editedPlan?: string) => void;
 }
 
 interface Props {
@@ -27,15 +38,14 @@ interface Props {
  * from it yet gets Generate / Edit. */
 export default function MessageList({ messages, stream, actions, resourceTitle }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
-  const lastPlanIdx = messages.reduce((acc, m, i) => (m.role === 'assistant' && m.kind === 'plan' ? i : acc), -1);
-  const builtAfter = lastPlanIdx >= 0 && messages.slice(lastPlanIdx + 1).some((m) => m.kind === 'build' || m.kind === 'pending');
-  const activePlanId = lastPlanIdx >= 0 && !builtAfter ? messages[lastPlanIdx].id : null;
+  const activeId = activePlanId(messages);
+  const end = scrollKey(messages, stream);
 
   useEffect(() => {
     // Smooth-scrolling on every streamed frame queues animations on top of
     // each other; jump while streaming, glide for new messages.
     endRef.current?.scrollIntoView({ behavior: stream ? 'auto' : 'smooth', block: 'end' });
-  }, [messages.length, stream?.text.length, stream?.files.length]);
+  }, [end]);
 
   return (
     <div className="chat-messages">
@@ -44,7 +54,7 @@ export default function MessageList({ messages, stream, actions, resourceTitle }
           key={m.id}
           m={m}
           prev={messages[i - 1]}
-          actions={m.id === activePlanId ? actions : null}
+          actions={m.id === activeId ? actions : null}
           resourceTitle={resourceTitle}
         />
       ))}
@@ -75,10 +85,14 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
       </div>
     );
   }
+  if (m.role === 'user' && m.kind === 'fix_request') return <FixRequestBubble m={m} />;
   if (m.role === 'user') {
     return (
       <div className="chat-row chat-row-user">
-        <div className="chat-bubble-user">{m.content}</div>
+        <div className="chat-bubble-user">
+          {m.images?.length ? <ImageThumbs images={m.images} /> : null}
+          {m.content}
+        </div>
       </div>
     );
   }
@@ -97,6 +111,24 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
     );
   }
   if (m.kind === 'plan') return <PlanCard m={m} actions={actions} />;
+  if (m.kind === 'fix' && m.fix) {
+    return (
+      <div className="chat-row">
+        <div className="chat-assistant">
+          <FixCard
+            files={m.files || []}
+            title={m.title || resourceTitle || ''}
+            generationId={m.generation_id}
+            framework={m.framework}
+            resourceName={m.resource_name}
+            fix={m.fix}
+            verification={m.verification}
+            feedback={m.feedback}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="chat-row">
       <div className="chat-assistant">
@@ -115,12 +147,26 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
 });
 
 function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null }) {
-  const { body, tail } = splitPlan(m.content);
+  const { head, body, tail } = splitPlan(m.content);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
+  // Built from or superseded: its text again, never an editor with no buttons.
+  const editor = planCardEditing(editing, !!actions);
   // Building a plan in another framework than its text is written for is
-  // refused by the server; say so before the click instead.
-  const planFw = actions && m.framework && m.framework !== actions.framework ? m.framework : null;
+  // refused by the server; say so before the click instead. An edited plan's
+  // own "Framework:" line decides, as on the server.
+  const edited = editor && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
+  const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
+  // An edit goes back whole, and the server takes at most MAX_PLAN_CHARS of it.
+  const over = planEditOverBy(edited);
+  // The page sends the edit with a change typed below; a card that stops being
+  // the active plan, or leaves the page, takes it back.
+  const onEdit = actions?.onEdit;
+  useEffect(() => {
+    if (!onEdit) return;
+    onEdit(edited);
+    return () => onEdit(undefined);
+  }, [onEdit, edited]);
 
   return (
     <div className="chat-row">
@@ -129,11 +175,10 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
           <span className="badge badge-amber">Plan</span>
           <span className="text-xs text-subtle">Free · {actions ? 'edit it or generate it' : 'not charged'}</span>
         </div>
-        {editing ? (
+        {editor ? (
           <textarea
             className="input-dark text-[0.9rem]"
             rows={12}
-            maxLength={15000}
             value={draft}
             aria-label="Edit the plan"
             onChange={(e) => setDraft(e.target.value)}
@@ -149,6 +194,16 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 <span>
                   This plan is written for {planFw}.{' '}
                   <button type="button" className="link" onClick={() => actions.onUseFramework(planFw)}>Use {planFw}</button>
+                  {' '}or {editor ? 'start it' : 'edit it to start'} with &ldquo;Framework: {actions.framework}&rdquo;.
+                </span>
+              </p>
+            )}
+            {over > 0 && (
+              <p className="notice notice-warn mb-3" role="alert">
+                <Icon name="warning" />
+                <span>
+                  An edited plan can be at most {MAX_PLAN_CHARS.toLocaleString('en-US')} characters, and this one
+                  is {over.toLocaleString('en-US')} over. Shorten it, or Cancel to generate the plan as it was written.
                 </span>
               </p>
             )}
@@ -156,24 +211,46 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={!actions.canGenerate || !!planFw || (editing && draft.trim().length < 3)}
-                onClick={() => actions.onGenerate(editing && draft.trim() !== body ? joinPlan(draft, tail) : undefined)}
+                disabled={!actions.canGenerate || !!planFw || over > 0 || (editor && draft.trim().length < 3)}
+                onClick={() => actions.onGenerate(edited)}
               >
                 <Icon name="sparkles" /> {actions.generateLabel}
               </button>
-              {editing ? (
+              {editor ? (
                 <button type="button" className="btn-ghost btn-sm" onClick={() => { setEditing(false); setDraft(body); }}>Cancel</button>
               ) : (
-                <button type="button" className="btn-ghost btn-sm" disabled={!actions.canGenerate} onClick={() => setEditing(true)}>
+                <button type="button" className="btn-ghost btn-sm" disabled={!actions.canEdit} onClick={() => setEditing(true)}>
                   <Icon name="pencil" /> Edit
                 </button>
               )}
             </div>
             <p className="text-xs text-subtle mt-2">
-              {editing ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
+              {editor ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
             </p>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** The user's fix request: what was attached, the console error, the note. */
+function FixRequestBubble({ m }: { m: ChatMessage }) {
+  const req = m.fix_request;
+  return (
+    <div className="chat-row chat-row-user">
+      <div className="chat-bubble-user chat-fix-request">
+        <div className="flex items-center gap-2 font-medium text-ink">
+          <Icon name="wrench" /> <span className="truncate">Fix {req?.source || 'my script'}</span>
+        </div>
+        {req && (
+          <div className="text-xs text-subtle mt-0.5">
+            {req.framework} · {req.files} code file{req.files === 1 ? '' : 's'}
+            {req.other_files ? ` · ${req.other_files} other file${req.other_files === 1 ? '' : 's'} kept` : ''}
+          </div>
+        )}
+        <pre className="chat-error-pre">{req?.error || m.content}</pre>
+        {req?.note && <p className="mt-2">{req.note}</p>}
       </div>
     </div>
   );
@@ -184,8 +261,10 @@ function tail(text: string, lines = 12): string {
 }
 
 function StreamingRow({ stream }: { stream: StreamState }) {
-  const label = stream.kind === 'plan' ? 'Writing a plan…'
-    : stream.kind === 'build' ? 'Generating your script…' : 'Converting…';
+  // A screenshot build's SCREENSHOT NAMES line is for the server's check only.
+  const live = stream.kind === 'plan' ? '' : withoutScreenshotNames(tail(stream.text));
+  // Once the code is written, it is being checked and leaving no longer cancels it.
+  const { label, note, filesDone } = streamStatus(stream);
   return (
     <div className="chat-row" aria-live="polite">
       <div className="chat-assistant">
@@ -198,16 +277,13 @@ function StreamingRow({ stream }: { stream: StreamState }) {
               <ul className="chat-file-progress">
                 {stream.files.map((f, i) => (
                   <li key={`${f}-${i}`} className="flex items-center gap-2">
-                    <Icon name={i < stream.files.length - 1 ? 'check' : 'code'} /> <span className="mono">{f}</span>
+                    <Icon name={i < filesDone ? 'check' : 'code'} /> <span className="mono">{f}</span>
                   </li>
                 ))}
               </ul>
             )}
-            {stream.text && <pre className="chat-live-tail">{tail(stream.text)}</pre>}
-            <p className="text-xs text-subtle mt-3">
-              The files are checked automatically when they're done; if a check fails, the draft is corrected once.
-              You can keep using the site. Closing the tab cancels it, and nothing is charged then.
-            </p>
+            {live.trim() && <pre className="chat-live-tail">{live}</pre>}
+            <p className="text-xs text-subtle mt-3">{note}</p>
           </>
         )}
       </div>

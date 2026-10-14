@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from bg_translate import to_english
 from models import ChatMessage, Conversation, Generation
 from resource_name import resource_name
-from script_preprocess import detect_framework
+from script_preprocess import changed_framework, detect_framework
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_LEN = 60
@@ -37,6 +37,12 @@ PENDING_KIND = "pending"
 PENDING_STALE_AFTER = timedelta(minutes=60)
 STALE_PENDING_TEXT = ("This build never finished — the server restarted while it was running, so "
                       "nothing was saved. If your credits were not returned, contact support.")
+# Fix my script (2026-10-08): the user's request is one message of this kind
+# whose content is JSON ({source, error, note, framework, files, other_files,
+# code_bytes}); the result is an assistant message of kind "fix" pointing at
+# its generation, like a build.
+FIX_REQUEST_KIND = "fix_request"
+FIX_KIND = "fix"
 
 
 def conversation_title(text: str) -> str:
@@ -69,21 +75,21 @@ def plan_hourly_limit() -> int:
     return _env_limit("PLAN_HOURLY_LIMIT", _DEFAULT_PLAN_HOURLY_LIMIT)
 
 
+def _plans_since(db: Session, user_id: int, since: datetime):
+    return db.query(Generation).filter(
+        Generation.user_id == user_id,
+        Generation.type == PLAN_GENERATION_TYPE,
+        Generation.created_at >= since,
+    )
+
+
 def plans_used_since(db: Session, user_id: int, since: datetime) -> int:
     """Free plan messages created at or after `since`. Counted from the
     generations table (not an in-memory limiter) so a server restart cannot
     reset a cap. Plans that failed after the model started writing count too —
     they still cost Anthropic spend. A plan the provider never started (an
     outage) leaves no row: main._chat_plan_sse deletes it."""
-    return (
-        db.query(Generation)
-        .filter(
-            Generation.user_id == user_id,
-            Generation.type == PLAN_GENERATION_TYPE,
-            Generation.created_at >= since,
-        )
-        .count()
-    )
+    return _plans_since(db, user_id, since).count()
 
 
 def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
@@ -94,6 +100,31 @@ def plans_used_today(db: Session, user_id: int, now: Optional[datetime] = None) 
 def plans_used_this_hour(db: Session, user_id: int, now: Optional[datetime] = None) -> int:
     """Free plan messages in the rolling last hour."""
     return plans_used_since(db, user_id, (now or datetime.utcnow()) - timedelta(hours=1))
+
+
+def plans_free_in(db: Session, user_id: int, now: Optional[datetime] = None) -> Optional[int]:
+    """Seconds until a free plan is left again, or None while one is left (and
+    when a cap of 0 never frees one). A full rolling window frees one once the
+    plan that keeps it full has aged out of it; with both full, the later.
+    GET /chat/plan-status sends it so the page knows when to ask again — with
+    none left no plan turn could be sent, the only thing that asked again."""
+    now = now or datetime.utcnow()
+    free_at = None
+    for limit, window in ((plan_hourly_limit(), timedelta(hours=1)),
+                          (plan_daily_limit(), timedelta(hours=24))):
+        if limit == 0:
+            return None
+        plans = _plans_since(db, user_id, now - window)
+        over = plans.count() - limit
+        if over < 0:
+            continue
+        oldest = plans.with_entities(Generation.created_at).order_by(Generation.created_at).offset(over).first()
+        if oldest is not None:          # None: a plan the provider never started was deleted meanwhile
+            free_at = max(free_at or now, oldest[0] + window)
+    if free_at is None:
+        return None
+    # A plan still counts at exactly created_at + window (the >= above).
+    return int((free_at - now).total_seconds()) + 1
 
 
 def get_owned_conversation(db: Session, user_id: int, conversation_id: int) -> Optional[Conversation]:
@@ -116,8 +147,8 @@ def messages_for(db: Session, conversation_id: int) -> "list[ChatMessage]":
 def add_message(db: Session, conversation_id: int, role: str, kind: str, content: str,
                 generation_id: Optional[int] = None) -> ChatMessage:
     """Append a message and bump the conversation's updated_at. Takes the id, not
-    the Conversation object: the SSE tail runs after FastAPI has closed the
-    request session, which detaches any object loaded during the request."""
+    the Conversation object: the SSE tail writes through a session of its own
+    (main._stream_session), not the request's that loaded it."""
     msg = ChatMessage(conversation_id=conversation_id, role=role, kind=kind,
                       content=content or "", generation_id=generation_id)
     db.add(msg)
@@ -215,6 +246,12 @@ def plan_framework(plan: str) -> Optional[str]:
     return detect_framework(to_english(plan or "")["text"])
 
 
+def change_framework(spec: str) -> Optional[str]:
+    """The framework the newest "Requested change:" in a spec names, which
+    plan_framework then reports (None when no change names one)."""
+    return changed_framework(to_english(spec or "")["text"])
+
+
 def _generation(db: Session, generation_id: Optional[int]) -> Optional[Generation]:
     return db.get(Generation, generation_id) if generation_id else None
 
@@ -270,6 +307,14 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
     }
     if kind == "plan":
         d["framework"] = plan_framework(content)
+    if kind == FIX_REQUEST_KIND:
+        try:
+            request = json.loads(content)
+        except ValueError:
+            request = None
+        if isinstance(request, dict):
+            d["fix_request"] = request
+            d["content"] = request.get("error") or ""
     if generations is not None:
         gen = generations.get(m.generation_id)
     else:
@@ -285,6 +330,9 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
         d["credits_charged"] = gen.credits_charged
         if out.get("verification"):
             d["verification"] = out["verification"]
+        if out.get("kind") == FIX_KIND:
+            d["fix"] = {k: out.get(k) for k in ("summary", "changes", "unchanged_count", "other_files_count",
+                                                 "source_name", "notes_file")}
     return d
 
 

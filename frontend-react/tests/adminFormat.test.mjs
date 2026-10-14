@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eur, pct, niceScale, dayTicks, shortDay } from '../src/lib/adminFormat.ts';
+import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -45,4 +45,36 @@ test('dayTicks: first and last day always, evenly spaced between, at most max', 
 
 test('shortDay: a calendar date without a timezone shift', () => {
   assert.equal(shortDay('2026-10-06'), 'Oct 6');
+});
+
+test('GENERATION_KIND_FILTERS: the Generations tab can show only fixes', () => {
+  // Every value is a generation type GET /admin/generations?type= filters on;
+  // '' lists every kind but free plans, which only their own filter shows.
+  assert.deepEqual(GENERATION_KIND_FILTERS.map((k) => k.value), ['', 'script', 'convert', 'fix', 'chat_plan']);
+  assert.deepEqual(GENERATION_KIND_FILTERS.find((k) => k.value === 'fix'), { value: 'fix', label: 'Fixes' });
+});
+
+test("changesOwnBalance: a credit change or trial on the admin's own row moves the navbar badge", () => {
+  // Admin → Users → Credits. The navbar badge (useCredits) re-reads
+  // /user/credits only on mount and on notifyCreditsChanged(); until
+  // 2026-10-10 a change to the admin's own balance left it stale until reload.
+  assert.equal(changesOwnBalance(7, 7), true);
+  assert.equal(changesOwnBalance(8, 7), false);
+  // The signed-in user not known yet: nothing to refresh.
+  assert.equal(changesOwnBalance(7, undefined), false);
+  assert.equal(changesOwnBalance(7, null), false);
+});
+
+test("tierSubParts: the Tier cell's model, price and screenshots come as parts it can wrap between", () => {
+  // Admin → Overview → cost per tier. Until 2026-10-10 the line was one
+  // unbreakable string: "claude-sonnet-5-5 · 1 credit · 2 screenshots" made the
+  // Tier column 349 px wide and pushed Ceiling out of the panel at 1280 px.
+  assert.deepEqual(tierSubParts({ model: 'claude-sonnet-5-5', credits: 1, images: 2 }),
+    ['claude-sonnet-5-5', '1 credit', '2 screenshots']);
+  assert.deepEqual(tierSubParts({ model: 'claude-opus-5-5', credits: 8, images: 1 }),
+    ['claude-opus-5-5', '8 credits', '1 screenshot']);
+  // A fix row is priced by code size; a row without screenshots has no count.
+  assert.deepEqual(tierSubParts({ model: 'claude-sonnet-5-5', credits: 1, credits_label: '1–2 credits', images: 0 }),
+    ['claude-sonnet-5-5', '1–2 credits']);
+  assert.deepEqual(tierSubParts({ model: 'claude-opus-4-8', credits: 4 }), ['claude-opus-4-8', '4 credits']);
 });

@@ -7,6 +7,8 @@ ScriptForge (script/chat/convert)        → Anthropic Claude API with prompt ca
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import os
 import importlib.util
 from functools import lru_cache
@@ -16,21 +18,27 @@ import logging
 import re
 import httpx
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 from dotenv import load_dotenv
 
 from bg_translate import to_english
-from script_preprocess import preprocess_description
+from script_preprocess import latest_nui_need, preprocess_description
 from script_validator import (
     validate_script_files, has_usable_files,
     find_incomplete_files, find_missing_manifest_files, manifest_references,
 )
-from readme_generator import build_readme_file
+from readme_generator import build_readme_file, build_fix_notes, FIX_NOTES_NAME
+import admin_metrics
+import fix_edits
+import fix_input
 import verify_pipeline
 from zip_extract import resource_root_prefix
-from resource_name import script_title
-from model_tiers import model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model
-from script_prompt import generation_system_prompt, nui_design_prompt
+from resource_name import resource_name, script_title
+from model_tiers import (
+    model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model,
+    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES,
+)
+from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
 
 class UnusableOutputError(RuntimeError):
@@ -150,7 +158,8 @@ _PLAN_REVISION_TEMPLATE = (
 
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
                   revision: Optional[str] = None,
-                  classify_from: "Optional[list[str]]" = None) -> "tuple[dict, dict, str]":
+                  classify_from: "Optional[list[str]]" = None,
+                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, Optional[str], Optional[str]]":
     """Anthropic kwargs for one Prompt Builder call. A revision appends the
     current plan plus the requested change to the user turn.
 
@@ -159,40 +168,89 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     never from the planner's own prose. Read together, "add a HUD" can't turn an
     economic script display-only (its money words are still there), while "add
     payments" does lift a display-only HUD to the economic template — which,
-    unlike DISPLAY-ONLY, requires server-side validation."""
+    unlike DISPLAY-ONLY, requires server-side validation. A revision never
+    ranks the type below the idea alone, nor below the type the current plan
+    states on its first line: every plan states it there (_plan_result), so a
+    type an earlier revision raised stays the floor even when the requests,
+    read together again, say less ("give the reporter $100 cash", then "show
+    a notification").
+
+    When a turn has screenshots, the planner, which sees them, picks the type
+    (the third value is then None) unless the words already say ECONOMIC, the
+    top: the words' type, if any, is only the least it may pick (the fourth
+    value). Python can't see a screenshot, and one incidental "notification"
+    decided a shop screenshot DISPLAY-ONLY — no server.lua, no database —
+    until 2026-10-10."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
-    resource_type = spec.classify_resource_type("\n".join(texts))
-    user = spec.build_user_message(bg["text"], framework, resource_type)
+    floor = spec.plan_resource_type(previous_plan)
+    resource_type = spec.classify_requests(texts, floor)
+    type_floor = None
+    if images and resource_type != spec.ECONOMIC:
+        resource_type, type_floor = None, resource_type
+    elif resource_type is None:
+        resource_type = spec.UTILITY
+    user = spec.build_user_message(bg["text"], framework, resource_type, type_floor)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
     # A plan for a resource with an on-screen UI also fixes its look (a
     # "Look & feel" block the user can change for free before paying for a
-    # build). When the idea and revisions say nothing either way, the current
-    # plan decides, so revising a UI plan keeps its block.
-    nui = _needs_nui("\n".join(texts))
+    # build). The newest message that says anything about a UI decides; when
+    # none does, the idea's kind (an inventory has one) and then the current
+    # plan, so revising a UI plan keeps its block.
+    nui = latest_nui_need(texts)
+    if nui is None:
+        nui = _needs_nui("\n".join(texts))
     if nui is None:
         nui = bool(_needs_nui(previous_plan or ""))
+    if images:
+        # A screenshot of a UI: the plan describes its look for the build.
+        nui = True
+        user += "\n\n" + _PLAN_SCREENSHOT_NOTE
     kwargs = dict(
         model=PLAN_MODEL,
-        max_tokens=PLAN_MAX_TOKENS,
-        system=spec.build_system_prompt(resource_type, framework, nui=nui),
-        messages=[{"role": "user", "content": user}],
+        max_tokens=plan_max_tokens(previous_plan if previous_plan and revision else None),
+        system=(spec.build_system_prompt(resource_type, framework, nui=nui) if resource_type
+                else spec.build_choice_system_prompt(framework, nui=nui, floor=type_floor)),
+        messages=[{"role": "user", "content": _with_images(user, images)}],
     )
-    return kwargs, bg, resource_type
+    return kwargs, bg, resource_type, type_floor
 
 
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: str) -> dict:
+                 bg: dict, resource_type: Optional[str], revising: bool = False,
+                 type_floor: Optional[str] = None) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
-    if not raw or stop_reason == "max_tokens":
+    # Cut off at plan_max_tokens: a first plan at its own budget (the next
+    # revision gets room for the plan it re-writes), a revision of a long plan
+    # (a big hand edit, a Plan-off spec grown by many changes) at the cap.
+    if stop_reason == "max_tokens":
+        advice = ("Shorten the plan, or ask for a smaller change at a time" if revising
+                  else "Describe a smaller first version, then add the rest as changes")
+        raise UnusableOutputError(f"the plan got too long to write in one go. {advice}",
+                                  usage=usage, model=PLAN_MODEL)
+    # What was written before a refusal is no plan to build from.
+    if stop_reason == "refusal":
+        raise UnusableOutputError("the planner declined to write this plan. Describe the script "
+                                  "differently and try again", usage=usage, model=PLAN_MODEL)
+    if not raw:
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                   usage=usage, model=PLAN_MODEL)
+    prompt = spec.ensure_output_format(raw)
+    # Every plan opens with its type, the floor of every later revision. It is
+    # Python's once Python decided the type (a revision may have moved it up);
+    # the planner's pick is read from the line it wrote. Until 2026-10-10 only
+    # a pick got the line, so a type a revision had raised could drop again.
+    resource_type = resource_type or spec.plan_resource_type(prompt)
+    # A pick is never below what the user's words call for (_plan_request).
+    resource_type = spec.at_least(resource_type, type_floor)
+    if resource_type:
+        prompt = spec.with_type_line(prompt, resource_type)
     result = {
-        "prompt": spec.ensure_output_format(raw), "framework": framework,
+        "prompt": prompt, "framework": framework,
         "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
         "model": PLAN_MODEL, "usage": usage,
     }
@@ -205,28 +263,34 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
 async def expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                revision: Optional[str] = None) -> dict:
     """Expand via the configured Anthropic client; no local Ollama required."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision)
+    kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision)
     response = await _get_anthropic_client().messages.create(**kwargs)
+    _track_call(resp=response)
     return _plan_result(_first_text(response), response.stop_reason, _usage_dict(response.usage),
-                        framework, bg, resource_type)
+                        framework, bg, resource_type, revising=bool(previous_plan and revision),
+                        type_floor=type_floor)
 
 
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                       revision: Optional[str] = None,
-                                      classify_from: "Optional[list[str]]" = None):
+                                      classify_from: "Optional[list[str]]" = None,
+                                      images: "Optional[list[dict]]" = None):
     """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
-    streamed chunks don't contain)."""
-    kwargs, bg, resource_type = _plan_request(idea, framework, previous_plan, revision, classify_from)
+    streamed chunks don't contain). `images`: the screenshots of the turn."""
+    kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision,
+                                                          classify_from, images)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
+        call = _track_call(stream)
         async for delta in stream.text_stream:
             buffer += delta
             yield "chunk", delta
-        resp = await stream.get_final_message()
+        resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
-                               framework, bg, resource_type)
+                               framework, bg, resource_type, revising=bool(previous_plan and revision),
+                               type_floor=type_floor)
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
@@ -235,11 +299,37 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scri
 _SCRIPTFORGE_MODEL = tier_model("standard")
 # The chat's free planner (see _plan_request). It stayed on Sonnet 4.6 when
 # Standard moved to Sonnet 5.5: Sonnet 5.5 thinks by default and that thinking
-# would share the planner's 4096-token budget (truncating plans) and add spend to
+# would share the planner's output budget (truncating plans) and add spend to
 # a free action. Sonnet 4.6 still accepts temperature, but the planner never sends it.
 PLAN_MODEL = "claude-sonnet-4-6"
-# The planner's output ceiling (also the admin cost table's plan-call ceiling).
-PLAN_MAX_TOKENS = 4096
+# The planner's output ceilings (plan_max_tokens). Plans are free (20 a day
+# per account), so the ceiling is what a zero-credit account can spend. A
+# first plan is written from a short idea: 4096 tokens, as since 2026-09-11
+# (a typical plan is 1-2k). A revision re-writes the complete plan it
+# revises: a hand edit of up to main.MAX_PLAN_CHARS (~4k tokens) or a
+# Plan-off spec grown by "Requested change:" lines, plus the change, so it
+# gets room for that plan, up to PLAN_MAX_TOKENS: the cap of every plan call
+# and the admin cost table's plan-call ceiling. Under _NONSTREAMING_MAX_TOKENS
+# for the non-streaming /generate/expand-prompt.
+PLAN_FIRST_MAX_TOKENS = 4096
+PLAN_MAX_TOKENS = 8192
+# A revision's room: the plan it re-writes, estimated from its length (a real
+# plan runs ~3.9 characters a token; 3 leaves room for identifiers and
+# config keys), plus what the change may add.
+_PLAN_CHARS_PER_TOKEN = 3
+PLAN_REVISION_HEADROOM = 2048
+
+
+def plan_max_tokens(previous_plan: Optional[str] = None) -> int:
+    """The planner's max_tokens: PLAN_FIRST_MAX_TOKENS for a first plan; for a
+    revision, room to re-write `previous_plan` plus the change, never less than
+    a first plan gets nor more than PLAN_MAX_TOKENS."""
+    if not previous_plan:
+        return PLAN_FIRST_MAX_TOKENS
+    rewrite = -(-len(previous_plan) // _PLAN_CHARS_PER_TOKEN)
+    return min(PLAN_MAX_TOKENS, max(PLAN_FIRST_MAX_TOKENS, rewrite + PLAN_REVISION_HEADROOM))
+
+
 # Per-model output ceilings live in model_tiers (single source of truth); the
 # request's max_tokens comes from model_max_tokens(model). Above this threshold
 # the Anthropic SDK requires streaming (its non-streaming timeout guard raises a
@@ -255,20 +345,301 @@ _generation_framework = ContextVar("scriptforge_generation_framework", default=N
 # Does the generation in this task have an on-screen NUI? Set alongside
 # _generation_framework by _prompt_profile; adds the NUI design module.
 _generation_nui = ContextVar("scriptforge_generation_nui", default=False)
+# Did the user attach screenshots (Screenshot → script)? Adds SCREENSHOT_RULE.
+_generation_images = ContextVar("scriptforge_generation_images", default=False)
+
+# Screenshot → script (2026-10-08): the build's extra system block when the
+# user attached screenshots — after the cached blocks, so they stay cached.
+SCREENSHOT_RULE = ("The user attached a screenshot of a UI. Rebuild its layout, structure, colors and flow as "
+                   "original html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or "
+                   "author credits from the image; use neutral placeholder names.")
+# The free planner gets the screenshots too, with the same rule in its turn.
+_PLAN_SCREENSHOT_NOTE = ("The user attached a screenshot of the UI they want. Describe its layout, structure, colors "
+                         "and flow in the plan (in its Look & feel block) so the build can rebuild it as original "
+                         "html/css/js plus the Lua it needs. Do not copy logos, brand names, watermarks or author "
+                         "credits from the image; use neutral placeholder names — never name the shop, the "
+                         "resource or anything in it after a name you can read in the screenshot. Nor a name "
+                         "built from one, in event prefixes, resource names and SQL tables too (a ZEPHYRMART logo "
+                         "rules out zephyrstore, zmart and zephyr:server:buy).")
+# The build's turn, right after the screenshots. The names it reads in them
+# come first, on one line, so _complete_validated can check that none of them
+# reached the files: in live runs a build sometimes named the whole resource
+# after the logo in the screenshot, the system rule notwithstanding. That check
+# only knows the names themselves; a form built from one ('megastore:server:
+# purchase' from a MEGAMART logo, a live plan) is ruled out in words, here and
+# in the planner's note.
+SCREENSHOT_TURN_NOTE = (
+    "The image(s) above are screenshots of the UI to rebuild. Before the first file, write one line:\n"
+    "SCREENSHOT NAMES: <every store, brand, server, product or author name you can read in them — logos, titles, "
+    "watermarks, credits, web addresses — separated by semicolons, or none>\n"
+    "None of those names may appear anywhere in the resource: not in the UI, Config, event or resource names, SQL "
+    "tables, comments or the README. Nor may a name built from one, in event prefixes, resource names and SQL "
+    "tables too (a ZEPHYRMART logo rules out zephyrstore, zmart and zephyr:server:buy). "
+    "Use a neutral placeholder name of your own instead (e.g. Corner Store). "
+    "Ordinary words on the screen (Food, Cart, Cash, Buy) are fine to keep."
+)
+_SCREENSHOT_NAMES_RE = re.compile(r"^[ \t>*_`#-]*SCREENSHOT NAMES[*_` \t]*:[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
+# Words a model might list although they name nothing. A label made only of
+# them (and numbers, and a possessive 's) stays allowed: General Store, Food &
+# Drinks, Add to Cart, Today's Deals, Pawn Shop. Screen and shop words, and the
+# kinds of shop a server has, only — a server's name (Sunset City RP) or a
+# made-up logo (MEGAMART, Mega Mart) has a word of its own and is still checked.
+_GENERIC_UI_WORDS = frozenset({
+    "none", "n/a", "a", "an", "the", "and", "of", "to", "for", "your", "my", "all", "with", "per", "now",
+    "shop", "shops", "store", "stores", "market", "supermarket", "general", "menu", "cart", "basket", "bag",
+    "cash", "bank", "card", "wallet", "money", "balance", "payment", "pay", "buy", "sell", "purchase", "order",
+    "orders", "checkout", "total", "subtotal", "tax", "price", "prices", "cost", "amount", "quantity", "qty",
+    "items", "item", "products", "product", "goods", "stock", "inventory", "category", "categories", "catalog",
+    "catalogue", "featured", "popular", "new", "sale", "deals", "offers", "special", "specials", "daily",
+    "history", "receipt", "summary", "details", "info", "help", "settings", "options", "account", "profile",
+    "player", "players", "home", "search", "filter", "add", "remove", "confirm", "cancel", "close", "back",
+    "next", "previous", "continue", "ok", "yes", "no", "clear", "empty", "free", "owned", "sold", "out", "use",
+    "equip", "craft", "crafting", "rent", "withdraw", "deposit", "transfer", "status", "level",
+    "food", "foods", "drinks", "drink", "beverages", "snacks", "groceries", "grocery", "fruit", "alcohol",
+    "liquor", "tobacco", "tools", "hardware", "electronics", "weapons", "weapon", "ammunition", "ammo", "melee",
+    "pistols", "rifles", "shotguns", "attachments", "armor", "armour", "clothing", "clothes", "accessories",
+    "medical", "medicine", "pharmacy", "supplies", "materials", "parts", "equipment", "gear", "vehicles", "cars",
+    "misc", "miscellaneous", "other", "utility", "furniture", "fishing", "hunting", "mining",
+    "vehicle", "car", "tool", "snack", "accessory", "pistol", "rifle", "shotgun", "attachment", "deal", "offer",
+    "part", "material", "today", "shopping", "convenience", "gun", "guns", "pawn", "gas", "station", "black",
+    "job", "jobs", "center", "centre", "police", "armory", "armoury", "barber", "boat", "boats", "fish",
+    "dealership", "dealer", "garage", "mechanic",
+})
+
+
+def _generic_label(name: str) -> bool:
+    if name.lower() in _GENERIC_UI_WORDS:
+        return True
+    words = re.findall(r"[^\W_]+", re.sub(r"['’]s\b", "", name.lower()))
+    return bool(words) and all(w in _GENERIC_UI_WORDS or w.isdigit() for w in words)
+
+
+def screenshot_names(raw: str) -> "list[str]":
+    """The names a build said it read in the user's screenshots (its
+    SCREENSHOT NAMES line), minus labels made only of ordinary screen and shop
+    words and anything under 3 characters. [] when the line is missing or says
+    none."""
+    m = _SCREENSHOT_NAMES_RE.search(raw or "")
+    if not m:
+        return []
+    names = []
+    for part in re.split(r"[;,]", m.group(1)):
+        name = part.strip().strip("`'\"*_[]()").strip()
+        if len(name) >= 3 and not _generic_label(name):
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
+# Names that belong to FiveM itself — frameworks, their resources, the platform
+# — which the code needs whatever a screenshot shows: a store banner reading
+# "QBCore | ESX" made every QBCore build fail the check. Compared without case,
+# spaces or punctuation; `qb-*`, `qbx_*`, `ox_*`, `es_*`/`esx_*` resources too.
+# Not Tebex: no resource needs it, and in a screenshot it is the author's store
+# link (tebex.io/xxscripts) — an author credit. A Tebex shop is the user's word.
+_PLATFORM_NAMES = frozenset({
+    "qbcore", "qb", "qbox", "qbx", "qbxcore", "esx", "esxlegacy", "esextended", "vrp", "ndcore", "oxcore",
+    "oxlib", "oxmysql", "mysqlasync", "polyzone", "pmavoice", "fivem", "cfx", "cfxre", "redm", "gta", "gtav",
+    "gta5", "gtaonline", "grandtheftauto", "lua", "nui",
+})
+_PLATFORM_RESOURCE_RE = re.compile(r"^(?:qb|qbx|ox|es|esx|nd)[-_][A-Za-z0-9]", re.IGNORECASE)
+# Businesses and places of the game world: servers name their jobs, shops,
+# items and blips after them (a Burger Shot job is 'burgershot' everywhere).
+_GAME_WORLD_NAMES = frozenset({
+    "burgershot", "beanmachine", "cluckinbell", "pizzathis", "tacobomb", "upnatom", "popsdiner", "tequilala",
+    "vanillaunicorn", "bahamamamas", "yellowjack", "henhouse", "pearls", "ltd", "ltdgasoline", "247",
+    "twentyfourseven", "robsliquor", "ammunation", "binco", "suburban", "ponsonbys", "lossantoscustoms",
+    "lscustoms", "bennys", "bennysoriginalmotorworks", "premiumdeluxemotorsport", "pdm", "legendarymotorsport",
+    "sandersmotorcycles", "fleeca", "mazebank", "pacificstandard", "blainecountysavings", "lifeinvader",
+    "weazelnews", "downtowncabco", "gopostal", "postop", "globeoil", "xero", "ron", "sprunk", "ecola",
+    "pisswasser", "cherenkov", "pillbox", "pillboxhill", "pillboxmedical", "missionrow", "sandyshores",
+    "paletobay", "lossantos", "sanandreas", "blainecounty", "vinewood", "delperro", "vespucci", "rockfordhills",
+    "grovestreet", "cayoperico", "diamondcasino", "lspd", "lssd", "bcso", "sasp", "fib", "iaa", "noose",
+    "merryweather", "bugstars", "digitalden",
+})
+
+
+# A web address in a screenshot — an author's store link, a server's site:
+# the site and the account in it are names too, so 'tebex.io/xxscripts'
+# also rules out 'Tebex' and 'xxscripts' alone. A dotted name that ends in
+# no common domain ('Mega.Mart') is no address.
+_WEB_ADDRESS_RE = re.compile(
+    r"(?:https?://)?((?:[a-z0-9-]+\.)+(?:com|net|org|io|gg|co|me|dev|app|store|shop|xyz|tv|gl|ly|to|cc|pro|info|"
+    r"biz|site|online|link|uk|de|fr|nl|eu|us|ca|au|ru|bg|pl|es|it|se|dk|fi|ch|at|be|cz|pt|br))(?![a-z0-9-])"
+    r"((?:/[^\s/?#]+)*)", re.IGNORECASE)
+# Web services a resource's code uses whatever a screenshot shows (Discord
+# webhooks, GitHub version checks, YouTube links a music resource plays,
+# Google Fonts and the CDNs a page loads from) and the parts of a host that
+# name no one (www, api, cdn, fonts...): never a name taken from an address.
+# The account in one is: discord.gg/megamart and xxscripts.github.io still
+# rule out megamart and xxscripts.
+_WEB_SERVICE_NAMES = frozenset({
+    "discord", "discordapp", "github", "githubusercontent", "gitlab", "youtube", "youtu", "google", "googleapis",
+    "gstatic", "cloudflare", "jsdelivr", "cdnjs", "unpkg", "fontawesome", "imgur",
+    "www", "api", "cdn", "fonts", "raw", "media", "static", "images", "img", "gist", "docs", "assets", "files",
+    "web", "mail",
+})
+
+
+def _name_forms(name: str) -> "list[str]":
+    """`name`, then the site and account names of each web address in it."""
+    forms = [name]
+    for m in _WEB_ADDRESS_RE.finditer(name):
+        labels = m.group(1).split(".")[:-1]
+        for part in labels + [s.lstrip("@~") for s in m.group(2).split("/")]:
+            if (len(part) >= 3 and part.lower() not in _WEB_SERVICE_NAMES and not part.isdigit()
+                    and not _generic_label(part) and part.lower() not in (f.lower() for f in forms)):
+                forms.append(part)
+    return forms
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _name_pattern(name: str):
+    """`name` as a whole word — also written together, with underscores or
+    with dashes (MEGA MART → megamart, mega_mart, mega-mart)."""
+    variants = {name, re.sub(r"\s+", "", name), re.sub(r"\s+", "_", name), re.sub(r"\s+", "-", name)}
+    return re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])" for v in variants),
+                      re.IGNORECASE)
+
+
+# What a user writes right before a name they want gone: "rename MEGAMART to
+# Corner Store", "Do not use the name MEGAMART", "without the MEGAMART logo",
+# "instead of MEGAMART", and in Bulgarian "без", "вместо", "преименувай"…
+# Only these words, then at most "the name", "logo" and the like: "rename the
+# shop to MEGAMART" and "don't change the MEGAMART name" still want it.
+_UNWANTED_BEFORE_RE = re.compile(
+    r"\b(?:rename|replace|remove|delete|drop|avoid|without|instead\s+of|rather\s+than|get\s+rid\s+of|not|no|never|"
+    r"(?:don['’]?t|do\s+not|never|stop)\s+(?:want|use|using|put|show|write|copy|include|keep|add|call\s+it|name\s+it)|"
+    r"без|вместо|премахни|махни|преименувай|не\s+(?:искам|използвай|слагай|пиши|показвай|копирай))"
+    r"(?:\s+(?:the|a|an|any|that|this|its|name|names|word|brand|logo|text|title|label|watermark|credit|called|named))*"
+    r"\s*[\"'“‘«(]*$", re.IGNORECASE)
+# ...unless that word is itself negated: "don't remove MEGAMART" wants it.
+_NEGATED_RE = re.compile(r"(?:\bnot|\bnever|n['’]t|\bне)\s+$", re.IGNORECASE)
+
+
+def _wanted(pattern, text: str) -> int:
+    """How often `text` writes the name `pattern` finds as one it wants — not
+    only to ask for it to go."""
+    count = 0
+    for m in pattern.finditer(text or ""):
+        before = text[max(0, m.start() - 80):m.start()]
+        ban = _UNWANTED_BEFORE_RE.search(before)
+        if not ban or _NEGATED_RE.search(before[:ban.start()]):
+            count += 1
+    return count
+
+
+# A copied screenshot name's validation error ends with the correction turn's
+# instruction. The user never gets the code to replace it in, so a build
+# refused for one tells them what they can do instead (failed_validation): a
+# name they write themselves is theirs (own_words).
+_COPIED_NAME_FIX = ("the screenshot's store, brand and author names must not be copied. Replace it everywhere (UI, "
+                    "Config, event and resource names, SQL tables, comments, README) with a neutral placeholder name "
+                    "of your own.")
+_COPIED_NAME_ADVICE = ("A build never copies a store, brand or author name it reads in a screenshot. If the name is "
+                       "yours, write it in your message and build again; otherwise try again, or crop the name out "
+                       "of the screenshot.")
+
+
+def copied_screenshot_names(files: "list[dict]", names: "list[str]", own_words: str = "",
+                            plan_edits: "Sequence[tuple[str, str]]" = ()) -> "list[str]":
+    """Validation errors for each screenshot name found in a file's content or
+    path — except names the user wrote themselves and FiveM's own: frameworks
+    and resources, and the game world's businesses and places.
+
+    `own_words`: text whose names are the user's — their messages, and on an
+    update the resource being updated. `plan_edits`: (a plan the user sent, the
+    plan it replaced) pairs — a name their version holds more often than the
+    one before it is one they typed, whole or in part; a name the planner wrote
+    stays the planner's. A name the user only wrote to ask for it to go
+    ("rename MEGAMART to Corner Store") is not theirs (_wanted)."""
+    def theirs(form: str, pattern) -> bool:
+        plain = _plain(form)
+        if plain in _PLATFORM_NAMES or plain in _GAME_WORLD_NAMES or _PLATFORM_RESOURCE_RE.match(form):
+            return True
+        if own_words and _wanted(pattern, own_words):
+            return True
+        return any(_wanted(pattern, mine) > _wanted(pattern, before or "") for mine, before in plan_edits)
+
+    errors = []
+    for name in names:
+        hits, seen_as = [], []
+        for i, form in enumerate(_name_forms(name)):
+            pattern = _name_pattern(form)
+            if theirs(form, pattern):
+                if i == 0:
+                    break                     # the user's own address: its site and account are theirs too
+                continue
+            found = [f["name"] for f in files
+                     if pattern.search(f.get("content") or "") or pattern.search(f.get("name") or "")]
+            if found and i:
+                seen_as.append(form)
+            hits += [f for f in found if f not in hits]
+        if hits:
+            as_ = f" (as {', '.join(repr(f) for f in seen_as)})" if seen_as else ""
+            errors.append(f"'{name}' is a name from the screenshot and appears in {', '.join(hits[:4])}{as_} — "
+                          + _COPIED_NAME_FIX)
+    return errors
+
+
+def failed_validation(errors: "list[str]") -> str:
+    """The UnusableOutputError message for a resource that still fails
+    validation after the correction attempt. A copied screenshot name is told
+    without the correction turn's instruction, and the advice comes once."""
+    told = [e[:-len(_COPIED_NAME_FIX)].rstrip(" —") if e.endswith(_COPIED_NAME_FIX) else e for e in errors]
+    message = "the generated code failed validation after the correction attempt — " + "; ".join(told)
+    if told != errors:
+        message += ". " + _COPIED_NAME_ADVICE
+    return message
 
 
 @contextmanager
-def _prompt_profile(framework: str, nui: bool):
+def _prompt_profile(framework: str, nui: bool, images: bool = False):
     """Select the focused system prompt for every model call made inside: the
-    framework's profile, plus the NUI design module when `nui`. Correction
-    calls of the same generation therefore see the same prompt."""
+    framework's profile, plus the NUI design module when `nui` and the
+    screenshot rule when `images`. Correction calls of the same generation
+    therefore see the same prompt."""
     fw_token = _generation_framework.set(framework)
     nui_token = _generation_nui.set(bool(nui))
+    img_token = _generation_images.set(bool(images))
     try:
         yield
     finally:
-        _generation_nui.reset(nui_token)
-        _generation_framework.reset(fw_token)
+        _reset_in_own_context(_generation_images, img_token)
+        _reset_in_own_context(_generation_nui, nui_token)
+        _reset_in_own_context(_generation_framework, fw_token)
+
+
+def _reset_in_own_context(var: ContextVar, token) -> None:
+    """Undo a _prompt_profile set(). A build stream whose consumer stopped at
+    its 'done' event, or broke off mid-loop, is left suspended inside the
+    profile, and asyncio closes it from a task of its own: another Context,
+    where the token can't be used (ValueError) and there is nothing to undo —
+    the value lives in the Context of the task that let the stream go. Before,
+    that ValueError went into a task nobody awaits ("Task exception was never
+    retrieved")."""
+    try:
+        var.reset(token)
+    except ValueError:
+        pass
+
+
+def image_blocks(images: "Optional[list[dict]]") -> "list[dict]":
+    """Claude image content blocks for screenshots ([{media_type, data}],
+    image_store rows' bytes), in the order they were attached."""
+    return [{"type": "image", "source": {"type": "base64", "media_type": img["media_type"],
+                                         "data": base64.standard_b64encode(img["data"]).decode("ascii")}}
+            for img in images or []]
+
+
+def _with_images(text: str, images: "Optional[list[dict]]", note: Optional[str] = None):
+    """A user turn: just the text, or the screenshots first, then `note` (the
+    build's screenshot instructions), then the text."""
+    if not images:
+        return text
+    return image_blocks(images) + ([{"type": "text", "text": note}] if note else []) + [{"type": "text", "text": text}]
 
 
 def _needs_nui(text: str) -> Optional[bool]:
@@ -302,8 +673,12 @@ def _load_system_prompt() -> list[dict]:
         if _generation_nui.get():
             blocks.append({"type": "text", "text": nui_design_prompt(),
                            "cache_control": {"type": "ephemeral"}})
-        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s bytes=%s",
-                    framework, _generation_nui.get(),
+        # After the last breakpoint: a build with screenshots still reads the
+        # cached blocks above.
+        if _generation_images.get():
+            blocks.append({"type": "text", "text": SCREENSHOT_RULE})
+        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s images=%s bytes=%s",
+                    framework, _generation_nui.get(), _generation_images.get(),
                     sum(len(b["text"].encode("utf-8")) for b in blocks))
         return blocks
     global _system_blocks
@@ -648,17 +1023,95 @@ def _add_usage(total: dict, more: dict) -> dict:
     return total
 
 
+# What a run's Claude calls have cost so far. result["usage"] and
+# UnusableOutputError.usage only exist when a run ends on its own; one that
+# raises anything else, ends without a result or loses its client still spent
+# what its calls used, and /admin/costs and /admin/profit price the row's
+# token_usage. main._sse_response and the chat planner track a Spend for the
+# run; every call made in that task is counted in it from the moment the API
+# accepted it.
+
+class _Call:
+    """One Claude call: the SDK stream while it runs, its final message once it ended."""
+
+    def __init__(self, stream=None, resp=None):
+        self.stream, self.resp = stream, resp
+
+    def usage(self) -> dict:
+        if self.resp is not None:
+            return _usage_dict(self.resp.usage)
+        # Cut short (an error mid-stream, a cancelled task) or still running:
+        # what the API has reported — message_start's input and cache tokens.
+        # Its output count only arrives with the last event, so the output a
+        # cut-short call wrote is missing here. Nothing before message_start.
+        try:
+            return _usage_dict(self.stream.current_message_snapshot.usage)
+        except (AssertionError, AttributeError):
+            return {}
+
+    def stop_reason(self) -> str:
+        return (self.resp.stop_reason or "none") if self.resp is not None else "interrupted"
+
+
+class Spend:
+    """Every Claude call of one run, in order (track_spend)."""
+
+    def __init__(self):
+        self.calls: "list[_Call]" = []
+
+    def usage(self) -> dict:
+        total: dict = {}
+        for call in self.calls:
+            _add_usage(total, call.usage())
+        return total
+
+    def stop_reason(self) -> Optional[str]:
+        """Each call's stop reason in order ("end_turn,max_tokens"), "interrupted"
+        for one cut short; None when the run made no call."""
+        return ",".join(call.stop_reason() for call in self.calls) or None
+
+
+_run_spend = ContextVar("scriptforge_run_spend", default=None)
+
+
+def track_spend() -> Spend:
+    """Count every Claude call made from here on in this task in a fresh Spend."""
+    spend = Spend()
+    _run_spend.set(spend)
+    return spend
+
+
+def _track_call(stream=None, resp=None) -> _Call:
+    call = _Call(stream, resp)
+    spend = _run_spend.get()
+    if spend is not None:
+        spend.calls.append(call)
+    return call
+
+
+def _raise_if_refused(resp, model: str) -> None:
+    """A call the model refused ends at the refusal: the files written before
+    it are not the resource asked for, however complete they parse — never
+    delivered, so never charged. A refused correction retry raises into the
+    retry's own handler, which judges the first answer alone."""
+    if resp.stop_reason == "refusal":
+        raise UnusableOutputError("the model declined to write this. Describe what you need differently "
+                                  "and try again", usage=_usage_dict(resp.usage), model=model)
+
+
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
-                           max_tokens: Optional[int] = None) -> tuple[str, bool, dict]:
+                           max_tokens: Optional[int] = None,
+                           system: "Optional[list[dict]]" = None) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
-    budget; the correction retry passes what the first call left."""
+    budget; the correction retry passes what the first call left. `system`
+    replaces the build prompt (Fix my script has its own)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
-        system=_load_system_prompt(),
+        system=system if system is not None else _load_system_prompt(),
         messages=messages,
     )
     # Opus 4.8 and Sonnet 5.5 (and the rest of the newer surface) reject
@@ -680,11 +1133,14 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # create(), so the rest of the pipeline is untouched.
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
-            resp = await stream.get_final_message()
+            call = _track_call(stream)
+            resp = call.resp = await stream.get_final_message()
     else:
         resp = await client.messages.create(**kwargs)
+        _track_call(resp=resp)
     truncated = resp.stop_reason == "max_tokens"
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
+    _raise_if_refused(resp, model)
     if truncated:
         logger.warning(
             "ScriptForge output truncated at max_tokens=%d (model=%s, files may be incomplete)",
@@ -700,11 +1156,12 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
 _FILE_HEADER_LINE_RE = re.compile(rf"{_HEADER}[^\n]*$")
 
 
-def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]":
+def _scan_new_headers(buffer: str, scanned_upto: int, header_filter=None) -> "tuple[list[str], int]":
     """Scan buffer[scanned_upto:] for lines completed since the last scan.
     Returns (new file header names in order, new scanned_upto position).
     Only complete lines are considered — a header split across two stream
-    chunks isn't reported until the newline that finishes it arrives."""
+    chunks isn't reported until the newline that finishes it arrives.
+    `header_filter(name)` drops header-looking lines that aren't files."""
     text = buffer[scanned_upto:]
     last_nl = text.rfind("\n")
     if last_nl == -1:
@@ -713,11 +1170,14 @@ def _scan_new_headers(buffer: str, scanned_upto: int) -> "tuple[list[str], int]"
         m.group(1).strip()
         for line in text[:last_nl].splitlines()
         if (m := _FILE_HEADER_LINE_RE.match(line))
+        and (header_filter is None or header_filter(m.group(1).strip()))
     ]
     return names, scanned_upto + last_nl + 1
 
 
-async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None):
+async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None,
+                         max_tokens: Optional[int] = None, system: "Optional[list[dict]]" = None,
+                         header_filter=None):
     """Async-generator core of SSE streaming: yields ('chunk', str) for each text
     delta and ('file_start', {name, index, total}) when a new '=== filename ==='
     delimiter completes in the stream, then exactly one final
@@ -726,14 +1186,16 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     Always uses the SDK's streaming call (regardless of max_tokens) since the
     whole point is live output — unlike _claude_complete, which only streams
     above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
+    `max_tokens` defaults to the tier's budget and `system` to the build prompt
+    (Fix my script passes its own budget, prompt and header filter).
     """
     client = _get_anthropic_client()
-    max_tokens = model_max_tokens(model)
+    max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
-        system=_load_system_prompt(),
+        system=system if system is not None else _load_system_prompt(),
         messages=messages,
     )
     if model_supports_temperature(model):
@@ -746,16 +1208,18 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     scanned_upto = 0
     file_index = 0
     async with client.messages.stream(**kwargs) as stream:
+        call = _track_call(stream)
         async for delta in stream.text_stream:
             buffer += delta
             yield "chunk", delta
-            names, scanned_upto = _scan_new_headers(buffer, scanned_upto)
+            names, scanned_upto = _scan_new_headers(buffer, scanned_upto, header_filter)
             for name in names:
                 file_index += 1
                 yield "file_start", {"name": name, "index": file_index, "total": total_files}
-        resp = await stream.get_final_message()
+        resp = call.resp = await stream.get_final_message()
 
     _log_scriptforge_call(model, resp, max_tokens, effort=effort)
+    _raise_if_refused(resp, model)
     truncated = resp.stop_reason == "max_tokens"
     if truncated:
         logger.warning(
@@ -803,9 +1267,18 @@ async def _complete_validated(
     model: str = _SCRIPTFORGE_MODEL,
     description: str = "",
     external_files: "tuple[str, ...]" = (),
+    screenshot: bool = False,
+    own_words: str = "",
+    plan_edits: "Sequence[tuple[str, str]]" = (),
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
+
+    `screenshot`: the build was sent screenshots, so a name it said it read in
+    them (SCREENSHOT NAMES) that turns up in the files is a validation error —
+    unless the user wrote that name themselves (`own_words`, `plan_edits`), it
+    was in the resource an update starts from, or it is FiveM's own
+    (copied_screenshot_names).
 
     Verification (verify_pipeline) runs after the static validator: Lua compile
     check + lint, security rules, manifest/framework checks, and the optional
@@ -831,8 +1304,12 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
+    names = screenshot_names(raw) if screenshot else []
+    if screenshot:
+        logger.info("scriptforge.screenshot_names %s", names or "none listed")
     errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
                                    description=description, external_files=external_files)
+    errors += copied_screenshot_names(files, names, own_words, plan_edits)
     report = await verify_pipeline.verify(files, framework, errors, title=title)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
@@ -849,21 +1326,32 @@ async def _complete_validated(
             {"role": "assistant", "content": raw},
             {"role": "user", "content": _correction_message(errors + blocking, findings)},
         ]
-        retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
-                                                                         max_tokens=retry_budget)
-        _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
-        retry_files, retry_installation = parse_script_output(retry_raw)
-        retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest, framework=framework,
-                                             description=description, external_files=external_files)
-        retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
-        first_report = report
-        first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
-        retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report, require_fxmanifest,
-                                     external_files)
-        if retry_score <= first_score:
-            raw, truncated, files, errors, report = retry_raw, retry_truncated, retry_files, retry_errors, retry_report
-            installation = retry_installation
-            blocking = verify_pipeline.blocking_errors(report)
+        try:
+            retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
+                                                                             max_tokens=retry_budget)
+        except Exception:
+            # The first output stands: delivered when it only had findings,
+            # refused below (with the first call's usage) when it can't run.
+            logger.exception("ScriptForge correction retry failed; judging the first output alone")
+        else:
+            _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
+            retry_files, retry_installation = parse_script_output(retry_raw)
+            retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
+                                                 framework=framework, description=description,
+                                                 external_files=external_files)
+            if screenshot:
+                names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
+                retry_errors += copied_screenshot_names(retry_files, names, own_words, plan_edits)
+            retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
+            first_report = report
+            first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
+            retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report,
+                                         require_fxmanifest, external_files)
+            if retry_score <= first_score:
+                raw, truncated, files, errors, report = (retry_raw, retry_truncated, retry_files, retry_errors,
+                                                         retry_report)
+                installation = retry_installation
+                blocking = verify_pipeline.blocking_errors(report)
         if errors or blocking:
             logger.warning("ScriptForge validation still failing after retry: %s", errors + blocking)
     elif errors or blocking:
@@ -874,11 +1362,7 @@ async def _complete_validated(
     unrunnable = errors + blocking
     if (unrunnable and has_usable_files(files, require_fxmanifest=require_fxmanifest)
             and not _incomplete_reasons(files, truncated, external_files)):
-        raise UnusableOutputError(
-            "the generated code failed validation after the correction attempt — "
-            + "; ".join(unrunnable),
-            usage=total_usage, model=model,
-        )
+        raise UnusableOutputError(failed_validation(unrunnable), usage=total_usage, model=model)
 
     return {
         "files":             files,
@@ -925,13 +1409,16 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
 
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
-                         resolved_framework: str, description: str, model: str) -> dict:
+                         resolved_framework: str, description: str, model: str, screenshot: bool = False,
+                         own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them."""
-    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model, description=description)
+    checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
+                                        description=description, screenshot=screenshot, own_words=own_words,
+                                        plan_edits=plan_edits)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses.
     if checked["truncated"]:
@@ -980,33 +1467,50 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
-                         nui: bool = False):
+                         nui: bool = False, images: bool = False, own_words: str = "",
+                         plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Shared body of the streaming script generators: stream the model call,
-    forward chunk/file_start, then run the same parse/validate/completeness gate
-    as the non-streaming path and yield one ('done', result)."""
-    with _prompt_profile(resolved_framework, nui):
+    forward chunk/file_start, mark the commit point, then run the same
+    parse/validate/completeness gate as the non-streaming path and yield one
+    ('done', result)."""
+    with _prompt_profile(resolved_framework, nui, images):
         raw, truncated, usage = "", False, {}
         async for kind, payload in _claude_stream(messages, model=model):
             if kind == "final":
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
-        result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
+        yield "committed", None
+        extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
+        result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
+                                      **extra)
         yield "done", result
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
-                                 model: str = _SCRIPTFORGE_MODEL):
+                                 model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
+                                 own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
-    ('file_start', {name, index, total}) as the model writes, then exactly one
+    ('file_start', {name, index, total}) as the model writes, ('committed',
+    None) once its first attempt has been streamed in full, then exactly one
     ('done', result) — result has the same shape generate_script returns. Raises
     UnusableOutputError on failure (same rules, nothing streamed as 'chunk' is
     charged for). The validation-retry pass, if the first output fails static
-    checks, runs silently via _finish_script — not streamed live."""
+    checks, runs silently via _finish_script — not streamed live. From the
+    commit point on, a client that leaves no longer cancels the run
+    (main._sse_response): the whole first draft is written by then.
+
+    `images` ([{media_type, data}]): screenshots of the UI to rebuild — sent as
+    image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
+    `own_words`: what the user wrote in the thread, `plan_edits`: the plans
+    they sent with the plan each replaced — names they wrote are theirs, not
+    copied from a screenshot (copied_screenshot_names)."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    nui = wants_nui_design(f"{description}\n{features}")
-    async for event in _stream_script([{"role": "user", "content": user}], resolved_framework, description,
-                                      model, nui=nui):
+    nui = bool(images) or wants_nui_design(f"{description}\n{features}")
+    content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
+    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
+                                      description, model, nui=nui, images=bool(images), own_words=own_words,
+                                      plan_edits=plan_edits):
         yield event
 
 
@@ -1035,6 +1539,12 @@ def _edit_context_files(files: "list[dict]") -> "list[dict]":
     return [f for f in files if not _is_auto_readme(f)]
 
 
+def resource_blocks(files: "list[dict]") -> str:
+    """A built resource as an edit sends it to the model: each file under its
+    '=== name ===' line, the auto-generated README left out."""
+    return "\n\n".join(f"=== {f['name']} ===\n{f.get('content', '')}" for f in _edit_context_files(files))
+
+
 # Rough output tokens per character of Lua/HTML/JS source (code tokenizes at
 # about 3-4 characters per token; the low end keeps the estimate cautious).
 _CHARS_PER_TOKEN = 3.0
@@ -1055,20 +1565,22 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
-                             model: str = _SCRIPTFORGE_MODEL):
+                             model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
+                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
-    README.md is left out of the context (it is rebuilt after validation)."""
+    README.md is left out of the context (it is rebuilt after validation).
+    `images`: screenshots sent with the change, as in stream_generate_script.
+    A name already in the resource came with the build the user accepted (a
+    screenshot of it running shows it again): re-emitting it is not a copy."""
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
-    blocks = "\n\n".join(
-        f"=== {f['name']} ===\n{f.get('content', '')}"
-        for f in _edit_context_files(files)
-    )
+    blocks = resource_blocks(files)
     content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
-    nui = wants_nui_design(plan, files)
-    async for event in _stream_script([{"role": "user", "content": content}], resolved_framework, plan, model,
-                                      nui=nui):
+    nui = bool(images) or wants_nui_design(plan, files)
+    async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
+                                      resolved_framework, plan, model, nui=nui, images=bool(images),
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits):
         yield event
 
 
@@ -1078,13 +1590,43 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
 _MULTI_FILE_MIN_BLOCKS = 2
 
 
+# A convert request's own files: '=== name ===' blocks, as the browser joins a
+# zip's files (lib/chat.ts zipToBlocks) or as the user pastes them. Unlike the
+# model's output, only a header that names a file starts a block — a Lua file's
+# section comments ('-- === Config ===') are its code — and a block is the
+# user's text as sent: no INSTALLATION split, no markdown cleanup (a README
+# keeps its '## Installation', fences and rules). lib/convertBlocks.ts counts
+# the same headers for the price the button shows.
+_CONVERT_HEADER_RE = re.compile(
+    rf"^{_DELIM_PREFIX}==={_HWS}([^\s=][^\n=]*\.[A-Za-z0-9]{{1,8}}){_HWS}===[^\n]*\n", re.MULTILINE)
+
+
+def _convert_blocks(code: str) -> "list[tuple[str, str]]":
+    heads = list(_CONVERT_HEADER_RE.finditer(code))
+    return [(m.group(1).strip(), code[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(code)])
+            for i, m in enumerate(heads)]
+
+
 def _detect_convert_files(code: str) -> "list[dict]":
     """Parse a paste in ScriptForge's '=== filename ===' delimited format.
     Returns [] when the input has fewer than _MULTI_FILE_MIN_BLOCKS blocks —
     that's single-file conversion, handled by the legacy code path unchanged."""
-    if len(_FILE_BLOCK_RE.findall(code)) < _MULTI_FILE_MIN_BLOCKS:
+    blocks = _convert_blocks(code)
+    if len(blocks) < _MULTI_FILE_MIN_BLOCKS:
         return []
-    files = parse_script_output(code)[0]
+    files: "list[dict]" = []
+    by_name: "dict[str, dict]" = {}
+    for name, content in blocks:
+        content = content.strip("\r\n")  # the blank line the blocks are joined with
+        if not content.strip():
+            continue
+        if name.lower() in by_name:      # a paste that names a file twice: one file
+            by_name[name.lower()]["content"] += "\n\n" + content
+            continue
+        entry = {"name": name, "language": _EXT_LANG.get(name.rsplit(".", 1)[-1].lower(), "lua"),
+                 "content": content}
+        by_name[name.lower()] = entry
+        files.append(entry)
     # A zip wrapped in a folder ('qb-lab/fxmanifest.lua', ...) must reach the
     # model — and the fxmanifest-keyed completeness checks on its output — as
     # a root-level resource. Otherwise _incomplete_reasons finds no
@@ -1321,9 +1863,10 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
-    input file count — single-file mode doesn't set it), then exactly one
-    ('done', result). `note` is the chat's optional instruction for the
-    conversion."""
+    input file count — single-file mode doesn't set it), ('committed', None)
+    once the first attempt has been streamed in full (see
+    stream_generate_script), then exactly one ('done', result). `note` is the
+    chat's optional instruction for the conversion."""
     files_in = _detect_convert_files(code)
     multi = bool(files_in)
     prompt = (
@@ -1338,12 +1881,289 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:
             yield kind, payload
+    yield "committed", None
     if multi:
         result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
                                              len(files_in), model, _source_external_files(files_in))
     else:
         result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
                                               _single_convert_external(code))
+    yield "done", result
+
+
+# ─── Fix my script (2026-10-08) ───────────────────────────────────────────────
+#
+# The user's own resource and its console error go to the tier's model with a
+# fixer prompt; it answers with WHAT WAS WRONG / WHAT I CHANGED and
+# SEARCH/REPLACE edits (fix_edits), which are applied to the original files.
+# The result is judged like a build — the validator on the changed files (only
+# errors the fix introduced), the verification pipeline on the whole resource
+# (Lua that doesn't compile anywhere blocks; new critical/high findings in the
+# changed files ride the retry) — with ONE correction retry, cost-guarded so a
+# fix never spends more than its credits bring in (model_tiers).
+
+_FIX_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_fix.md"
+# The planner's labels for the framework reference, which the fixer shares.
+_FIX_LANGUAGES = {"lua": "lua", "js": "javascript", "html": "html", "htm": "html", "css": "css", "json": "json",
+                  "md": "markdown"}
+# Names of files not sent that the request lists for the model.
+_FIX_OTHER_FILES_SHOWN = 60
+
+
+@lru_cache(maxsize=8)
+def fix_system_text(framework: str) -> str:
+    """The fixer's system prompt for one framework: the fixer rules, the
+    framework's build profile and its verified API reference (the same slice
+    of scriptforge_system.md the planner quotes)."""
+    try:
+        base = _FIX_PROMPT_PATH.read_text(encoding="utf-8").rstrip()
+    except FileNotFoundError:
+        raise RuntimeError(f"Fix prompt missing at {_FIX_PROMPT_PATH}. Restore ai/prompts/scriptforge_fix.md.")
+    parts = [base, f"## This resource's framework: {framework}", framework_profile(framework)]
+    reference = _prompt_builder_spec().framework_api_reference(framework)
+    if reference:
+        parts += ["## Verified API reference", reference]
+    return "\n\n".join(parts) + "\n"
+
+
+def fix_system_prompt(framework: str) -> "list[dict]":
+    return [{"type": "text", "text": fix_system_text(framework), "cache_control": {"type": "ephemeral"}}]
+
+
+def _fix_header(name: str) -> bool:
+    return fix_input._ext(name) in fix_input.CODE_EXTENSIONS
+
+
+def build_fix_message(files: "list[dict]", error_text: str, note: str, framework: str, reason: str = "",
+                      other_files: "list[str]" = ()) -> str:
+    """The fix request: the framework (and why), the console error, the lines it
+    points at, the user's note, what wasn't sent, then every code file. `files`
+    are LF text without a BOM — what the model's SEARCH lines must match."""
+    error = (error_text or "").strip()
+    parts = [f"Framework: {framework}" + (f" (detected: {reason})" if reason else "") + ".",
+             "", "Console error:", "<<<", error, ">>>"]
+    excerpts = fix_input.error_excerpts(files, fix_input.error_locations(error, [f["name"] for f in files]))
+    if excerpts:
+        parts += ["", "Lines the error points at ('>' marks the line it names):", "", excerpts]
+    note = to_english((note or "").strip())["text"].strip()
+    if note:
+        parts += ["", "The owner's note (follow it where it doesn't conflict with your rules):", note]
+    if other_files:
+        shown, size = [], 0
+        for name in other_files[:_FIX_OTHER_FILES_SHOWN]:
+            size += len(name.encode("utf-8")) + 2
+            if size > FIX_OTHER_NAMES_MAX_BYTES:
+                break
+            shown.append(name)
+        more = f" and {len(other_files) - len(shown)} more" if len(other_files) > len(shown) else ""
+        parts += ["", f"Also in the resource, not sent (assets, SQL, minified bundles — they exist, never recreate "
+                      f"them): {', '.join(shown)}{more}."]
+    parts += ["", f"The resource's code ({len(files)} file{'s' if len(files) != 1 else ''}):", ""]
+    parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
+    return "\n".join(parts)
+
+
+class _FixAttempt:
+    """One answer of the fixer, applied and checked."""
+
+    def __init__(self, raw: str, truncated: bool, parsed, applied, validation: "list[str]", report: dict,
+                 findings: "list[dict]"):
+        self.raw, self.truncated, self.parsed, self.applied = raw, truncated, parsed, applied
+        self.validation, self.report, self.findings = validation, report, findings
+        self.apply_errors = parsed.errors + applied.errors
+        self.blocking = verify_pipeline.blocking_errors(report)
+
+    @property
+    def changed(self) -> "list[str]":
+        return self.applied.changed + self.applied.added
+
+    @property
+    def problems(self) -> "list[str]":
+        """What keeps this answer from being delivered."""
+        return self.apply_errors + self.validation + self.blocking
+
+    def score(self) -> tuple:
+        broken = self.truncated or not self.changed or bool(self.problems)
+        sev = [f.get("severity") for f in self.findings]
+        return (int(broken), len(self.problems), sev.count("critical"), sev.count("high"))
+
+
+def _lf_files(files: "list[dict]") -> "list[dict]":
+    """The files as the fixer saw them — LF text without a BOM — which is also
+    what every check reads, so a file's own conventions never decide a check."""
+    return [{**f, "content": fix_edits.split_conventions(f.get("content") or "")[0]} for f in files]
+
+
+def _fix_validation(lf_originals: "list[dict]", lf_after: "list[dict]", changed: "set[str]", framework: str,
+                    all_names: "list[str]") -> "list[str]":
+    """Validator errors the fix introduced in the files it changed or added —
+    the user's untouched code is not held to our generator's rules."""
+    if not changed:
+        return []
+
+    def run(files):
+        names = {f["name"].lower() for f in files}
+        external = [n for n in all_names if n.lower() not in names]
+        return validate_script_files(files, require_fxmanifest=False, framework=framework,
+                                     external_files=external) if files else []
+
+    before = [f for f in lf_originals if f["name"] in changed]
+    after = [f for f in lf_after if f["name"] in changed]
+    return fix_edits.new_errors(run(before), run(after))
+
+
+async def _judge_fix(raw: str, truncated: bool, originals: "list[dict]", lf_originals: "list[dict]",
+                     framework: str, other_files: "list[str]", original_report: dict, title: str) -> _FixAttempt:
+    parsed = fix_edits.parse_fix_response(raw)
+    applied = fix_edits.apply_fix(originals, parsed, other_files)
+    changed = set(applied.changed) | set(applied.added)
+    lf_after = _lf_files(applied.files)
+    all_names = [f["name"] for f in originals] + list(other_files)
+    validation = _fix_validation(lf_originals, lf_after, changed, framework, all_names)
+    # Never the FXServer boot: this is the user's own server code, nearly all
+    # of it as they sent it, and the boot runs with the operator's license key.
+    report = await verify_pipeline.verify(lf_after, framework, validation, title=title, boot=False)
+    findings = fix_edits.new_findings(original_report, report, changed)
+    return _FixAttempt(raw, truncated, parsed, applied, validation, report, findings)
+
+
+def _fix_correction(attempt: _FixAttempt) -> str:
+    parts = []
+    if attempt.problems:
+        parts.append("Your answer can't be used as it is:\n" + "\n".join(f"- {p}" for p in attempt.problems))
+    if attempt.findings:
+        lines = []
+        for f in attempt.findings[:verify_pipeline.MAX_RETRY_FINDINGS]:
+            where = f.get("file") or "resource"
+            if f.get("line"):
+                where += f" line {f['line']}"
+            lines.append(f"[{f['severity']}] {where} ({f['rule']}): {f.get('message')} Fix: {f.get('fix')}")
+        parts.append("An automated security review found these NEW problems in the files you changed (fix them "
+                     "too; change nothing else):\n" + "\n".join(f"- {line}" for line in lines))
+    parts.append("Answer again from the beginning, against the ORIGINAL files in my first message: the full WHAT "
+                 "WAS WRONG and WHAT I CHANGED lists and every SEARCH/REPLACE block — the ones that were fine too. "
+                 "Nothing else.")
+    return "\n\n".join(parts)
+
+
+def _fix_title(files: "list[dict]", source_name: str) -> str:
+    base = (source_name or "").strip()
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    name = resource_name(base or "resource", files)
+    return f"Fix: {name}"
+
+
+async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, originals: "list[dict]",
+                      framework: str, model: str, tier: str, credits: int, other_files: "list[str]",
+                      error_text: str, source_name: str, system: "list[dict]", name_prefix: str = "") -> dict:
+    total_usage = dict(usage or {})
+    title = _fix_title(originals, source_name)
+    lf_originals = _lf_files(originals)
+    original_report = await asyncio.to_thread(verify_pipeline.static_report, lf_originals, framework, [], title)
+    attempt = await _judge_fix(raw, truncated, originals, lf_originals, framework, other_files, original_report,
+                               title)
+    first = None
+    if (attempt.problems or attempt.findings) and not truncated:
+        limit = fix_cost_limit_usd(credits, admin_metrics.USD_TO_EUR)
+        retry_budget = fix_retry_max_tokens(tier, limit, usage_cost_usd(model, total_usage), usage)
+        if retry_budget is None:
+            logger.warning("fix needs correction but the retry would not fit the budget or the cost floor: %s",
+                           attempt.problems or [f["rule"] for f in attempt.findings])
+        else:
+            logger.warning("fix needs correction (retrying once, max_tokens=%s): %s", retry_budget,
+                           attempt.problems or [f["rule"] for f in attempt.findings])
+            retry_messages = messages + [{"role": "assistant", "content": raw},
+                                         {"role": "user", "content": _fix_correction(attempt)}]
+            try:
+                retry_raw, retry_truncated, retry_usage = await _claude_complete(
+                    retry_messages, model=model, max_tokens=retry_budget, system=system)
+            except Exception:
+                # The first answer stands: delivered when it only had findings,
+                # refused below (with the first call's usage) when it can't be.
+                logger.exception("fix correction retry failed; judging the first answer alone")
+            else:
+                _add_usage(total_usage, retry_usage)
+                second = await _judge_fix(retry_raw, retry_truncated, originals, lf_originals, framework,
+                                          other_files, original_report, title)
+                first = attempt
+                if second.score() <= attempt.score():
+                    attempt = second
+
+    if attempt.truncated:
+        raise UnusableOutputError("the model reached its output limit before the fix was complete",
+                                  usage=total_usage, model=model)
+    if attempt.problems:
+        raise UnusableOutputError("the fix could not be applied or still fails the checks — "
+                                  + "; ".join(attempt.problems[:6]), usage=total_usage, model=model)
+    if not attempt.changed:
+        diagnosis = "; ".join(attempt.parsed.wrong[:3])
+        raise UnusableOutputError("the AI found nothing to change in the code"
+                                  + (f" (its diagnosis: {diagnosis})" if diagnosis else ""),
+                                  usage=total_usage, model=model)
+
+    applied = attempt.applied
+    changes = fix_edits.unified_diffs(originals, applied)
+    summary = {"wrong": attempt.parsed.wrong, "changed": attempt.parsed.changed}
+    verification = verify_pipeline.finalize(attempt.report, retried=first is not None,
+                                            first=first.report if first is not None else None)
+    files = [{"name": f["name"], "language": _FIX_LANGUAGES.get(fix_input._ext(f["name"]), "lua"),
+              "content": f["content"], "encoding": f.get("encoding") or "utf-8"} for f in applied.files]
+    unchanged = len(originals) - len(applied.changed)
+    # The notes sit at the resource's root and name its files from there.
+    notes = build_fix_notes(title, framework, summary, changes, error_text, verification, unchanged, len(other_files))
+    files.append({**notes, "encoding": "utf-8"})
+    if name_prefix:
+        # The names as the request sent them: prepare_fix_files stripped a
+        # wrapper folder for the fixer and the checks.
+        changes = fix_edits.unified_diffs(originals, applied, name_prefix=name_prefix)
+        files = [{**f, "name": name_prefix + f["name"]} for f in files]
+    return {
+        "kind":              "fix",
+        "title":             title,
+        "framework":         framework,
+        "summary":           summary,
+        "changes":           changes,
+        "files":             files,
+        "notes_file":        name_prefix + FIX_NOTES_NAME,
+        "unchanged_count":   unchanged,
+        "other_files_count": len(other_files),
+        "source_name":       source_name,
+        "raw":               attempt.raw,
+        "truncated":         False,
+        "validated":         True,
+        "validation_errors": [],
+        "verification":      verification,
+        "model":             model,
+        "usage":             total_usage,
+    }
+
+
+async def stream_fix_script(files: "list[dict]", error_text: str, note: str, framework: str, *,
+                            model: str, tier: str, credits: int, other_files: "list[str]" = (),
+                            detected_reason: str = "", source_name: str = "", name_prefix: str = ""):
+    """Fix my script for SSE: yields ('chunk', str) and ('file_start', {name,
+    index, total}) as the fixer writes, ('committed', None) once its first
+    answer has been streamed in full (see stream_generate_script), then one
+    ('done', result). `files` are fix_input.prepare_fix_files' output (the
+    resource's own BOM and line endings); `name_prefix` the wrapper folder it
+    stripped, put back on every name in the result. `credits` is what the
+    user is charged — the retry's cost guard keeps the spend under it. Raises
+    UnusableOutputError when the fix can't be delivered (never charged)."""
+    other_files = list(other_files)
+    system = fix_system_prompt(framework)
+    messages = [{"role": "user", "content": build_fix_message(_lf_files(files), error_text, note, framework,
+                                                              detected_reason, other_files)}]
+    raw, truncated, usage = "", False, {}
+    async for kind, payload in _claude_stream(messages, model=model, max_tokens=fix_max_tokens(tier),
+                                              system=system, header_filter=_fix_header):
+        if kind == "final":
+            raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+        else:
+            yield kind, payload
+    yield "committed", None
+    result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
+                               other_files, error_text, source_name, system, name_prefix)
     yield "done", result
 
 

@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, create_engine, text
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, LargeBinary, create_engine, text
+from sqlalchemy.orm import declarative_base, deferred, sessionmaker
 from datetime import datetime
 import os
 from dotenv import load_dotenv
@@ -54,6 +54,9 @@ class User(Base):
     google_sub = Column(String, unique=True, index=True, nullable=True)
     signup_ip = Column(String, nullable=True)  # for per-IP signup abuse review
     created_at = Column(DateTime, default=datetime.utcnow)
+    # When resend_contacts last made this verified user a Resend contact; NULL
+    # means not yet, and the sync loop picks them up (_migrate_resend_contacts).
+    resend_synced_at = Column(DateTime, nullable=True)
 
 
 class StripeEvent(Base):
@@ -226,7 +229,43 @@ class Generation(Base):
     model = Column(String, nullable=True)
     token_usage = Column(Text, nullable=True)
     credits_charged = Column(Integer, default=0, nullable=False)
+    # Screenshots sent with this generation (Screenshot → script, 2026-10-08;
+    # added by _migrate_generation_images). They cost no extra credits; the
+    # count sits next to token_usage so /admin/costs can price image builds.
+    image_count = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class UploadedImage(Base):
+    """A screenshot uploaded for Screenshot → script (2026-10-08), already
+    cleaned by image_upload.process_image (no metadata, ≤ 1568 px). `data` is
+    the image itself and goes back to NULL when it expires — 24 h after upload
+    while no generation used it, and IMAGE_TTL_AFTER_USE after the last
+    generation that used it finished (image_store). The row stays so the chat
+    can say a screenshot was there. Attached to the user message it was sent
+    with (`message_id`) at its place in that turn's image_ids (`position`).
+    Created by create_all; `position` came later (_migrate_uploaded_image_position).
+    `data` is deferred: checking, attaching or listing images never reads it."""
+    __tablename__ = "uploaded_images"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    media_type = Column(String, nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    data = deferred(Column(LargeBinary, nullable=True))
+    conversation_id = Column(Integer, nullable=True, index=True)
+    message_id = Column(Integer, nullable=True, index=True)
+    # Its place (0, 1) in the turn's image_ids — the order the user attached
+    # them. Ids are given as uploads finish, and the browser shrinks a big
+    # screenshot first, so the one attached first can get the higher id.
+    # NULL on rows sent before the column (they keep their id order).
+    position = Column(Integer, nullable=True)
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
 
 
 class Conversation(Base):
@@ -432,6 +471,57 @@ def create_tables():
     _migrate_google(engine)
     _migrate_trial_credits(engine)
     _migrate_admin_audit(engine)
+    _migrate_generation_images(engine)
+    _migrate_uploaded_image_position(engine)
+    _migrate_resend_contacts(engine)
+
+
+def _migrate_resend_contacts(target_engine):
+    """Additive migration (2026-10-14): `resend_synced_at` on a pre-existing
+    users table. Added only if absent, so safe to re-run; every existing user
+    reads NULL, which is what makes the first sync the backfill."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    if "resend_synced_at" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN resend_synced_at TIMESTAMP"))
+
+
+def _migrate_uploaded_image_position(target_engine):
+    """Additive migration (2026-10-10): `position` on a pre-existing
+    uploaded_images table. Added only if absent, so safe to re-run; rows sent
+    before it read NULL and keep their id order."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "uploaded_images" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("uploaded_images")]
+    if "position" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE uploaded_images ADD COLUMN position INTEGER"))
+
+
+def _migrate_generation_images(target_engine):
+    """Additive migration for Screenshot → script (2026-10-08): `image_count`
+    on a pre-existing generations table. Added only if absent, so safe to
+    re-run; older rows read 0 (they had no screenshots)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("generations")]
+    if "image_count" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE generations ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0"))
 
 
 def _migrate_admin_audit(target_engine):

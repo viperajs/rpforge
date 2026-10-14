@@ -3,6 +3,7 @@ import { apiFetch, ApiError } from './api';
 import { useAuth } from './auth';
 import type { ModelTiers } from '../types';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
+import { planStatusRecheckMs } from './plan';
 
 /** Shared by ScriptForge and the Converter (2026-10 redesign). */
 
@@ -11,14 +12,8 @@ export const DISCORD_URL = 'https://discord.gg/rfcWARKgpc';
 /** The model tiers a ScriptForge build can pick, cheapest first. */
 export const SCRIPT_TIERS = ['standard', 'advanced', 'pro'] as const;
 
-export const EXAMPLES = [
-  'Drug lab with 3 stations and police alerts',
-  'Mechanic job with an NUI repair menu',
-  'Bank heist with a hacking minigame',
-  'Player-owned shops with stock management',
-  'Speedometer and fuel HUD',
-  '/report command that pings online admins',
-];
+// The empty chat's build ideas and mode cards (lib/emptyState.ts).
+export { EXAMPLES, emptyState } from './emptyState';
 
 /** Credit prices come only from GET /models/tiers (backend model_tiers.py).
  * `null` until it answers — nothing is priced from a local copy. */
@@ -40,9 +35,13 @@ export interface PlanStatus {
   daily_limit: number;
   used_today: number;
   left: number;
+  /** Seconds until a free plan is left again, while none is. */
+  next_free_in: number | null;
 }
 
-/** Free plans left (GET /chat/plan-status). null when logged out or unknown. */
+/** Free plans left (GET /chat/plan-status). null when logged out or unknown.
+ * With none left it asks again when one is free (lib/plan planStatusRecheckMs)
+ * and when the tab is shown again, since a timer sleeps with the computer. */
 export function usePlanStatus(): { status: PlanStatus | null; refresh: () => void } {
   const { token } = useAuth();
   const [status, setStatus] = useState<PlanStatus | null>(null);
@@ -51,25 +50,28 @@ export function usePlanStatus(): { status: PlanStatus | null; refresh: () => voi
     apiFetch<PlanStatus>('/chat/plan-status').then(setStatus).catch(() => setStatus(null));
   }, [token]);
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    if (status?.left !== 0) return;
+    const wait = planStatusRecheckMs(status);
+    const timer = wait === null ? undefined : window.setTimeout(refresh, wait);
+    const onShown = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onShown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onShown);
+    };
+  }, [status, refresh]);
   return { status, refresh };
 }
 
 export const creditsText = (n: number) => `${n} ${n === 1 ? 'credit' : 'credits'}`;
 
-// Every planner prompt ends with these format lines (ai/prompt_builder_spec
-// OUTPUT_FORMAT_RULES). They are instructions for the build, not something to
-// read or edit, so the Plan step hides them and sends them back unchanged.
-const FORMAT_TAIL_RE = /\n*Output every file with a === filename\.ext === delimiter line above it\.[\s\S]*$/;
-
-export function splitPlan(plan: string): { body: string; tail: string } {
-  const m = plan.match(FORMAT_TAIL_RE);
-  if (!m || m.index === undefined) return { body: plan.trim(), tail: '' };
-  return { body: plan.slice(0, m.index).trim(), tail: plan.slice(m.index).trim() };
-}
-
-export function joinPlan(body: string, tail: string): string {
-  return tail ? `${body.trim()}\n\n${tail}` : body.trim();
-}
+// The Plan step hides the lines a plan carries for the build and reads the
+// framework it is written for (lib/plan.ts).
+export {
+  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planControls, planEditOverBy, planFrameworkConflict,
+  planTurn, splitPlan,
+} from './plan';
 
 const LAST_FRAMEWORK_KEY = 'rpforge_last_framework';
 

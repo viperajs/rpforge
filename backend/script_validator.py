@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
-from script_preprocess import detect_needs
+from script_preprocess import forbids_database
 
 # Tokenize without executing generated code. Comments are discarded and strings
 # remain single tokens, so examples inside strings cannot register fake events.
@@ -45,10 +45,15 @@ def _literal(token: str) -> Optional[str]:
     return match.group(2) if match else None
 
 
+def lua_string_literals(content: str) -> list[str]:
+    """The contents of every string literal in Lua source, comments excluded."""
+    return [value for value in map(_literal, _lua_tokens(content)) if value is not None]
+
+
 def validate_generation_contract(files: list[dict], description: str = "") -> list[str]:
     """Conservative lexical guards, not proof of runtime/economy correctness."""
     errors = []
-    no_database = detect_needs(description)["database"] is False
+    no_database = forbids_database(description)
     for file in files:
         name = file.get("name", "")
         if no_database and name.lower().endswith(".sql"):
@@ -106,6 +111,11 @@ _HANDLER_START_RE = re.compile(
 # QBCore / ESX inventory + money mutations.
 # `local ok, removed = pcall(` — the removal's result lands in the last name.
 _PCALL_ASSIGN_RE = re.compile(r"\s*local\s+(\w+(?:\s*,\s*\w+)+)\s*=\s*pcall\s*\(")
+# A named function defined at the top level (column 0): `local function charge(`
+# / `function Shop.Buy(`. An indented one is a closure inside the handler being
+# scanned — `local function grant() …AddItem… end` after an unchecked removal
+# is still that handler's payout.
+_FUNCTION_DEF_RE = re.compile(r"(?:local\s+)?function\s+[\w.:]+\s*\(")
 _PCALL_FUNCTION_RE = re.compile(r"pcall\s*\(\s*function\b")
 _REMOVE_CALL_RE = re.compile(
     r"\b(?:Remove(?:Item|Money)|remove(?:InventoryItem|Money|AccountMoney))\s*\("
@@ -485,10 +495,17 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
 
-        if _HANDLER_START_RE.search(line):
+        # A new handler — or a new top-level function: a removal in one helper
+        # is never followed by an add in the next one.
+        if _HANDLER_START_RE.search(line) or _FUNCTION_DEF_RE.match(line):
             pending = None
             balance_gated = False
             pcall_var = None
+
+        # A helper that returns its removal's result hands the check to its
+        # caller (`return paid`), which this line-by-line scan can't follow.
+        if pending and pending["var"] and re.match(rf"\s*return\b[^\n]*\b{re.escape(pending['var'])}\b", line):
+            pending = None
 
         wrap = _PCALL_ASSIGN_RE.match(line)
         if wrap and _PCALL_FUNCTION_RE.search(line) and not _REMOVE_CALL_RE.search(line):
@@ -511,6 +528,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
                 pending = None  # ESX: returns nothing, gated on the balance read
             elif pcall_var and re.match(r"\s*return\b", line):
                 pending = {"line": lineno, "var": pcall_var}
+            elif re.match(r"\s*return\b", line):
+                pending = None  # `return …Remove…(…)`: the caller checks it
             elif wrap:  # local ok, removed = pcall(…Remove…, …) on one line
                 pending = {"line": lineno, "var": wrap.group(1).split(",")[-1].strip()}
             else:
@@ -719,7 +738,9 @@ def validate_script_files(
                 f"call on line {rm_line} without checking the removal's "
                 "return value — capture it (local removed = ...Remove...) "
                 "and return early when false, otherwise racing requests get "
-                "paid twice."
+                "paid twice. To undo a purchase after an AddItem failed, check "
+                "the player can carry every item before taking the money "
+                "instead, so nothing has to be undone."
             )
 
     # 4 — every manifest-referenced file exists in the output

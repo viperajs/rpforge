@@ -8,7 +8,7 @@ import DeployButton from '../DeployButton';
 import VerificationPanel from './VerificationPanel';
 import FeedbackBar from './FeedbackBar';
 import { useToast } from '../../lib/toast';
-import { copyToClipboard, fwClass, safeFilename } from '../../lib/format';
+import { copyToClipboard, fwClass, safeFilename, saveBlob } from '../../lib/format';
 import { DISCORD_URL } from '../../lib/scriptforge';
 import type { ChatFile } from '../../lib/chat';
 import type { VerificationReport } from '../../lib/verification';
@@ -16,18 +16,6 @@ import type { GenerationFeedback } from '../../lib/feedback';
 
 hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
-
-function saveBlob(name: string, blob: Blob) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  // Revoking in the same tick can cancel the download in Firefox and Safari.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 const isReadme = (f: ChatFile) => f.name.toLowerCase() === 'readme.md';
 
@@ -144,7 +132,7 @@ export default function FilesCard({
   );
 }
 
-function CodeView({ file, onCopy, onDownload }: { file: ChatFile; onCopy: () => void; onDownload: () => void }) {
+export function CodeView({ file, onCopy, onDownload }: { file: ChatFile; onCopy: () => void; onDownload: () => void }) {
   const ref = useRef<HTMLElement>(null);
   const lines = file.content.split('\n').length;
 

@@ -4,7 +4,8 @@ import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import { adminFetch } from '../../lib/admin';
-import { num } from '../../lib/adminFormat';
+import { changesOwnBalance, num } from '../../lib/adminFormat';
+import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
 import type { AdminUser } from '../../types';
@@ -128,7 +129,12 @@ export default function UsersTab({ meId }: { meId?: number }) {
         </div>
       )}
       <AnimatePresence>
-        {editing && <CreditsModal user={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); void load(); }} />}
+        {editing && <CreditsModal user={editing} onClose={() => setEditing(null)} onDone={() => {
+          // The admin's own row: the navbar badge shows that balance too.
+          if (changesOwnBalance(editing.id, meId)) notifyCreditsChanged();
+          setEditing(null);
+          void load();
+        }} />}
       </AnimatePresence>
     </section>
   );
@@ -173,7 +179,8 @@ function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () 
       show(`Granted ${r.trial_credits} trial credits until ${formatShortDate(r.trial_expires_at)}`, 'success');
       onDone();
     } catch (e: any) {
-      show(e?.message || 'Failed', 'error');
+      // "<email> already had a trial": the visit journey logs the code, not the email.
+      show(e?.message || 'Failed', 'error', `Grant trial failed: ${e?.body?.detail?.error ?? e?.status ?? 'error'}`);
     } finally {
       setBusy(false);
     }

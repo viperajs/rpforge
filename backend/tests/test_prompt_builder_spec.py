@@ -19,8 +19,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
 from prompt_builder_spec import (  # noqa: E402
     DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY,
     LOOK_RULES, OUTPUT_FORMAT_RULES, RESOURCE_TYPES, SUMMARY_RULES, TYPE_LABELS, UNIVERSAL_RULES,
-    build_system_prompt, build_user_message, classify_resource_type,
-    ensure_output_format, framework_api_reference, nui_directions,
+    at_least, build_choice_system_prompt, build_system_prompt, build_user_message, classify_requests,
+    classify_resource_type, ensure_output_format, framework_api_reference, nui_directions,
+    plan_resource_type, with_type_line,
 )
 
 
@@ -100,6 +101,151 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(classify_resource_type("package tracker HUD"), DISPLAY_ONLY)
         self.assertEqual(classify_resource_type("job center menu where players pick a job"), UTILITY)
 
+    def test_a_plural_in_ies_is_the_signal_too(self):
+        """A trailing "s" was the only plural: "pizza deliveries with a HUD
+        tracker" matched no economic word, so its HUD made it DISPLAY-ONLY,
+        whose template bans a server.lua — the paid-job case the gopostal
+        audit fixed for the singular (2026-10-10)."""
+        for idea in ("pizza deliveries with a HUD tracker", "food deliveries with a route overlay",
+                     "make deliveries around the city for cash, with a HUD", "burgershot deliveries",
+                     "bank robberies with a timer HUD", "bounties on wanted players with a HUD",
+                     "lotteries with a winner notification", "quarries with a progress HUD"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_postal_and_logging_alone_are_not_paid_work(self):
+        # "postal" alone is the map postcode a HUD shows, "logging" alone is
+        # Discord logs: both were ECONOMIC signals.
+        self.assertEqual(classify_resource_type("nearest postal hud"), DISPLAY_ONLY)
+        self.assertEqual(classify_resource_type("discord logging for kills"), UTILITY)
+        # A webhook URL must never reach a client, so a kill feed that logs to
+        # Discord is no DISPLAY-ONLY (whose template bans a server.lua).
+        self.assertEqual(classify_resource_type("kill feed HUD with discord logging"), UTILITY)
+        for idea in ("postal route job", "postal job", "postman job with a HUD",
+                     "logging job with a truck", "lumberjack job"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_any_noun_job_is_paid_civilian_work(self):
+        # A "<noun> job" is work that pays per task, whatever UI it mentions.
+        for idea in ("pilot job", "fisherman job", "vineyard job", "electrician job with a tablet",
+                     "hot dog stand job with HUD", "paper boy route with hud tracker",
+                     "ESX electrician job", "side job HUD", "nightclub job with tracker hud",
+                     "mechanic job billing"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_job_words_that_are_not_a_paid_job(self):
+        for idea, rtype in (
+                # The player's job as a displayed value.
+                ("HUD showing your job", DISPLAY_ONLY), ("player's job HUD", DISPLAY_ONLY),
+                ("HUD with cash bank job and gang", DISPLAY_ONLY), ("job HUD", DISPLAY_ONLY),
+                ("HUD showing the job name", DISPLAY_ONLY), ("second job HUD", DISPLAY_ONLY),
+                ("HUD showing job for each player", DISPLAY_ONLY),
+                ("a HUD that shows job and grade", DISPLAY_ONLY),
+                ("HUD listing players with the same job", DISPLAY_ONLY),
+                # Service jobs stay job tools; job administration is a utility.
+                ("police job", JOB_GATED), ("mechanic job with repair kits", JOB_GATED),
+                ("boss menu for the mechanic job", JOB_GATED), ("whitelisted job menu", JOB_GATED),
+                ("tow truck job", JOB_GATED), ("prison guard job", JOB_GATED),
+                ("QBCore job center", UTILITY), ("multi job system", UTILITY),
+                ("a job for everyone", UTILITY), ("admin job menu", UTILITY)):
+            self.assertEqual(classify_resource_type(idea), rtype, idea)
+
+    def test_a_service_job_keeps_its_gate_with_a_word_before_job(self):
+        """Only a service word right before "job" kept it a job tool ("tow truck
+        job"): "police cadet job" read "cadet" as paid civilian work, and the
+        ECONOMIC template has no server-side job check — it even says not to
+        gate on the police job unless asked."""
+        for idea in ("police cadet job", "sheriff deputy job", "police armory job menu", "ems duty toggle job",
+                     "police training job", "ems revive job", "lspd armory job", "police evidence locker job",
+                     "police department job with armory", "mechanic repair job"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        # A service word elsewhere in the idea doesn't make a paid job a job tool.
+        for idea in ("pilot job with a police escort", "vineyard job, police get an alert on theft",
+                     "fine dining restaurant job"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_every_police_and_rescue_department_is_a_service(self):
+        """Only the departments in the service list kept their gate: "sasp job
+        with cuffs and an mdt" was JOB-GATED before 67b5607 and became ECONOMIC
+        (paid civilian work), losing the job and grade check and the MDT's
+        records rules; "bcso armory job menu" lost the check that only that
+        department takes its weapons (2026-10-10). A revision never lowers the
+        type, so "restricted to sasp" couldn't bring it back."""
+        for idea in ("sasp job with cuffs and an mdt", "bcso armory job menu", "swat job with a tactical armory",
+                     "fib job", "fbi job", "dea job", "state trooper job with a speed radar", "dispatcher job",
+                     "firefighter job", "fire fighter job", "fire department job", "coroner job", "detective job",
+                     "bcso job", "lssd job", "sahp job", "lsfd job", "park ranger job", "prison warden job",
+                     "detective job with mdt and case files", "bcso job with duty toggle and armory",
+                     "firefighter job with a station and duty toggle", "HUD only for bcso", "sasp-only overlay"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        for requests in (["bcso armory job menu", "only bcso members may use it, restricted to bcso"],
+                         ["sasp job with cuffs and an mdt", "restricted to sasp job, grade 2"]):
+            self.assertEqual(classify_requests(requests), JOB_GATED, requests)
+        # A department named next to a paid job is who gets an alert, not a gate.
+        for idea in ("pilot job, bcso gets an alert on a crash", "drug selling with a swat raid alert"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_a_style_word_or_someones_job_is_not_a_paid_job(self):
+        """Any word before "job" counted as a kind of paid work: "minimal job
+        hud" got the ECONOMIC template (items, charges, distance checks) for a
+        HUD, and "admin command to change someone's job" lost the UTILITY
+        template's "who may run it" check."""
+        for idea in ("minimal job hud", "modern job hud", "clean job hud", "small job hud", "custom job hud",
+                     "simple job hud", "fancy job hud", "sleek job hud", "a nice compact job hud",
+                     "hud that shows the user's job", "hud that shows the citizen's job and grade",
+                     "scoreboard showing each person's job"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+        for idea in ("admin command to change someone's job", "admin command to set the target's job and grade",
+                     "a command to check an employee's job", "command to set a job for the user",
+                     "command to set someone's job"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        self.assertEqual(classify_requests(["minimal job hud", "just show cash"]), DISPLAY_ONLY)
+
+    def test_owned_assets_are_stakes(self):
+        # An inventory, garage or vehicle keys planned as DISPLAY-ONLY got no
+        # server.lua and no database; "recreate this inventory" was a UTILITY
+        # ("in memory by default, no server validation").
+        for idea in ("inventory system with a hotbar overlay", "garage menu with notifications",
+                     "vehicle keys with a notification ui", "recreate this inventory",
+                     "custom inventory system with stashes", "trunk and glovebox storage",
+                     "housing script with a property menu", "apartment system",
+                     "warehouse storage with a UI"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+        # A job's own tool keeps its gate: the police decide who uses them.
+        for idea in ("police impound lot", "impound lot with notifications",
+                     "police garage with a vehicle menu", "ems stash"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        # Browser or KVP storage keeps a HUD's settings, not an owned asset.
+        for idea in ("HUD with settings saved in local storage", "speedometer with its position in KVP storage"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+
+    def test_everyday_words_are_not_owned_things(self):
+        # "Vehicle properties" are a car's mods and colours (GetVehicleProperties),
+        # a setting kept "in storage" is no stash, and a HUD's trunk and hood
+        # status shows a car door: each made a command or a HUD ECONOMIC, with
+        # an inventory's ownership and persistence rules.
+        for idea in ("admin command that prints the current vehicle properties",
+                     "/fix command that keeps vehicle properties", "command to copy the car properties"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        for idea in ("hud that remembers its position in storage",
+                     "speedometer with settings saved to resource storage",
+                     "a hud showing trunk and hood status", "hud with door and trunk indicators"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
+        # The owned things those words also name stay stakes.
+        for idea in ("player property system with a stash", "real estate properties with a menu",
+                     "storage units players can rent", "personal storage locker", "trunk storage for vehicles",
+                     "vehicle trunk inventory with a hud", "items kept in storage with a ui",
+                     "storage menu with notifications"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+
+    def test_server_records_without_a_stake_are_a_utility(self):
+        # A phone or a character screen keeps records on the server but moves
+        # no money: never DISPLAY-ONLY, which bans a server.lua and a database.
+        for idea in ("phone with messages and notifications", "phone",
+                     "multicharacter selection screen with a character preview overlay",
+                     "character selection with a spawn overlay"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        self.assertEqual(classify_resource_type("police phone app"), JOB_GATED)
+
     def test_police_hud_stays_display_only(self):
         # A job word must not turn a HUD into a job-gated resource — that is
         # how the police gate ended up on things that never needed one.
@@ -138,6 +284,31 @@ class ClassificationTest(unittest.TestCase):
                      "shop overlay for police", "HUD shop where you buy upgrades for $500"):
             with self.subTest(idea=idea):
                 self.assertEqual(classify_resource_type(idea), ECONOMIC)
+
+    def test_a_display_word_never_hides_money_items_records_or_a_broadcast(self):
+        """The display branch only gave way to an economic activity, a stake,
+        an owned thing or a server record, and each of these named none, so a
+        "notification" or a "HUD" made them DISPLAY-ONLY: no server.lua, no
+        server validation, no database (2026-10-10)."""
+        for idea in ("money wash with a progress bar HUD", "salary system for police with a notification",
+                     "taxes taken from bank every hour with a notification",
+                     "send cash to another player with a notification",
+                     "use a bandage item to heal with a notification", "usable items with a progress bar overlay",
+                     "speed camera that fines speeding drivers $250 and shows a notification"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
+        for idea in ("admin announcement system that shows a notification banner to every player",
+                     "broadcast a server-wide alert as a toast", "XP and leveling system with a level-up notification",
+                     "street racing with a leaderboard saved to the database and a HUD",
+                     "racing scoreboard saved to the database", "kill counter HUD saved in the database"):
+            self.assertEqual(classify_resource_type(idea), UTILITY, idea)
+        # A revision that asks for the database lifts a HUD-worded idea too.
+        self.assertEqual(classify_requests(["XP and leveling system with a level-up notification",
+                                            "save it in the database"]), UTILITY)
+        # Still only a display.
+        for idea in ("XP bar on the HUD", "speedometer HUD, no database", "HUD with a /hud command to toggle it",
+                     "a HUD visible to all players", "HUD showing the item in your hand", "player level indicator",
+                     "notification UI for my server"):
+            self.assertEqual(classify_resource_type(idea), DISPLAY_ONLY, idea)
 
     def test_explicit_job_restrictions_survive_display_words(self):
         for idea in ("police dispatch overlay restricted to on-duty officers",
@@ -257,6 +428,33 @@ class TemplateTest(unittest.TestCase):
                        "CREATE TABLE IF NOT EXISTS", "collect\n  it at the depot",
                        "next stop and its distance", "end-of-shift summary"):
             self.assertIn(needle, econ)
+
+    def test_economic_guards_owned_things_on_the_server(self):
+        # An inventory, garage or keys plan now gets this template: it must
+        # name the ownership check and the persistence, and must not put a
+        # cooldown on moving what the player already owns.
+        econ = " ".join(self._sys(ECONOMIC).split())
+        self.assertIn("RESOURCE TYPE: ECONOMIC (shop, job payout, heist, selling, crafting for profit, "
+                      "an owned inventory, stash, garage, property or keys).", econ)
+        self.assertIn("Money, items or owned things change hands", econ)
+        for needle in ("on every open, take, store or spawn that the player owns it or was given access",
+                       "never an owner, plate or id the client sends",
+                       "ownership and stored contents persist in the database",
+                       "using what the player already owns needs only the anti-spam guard, no cooldown"):
+            self.assertIn(needle, econ)
+        for other in (DISPLAY_ONLY, JOB_GATED, UTILITY):
+            self.assertNotIn("owns it or was given access", self._sys(other), other)
+
+    def test_utility_keeps_player_records_on_the_server(self):
+        # A phone or character screen is a UTILITY: its records persist and
+        # belong to one player (deleting another license's character is the
+        # classic multicharacter exploit).
+        util = " ".join(self._sys(UTILITY).split())
+        self.assertIn("RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool, phone, "
+                      "character selection).", util)
+        self.assertIn("For a phone or character selection: the records it keeps (messages, contacts, "
+                      "characters) persist in the database", util)
+        self.assertIn("never an id the client sends) before showing, changing or deleting it", util)
 
     def test_job_gated_requires_a_server_side_check(self):
         job = self._sys(JOB_GATED)
@@ -469,6 +667,21 @@ class BulgarianEndToEndTest(unittest.TestCase):
     """Task 2 + Task 3 together: a Bulgarian HUD request must come out as an
     English display-only spec — no items, no server validation."""
 
+    def test_bulgarian_records_and_broadcasts_are_not_a_display(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+        for idea in ("система за опит и нива с HUD", "съобщение от администратор до всички играчи с известие"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), UTILITY, f"{idea} -> {english}")
+
+    def test_bulgarian_deliveries_are_paid_work(self):
+        # "доставки" reaches the classifier as "deliveries" (the glossary's word).
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+        for idea in ("доставки на пици с HUD", "доставка на пици с HUD"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), ECONOMIC, f"{idea} -> {english}")
+
     def test_bulgarian_hud_request_classifies_display_only(self):
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
         from bg_translate import to_english
@@ -486,6 +699,165 @@ class BulgarianEndToEndTest(unittest.TestCase):
         self.assertIn('an "Items involved" section — HUD elements', system)
         self.assertIn("any server-side validation", system)
 
+    def test_bulgarian_paid_jobs_classify_economic(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+        from bg_translate import to_english
+
+        for idea in ("QBCore работа за куриер с таблет", "работа за боклук с хъд",
+                     "работа като пощальон с таблет", "такси работа с хъд",
+                     "шофьор на автобус с маршрут", "такса за паркиране",
+                     # An unknown profession is transliterated; "job for X" still counts.
+                     "работа за електротехник с хъд", "работа за водопроводчик"):
+            english = to_english(idea)["text"]
+            self.assertEqual(classify_resource_type(english), ECONOMIC, f"{idea} -> {english}")
+        english = to_english("хъд който показва работата ми")["text"]
+        self.assertEqual(classify_resource_type(english), DISPLAY_ONLY, english)
+
+
+
+class RevisionFloorTest(unittest.TestCase):
+    """classify_requests: the idea plus every revision, read together, but a
+    revision never moves the type below the idea's or the plan's stated type."""
+
+    def test_a_revision_never_lowers_the_idea(self):
+        for requests, rtype in ((["police MDT", "add a clock in the corner"], JOB_GATED),
+                                (["custom inventory system with stashes", "add a weight indicator"], ECONOMIC),
+                                (["/report command", "add a toast notification"], UTILITY)):
+            self.assertEqual(classify_requests(requests), rtype, requests)
+
+    def test_a_revision_still_moves_it_up(self):
+        self.assertEqual(classify_requests(["custom hud", "add a button to buy upgrades for $500"]), ECONOMIC)
+        self.assertEqual(classify_requests(["police HUD", "make it police-only"]), JOB_GATED)
+        # An idea that matches nothing sets no floor.
+        self.assertEqual(classify_requests(["something cool for my server", "make it a speedometer HUD"]),
+                         DISPLAY_ONLY)
+
+    def test_the_floor_a_plan_states(self):
+        self.assertEqual(classify_requests(["make this for my server", "add a clock"], floor=ECONOMIC), ECONOMIC)
+        self.assertEqual(classify_requests(["make this for my server", "make it blue"], floor=DISPLAY_ONLY),
+                         DISPLAY_ONLY)
+        self.assertEqual(classify_requests(["make this", "add a buy button"], floor=DISPLAY_ONLY), ECONOMIC)
+
+    def test_nothing_matched_is_none(self):
+        self.assertIsNone(classify_requests(["make this for my server"]))
+        self.assertIsNone(classify_requests([]))
+        # classify_resource_type keeps its UTILITY fallback.
+        self.assertEqual(classify_resource_type("make this for my server"), UTILITY)
+
+
+class ClassificationCostTest(unittest.TestCase):
+    """Classification runs on the event loop of the one backend process,
+    over every request of a thread (main._chat_plan), and a thread has no
+    size cap. Each "<noun> job" rescanned the whole text, a hyphen chain
+    before "job" and a chain of car parts backtracked over the rest of it: a
+    day's free plans (20 requests of 6000 characters, the request limit) of
+    "police cadet job" took 62 s, during which no other request was served
+    (2026-10-10). Classification is linear in the text now."""
+
+    PHRASES = ("police cadet job ", "tow truck job ", "police aaaa job ", "a-a-a-a-", "x-", "hood/",
+               "door and ", "police-cadet-job-", "police-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-job ",
+               "job for police ", "police police police ", "the user's job ", "x job ")
+
+    def test_a_days_plans_of_any_text_classify_quickly(self):
+        import time
+        for phrase in self.PHRASES:
+            text = (phrase * (6000 // len(phrase) + 1))[:6000]
+            started = time.perf_counter()
+            classify_requests([text] * 20)
+            took = time.perf_counter() - started
+            self.assertLess(took, 1.0, f"{phrase!r}: {took:.1f} s")
+
+
+class PlannerChoosesTest(unittest.TestCase):
+    """A screenshot whose words name no type: the planner, which sees it,
+    picks one with the classifier's criteria and states it on the first line."""
+
+    def test_the_choice_prompt_carries_every_template_and_the_type_line(self):
+        for nui in (False, True):
+            prompt = build_choice_system_prompt("QBCore", nui=nui)
+            flat = " ".join(prompt.split())
+            for rtype in RESOURCE_TYPES:
+                self.assertIn(f"RESOURCE TYPE: {TYPE_LABELS[rtype]}", prompt)
+            self.assertIn('"Resource type: <TYPE>"', flat)
+            self.assertIn("the first in this list wins: a HUD with a buy button is ECONOMIC", flat)
+            self.assertIn("A job named on a display (a police HUD) or an alert to the police does not make "
+                          "it JOB-GATED", flat)
+            self.assertNotIn("has already been decided for you", prompt)
+            self.assertIn(UNIVERSAL_RULES, prompt)
+            self.assertIn(SUMMARY_RULES, prompt)
+            self.assertIn("QBCore.Functions.GetPlayer(src)", prompt)
+            self.assertTrue(prompt.rstrip().endswith(OUTPUT_FORMAT_RULES))
+            self.assertEqual(LOOK_RULES in prompt, nui)
+        # Precedence order: the templates follow it.
+        prompt = build_choice_system_prompt("QBCore")
+        order = [prompt.index(f"RESOURCE TYPE: {TYPE_LABELS[t]}") for t in (ECONOMIC, JOB_GATED, UTILITY, DISPLAY_ONLY)]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_choice_never_goes_below_what_the_words_say(self):
+        # A screenshot turn whose words name a type below ECONOMIC: the planner
+        # picks that type or one above it, from the templates of those alone.
+        for floor in (DISPLAY_ONLY, UTILITY, JOB_GATED):
+            prompt = build_choice_system_prompt("QBCore", floor=floor)
+            flat = " ".join(prompt.split())
+            self.assertIn(f"at least {TYPE_LABELS[floor]}", flat)
+            self.assertIn('"Resource type: <TYPE>"', flat)
+            for rtype in RESOURCE_TYPES:
+                offered = f"RESOURCE TYPE: {TYPE_LABELS[rtype]}" in prompt
+                self.assertEqual(offered, at_least(rtype, floor) == rtype, (floor, rtype))
+        self.assertNotIn("words call for at least", " ".join(build_choice_system_prompt("QBCore").split()))
+        self.assertEqual((at_least(DISPLAY_ONLY, UTILITY), at_least(ECONOMIC, UTILITY), at_least(None, JOB_GATED),
+                          at_least(UTILITY, None)), (UTILITY, ECONOMIC, JOB_GATED, UTILITY))
+
+    def test_classified_prompts_never_ask_for_the_type_line(self):
+        for rtype in RESOURCE_TYPES:
+            for nui in (False, True):
+                prompt = build_system_prompt(rtype, "QBCore", nui=nui)
+                self.assertNotIn("Resource type: <TYPE>", prompt)
+                self.assertIn("has already been decided for you", prompt)
+
+    def test_the_type_line_is_read_back(self):
+        self.assertEqual(plan_resource_type("Resource type: ECONOMIC\nFramework: QBCore. A shop."), ECONOMIC)
+        self.assertEqual(plan_resource_type("**Resource type:** job-gated\nFramework: ESX."), JOB_GATED)
+        self.assertEqual(plan_resource_type("\nFramework: QBCore.\nResource type: DISPLAY-ONLY\nA HUD."),
+                         DISPLAY_ONLY)
+        self.assertEqual(plan_resource_type("Resource type: Display only"), DISPLAY_ONLY)
+        self.assertIsNone(plan_resource_type("Framework: QBCore. A shop.\nResource type is up to you."))
+        self.assertIsNone(plan_resource_type("Resource type: SHOP\nFramework: QBCore."))
+        self.assertIsNone(plan_resource_type(""))
+        self.assertIsNone(plan_resource_type(None))
+        # Only the head of the plan: a line deep in the body is not the type.
+        self.assertIsNone(plan_resource_type("Framework: QBCore.\nA shop.\n- a\n- b\nResource type: UTILITY"))
+
+    def test_the_type_line_is_set_once_at_the_top(self):
+        self.assertEqual(with_type_line("Framework: QBCore. A shop.", ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. A shop.")
+        self.assertEqual(with_type_line("**Resource type:** display only\n\nFramework: QBCore. A shop.", ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. A shop.")
+        self.assertEqual(with_type_line("Framework: QBCore.\nResource type: UTILITY\nA shop.", ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore.\nA shop.")
+
+    def test_a_framework_line_run_onto_the_type_line_is_kept(self):
+        # The whole head line went, and with it the plan's main paragraph: the
+        # paid build was made from the bullets alone.
+        plan = ("Resource type: ECONOMIC. Framework: QBCore. Build a corner shop NUI with a cart, a pay button "
+                "and 6 items.\n- Items: water, bread")
+        self.assertEqual(with_type_line(plan, ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. Build a corner shop NUI with a cart, a pay "
+                         "button and 6 items.\n- Items: water, bread")
+        self.assertEqual(with_type_line("**Resource type:** utility \u2014 **Framework:** ESX. A shop.\n- a", ECONOMIC),
+                         "Resource type: ECONOMIC\n**Framework:** ESX. A shop.\n- a")
+        # What explains the type is still the type line's.
+        self.assertEqual(with_type_line("Resource type: ECONOMIC (the screenshot has a cart)\nFramework: QBCore. A shop.",
+                                        ECONOMIC),
+                         "Resource type: ECONOMIC\nFramework: QBCore. A shop.")
+
+    def test_the_user_turn_asks_the_planner_to_pick(self):
+        msg = build_user_message("make this for my server", "QBCore", None)
+        self.assertIn("Framework: QBCore.", msg)
+        self.assertIn("not classified", msg)
+        self.assertIn('"Resource type:" line', msg)
+        self.assertNotIn("already classified", msg)
+        self.assertIn("make this for my server", msg)
 
 
 class PlanSummaryTest(unittest.TestCase):
