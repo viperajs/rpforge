@@ -67,6 +67,7 @@ from rate_limit import (
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
     limit_admin_2fa, make_image_upload_limiter,
 )
+import resend_contacts
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
@@ -130,10 +131,15 @@ async def lifespan(_app):
     then keep the screenshot sweeper running until shutdown."""
     create_tables()
     sweeper = asyncio.create_task(_image_sweeper())
+    # Verified users → Resend contacts (off unless RESEND_SYNC_CONTACTS=1).
+    contacts = (asyncio.create_task(resend_contacts.sync_loop(SessionLocal))
+                if resend_contacts.enabled() else None)
     try:
         yield
     finally:
         sweeper.cancel()
+        if contacts:
+            contacts.cancel()
 
 
 app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs", lifespan=lifespan)
@@ -4333,9 +4339,12 @@ async def admin_delete_user(
     # An admin's authenticator and sessions go with the account.
     db.query(AdminMfa).filter(AdminMfa.user_id == user_id).delete(synchronize_session=False)
     db.query(AdminSession).filter(AdminSession.user_id == user_id).delete(synchronize_session=False)
+    email = user.email
     db.delete(user)
     _log_admin_action(db, request, current_admin.id, "delete_user", target_user_id=user_id, reason=reason)
     db.commit()
+    # Their Resend contact goes too (a no-op unless the contact sync is on).
+    await resend_contacts.remove_contact(email)
     return {"ok": True}
 
 

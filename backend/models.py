@@ -54,6 +54,9 @@ class User(Base):
     google_sub = Column(String, unique=True, index=True, nullable=True)
     signup_ip = Column(String, nullable=True)  # for per-IP signup abuse review
     created_at = Column(DateTime, default=datetime.utcnow)
+    # When resend_contacts last made this verified user a Resend contact; NULL
+    # means not yet, and the sync loop picks them up (_migrate_resend_contacts).
+    resend_synced_at = Column(DateTime, nullable=True)
 
 
 class StripeEvent(Base):
@@ -470,6 +473,23 @@ def create_tables():
     _migrate_admin_audit(engine)
     _migrate_generation_images(engine)
     _migrate_uploaded_image_position(engine)
+    _migrate_resend_contacts(engine)
+
+
+def _migrate_resend_contacts(target_engine):
+    """Additive migration (2026-10-14): `resend_synced_at` on a pre-existing
+    users table. Added only if absent, so safe to re-run; every existing user
+    reads NULL, which is what makes the first sync the backfill."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    if "resend_synced_at" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN resend_synced_at TIMESTAMP"))
 
 
 def _migrate_uploaded_image_position(target_engine):
