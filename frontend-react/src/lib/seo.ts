@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { LANDING_PAGES } from './landingPages';
 
 /**
  * Canonical production origin.
@@ -147,6 +148,8 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
     path: '/reset-password',
     noindex: true,
   },
+  // Public landing pages: the same title/description the build prerenders.
+  ...Object.fromEntries(LANDING_PAGES.map((p) => [p.path, { title: p.title, description: p.description, path: p.path }])),
   // Only reachable from the one-time survey email.
   '/feedback': {
     title: 'Feedback | RP Forge',
