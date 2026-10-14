@@ -14,6 +14,8 @@ import Admin from './pages/Admin';
 import Legal from './pages/Legal';
 import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
+import Landing from './pages/Landing';
+import { LANDING_PAGES } from './lib/landingPages';
 
 /** Starts a new journey step on every page change (lib/presence.ts). The first
  * page is already covered by startPresence's opening heartbeat. */
@@ -49,6 +51,8 @@ export default function App() {
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />
+            {/* Public SEO pages, prerendered at build time (prerender.ts). */}
+            {LANDING_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Landing page={p} />} />)}
             <Route path="*"             element={<Home />} />
           </Routes>
         </Layout>

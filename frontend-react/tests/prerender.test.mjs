@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { applyHead, injectApp, routeFile, SITE_URL } from '../prerender.ts';
+
+const INDEX = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const ROUTE = {
+  path: '/esx-script-generator',
+  title: 'ESX Script Generator & more | RP Forge',
+  description: 'Say "buy a coffee" <now>.',
+  jsonLd: { '@type': 'FAQPage', name: '</script><script>alert(1)</script>' },
+};
+
+const attr = (html, re) => re.exec(html)?.[1];
+
+test('applyHead swaps every per-page tag of the real index.html', () => {
+  const html = applyHead(INDEX, ROUTE);
+  const url = `${SITE_URL}${ROUTE.path}`;
+  assert.equal(attr(html, /<title>([^<]*)<\/title>/), 'ESX Script Generator &amp; more | RP Forge');
+  assert.equal(attr(html, /<meta\s+name="description"\s+content="([^"]*)"/), 'Say &quot;buy a coffee&quot; &lt;now&gt;.');
+  assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), url);
+  assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), url);
+  assert.equal(attr(html, /<meta property="og:title" content="([^"]*)"/), 'ESX Script Generator &amp; more | RP Forge');
+  assert.equal(attr(html, /<meta\s+property="og:description"\s+content="([^"]*)"/), 'Say &quot;buy a coffee&quot; &lt;now&gt;.');
+  assert.equal(attr(html, /<meta name="twitter:title" content="([^"]*)"/), 'ESX Script Generator &amp; more | RP Forge');
+  assert.equal(attr(html, /<meta\s+name="twitter:description"\s+content="([^"]*)"/), 'Say &quot;buy a coffee&quot; &lt;now&gt;.');
+  // Nothing of the homepage's own head is left on the page.
+  assert.ok(!html.includes(`href="${SITE_URL}/"`));
+  assert.ok(!html.includes(`content="${SITE_URL}/"`));
+  // Exactly one title, one description, one canonical.
+  assert.equal(html.match(/<title>/g).length, 1);
+  assert.equal(html.match(/name="description"/g).length, 1);
+  assert.equal(html.match(/rel="canonical"/g).length, 1);
+});
+
+test('JSON-LD lands in the head and cannot close its script element', () => {
+  const html = applyHead(INDEX, ROUTE);
+  const head = html.slice(0, html.indexOf('</head>'));
+  const blocks = [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+  assert.equal(blocks.length, 2); // the site's own graph + the page's FAQ
+  assert.deepEqual(JSON.parse(blocks[1][1]), ROUTE.jsonLd);
+  assert.ok(!blocks[1][1].includes('</script'));
+});
+
+test('a template without the expected tags fails the build instead of shipping wrong tags', () => {
+  assert.throws(() => applyHead(INDEX.replace(/<link rel="canonical"[^>]*>/, ''), ROUTE), /canonical/);
+  assert.throws(() => applyHead(INDEX.replace(/<title>[^<]*<\/title>/, ''), ROUTE), /title/);
+});
+
+test('injectApp fills the one empty root', () => {
+  const html = injectApp(INDEX, '<main><h1>Hi</h1></main>');
+  assert.ok(html.includes('<div id="root"><main><h1>Hi</h1></main></div>'));
+  assert.throws(() => injectApp(html, '<p>again</p>'), /exactly one empty #root/);
+});
+
+test('routeFile maps a slug to its directory index and refuses anything else', () => {
+  assert.equal(routeFile('/fivem-framework-converter'), 'fivem-framework-converter/index.html');
+  for (const bad of ['/', '/../x', '/a/b', 'esx', '/ESX', '/a-']) assert.throws(() => routeFile(bad), bad);
+});

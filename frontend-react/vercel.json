@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    { "source": "/:page(qbcore-script-generator|esx-script-generator|qbox-script-generator|fivem-framework-converter)", "destination": "/:page/index.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
