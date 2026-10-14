@@ -1,0 +1,164 @@
+/** Build-time prerender of the public SEO pages (src/lib/landingPages.ts).
+ *
+ * The site is a client-rendered SPA: every URL serves index.html with an empty
+ * <div id="root">, which is all a crawler that doesn't run JavaScript sees.
+ * After `vite build` writes dist/, this plugin builds src/prerender.tsx for
+ * Node, renders the app for each landing route and writes
+ * dist/<route>/index.html — the built index.html (CSP <meta> included) with
+ * that page's title, description, canonical and social tags, its FAQ as
+ * JSON-LD, and the rendered page inside #root. vercel.json serves those files
+ * for their paths (and `vite preview` does too, below); in the browser
+ * main.tsx's createRoot replaces the static markup with the live app.
+ *
+ * The string helpers are pure — tests/prerender.test.mjs loads this file
+ * straight in node. */
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { Plugin, ResolvedConfig } from 'vite';
+
+/** Canonical origin — the apex redirects to www (src/lib/seo.ts SITE_URL). */
+export const SITE_URL = 'https://www.rpforge.co';
+
+export interface PrerenderRoute {
+  path: string;
+  title: string;
+  description: string;
+  jsonLd?: object;
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** `html` with attribute `attr` of the one tag `tag` matches set to `value`.
+ * A tag that isn't there is an error: index.html changed, and shipping the
+ * homepage's tags on another page would be worse than a failed build. */
+function setAttr(html: string, tag: RegExp, attr: string, value: string): string {
+  const m = tag.exec(html);
+  if (!m) throw new Error(`prerender: no tag matching ${tag} in index.html`);
+  const attrRe = new RegExp(`(\\s${attr}\\s*=\\s*)"[^"]*"`);
+  if (!attrRe.test(m[0])) throw new Error(`prerender: ${m[0]} has no ${attr}`);
+  const updated = m[0].replace(attrRe, `$1"${escapeHtml(value)}"`);
+  return html.slice(0, m.index) + updated + html.slice(m.index + m[0].length);
+}
+
+const metaTag = (key: 'name' | 'property', value: string) =>
+  new RegExp(`<meta\\b[^>]*\\s${key}="${value.replace(/[.:]/g, '\\$&')}"[^>]*>`);
+
+/** The route's own <title>, description, canonical, Open Graph / Twitter
+ * mirrors and JSON-LD in place of the homepage's. */
+export function applyHead(html: string, route: PrerenderRoute): string {
+  const url = `${SITE_URL}${route.path}`;
+  if (!/<title>[\s\S]*?<\/title>/.test(html)) throw new Error('prerender: no <title> in index.html');
+  let out = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(route.title)}</title>`);
+  out = setAttr(out, metaTag('name', 'description'), 'content', route.description);
+  out = setAttr(out, /<link\b[^>]*\srel="canonical"[^>]*>/, 'href', url);
+  out = setAttr(out, metaTag('property', 'og:url'), 'content', url);
+  out = setAttr(out, metaTag('property', 'og:title'), 'content', route.title);
+  out = setAttr(out, metaTag('property', 'og:description'), 'content', route.description);
+  out = setAttr(out, metaTag('name', 'twitter:title'), 'content', route.title);
+  out = setAttr(out, metaTag('name', 'twitter:description'), 'content', route.description);
+  if (route.jsonLd) {
+    // '<' escaped so no string in the data can close the script element.
+    const json = JSON.stringify(route.jsonLd).replace(/</g, '\\u003c');
+    out = out.replace('</head>', `  <script type="application/ld+json">${json}</script>\n  </head>`);
+  }
+  return out;
+}
+
+/** The rendered app inside the (empty) root element. */
+export function injectApp(html: string, appHtml: string): string {
+  const root = '<div id="root"></div>';
+  if (html.split(root).length !== 2) throw new Error('prerender: index.html must have exactly one empty #root');
+  return html.replace(root, `<div id="root">${appHtml}</div>`);
+}
+
+/** dist-relative file for a route: "/esx-script-generator" → "esx-script-generator/index.html". */
+export function routeFile(path: string): string {
+  if (!/^\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path)) throw new Error(`prerender: unsupported route ${path}`);
+  return `${path.slice(1)}/index.html`;
+}
+
+/** Providers read localStorage in their state initialisers; a signed-out
+ * visitor's is empty. Installed only around the render. */
+function withEmptyStorage<T>(fn: () => T): T {
+  const g = globalThis as Record<string, unknown>;
+  const had = Object.prototype.hasOwnProperty.call(g, 'localStorage');
+  const previous = Object.getOwnPropertyDescriptor(g, 'localStorage');
+  const store = new Map<string, string>();
+  Object.defineProperty(g, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, String(v)); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    },
+  });
+  try {
+    return fn();
+  } finally {
+    if (had && previous) Object.defineProperty(g, 'localStorage', previous);
+    else delete g.localStorage;
+  }
+}
+
+interface ServerEntry {
+  render(url: string): string;
+  routes: PrerenderRoute[];
+}
+
+export function prerenderPages(entry = 'src/prerender.tsx'): Plugin {
+  let config: ResolvedConfig;
+  return {
+    name: 'rpforge-prerender',
+    apply: (_, env) => env.command === 'build' || !!env.isPreview,
+    configResolved(resolved) { config = resolved; },
+    // `vite preview` falls back to the SPA's index.html for /<page> and only
+    // serves the prerendered file for /<page>/ — serve it for both, as
+    // vercel.json's rewrite does in production.
+    configurePreviewServer(server) {
+      const distDir = resolve(config.root, config.build.outDir);
+      server.middlewares.use((req, _res, next) => {
+        const [path, query] = (req.url ?? '').split(/\?(.*)/s, 2);
+        if (/^\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path) && existsSync(join(distDir, routeFile(path)))) {
+          req.url = `/${routeFile(path)}${query ? `?${query}` : ''}`;
+        }
+        next();
+      });
+    },
+    async closeBundle() {
+      if (config.command !== 'build' || config.build.ssr) return;
+      const { build } = await import('vite');
+      const serverDir = resolve(config.root, 'node_modules/.rpforge-prerender');
+      // configFile: false — this nested build must not load the plugins (and
+      // this one) again; esbuild compiles the TSX from tsconfig on its own.
+      await build({
+        root: config.root,
+        mode: config.mode,
+        configFile: false,
+        logLevel: 'warn',
+        build: {
+          ssr: entry,
+          outDir: serverDir,
+          emptyOutDir: true,
+          rollupOptions: { output: { entryFileNames: 'prerender.mjs', format: 'es' } },
+        },
+      });
+      const server = (await import(`${pathToFileURL(join(serverDir, 'prerender.mjs')).href}?t=${Date.now()}`)) as ServerEntry;
+      const distDir = resolve(config.root, config.build.outDir);
+      const template = await readFile(join(distDir, 'index.html'), 'utf8');
+      for (const route of server.routes) {
+        const appHtml = withEmptyStorage(() => server.render(route.path));
+        const file = join(distDir, routeFile(route.path));
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, injectApp(applyHead(template, route), appHtml));
+      }
+      config.logger.info(`prerendered ${server.routes.length} pages: ${server.routes.map((r) => r.path).join(' ')}`);
+    },
+  };
+}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 
 // Brand marks are filled logos, so they live here rather than in the stroke-based Icon set.
 const socials: { label: string; href: string; icon: ReactNode }[] = [
@@ -46,6 +47,10 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
     ],
   },
   {
+    title: 'Generators',
+    links: LANDING_PAGES.map((p) => ({ to: p.path, label: LANDING_LINK_LABELS[p.path] })),
+  },
+  {
     title: 'Legal',
     links: [
       { to: '/terms', label: 'Terms' },
@@ -58,7 +63,7 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
 export default function Footer() {
   return (
     <footer className="relative z-10 mt-16 border-t border-line">
-      <div className="page py-12 grid gap-10 sm:grid-cols-[1.4fr_1fr_1fr]">
+      <div className="page py-12 grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div>
           <div className="text-xl font-bold text-gradient font-display mb-2">RP Forge</div>
           <p className="text-sm text-subtle max-w-xs">
