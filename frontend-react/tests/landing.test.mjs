@@ -86,11 +86,9 @@ test('the sitemap lists every landing page with its lastmod', () => {
   assert.match(LANDING_LASTMOD, /^\d{4}-\d{2}-\d{2}$/);
 });
 
-test('vercel.json serves each prerendered file before the SPA fallback', () => {
+test("vercel.json serves each landing page's prerendered file", () => {
   const { rewrites } = JSON.parse(read('../vercel.json'));
-  const fallback = rewrites.findIndex((r) => r.source === '/(.*)');
-  const own = rewrites.findIndex((r) => r.destination === '/:page/index.html');
-  assert.ok(own >= 0 && own < fallback);
-  const pages = /^\/:page\(([^)]+)\)$/.exec(rewrites[own].source)[1].split('|').map((s) => `/${s}`);
-  assert.deepEqual(pages.sort(), [...PATHS].sort());
+  const own = rewrites.find((r) => r.destination === '/:page/index.html');
+  const pages = /^\/:page\(([^)]+)\)$/.exec(own.source)[1].split('|').map((s) => `/${s}`);
+  for (const path of PATHS) assert.ok(pages.includes(path), path);
 });

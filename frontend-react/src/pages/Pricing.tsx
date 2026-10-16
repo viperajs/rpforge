@@ -1,5 +1,5 @@
 import Icon from '../components/Icon';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useContext } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -8,6 +8,7 @@ import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
+import { PrerenderCatalog } from '../lib/prerenderCatalog';
 import { parseCatalog, PACK_KEYS, type PackKey, type Catalog } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
@@ -39,7 +40,8 @@ export default function Pricing() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [selectedPack, setSelectedPack] = useState<PackKey | null>(null);
   const [accepted, setAccepted] = useState(false);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // The prerender's build-time prices; null in the browser (lib/prerenderCatalog.ts).
+  const [catalog, setCatalog] = useState<Catalog | null>(useContext(PrerenderCatalog));
   const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState<PackKey | null>(null);
 

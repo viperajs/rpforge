@@ -1,23 +1,41 @@
 /** Server entry for the build-time prerender (prerender.ts): the whole app —
- * navbar, page, footer — rendered for one URL as a signed-out visitor sees it.
- * Never shipped to the browser. */
+ * navbar, page, footer — rendered for one URL as a signed-out visitor sees it,
+ * with the prices pricing.py set at build time (lib/buildCatalog.ts). Never
+ * shipped to the browser. */
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import App from './App';
+import { BUILD_CATALOG } from './lib/buildCatalog';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';
+import { PrerenderCatalog } from './lib/prerenderCatalog';
+import { PUBLIC_PATHS } from './lib/routes';
+import { NOT_FOUND_SEO, ROUTE_SEO } from './lib/seo';
 
 export function render(url: string): string {
   return renderToString(
-    <StaticRouter location={url}>
-      <App />
-    </StaticRouter>,
+    <PrerenderCatalog.Provider value={BUILD_CATALOG}>
+      <StaticRouter location={url}>
+        <App />
+      </StaticRouter>
+    </PrerenderCatalog.Provider>,
   );
 }
 
-/** The routes to prerender, with the head tags each one gets. */
-export const routes = LANDING_PAGES.map((p) => ({
-  path: p.path,
-  title: p.title,
-  description: p.description,
-  jsonLd: faqJsonLd(p),
-}));
+/** The indexable routes to prerender, with the head tags each one gets — the
+ * same ROUTE_SEO entries RouteSeo applies in the browser. */
+export const routes = [
+  ...PUBLIC_PATHS.map((path) => {
+    const seo = ROUTE_SEO[path];
+    if (!seo?.description) throw new Error(`prerender: ROUTE_SEO has no description for ${path}`);
+    return { path, title: seo.title, description: seo.description };
+  }),
+  ...LANDING_PAGES.map((p) => ({
+    path: p.path,
+    title: p.title,
+    description: p.description,
+    jsonLd: faqJsonLd(p),
+  })),
+];
+
+/** dist/404.html: rendered for a path no route claims. */
+export const notFound = { url: '/404', title: NOT_FOUND_SEO.title };

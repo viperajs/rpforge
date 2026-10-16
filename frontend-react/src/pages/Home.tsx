@@ -1,9 +1,10 @@
 import Icon, { type IconName } from '../components/Icon';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useContext } from 'react';
 import { Link } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
 import { apiFetch } from '../lib/api';
+import { PrerenderCatalog } from '../lib/prerenderCatalog';
 import { formatPrice, parseCatalog, PACK_KEYS, type Catalog, type PackKey } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { SCRIPT_FILES } from '../lib/demoScript';
@@ -80,7 +81,8 @@ function ScriptPreview() {
 export default function Home() {
   const t = useT();
   const { tiers } = useTiers();
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // The prerender's build-time prices; null in the browser (lib/prerenderCatalog.ts).
+  const [catalog, setCatalog] = useState<Catalog | null>(useContext(PrerenderCatalog));
   useEffect(() => {
     apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data))).catch(() => setCatalog(null));
   }, []);

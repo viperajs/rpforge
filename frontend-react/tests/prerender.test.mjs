@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyHead, injectApp, routeFile, SITE_URL } from '../prerender.ts';
+import { applyHead, injectApp, noindexHead, pageFile, routeFile, SITE_URL } from '../prerender.ts';
 
 const INDEX = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ROUTE = {
@@ -56,4 +56,21 @@ test('injectApp fills the one empty root', () => {
 test('routeFile maps a slug to its directory index and refuses anything else', () => {
   assert.equal(routeFile('/fivem-framework-converter'), 'fivem-framework-converter/index.html');
   for (const bad of ['/', '/../x', '/a/b', 'esx', '/ESX', '/a-']) assert.throws(() => routeFile(bad), bad);
+});
+
+test('pageFile puts the homepage at dist/index.html and the rest in their directories', () => {
+  assert.equal(pageFile('/'), 'index.html');
+  assert.equal(pageFile('/pricing'), 'pricing/index.html');
+  assert.throws(() => pageFile('/a/b'));
+});
+
+test('noindexHead takes a page out of the index: noindex, no canonical, its own title', () => {
+  const html = noindexHead(INDEX, 'Page not found | RP Forge');
+  assert.equal(attr(html, /<meta name="robots" content="([^"]*)"/), 'noindex');
+  assert.ok(!/rel="canonical"/.test(html));
+  assert.equal(attr(html, /<title>([^<]*)<\/title>/), 'Page not found | RP Forge');
+  assert.equal(html.match(/name="robots"/g).length, 1);
+  // Without a title it keeps the template's (the app shell: RouteSeo sets it).
+  assert.equal(attr(noindexHead(INDEX), /<title>([^<]*)<\/title>/), attr(INDEX, /<title>([^<]*)<\/title>/));
+  assert.throws(() => noindexHead(html), /canonical/);
 });
