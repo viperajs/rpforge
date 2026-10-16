@@ -44,3 +44,13 @@ test('the sitemap lists exactly the prerendered pages, robots.txt points at it',
 test('rewriteFor refuses a rewrite form it does not understand', () => {
   assert.throws(() => rewriteFor('/a', [{ source: '/:path*', destination: '/x' }]), /unsupported/);
 });
+
+test('the production vercel.app alias redirects permanently to www, nothing else is redirected', () => {
+  const { redirects } = JSON.parse(read('../vercel.json'));
+  assert.deepEqual(redirects, [{
+    source: '/:path*',
+    has: [{ type: 'host', value: 'rpforge.vercel.app' }],
+    destination: 'https://www.rpforge.co/:path*',
+    permanent: true,
+  }]);
+});
