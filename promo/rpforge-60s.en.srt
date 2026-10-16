@@ -1,0 +1,60 @@
+1
+00:00:00,250 --> 00:00:02,619
+Still writing FiveM scripts by hand?
+
+2
+00:00:03,050 --> 00:00:08,000
+3 a.m. Another nil value. Another night your server idea doesn't ship.
+
+3
+00:00:08,150 --> 00:00:08,880
+Heists.
+
+4
+00:00:09,250 --> 00:00:10,680
+Police MDTs.
+
+5
+00:00:10,720 --> 00:00:11,740
+Custom HUDs.
+
+6
+00:00:11,920 --> 00:00:12,750
+Minigames.
+
+7
+00:00:12,800 --> 00:00:15,780
+Every idea is a whole resource someone has to build.
+
+8
+00:00:15,950 --> 00:00:17,721
+Now, you just describe it.
+
+9
+00:00:18,100 --> 00:00:25,360
+Pick QBCore, ESX or Qbox. Check a free plan. Hit generate, and watch every file get written.
+
+10
+00:00:25,400 --> 00:00:28,857
+Client, server, config, SQL. Even the UI.
+
+11
+00:00:29,750 --> 00:00:35,063
+Every build is compiled as Lua 5.4 and security-checked before you get it.
+
+12
+00:00:35,300 --> 00:00:37,285
+And if a build fails? It's free.
+
+13
+00:00:38,300 --> 00:00:45,213
+Convert scripts between frameworks. Fix a broken one from its console error. Rebuild a UI from a screenshot.
+
+14
+00:00:46,350 --> 00:00:48,313
+Build the server you've been picturing.
+
+15
+00:00:51,800 --> 00:00:58,627
+RP Forge. Describe a FiveM script. Get every file. Start free at rpforge.co.
+

@@ -1,0 +1,452 @@
+<!doctype html>
+<!--
+  RP Forge — 60 s promo, 16:9. Graphics layer, rendered frame by frame with a
+  transparent background and laid over the edit (AI shots + real UI capture).
+
+  Every element is a pure function of t (window.render(t)); no CSS animation,
+  no timers, no Math.random — the same t always gives the same frame.
+
+  Timeline (s), synced to the narration (af_heart, see edl.json):
+    0.00– 2.85  HOOK      FiveM console errors, "STILL WRITING / LUA BY HAND?"   (opaque)
+    3.00– 7.90  3 A.M.    timestamp over the developer shot
+    8.05–12.75  MONTAGE   HEISTS · POLICE MDTs · CUSTOM HUDs · JOBS
+   12.75–15.65  STACK     the 8 files someone has to write by hand
+   15.65–18.00  TURN      "Now, just describe it."
+   18.00–27.00  UI        step pills over the real chat capture
+   27.00–29.50  NUI       the generated MDT UI, running
+   29.50–35.10  CHECKS    highlight on the real "Automated checks" panel
+   35.10–38.00  FREE      "Failed means free."
+   38.00–45.60  FEATURES  Convert · Fix my script · Screenshot → script
+   46.30–48.60  PAYOFF    "Build the server you've been picturing."
+   51.20–60.00  END       logo, tagline, rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:transparent}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0;display:none}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.shadow{text-shadow:0 6px 40px rgba(0,0,0,.75),0 2px 8px rgba(0,0,0,.6)}
+.shadow .grad,.grad.shadow{text-shadow:none;filter:drop-shadow(0 6px 24px rgba(0,0,0,.7))}
+.scrim{position:absolute;left:0;bottom:0;width:1300px;height:620px;background:radial-gradient(70% 80% at 0% 100%,rgba(0,0,0,.62),rgba(0,0,0,0) 70%)}
+
+/* HOOK */
+#hook{background:#0b0306}
+#errwall{left:-20px;right:-20px;top:0;font-size:24px;line-height:1.55;white-space:pre;color:#ff5a4f}
+#errwall .dim{color:#7a2a2a}#errwall .warn{color:#f59e0b}#errwall .gray{color:#6b6b78}
+#hookVig{inset:0;background:radial-gradient(60% 60% at 50% 50%,rgba(11,3,6,.35) 0%,rgba(11,3,6,.94) 80%)}
+#redflash{inset:0;background:#ef4444;mix-blend-mode:screen}
+.slam{left:0;right:0;text-align:center;font-size:150px}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+.slam .main{position:relative;filter:drop-shadow(0 12px 40px rgba(0,0,0,.85))}
+#glitchbar{left:0;right:0;height:120px;background:#f97316;mix-blend-mode:screen}
+
+/* 3 A.M. */
+#tsWrap{left:64px;top:56px;display:flex;align-items:center;gap:18px}
+#ts{font-family:"JetBrains Mono";font-weight:600;font-size:46px;letter-spacing:.02em;color:#fff}
+#tsErr{display:inline-flex;align-items:center;gap:12px;font-family:"JetBrains Mono";font-size:22px;color:#ff6b62;
+  background:rgba(239,68,68,.12);border:1.5px solid rgba(239,68,68,.45);border-radius:999px;padding:8px 18px}
+#tsErr i{width:10px;height:10px;border-radius:50%;background:#ef4444;display:block}
+
+/* MONTAGE labels */
+.label{left:90px;bottom:120px}
+.label .k{font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.32em;color:#fdba74;margin-bottom:14px;text-transform:uppercase;text-shadow:0 2px 12px rgba(0,0,0,.7)}
+.label .w{font-size:132px;color:#fff}
+.label .bar{height:10px;border-radius:5px;background:linear-gradient(90deg,#f97316,#ef4444);margin-top:22px}
+
+/* STACK */
+#stackDim{inset:0;background:radial-gradient(80% 90% at 30% 50%,rgba(7,7,11,.80),rgba(7,7,11,.93))}
+#tree{left:150px;top:190px;width:760px;padding:34px 40px;border-radius:26px;background:rgba(13,13,19,.92);
+  border:1.5px solid rgba(255,255,255,.09);box-shadow:0 40px 120px rgba(0,0,0,.6)}
+#treeHead{font-family:"JetBrains Mono";font-size:24px;color:#a1a1aa;margin-bottom:18px;display:flex;align-items:center;gap:12px}
+#treeHead i{width:14px;height:14px;border-radius:3px;background:#f97316;display:block}
+.trow{display:flex;align-items:center;font-family:"JetBrains Mono";font-size:30px;height:58px;color:#e4e4e7}
+.trow .nm{flex:1}.trow .ln{color:#71717a;font-size:24px}
+.trow .bar{height:6px;border-radius:3px;background:#3f3f50;margin-left:20px;width:180px;position:relative;overflow:hidden}
+.trow .bar b{position:absolute;left:0;top:0;bottom:0;background:#71717a}
+#stackTotal{font-family:"JetBrains Mono";font-size:26px;color:#a1a1aa;margin-top:18px;border-top:1px solid rgba(255,255,255,.08);padding-top:18px}
+#stackSide{left:1000px;top:330px;width:820px}
+#stackSide .big{font-size:96px;color:#fff;line-height:.98}
+#stackSide .sub{font-size:36px;color:#a1a1aa;margin-top:28px;font-weight:500}
+
+/* TURN */
+#turnBox{left:90px;bottom:110px}
+.kick{display:inline-flex;align-items:center;gap:12px;background:rgba(249,115,22,.14);border:2px solid rgba(249,115,22,.4);
+  color:#fdba74;border-radius:999px;padding:10px 22px;font-family:Outfit;font-weight:800;font-size:22px;letter-spacing:.22em;text-transform:uppercase;
+  backdrop-filter:blur(6px)}
+.kick i{width:10px;height:10px;border-radius:50%;background:#fb923c;display:block}
+#turnText{font-size:108px;color:#fff;margin-top:22px}
+
+/* UI steps */
+#steps{left:48px;bottom:44px}
+.step{display:none;align-items:center;gap:18px;background:rgba(10,10,15,.88);border:1.5px solid rgba(249,115,22,.45);
+  border-radius:20px;padding:16px 28px 16px 16px;box-shadow:0 20px 60px rgba(0,0,0,.55)}
+.step .n{width:54px;height:54px;border-radius:15px;background:linear-gradient(135deg,#f97316,#ef4444);display:flex;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:30px;color:#fff}
+.step .t{font-family:Outfit;font-weight:800;font-size:38px;color:#fff;letter-spacing:-.01em}
+
+/* NUI */
+#nuiCap{left:64px;top:56px}
+#nuiCap .t{font-family:Outfit;font-weight:800;font-size:46px;color:#fff;margin-top:14px}
+
+/* CHECKS */
+#chkCap{left:64px;top:56px}
+#chkCap .t{font-family:Outfit;font-weight:800;font-size:46px;color:#fff;margin-top:14px}
+.hl{border:4px solid #f97316;border-radius:16px;box-shadow:0 0 0 9999px rgba(0,0,0,0),0 0 40px rgba(249,115,22,.55)}
+
+/* FREE */
+#freeDim{inset:0;background:radial-gradient(70% 70% at 50% 50%,rgba(7,7,11,.30),rgba(7,7,11,.78))}
+#freeText{top:350px;font-size:150px;color:#fff}
+#freeSub{top:560px;font-size:40px;color:#e4e4e7;font-weight:500}
+
+/* FEATURES */
+.feat{left:64px;top:56px}
+.feat .t{font-family:Outfit;font-weight:900;font-size:64px;color:#fff;margin-top:14px;letter-spacing:-.02em}
+.feat .s{font-size:30px;color:#d4d4d8;margin-top:8px;font-weight:500}
+.featBg{left:40px;top:36px;width:900px;height:220px;border-radius:28px;background:linear-gradient(90deg,rgba(7,7,11,.92),rgba(7,7,11,.75) 70%,rgba(7,7,11,0))}
+#nuiBg,#chkBg{left:0;top:0;border-radius:0 0 34px 0;background:linear-gradient(90deg,rgba(7,7,11,.97) 0%,rgba(7,7,11,.95) 72%,rgba(7,7,11,0) 100%)}
+
+/* PAYOFF */
+#payText{bottom:120px;font-size:64px;color:#fff;font-family:Outfit;font-weight:800;letter-spacing:-.02em}
+
+/* END */
+#endDim{inset:0;background:radial-gradient(60% 70% at 50% 45%,rgba(7,7,11,.40) 0%,rgba(7,7,11,.86) 75%)}
+#logo{left:735px;top:150px;width:450px}
+#word{top:395px;font-size:120px;color:#fff}
+#word .o{color:#f97316}
+#tag1{top:560px;font-size:68px;color:#fff;font-family:Outfit;font-weight:800;letter-spacing:-.02em}
+#tag2{top:640px;font-size:68px;font-family:Outfit;font-weight:900;letter-spacing:-.02em}
+#url{top:775px}
+#url span{display:inline-flex;align-items:center;gap:18px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:22px;
+  padding:22px 48px;font-family:Outfit;font-weight:800;font-size:52px;letter-spacing:-.01em;box-shadow:0 20px 70px rgba(249,115,22,.35)}
+#fws{top:905px;display:flex;justify-content:center;gap:40px;align-items:center}
+#fws div{display:flex;align-items:center;gap:12px;font-family:Outfit;font-weight:700;font-size:28px;color:#d4d4d8}
+#fws img{height:34px}
+#note{top:985px;font-size:24px;color:#a1a1aa}
+</style>
+
+<!-- HOOK -->
+<div class="scene" id="hook">
+  <div class="abs mono" id="errwall"></div>
+  <div class="abs" id="hookVig"></div>
+  <div class="abs display slam" id="slam1" style="top:330px"></div>
+  <div class="abs display slam" id="slam2" style="top:500px"></div>
+  <div class="abs" id="glitchbar"></div>
+  <div class="abs" id="redflash"></div>
+</div>
+
+<!-- 3 A.M. -->
+<div class="scene" id="night"><div class="abs" id="tsWrap"><div id="ts">03:07 AM</div><div id="tsErr"><i></i>SCRIPT ERROR ×3</div></div></div>
+
+<!-- MONTAGE -->
+<div class="scene" id="montage">
+  <div class="scrim" id="labScrim"></div>
+  <div class="abs label" id="lab"><div class="k" id="labK"></div><div class="display w shadow" id="labW"></div><div class="bar" id="labBar"></div></div>
+</div>
+
+<!-- STACK -->
+<div class="scene" id="stack">
+  <div class="abs" id="stackDim"></div>
+  <div class="abs" id="tree"><div id="treeHead"><i></i>police_mdt/</div><div id="treeRows"></div><div id="stackTotal"></div></div>
+  <div class="abs" id="stackSide"><div class="display big" id="stackBig">A whole resource.<br><span class="grad">By hand.</span></div>
+    <div class="sub" id="stackSub">Client, server, config, SQL and UI — for every idea.</div></div>
+</div>
+
+<!-- TURN -->
+<div class="scene" id="turn"><div class="scrim" id="turnScrim"></div><div class="abs" id="turnBox"><span class="kick"><i></i>RP Forge · ScriptForge</span><div class="display shadow" id="turnText">Now, just <span class="grad">describe it.</span></div></div></div>
+
+<!-- UI steps -->
+<div class="scene" id="ui"><div class="abs" id="steps">
+  <div class="step" id="st1"><div class="n">1</div><div class="t">Pick QBCore, ESX or Qbox</div></div>
+  <div class="step" id="st2"><div class="n">2</div><div class="t">Check a free plan</div></div>
+  <div class="step" id="st3"><div class="n">3</div><div class="t">Every file, written live</div></div>
+</div></div>
+
+<!-- NUI -->
+<div class="scene" id="nui"><div class="abs" id="nuiBg" style="width:880px;height:190px"></div><div class="abs" id="nuiCap"><span class="kick"><i></i>Generated UI</span><div class="t shadow">The MDT it wrote — running</div></div></div>
+
+<!-- CHECKS -->
+<div class="scene" id="checks">
+  <div class="abs" id="chkBg" style="width:980px;height:200px"></div>
+  <div class="abs" id="chkCap"><span class="kick"><i></i>Every build</span><div class="t shadow">Compiled &amp; security-checked</div></div>
+  <div class="abs hl" id="hl1"></div>
+</div>
+
+<!-- FREE -->
+<div class="scene" id="free"><div class="abs" id="freeDim"></div>
+  <div class="abs center display shadow" id="freeText">Failed means <span class="grad">free.</span></div>
+  <div class="abs center shadow" id="freeSub">Credits are only spent when you get a working result.</div>
+</div>
+
+<!-- FEATURES -->
+<div class="scene" id="feats"><div class="abs featBg" id="featBg"></div>
+  <div class="abs feat" id="feat"><span class="kick" id="featK"><i></i><b id="featKt"></b></span><div class="t" id="featT"></div><div class="s" id="featS"></div></div>
+</div>
+
+<!-- PAYOFF -->
+<div class="scene" id="payoff"><div class="abs center shadow" id="payText">Build the server you&rsquo;ve been picturing.</div></div>
+
+<!-- END -->
+<div class="scene" id="end"><div class="abs" id="endDim"></div>
+  <img class="abs" id="logo" src="../../../promo/logo/mark.png">
+  <div class="abs center display" id="word">RP <span class="o">Forge</span></div>
+  <div class="abs center" id="tag1">Describe a FiveM script.</div>
+  <div class="abs center grad" id="tag2">Get every file.</div>
+  <div class="abs center" id="url"><span>rpforge.co</span></div>
+  <div class="abs center" id="fws"><div><img src="../../../frontend-react/public/frameworks/qbcore.png">QBCore</div><div><img src="../../../frontend-react/public/frameworks/esx.png">ESX</div><div><img src="../../../frontend-react/public/frameworks/qbox.png">Qbox</div><div>
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 2.6"/></svg>Standalone</div></div>
+  <div class="abs center" id="note">1 free generation after email verification · No subscription · Credits never expire</div>
+</div>
+
+<script>
+window.SCENE = { width: 1920, height: 1080, duration: 60, fps: 30 };
+const $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, p) => a + (b - a) * p;
+const eOut = p => 1 - Math.pow(1 - p, 3);
+const eIn = p => p * p * p;
+const eExpo = p => (p >= 1 ? 1 : 1 - Math.pow(2, -10 * p));
+const eBack = (p, s = 1.7) => 1 + (s + 1) * Math.pow(p - 1, 3) + s * Math.pow(p - 1, 2);
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const noise = (t, seed) => { const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f);
+  return lerp(hash(i + seed * 57), hash(i + 1 + seed * 57), u) * 2 - 1; };
+const show = (el, t, a, b) => { const on = t >= a && t < b; el.style.display = on ? 'block' : 'none'; return on; };
+// fade window: in over `fi`, out over `fo`
+const win = (t, a, b, fi = .25, fo = .25) => Math.min(prog(t, a, a + fi), 1 - prog(t, b - fo, b));
+
+/* ---------- HOOK content ---------- */
+const ERR = [
+  ['', "[ script:qb-heist] SCRIPT ERROR: @qb-heist/server.lua:42: attempt to index a nil value (field 'PlayerData')"],
+  ['dim', "[ script:qb-heist] > handler (@qb-heist/server.lua:42)"],
+  ['', "[ script:mdt] Error parsing script @mdt/client.lua: @mdt/client.lua:88: 'end' expected (to close 'if' at line 61) near <eof>"],
+  ['warn', "[    c-scripting-core] Failed to load script client.lua."],
+  ['', "[ script:hud] SCRIPT ERROR: @hud/client.lua:17: No such export GetCoreObjects in resource qb-core"],
+  ['gray', "[      resources] Started resource hud (3 warnings)"],
+  ['', "[ script:garage] SCRIPT ERROR: @garage/server.lua:203: attempt to call a nil value (field 'GetPlayerData')"],
+  ['dim', "[ script:garage] > fn (@garage/server.lua:203)"],
+  ['', "[ script:shop] SCRIPT ERROR: @shop/server.lua:9: bad argument #1 to 'pairs' (table expected, got nil)"],
+  ['warn', "[  citizen-server-impl] Couldn't start resource shop."],
+  ['', "[ script:qb-heist] SCRIPT ERROR: @qb-heist/client.lua:130: attempt to compare number with nil"],
+  ['', "[ script:jobs] Error loading script server.lua in resource jobs: @jobs/server.lua:57: unexpected symbol near ')'"],
+  ['dim', "[ script:jobs] Failed to load script server.lua."],
+  ['', "[ script:mdt] SCRIPT ERROR: @mdt/server.lua:31: attempt to concatenate a nil value (local 'citizenid')"],
+];
+const errLines = [];
+for (let i = 0; i < 64; i++) errLines.push(ERR[(i * 5 + 3) % ERR.length]);
+const errHTML = errLines.map(([c, s]) => `<div class="${c}">${s.replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]))}</div>`).join('');
+$('errwall').innerHTML = errHTML;
+const slam = (el, txt, grad) => {
+  el.innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="main ${grad ? 'grad' : ''}">${txt}</span>`;
+};
+slam($('slam1'), 'STILL WRITING', false);
+slam($('slam2'), 'LUA BY HAND?', true);
+
+/* ---------- STACK rows (real line counts of the generated MDT) ---------- */
+const FILES = [['fxmanifest.lua', 22], ['config.lua', 9], ['client.lua', 55], ['server.lua', 126],
+  ['html/index.html', 62], ['html/style.css', 110], ['html/script.js', 192], ['sql/install.sql', 42]];
+$('treeRows').innerHTML = FILES.map(([n, l], i) =>
+  `<div class="trow" id="tr${i}"><span class="nm">${n}</span><span class="ln" id="tl${i}"></span><span class="bar"><b id="tb${i}"></b></span></div>`).join('');
+
+/* ---------- labels ---------- */
+const LABELS = [
+  { a: 8.05, b: 9.15, k: 'Your server needs', w: 'HEISTS' },
+  { a: 9.15, b: 10.65, k: 'Your server needs', w: 'POLICE MDTs' },
+  { a: 10.65, b: 11.85, k: 'Your server needs', w: 'CUSTOM HUDs' },
+  { a: 11.85, b: 12.75, k: 'Your server needs', w: 'JOBS' },
+];
+const FEATS = [
+  { a: 38.0, b: 40.5, k: 'Convert', t: 'QBCore → ESX', s: 'The whole resource, one price.' },
+  { a: 40.5, b: 43.0, k: 'Fix my script', t: 'Paste the console error', s: 'Every change shown. Not fixed? Not charged.' },
+  { a: 43.0, b: 45.6, k: 'Screenshot → script', t: 'Rebuild a UI you like', s: 'Its layout and flow, with your own names.' },
+];
+
+window.render = function (t) {
+  /* HOOK 0–2.85 */
+  if (show($('hook'), t, 0, 2.85)) {
+    const scroll = (t * 260) % (24 * 1.55 * 40);
+    $('errwall').style.transform = `translate(${noise(t * 30, 1) * 8 * (t < 1.4 ? 1 : .4)}px, ${-scroll}px)`;
+    const s1 = prog(t, .32, .5), s2 = prog(t, .86, 1.04);
+    const st = (el, p, delay) => {
+      el.style.opacity = p > 0 ? 1 : 0;
+      const sc = lerp(2.2, 1, eExpo(p));
+      el.style.transform = `scale(${sc}) translate(${noise(t * 40, delay) * 10 * (1 - p)}px,0)`;
+      const sep = 14 * (1 - eOut(p)) + 3 * Math.abs(noise(t * 18, delay + 3));
+      el.querySelector('.r').style.transform = `translate(${-sep}px,0)`;
+      el.querySelector('.b').style.transform = `translate(${sep}px,0)`;
+    };
+    st($('slam1'), s1, 1); st($('slam2'), s2, 2);
+    const fl = Math.max(1 - prog(t, .32, .5), 0) * (t >= .32 ? 1 : 0) * .55 + Math.max(1 - prog(t, .86, 1.1), 0) * (t >= .86 ? 1 : 0) * .65;
+    $('redflash').style.opacity = fl;
+    // glitch out to the next shot
+    const g = prog(t, 2.55, 2.85);
+    $('glitchbar').style.opacity = g > 0 && g < 1 ? .6 : 0;
+    $('glitchbar').style.top = `${hash(Math.floor(t * 30)) * 960}px`;
+    $('hook').style.opacity = 1 - eIn(prog(t, 2.7, 2.85));
+    $('hook').style.transform = `translate(${g > 0 ? noise(t * 60, 9) * 30 : 0}px,0)`;
+  }
+
+  const EDL = window.EDL || {};
+  /* 3 A.M. */
+  if (show($('night'), t, 3.0, EDL.mode === 'fallback' ? 3.0 : 7.9)) {
+    const o = win(t, 3.0, 7.9, .5, .4);
+    $('tsWrap').style.opacity = o;
+    const colon = Math.floor(t * 2) % 2 ? '&nbsp;' : ':';
+    $('ts').innerHTML = `03${colon}07 AM`;
+  }
+
+  /* MONTAGE */
+  if (show($('montage'), t, 8.05, 12.75)) {
+    const L = LABELS.find(l => t >= l.a && t < l.b) || LABELS[0];
+    const word = (L === LABELS[3] && EDL.label4) ? EDL.label4 : L.w;
+    $('labK').textContent = L.k;
+    $('labW').textContent = word;
+    const p = prog(t, L.a, L.a + .28), q = prog(t, L.b - .12, L.b);
+    $('lab').style.opacity = Math.min(eOut(p) * 1.2, 1) * (1 - q);
+    $('labScrim').style.opacity = win(t, 8.05, 12.75, .3, .2);
+    $('labW').style.transform = `translateY(${lerp(40, 0, eOut(p))}px)`;
+    $('labK').style.transform = `translateY(${lerp(20, 0, eOut(prog(t, L.a + .05, L.a + .35)))}px)`;
+    $('labK').style.opacity = eOut(prog(t, L.a + .05, L.a + .35));
+    $('labBar').style.width = `${lerp(0, Math.min(620, word.length * 72), eOut(prog(t, L.a + .08, L.a + .5)))}px`;
+  }
+
+  /* STACK */
+  if (show($('stack'), t, 12.75, 15.65)) {
+    const o = win(t, 12.75, 15.65, .25, .2);
+    $('stack').style.opacity = o;
+    $('tree').style.transform = `translateY(${lerp(30, 0, eOut(prog(t, 12.75, 13.2)))}px)`;
+    let lines = 0;
+    FILES.forEach(([n, l], i) => {
+      const a = 12.9 + i * .2, p = prog(t, a, a + .35);
+      $('tr' + i).style.opacity = eOut(p);
+      $('tr' + i).style.transform = `translateX(${lerp(-24, 0, eOut(p))}px)`;
+      const fillP = prog(t, a + .1, a + .9);
+      const shown = Math.round(l * eOut(fillP));
+      lines += shown;
+      $('tl' + i).textContent = `${shown} lines`;
+      $('tb' + i).style.width = `${Math.min(1, l / 192) * 100 * eOut(fillP)}%`;
+    });
+    $('stackTotal').textContent = `${FILES.length} files · ${lines} lines · written by someone`;
+    const sp = prog(t, 13.6, 14.0);
+    $('stackSide').style.opacity = eOut(sp);
+    $('stackSide').style.transform = `translateY(${lerp(30, 0, eOut(sp))}px)`;
+    $('stackSub').style.opacity = eOut(prog(t, 14.2, 14.6));
+  }
+
+  /* TURN */
+  if (show($('turn'), t, 15.65, 18.0)) {
+    const p = prog(t, 15.85, 16.25), q = prog(t, 17.75, 18.0);
+    $('turnBox').style.opacity = eOut(p) * (1 - q);
+    $('turnScrim').style.opacity = eOut(p) * (1 - q);
+    $('turnText').style.transform = `translateY(${lerp(36, 0, eOut(p))}px)`;
+  }
+
+  /* UI steps */
+  if (show($('ui'), t, 18.0, 27.0)) {
+    [[1, 18.1, 20.95], [2, 20.95, 22.65], [3, 22.65, 26.95]].forEach(([n, a, b]) => {
+      const el = $('st' + n), on = t >= a && t < b;
+      el.style.display = on ? 'flex' : 'none';
+      if (!on) return;
+      const p = prog(t, a, a + .3), q = prog(t, b - .15, b);
+      el.style.opacity = eOut(p) * (1 - q);
+      el.style.transform = `translateY(${lerp(24, 0, eOut(p))}px) scale(${lerp(.94, 1, eBack(p))})`;
+    });
+  }
+
+  /* NUI */
+  if (show($('nui'), t, 27.0, 29.5)) {
+    const o = win(t, 27.15, 29.5, .3, .2);
+    $('nuiCap').style.opacity = o;
+    $('nuiBg').style.opacity = o;
+    $('nuiCap').style.transform = `translateY(${lerp(16, 0, eOut(prog(t, 27.15, 27.5)))}px)`;
+  }
+
+  /* CHECKS — HL box is positioned by the edit (see edl.json: checks.hl) */
+  if (show($('checks'), t, 29.5, 35.1)) {
+    const o = win(t, 29.7, 35.1, .3, .25);
+    $('chkCap').style.opacity = o;
+    $('chkBg').style.opacity = o;
+    const H = (window.EDL && window.EDL.hl) || [];
+    const box = $('hl1');
+    const cur = H.find(h => t >= h.a && t < h.b);
+    if (cur) {
+      box.style.display = 'block';
+      const p = eOut(prog(t, cur.a, cur.a + .25));
+      box.style.left = cur.x + 'px'; box.style.top = cur.y + 'px';
+      box.style.width = cur.w + 'px'; box.style.height = cur.h + 'px';
+      box.style.opacity = p * (1 - prog(t, cur.b - .12, cur.b));
+      box.style.transform = `scale(${lerp(1.08, 1, p)})`;
+    } else box.style.display = 'none';
+  }
+
+  /* FREE */
+  if (show($('free'), t, 35.1, 38.0)) {
+    const o = win(t, 35.1, 38.0, .2, .25);
+    $('freeDim').style.opacity = o;
+    const p = prog(t, 35.25, 35.55);
+    $('freeText').style.opacity = eOut(p) * (1 - prog(t, 37.75, 38.0));
+    $('freeText').style.transform = `scale(${lerp(1.25, 1, eExpo(p))})`;
+    $('freeSub').style.opacity = eOut(prog(t, 35.9, 36.3)) * (1 - prog(t, 37.75, 38.0));
+  }
+
+  /* FEATURES */
+  if (show($('feats'), t, 38.0, 45.6)) {
+    const F = FEATS.find(f => t >= f.a && t < f.b) || FEATS[0];
+    $('featKt').textContent = F.k; $('featT').textContent = F.t; $('featS').textContent = F.s;
+    const p = prog(t, F.a + .05, F.a + .35), q = prog(t, F.b - .12, F.b);
+    $('feat').style.opacity = eOut(p) * (1 - q);
+    $('featBg').style.opacity = eOut(p) * (1 - q);
+    $('featT').style.transform = `translateY(${lerp(22, 0, eOut(p))}px)`;
+  }
+
+  /* PAYOFF */
+  if (show($('payoff'), t, 46.3, 48.8)) {
+    const o = win(t, 46.3, 48.8, .4, .35);
+    $('payText').style.opacity = o;
+    if (EDL.payBottom !== undefined) $('payText').style.bottom = EDL.payBottom + 'px';
+    $('payText').style.transform = `translateY(${lerp(14, 0, eOut(prog(t, 46.3, 46.8)))}px)`;
+  }
+
+  /* END */
+  if (show($('end'), t, 51.2, 60.01)) {
+    $('endDim').style.opacity = eOut(prog(t, 51.2, 51.8));
+    const lp = prog(t, 51.45, 52.0);
+    $('logo').style.opacity = eOut(lp);
+    $('logo').style.transform = `scale(${lerp(.82, 1, eBack(lp))})`;
+    const wp = prog(t, 51.8, 52.2);
+    $('word').style.opacity = eOut(wp);
+    $('word').style.transform = `translateY(${lerp(24, 0, eOut(wp))}px)`;
+    const a1 = prog(t, 52.85, 53.2), a2 = prog(t, 54.7, 55.05);
+    $('tag1').style.opacity = eOut(a1); $('tag1').style.transform = `translateY(${lerp(20, 0, eOut(a1))}px)`;
+    $('tag2').style.opacity = eOut(a2); $('tag2').style.transform = `translateY(${lerp(20, 0, eOut(a2))}px)`;
+    const up = prog(t, 55.95, 56.3);
+    $('url').style.opacity = eOut(up); $('url').style.transform = `scale(${lerp(.9, 1, eBack(up))})`;
+    $('fws').style.opacity = eOut(prog(t, 56.4, 56.8));
+    $('note').style.opacity = eOut(prog(t, 56.8, 57.2));
+    const fadeAll = 1 - prog(t, 59.55, 60.0);
+    document.querySelectorAll('#end > :not(#endDim)').forEach(e => { e.style.filter = `brightness(${fadeAll})`; });
+  }
+};
+
+/* Sound cues on the same clock (synthesised by sfx.js — no samples). */
+window.SFX = [
+  { t: 0.0, k: 'glitch' }, { t: 0.32, k: 'impact' }, { t: 0.86, k: 'hit' }, { t: 2.55, k: 'glitch' }, { t: 2.7, k: 'whoosh' },
+  { t: 7.75, k: 'riser', d: .3 }, { t: 8.05, k: 'thump' }, { t: 9.15, k: 'thump' }, { t: 10.65, k: 'thump' }, { t: 11.85, k: 'thump' },
+  { t: 12.75, k: 'whoosh' },
+  ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => ({ t: 12.9 + i * .2, k: 'key' })),
+  { t: 15.5, k: 'whoosh' }, { t: 17.85, k: 'whoosh' },
+  { t: 26.95, k: 'whoosh' }, { t: 29.45, k: 'whoosh' },
+  { t: 33.9, k: 'chime' },
+  { t: 35.15, k: 'impact' },
+  { t: 37.95, k: 'whoosh' }, { t: 40.45, k: 'whoosh' }, { t: 42.95, k: 'whoosh' },
+  { t: 45.55, k: 'whoosh' },
+  { t: 51.2, k: 'hit' }, { t: 55.95, k: 'pop' },
+];
+</script>
