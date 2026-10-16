@@ -9,7 +9,8 @@ import { BUILD_CATALOG } from './lib/buildCatalog';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';
 import { PrerenderCatalog } from './lib/prerenderCatalog';
 import { PUBLIC_PATHS } from './lib/routes';
-import { NOT_FOUND_SEO, ROUTE_SEO } from './lib/seo';
+import { NOT_FOUND_SEO, ROUTE_SEO, SITE_URL } from './lib/seo';
+import { siteJsonLd } from './lib/structuredData';
 
 export function render(url: string): string {
   return renderToString(
@@ -21,19 +22,22 @@ export function render(url: string): string {
   );
 }
 
+/** Every indexable page carries the site's graph (lib/structuredData.ts). */
+const site = siteJsonLd(SITE_URL, BUILD_CATALOG);
+
 /** The indexable routes to prerender, with the head tags each one gets — the
  * same ROUTE_SEO entries RouteSeo applies in the browser. */
 export const routes = [
   ...PUBLIC_PATHS.map((path) => {
     const seo = ROUTE_SEO[path];
     if (!seo?.description) throw new Error(`prerender: ROUTE_SEO has no description for ${path}`);
-    return { path, title: seo.title, description: seo.description };
+    return { path, title: seo.title, description: seo.description, jsonLd: [site] };
   }),
   ...LANDING_PAGES.map((p) => ({
     path: p.path,
     title: p.title,
     description: p.description,
-    jsonLd: faqJsonLd(p),
+    jsonLd: [site, faqJsonLd(p)],
   })),
 ];
 

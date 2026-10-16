@@ -42,7 +42,7 @@ function setAttr(html, tag, attr, value) {
 }
 const metaTag = (key, value) => new RegExp(`<meta\\b[^>]*\\s${key}="${value.replace(/[.:]/g, '\\$&')}"[^>]*>`);
 /** The route's own <title>, description, canonical, Open Graph / Twitter
- * mirrors and JSON-LD in place of the homepage's. */
+ * mirrors in place of the homepage's, and its JSON-LD blocks in order. */
 export function applyHead(html, route) {
     const url = `${SITE_URL}${route.path}`;
     if (!/<title>[\s\S]*?<\/title>/.test(html))
@@ -55,9 +55,9 @@ export function applyHead(html, route) {
     out = setAttr(out, metaTag('property', 'og:description'), 'content', route.description);
     out = setAttr(out, metaTag('name', 'twitter:title'), 'content', route.title);
     out = setAttr(out, metaTag('name', 'twitter:description'), 'content', route.description);
-    if (route.jsonLd) {
+    for (const data of route.jsonLd === undefined ? [] : [route.jsonLd].flat()) {
         // '<' escaped so no string in the data can close the script element.
-        const json = JSON.stringify(route.jsonLd).replace(/</g, '\\u003c');
+        const json = JSON.stringify(data).replace(/</g, '\\u003c');
         out = out.replace('</head>', `  <script type="application/ld+json">${json}</script>\n  </head>`);
     }
     return out;

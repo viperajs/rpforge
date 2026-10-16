@@ -33,13 +33,18 @@ test('applyHead swaps every per-page tag of the real index.html', () => {
   assert.equal(html.match(/rel="canonical"/g).length, 1);
 });
 
-test('JSON-LD lands in the head and cannot close its script element', () => {
-  const html = applyHead(INDEX, ROUTE);
+test('JSON-LD lands in the head, in order, and cannot close its script element', () => {
+  const site = { '@type': 'Organization', name: 'RP Forge' };
+  const html = applyHead(INDEX, { ...ROUTE, jsonLd: [site, ROUTE.jsonLd] });
   const head = html.slice(0, html.indexOf('</head>'));
   const blocks = [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
   assert.equal(blocks.length, 2); // the site's own graph + the page's FAQ
+  assert.deepEqual(JSON.parse(blocks[0][1]), site);
   assert.deepEqual(JSON.parse(blocks[1][1]), ROUTE.jsonLd);
   assert.ok(!blocks[1][1].includes('</script'));
+  // A single object is one block; index.html itself carries none (the build adds it).
+  assert.equal([...applyHead(INDEX, ROUTE).matchAll(/application\/ld\+json/g)].length, 1);
+  assert.ok(!INDEX.includes('<script type="application/ld+json">'));
 });
 
 test('a template without the expected tags fails the build instead of shipping wrong tags', () => {

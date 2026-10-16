@@ -5,11 +5,11 @@ export interface PrerenderRoute {
     path: string;
     title: string;
     description: string;
-    jsonLd?: object;
+    jsonLd?: object | object[];
 }
 export declare function escapeHtml(s: string): string;
 /** The route's own <title>, description, canonical, Open Graph / Twitter
- * mirrors and JSON-LD in place of the homepage's. */
+ * mirrors in place of the homepage's, and its JSON-LD blocks in order. */
 export declare function applyHead(html: string, route: PrerenderRoute): string;
 /** A page that must stay out of the index: robots noindex, no canonical (a
  * noindex page that names a canonical sends two signals), and its own title. */
