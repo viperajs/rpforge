@@ -136,12 +136,14 @@ export function prerenderPages(entry = 'src/prerender.tsx'): Plugin {
       const { build } = await import('vite');
       const serverDir = resolve(config.root, 'node_modules/.rpforge-prerender');
       // configFile: false — this nested build must not load the plugins (and
-      // this one) again; esbuild compiles the TSX from tsconfig on its own.
+      // this one) again; esbuild compiles the TSX from tsconfig on its own. The
+    // app's build-time constants (vite.config.ts `define`) come along.
       await build({
         root: config.root,
         mode: config.mode,
         configFile: false,
         logLevel: 'warn',
+        define: config.define,
         build: {
           ssr: entry,
           outDir: serverDir,
