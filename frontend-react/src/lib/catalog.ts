@@ -53,3 +53,22 @@ export function parseCatalog(value: unknown): Catalog {
   }
   return data;
 }
+
+const PACK_FIELDS = ['credits', 'amount_cents', 'regular_cents', 'launch_cents', 'discount_pct', 'currency', 'label'] as const;
+
+/** Whether two catalogs quote the same thing: every field a page shows or
+ * checkout sends, for each pack, and the promo's state and deadline. The
+ * server's clock (promo.server_now) is not a price and is not compared. */
+export function samePrices(a: Catalog, b: Catalog): boolean {
+  return PACK_KEYS.every((key) => PACK_FIELDS.every((f) => a[key][f] === b[key][f]))
+    && a.promo.active === b.promo.active
+    && Date.parse(a.promo.ends_at) === Date.parse(b.promo.ends_at);
+}
+
+/** The catalog to keep once GET /credits/packs answers: the one already on
+ * screen (the build-time prices, lib/buildCatalog.ts) while it quotes the same
+ * prices — the same object, so nothing re-renders or moves — else the
+ * server's. */
+export function settleCatalog(shown: Catalog, fresh: Catalog): Catalog {
+  return samePrices(shown, fresh) ? shown : fresh;
+}
