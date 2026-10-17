@@ -1,0 +1,603 @@
+<!doctype html>
+<!--
+  RP Forge — "Would you run AI code on your server?" short: the checks every
+  generated script goes through. 1080x1920, rendered frame by frame by
+  ../frames.js (see promo.html for the frame-by-frame contract).
+
+  Prompt: Make a dynamic 18-second vertical (1080x1920) motion graphics short
+  for RP Forge, an AI FiveM script generator: the checks every script goes
+  through before you get it. Open with a striking hook in the first second:
+  hazard tape and a red warning sign over raw, exploitable Lua while "WOULD YOU
+  RUN / AI CODE / ON YOUR SERVER?" slams in and an UNCHECKED stamp thunks down.
+  Then move through distinct techniques — kinetic typography, shape play,
+  camera moves, colour shifts — with hard cuts on the beat: "Neither would we.
+  So every script gets checked first."; a file drops through four gates while
+  the camera follows it down (the Lua 5.4 compiler; a security scan that
+  catches a client-trusted money value and sends it back once to fix; NUI
+  wiring; the report that ships with the script), then pulls back over the
+  whole pipeline; two verdict cards (it compiles → it's yours, with the report;
+  still won't compile after the retry → 0 credits); scripts from 1 credit.
+  Land on a clean, memorable final frame: the RP Forge logo and rpforge.co.
+
+  Timeline (seconds):
+    0.00–2.00  HOOK      hazard tape, warning sign, exploitable Lua behind;
+                         "WOULD YOU RUN / AI CODE / ON YOUR SERVER?", "UNCHECKED" stamp
+    1.65–2.35  WIPE      a hazard-striped band sweeps across; the cut to the brand dark is behind it at 2.0
+    2.00–3.50  ANSWER    "Neither would we." → "So every script" → "gets checked first." (one beat each)
+    3.50–11.00 PIPELINE  server/main.lua drops through four gates, the camera following it down;
+                         10.0 the camera pulls back over the whole pipeline
+    11.00–13.50 VERDICT  "It's yours." / "0 credits."
+    13.50–15.00 PRICE    "Scripts from 1 credit"
+    15.00–18.00 END      logo, rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+
+/* ---------- HOOK ---------- */
+#hook{background:#0b0306;z-index:5}
+#wall{left:26px;top:0;font-size:27px;line-height:1.72;white-space:pre;color:#5c2025}
+#wall .no{display:inline-block;width:62px;color:#33100f}
+#wall .bad{color:#ff8a80;text-decoration:underline wavy #ef4444;text-decoration-thickness:3px;text-underline-offset:10px}
+#wall .cm{color:#6b2a2a}
+#hookVig{inset:0;background:radial-gradient(80% 58% at 50% 44%,rgba(11,3,6,.45) 0%,rgba(11,3,6,.92) 82%)}
+.tape{left:-160px;width:1400px;height:128px;overflow:hidden;background:#facc15;box-shadow:0 18px 60px rgba(0,0,0,.65)}
+.tape .st{position:absolute;left:0;right:0;height:22px;background:repeating-linear-gradient(-45deg,#111 0 24px,#facc15 24px 48px)}
+.tape .tx{position:absolute;top:22px;height:84px;left:0;display:flex;align-items:center;white-space:nowrap;
+  font-family:Outfit;font-weight:900;font-size:52px;letter-spacing:.08em;color:#111}
+.tape .sq{display:inline-block;width:20px;height:20px;background:#111;margin:0 38px;transform:rotate(45deg)}
+#warn{left:430px;top:268px;width:220px;height:198px;filter:drop-shadow(0 0 34px rgba(239,68,68,.65))}
+#redflash{inset:0;background:#ef4444;mix-blend-mode:screen}
+.slam{left:0;right:0;text-align:center;white-space:nowrap;text-shadow:0 10px 60px rgba(0,0,0,.85)}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+.slam .hot{background:linear-gradient(135deg,#ef4444 0%,#f97316 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  text-shadow:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.8))}
+#stamp{left:0;right:0;text-align:center}
+#stamp span{display:inline-block;border:9px solid #ef4444;color:#ef4444;border-radius:20px;background:rgba(11,3,6,.75);
+  padding:4px 38px;font-family:Outfit;font-weight:900;font-size:78px;letter-spacing:.1em}
+
+/* The wipe: a hazard-striped leading edge, then brand dark, then a soft tail. */
+#wipe{top:-540px;height:3000px;width:2300px;left:0;z-index:20}
+#wipe div{position:absolute;top:0;bottom:0}
+#wipe .soft{left:0;width:400px;background:linear-gradient(90deg,rgba(7,7,11,0),#07070b)}
+#wipe .dark{left:399px;width:1102px;background:#07070b}
+#wipe .edge{left:1500px;width:60px;background:#facc15;box-shadow:0 0 90px 24px rgba(250,204,21,.45)}
+#wipe .haz{left:1560px;width:740px;background:repeating-linear-gradient(45deg,#facc15 0 70px,#111 70px 140px)}
+
+/* ---------- shared background for the product scenes ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:260px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.16) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- ANSWER ---------- */
+.kin{position:absolute;left:40px;right:40px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-bottom:200px}
+.kin .display{font-size:178px}
+#flood{inset:0;background:linear-gradient(150deg,#f97316 0%,#ef4444 100%)}
+#k3 .display{color:#07070b}
+
+/* ---------- PIPELINE ---------- */
+#world{left:0;top:0;width:1080px;height:10px;transform-origin:540px 0}
+/* The pipe is cut into segments so it never runs through a gate's title. */
+.pseg{left:536px;width:8px;border-radius:4px;background:rgba(255,255,255,.07);overflow:hidden}
+.pseg div{position:absolute;left:0;right:0;top:0;border-radius:4px}
+.glab{left:0;right:0;text-align:center}
+.gnum{font-family:Outfit;font-weight:800;font-size:30px;letter-spacing:.24em;color:#71717a}
+.gnum b{color:#fb923c}
+.gttl{font-size:92px;margin-top:16px;white-space:nowrap}
+.gone{font-size:40px;color:#a1a1aa;font-weight:500;margin-top:20px}
+.arch{left:130px;width:820px;height:200px;border-radius:32px;border:4px solid rgba(255,255,255,.12);background:rgba(13,13,19,.6)}
+.arch .beam{position:absolute;left:26px;right:26px;height:6px;border-radius:3px}
+.arch .ok{position:absolute;right:28px;top:58px;width:78px;height:78px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+/* The file travels the pipe as a glowing orb and opens into a chip in each gate. */
+#chip{border-radius:26px;background:#13131a;border:3px solid #f97316;display:flex;align-items:center;justify-content:center;overflow:hidden;
+  font-size:36px;font-weight:600}
+#chipIn{display:flex;align-items:center;gap:18px;white-space:nowrap;flex:none}
+#orb{width:46px;height:46px;border-radius:50%;background:radial-gradient(circle,#fff 0%,#fed7aa 35%,#f97316 72%);box-shadow:0 0 34px 12px rgba(249,115,22,.65)}
+#retry{width:70px;height:70px}
+.gstat{left:130px;width:820px}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.fchip{height:78px;border-radius:22px;background:#0d0d13;border:2px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:16px;padding:0 22px;font-size:28px}
+.fchip .st{width:36px;height:36px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.find{padding:34px 40px 36px}
+.frow{display:flex;align-items:center;gap:22px}
+.sev{border-radius:12px;padding:8px 18px;font-family:Outfit;font-weight:800;font-size:28px;letter-spacing:.12em}
+.rid{font-size:30px}
+.fcode{font-size:35px;margin-top:28px;white-space:pre}
+.fcode u{text-decoration:underline wavy #ef4444;text-decoration-thickness:3px;text-underline-offset:9px}
+.fcode em{font-style:normal;color:#4ade80;background:rgba(34,197,94,.14);border-radius:8px;padding:0 4px}
+.fsub{font-size:33px;margin-top:22px;font-weight:600}
+.wtag{position:absolute;top:0;width:350px;border-radius:24px;background:#0d0d13;border:2px solid rgba(255,255,255,.1);padding:22px 26px}
+.wtag .wf{font-size:25px;color:#71717a;font-weight:600}
+.wtag .mono{font-size:31px;margin-top:10px;white-space:nowrap}
+.rep{padding:28px 40px 26px;transform-origin:50% 0}
+.rhead{display:flex;align-items:center;gap:16px;font-family:Outfit;font-weight:800;font-size:42px;margin-bottom:10px}
+.rrow{display:flex;align-items:center;gap:18px;height:70px;font-size:33px;font-weight:600;border-top:2px solid rgba(255,255,255,.06)}
+.rrow .st{width:38px;height:38px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.rrow span{margin-left:auto;color:#71717a;font-weight:500;font-size:28px}
+.rfoot{font-size:27px;color:#71717a;margin-top:14px}
+
+/* ---------- VERDICT ---------- */
+.verd{left:70px;right:70px;padding:46px 54px 50px}
+.verd .q{font-size:38px;color:#a1a1aa;font-weight:600}
+.verd .a{display:flex;align-items:center;gap:30px;font-family:Outfit;font-weight:900;font-size:150px;letter-spacing:-.035em;line-height:1;margin-top:18px}
+.verd .a i{width:120px;height:120px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.verd .s{font-size:38px;color:#a1a1aa;margin-top:20px;font-weight:500}
+#v1{top:400px;border-color:rgba(34,197,94,.45);background:linear-gradient(160deg,rgba(34,197,94,.16),#0d0d13 62%)}
+#v2{top:940px;border-color:rgba(239,68,68,.45);background:linear-gradient(160deg,rgba(239,68,68,.16),#0d0d13 62%)}
+#vGlow1,#vGlow2{width:1400px;height:1100px;left:-160px;border-radius:50%}
+#vGlow1{top:10px;background:radial-gradient(closest-side,rgba(34,197,94,.2),transparent)}
+#vGlow2{top:630px;background:radial-gradient(closest-side,rgba(239,68,68,.2),transparent)}
+
+/* ---------- END ---------- */
+#logo{width:420px;height:420px;left:330px;top:430px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#cta{left:0;right:0;top:1330px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:34px 64px;font-family:Outfit;font-weight:800;font-size:56px;letter-spacing:-.01em}
+</style>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs mono" id="wall"></div>
+  <div class="abs" id="hookVig"></div>
+  <div class="abs tape" id="tapeTop" style="top:116px"><div class="st" style="top:0"></div><div class="tx"></div><div class="st" style="bottom:0"></div></div>
+  <svg class="abs" id="warn" viewBox="0 0 120 108"><path d="M60 7 115 101H5z" fill="#ef4444" stroke="#ef4444" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M60 39v30" stroke="#0b0306" stroke-width="11" stroke-linecap="round"/><circle cx="60" cy="86" r="6.8" fill="#0b0306"/></svg>
+  <div class="abs display slam" id="s1" style="top:508px;font-size:110px"></div>
+  <div class="abs display slam" id="s2" style="top:638px;font-size:234px"></div>
+  <div class="abs display slam" id="s3" style="top:892px;font-size:104px"></div>
+  <div class="abs" id="stamp" style="top:1088px"><span>UNCHECKED</span></div>
+  <div class="abs tape" id="tapeBot" style="top:1330px"><div class="st" style="top:0"></div><div class="tx"></div><div class="st" style="bottom:0"></div></div>
+  <div class="abs" id="redflash"></div>
+</div>
+
+<!-- ======================= PRODUCT SCENES ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- ANSWER: one phrase per beat -->
+  <div class="scene" id="k1"><div class="kin"><div class="display">Neither<br>would <span class="grad">we.</span></div></div></div>
+  <div class="scene" id="k2"><div class="kin"><div class="display">So every<br><span class="grad">script</span></div></div></div>
+  <div class="scene" id="k3"><div class="abs" id="flood"></div><div class="kin"><div class="display">gets<br>checked<br>first.</div></div></div>
+
+  <!-- PIPELINE: everything in #world is placed in world coordinates; the camera moves #world -->
+  <div class="scene" id="pipeline">
+    <div class="abs" id="world">
+      <div id="pipes"></div>
+      <div id="gates"></div>
+      <div class="abs" id="orb"></div>
+      <div class="abs" id="chip"><div id="chipIn">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span class="mono">server/main.lua</span></div></div>
+      <svg class="abs" id="retry" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+    </div>
+    <div class="abs center display" id="ovCap" style="top:180px;font-size:100px">Every build.<br><span class="grad">Every conversion.</span></div>
+  </div>
+
+  <!-- VERDICT -->
+  <div class="scene" id="verdict">
+    <div class="abs" id="vGlow1"></div>
+    <div class="abs" id="vGlow2"></div>
+    <div class="abs card verd" id="v1">
+      <div class="q">It compiles?</div>
+      <div class="a" style="color:#4ade80"><i style="background:rgba(34,197,94,.16);border:4px solid rgba(34,197,94,.55)">
+        <svg width="66" height="66" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></i>It's yours.</div>
+      <div class="s">With its verification report</div>
+    </div>
+    <div class="abs card verd" id="v2">
+      <div class="q">Still won't compile after the retry?</div>
+      <div class="a" style="color:#ef4444"><i style="background:rgba(239,68,68,.16);border:4px solid rgba(239,68,68,.55)">
+        <svg width="62" height="62" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></i>0 credits.</div>
+      <div class="s">Not delivered, not charged</div>
+    </div>
+  </div>
+
+  <!-- PRICE -->
+  <div class="scene" id="price">
+    <div class="abs center" id="prKick" style="top:560px;font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.24em;color:#fb923c">SCRIPTS FROM</div>
+    <div class="abs center display" id="prHead" style="top:650px;font-size:250px"><span class="grad">1 credit</span></div>
+    <div class="abs center" id="prSub" style="top:960px;font-size:46px;color:#a1a1aa;font-weight:500;line-height:1.5">No subscription<br>Credits never expire</div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="abs center display" id="eName" style="top:900px;font-size:150px">RP <span class="grad">FORGE</span></div>
+    <div class="abs center" id="eTag" style="top:1085px;font-size:44px;color:#a1a1aa;font-weight:500">Checked before you get it.</div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+</div>
+
+<!-- The wipe sits above everything so it can cover the cut from HOOK to ANSWER. -->
+<div class="abs" id="wipe"><div class="soft"></div><div class="dark"></div><div class="edge"></div><div class="haz"></div></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 18, fps: 30 };
+
+const CHECK = (c, w = 3.4, s = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+const CROSS = (c, w = 3.4, s = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+const SPIN = t => `<div style="width:30px;height:30px;border-radius:50%;border:5px solid rgba(249,115,22,.25);border-top-color:#f97316;transform:rotate(${t * 720}deg)"></div>`;
+
+// ---------- HOOK ----------
+// The code behind the hook: [indent+code, exploitable?, trailing comment].
+const WALL = [
+  ["RegisterNetEvent('shop:server:reward', function(data)", 0, ''],
+  ['    local xPlayer = ESX.GetPlayerFromId(source)', 0, ''],
+  ['    xPlayer.addMoney(data.amount)', 1, ' -- amount from the client'],
+  ['end)', 0, ''], ['', 0, ''],
+  ["TriggerServerEvent('bank:deposit', -5000)", 1, ''],
+  ["MySQL.query('SELECT * FROM users WHERE name = ' .. name)", 1, ''], ['', 0, ''],
+  ["RegisterCommand('givecash', function(src, args)", 0, ''],
+  ["    Player.Functions.AddMoney('cash', tonumber(args[1]))", 1, ''],
+  ['end)', 0, ''],
+  ['local price = data.price', 1, ' -- trust me'],
+  ['SetNuiFocus(true, true)', 1, ''], ['', 0, ''],
+];
+{
+  let html = '', n = 1;
+  for (let r = 0; r < 5; r++) for (const [txt, bad, cm] of WALL) {
+    const [, pad, code] = txt.match(/^(\s*)(.*)$/);
+    html += `<div><span class="no">${n++}</span>${pad}${bad ? `<span class="bad">${esc(code)}</span>` : esc(code)}<span class="cm">${esc(cm)}</span></div>`;
+  }
+  $('wall').innerHTML = html;
+}
+const TAPE = 'CAUTION<i class="sq"></i>UNCHECKED CODE<i class="sq"></i>'.repeat(5);
+document.querySelectorAll('.tape .tx').forEach(el => { el.innerHTML = TAPE; });
+const SLAMS = [['s1', 'WOULD YOU RUN', 0.0, ''], ['s2', 'AI CODE', 0.45, 'hot'], ['s3', 'ON YOUR SERVER?', 0.9, '']];
+for (const [id, txt, , cls] of SLAMS)
+  $(id).innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="${cls}" style="position:relative">${txt}</span>`;
+const STAMP_T = 1.25, CUT = 2.0, WIPE_A = 1.65, WIPE_B = 2.35;
+
+// ---------- ANSWER ----------
+const KIN = [['k1', 2.0, 2.5, -2], ['k2', 2.5, 3.0, 2], ['k3', 3.0, 3.5, 0]];
+
+// ---------- PIPELINE ----------
+// Gate centres in world pixels; the camera keeps the active gate at screen y ANCHOR.
+const GY = [0, 1150, 2300, 3450], ANCHOR = 800;
+const PIPE_A = 3.5, PIPE_B = 11.0;
+const ARR = [4.0, 5.5, 8.0, 9.0], PASS = [4.5, 7.0, 8.5, 9.5], LEAVE = [4.9, 7.4, 8.6];
+const FIND = 6.0, RETRY = 6.5, FIXED = PASS[1];
+const OV_A = 10.0, OV_B = 10.55;
+// The pull-back: the gates slide together to OV_GAP apart (one-liners and cards
+// fade) while the camera fits the first title to the last gate between screen
+// y 470 and 1550.
+const OV_GAP = 600, OV_TOP = -470, OV_BOT = 3 * OV_GAP + 100;
+const OV_S = 1080 / (OV_BOT - OV_TOP), OV_CY = (OV_TOP + OV_BOT) / 2, OV_ANCHOR = 1010;
+const ovP = t => easeInOut(prog(t, OV_A, OV_B));
+const gy = (i, t) => lerp(GY[i], OV_GAP * i, ovP(t));
+// Pipe segments [from, to] in world y; each one skips the next gate's title block.
+const pipeSegs = t => [[gy(0, t) - 1400, gy(0, t) - 470],
+  ...[0, 1, 2].map(i => [gy(i, t) - 225, gy(i + 1, t) - 470]), [gy(3, t) - 225, gy(3, t) + 150]];
+$('pipes').innerHTML = pipeSegs(0).map((_, k) => `<div class="abs pseg" id="ps${k}"><div></div></div>`).join('');
+const GATES = [
+  ['LUA 5.4 COMPILER', 'every .lua file compiled'],
+  ['SECURITY SCAN', 'every handler checked for exploits'],
+  ['NUI WIRING', 'every UI message has a handler'],
+  ['REPORT', 'shipped with your script'],
+];
+const FILES = ['fxmanifest.lua', 'config.lua', 'client/main.lua', 'server/main.lua'];
+const ftick = k => ARR[0] + .12 + k * .1;
+const ROWS = [['Lua compiles', '4 / 4 files'], ['Security', '1 found · fixed'], ['NUI wiring', 'all handled']];
+const rtick = k => ARR[3] + .14 + k * .12;
+const FIX_FROM = 'xPlayer.addMoney(data.amount)', FIX_TO = 'xPlayer.addMoney(Config.Reward)';
+const SCR_A = FIXED - .2;  // the bad line scrambles into the fixed one over [SCR_A, FIXED]
+{
+  const stat = [
+    `<div class="fgrid">${FILES.map((f, k) => `<div class="fchip" id="fc${k}"><div class="st"></div><span class="mono">${f}</span></div>`).join('')}</div>`,
+    `<div class="card find" id="find"><div class="frow"><span class="sev" id="sev"></span><span class="mono rid" id="rid">client-trusted-value</span></div>
+       <div class="mono fcode" id="fcode"></div><div class="fsub" id="fsub"></div></div>`,
+    `<div style="position:relative;height:150px" id="wire">
+       <div class="wtag" style="left:0"><div class="wf">client/main.lua</div><div class="mono">action = <span style="color:#a3e635">'open'</span></div></div>
+       <svg class="abs" style="left:350px;top:0;width:120px;height:150px" viewBox="0 0 120 150"><path id="wireLine" d="M4 75H116" stroke="#4ade80" stroke-width="6" stroke-linecap="round" fill="none"/>
+         <circle id="wireDot" cx="60" cy="75" r="18" fill="#0d0d13" stroke="#4ade80" stroke-width="5"/><path id="wireTick" d="M51 75l6 6 12-12" stroke="#4ade80" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+       <div class="wtag" style="left:470px"><div class="wf">html/script.js</div><div class="mono">case <span style="color:#a3e635">'open'</span>:</div></div></div>`,
+    `<div class="card rep" id="rep"><div class="rhead"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>Verification</div>
+       ${ROWS.map(([a, b], k) => `<div class="rrow" id="rr${k}"><div class="st"></div>${a}<span>${b}</span></div>`).join('')}
+       <div class="rfoot mono">README.md · ## Verification</div></div>`,
+  ];
+  $('gates').innerHTML = GATES.map(([ttl, one], i) => `
+    <div class="abs" id="g${i}" style="left:0;width:1080px;top:${GY[i]}px">
+      <div class="abs glab" style="top:-450px"><div class="gnum"><b>0${i + 1}</b> / 04</div><div class="display gttl">${ttl}</div><div class="gone">${one}</div></div>
+      <div class="abs arch" id="a${i}" style="top:-100px"><div class="beam"></div><div class="ok"></div></div>
+      <div class="abs gstat" id="gs${i}" style="top:150px">${stat[i]}</div>
+    </div>`).join('');
+}
+// Where the file is (world y of its centre).
+function chipY(t) {
+  let y = lerp(GY[0] - 680, GY[0], easeInCubic(prog(t, PIPE_A, ARR[0]))), landed = ARR[0];   // in from the top of the pipe
+  for (let i = 0; i < LEAVE.length; i++)
+    if (t >= LEAVE[i]) { y = lerp(GY[i], GY[i + 1], easeInCubic(prog(t, LEAVE[i], ARR[i + 1]))); landed = ARR[i + 1]; }
+  if (t >= ARR[3]) y = gy(3, t);                                                           // rides the pull-back
+  if (t >= landed) y -= 26 * Math.exp(-(t - landed) * 9) * Math.sin((t - landed) * 28);   // landing bounce
+  y -= 150 * Math.sin(Math.PI * prog(t, RETRY, RETRY + .45));                              // sent back once
+  return y;
+}
+// 0 = a glowing orb travelling the pipe, 1 = the file chip docked in a gate.
+function morph(t) {
+  let m = 0;
+  ARR.forEach((a, i) => {
+    if (t >= a) m = easeOutBack(prog(t, a, a + .2), 1.6);
+    if (i < LEAVE.length && t >= LEAVE[i]) m = 1 - easeInCubic(prog(t, LEAVE[i], LEAVE[i] + .14));
+  });
+  return m;
+}
+// The camera follows the file, 0.12 s behind it.
+function camY(t) {
+  let y = GY[0];
+  for (let i = 0; i < LEAVE.length; i++)
+    if (t >= LEAVE[i] + .12) y = lerp(GY[i], GY[i + 1], easeInOut(prog(t, LEAVE[i] + .12, ARR[i + 1] + .12)));
+  return y;
+}
+function gateState(i, t) {
+  if (t < ARR[i]) return 'idle';
+  if (i === 1 && t >= FIND && t < FIXED) return 'fail';
+  return t < PASS[i] ? 'scan' : 'pass';
+}
+const GATE_C = { idle: 'rgba(255,255,255,.12)', scan: '#f97316', fail: '#ef4444', pass: '#22c55e' };
+// The file's colour: orange while a gate checks it, red while the finding
+// stands, green once the gate it last entered has passed it.
+function fileColor(t) {
+  const i = ARR.filter(a => t >= a).length - 1;
+  return i < 0 ? GATE_C.scan : GATE_C[gateState(i, t)];
+}
+const GLYPHS = '{}[]()<>=+-*/#%$&!?;:01ABCDEFxyz_';
+function scramble(from, to, p, t) {
+  const n = Math.max(from.length, to.length), front = Math.floor(p * n), tick = Math.floor(t * 20);
+  let s = '';
+  for (let i = 0; i < n; i++) s += i < front ? to[i] ?? '' : GLYPHS[Math.floor(hash(i * 13.7 + tick * 3.3) * GLYPHS.length)];
+  return s;
+}
+
+// ---------- VERDICT ----------
+const V1_T = 11.0, V2_T = 12.0;
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+// Ambient time slows to a stop by 16.8 s, so the end card's last 1.2 s is still.
+const ambientT = t => (t < 15.8 ? t : 15.8 + (u => u - u * u / 2)(Math.min(1, t - 15.8)));
+
+// ---------- sound cues (read by sfx.js) ----------
+window.SFX = [
+  { t: 0.0, k: 'impact' }, { t: 0.0, k: 'alarm' }, { t: 0.45, k: 'impact' }, { t: 0.9, k: 'impact' }, { t: 0.92, k: 'glitch' },
+  { t: STAMP_T, k: 'stamp' }, { t: STAMP_T + .02, k: 'thump' },
+  { t: 1.4, k: 'riser', d: .5 }, { t: 1.8, k: 'whoosh' }, { t: CUT, k: 'hit' },
+  { t: 2.5, k: 'thump' }, { t: 3.0, k: 'impact' },
+  { t: PIPE_A, k: 'whoosh' }, { t: ARR[0], k: 'thump' }, { t: ARR[0], k: 'scan', d: .45 },
+  ...FILES.map((_, k) => ({ t: ftick(k), k: 'blip', n: k })), { t: PASS[0], k: 'pop' },
+  { t: LEAVE[0], k: 'whoosh' }, { t: ARR[1], k: 'thump' }, { t: ARR[1], k: 'scan', d: .45 },
+  { t: FIND, k: 'alarm' }, { t: FIND, k: 'glitch' },
+  { t: RETRY, k: 'riser', d: .35 }, { t: RETRY + .05, k: 'whoosh' }, { t: SCR_A, k: 'glitch' }, { t: FIXED, k: 'chime' },
+  { t: LEAVE[1], k: 'whoosh' }, { t: ARR[2], k: 'thump' }, { t: ARR[2], k: 'scan', d: .4 }, { t: 8.35, k: 'blip', n: 4 }, { t: PASS[2], k: 'pop' },
+  { t: LEAVE[2], k: 'whoosh' }, { t: ARR[3], k: 'thump' }, ...ROWS.map((_, k) => ({ t: rtick(k), k: 'blip', n: 5 + k })), { t: PASS[3], k: 'chime' },
+  { t: OV_A, k: 'whoosh' }, { t: OV_A + .2, k: 'thump' },
+  { t: V1_T, k: 'impact' }, { t: V2_T, k: 'impact' },
+  { t: 13.5, k: 'impact' }, { t: 15.0, k: 'whoosh' }, { t: 15.12, k: 'hit' },
+  { k: 'beat', t: 2.0, end: 15.0, bpm: 120 },
+];
+
+// =====================================================================
+window.render = function (t) {
+  // ---------------- HOOK 0–2.0 ----------------
+  if (show($('hook'), t, 0, CUT)) {
+    const hits = [...SLAMS.map(s => s[2]), STAMP_T];
+    const kick = Math.max(...hits.map((h, k) => (t >= h ? (k === 3 ? .7 : 1) * Math.exp(-(t - h) * 9) : 0)));
+    const amp = 5 + 36 * kick, sx = noise(t * 28, 1) * amp, sy = noise(t * 28, 2) * amp;
+    const zoom = 1 + t * .045 + easeInCubic(prog(t, 1.6, 2)) * .12;
+    style($('hook'), { transform: `translate(${sx}px,${sy}px) scale(${zoom})` });
+    style($('wall'), { transform: `translateY(${-t * 110 - 30}px)` });
+    // Tapes scroll in opposite directions; each also jolts on a hit.
+    const roll = (t * 300) % 1066;
+    style($('tapeTop'), { transform: `rotate(-4deg) translateY(${-14 * kick}px)` });
+    style($('tapeBot'), { transform: `rotate(3deg) translateY(${14 * kick}px)` });
+    style($('tapeTop').querySelector('.tx'), { transform: `translateX(${-roll}px)` });
+    style($('tapeBot').querySelector('.tx'), { transform: `translateX(${roll - 1066}px)` });
+    style($('warn'), { transform: `scale(${1 + .12 * kick + .03 * Math.sin(t * 18)})` });
+    // Red flash on the second and third slam (frame 0 is the full picture, not a flash).
+    style($('redflash'), { opacity: .5 * Math.max(...SLAMS.slice(1).map(s => (t >= s[2] ? Math.exp(-(t - s[2]) * 14) : 0))) });
+
+    for (const [id, , t0] of SLAMS) {
+      const el = $(id), p = prog(t, t0, t0 + .24);
+      if (t < t0) { el.style.opacity = 0; continue; }
+      const s = lerp(t0 === 0 ? 1.12 : 2.2, 1, easeOutBack(p, 1.3));
+      // Chromatic split: wide on impact, then a flicker from 1.45 s before the wipe.
+      const split = 24 * (1 - easeOutCubic(prog(t, t0, t0 + .35))) + (t > 1.45 ? 12 * Math.abs(noise(t * 40, 5)) : 0);
+      style(el, { opacity: 1, transform: `scale(${s})` });
+      style(el.children[0], { transform: `translateX(${-split}px)`, opacity: .85 });
+      style(el.children[1], { transform: `translateX(${split}px)`, opacity: .85 });
+    }
+    const sp = prog(t, STAMP_T, STAMP_T + .14);
+    style($('stamp'), { opacity: t >= STAMP_T ? 1 : 0, transform: `scale(${lerp(1.9, 1, easeOutCubic(sp))}) rotate(${lerp(-16, -5, sp)}deg)` });
+  }
+
+  // ---------------- WIPE 1.65–2.35 ----------------
+  // Hazard stripes lead, brand dark follows; the screen is fully covered at CUT.
+  {
+    const p = prog(t, WIPE_A, WIPE_B);
+    style($('wipe'), { display: p > 0 && p < 1 ? 'block' : 'none', transform: `translateX(${lerp(-2700, 1300, easeInOut(p))}px) rotate(14deg)` });
+  }
+
+  // ---------------- PRODUCT BACKGROUND ----------------
+  if (!show($('product'), t, CUT, 99)) return;
+  const ta = ambientT(t);
+  style($('bgGlow'), { transform: `translate(${noise(ta * .4, 9) * 60}px,${noise(ta * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(ta * 1.3)})` });
+  DOTS.forEach((d, i) => {
+    const y = ((d.y - ta * d.sp) % 1920 + 1920) % 1920;
+    style($('d' + i), { left: d.x + Math.sin(ta * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+      opacity: d.o * (.6 + .4 * Math.sin(ta * 2 + d.ph)) });
+  });
+
+  // ---------------- ANSWER 2.0–3.5 ----------------
+  for (const [id, a, b, rot] of KIN) {
+    if (!show($(id), t, a, b)) continue;
+    // Hard cut in on the beat: punch from big, then a slow push for the rest of the beat.
+    const p = prog(t, a, a + .16), push = (t - a) * .12;
+    style($(id).querySelector('.display'), { transform: `scale(${lerp(1.45, 1, easeOutBack(p, 1.5)) + push}) rotate(${rot * (1 - easeOutCubic(p))}deg)` });
+    if (id === 'k3') style($('flood'), { transform: `scale(${1 + .04 * Math.exp(-(t - a) * 10)})` });
+  }
+
+  // ---------------- PIPELINE 3.5–11.0 ----------------
+  if (show($('pipeline'), t, PIPE_A, PIPE_B)) {
+    const o = ovP(t);
+    const s = lerp(1, OV_S, o), cy = lerp(camY(t), OV_CY, o), anchor = lerp(ANCHOR, OV_ANCHOR, o);
+    style($('world'), { transform: `translate(0px,${anchor - cy * s}px) scale(${s})` });
+    const y = chipY(t);
+    // Each pipe segment fills up to the file: green behind it, orange at its head.
+    pipeSegs(t).forEach(([a, b], k) => {
+      const el = $('ps' + k), fill = clamp(y - a, 0, b - a);
+      style(el, { top: a + 'px', height: b - a + 'px' });
+      style(el.firstElementChild, { height: fill + 'px', boxShadow: '0 0 16px rgba(74,222,128,.45)',
+        background: fill >= b - a || t >= PASS[3] ? '#4ade80' : `linear-gradient(180deg,#4ade80 0%,#4ade80 55%,${fileColor(t)} 100%)` });
+    });
+
+    GATES.forEach((_, i) => {
+      const st = gateState(i, t), c = GATE_C[st], arch = $('a' + i);
+      // Gates away from the camera dim; on the pull-back all of them are lit.
+      const near = clamp(1 - Math.abs(GY[i] - camY(t)) / 1150);
+      style($('g' + i), { top: gy(i, t) + 'px', opacity: lerp(lerp(.15, 1, near), 1, o) });
+      style($('g' + i).querySelector('.gone'), { opacity: 1 - o });
+      style($('gs' + i), { opacity: 1 - o });
+      const since = t - (st === 'pass' ? PASS[i] : st === 'fail' ? FIND : ARR[i]);
+      style(arch, { borderColor: c, boxShadow: st === 'idle' ? 'none' : `0 0 ${40 + 50 * Math.exp(-since * 5)}px ${c}66, inset 0 0 40px ${c}22` });
+      // The scan beam sweeps once on arrival; on the security gate again after the retry.
+      const scanA = i === 1 && t >= RETRY ? RETRY + .1 : ARR[i], sp = prog(t, scanA, scanA + .4);
+      style(arch.querySelector('.beam'), { display: (st === 'scan' || (i === 1 && t >= RETRY && t < FIXED)) && sp < 1 ? 'block' : 'none',
+        top: 14 + 160 * sp + 'px', background: '#f97316', boxShadow: '0 0 24px 6px rgba(249,115,22,.55)' });
+      const ok = arch.querySelector('.ok'), pop = easeOutBack(prog(t, PASS[i], PASS[i] + .25), 2);
+      if (st === 'pass') {
+        ok.innerHTML = CHECK('#4ade80', 3.4, 42);
+        style(ok, { display: 'flex', background: 'rgba(34,197,94,.16)', border: '3px solid rgba(34,197,94,.6)', transform: `scale(${pop})` });
+      } else if (st === 'fail') {
+        ok.innerHTML = CROSS('#ef4444', 3.4, 40);
+        style(ok, { display: 'flex', background: 'rgba(239,68,68,.16)', border: '3px solid rgba(239,68,68,.6)',
+          transform: `scale(${easeOutBack(prog(t, FIND, FIND + .25), 2)})` });
+      } else ok.style.display = 'none';
+    });
+
+    // Gate 1: the four Lua files compile one by one.
+    FILES.forEach((_, k) => {
+      const el = $('fc' + k), a = ARR[0] + k * .04, p = easeOutCubic(prog(t, a, a + .2)), done = t >= ftick(k);
+      style(el, { opacity: t < a ? 0 : p, transform: `translateY(${(1 - p) * 30}px)`, borderColor: done ? 'rgba(34,197,94,.35)' : 'rgba(255,255,255,.08)' });
+      el.firstElementChild.innerHTML = done ? CHECK('#4ade80', 3.6, 26) : SPIN(t);
+      style(el.firstElementChild, { background: done ? 'rgba(34,197,94,.16)' : 'transparent' });
+    });
+
+    // Gate 2: the finding, sent back once, fixed.
+    {
+      const el = $('find'), p = easeOutCubic(prog(t, FIND, FIND + .25)), fixed = t >= FIXED, back = t >= RETRY;
+      style(el, { opacity: t < FIND ? 0 : p, transform: `translateX(${(1 - p) * -140}px) scale(${lerp(.92, 1, p)})`,
+        borderColor: fixed ? 'rgba(34,197,94,.5)' : 'rgba(239,68,68,.55)',
+        background: fixed ? 'linear-gradient(160deg,rgba(34,197,94,.12),#0d0d13 60%)' : 'linear-gradient(160deg,rgba(239,68,68,.14),#0d0d13 60%)' });
+      $('sev').textContent = fixed ? 'FIXED' : 'CRITICAL';
+      style($('sev'), fixed ? { background: 'rgba(34,197,94,.16)', color: '#4ade80', border: '2px solid rgba(34,197,94,.45)' }
+        : { background: 'rgba(239,68,68,.16)', color: '#f87171', border: '2px solid rgba(239,68,68,.45)' });
+      style($('rid'), { color: fixed ? '#71717a' : '#fca5a5', textDecoration: fixed ? 'line-through' : 'none' });
+      const sc = prog(t, SCR_A, FIXED);
+      $('fcode').innerHTML = fixed ? 'xPlayer.addMoney(<em>Config.Reward</em>)'
+        : sc > 0 ? `<span style="color:#fdba74">${esc(scramble(FIX_FROM, FIX_TO, easeInOut(sc), t))}</span>`
+        : 'xPlayer.addMoney(<u>data.amount</u>)';
+      $('fsub').innerHTML = fixed ? `<span style="color:#4ade80">✓ The server sets the amount</span>`
+        : back ? `<span style="color:#fb923c">↺ Sent back once to fix</span>`
+        : `<span style="color:#fca5a5">The client picks the amount</span>`;
+    }
+    // The retry arrow spins beside the file while it is sent back.
+    {
+      const rp = prog(t, RETRY, RETRY + .5);
+      style($('retry'), { left: '830px', top: chipY(t) - 35 + 'px', opacity: rp > 0 && rp < 1 ? Math.sin(Math.PI * rp) : 0, transform: `rotate(${-rp * 540}deg)` });
+    }
+
+    // Gate 3: the message and its handler join up.
+    {
+      const p = easeOutCubic(prog(t, ARR[2] - .05, ARR[2] + .2)), lp = prog(t, ARR[2] + .1, 8.35), dp = easeOutBack(prog(t, 8.35, 8.55), 2);
+      style($('wire'), { opacity: t < ARR[2] - .05 ? 0 : p, transform: `translateY(${(1 - p) * 30}px)` });
+      style($('wireLine'), { strokeDasharray: 112, strokeDashoffset: 112 * (1 - lp) });
+      style($('wireDot'), { transform: `scale(${dp})`, transformOrigin: '60px 75px' });
+      style($('wireTick'), { opacity: t >= 8.4 ? 1 : 0 });
+    }
+
+    // Gate 4: the report unfolds under the gate, row by row.
+    {
+      const p = easeOutCubic(prog(t, ARR[3], ARR[3] + .22));
+      style($('rep'), { opacity: t < ARR[3] ? 0 : 1, transform: `scaleY(${p})` });
+      ROWS.forEach((_, k) => {
+        const done = t >= rtick(k), el = $('rr' + k);
+        el.firstElementChild.innerHTML = done ? CHECK('#4ade80', 3.6, 26) : SPIN(t);
+        style(el.firstElementChild, { background: done ? 'rgba(34,197,94,.16)' : 'transparent' });
+        style(el.lastElementChild, { opacity: done ? 1 : 0 });
+      });
+    }
+
+    // The file: an orb in the pipe, a chip in a gate, coloured by fileColor().
+    {
+      const failing = t >= FIND && t < FIXED, c = fileColor(t), green = c === GATE_C.pass;
+      const m = morph(t), w = lerp(46, 520, m), h = lerp(46, 104, m), shown = clamp(m * 2.5);
+      style($('chip'), { left: 540 - w / 2 + 'px', top: y - h / 2 + 'px', width: w + 'px', height: h + 'px', borderRadius: lerp(23, 26, m) + 'px',
+        borderColor: c, opacity: shown, boxShadow: `0 24px 60px rgba(0,0,0,.65), 0 0 40px ${c}55`,
+        transform: `rotate(${failing ? noise(t * 30, 7) * 3 : 0}deg)` });
+      style($('chipIn'), { opacity: clamp((m - .55) / .4) });
+      style($('orb'), { left: '517px', top: y - 23 + 'px', opacity: 1 - shown,
+        background: `radial-gradient(circle,#fff 0%,${green ? '#bbf7d0' : '#fed7aa'} 35%,${c} 72%)`,
+        boxShadow: `0 0 34px 12px ${green ? 'rgba(34,197,94,.6)' : 'rgba(249,115,22,.65)'}` });
+    }
+
+    const cp = easeOutExpo(prog(t, OV_B - .05, OV_B + .25));
+    style($('ovCap'), { opacity: cp, transform: `translateY(${(1 - cp) * -60}px)` });
+  }
+
+  // ---------------- VERDICT 11.0–13.5 ----------------
+  if (show($('verdict'), t, V1_T, 13.5)) {
+    const push = 1 + (t - V1_T) * .012;
+    style($('verdict'), { transform: `scale(${push})` });
+    [['v1', 'vGlow1', V1_T, -1], ['v2', 'vGlow2', V2_T, 1]].forEach(([id, glow, a, side]) => {
+      const p = prog(t, a, a + .3);
+      style($(id), { opacity: t < a ? 0 : clamp(p * 3),
+        transform: `translateX(${side * (1 - easeOutBack(p, 1.2)) * 1100}px) rotate(${side * (1 - easeOutCubic(p)) * 5}deg)` });
+      style($(glow), { opacity: t < a ? 0 : easeOutCubic(prog(t, a, a + .5)) * (1 + .3 * Math.exp(-(t - a) * 6)) });
+    });
+  }
+
+  // ---------------- PRICE 13.5–15.0 ----------------
+  if (show($('price'), t, 13.5, 15.0)) {
+    const out = easeInCubic(prog(t, 14.7, 15.0));
+    style($('price'), { opacity: 1 - out, transform: `translateY(${-out * 200}px)` });
+    const k = easeOutExpo(prog(t, 13.5, 13.8));
+    style($('prKick'), { opacity: k, letterSpacing: `${lerp(.6, .24, k)}em` });
+    const p = prog(t, 13.55, 13.83);
+    style($('prHead'), { opacity: clamp(p * 3), transform: `scale(${lerp(1.8, 1, easeOutBack(p, 1.3))})` });
+    const s = easeOutCubic(prog(t, 13.95, 14.35));
+    style($('prSub'), { opacity: s, transform: `translateY(${(1 - s) * 50}px)` });
+  }
+
+  // ---------------- END 15.0–18.0 ----------------
+  if (show($('end'), t, 15.0, 99)) {
+    const l = prog(t, 15.05, 15.55);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6))}) rotate(${lerp(-25, 0, easeOutCubic(l))}deg)` });
+    const n = easeOutExpo(prog(t, 15.35, 15.85));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    const g = easeOutCubic(prog(t, 15.7, 16.1));
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const c = prog(t, 16.1, 16.5), pulse = t > 16.5 ? .5 + .5 * Math.sin((t - 16.5) * 5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < 16.1 ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>
