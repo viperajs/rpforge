@@ -534,9 +534,10 @@ Every RP Forge script is compiled with the real Lua 5.4 compiler, scanned for ex
 ## 4 — Plan it for €0
 
 **Title**
-> Plan your FiveM script with AI for €0
+> Plan your FiveM script for €0 — pay only to build
 
 Alternates:
+- Plan your FiveM script with AI for €0
 - The plan is free: describe a FiveM script, edit it, then build
 - Don't build a FiveM script before you've seen the plan
 
