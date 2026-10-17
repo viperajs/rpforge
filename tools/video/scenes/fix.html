@@ -1,0 +1,563 @@
+<!doctype html>
+<!--
+  RP Forge — Fix my script promo, 1080x1920, rendered frame by frame by
+  ../frames.js (see promo.html for how the frame-by-frame contract works).
+
+  Prompt: Make a dynamic 18-second vertical (1080x1920) motion graphics short
+  for RP Forge, an AI FiveM script generator: Fix my script — drop a broken
+  resource's zip, paste the console error, get the fix back as a diff. Open
+  with a striking hook in the first second: a FiveM console bleeding red
+  behind a server's "PLAYERS 64/64" counter; a SCRIPT ERROR slams across, the
+  counter crashes to 0 and "1 ERROR. / 0 PLAYERS." slams in, then the screen
+  powers off like an old CRT. Then move through distinct techniques — kinetic
+  typography, shape play, camera moves, colour shifts — with hard cuts on the
+  beat: the product powers back on out of the CRT line; "Drop the zip. / Paste
+  the error." as the zip lands and the error types itself in; Fix is pressed;
+  the diagnosis streams in, green lines slide into the diff while the camera
+  pushes in, the checks tick on; three full-screen colour floods (only the code
+  is uploaded · checked, never run · a fix that fails its checks costs 0
+  credits); "Fixes from 1 credit". Land on a clean, memorable final frame: the
+  RP Forge logo and rpforge.co.
+
+  Timeline (seconds):
+    0.00–1.94  HOOK   red console, "PLAYERS 64/64" crashes to 0, "1 ERROR." /
+                      "0 PLAYERS."; CRT power-off from 1.72
+    1.94–5.00  INPUT  the product powers on out of the CRT line; "Drop the zip." /
+                      "Paste the error.", qb-shop.zip lands, the error types in,
+                      "Fix · 1 credit" pressed
+    5.00–10.0  FIX    what was wrong, the diff (camera push), checks, Fixed, download
+    10.0–13.0  FACTS  three colour floods, one per beat pair
+    13.0–15.0  PRICE  "Fixes from 1 credit"
+    15.0–18.0  END    logo, rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.caret{display:inline-block;width:5px;height:40px;background:#f97316;vertical-align:-8px;margin-left:3px}
+.kicker{display:inline-flex;align-items:center;gap:14px;background:rgba(249,115,22,.1);border:2px solid rgba(249,115,22,.28);
+  color:#fb923c;border-radius:999px;padding:12px 28px;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.18em;text-transform:uppercase}
+.kicker i{width:12px;height:12px;border-radius:50%;background:#fb923c;display:block}
+.lab{font-family:Outfit;font-weight:800;font-size:25px;letter-spacing:.2em;text-transform:uppercase;color:#71717a}
+.k{color:#f472b6}.s{color:#a3e635}.f{color:#60a5fa}.n{color:#fdba74}
+
+/* ---------- HOOK ---------- */
+#hook{z-index:10}
+#crtBg{inset:0;background:#000}
+#hookCam{position:absolute;inset:0;background:#0b0306;overflow:hidden}
+#errwall{left:-10px;right:-10px;top:0;font-size:25px;line-height:1.55;white-space:pre;color:#ff5a4f;opacity:.62}
+#errwall .dim{color:#7a2a2a}
+#errwall .warn{color:#f59e0b}
+#hookVignette{inset:0;background:radial-gradient(72% 52% at 50% 45%,rgba(11,3,6,.5) 0%,rgba(11,3,6,.95) 82%)}
+.slam{left:0;right:0;text-align:center;font-size:165px;text-shadow:0 10px 60px rgba(0,0,0,.8)}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .grad{text-shadow:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.8))}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+#band{left:0;right:0;top:540px;padding:24px 64px;font-size:31px;line-height:1.45;white-space:pre;color:#ffd5d0;
+  background:linear-gradient(90deg,rgba(239,68,68,.34),rgba(239,68,68,.14));border-top:3px solid #ef4444;border-bottom:3px solid #ef4444;
+  box-shadow:0 0 80px rgba(239,68,68,.35)}
+#band b{color:#ff5a4f;font-weight:600}
+#players{left:0;right:0;top:770px;text-align:center}
+#plLabel{display:inline-flex;align-items:center;gap:18px;font-family:Outfit;font-weight:800;font-size:36px;letter-spacing:.3em;color:#a1a1aa}
+#plDot{width:22px;height:22px;border-radius:50%;display:block}
+#plCount{font-family:Outfit;font-weight:900;font-size:300px;letter-spacing:-.04em;line-height:1;margin-top:6px;white-space:nowrap}
+#plCount .of{font-size:140px;color:#52525b;letter-spacing:-.02em}
+#redflash{inset:0;background:#ef4444;mix-blend-mode:screen}
+
+/* CRT line: sits above everything during the power-off / power-on */
+#crt{inset:0;z-index:30}
+#crtLine{left:0;top:957px;width:1080px;height:6px;background:#fff;border-radius:3px;
+  box-shadow:0 0 24px 6px rgba(255,255,255,.85),0 0 90px 24px rgba(249,115,22,.55)}
+
+/* ---------- product background ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:260px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.16) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- INPUT ---------- */
+.head{font-size:132px}
+#drop{left:70px;right:70px;top:606px;height:250px;border:4px dashed rgba(249,115,22,.4);border-radius:36px;background:rgba(249,115,22,.04)}
+#dropHint{left:0;right:0;top:94px;text-align:center;font-size:34px;font-weight:600;color:#52525b}
+#zip{left:26px;right:26px;top:28px;height:186px;border-radius:26px;background:#13131a;border:2px solid rgba(255,255,255,.1);
+  display:flex;align-items:center;gap:30px;padding:0 32px;box-shadow:0 30px 70px rgba(0,0,0,.55)}
+#zip .ic{width:120px;height:120px;flex:none;border-radius:24px;background:linear-gradient(135deg,rgba(249,115,22,.25),rgba(239,68,68,.14));
+  border:2px solid rgba(249,115,22,.4);display:flex;align-items:center;justify-content:center}
+#zip .nm{font-size:46px;font-weight:600}
+#zip .sub{font-size:32px;color:#a1a1aa;margin-top:6px;font-weight:500}
+#onlyCode{left:0;right:0;top:884px;text-align:center}
+#onlyCode span{display:inline-flex;align-items:center;gap:14px;font-size:34px;font-weight:600;color:#4ade80}
+#errCard{left:60px;right:60px;top:960px;padding:30px 36px 34px}
+#errText{font-size:31px;line-height:1.45;color:#ff5a4f;white-space:pre;margin-top:14px;min-height:90px}
+#errText .caret{width:13px;height:30px;vertical-align:-5px}
+#fwChip{left:0;right:0;top:1196px;text-align:center}
+#fwChip span{display:inline-flex;align-items:center;gap:14px;border:2px solid rgba(34,197,94,.35);background:rgba(34,197,94,.1);color:#4ade80;
+  border-radius:999px;padding:14px 30px;font-size:34px;font-weight:700}
+#fwChip i{width:14px;height:14px;border-radius:50%;background:#4ade80;display:block}
+#fixBtn{left:200px;width:680px;top:1296px;height:132px;border-radius:30px;display:flex;align-items:center;justify-content:center;gap:20px;
+  font-family:Outfit;font-weight:800;font-size:54px;color:#fff}
+#fixRing{border-radius:38px;border:6px solid #f97316}
+
+/* ---------- FIX ---------- */
+#fixCam{transform-origin:540px 883px}
+#fHead{left:70px;right:70px;top:168px;display:flex;align-items:center;gap:26px}
+#fSpin{width:60px;height:60px;border-radius:50%;border:7px solid rgba(249,115,22,.2);border-top-color:#f97316;flex:none}
+#fOk{width:60px;height:60px;border-radius:50%;background:rgba(34,197,94,.16);display:flex;align-items:center;justify-content:center;flex:none}
+#fTitle{font-family:Outfit;font-weight:800;font-size:62px;letter-spacing:-.02em;line-height:1}
+#fSub{font-size:30px;color:#71717a;margin-top:8px}
+#fBadge{margin-left:auto;display:inline-flex;align-items:center;gap:12px;border-radius:999px;padding:14px 26px;font-family:Outfit;font-weight:800;font-size:32px}
+#wrong{left:60px;right:60px;top:322px;padding:30px 40px 34px}
+#wrong .lab{color:#fb923c}
+#wrongText{font-size:37px;line-height:1.36;font-weight:500;color:#e4e4e7;margin-top:14px;min-height:100px}
+#wrongText .m{font-family:"JetBrains Mono",monospace;font-size:.88em;color:#fdba74}
+#changed{left:60px;right:60px;top:560px;overflow:hidden}
+#chHead{display:flex;align-items:center;padding:26px 30px 18px 40px}
+#chHead .lab{color:#fb923c}
+#seg2{margin-left:auto;display:flex;background:#13131a;border:2px solid rgba(255,255,255,.08);border-radius:16px;padding:5px;font-size:26px;font-weight:600}
+#seg2 span{padding:8px 18px;border-radius:11px;color:#71717a}
+#seg2 .on{background:#24242e;color:#f0f0f5}
+#fileBar{height:70px;display:flex;align-items:center;gap:16px;padding:0 30px 0 40px;border-top:2px solid rgba(255,255,255,.06);
+  border-bottom:2px solid rgba(255,255,255,.06);background:#0a0a10;font-size:29px;color:#d4d4d8}
+#plus{margin-left:auto;color:#4ade80;font-weight:600}
+#diff{padding:12px 0 16px;font-size:26px}
+.dl{display:flex;align-items:center;white-space:pre;position:relative;overflow:hidden;height:54px}
+.dl .sg{width:44px;flex:none;text-align:center;color:#4ade80;font-weight:600}
+.dl .no{width:56px;flex:none;text-align:right;padding-right:22px;color:#3f3f50}
+.dl .bar{position:absolute;left:0;top:0;bottom:0;width:6px;background:#22c55e}
+.dl.sep{justify-content:center;color:#3f3f50;font-size:30px;height:40px;letter-spacing:.3em}
+#checks{left:60px;right:60px;top:1136px;padding:24px 40px}
+.chk{display:flex;align-items:center;gap:24px;height:64px;font-size:36px;font-weight:600}
+.chk .ci{width:46px;height:46px;border-radius:50%;background:rgba(34,197,94,.16);display:flex;align-items:center;justify-content:center;flex:none}
+#dl{left:0;right:0;top:1404px;text-align:center}
+#dl span{display:inline-flex;align-items:center;gap:18px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:26px 48px;font-family:Outfit;font-weight:800;font-size:44px}
+
+/* ---------- FACTS ---------- */
+.flood{inset:0;overflow:hidden}
+.flood .fb{position:absolute;left:60px;right:60px;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding-bottom:200px}
+.flood .big{font-size:132px}
+.flood .small{font-size:46px;font-weight:600;margin-top:40px}
+.flood .q{font-family:Outfit;font-weight:800;font-size:74px;letter-spacing:-.02em;margin-bottom:26px}
+.flood .huge{font-size:210px}
+
+/* ---------- END ---------- */
+#logo{width:420px;height:420px;left:330px;top:430px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#cta{left:0;right:0;top:1330px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:34px 64px;font-family:Outfit;font-weight:800;font-size:56px;letter-spacing:-.01em}
+</style>
+
+<!-- ======================= PRODUCT ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- INPUT -->
+  <div class="scene" id="input">
+    <div class="abs center" id="iKicker" style="top:190px"><span class="kicker"><i></i>RP Forge · Fix my script</span></div>
+    <div class="abs center display head" id="iHead1" style="top:288px">Drop the <span class="grad">zip.</span></div>
+    <div class="abs center display head" id="iHead2" style="top:420px">Paste the <span class="grad">error.</span></div>
+    <div class="abs" id="drop">
+      <div class="abs" id="dropHint">Drop your resource .zip</div>
+      <div class="abs" id="zip">
+        <div class="ic"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg></div>
+        <div><div class="nm mono">qb-shop.zip</div><div class="sub">9 code files · 38 KB</div></div>
+      </div>
+    </div>
+    <div class="abs" id="onlyCode"><span>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      Only the code is uploaded</span></div>
+    <div class="abs card" id="errCard"><div class="lab">Console error</div><div id="errText" class="mono"></div></div>
+    <div class="abs" id="fwChip"><span><i></i>QBCore · detected</span></div>
+    <div class="abs" id="fixBtn">
+      <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      Fix · 1 credit</div>
+    <div class="abs" id="fixRing"></div>
+  </div>
+
+  <!-- FIX -->
+  <div class="scene" id="fix"><div class="scene" id="fixCam">
+    <div class="abs" id="fHead">
+      <div id="fSpin"></div>
+      <div id="fOk"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+      <div><div id="fTitle" class="mono">qb-shop</div><div id="fSub">QBCore · Standard · 1 credit</div></div>
+      <div id="fBadge"></div>
+    </div>
+    <div class="abs card" id="wrong"><div class="lab">What was wrong</div><div id="wrongText"></div></div>
+    <div class="abs card" id="changed">
+      <div id="chHead"><div class="lab">What I changed</div><div id="seg2"><span class="on">Changes</span><span>Whole file</span></div></div>
+      <div id="fileBar">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span class="mono">server/main.lua</span><span id="plus" class="mono"></span></div>
+      <div id="diff" class="mono"></div>
+    </div>
+    <div class="abs card" id="checks"></div>
+    <div class="abs" id="dl"><span>
+      <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+      Download fixed resource</span></div>
+  </div></div>
+
+  <!-- FACTS: full-screen colour floods -->
+  <div class="scene" id="facts">
+    <div class="abs flood" id="fl1" style="background:linear-gradient(160deg,#fb923c 0%,#f97316 45%,#ef4444 100%)">
+      <div class="fb"><div class="display big" style="color:#fff">Only the code<br>is uploaded.</div>
+        <div class="small" style="color:rgba(255,255,255,.88)">Assets stay on your PC</div></div></div>
+    <div class="abs flood" id="fl2" style="background:#f4f4f6">
+      <div class="fb"><div class="display big" style="color:#07070b">Checked.<br><span class="grad">Never run.</span></div>
+        <div class="small" style="color:#52525b">Compiled and scanned, never executed</div></div></div>
+    <div class="abs flood" id="fl3" style="background:linear-gradient(160deg,#22c55e 0%,#16a34a 50%,#15803d 100%)">
+      <div class="fb"><div class="q" style="color:#f0fdf4">Fix fails its checks?</div>
+        <div class="display huge" style="color:#fff">0 credits.</div></div></div>
+  </div>
+
+  <!-- PRICE -->
+  <div class="scene" id="price">
+    <div class="abs center" id="prKick" style="top:560px;font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.24em;color:#fb923c">FIXES FROM</div>
+    <div class="abs center display" id="prHead" style="top:650px;font-size:250px"><span class="grad">1 credit</span></div>
+    <div class="abs center" id="prSub" style="top:960px;font-size:46px;color:#a1a1aa;font-weight:500;line-height:1.5">No subscription<br>Credits never expire</div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="abs center display" id="eName" style="top:900px;font-size:150px">RP <span class="grad">FORGE</span></div>
+    <div class="abs center" id="eTag" style="top:1085px;font-size:44px;color:#a1a1aa;font-weight:500">AI fixes for your FiveM scripts</div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+</div>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs" id="crtBg"></div>
+  <div id="hookCam">
+    <div class="abs mono" id="errwall"></div>
+    <div class="abs" id="hookVignette"></div>
+    <div class="abs display slam" id="slam1" style="top:330px"></div>
+    <div class="abs mono" id="band"><b>SCRIPT ERROR:</b> @qb-shop/server/main.lua:42:
+attempt to index a nil value (global 'QBCore')</div>
+    <div class="abs" id="players">
+      <div id="plLabel"><i id="plDot"></i>PLAYERS ONLINE</div>
+      <div id="plCount"><span id="plNum">64</span><span class="of">/64</span></div>
+    </div>
+    <div class="abs display slam" id="slam2" style="top:1164px"></div>
+    <div class="abs" id="redflash"></div>
+  </div>
+</div>
+
+<!-- The CRT line covers the cut between the hook and the product. -->
+<div class="abs" id="crt"><div class="abs" id="crtLine"></div></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 18, fps: 30 };
+
+// ---------- HOOK ----------
+const WALL = [
+  ['SCRIPT ERROR: @qb-shop/server/main.lua:42: attempt to index a nil value (global \'QBCore\')', ''],
+  ['> handler (@qb-shop/server/main.lua:42)', 'dim'],
+  ['[ citizen-server-impl] Dropping player 17 (Exiting)', 'warn'],
+  ['SCRIPT ERROR: @qb-shop/server/main.lua:42: attempt to index a nil value (global \'QBCore\')', ''],
+  ['[ citizen-server-impl] server thread hitch warning: timer interval of 412 milliseconds', 'warn'],
+  ['> fn (@qb-shop/client/main.lua:88)', 'dim'],
+  ['SCRIPT ERROR: @qb-shop/client/main.lua:88: attempt to index a nil value (local \'shop\')', ''],
+  ['[ citizen-server-impl] Dropping player 42 (Disconnected.)', 'warn'],
+  ['> ref (@qb-shop/server/main.lua:61)', 'dim'],
+  ['[      script:qb-shop] Error running system event handling function for resource qb-shop', ''],
+  ['[ citizen-server-impl] Dropping player 8 (Exiting)', 'warn'],
+];
+{
+  let html = '';
+  for (let i = 0; i < 150; i++) {
+    const [txt, cls] = WALL[(i * 4) % WALL.length];
+    html += `<div class="${cls}">${esc(txt)}</div>`;
+  }
+  $('errwall').innerHTML = html;
+}
+const BAND_T = 0.05, COUNT_A = 0.12, ONE_T = 0.45, ZERO_T = 0.82, TWO_T = 0.9;
+// CRT: squeeze to a line (OFF_A–OFF_B), line to a dot (–DOT_B), dark, then dot to
+// a line (ON_A–ON_M) and the product opens out of it (ON_M–ON_B).
+const OFF_A = 1.72, OFF_B = 1.86, DOT_B = 1.92, ON_A = 1.94, ON_M = 2.0, ON_B = 2.16;
+const SLAMS = [['slam1', '1 ERROR.', ONE_T, ''], ['slam2', '0 PLAYERS.', TWO_T, 'grad']];
+for (const [id, txt, , cls] of SLAMS)
+  $(id).innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="${cls}" style="position:relative">${txt}</span>`;
+// Players leave slowly, then all at once.
+const players = t => Math.max(0, Math.round(64 * (1 - easeInCubic(prog(t, COUNT_A, ZERO_T)))));
+// One tick per two players gone — the inverse of players(), so sound and digits agree.
+const TICKS = [];
+for (let k = 62; k >= 0; k -= 2) TICKS.push(COUNT_A + Math.cbrt(1 - (k + .5) / 64) * (ZERO_T - COUNT_A));
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, p) => `rgb(${hex(a).map((v, i) => Math.round(lerp(v, hex(b)[i], p))).join(',')})`;
+
+// ---------- INPUT ----------
+const HEADS = [['iHead1', 2.0], ['iHead2', 2.5]];
+const ZIP_A = 2.55, ZIP_B = 2.82;
+const ERR = "SCRIPT ERROR: @qb-shop/server/main.lua:42:\nattempt to index a nil value (global 'QBCore')";
+const ERR_A = 3.05, ERR_B = 3.95, CHIP_T = 4.0, READY_T = 4.05, PRESS_T = 4.55;
+
+// ---------- FIX ----------
+const WRONG = [['m', 'server/main.lua'], ['', ' uses '], ['m', 'QBCore'], ['', ' but never gets the core object, so line 42 indexes nil.']];
+const WRONG_LEN = WRONG.reduce((n, [, s]) => n + s.length, 0);
+const WRONG_A = 5.35, WRONG_B = 6.25;
+function wrongHTML(n) {
+  let out = '', left = n;
+  for (const [cls, s] of WRONG) {
+    if (left <= 0) break;
+    const part = esc(s.slice(0, left)); left -= s.length;
+    out += cls ? `<span class="${cls}">${part}</span>` : part;
+  }
+  return out;
+}
+const tok = (...parts) => parts.map(([c, s]) => (c ? `<span class="${c}">${esc(s)}</span>` : esc(s))).join('');
+// The diff as the fix card shows it: new-file line numbers, two added lines.
+const DIFF = [
+  { no: 1, add: 6.5, html: tok(['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()']) },
+  { no: 2, html: '' },
+  { no: 3, html: tok(['f', 'RegisterNetEvent'], ['', '('], ['s', "'qb-shop:buy'"], ['', ', '], ['k', 'function'], ['', '(item, count)']) },
+  { sep: true },
+  { no: 43, html: tok(['', '  '], ['k', 'local'], ['', ' Player = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(source)']) },
+  { no: 44, add: 7.0, html: tok(['', '  '], ['k', 'if not'], ['', ' Player '], ['k', 'then return end']) },
+  { no: 45, html: tok(['', '  '], ['k', 'local'], ['', ' price = Config.'], ['n', 'Items'], ['', '[item].price * count']) },
+];
+const CHECKS = [['Edits applied', 8.0], ['Lua compiles', 8.25], ['No new security issues', 8.5]];
+const FIXED_T = 8.75, DL_T = 9.0;
+const CHECK_SVG = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+// ---------- FACTS ----------
+const FLOODS = [['fl1', 10.0], ['fl2', 11.0], ['fl3', 12.0]], FACTS_END = 13.0;
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+// ---------- sound cues (read by ../sfx.js) ----------
+const typed = (text, a, b, every) => [...text].map((c, i) => ({ c, t: a + (b - a) * i / text.length }))
+  .filter(({ c }, i) => c.trim() && i % every === 0).map(({ t }) => ({ t, k: 'key' }));
+window.SFX = [
+  { t: 0.0, k: 'thump' }, { t: BAND_T, k: 'impact' }, { t: BAND_T, k: 'alarm' },
+  ...TICKS.map(t => ({ t, k: 'tick' })),
+  { t: ONE_T, k: 'impact' }, { t: ZERO_T, k: 'hit' }, { t: ZERO_T, k: 'glitch' }, { t: TWO_T, k: 'impact' },
+  { t: 1.34, k: 'glitch' }, { t: OFF_A, k: 'crt' }, { t: ON_A, k: 'scan', d: .22 },
+  { t: 2.0, k: 'thump' }, { t: 2.5, k: 'thump' }, { t: ZIP_A, k: 'whoosh' }, { t: ZIP_B, k: 'pop' },
+  ...typed(ERR, ERR_A, ERR_B, 2),
+  { t: CHIP_T, k: 'pop' }, { t: PRESS_T, k: 'pop' }, { t: 4.86, k: 'whoosh' },
+  { t: 5.0, k: 'thump' },
+  ...typed(WRONG.map(([, s]) => s).join(''), WRONG_A, WRONG_B, 3),
+  { t: 5.95, k: 'whoosh' },
+  ...DIFF.filter(d => d.add).map((d, n) => ({ t: d.add, k: 'blip', n })),
+  ...CHECKS.map(([, t], i) => ({ t, k: 'blip', n: i + 2 })),
+  { t: FIXED_T, k: 'chime' }, { t: DL_T, k: 'pop' }, { t: 9.86, k: 'whoosh' },
+  { t: 10.0, k: 'thump' }, { t: 11.0, k: 'thump' }, { t: 12.0, k: 'impact' },
+  { t: 13.0, k: 'impact' }, { t: 14.86, k: 'whoosh' }, { t: 15.05, k: 'hit' },
+  { k: 'beat', t: 2.0, end: 15.0, bpm: 120 },
+];
+
+// =====================================================================
+window.render = function (t) {
+  // ---------------- HOOK 0–1.94 ----------------
+  if (show($('hook'), t, 0, ON_A)) {
+    const kick = Math.max(...[BAND_T, ONE_T, ZERO_T, TWO_T].map(a => (t >= a ? Math.exp(-(t - a) * 9) : 0)));
+    const amp = 4 + 36 * kick, sx = noise(t * 28, 1) * amp, sy = noise(t * 28, 2) * amp;
+    // CRT power-off: the picture squeezes into a bright line; #crt takes over from OFF_B.
+    const sq = easeInCubic(prog(t, OFF_A, OFF_B)), zoom = 1 + t * .03;
+    style($('hookCam'), { display: t < OFF_B ? 'block' : 'none',
+      transform: `translate(${sx * (1 - sq)}px,${sy * (1 - sq)}px) scale(${zoom * (1 + .06 * sq)},${zoom * lerp(1, .004, sq)})`,
+      filter: sq > 0 ? `brightness(${1 + 2.2 * sq})` : 'none' });
+    style($('errwall'), { transform: `translateY(${-t * 420 - 40}px)` });
+    style($('redflash'), { opacity: .5 * Math.max(t >= BAND_T ? Math.exp(-(t - BAND_T) * 14) : 0, t >= ZERO_T ? Math.exp(-(t - ZERO_T) * 12) : 0) });
+
+    // The error band whips in from the left.
+    const bp = easeOutCubic(prog(t, BAND_T, BAND_T + .12));
+    style($('band'), { opacity: t < BAND_T ? 0 : 1, transform: `translateX(${lerp(-1150, 0, bp)}px) skewX(${lerp(-20, 0, bp)}deg)` });
+
+    // The counter: green → red as players leave, glitching while it falls.
+    const n = players(t), falling = t > COUNT_A && t < ZERO_T;
+    const col = n === 0 ? '#ef4444' : mix('#4ade80', '#ef4444', Math.min(1, (1 - n / 64) * 1.3));
+    const g = falling ? 5 + 9 * Math.abs(noise(t * 40, 3)) : (t >= ZERO_T ? 12 * Math.exp(-(t - ZERO_T) * 7) : 0);
+    $('plNum').textContent = n;
+    const zp = prog(t, ZERO_T, ZERO_T + .25);
+    style($('plCount'), { color: col,
+      textShadow: `${-g}px 0 rgba(255,42,42,.75),${g}px 0 rgba(34,211,238,.6),0 0 70px ${n === 0 ? 'rgba(239,68,68,.55)' : 'rgba(74,222,128,.3)'}`,
+      transform: `translateX(${falling ? noise(t * 50, 4) * 12 : 0}px) scale(${t >= ZERO_T ? lerp(1.2, 1, easeOutBack(zp, 2)) : 1})` });
+    style($('plDot'), { background: n === 0 ? '#ef4444' : '#4ade80', boxShadow: `0 0 18px ${n === 0 ? '#ef4444' : '#4ade80'}` });
+
+    for (const [id, , t0] of SLAMS) {
+      const el = $(id), p = prog(t, t0, t0 + .24);
+      if (t < t0) { el.style.opacity = 0; continue; }
+      const split = 26 * (1 - easeOutCubic(prog(t, t0, t0 + .35))) + (t > 1.3 && t < 1.42 ? 12 * Math.abs(noise(t * 40, 5)) : 0);
+      style(el, { opacity: 1, transform: `scale(${lerp(2.3, 1, easeOutBack(p, 1.3))})` });
+      style(el.children[0], { transform: `translateX(${-split}px)`, opacity: .85 });
+      style(el.children[1], { transform: `translateX(${split}px)`, opacity: .85 });
+    }
+  }
+
+  // ---------------- CRT LINE 1.78–2.10 ----------------
+  if (show($('crt'), t, 1.78, 2.1)) {
+    const w = t < OFF_B ? 1 : t < DOT_B ? lerp(1, .012, easeInCubic(prog(t, OFF_B, DOT_B)))
+      : t < ON_A ? .012 : lerp(.012, 1, easeOutCubic(prog(t, ON_A, ON_M)));
+    const op = t < OFF_B ? prog(t, 1.78, OFF_B) : t < ON_M ? 1 : 1 - prog(t, ON_M, 2.1);
+    style($('crtLine'), { transform: `scaleX(${w}) scaleY(${t < OFF_B || t >= ON_A ? 1 : lerp(1, 2.4, prog(t, OFF_B, DOT_B))})`, opacity: op });
+  }
+
+  // ---------------- PRODUCT ----------------
+  if (!show($('product'), t, ON_A, 99)) return;
+  // Power-on: the picture opens vertically out of the CRT line, overexposed at first.
+  const on = easeOutCubic(prog(t, ON_M, ON_B));
+  style($('product'), on < 1 ? { transform: `scaleY(${lerp(.004, 1, on)})`, filter: `brightness(${lerp(2.4, 1, on)})` }
+    : { transform: 'none', filter: 'none' });
+  style($('bgGlow'), { transform: `translate(${noise(t * .4, 9) * 60}px,${noise(t * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+  DOTS.forEach((d, i) => {
+    const y = ((d.y - t * d.sp) % 1920 + 1920) % 1920;
+    style($('d' + i), { left: d.x + Math.sin(t * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+      opacity: d.o * (.6 + .4 * Math.sin(t * 2 + d.ph)) });
+  });
+
+  // ---------------- INPUT 1.94–5.0 ----------------
+  if (show($('input'), t, ON_A, 5.0)) {
+    const out = easeInCubic(prog(t, 4.78, 5.0));
+    style($('input'), { opacity: 1 - out, transform: `translateY(${-out * 240}px) scale(${1 - out * .05})` });
+    const k = easeOutExpo(prog(t, 2.05, 2.4));
+    style($('iKicker'), { opacity: k, transform: `translateY(${(1 - k) * 24}px)` });
+    // Kinetic headline: one line per beat, punched in from big.
+    for (const [id, a] of HEADS) {
+      const p = prog(t, a, a + .22);
+      style($(id), { opacity: t < a ? 0 : clamp(p * 3), transform: `scale(${lerp(1.5, 1, easeOutBack(p, 1.5))})` });
+    }
+    // Drop zone opens, the zip falls into it and bounces; the border flashes on landing.
+    const dz = easeOutCubic(prog(t, 2.3, 2.6)), land = t >= ZIP_B ? Math.exp(-(t - ZIP_B) * 5) : 0;
+    style($('drop'), { opacity: dz, transform: `scale(${lerp(.9, 1, dz) * (1 - .025 * land)})`,
+      borderColor: `rgba(249,115,22,${.4 + .5 * land})`, boxShadow: `0 0 ${60 * land}px rgba(249,115,22,${.45 * land})` });
+    // The zip is dropped onto the zone from above the screen: big and blurred-shadowed,
+    // it falls towards the page (scale), lands and squashes once.
+    const zp = prog(t, ZIP_A, ZIP_B), sq = t >= ZIP_B ? .06 * Math.sin((t - ZIP_B) * 26) * Math.exp(-(t - ZIP_B) * 9) : 0;
+    const zs = lerp(1.5, 1, easeInCubic(zp));
+    style($('zip'), { opacity: t < ZIP_A ? 0 : clamp(zp * 4), transform: `scale(${zs * (1 + sq)},${zs * (1 - sq)}) rotate(${lerp(-9, 0, easeInCubic(zp))}deg)`,
+      boxShadow: `0 ${lerp(90, 30, zp)}px ${lerp(160, 70, zp)}px rgba(0,0,0,${lerp(.35, .55, zp)})` });
+    style($('dropHint'), { opacity: t < ZIP_B - .12 ? 1 : 0 });
+    const oc = easeOutCubic(prog(t, 3.0, 3.3));
+    style($('onlyCode'), { opacity: oc, transform: `translateY(${(1 - oc) * 30}px)` });
+
+    const ec = easeOutCubic(prog(t, 2.9, 3.2));
+    style($('errCard'), { opacity: ec, transform: `translateY(${(1 - ec) * 120}px)` });
+    const en = Math.round(ERR.length * prog(t, ERR_A, ERR_B));
+    $('errText').innerHTML = t < ERR_A ? '' : esc(ERR.slice(0, en)) + (t < ERR_B + .15 ? '<span class="caret"></span>' : '');
+
+    const cp = prog(t, CHIP_T, CHIP_T + .25);
+    style($('fwChip'), { opacity: t < CHIP_T ? 0 : 1, transform: `scale(${lerp(.4, 1, easeOutBack(cp, 2.2))})` });
+
+    // Fix button: idle until the form is filled, then glows, then the press.
+    const bi = easeOutCubic(prog(t, 3.2, 3.5)), ready = t >= READY_T;
+    const pr = t < PRESS_T ? 0 : t < PRESS_T + .08 ? prog(t, PRESS_T, PRESS_T + .08) : 1 - easeOutBack(prog(t, PRESS_T + .08, PRESS_T + .4), 2.4);
+    const glow = ready && t < PRESS_T ? .5 + .5 * Math.sin((t - READY_T) * 14) : 0;
+    style($('fixBtn'), { opacity: bi * (ready ? 1 : .45), transform: `translateY(${(1 - bi) * 60}px) scale(${1 - .1 * pr})`,
+      background: ready ? 'linear-gradient(135deg,#f97316,#ef4444)' : '#24242e',
+      boxShadow: ready ? `0 0 ${24 + glow * 50}px rgba(249,115,22,${.3 + glow * .45})` : 'none' });
+    const rb = $('fixBtn').getBoundingClientRect(), rp = prog(t, PRESS_T, PRESS_T + .45);
+    style($('fixRing'), { left: rb.left - 8 + 'px', top: rb.top - 8 + 'px', width: rb.width + 16 + 'px', height: rb.height + 16 + 'px',
+      opacity: rp > 0 && rp < 1 ? 1 - rp : 0, transform: `scale(${1 + rp * .3},${1 + rp * 1.2})` });
+  }
+
+  // ---------------- FIX 5.0–10.0 ----------------
+  if (show($('fix'), t, 5.0, 10.0)) {
+    const inn = easeOutCubic(prog(t, 5.0, 5.3)), out = easeInCubic(prog(t, 9.72, 10.0));
+    style($('fix'), { opacity: inn * (1 - out), transform: `translateY(${(1 - inn) * 220}px) scale(${1 + out * .12})` });
+    // Camera: push into the diff while the lines land, then pull back for the checks.
+    const push = easeInOut(prog(t, 6.38, 6.78)) - easeInOut(prog(t, 7.45, 7.9));
+    style($('fixCam'), { transform: `scale(${1 + .22 * push})` });
+
+    const fixed = t >= FIXED_T, fp = prog(t, FIXED_T, FIXED_T + .25);
+    style($('fSpin'), { display: fixed ? 'none' : 'block', transform: `rotate(${t * 540}deg)` });
+    style($('fOk'), { display: fixed ? 'flex' : 'none', transform: `scale(${lerp(1.6, 1, easeOutBack(fp, 2))})` });
+    $('fBadge').innerHTML = fixed ? `${CHECK_SVG}Fixed` : 'Fixing…';
+    style($('fBadge'), fixed
+      ? { background: 'rgba(34,197,94,.14)', color: '#4ade80', border: '2px solid rgba(34,197,94,.45)', transform: `scale(${lerp(1.5, 1, easeOutBack(fp, 2.2))})` }
+      : { background: 'rgba(249,115,22,.1)', color: '#fb923c', border: '2px solid rgba(249,115,22,.3)', transform: 'none' });
+
+    const w = easeOutCubic(prog(t, 5.15, 5.45));
+    style($('wrong'), { opacity: w, transform: `translateY(${(1 - w) * 90}px)` });
+    const wn = Math.round(WRONG_LEN * prog(t, WRONG_A, WRONG_B));
+    $('wrongText').innerHTML = wrongHTML(wn) + (t > WRONG_A - .2 && t < WRONG_B + .2 ? '<span class="caret"></span>' : '');
+
+    const c = easeOutCubic(prog(t, 5.9, 6.25));
+    style($('changed'), { opacity: c, transform: `translateY(${(1 - c) * 160}px)` });
+    const added = DIFF.filter(d => d.add && t >= d.add).length;
+    $('plus').textContent = added ? `+${added}` : '';
+    // Added lines open a gap (the lines below slide down), then slide in from the left.
+    $('diff').innerHTML = DIFF.map(d => {
+      if (d.sep) return '<div class="dl sep">⋯</div>';
+      if (!d.add) return `<div class="dl" style="opacity:.62"><span class="sg"></span><span class="no">${d.no}</span><span>${d.html}</span></div>`;
+      const h = easeOutCubic(prog(t, d.add, d.add + .2)), s = easeOutCubic(prog(t, d.add + .06, d.add + .3));
+      const fade = prog(t, d.add + .3, d.add + 1.6);
+      return `<div class="dl" style="height:${54 * h}px;background:rgba(34,197,94,${.24 - .12 * fade})">
+        <div class="bar"></div><span class="sg">+</span><span class="no" style="color:#4ade80">${d.no}</span>
+        <span style="transform:translateX(${(1 - s) * -300}px);opacity:${s}">${d.html}</span></div>`;
+    }).join('');
+
+    const ch = easeOutCubic(prog(t, 7.85, 8.1));
+    style($('checks'), { opacity: ch, transform: `translateY(${(1 - ch) * 80}px)` });
+    $('checks').innerHTML = CHECKS.map(([label, a]) => {
+      const p = prog(t, a, a + .22);
+      return `<div class="chk" style="opacity:${t < a ? .18 : 1}"><div class="ci" style="transform:scale(${t < a ? .6 : lerp(1.6, 1, easeOutBack(p, 2))})">${t < a ? '' : CHECK_SVG}</div>
+        <span style="color:${t < a ? '#52525b' : '#f0f0f5'}">${label}</span></div>`;
+    }).join('');
+
+    const dp = prog(t, DL_T, DL_T + .3), pulse = t > DL_T + .3 ? .5 + .5 * Math.sin((t - DL_T) * 9) : 0;
+    style($('dl'), { opacity: clamp(dp * 3), transform: `scale(${t < DL_T ? 0 : lerp(.5, 1, easeOutBack(dp, 2)) * (1 + pulse * .025)})` });
+    style($('dl').firstElementChild, { boxShadow: `0 0 ${24 + pulse * 46}px rgba(249,115,22,${.3 + pulse * .35})` });
+  }
+
+  // ---------------- FACTS 10.0–13.0 ----------------
+  if (show($('facts'), t, 10.0, FACTS_END)) {
+    FLOODS.forEach(([id, a], i) => {
+      const b = i + 1 < FLOODS.length ? FLOODS[i + 1][1] : FACTS_END;
+      // Each flood stays visible under the next one until that one has covered it.
+      const el = $(id), on = t >= a && t < b + (i + 1 < FLOODS.length ? .14 : 0);
+      el.style.display = on ? 'block' : 'none';
+      if (!on) return;
+      const p = easeOutCubic(prog(t, a, a + .14)), txt = prog(t, a + .02, a + .3);
+      style(el, { transform: `translateY(${(1 - p) * 1920}px)` });
+      style(el.firstElementChild, { transform: `scale(${lerp(1.35, 1, easeOutBack(txt, 1.4)) + (t - a) * .04})`, opacity: clamp(txt * 3) });
+    });
+  }
+
+  // ---------------- PRICE 13.0–15.0 ----------------
+  if (show($('price'), t, FACTS_END, 15.0)) {
+    const out = easeInCubic(prog(t, 14.66, 15.0));
+    style($('price'), { opacity: 1 - out, transform: `translateY(${-out * 200}px)` });
+    const k = easeOutExpo(prog(t, 13.0, 13.3));
+    style($('prKick'), { opacity: k, letterSpacing: `${lerp(.6, .24, k)}em` });
+    const p = prog(t, 13.08, 13.36);
+    style($('prHead'), { opacity: clamp(p * 3), transform: `scale(${lerp(1.8, 1, easeOutBack(p, 1.3))})` });
+    const s = easeOutCubic(prog(t, 13.5, 13.9));
+    style($('prSub'), { opacity: s, transform: `translateY(${(1 - s) * 50}px)` });
+  }
+
+  // ---------------- END 15.0–18.0 ----------------
+  if (show($('end'), t, 15.0, 99)) {
+    const l = prog(t, 15.05, 15.55);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6))}) rotate(${lerp(-25, 0, easeOutCubic(l))}deg)` });
+    const n = easeOutExpo(prog(t, 15.35, 15.85));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    const g = easeOutCubic(prog(t, 15.7, 16.1));
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const c = prog(t, 16.0, 16.4), pulse = t > 16.4 ? .5 + .5 * Math.sin((t - 16.4) * 5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < 16.0 ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>
