@@ -495,10 +495,11 @@ Alternates:
 - Drop the zip, paste the error: AI fixes your FiveM script
 - Paste the console error, get the fixed FiveM script back
 
-**Short description**
+**Caption** (YouTube description, TikTok, Reels)
 ```
-Drop your resource zip, paste the console error, and get the fix back as a diff — compiled and security-checked before you get it, from 1 credit. A fix that fails its checks costs nothing. rpforge.co
-#FiveM #QBCore #ESX #FiveMScripts #GTARP #AI
+1 error. 0 players.
+Drop your resource zip, paste the console error, and get the fix back as a diff: what was wrong, what changed, checked before you get it. A fix that fails its checks costs nothing. From 1 credit at rpforge.co
+#FiveM #FiveMScripts #QBCore #ESX #GTARP #Lua
 ```
 
 ## 2 — Screenshot → script
@@ -510,10 +511,11 @@ Alternates:
 - I sent a screenshot and got a full FiveM script back
 - Turn a FiveM UI screenshot into a full resource
 
-**Short description**
+**Caption** (YouTube description, TikTok, Reels)
 ```
-Attach up to 2 screenshots of a UI, say what it should do, and get a full FiveM resource with that UI rebuilt as working NUI. Screenshots cost no extra credits, and names in the picture aren't copied into your code. rpforge.co
-#FiveM #QBCore #FiveMScripts #GTARP #NUI #AI
+Screenshot in. Script out.
+Attach up to 2 screenshots of any UI, say what it should do, and get the full FiveM resource with that UI rebuilt as NUI. Screenshots cost no extra credits, and the brand names in them don't end up in your code. Scripts from 1 credit at rpforge.co
+#FiveM #FiveMScripts #QBCore #NUI #GTARP #AI
 ```
 
 ## 3 — Checked before you get it
@@ -525,10 +527,11 @@ Alternates:
 - Every AI-written FiveM script here is compiled and scanned first
 - AI FiveM scripts, checked for exploits before you get them
 
-**Short description**
+**Caption** (YouTube description, TikTok, Reels)
 ```
-Every RP Forge script is compiled with the real Lua 5.4 compiler, scanned for exploits like client-trusted money and checked for broken NUI wiring — and the report ships with it. Still won't compile after the retry? 0 credits. rpforge.co
-#FiveM #QBCore #ESX #FiveMScripts #GTARP #Lua #AI
+Would you run AI code on your server? Neither would we.
+Every RP Forge script is compiled with the real Lua 5.4 compiler, scanned for exploits like client-controlled money and checked for broken NUI wiring before you get it, and the report comes with it. Still won't compile after the retry? 0 credits. rpforge.co
+#FiveM #FiveMScripts #QBCore #ESX #GTARP #Lua
 ```
 
 ## 4 — Plan it for €0
@@ -541,10 +544,11 @@ Alternates:
 - The plan is free: describe a FiveM script, edit it, then build
 - Don't build a FiveM script before you've seen the plan
 
-**Short description**
+**Caption** (YouTube description, TikTok, Reels)
 ```
-Turn on Plan, describe the script and get a written plan — files, events, config, dependencies, even the UI look — for 0 credits. Edit it for free, then build it for 1 credit. rpforge.co
-#FiveM #ESX #QBCore #FiveMScripts #GTARP #AI
+Plan it for €0.
+Turn on Plan, describe your FiveM script and get the whole plan: files, events, config, dependencies, even the UI look. Edit it for free, then pay only when you build, from 1 credit. rpforge.co
+#FiveM #FiveMScripts #ESX #QBCore #GTARP #AI
 ```
 
 ## 5 — Six UI looks
@@ -557,8 +561,9 @@ Alternates:
 - Six real UI styles for AI-generated FiveM scripts
 - Your FiveM NUI doesn't have to look AI-made
 
-**Short description**
+**Caption** (YouTube description, TikTok, Reels)
 ```
-Generated FiveM UIs get a real design direction — Neon Esports, Clean Minimal, Tactical, Luxury, Synthwave or GTA Native — and you pick the look in the free plan before you pay. Scripts from 1 credit. rpforge.co
+Every AI UI looks the same. Yours won't.
+RP Forge designs the UI too: Neon Esports, Clean Minimal, Tactical, Luxury, Synthwave or GTA Native, picked to fit your script. Change the look in the free plan before you pay. Scripts from 1 credit at rpforge.co
 #FiveM #FiveMHUD #NUI #FiveMScripts #GTARP #AI
 ```
