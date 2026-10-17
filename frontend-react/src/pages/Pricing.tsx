@@ -9,6 +9,8 @@ import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } 
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
+import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
+import { bonusOpen, trialAnswer } from '../lib/launchBonus';
 import { parseCatalog, settleCatalog, PACK_KEYS, type PackKey, type Catalog, type PromoStatus } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
@@ -50,6 +52,15 @@ export default function Pricing() {
   const [serverPromo, setServerPromo] = useState<PromoStatus | null>(null);
   const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState<PackKey | null>(null);
+  // The FAQ's bonus sentence: the build's answer first (the prerendered HTML
+  // says the same), then the API's own — a failed read hides it.
+  const [bonusLeft, setBonusLeft] = useState(BUILD_LAUNCH_BONUS);
+
+  useEffect(() => {
+    apiFetch<unknown>('/credits/launch-bonus')
+      .then((data) => setBonusLeft(bonusOpen(data)))
+      .catch(() => setBonusLeft(false));
+  }, []);
 
   useEffect(() => {
     if (params.get('success') === '1') {
@@ -298,7 +309,7 @@ export default function Pricing() {
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">{t('pricing.faq.trial.q')}</summary>
-            <p className="mt-3 text-sm text-muted">{t('pricing.faq.trial.a')}</p>
+            <p className="mt-3 text-sm text-muted">{trialAnswer(t, bonusLeft)}</p>
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">What happened to the monthly plans?</summary>
