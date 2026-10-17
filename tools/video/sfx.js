@@ -46,6 +46,28 @@ const VOICES = {
   kick: { len: .35, fn: x => { const ph = 2 * Math.PI * (48 * x + 110 * (1 - Math.exp(-x * 35)) / 35);
     return .5 * Math.sin(ph) * env(x, .001, .1); } },
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
+  // Затвор на камера: две щраквания на 75 ms едно от друго.
+  shutter: { len: .2, fn: x => { const click = x0 => (x < x0 ? 0
+      : .55 * rnd() * env(x - x0, .0005, .008) + .25 * Math.sin(2 * Math.PI * 1800 * (x - x0)) * env(x - x0, .0005, .01));
+    return click(0) + .8 * click(.075); } },
+  // Термопринтер: жужене, което сменя тона на всеки ред; трае e.d секунди.
+  print: { len: 4, fn: (x, e) => { const d = e.d || 1; if (x > d) return null;
+    const row = Math.floor(x * 24) % 2, f = row ? 1400 : 950;
+    return (.08 * Math.sign(Math.sin(2 * Math.PI * f * x)) + .06 * rnd()) * (.6 + .4 * row) * Math.min(1, x / .01, (d - x) / .02); } },
+  // Сирена за грешка: два груби тона, които се редуват.
+  alarm: { len: .5, fn: x => { const f = Math.floor(x / .12) % 2 ? 240 : 180;
+    return .22 * Math.sign(Math.sin(2 * Math.PI * f * x)) * env(x, .003, .35); } },
+  // Изключване на CRT екран: тон, който пада от 1200 към 60 Hz, с щракване отпред.
+  crt: { len: .6, fn: x => { const ph = 2 * Math.PI * (60 * x + 1140 * (1 - Math.exp(-x * 9)) / 9);
+    return .3 * Math.sin(ph) * env(x, .002, .18) + .5 * rnd() * env(x, .0005, .004); } },
+  // Скенер: тон, който се качва от 300 към 2400 Hz за e.d секунди.
+  scan: { len: 3, fn: (x, e) => { const d = e.d || .8; if (x > d) return null;
+    const p = x / d, w = Math.sin(Math.PI * p);
+    return .12 * Math.sin(2 * Math.PI * (300 * x + 2100 * x * x / (2 * d))) * w + .03 * rnd() * w; } },
+  // Цъкане на брояч.
+  tick: { len: .03, fn: x => .25 * Math.sin(2 * Math.PI * 3200 * x) * env(x, .0003, .003) + .1 * rnd() * env(x, .0003, .002) },
+  // Скъсване на хартия: шум на пресекулки.
+  rip: { len: .32, fn: x => .5 * rnd() * ((Math.floor(x * 180) * 7919) % 11) / 11 * Math.sin(Math.PI * x / .32) },
 };
 
 function synth(cues, duration) {

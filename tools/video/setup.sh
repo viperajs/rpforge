@@ -9,12 +9,20 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$DIR/bin"
 
 # Шрифтовете на сайта (Outfit, Inter, JetBrains Mono) за frames.js — локално,
-# за да не зависи рендерът от мрежата по време на кадрите.
+# за да не зависи рендерът от мрежата по време на кадрите. Останалите са на
+# NUI посоките от ai/prompts/nui_design.md — scenes/style.html ги показва.
+FONTS=("Outfit:wght@700;800;900" "Inter:wght@400;500;600;700" "JetBrains+Mono:wght@400;600"
+       "Montserrat:wght@500;800" "Manrope:wght@500;700" "Chakra+Petch:wght@600" "IBM+Plex+Mono:wght@600"
+       "Cinzel:wght@700" "Orbitron:wght@700" "Rajdhani:wght@600" "Barlow+Condensed:wght@600")
 fetch_fonts() {
-  local F="$DIR/bin/fonts"; [ -f "$F/local.css" ] && return 0
+  local F="$DIR/bin/fonts" spec fam missing=0
+  # Наличен local.css без някое от семействата (по-стар setup) — тегли наново.
+  for spec in "${FONTS[@]}"; do fam="${spec%%:*}"
+    grep -qs "font-family:'${fam//+/ }'" "$F/local.css" || missing=1; done
+  [ "$missing" = 0 ] && return 0
   mkdir -p "$F"
   local UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
-  for spec in "Outfit:wght@700;800;900" "Inter:wght@400;500;600;700" "JetBrains+Mono:wght@400;600"; do
+  for spec in "${FONTS[@]}"; do
     curl -sS -A "$UA" "https://fonts.googleapis.com/css2?family=$spec&display=block"
   done > "$F/fonts.css"
   python3 - "$F" <<'PY'
