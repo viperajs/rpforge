@@ -1,0 +1,824 @@
+<!doctype html>
+<!--
+  RP Forge — "six UI looks" short, 1080x1920, rendered frame by frame by
+  ../frames.js (see promo.html for how the frame-by-frame contract works).
+
+  Prompt: Make a dynamic 18-second vertical (1080x1920) motion graphics short
+  for RP Forge, an AI FiveM script generator: a generated script's UI gets a
+  real visual direction instead of the default AI look. Open with a striking
+  hook in the first second: a 3x3 grid of identical "AI-made" UI cards — the
+  same violet pill, the same sparkle icon, the same faint border — gets
+  stamped SAME, SAME, SAME, and "EVERY AI UI / LOOKS LIKE / THIS." slams over
+  it. Then move through distinct techniques — kinetic typography, shape play,
+  camera moves, colour shifts — with hard cuts on the beat: the nine cards
+  collapse into one that spins up into the stage; "Yours won't." / "RP Forge
+  designs the UI too."; six one-beat cuts, each a UI built from one
+  direction's own tokens (NEON ESPORTS HUD, CLEAN MINIMAL bank app, TACTICAL
+  MDT, LUXURY dealership, SYNTHWAVE leaderboard, GTA NATIVE menu) with the
+  whole frame's colour shifting at every cut; the six shrink into a grid; the
+  plan's Look & feel line is retyped TACTICAL → LUXURY for free; "Scripts
+  from 1 credit". Land on a clean, memorable final frame: the RP Forge logo
+  and rpforge.co.
+
+  The six directions, their colours and fonts are ai/prompts/nui_design.md's —
+  keep them in step with it.
+
+  Timeline (seconds):
+    0.00–2.00  HOOK    nine identical generic cards, SAME stamps, "EVERY AI UI LOOKS LIKE THIS."
+                       1.60–2.00 the cards collapse into one, which spins up into the stage
+    2.00–3.50  INTRO   "Yours won't." → "RP Forge / designs / the UI too."
+    3.50–9.50  LOOKS   one beat-long cut per direction: 01 NEON ESPORTS … 06 GTA NATIVE
+    9.50–11.00 RECAP   the six shrink into a 3x2 grid: "6 looks. Picked to fit your script."
+    11.00–13.50 PLAN   Look & feel retyped TACTICAL → LUXURY; "Change it free. Pay only to build."
+    13.50–15.00 PRICE  "Scripts from 1 credit"
+    15.00–18.00 END    logo, RP FORGE, "AI scripts with a real UI.", rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.caret{display:inline-block;width:5px;height:48px;background:#f97316;vertical-align:-9px;margin-left:3px}
+
+/* ---------- HOOK: the default AI look, nine times ---------- */
+#hook{z-index:5;overflow:hidden;background:#0d0b16}
+#hBg{inset:0;background:radial-gradient(70% 45% at 12% 18%,rgba(139,92,246,.30),transparent 70%),
+  radial-gradient(70% 45% at 88% 86%,rgba(59,130,246,.24),transparent 70%)}
+#hCam{inset:0;transform-origin:540px 900px}
+.gcard{position:absolute;width:300px;height:330px;border-radius:22px;background:rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.13);box-shadow:0 12px 40px rgba(0,0,0,.45);padding:26px 24px;font-family:Inter}
+.gcard .gi{width:70px;height:70px;border-radius:18px;background:linear-gradient(135deg,#8b5cf6,#6366f1);
+  display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(124,58,237,.45)}
+.gcard .gt{font-weight:600;font-size:34px;color:#ececf4;margin-top:22px;letter-spacing:-.01em}
+.gcard .gs{font-weight:400;font-size:21px;color:#8b8ba3;margin-top:6px}
+.gcard .gbar{height:8px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:22px;overflow:hidden}
+.gcard .gbar i{display:block;height:100%;width:62%;border-radius:99px;background:linear-gradient(90deg,#8b5cf6,#3b82f6)}
+.gcard .gb{position:absolute;left:24px;right:24px;bottom:24px;height:54px;border-radius:999px;
+  background:linear-gradient(90deg,#8b5cf6,#6366f1);color:#fff;font-weight:600;font-size:22px;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(99,102,241,.4)}
+.gstamp{position:absolute;left:150px;top:150px;width:0;height:0}
+.gstamp span{position:absolute;left:0;top:0;border:7px solid #ef4444;color:#ef4444;border-radius:14px;padding:2px 20px 0;
+  font-family:Outfit;font-weight:900;font-size:74px;letter-spacing:.06em;background:rgba(24,4,9,.55);white-space:nowrap;
+  box-shadow:0 0 30px rgba(239,68,68,.35)}
+#gStage .gc{inset:0}
+#hDim{inset:0;background:radial-gradient(75% 55% at 50% 46%,rgba(9,7,15,.80),rgba(9,7,15,.92))}
+.slam{left:0;right:0;text-align:center;text-shadow:0 10px 60px rgba(0,0,0,.85)}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .grad{text-shadow:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.8))}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+#hFlash{inset:0;background:#ef4444;mix-blend-mode:screen}
+
+/* ---------- shared background for the brand scenes ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:240px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.16) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- INTRO ---------- */
+.kl{position:absolute;left:0;right:0;height:190px;overflow:hidden;text-align:center}
+.kl > div{display:inline-block;font-size:150px}
+
+/* ---------- LOOKS (each one a full frame in its own direction) ---------- */
+#looks{inset:0;z-index:2}
+.look{overflow:hidden;transform-origin:0 0}
+.cam{position:absolute;inset:0;transform-origin:540px 900px}
+.lab{left:0;right:0;top:196px;text-align:center;white-space:nowrap}
+.use{left:0;right:0;top:292px;text-align:center;white-space:nowrap}
+
+/* 01 NEON ESPORTS — navy-black, electric blue, Montserrat, 2–4 px radius, glowing ring meters */
+#lk0{background:#0a0d1a;font-family:Montserrat}
+#lk0 .lab{font-weight:800;font-size:60px;letter-spacing:.05em;color:#f2f4ff}
+#lk0 .use{font-weight:500;font-size:34px;color:#7a83a8;letter-spacing:.02em}
+.ne-panel{background:rgba(14,18,36,.92);border:1px solid #232a4d;border-radius:4px}
+#neNote{left:100px;width:880px;top:392px;height:178px;padding:26px 34px}
+#neNote .ov{font-weight:800;font-size:22px;letter-spacing:.22em;color:#2e4bff}
+#neNote .hd{font-weight:800;font-size:46px;color:#f2f4ff;margin-top:8px;letter-spacing:.01em}
+#neNote .sb{font-weight:500;font-size:28px;color:#7a83a8;margin-top:6px}
+#neNoteBar{left:100px;width:880px;top:570px;height:5px;background:#2e4bff;box-shadow:0 0 18px #2e4bff,0 0 40px rgba(46,75,255,.6);transform-origin:0 50%}
+#neRings{left:100px;width:880px;top:640px;height:260px;display:flex;justify-content:space-between}
+.ne-ring{position:relative;width:186px;height:250px}
+.ne-ring svg{position:absolute;left:3px;top:0;transform:rotate(-90deg)}
+.ne-ring .v{position:absolute;left:0;right:0;top:58px;text-align:center;font-weight:800;font-size:52px;color:#f2f4ff}
+.ne-ring .l{position:absolute;left:0;right:0;top:204px;text-align:center;font-weight:800;font-size:22px;letter-spacing:.2em;color:#7a83a8}
+#neSpeed{left:100px;width:880px;top:960px;height:410px}
+#neSpeed .ov{position:absolute;left:40px;top:34px;font-weight:800;font-size:22px;letter-spacing:.22em;color:#2e4bff}
+#neNum{position:absolute;left:30px;top:60px;font-weight:800;font-size:220px;letter-spacing:-.02em;line-height:1}
+#neNum .g{color:rgba(122,131,168,.26)}
+#neUnit{position:absolute;left:470px;top:206px;font-weight:800;font-size:30px;letter-spacing:.2em;color:#7a83a8}
+.ne-skew{position:absolute;transform:skewX(-12deg);display:flex;align-items:center;justify-content:center;font-weight:800}
+#neGear{left:690px;top:58px;width:140px;height:140px;background:#2e4bff;color:#f2f4ff;font-size:86px;box-shadow:0 0 30px rgba(46,75,255,.7)}
+#neId{left:690px;top:214px;width:140px;height:58px;border:1px solid #232a4d;background:rgba(46,75,255,.12);color:#f2f4ff;font-size:26px;letter-spacing:.08em}
+#neSegs{position:absolute;left:30px;right:30px;top:316px;height:50px;display:flex;justify-content:space-between}
+#neSegs i{display:block;width:30px;height:50px;transform:skewX(-12deg)}
+
+/* 02 CLEAN MINIMAL — graphite panel, one accent, Manrope, generous spacing, no glow */
+#lk1{background:linear-gradient(180deg,#f3f4f7 0%,#e1e4ea 100%);font-family:Manrope}
+#lk1 .lab{font-weight:700;font-size:60px;letter-spacing:-.01em;color:#16181d}
+#lk1 .use{font-weight:500;font-size:34px;color:#6b6e78}
+#miPanel{left:100px;width:880px;top:392px;height:1060px;border-radius:18px;background:rgba(20,22,26,.9);
+  box-shadow:0 30px 80px rgba(20,22,26,.22);padding:56px 60px;color:#f5f5f7}
+#miPanel .mu{color:#9a9aa5;font-weight:500}
+#miHi{display:flex;align-items:center;justify-content:space-between;font-size:32px}
+#miAv{width:66px;height:66px;border-radius:50%;border:2px solid rgba(245,245,247,.35);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:28px}
+#miBalL{font-size:30px;margin-top:50px}
+#miBal{font-weight:700;font-size:136px;letter-spacing:-.035em;line-height:1.05;margin-top:6px}
+#miBal small{font-size:60px;color:#9a9aa5;font-weight:700;letter-spacing:-.02em}
+#miBtns{display:flex;gap:24px;margin-top:44px}
+#miBtns div{flex:1;height:104px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:36px}
+#miRule{height:1px;background:rgba(245,245,247,.1);margin-top:46px}
+#miRecent{font-size:28px;margin-top:34px}
+.mi-row{display:flex;align-items:center;gap:26px;margin-top:34px}
+.mi-row .ic{width:58px;height:58px;border-radius:50%;border:2px solid rgba(245,245,247,.2);flex:none}
+.mi-row .nm{font-weight:700;font-size:34px}
+.mi-row .dt{font-size:24px;color:#9a9aa5;font-weight:500;margin-top:2px}
+.mi-row .am{margin-left:auto;font-weight:700;font-size:36px}
+
+/* 03 TACTICAL — olive-black, sand, amber, Chakra Petch + IBM Plex Mono, square corners, brackets, scanlines */
+#lk2{background:#10130d;color:#e6dfc8;font-family:"Chakra Petch"}
+#lk2 .lab{font-weight:600;font-size:64px;letter-spacing:.12em}
+#lk2 .use{font-family:"IBM Plex Mono";font-weight:600;font-size:30px;color:rgba(230,223,200,.6);letter-spacing:.04em}
+#taScan{inset:0;background:repeating-linear-gradient(0deg,rgba(230,223,200,.035) 0 2px,transparent 2px 6px);pointer-events:none}
+#taSweep{left:0;right:0;height:180px;background:linear-gradient(180deg,transparent,rgba(255,176,0,.07),transparent)}
+#taPanel{left:100px;width:880px;top:392px;height:1000px;border:1px solid rgba(230,223,200,.16);background:rgba(230,223,200,.025)}
+.ta-br{position:absolute;width:48px;height:48px;border-color:#ffb000;border-style:solid;border-width:0}
+.ta-mono{font-family:"IBM Plex Mono";font-weight:600}
+#taHead{position:absolute;left:40px;right:40px;top:36px;display:flex;align-items:baseline;justify-content:space-between}
+#taHead b{font-weight:600;font-size:50px;letter-spacing:.1em}
+#taRule{position:absolute;left:40px;right:40px;top:118px;height:1px;background:rgba(230,223,200,.22)}
+#taMug{position:absolute;left:40px;top:160px;width:230px;height:280px;border:2px solid rgba(230,223,200,.3);background:rgba(230,223,200,.04)}
+#taFields{position:absolute;left:310px;top:162px;right:40px}
+.ta-f{height:70px;display:flex;align-items:center;white-space:pre}
+.ta-f .k{width:180px;font-size:24px;color:#ffb000;opacity:.85;letter-spacing:.06em}
+.ta-f .v{font-size:36px;color:#e6dfc8}
+#taWarrant{position:absolute;left:40px;right:40px;top:520px;height:104px;border:3px solid #ff3b30;display:flex;align-items:center;gap:22px;padding:0 28px;color:#ff3b30}
+#taWarrant b{font-weight:600;font-size:42px;letter-spacing:.1em}
+#taWarrant span{margin-left:auto;font-size:26px}
+#taLog{position:absolute;left:40px;right:40px;top:668px;font-size:27px;line-height:56px;color:rgba(230,223,200,.72);white-space:pre}
+#taBtns{position:absolute;left:40px;right:40px;top:868px;display:flex;gap:22px}
+#taBtns div{height:88px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:34px;letter-spacing:.08em}
+
+/* 04 LUXURY — black, ivory, gold hairlines, Cinzel + Montserrat, wide letter-spacing */
+#lk3{background:#0b0a08;color:#f4efe6;font-family:Montserrat}
+#lk3 .lab{font-family:Cinzel;font-weight:700;font-size:64px;letter-spacing:.2em}
+#lk3 .use{font-weight:500;font-size:26px;letter-spacing:.42em;color:#c9a24a}
+#luPanel{left:100px;width:880px;top:400px;height:990px;border:1px solid rgba(201,162,74,.55)}
+#luInner{position:absolute;inset:14px;border:1px solid rgba(201,162,74,.22)}
+.lu-gold{background:linear-gradient(90deg,#c9a24a,#f3d98b 50%,#c9a24a);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.lu-line{position:absolute;left:160px;right:160px;height:2px;background:linear-gradient(90deg,transparent,#c9a24a 20%,#f3d98b 50%,#c9a24a 80%,transparent)}
+#luOver{position:absolute;left:0;right:0;top:72px;text-align:center;font-weight:500;font-size:24px;letter-spacing:.5em;color:#c9a24a}
+#luName{position:absolute;left:0;right:0;top:122px;text-align:center;font-family:Cinzel;font-weight:700;font-size:94px;white-space:nowrap}
+#luCar{position:absolute;left:60px;top:300px}
+#luSpecs{position:absolute;left:40px;right:40px;top:600px;display:flex;justify-content:space-around;text-align:center}
+#luSpecs .k{font-weight:500;font-size:20px;letter-spacing:.34em;color:#c9a24a}
+#luSpecs .v{font-family:Cinzel;font-weight:700;font-size:46px;margin-top:10px}
+#luPrice{position:absolute;left:0;right:0;top:752px;text-align:center;font-family:Cinzel;font-weight:700;font-size:104px}
+#luBtn{position:absolute;left:230px;width:420px;top:888px;height:76px;border:1px solid #c9a24a;display:flex;align-items:center;justify-content:center;
+  font-weight:500;font-size:28px;letter-spacing:.5em;padding-left:.5em}
+
+/* 05 SYNTHWAVE — violet-black, magenta → cyan, Orbitron + Rajdhani, neon glow, perspective grid */
+#lk4{background:#120520;color:#f5e9ff;font-family:Rajdhani}
+#syGlow{left:-200px;right:-200px;top:820px;height:760px;background:radial-gradient(50% 50% at 50% 50%,rgba(255,43,214,.38),transparent 70%)}
+#syFloor{left:-660px;width:2400px;top:1236px;height:1400px;transform:perspective(520px) rotateX(64deg);transform-origin:50% 0;
+  background-image:linear-gradient(rgba(255,43,214,.75) 3px,transparent 3px),linear-gradient(90deg,rgba(255,43,214,.75) 3px,transparent 3px);
+  background-size:120px 120px;-webkit-mask-image:linear-gradient(180deg,transparent 0%,#000 22%)}
+#syHorizon{left:0;right:0;top:1232px;height:4px;background:#ff2bd6;box-shadow:0 0 30px #ff2bd6,0 0 70px rgba(255,43,214,.8)}
+#lk4 .lab{font-family:Orbitron;font-weight:700;font-size:60px;letter-spacing:.06em}
+#lk4 .lab span{background:linear-gradient(90deg,#ff2bd6,#22e4ff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 0 14px rgba(255,43,214,.75))}
+#lk4 .use{font-weight:600;font-size:34px;letter-spacing:.3em;color:#22e4ff;text-shadow:0 0 14px rgba(34,228,255,.6)}
+#syPanel{left:100px;width:880px;top:392px;height:790px;padding:2px;border-radius:8px;background:linear-gradient(135deg,#ff2bd6,#22e4ff);
+  box-shadow:0 0 50px rgba(255,43,214,.4)}
+#syIn{position:absolute;inset:2px;border-radius:6px;background:rgba(18,5,32,.94)}
+#syHead{position:absolute;left:0;right:0;top:44px;text-align:center;font-family:Orbitron;font-weight:700;font-size:76px;letter-spacing:.04em;
+  background:linear-gradient(180deg,#ffffff 0%,#ffe3fa 42%,#ff2bd6 54%,#22e4ff 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 0 16px rgba(255,43,214,.85))}
+#sySub{position:absolute;left:0;right:0;top:150px;text-align:center;font-weight:600;font-size:32px;letter-spacing:.26em;color:#22e4ff}
+.sy-row{position:absolute;left:44px;right:44px;height:104px;display:flex;align-items:center;padding:0 34px;border-radius:6px;border:2px solid transparent}
+.sy-row .p{font-family:Orbitron;font-weight:700;font-size:44px;width:90px}
+.sy-row .n{font-weight:600;font-size:50px;letter-spacing:.06em}
+.sy-row .t{margin-left:auto;font-family:Orbitron;font-weight:700;font-size:38px;letter-spacing:.02em}
+
+/* 06 GTA NATIVE — flat black boxes, white Barlow Condensed, no radius, no glow */
+#lk5{background:linear-gradient(180deg,#141a2e 0%,#2e3155 34%,#7a4d66 58%,#d9845a 80%,#f2b46d 100%);font-family:"Barlow Condensed";color:#fff}
+#gnCity{left:0;right:0;top:0;bottom:0}
+#lk5 .lab{top:190px}
+#lk5 .lab span{display:inline-block;background:#000;padding:4px 30px 6px;font-weight:600;font-size:68px;letter-spacing:.03em}
+#lk5 .use{top:300px;font-weight:600;font-size:38px;letter-spacing:.08em}
+#gnMenu{left:160px;width:760px;top:392px}
+#gnHead{height:150px;background:#000;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:92px;letter-spacing:.02em}
+#gnSub{height:64px;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:space-between;padding:0 26px;font-weight:600;font-size:34px}
+.gn-it{height:82px;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:space-between;padding:0 26px;font-weight:600;font-size:42px}
+#gnDesc{height:74px;margin-top:6px;background:rgba(0,0,0,.7);display:flex;align-items:center;padding:0 26px;font-weight:600;font-size:32px;color:#dcdcdc}
+#gnBars{left:160px;width:760px;top:1262px;height:20px;display:flex;gap:16px}
+#gnBars div{flex:1;background:rgba(0,0,0,.6)}
+#gnBars i{display:block;height:100%}
+
+/* ---------- RECAP ---------- */
+#rcHead{top:196px;font-size:150px}
+#rcSub{top:362px;font-size:42px;color:#a1a1aa;font-weight:500}
+
+/* ---------- PLAN ---------- */
+#plHead{top:196px;font-size:112px}
+#plCard{left:70px;right:70px;top:470px;padding:40px 44px 44px}
+#plTop{display:flex;align-items:center;justify-content:space-between}
+.kicker{display:inline-flex;align-items:center;gap:14px;background:rgba(249,115,22,.1);border:2px solid rgba(249,115,22,.28);
+  color:#fb923c;border-radius:999px;padding:10px 26px;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.18em;text-transform:uppercase}
+.kicker i{width:12px;height:12px;border-radius:50%;background:#fb923c;display:block}
+#plFree{display:inline-flex;align-items:center;gap:12px;background:rgba(34,197,94,.12);border:2px solid rgba(34,197,94,.4);color:#4ade80;
+  border-radius:999px;padding:10px 24px;font-family:Outfit;font-weight:800;font-size:26px}
+.pl-mu{font-size:30px;color:#71717a;font-weight:500;margin-top:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-mu b{color:#a1a1aa;font-weight:600}
+#plRule{height:2px;background:rgba(255,255,255,.07);margin-top:30px}
+#plLabel{font-family:Outfit;font-weight:800;font-size:28px;letter-spacing:.18em;color:#fb923c;margin-top:30px}
+#plLine{font-size:42px;font-weight:500;line-height:1.36;margin-top:14px;min-height:114px}
+#plWord{font-weight:700;color:#f0f0f5}
+#plSw{display:flex;align-items:center;gap:22px;margin-top:30px}
+#plSw .sw{width:76px;height:76px;border-radius:50%;border:2px solid rgba(255,255,255,.22)}
+#plAa{margin-left:12px;font-size:70px;line-height:1}
+#plSwName{margin-left:auto;font-family:Outfit;font-weight:800;font-size:30px;letter-spacing:.14em;color:#71717a}
+.pl-cap{font-size:104px}
+
+/* ---------- END ---------- */
+#logo{width:420px;height:420px;left:330px;top:430px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#cta{left:0;right:0;top:1330px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:34px 64px;font-family:Outfit;font-weight:800;font-size:56px;letter-spacing:-.01em}
+
+#flash{inset:0;z-index:9;background:#fff;pointer-events:none}
+</style>
+
+<!-- ======================= BRAND SCENES ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- INTRO -->
+  <div class="scene" id="yw">
+    <div class="abs center display" id="yw1" style="top:640px;font-size:230px">Yours</div>
+    <div class="abs center display" id="yw2" style="top:858px;font-size:230px"><span class="grad">won't.</span></div>
+  </div>
+  <div class="scene" id="rpd">
+    <div class="kl display" style="top:590px"><div id="rp1">RP Forge</div></div>
+    <div class="kl display" style="top:760px"><div id="rp2"><span class="grad">designs</span></div></div>
+    <div class="kl display" style="top:930px"><div id="rp3">the UI too.</div></div>
+  </div>
+
+  <!-- RECAP heading (the tiles themselves are the looks, scaled down) -->
+  <div class="scene" id="recap">
+    <div class="abs center display" id="rcHead"><span class="grad">6</span> looks.</div>
+    <div class="abs center" id="rcSub">Picked to fit your script.</div>
+  </div>
+
+  <!-- PLAN -->
+  <div class="scene" id="plan">
+    <div class="abs center display" id="plHead">Don't like<br>the <span class="grad">look?</span></div>
+    <div class="abs card" id="plCard">
+      <div id="plTop"><span class="kicker"><i></i>Plan</span><span id="plFree">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+        Editing · free</span></div>
+      <div class="pl-mu"><b>Files:</b> fxmanifest.lua, config.lua, client/main.lua, server/main.lua, html/index.html</div>
+      <div class="pl-mu"><b>Events:</b> dealer:server:buy, dealer:client:open</div>
+      <div id="plRule"></div>
+      <div id="plLabel">Look &amp; feel</div>
+      <div id="plLine"></div>
+      <div id="plSw"><div class="sw" id="plSwA"></div><div class="sw" id="plSwB"></div><div id="plAa">Aa</div><div id="plSwName"></div></div>
+    </div>
+    <div class="abs center display pl-cap" id="plCap1" style="top:1150px">Change it free.</div>
+    <div class="abs center display pl-cap" id="plCap2" style="top:1270px"><span class="grad">Pay only to build.</span></div>
+  </div>
+
+  <!-- PRICE -->
+  <div class="scene" id="price">
+    <div class="abs center" id="prKick" style="top:560px;font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.24em;color:#fb923c">SCRIPTS FROM</div>
+    <div class="abs center display" id="prHead" style="top:650px;font-size:250px"><span class="grad">1 credit</span></div>
+    <div class="abs center" id="prSub" style="top:960px;font-size:46px;color:#a1a1aa;font-weight:500;line-height:1.5">No subscription<br>Credits never expire</div>
+  </div>
+
+  <!-- END -->
+  <div class="scene" id="end">
+    <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+    <div class="abs center display" id="eName" style="top:900px;font-size:150px">RP <span class="grad">FORGE</span></div>
+    <div class="abs center" id="eTag" style="top:1085px;font-size:44px;color:#a1a1aa;font-weight:500">AI scripts with a real UI.</div>
+    <div class="abs" id="cta"><span>rpforge.co
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+</div>
+
+<!-- ======================= THE SIX LOOKS ======================= -->
+<div class="scene" id="looks">
+
+  <!-- 01 NEON ESPORTS -->
+  <div class="scene look" id="lk0">
+    <div class="abs" style="inset:0;background:radial-gradient(60% 38% at 50% 44%,rgba(46,75,255,.22),transparent 70%)"></div>
+    <div class="cam">
+      <div class="abs lab"><span style="color:#7a83a8">01 · </span>NEON <span style="color:#2e4bff">ESPORTS</span></div>
+      <div class="abs use">for HUDs</div>
+      <div class="abs ne-panel" id="neNote">
+        <div class="ov">NOTIFICATION</div>
+        <div class="hd">PAYCHECK <span style="color:#2e4bff">RECEIVED</span></div>
+        <div class="sb">+$1,250 sent to your bank</div>
+      </div>
+      <div class="abs" id="neNoteBar"></div>
+      <div class="abs" id="neRings"></div>
+      <div class="abs ne-panel" id="neSpeed">
+        <div class="ov">SPEED</div>
+        <div id="neNum"></div>
+        <div id="neUnit">KM/H</div>
+        <div class="ne-skew" id="neGear">D</div>
+        <div class="ne-skew" id="neId">ID 27</div>
+        <div id="neSegs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 02 CLEAN MINIMAL -->
+  <div class="scene look" id="lk1">
+    <div class="cam">
+      <div class="abs lab"><span style="color:#8a8d96">02 · </span>Clean Minimal</div>
+      <div class="abs use">for phones, banks &amp; shops</div>
+      <div class="abs" id="miPanel">
+        <div id="miHi"><span class="mu">Good evening, Alex</span><div id="miAv">A</div></div>
+        <div id="miBalL" class="mu">Balance</div>
+        <div id="miBal"></div>
+        <div id="miBtns"><div style="background:#0a84ff;color:#fff">Transfer</div><div style="background:rgba(245,245,247,.08)">Request</div></div>
+        <div id="miRule"></div>
+        <div id="miRecent" class="mu">Recent</div>
+        <div id="miRows"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 03 TACTICAL -->
+  <div class="scene look" id="lk2">
+    <div class="abs" style="inset:0;background:radial-gradient(70% 50% at 50% 45%,rgba(230,223,200,.05),transparent 70%)"></div>
+    <div class="cam">
+      <div class="abs lab"><span style="color:#ffb000">03 · </span>TACTICAL</div>
+      <div class="abs use">for police &amp; EMS tools</div>
+      <div class="abs" id="taPanel">
+        <div class="ta-br" style="left:-3px;top:-3px;border-left-width:5px;border-top-width:5px"></div>
+        <div class="ta-br" style="right:-3px;top:-3px;border-right-width:5px;border-top-width:5px"></div>
+        <div class="ta-br" style="left:-3px;bottom:-3px;border-left-width:5px;border-bottom-width:5px"></div>
+        <div class="ta-br" style="right:-3px;bottom:-3px;border-right-width:5px;border-bottom-width:5px"></div>
+        <div id="taHead"><b>CITIZEN RECORD</b><span class="ta-mono" style="font-size:24px;color:#ffb000">MDT // UNIT 7</span></div>
+        <div id="taRule"></div>
+        <div id="taMug">
+          <svg width="226" height="276" viewBox="0 0 226 276"><circle cx="113" cy="100" r="50" fill="rgba(230,223,200,.16)"/>
+            <path d="M23 276c4-62 42-96 90-96s86 34 90 96z" fill="rgba(230,223,200,.16)"/>
+            <path d="M0 236h226" stroke="rgba(255,176,0,.35)" stroke-width="2" stroke-dasharray="8 8"/></svg>
+        </div>
+        <div class="ta-mono" style="position:absolute;left:40px;top:456px;font-size:24px;color:#ffb000">ID 4471</div>
+        <div id="taFields" class="ta-mono"></div>
+        <div id="taWarrant">
+          <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#ff3b30" stroke-width="2.4" stroke-linejoin="round"><path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18v.5"/></svg>
+          <b>ACTIVE WARRANT</b><span class="ta-mono">ARMED ROBBERY</span></div>
+        <div id="taLog" class="ta-mono"></div>
+        <div id="taBtns"><div style="flex:1.15;background:#ffb000;color:#10130d">ISSUE FINE</div><div style="flex:1;border:2px solid rgba(230,223,200,.5)">ATTACH REPORT</div></div>
+      </div>
+    </div>
+    <div class="abs" id="taSweep"></div>
+    <div class="abs" id="taScan"></div>
+  </div>
+
+  <!-- 04 LUXURY -->
+  <div class="scene look" id="lk3">
+    <div class="abs" style="inset:0;background:radial-gradient(60% 40% at 50% 40%,rgba(201,162,74,.13),transparent 70%)"></div>
+    <div class="cam">
+      <div class="abs lab"><span class="lu-gold">04 · </span>LUXURY</div>
+      <div class="abs use">FOR DEALERSHIPS &amp; CASINOS</div>
+      <div class="abs" id="luPanel">
+        <div id="luInner"></div>
+        <div id="luOver">THE SHOWROOM</div>
+        <div id="luName">OBSIDIAN GT</div>
+        <div class="lu-line" id="luL1" style="top:254px"></div>
+        <svg id="luCar" width="760" height="250" viewBox="0 0 700 230">
+          <defs><linearGradient id="luG" x1="0" x2="1"><stop offset="0" stop-color="#c9a24a"/><stop offset=".5" stop-color="#f3d98b"/><stop offset="1" stop-color="#c9a24a"/></linearGradient></defs>
+          <g fill="none" stroke="url(#luG)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path class="luP" pathLength="1" d="M30 168 L28 136 Q30 116 72 108 L250 95 Q330 54 420 54 Q482 56 552 93 L640 110 Q678 118 682 142 L680 168 L612 168 A52 52 0 0 0 508 168 L202 168 A52 52 0 0 0 98 168 Z"/>
+            <path class="luP" pathLength="1" d="M276 96 Q338 66 418 65 Q468 67 522 94 Z"/>
+            <path class="luP" pathLength="1" d="M74 132 Q380 120 662 130"/>
+            <circle class="luP" pathLength="1" cx="560" cy="170" r="40"/><circle class="luP" pathLength="1" cx="150" cy="170" r="40"/>
+            <circle class="luP" pathLength="1" cx="560" cy="170" r="17"/><circle class="luP" pathLength="1" cx="150" cy="170" r="17"/>
+          </g>
+        </svg>
+        <div id="luSpecs">
+          <div><div class="k">0–100</div><div class="v">2.9 S</div></div>
+          <div><div class="k">POWER</div><div class="v">690 HP</div></div>
+          <div><div class="k">TOP SPEED</div><div class="v">350 KM/H</div></div>
+        </div>
+        <div class="lu-line" id="luL2" style="top:730px"></div>
+        <div id="luPrice" class="lu-gold">$725,000</div>
+        <div id="luBtn">RESERVE</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 05 SYNTHWAVE -->
+  <div class="scene look" id="lk4">
+    <div class="abs" id="syGlow"></div>
+    <div class="abs" id="syFloor"></div>
+    <div class="abs" id="syHorizon"></div>
+    <div class="cam">
+      <div class="abs lab"><span>05 · SYNTHWAVE</span></div>
+      <div class="abs use">FOR RACING &amp; ARCADES</div>
+      <div class="abs" id="syPanel"><div id="syIn">
+        <div id="syHead">LEADERBOARD</div>
+        <div id="sySub">NIGHT CIRCUIT · LAP 3/3</div>
+        <div id="syRows"></div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- 06 GTA NATIVE -->
+  <div class="scene look" id="lk5">
+    <svg class="abs" id="gnCity" width="1080" height="1920"></svg>
+    <div class="cam">
+      <div class="abs lab"><span>06 · GTA NATIVE</span></div>
+      <div class="abs use">IMMERSION FIRST</div>
+      <div class="abs" id="gnMenu">
+        <div id="gnHead">INTERACTION</div>
+        <div id="gnSub"><span>MAIN MENU</span><span id="gnCount" style="color:#c8c8c8"></span></div>
+        <div id="gnItems"></div>
+        <div id="gnDesc"></div>
+      </div>
+      <div class="abs" id="gnBars"><div><i style="width:82%;background:#5fb65a"></i></div><div><i style="width:56%;background:#4a90e2"></i></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs" id="hBg"></div>
+  <div class="abs" id="hCam">
+    <div id="gcards"></div>
+    <div class="gcard" id="gStage"></div>
+  </div>
+  <div class="abs" id="hDim"></div>
+  <div class="abs display slam" id="sl1" style="top:560px;font-size:170px"></div>
+  <div class="abs display slam" id="sl2" style="top:736px;font-size:170px"></div>
+  <div class="abs display slam" id="sl3" style="top:904px;font-size:300px"></div>
+  <div class="abs" id="hFlash"></div>
+</div>
+
+<div class="abs" id="flash"></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 18, fps: 30 };
+
+// ---------- HOOK ----------
+const SPARK = '<svg width="38" height="38" viewBox="0 0 24 24" fill="#fff"><path d="M12 1C12.8 7.2 16.8 11.2 23 12 16.8 12.8 12.8 16.8 12 23 11.2 16.8 7.2 12.8 1 12 7.2 11.2 11.2 7.2 12 1Z"/></svg>';
+const GENERIC = title => `<div class="gi">${SPARK}</div><div class="gt">${title}</div><div class="gs">Welcome back!</div>
+  <div class="gbar"><i></i></div><div class="gb">Continue</div>`;
+const GTITLES = ['Shop', 'Garage', 'Bank', 'HUD', 'Phone', 'MDT', 'Inventory', 'Casino', 'Jobs'];
+const GX = i => 66 + (i % 3) * 324, GY = i => 441 + Math.floor(i / 3) * 354;   // 300x330 cards, 24 px gaps
+const STAMP_ORDER = [4, 0, 8, 2, 6, 1, 7, 3, 5];                                  // centre, corners, edges
+const stampT = i => -0.14 + STAMP_ORDER.indexOf(i) * 0.05;   // three are already down on frame 0
+const stampRot = i => -12 + (hash(i + 3) * 2 - 1) * 6;
+$('gcards').innerHTML = GTITLES.map((title, i) => `<div class="gcard" id="g${i}" style="left:${GX(i)}px;top:${GY(i)}px">${GENERIC(title)}
+  <div class="gstamp"><span id="gs${i}">SAME</span></div></div>`).join('');
+// The card the pile becomes: it spins up to fill the frame and turns into the brand background.
+$('gStage').innerHTML = `<div class="abs gc" style="padding:26px 24px">${GENERIC('Your UI')}</div>`;
+style($('gStage'), { left: '390px', top: '795px' });
+const SLAMS = [['sl1', 'EVERY AI UI', 0.35, ''], ['sl2', 'LOOKS LIKE', 0.72, ''], ['sl3', 'THIS.', 0.88, 'grad']];
+for (const [id, txt, , cls] of SLAMS)
+  $(id).innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="${cls}" style="position:relative">${txt}</span>`;
+const COLLAPSE_A = 1.6, STAGE_A = 1.84, CUT = 2.0;
+
+// ---------- INTRO ----------
+const RPD = [['rp1', 2.5], ['rp2', 2.75], ['rp3', 3.0]];
+
+// ---------- LOOKS ----------
+const LOOK_T = [3.5, 4.5, 5.5, 6.5, 7.5, 8.5], RECAP_T = 9.5, PLAN_T = 11.0, PRICE_T = 13.5, END_T = 15.0;
+
+// 01 NEON ESPORTS: four ring meters in their value colours, speed with a ghost leading zero, segmented bar.
+const RINGS = [['HEALTH', 82, '#ff2d55'], ['ARMOR', 60, '#3b82ff'], ['HUNGER', 45, '#ff9f1a'], ['THIRST', 70, '#19c8ff']];
+const RC = 2 * Math.PI * 42;
+$('neRings').innerHTML = RINGS.map(([l, , c], i) => `<div class="ne-ring">
+  <svg width="180" height="180" viewBox="0 0 100 100" style="filter:drop-shadow(0 0 7px ${c}aa)">
+    <circle cx="50" cy="50" r="42" fill="none" stroke="#232a4d" stroke-width="7"/>
+    <circle id="neR${i}" cx="50" cy="50" r="42" fill="none" stroke="${c}" stroke-width="7" stroke-dasharray="${RC}" stroke-dashoffset="${RC}"/></svg>
+  <div class="v" id="neV${i}">0</div><div class="l">${l}</div></div>`).join('');
+const SEGS = 20, SEG_ON = 14;
+$('neSegs').innerHTML = Array.from({ length: SEGS }, (_, i) => `<i id="neS${i}"></i>`).join('');
+function neon(u) {
+  const p = easeOutCubic(prog(u, 0.04, 0.45));
+  RINGS.forEach(([, v], i) => {
+    const q = easeOutCubic(prog(u, 0.04 + i * 0.06, 0.4 + i * 0.06));
+    $('neR' + i).setAttribute('stroke-dashoffset', RC * (1 - q * v / 100));
+    $('neV' + i).textContent = Math.round(v * q);
+  });
+  const sp = Math.round(85 * p), s = String(sp).padStart(3, '0');
+  const lead = s.length - String(sp).replace(/^0+(?=\d)/, '').length;   // leading zeros are dimmed
+  $('neNum').innerHTML = `<span class="g">${s.slice(0, lead)}</span>${s.slice(lead)}`;
+  for (let i = 0; i < SEGS; i++) {
+    const on = i < Math.round(SEG_ON * p);
+    style($('neS' + i), { background: on ? (i >= 12 ? '#ff2d55' : '#2e4bff') : '#232a4d',
+      boxShadow: on ? `0 0 14px ${i >= 12 ? '#ff2d55' : '#2e4bff'}` : 'none' });
+  }
+  style($('neNoteBar'), { transform: `scaleX(${easeOutCubic(prog(u, 0.05, 0.35))})` });
+  const n = easeOutExpo(prog(u, 0, 0.25));
+  style($('neNote'), { transform: `translateY(${(1 - n) * -40}px)`, opacity: n });
+}
+
+// 02 CLEAN MINIMAL: one big balance, one accent, few large panels.
+const MI_ROWS = [['Paycheck', 'Today', '+$1,250', '#0a84ff'], ['Fuel', 'Yesterday', '−$84', '#f5f5f7'], ['Garage rent', 'Monday', '−$900', '#f5f5f7']];
+$('miRows').innerHTML = MI_ROWS.map(([n, d, a, c], i) => `<div class="mi-row" id="miR${i}"><div class="ic"></div>
+  <div><div class="nm">${n}</div><div class="dt">${d}</div></div><div class="am" style="color:${c}">${a}</div></div>`).join('');
+function minimal(u) {
+  const v = Math.round(48250 * easeOutCubic(prog(u, 0.03, 0.42)));
+  $('miBal').innerHTML = '$' + v.toLocaleString('en-US') + '<small>.00</small>';
+  MI_ROWS.forEach((_, i) => {
+    const q = easeOutCubic(prog(u, 0.12 + i * 0.07, 0.4 + i * 0.07));
+    style($('miR' + i), { opacity: q, transform: `translateY(${(1 - q) * 40}px)` });
+  });
+}
+
+// 03 TACTICAL: readouts typed in, a warrant that blinks, a dispatch log.
+const TA_FIELDS = [['NAME', 'MILLER, J.'], ['DOB', '1994-03-12'], ['PLATE', '46EEK572'], ['LICENSE', 'VALID']];
+$('taFields').innerHTML = TA_FIELDS.map((_, i) => `<div class="ta-f"><span class="k" id="taK${i}"></span><span class="v" id="taV${i}"></span></div>`).join('');
+const TA_LOG = ['> 22:14  UNIT 7 EN ROUTE', '> 22:16  SUSPECT VEHICLE SPOTTED', '> 22:17  BACKUP REQUESTED'];
+function tactical(u) {
+  TA_FIELDS.forEach(([k, v], i) => {
+    const a = 0.02 + i * 0.06;
+    $('taK' + i).textContent = u >= a ? k : '';
+    $('taV' + i).textContent = v.slice(0, Math.round(v.length * prog(u, a + 0.03, a + 0.2)));
+  });
+  const all = TA_LOG.join('\n'), n = Math.round(all.length * prog(u, 0.18, 0.62));
+  $('taLog').textContent = all.slice(0, n);
+  const blink = u < 0.3 || Math.floor(u * 8) % 2 === 0;
+  style($('taWarrant'), { background: blink ? 'rgba(255,59,48,.16)' : 'rgba(255,59,48,.04)' });
+  style($('taSweep'), { top: lerp(-180, 1920, (u * 0.9) % 1) + 'px' });
+}
+
+// 04 LUXURY: hairlines and the car drawn in gold, the name's letter-spacing settling.
+function luxury(u) {
+  const l = easeOutCubic(prog(u, 0.03, 0.4));
+  style($('luL1'), { transform: `scaleX(${l})` });
+  style($('luL2'), { transform: `scaleX(${easeOutCubic(prog(u, 0.2, 0.55))})` });
+  const nm = easeOutExpo(prog(u, 0, 0.45));
+  style($('luName'), { letterSpacing: lerp(0.3, 0.06, nm) + 'em', opacity: clamp(nm * 1.5) });
+  const d = easeInOut(prog(u, 0.05, 0.6));
+  document.querySelectorAll('.luP').forEach(p => { p.style.strokeDasharray = '1 1'; p.style.strokeDashoffset = 1 - d; });
+  const pr = easeOutCubic(prog(u, 0.25, 0.55));
+  style($('luPrice'), { opacity: pr, transform: `translateY(${(1 - pr) * 30}px)` });
+}
+
+// 05 SYNTHWAVE: rows slide in from the right; the floor grid rolls toward the camera.
+const SY_ROWS = [['1', 'NOVA', '1:42.381', '#ff2bd6'], ['2', 'VEX', '1:43.007', ''], ['3', 'KAIRO', '1:43.552', ''], ['4', 'YOU', '1:44.120', '#22e4ff']];
+$('syRows').innerHTML = SY_ROWS.map(([p, n, tm, c], i) => `<div class="sy-row" id="syR${i}" style="top:${230 + i * 128}px;${c
+  ? `border-color:${c};box-shadow:0 0 26px ${c}88,inset 0 0 22px ${c}33;` : 'background:rgba(245,233,255,.04);'}">
+  <span class="p" style="color:${c || '#f5e9ff'}">${p}</span><span class="n" style="color:${c === '#22e4ff' ? c : '#f5e9ff'}">${n}</span><span class="t">${tm}</span></div>`).join('');
+function synth(u, t) {
+  SY_ROWS.forEach((_, i) => {
+    const q = easeOutCubic(prog(u, 0.04 + i * 0.07, 0.3 + i * 0.07));
+    style($('syR' + i), { opacity: q, transform: `translateX(${(1 - q) * 500}px)` });
+  });
+  style($('syFloor'), { backgroundPosition: `0 ${(t * 260) % 120}px` });
+}
+
+// 06 GTA NATIVE: a flat black menu over a dusk skyline; the selection steps down once.
+const GN_ITEMS = [['Inventory', '›'], ['Vehicle', '›'], ['Walk Style', '‹ Gangster ›'], ['Emotes', '›'], ['Job', 'Mechanic'], ['Settings', '›']];
+const GN_DESC = ['Open your inventory.', 'Lock, unlock and share keys.', 'Change how your character walks.'];
+$('gnItems').innerHTML = GN_ITEMS.map(([n, v], i) => `<div class="gn-it" id="gnI${i}"><span>${n}</span><span>${v}</span></div>`).join('');
+{
+  // Skyline: fixed building heights from hash(), a few warm windows.
+  let x = -20, svg = '';
+  for (let i = 0; x < 1100; i++) {
+    const w = 70 + hash(i + 11) * 90, h = 420 + hash(i + 31) * 300, y = 1920 - h;
+    svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#0c0f1c"/>`;
+    for (let k = 0; k < 6; k++) if (hash(i * 7 + k) > .55)
+      svg += `<rect x="${x + 12 + (k % 3) * (w - 30) / 3}" y="${y + 30 + Math.floor(k / 3) * 60 + hash(i + k) * 120}" width="10" height="16" fill="rgba(255,196,120,.55)"/>`;
+    x += w + 4;
+  }
+  $('gnCity').innerHTML = svg;
+}
+const GN_STEP = 0.5;
+function native(u) {
+  const sel = u < GN_STEP ? 1 : 2;
+  GN_ITEMS.forEach((_, i) => {
+    const q = prog(u, 0.02 + i * 0.025, 0.1 + i * 0.025);
+    style($('gnI' + i), { opacity: q, background: i === sel ? '#f0f0f0' : 'rgba(0,0,0,.7)', color: i === sel ? '#000' : '#fff' });
+  });
+  $('gnCount').textContent = `${sel + 1}/6`;
+  $('gnDesc').textContent = GN_DESC[sel];
+}
+const LOOKS = [neon, minimal, tactical, luxury, synth, native];
+
+// Recap: the six frames as a 3x2 grid of tiles, clear of the right-hand button column.
+const TILE_S = 0.24, TILE_W = 1080 * TILE_S, TILE_H = 1920 * TILE_S;
+const tileX = i => 131.5 + (i % 3) * (TILE_W + 20), tileY = i => 470 + Math.floor(i / 3) * (TILE_H + 20);
+const tileIn = i => RECAP_T + 0.06 + [0, 1, 2, 3, 4][i] * 0.05;   // look 5 shrinks into place instead
+
+// ---------- PLAN ----------
+const PL_WORD_A = 'TACTICAL', PL_WORD_B = 'LUXURY';
+const PL_REST_A = 'olive-black #10130d, amber #ffb000, Chakra Petch', PL_REST_B = 'black #0b0a08, gold #c9a24a, Cinzel';
+const DEL_A = 11.55, DEL_B = 11.85, TYPE_A = 11.92, TYPE_B = 12.22, SWAP_T = 12.26, CAP1 = 12.5, CAP2 = 13.0;
+
+// ---------- ambient dots ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+// ---------- sound cues (read by sfx.js) ----------
+window.SFX = [
+  { t: 0, k: 'impact' }, ...STAMP_ORDER.filter(i => stampT(i) > 0).map(i => ({ t: stampT(i), k: 'stamp' })),
+  ...SLAMS.map(([, , a], i) => ({ t: a, k: i === 2 ? 'hit' : 'impact' })),
+  { t: 1.3, k: 'glitch' }, { t: 1.58, k: 'whoosh' }, { t: STAGE_A, k: 'pop' }, { t: STAGE_A, k: 'riser', d: 0.16 },
+  { t: CUT, k: 'thump' }, { t: 2.45, k: 'whoosh' }, ...RPD.map(([, a]) => ({ t: a, k: 'pop' })),
+  ...LOOK_T.flatMap(a => [{ t: a - 0.1, k: 'whoosh' }, { t: a, k: 'thump' }]),
+  ...RINGS.map((_, i) => ({ t: LOOK_T[0] + 0.3 + i * 0.06, k: 'blip', n: i })),
+  { t: LOOK_T[1] + 0.3, k: 'pop' },
+  ...[0, 1, 2, 3, 4, 5].map(i => ({ t: LOOK_T[2] + 0.06 + i * 0.07, k: 'key' })),
+  { t: LOOK_T[3] + 0.3, k: 'chime' },
+  { t: LOOK_T[4] + 0.05, k: 'riser', d: 0.35 },
+  { t: LOOK_T[5] + GN_STEP, k: 'tick' },
+  { t: RECAP_T - 0.05, k: 'whoosh' }, ...[0, 1, 2, 3, 4].map(i => ({ t: tileIn(i) + 0.12, k: 'pop' })),
+  { t: PLAN_T - 0.05, k: 'whoosh' }, { t: PLAN_T + 0.2, k: 'pop' },
+  ...Array.from({ length: PL_WORD_A.length }, (_, i) => ({ t: DEL_A + (DEL_B - DEL_A) * i / PL_WORD_A.length, k: 'key' })),
+  ...Array.from({ length: PL_WORD_B.length }, (_, i) => ({ t: TYPE_A + (TYPE_B - TYPE_A) * i / PL_WORD_B.length, k: 'key' })),
+  { t: SWAP_T, k: 'pop' }, { t: CAP1, k: 'thump' }, { t: CAP2, k: 'thump' },
+  { t: PRICE_T, k: 'impact' },
+  { t: END_T, k: 'whoosh' }, { t: END_T + 0.12, k: 'hit' }, { t: 16.1, k: 'pop' },
+  { k: 'beat', t: 2.0, end: END_T, bpm: 120 },
+];
+
+// =====================================================================
+window.render = function (t) {
+  // ---------------- HOOK 0–2.0 ----------------
+  if (show($('hook'), t, 0, CUT)) {
+    // Shake: a small kick on every stamp, a big one on every slam, a low tremor underneath.
+    let kick = 0;
+    for (const i of STAMP_ORDER) if (t >= stampT(i)) kick = Math.max(kick, .3 * Math.exp(-(t - stampT(i)) * 14));
+    for (const [, , a] of SLAMS) if (t >= a) kick = Math.max(kick, Math.exp(-(t - a) * 9));
+    const amp = 4 + 30 * kick, sx = noise(t * 28, 1) * amp, sy = noise(t * 28, 2) * amp;
+    style($('hCam'), { transform: `translate(${sx}px,${sy}px) scale(${1.04 + t * 0.03})` });
+    style($('hFlash'), { opacity: .26 * Math.max(...SLAMS.map(([, , a]) => (t >= a ? Math.exp(-(t - a) * 14) : 0))) });
+
+    // SAME stamps: each lands big and tilted, settles, and stays.
+    GTITLES.forEach((_, i) => {
+      const a = stampT(i), p = prog(t, a, a + 0.1), el = $('gs' + i);
+      if (t < a) { el.style.opacity = 0; return; }
+      style(el, { opacity: clamp(p * 4), transform: `translate(-50%,-50%) rotate(${lerp(stampRot(i) - 16, stampRot(i), easeOutCubic(p))}deg) scale(${lerp(2.1, 1, easeOutCubic(p))})` });
+    });
+
+    // Slams, with the chromatic split wide on impact.
+    const out = easeInCubic(prog(t, 1.56, 1.7));
+    for (const [id, , a] of SLAMS) {
+      const el = $(id), p = prog(t, a, a + 0.22);
+      if (t < a || out >= 1) { el.style.opacity = 0; continue; }
+      const split = 24 * (1 - easeOutCubic(prog(t, a, a + 0.34))) + (t > 1.25 && t < 1.4 ? 12 * Math.abs(noise(t * 40, 5)) : 0);
+      style(el, { opacity: 1 - out, transform: `scale(${lerp(2.2, 1, easeOutBack(p, 1.3)) * (1 + out * 0.35)})` });
+      style(el.children[0], { transform: `translateX(${-split}px)`, opacity: .85 });
+      style(el.children[1], { transform: `translateX(${split}px)`, opacity: .85 });
+    }
+    style($('hDim'), { opacity: .9 * easeOutCubic(prog(t, 0.3, 0.48)) * (1 - easeInOut(prog(t, 1.56, 1.72))) });
+
+    // Collapse: the cards fly into a pile at the centre, then the pile's top card spins up into the stage.
+    GTITLES.forEach((_, i) => {
+      const a = COLLAPSE_A + STAMP_ORDER.indexOf(8 - i) * 0.014, p = easeInOut(prog(t, a, a + 0.22));
+      const dx = (390 - GX(i)) * p, dy = (795 - GY(i)) * p, r = (hash(i + 7) * 2 - 1) * 16 * p;
+      style($('g' + i), { transform: `translate(${dx}px,${dy}px) rotate(${r}deg)`, display: t >= STAGE_A + 0.06 ? 'none' : 'block' });
+    });
+    const sp = prog(t, STAGE_A, CUT), se = easeInCubic(sp);
+    style($('gStage'), { display: t >= STAGE_A ? 'block' : 'none', transform: `rotate(${100 * se}deg) scale(${1 + 8.4 * se})`,
+      background: `rgb(${lerp(29, 7, sp)},${lerp(27, 7, sp)},${lerp(41, 11, sp)})`, borderColor: `rgba(255,255,255,${.13 * (1 - sp)})` });
+    $('gStage').firstElementChild.style.opacity = 1 - prog(t, STAGE_A + 0.02, STAGE_A + 0.09);
+  }
+
+  // ---------------- BRAND BACKGROUND ----------------
+  const brandOn = t >= CUT && (t < LOOK_T[0] || t >= RECAP_T);
+  $('product').style.display = brandOn ? 'block' : 'none';
+  if (brandOn) {
+    // Ambient motion runs down to a stop for the final frame.
+    const ta = t < 16.2 ? t : 16.2 + 0.6 * easeOutCubic(prog(t, 16.2, 16.8));
+    style($('bgGlow'), { transform: `translate(${noise(ta * .4, 9) * 60}px,${noise(ta * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(ta * 1.3)})` });
+    DOTS.forEach((d, i) => {
+      const y = ((d.y - ta * d.sp) % 1920 + 1920) % 1920;
+      style($('d' + i), { left: d.x + Math.sin(ta * .8 + d.ph) * 20 + 'px', top: y + 'px', width: d.r + 'px', height: d.r + 'px',
+        opacity: d.o * (.6 + .4 * Math.sin(ta * 2 + d.ph)) });
+    });
+  }
+
+  // ---------------- INTRO 2.0–3.5 ----------------
+  if (show($('yw'), t, CUT, 2.5)) {
+    [['yw1', CUT], ['yw2', CUT + 0.08]].forEach(([id, a]) => {
+      const p = prog(t, a, a + 0.2);
+      style($(id), { opacity: t < a ? 0 : clamp(p * 4), transform: `scale(${lerp(1.5, 1, easeOutBack(p, 1.3))})` });
+    });
+  }
+  if (show($('rpd'), t, 2.5, LOOK_T[0])) {
+    style($('rpd'), { transform: `scale(${lerp(1.05, 1, prog(t, 2.5, 3.5))})` });
+    for (const [id, a] of RPD) style($(id), { transform: `translateY(${lerp(110, 0, easeOutExpo(prog(t, a, a + 0.32)))}%)` });
+  }
+
+  // ---------------- LOOKS 3.5–9.5, RECAP 9.5–11.0 ----------------
+  for (let i = 0; i < 6; i++) {
+    const el = $('lk' + i), a = LOOK_T[i], b = LOOK_T[i + 1] || RECAP_T;
+    const solo = t >= a && t < b, inRecap = t >= RECAP_T && t < PLAN_T && (i === 5 || t >= tileIn(i));
+    el.style.display = solo || inRecap ? 'block' : 'none';
+    if (!solo && !inRecap) continue;
+    const cam = el.querySelector('.cam');
+    if (solo) {
+      // Camera: a punch on the cut, then a slow push in.
+      const u = t - a;
+      LOOKS[i](u, t);
+      style(el, { transform: 'none', borderRadius: '0px', boxShadow: 'none' });
+      style(cam, { transform: `scale(${1 + 0.045 * u + 0.05 * (1 - easeOutCubic(prog(u, 0, 0.2)))}) rotate(${(i % 2 ? -1 : 1) * 0.5 * u}deg)` });
+    } else {
+      LOOKS[i](1, t);
+      style(cam, { transform: 'none' });
+      let x = tileX(i), y = tileY(i), s = TILE_S;
+      if (i === 5) {
+        // The last look shrinks from full frame into its tile.
+        const p = easeInOut(prog(t, RECAP_T, RECAP_T + 0.38));
+        x = lerp(0, x, p); y = lerp(0, y, p); s = lerp(1, TILE_S, p);
+      } else {
+        const p = easeOutBack(prog(t, tileIn(i), tileIn(i) + 0.3), 1.5);
+        x += TILE_W / 2 * (1 - p); y += TILE_H / 2 * (1 - p); s *= p;
+      }
+      style(el, { transform: `translate(${x}px,${y}px) scale(${Math.max(s, 0.001)})`, borderRadius: 44 + 'px',
+        boxShadow: `0 0 0 ${2 / Math.max(s, .1)}px rgba(255,255,255,.14),0 ${40}px ${120}px rgba(0,0,0,.6)` });
+    }
+  }
+  // The white flash that sells each hard cut.
+  {
+    const cuts = [...LOOK_T, PLAN_T], last = cuts.filter(c => t >= c).pop();
+    $('flash').style.opacity = last === undefined ? 0 : .5 * (1 - easeOutCubic(prog(t, last, last + 0.14)));
+  }
+  if (show($('recap'), t, RECAP_T, PLAN_T)) {
+    const h = easeOutExpo(prog(t, RECAP_T + 0.12, RECAP_T + 0.5));
+    style($('rcHead'), { opacity: h, transform: `translateY(${(1 - h) * -50}px)` });
+    const s = easeOutCubic(prog(t, RECAP_T + 0.3, RECAP_T + 0.65));
+    style($('rcSub'), { opacity: s, transform: `translateY(${(1 - s) * 30}px)` });
+  }
+
+  // ---------------- PLAN 11.0–13.5 ----------------
+  if (show($('plan'), t, PLAN_T, PRICE_T)) {
+    const out = easeInCubic(prog(t, PRICE_T - 0.2, PRICE_T));
+    // The camera leans in on the Look & feel line while it is retyped, and back out for the captions.
+    const z = 1 + 0.12 * (easeInOut(prog(t, DEL_A - 0.2, DEL_A + 0.1)) - easeInOut(prog(t, SWAP_T + 0.06, CAP1)));
+    style($('plan'), { opacity: 1 - out, transform: `scale(${z * (1 + out * 0.1)})`, transformOrigin: '540px 880px' });
+    const h = prog(t, PLAN_T, PLAN_T + 0.3);
+    style($('plHead'), { opacity: clamp(h * 3), transform: `scale(${lerp(1.3, 1, easeOutBack(h, 1.4))})` });
+    const c = easeOutCubic(prog(t, PLAN_T + 0.12, PLAN_T + 0.5));
+    style($('plCard'), { opacity: c, transform: `translateY(${(1 - c) * 120}px)` });
+
+    let word;
+    if (t < DEL_A) word = PL_WORD_A;
+    else if (t < TYPE_A) word = PL_WORD_A.slice(0, PL_WORD_A.length - Math.round(PL_WORD_A.length * prog(t, DEL_A, DEL_B)));
+    else word = PL_WORD_B.slice(0, Math.round(PL_WORD_B.length * prog(t, TYPE_A, TYPE_B)));
+    const swapped = t >= SWAP_T, typing = t >= DEL_A - 0.15 && t < SWAP_T + 0.1;
+    const caret = typing || Math.floor(t * 3.3) % 2 === 0 ? '<span class="caret"></span>' : '';
+    $('plLine').innerHTML = `<span id="plWord">${esc(word)}</span>${t < SWAP_T + 0.4 ? caret : ''} — ` +
+      `<span style="color:#a1a1aa">${esc(swapped ? PL_REST_B : PL_REST_A)}</span>`;
+    const pop = swapped ? lerp(1.35, 1, easeOutBack(prog(t, SWAP_T, SWAP_T + 0.25), 2)) : 1;
+    style($('plSwA'), { background: swapped ? '#0b0a08' : '#10130d', transform: `scale(${pop})` });
+    style($('plSwB'), { background: swapped ? 'linear-gradient(135deg,#c9a24a,#f3d98b)' : '#ffb000', transform: `scale(${pop})` });
+    style($('plAa'), { fontFamily: swapped ? 'Cinzel' : '"Chakra Petch"', fontWeight: swapped ? 700 : 600,
+      color: swapped ? '#f3d98b' : '#e6dfc8', transform: `scale(${pop})` });
+    $('plSwName').textContent = swapped ? 'LUXURY' : 'TACTICAL';
+
+    [['plCap1', CAP1], ['plCap2', CAP2]].forEach(([id, a]) => {
+      const p = prog(t, a, a + 0.22);
+      style($(id), { opacity: t < a ? 0 : clamp(p * 3), transform: `scale(${lerp(1.5, 1, easeOutBack(p, 1.3))})` });
+    });
+  }
+
+  // ---------------- PRICE 13.5–15.0 ----------------
+  if (show($('price'), t, PRICE_T, END_T + 0.1)) {
+    const out = easeInCubic(prog(t, END_T - 0.25, END_T + 0.1));
+    style($('price'), { opacity: 1 - out, transform: `translateY(${-out * 200}px)` });
+    const k = easeOutExpo(prog(t, PRICE_T, PRICE_T + 0.35));
+    style($('prKick'), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+    const p = prog(t, PRICE_T, PRICE_T + 0.28);
+    style($('prHead'), { opacity: clamp(p * 3), transform: `scale(${lerp(1.7, 1, easeOutBack(p, 1.3))})` });
+    const s = easeOutCubic(prog(t, PRICE_T + 0.4, PRICE_T + 0.75));
+    style($('prSub'), { opacity: s, transform: `translateY(${(1 - s) * 50}px)` });
+  }
+
+  // ---------------- END 15.0–18.0 ----------------
+  if (show($('end'), t, END_T, 99)) {
+    const l = prog(t, END_T + 0.05, END_T + 0.55);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6))}) rotate(${lerp(-25, 0, easeOutCubic(l))}deg)` });
+    const n = easeOutExpo(prog(t, END_T + 0.35, END_T + 0.85));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    const g = easeOutCubic(prog(t, END_T + 0.7, END_T + 1.1));
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const c = prog(t, END_T + 1.1, END_T + 1.5), pulse = t > END_T + 1.5 ? .5 + .5 * Math.sin((t - END_T - 1.5) * 5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < END_T + 1.1 ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>
