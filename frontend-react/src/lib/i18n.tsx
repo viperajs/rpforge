@@ -61,7 +61,9 @@ const EN: Dict = {
   'pricing.getCredits': 'Get {n} Credits',
   'pricing.faq.trial.q': 'Is there a free trial?',
   'pricing.faq.trial.a':
-    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack; there's no subscription. While the launch promo lasts, the first customers also get bonus credits on their first purchase.",
+    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack; there's no subscription.",
+  // Shown after the answer only while bonus slots remain (lib/launchBonus.ts).
+  'pricing.faq.trial.bonus': 'The first customers also get bonus credits on their first purchase.',
 
   // ── ScriptForge
 
@@ -302,7 +304,8 @@ const BG: Dict = {
   'pricing.getCredits': 'Вземи {n} кредита',
   'pricing.faq.trial.q': 'Има ли безплатен пробен период?',
   'pricing.faq.trial.a':
-    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет; няма абонамент. Докато трае промоцията за старта, първите клиенти получават и бонус кредити при първата си покупка.',
+    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет; няма абонамент.',
+  'pricing.faq.trial.bonus': 'Първите клиенти получават и бонус кредити при първата си покупка.',
 
   // ── ScriptForge чат
   'chat.new': 'Нов чат',

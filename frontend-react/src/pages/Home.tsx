@@ -1,18 +1,23 @@
 import Icon, { type IconName } from '../components/Icon';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useContext } from 'react';
 import { Link } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
 import { apiFetch } from '../lib/api';
+import { PrerenderCatalog } from '../lib/prerenderCatalog';
 import { formatPrice, parseCatalog, PACK_KEYS, type Catalog, type PackKey } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { SCRIPT_FILES } from '../lib/demoScript';
 import { creditsText, useTiers } from '../lib/scriptforge';
 import { FRAMEWORKS, FrameworkMark } from '../components/FrameworkPicker';
+import { LANDING_LINK_LABELS } from '../lib/landingPages';
 
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
 
 const CONVERT_LINK = '/scriptforge?mode=convert';
+
+/** The per-framework generator pages, linked under the hero's framework cards. */
+const FRAMEWORK_PAGES = ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator'];
 
 const PACK_NAMES: Record<PackKey, string> = { starter: 'Starter', builder: 'Builder', studio: 'Studio' };
 
@@ -80,7 +85,8 @@ function ScriptPreview() {
 export default function Home() {
   const t = useT();
   const { tiers } = useTiers();
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // The prerender's build-time prices; null in the browser (lib/prerenderCatalog.ts).
+  const [catalog, setCatalog] = useState<Catalog | null>(useContext(PrerenderCatalog));
   useEffect(() => {
     apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data))).catch(() => setCatalog(null));
   }, []);
@@ -130,6 +136,15 @@ export default function Home() {
               </div>
             ))}
           </div>
+          <p className="-mt-8 text-sm text-subtle">
+            How it writes for each framework:{' '}
+            {FRAMEWORK_PAGES.map((path, i) => (
+              <span key={path}>
+                {i > 0 && ' · '}
+                <Link to={path} className="link">{LANDING_LINK_LABELS[path]}</Link>
+              </span>
+            ))}
+          </p>
         </div>
       </section>
 
@@ -180,7 +195,10 @@ export default function Home() {
               Attach a resource written for one framework and get the same script rewritten for another — same features,
               the new framework's functions.
             </p>
-            <Link to={CONVERT_LINK} className="btn-primary mt-6"><Icon name="convert" /> Convert a script</Link>
+            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <Link to={CONVERT_LINK} className="btn-primary"><Icon name="convert" /> Convert a script</Link>
+              <Link to="/fivem-framework-converter" className="link text-sm">What changes between QBCore, ESX and Qbox</Link>
+            </div>
           </div>
           <ol className="flex flex-col gap-3">
             {['Attach the .zip', 'Pick From and To', 'See the price, then Convert'].map((s, i) => (

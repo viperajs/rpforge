@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { BUILD_CATALOG } from './buildCatalog';
+import { starterOffer } from './catalog';
 import { LANDING_PAGES } from './landingPages';
 
 /**
@@ -18,7 +20,8 @@ export interface SeoOptions {
   title: string;
   /** Meta description, ~150-160 characters. */
   description?: string;
-  /** Route path used to build the canonical URL, e.g. "/pricing". */
+  /** Route path used to build the canonical URL, e.g. "/pricing". Without
+   * one the page has no canonical (the not-found page). */
   path?: string;
   /** Auth-only or transient routes: keep them out of the index entirely. */
   noindex?: boolean;
@@ -37,7 +40,11 @@ function upsertMeta(selector: string, attrs: Record<string, string>) {
   for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
 }
 
-function upsertCanonical(href: string) {
+function upsertCanonical(href: string | null) {
+  if (href === null) {
+    document.head.querySelector('link[rel="canonical"]')?.remove();
+    return;
+  }
   let el = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (!el) {
     el = document.createElement('link');
@@ -56,10 +63,10 @@ function upsertCanonical(href: string) {
  * because whichever route mounts next overwrites it, and index.html already
  * carries correct defaults for a cold load.
  */
-export function useSeo({ title, description, path = '/', noindex = false }: SeoOptions) {
+export function useSeo({ title, description, path, noindex = false }: SeoOptions) {
   useEffect(() => {
     const previousTitle = document.title;
-    const url = `${SITE_URL}${path}`;
+    const url = path === undefined ? null : `${SITE_URL}${path}`;
 
     document.title = title;
     upsertMeta('meta[name="robots"]', {
@@ -67,7 +74,7 @@ export function useSeo({ title, description, path = '/', noindex = false }: SeoO
       content: noindex ? NOT_INDEXABLE : INDEXABLE,
     });
     upsertCanonical(url);
-    upsertMeta('meta[property="og:url"]', { property: 'og:url', content: url });
+    upsertMeta('meta[property="og:url"]', { property: 'og:url', content: url ?? SITE_URL });
     upsertMeta('meta[property="og:title"]', { property: 'og:title', content: title });
     upsertMeta('meta[name="twitter:title"]', { name: 'twitter:title', content: title });
 
@@ -111,8 +118,9 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   },
   '/pricing': {
     title: 'Pricing — Prepaid RP Forge Credits',
+    // The Starter price pricing.py set at build time (lib/buildCatalog.ts).
     description:
-      'Buy prepaid RP Forge credits from €4.99 for 10. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.',
+      `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ' at launch prices' : ''}. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
     path: '/pricing',
   },
   '/terms': {
@@ -158,10 +166,16 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   },
 };
 
+/** Any path ROUTE_SEO doesn't list: App.tsx renders NotFound there. */
+export const NOT_FOUND_SEO: SeoOptions = {
+  title: 'Page not found | RP Forge',
+  noindex: true,
+};
+
 /** Applies ROUTE_SEO for the current location. Renders nothing. */
 export function RouteSeo() {
   const { pathname } = useLocation();
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : '/';
-  useSeo(ROUTE_SEO[normalized] ?? ROUTE_SEO['/']);
+  useSeo(ROUTE_SEO[normalized] ?? NOT_FOUND_SEO);
   return null;
 }

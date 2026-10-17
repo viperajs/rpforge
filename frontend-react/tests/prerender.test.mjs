@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyHead, injectApp, routeFile, SITE_URL } from '../prerender.ts';
+import { applyHead, injectApp, noindexHead, pageFile, routeFile, SITE_URL } from '../prerender.ts';
 
 const INDEX = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ROUTE = {
@@ -33,13 +33,18 @@ test('applyHead swaps every per-page tag of the real index.html', () => {
   assert.equal(html.match(/rel="canonical"/g).length, 1);
 });
 
-test('JSON-LD lands in the head and cannot close its script element', () => {
-  const html = applyHead(INDEX, ROUTE);
+test('JSON-LD lands in the head, in order, and cannot close its script element', () => {
+  const site = { '@type': 'Organization', name: 'RP Forge' };
+  const html = applyHead(INDEX, { ...ROUTE, jsonLd: [site, ROUTE.jsonLd] });
   const head = html.slice(0, html.indexOf('</head>'));
   const blocks = [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
   assert.equal(blocks.length, 2); // the site's own graph + the page's FAQ
+  assert.deepEqual(JSON.parse(blocks[0][1]), site);
   assert.deepEqual(JSON.parse(blocks[1][1]), ROUTE.jsonLd);
   assert.ok(!blocks[1][1].includes('</script'));
+  // A single object is one block; index.html itself carries none (the build adds it).
+  assert.equal([...applyHead(INDEX, ROUTE).matchAll(/application\/ld\+json/g)].length, 1);
+  assert.ok(!INDEX.includes('<script type="application/ld+json">'));
 });
 
 test('a template without the expected tags fails the build instead of shipping wrong tags', () => {
@@ -56,4 +61,21 @@ test('injectApp fills the one empty root', () => {
 test('routeFile maps a slug to its directory index and refuses anything else', () => {
   assert.equal(routeFile('/fivem-framework-converter'), 'fivem-framework-converter/index.html');
   for (const bad of ['/', '/../x', '/a/b', 'esx', '/ESX', '/a-']) assert.throws(() => routeFile(bad), bad);
+});
+
+test('pageFile puts the homepage at dist/index.html and the rest in their directories', () => {
+  assert.equal(pageFile('/'), 'index.html');
+  assert.equal(pageFile('/pricing'), 'pricing/index.html');
+  assert.throws(() => pageFile('/a/b'));
+});
+
+test('noindexHead takes a page out of the index: noindex, no canonical, its own title', () => {
+  const html = noindexHead(INDEX, 'Page not found | RP Forge');
+  assert.equal(attr(html, /<meta name="robots" content="([^"]*)"/), 'noindex');
+  assert.ok(!/rel="canonical"/.test(html));
+  assert.equal(attr(html, /<title>([^<]*)<\/title>/), 'Page not found | RP Forge');
+  assert.equal(html.match(/name="robots"/g).length, 1);
+  // Without a title it keeps the template's (the app shell: RouteSeo sets it).
+  assert.equal(attr(noindexHead(INDEX), /<title>([^<]*)<\/title>/), attr(INDEX, /<title>([^<]*)<\/title>/));
+  assert.throws(() => noindexHead(html), /canonical/);
 });

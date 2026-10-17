@@ -8,7 +8,10 @@ import { notifyCreditsChanged, useCredits } from '../lib/credits';
 import { CREDIT_DISCLOSURE, CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
-import { parseCatalog, PACK_KEYS, type PackKey, type Catalog } from '../lib/catalog';
+import { BUILD_CATALOG } from '../lib/buildCatalog';
+import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
+import { bonusOpen, trialAnswer } from '../lib/launchBonus';
+import { parseCatalog, settleCatalog, PACK_KEYS, type PackKey, type Catalog, type PromoStatus } from '../lib/catalog';
 import { useT } from '../lib/i18n';
 import { trackEvent } from '../lib/presence';
 import { creditsText, useTiers } from '../lib/scriptforge';
@@ -39,9 +42,25 @@ export default function Pricing() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [selectedPack, setSelectedPack] = useState<PackKey | null>(null);
   const [accepted, setAccepted] = useState(false);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  // The build-time prices (backend/pricing.py, lib/buildCatalog.ts) from the
+  // first paint — the prerendered HTML and the first client render quote the
+  // same numbers, so nothing flashes "—". GET /credits/packs replaces them only
+  // when it quotes something else (settleCatalog). Until it has answered
+  // (`serverPromo`), no pack can be picked: checkout sends the server's amount,
+  // and the server refuses a stale one with a 409 regardless.
+  const [catalog, setCatalog] = useState<Catalog>(BUILD_CATALOG);
+  const [serverPromo, setServerPromo] = useState<PromoStatus | null>(null);
   const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState<PackKey | null>(null);
+  // The FAQ's bonus sentence: the build's answer first (the prerendered HTML
+  // says the same), then the API's own — a failed read hides it.
+  const [bonusLeft, setBonusLeft] = useState(BUILD_LAUNCH_BONUS);
+
+  useEffect(() => {
+    apiFetch<unknown>('/credits/launch-bonus')
+      .then((data) => setBonusLeft(bonusOpen(data)))
+      .catch(() => setBonusLeft(false));
+  }, []);
 
   useEffect(() => {
     if (params.get('success') === '1') {
@@ -76,22 +95,28 @@ export default function Pricing() {
   }
 
   const loadCatalog = useCallback(() => {
-    apiFetch<unknown>('/credits/packs').then((data) => { setCatalog(parseCatalog(data)); setCatalogError(false); })
+    apiFetch<unknown>('/credits/packs').then((data) => {
+      const fresh = parseCatalog(data);
+      setCatalog((shown) => settleCatalog(shown, fresh));
+      setServerPromo(fresh.promo);
+      setCatalogError(false);
+    })
       .catch(() => setCatalogError(true));
   }, []);
   useEffect(loadCatalog, [loadCatalog]);
 
   // When launch pricing ends while the page is open, the server has switched
   // to regular prices: re-read them rather than guessing client-side. No
-  // countdown is shown — just the date.
+  // countdown is shown — just the date. Timed on the server's own clock from
+  // its last answer, never the build's.
   useEffect(() => {
-    if (!catalog?.promo.active) return;
-    const skew = Date.parse(catalog.promo.server_now) - Date.now();
-    const left = Date.parse(catalog.promo.ends_at) - (Date.now() + skew);
+    if (!serverPromo?.active) return;
+    const skew = Date.parse(serverPromo.server_now) - Date.now();
+    const left = Date.parse(serverPromo.ends_at) - (Date.now() + skew);
     if (left <= 0 || left > 2_147_000_000) return;
     const id = window.setTimeout(loadCatalog, left + 1000);
     return () => window.clearTimeout(id);
-  }, [catalog, loadCatalog]);
+  }, [serverPromo, loadCatalog]);
 
   function selectPack(pack: PackKey) {
     setSelectedPack(pack);
@@ -100,7 +125,7 @@ export default function Pricing() {
   }
 
   async function checkout() {
-    if (!selectedPack || !accepted || !catalog || busy) return;
+    if (!selectedPack || !accepted || !serverPromo || busy) return;
     if (!token) {
       trackEvent('action', 'Checkout: asked to sign in');
       setModalMode('register');
@@ -132,7 +157,7 @@ export default function Pricing() {
     }
   }
 
-  const selected = selectedPack && catalog ? catalog[selectedPack] : null;
+  const selected = selectedPack ? catalog[selectedPack] : null;
   const money = (amount: number, currency: string) => new Intl.NumberFormat('en', {
     style: 'currency', currency, currencyDisplay: 'code',
   }).format(amount / 100);
@@ -141,11 +166,11 @@ export default function Pricing() {
   }).format(amount / 100);
   // Volume saving vs Starter at whatever prices currently apply.
   const cheaperThanStarter = (key: PackKey) => {
-    if (!catalog || key === 'starter') return 0;
+    if (key === 'starter') return 0;
     const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
     return Math.round((1 - per(key) / per('starter')) * 100);
   };
-  const promoEnds = catalog?.promo.active
+  const promoEnds = catalog.promo.active
     ? new Date(catalog.promo.ends_at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
     : null;
 
@@ -184,7 +209,7 @@ export default function Pricing() {
       <section className="page py-8">
         <div className="grid gap-4 md:grid-cols-3">
           {PACK_KEYS.map((key) => {
-            const pack = catalog?.[key];
+            const pack = catalog[key];
             const cheaper = cheaperThanStarter(key);
             const isSelected = selectedPack === key;
             // Builder is the one pack set apart; the others outline when chosen.
@@ -195,23 +220,23 @@ export default function Pricing() {
                 <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{PACKS[key].blurb}</p>
                 <div className="mt-6 flex flex-wrap items-end gap-x-2">
                   <span className="font-display text-5xl font-bold tabular-nums tracking-tight">
-                    {pack ? euro(pack.amount_cents, pack.currency) : '—'}
+                    {euro(pack.amount_cents, pack.currency)}
                   </span>
                   <span className="pb-2 text-sm text-subtle">one-time</span>
                 </div>
-                {pack?.launch_cents != null && (
+                {pack.launch_cents != null && (
                   <div className="mt-1 text-sm text-subtle">Launch price · {euro(pack.regular_cents, pack.currency)} after launch</div>
                 )}
                 <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
                   <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
-                    <span><strong className="text-ink">{pack?.credits ?? '—'} credits</strong>{pack ? ` · ${euro(pack.amount_cents / pack.credits, pack.currency)} per credit` : ''}</span></li>
+                    <span><strong className="text-ink">{pack.credits} credits</strong> · {euro(pack.amount_cents / pack.credits, pack.currency)} per credit</span></li>
                   {cheaper > 0 && (
                     <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>{cheaper}% cheaper per credit than Starter</span></li>
                   )}
                 </ul>
                 <button
                   onClick={() => selectPack(key)}
-                  disabled={busy !== null || !catalog}
+                  disabled={busy !== null || !serverPromo}
                   className={`${featured || isSelected ? 'btn-primary' : 'btn-outline'} btn-block mt-6`}
                 >
                   {isSelected ? <><Icon name="check" /> Selected</> : `Choose ${PACKS[key].name}`}
@@ -284,7 +309,7 @@ export default function Pricing() {
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">{t('pricing.faq.trial.q')}</summary>
-            <p className="mt-3 text-sm text-muted">{t('pricing.faq.trial.a')}</p>
+            <p className="mt-3 text-sm text-muted">{trialAnswer(t, bonusLeft)}</p>
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">What happened to the monthly plans?</summary>

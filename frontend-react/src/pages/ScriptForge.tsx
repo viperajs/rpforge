@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
+import ScriptForgeIntro from '../components/chat/ScriptForgeIntro';
 import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
@@ -457,7 +458,7 @@ export default function ScriptForge() {
                   </>
                 ) : (
                   <>
-                    <h1 className="chat-empty-title">What are we building?</h1>
+                    <h1 className="chat-empty-title">Build a FiveM script with AI</h1>
                     <p className="chat-empty-body">
                       Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
                       You can attach a screenshot of a UI to rebuild it.
@@ -503,6 +504,7 @@ export default function ScriptForge() {
                     <span className="text-subtle" aria-hidden="true">→</span>
                   </button>
                 )}
+                {!token && mode === 'build' && <ScriptForgeIntro />}
               </div>
             ) : (
               <MessageList
