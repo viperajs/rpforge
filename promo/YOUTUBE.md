@@ -461,3 +461,103 @@ this video. Test on your own dev server before going live.
 Being upfront about this is worth more than the extra click. FiveM server owners
 will find out in ten minutes anyway, and "honest about what it does" is a much
 better reputation for a paid tool than "overpromised".
+
+---
+
+# Shorts v3 — five motion-graphics Shorts (October 2026)
+
+| Short | Length | Cover | Hook (first second) |
+|---|---|---|---|
+| `shorts-v3/fix-my-script-short.mp4` | 18s | `covers-v3/fix-my-script-short.png` | a server's player count crashes 64 → 0 under a SCRIPT ERROR — "1 ERROR. 0 PLAYERS." |
+| `shorts-v3/screenshot-to-script-short.mp4` | 18s | `covers-v3/screenshot-to-script-short.png` | a camera shutter over a shop UI — "SCREENSHOT IN. SCRIPT OUT." |
+| `shorts-v3/checked-first-short.mp4` | 18s | `covers-v3/checked-first-short.png` | hazard tape over raw Lua — "WOULD YOU RUN AI CODE ON YOUR SERVER?" |
+| `shorts-v3/free-plan-short.mp4` | 18s | `covers-v3/free-plan-short.png` | a receipt printing 0.00 on every line — "PLAN IT FOR €0." |
+| `shorts-v3/six-ui-looks-short.mp4` | 18s | `covers-v3/six-ui-looks-short.png` | nine identical "AI" UI cards stamped SAME — "EVERY AI UI LOOKS LIKE THIS." |
+
+Rendered frame by frame from `tools/video/scenes/` (see `tools/video/README.md`).
+Unlike the earlier cuts these **have sound**: a synthesized sound-effects track
+(impacts, typing, a beat), no music — add a track or YouTube's **Add sound** on
+top if you want one. They're built to loop: the end card holds still for its
+last second, so the jump back to the hook reads as a cut, not a glitch.
+
+**What's on screen:** animated reconstructions of the product — the chat, the
+fix card, the plan card, the checks — not screen captures. The copy only states
+what the product does today (prices, checks, what's free); keep it that way if
+you re-cut them. Nothing is photorealistic, so the "altered or synthetic
+content" setting (meant for realistic footage) shouldn't be needed.
+
+## 1 — Fix my script
+
+**Title**
+> 1 error. 0 players. Fix your FiveM script with AI
+
+Alternates:
+- Drop the zip, paste the error: AI fixes your FiveM script
+- Paste the console error, get the fixed FiveM script back
+
+**Short description**
+```
+Drop your resource zip, paste the console error, and get the fix back as a diff — compiled and security-checked before you get it, from 1 credit. A fix that fails its checks costs nothing. rpforge.co
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #AI
+```
+
+## 2 — Screenshot → script
+
+**Title**
+> Screenshot in, FiveM script out — UI rebuilt by AI
+
+Alternates:
+- I sent a screenshot and got a full FiveM script back
+- Turn a FiveM UI screenshot into a full resource
+
+**Short description**
+```
+Attach up to 2 screenshots of a UI, say what it should do, and get a full FiveM resource with that UI rebuilt as working NUI. Screenshots cost no extra credits, and names in the picture aren't copied into your code. rpforge.co
+#FiveM #QBCore #FiveMScripts #GTARP #NUI #AI
+```
+
+## 3 — Checked before you get it
+
+**Title**
+> Would you run AI code on your FiveM server?
+
+Alternates:
+- Every AI-written FiveM script here is compiled and scanned first
+- AI FiveM scripts, checked for exploits before you get them
+
+**Short description**
+```
+Every RP Forge script is compiled with the real Lua 5.4 compiler, scanned for exploits like client-trusted money and checked for broken NUI wiring — and the report ships with it. Still won't compile after the retry? 0 credits. rpforge.co
+#FiveM #QBCore #ESX #FiveMScripts #GTARP #Lua #AI
+```
+
+## 4 — Plan it for €0
+
+**Title**
+> Plan your FiveM script with AI for €0
+
+Alternates:
+- The plan is free: describe a FiveM script, edit it, then build
+- Don't build a FiveM script before you've seen the plan
+
+**Short description**
+```
+Turn on Plan, describe the script and get a written plan — files, events, config, dependencies, even the UI look — for 0 credits. Edit it for free, then build it for 1 credit. rpforge.co
+#FiveM #ESX #QBCore #FiveMScripts #GTARP #AI
+```
+
+## 5 — Six UI looks
+
+**Title**
+> Every AI FiveM UI looks the same. Yours won't.
+
+Alternates:
+- Every AI-made FiveM UI looks the same. Not these.
+- Six real UI styles for AI-generated FiveM scripts
+- Your FiveM NUI doesn't have to look AI-made
+
+**Short description**
+```
+Generated FiveM UIs get a real design direction — Neon Esports, Clean Minimal, Tactical, Luxury, Synthwave or GTA Native — and you pick the look in the free plan before you pay. Scripts from 1 credit. rpforge.co
+#FiveM #FiveMHUD #NUI #FiveMScripts #GTARP #AI
+```

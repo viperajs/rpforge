@@ -66,6 +66,36 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
+### Петте Shorts от октомври 2026 (`promo/shorts-v3/`)
+
+Всеки е 18 s, 1080x1920, със звук от `window.SFX`, и следва структурата на
+вирусните Claude motion-graphics промптове: кука в първата секунда → kinetic
+typography, shape play, движение на камерата, смяна на цветовете, срезове в
+такт (120 bpm) → чист финален кадър (лого + rpforge.co), който се връща гладко
+в началото. Промптът на всяка сцена е в коментара в началото ѝ.
+
+| Сцена | Short | Кука (първата секунда) |
+|---|---|---|
+| `scenes/fix.html` | `fix-my-script-short.mp4` | „PLAYERS 64/64“ пада до 0 под SCRIPT ERROR → „1 ERROR. 0 PLAYERS.“ |
+| `scenes/screenshot.html` | `screenshot-to-script-short.mp4` | затвор на камера над магазинен UI → „SCREENSHOT IN. SCRIPT OUT.“ |
+| `scenes/verify.html` | `checked-first-short.mp4` | лента „опасност“ → „WOULD YOU RUN AI CODE ON YOUR SERVER?“ |
+| `scenes/plan.html` | `free-plan-short.mp4` | касова бележка, всичко по 0.00 → „PLAN IT FOR €0.“ |
+| `scenes/style.html` | `six-ui-looks-short.mp4` | девет еднакви „AI“ карти с печат SAME → „EVERY AI UI LOOKS LIKE THIS.“ |
+
+Кориците са в `promo/covers-v3/` — кадър от куката (`--still <сек>`). Всички
+наново:
+
+```bash
+for s in fix:fix-my-script screenshot:screenshot-to-script verify:checked-first \
+         plan:free-plan style:six-ui-looks; do
+  node tools/video/frames.js tools/video/scenes/${s%%:*}.html promo/shorts-v3/${s#*:}-short.mp4
+done
+```
+
+`style.html` показва шестте NUI посоки от `ai/prompts/nui_design.md` с техните
+шрифтове — `setup.sh` ги тегли заедно с тези на сайта. Звуците, добавени за
+тези клипове: `shutter`, `print`, `alarm`, `crt`, `scan`, `tick`, `rip`.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
