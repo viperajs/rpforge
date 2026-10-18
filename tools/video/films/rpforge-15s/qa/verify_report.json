@@ -1,0 +1,82 @@
+{
+ "files": [
+  {
+   "name": "fxmanifest.lua",
+   "lines": 39
+  },
+  {
+   "name": "sql/install.sql",
+   "lines": 14
+  },
+  {
+   "name": "config.lua",
+   "lines": 40
+  },
+  {
+   "name": "server/config.lua",
+   "lines": 24
+  },
+  {
+   "name": "server/main.lua",
+   "lines": 448
+  },
+  {
+   "name": "client/main.lua",
+   "lines": 270
+  },
+  {
+   "name": "html/index.html",
+   "lines": 39
+  },
+  {
+   "name": "html/style.css",
+   "lines": 66
+  },
+  {
+   "name": "html/script.js",
+   "lines": 208
+  }
+ ],
+ "report": {
+  "version": 1,
+  "framework": "qbcore",
+  "stages": [
+   {
+    "id": "validation",
+    "label": "Static validation",
+    "status": "passed",
+    "note": ""
+   },
+   {
+    "id": "lint",
+    "label": "Lint",
+    "status": "passed",
+    "tools": [
+     "Lua 5.4 compiler (lupa)",
+     "node --check"
+    ],
+    "note": "selene lint rules are not available on this server"
+   },
+   {
+    "id": "security",
+    "label": "Security rules",
+    "status": "passed",
+    "note": "8 client-reachable handler(s) analysed"
+   },
+   {
+    "id": "nui",
+    "label": "NUI wiring",
+    "status": "passed",
+    "note": ""
+   },
+   {
+    "id": "manifest",
+    "label": "Manifest & framework",
+    "status": "passed",
+    "note": ""
+   }
+  ],
+  "findings": [],
+  "validation_errors": []
+ }
+}
