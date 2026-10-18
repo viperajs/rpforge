@@ -71,10 +71,12 @@ import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
+    limit_leads, limit_lead_links,
     limit_admin_2fa, make_image_upload_limiter,
 )
 import resend_contacts
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
+import email_sender
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, FIX_ERROR_MAX_CHARS,
@@ -140,10 +142,13 @@ async def lifespan(_app):
     # Verified users → Resend contacts (off unless RESEND_SYNC_CONTACTS=1).
     contacts = (asyncio.create_task(resend_contacts.sync_loop(SessionLocal))
                 if resend_contacts.enabled() else None)
+    # Lead follow-up emails and lead retention (the emails only with LEAD_EMAILS_ENABLED=1).
+    lead_job = asyncio.create_task(_lead_email_loop())
     try:
         yield
     finally:
         sweeper.cancel()
+        lead_job.cancel()
         if contacts:
             contacts.cancel()
 
@@ -4111,6 +4116,134 @@ async def _apply_stripe_event(db: Session, event: dict) -> bool:
     return False
 
 
+# ─── Email leads ──────────────────────────────────────────────────────────────
+#
+# The public email form (components/LeadCapture.tsx): an address, and an
+# unticked box with leads.CONSENT_TEXT. Ticked → a double opt-in confirmation;
+# unticked → kept for the funnel only, never emailed. See leads.py.
+
+class LeadRequest(BaseModel):
+    email: str = Field(max_length=254)
+    consent: StrictBool = False
+    # The box's text as the page showed it: a ticked box with other words is
+    # refused (a stale bundle), so the stored consent is what the visitor read.
+    consent_text: str = Field(default="", max_length=300)
+    source: str = Field(default="/", max_length=500)
+
+
+class LeadTokenRequest(BaseModel):
+    # In the body, never a backend URL, so it can't end up in an access log.
+    token: str = Field(min_length=3, max_length=100)
+
+
+class LeadPricingRequest(BaseModel):
+    key: Optional[str] = Field(default=None, max_length=100)
+
+
+def _lead_facts() -> leads.Facts:
+    """What a lead email may quote, read from the server's config right now."""
+    def euro(cents: int) -> str:
+        return f"€{cents / 100:.2f}"
+    operator = ", ".join(v.strip() for v in (os.getenv("LEGAL_OPERATOR"), os.getenv("LEGAL_ADDRESS")) if v and v.strip())
+    return leads.Facts(
+        site=email_sender._frontend_url(),
+        packs=[(p["credits"], euro(current_price_cents(k))) for k, p in CREDIT_PACKS.items()],
+        monthly_from=euro(subscription_price_cents(SUBSCRIPTION_PLAN["min_credits"])),
+        monthly_min_credits=SUBSCRIPTION_PLAN["min_credits"],
+        standard_credits=TIERS["standard"]["credits"],
+        pro_credits=TIERS["pro"]["credits"],
+        pro_label=TIERS["pro"]["label"],
+        operator=operator,
+    )
+
+
+async def _send_lead(db: Session, lead_id: int, kind: str, now: datetime) -> bool:
+    return await leads.send_one(db, lead_id, kind, now, _lead_facts(), email_sender._frontend_url(),
+                                email_sender._base_url(), email_sender.send_lead_email)
+
+
+async def _lead_emails_once(now: Optional[datetime] = None) -> int:
+    """One pass of the lead job: retention always, the due emails when enabled."""
+    db = SessionLocal()
+    try:
+        now = now or datetime.utcnow()
+        purged = leads.purge(db, now)
+        if purged:
+            logger.info("leads.purged count=%s", purged)
+        if not leads.enabled():
+            return 0
+        return await leads.run_due(db, now, _lead_facts(), email_sender._frontend_url(),
+                                   email_sender._base_url(), email_sender.send_lead_email)
+    finally:
+        db.close()
+
+
+async def _lead_email_loop():
+    while True:
+        try:
+            await _lead_emails_once()
+        except Exception:
+            logger.exception("lead email pass failed")
+        await asyncio.sleep(leads.JOB_INTERVAL_SECONDS)
+
+
+@app.post("/leads", tags=["leads"])
+async def capture_lead(req: LeadRequest, _: None = Depends(limit_leads), db: Session = Depends(get_db)):
+    """A visitor's email from the site's form. The answer is the same whether
+    or not the address has an account or was here before; `key` lets the page
+    report a pricing view for this lead."""
+    email = normalize_email(req.email)
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if req.consent and req.consent_text != leads.CONSENT_TEXT:
+        raise HTTPException(status_code=409, detail="This page is out of date. Reload it and try again.")
+    now = datetime.utcnow()
+    captured = leads.capture(db, email, req.consent, req.source, now)
+    if captured.confirm_due:
+        await _send_lead(db, captured.lead.id, "confirm", now)
+    return {"ok": True, "key": leads.make_token("key", captured.lead), "consent": req.consent}
+
+
+@app.post("/leads/confirm", tags=["leads"])
+async def confirm_lead(req: LeadTokenRequest, _: None = Depends(limit_lead_links), db: Session = Depends(get_db)):
+    """The double opt-in link (the frontend's /email-updates page posts it)."""
+    status = leads.confirm(db, req.token, datetime.utcnow())
+    if status is None:
+        raise HTTPException(status_code=400, detail="This confirmation link is invalid or has expired.")
+    return {"status": status}
+
+
+@app.post("/leads/unsubscribe", tags=["leads"])
+async def unsubscribe_lead(req: LeadTokenRequest, _: None = Depends(limit_lead_links), db: Session = Depends(get_db)):
+    """The unsubscribe link of every lead email."""
+    if not leads.unsubscribe(db, req.token, datetime.utcnow()):
+        raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.")
+    return {"ok": True}
+
+
+@app.post("/leads/unsubscribe/one-click", tags=["leads"])
+async def unsubscribe_lead_one_click(t: str = Query(..., min_length=3, max_length=100),
+                                     _: None = Depends(limit_lead_links), db: Session = Depends(get_db)):
+    """RFC 8058 one-click unsubscribe: the mail client POSTs to the
+    List-Unsubscribe URL (the token has to be in it) with no Origin header."""
+    if not leads.unsubscribe(db, t, datetime.utcnow()):
+        raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.")
+    return {"ok": True}
+
+
+@app.post("/leads/seen-pricing", status_code=204, tags=["leads"])
+async def lead_seen_pricing(
+    req: LeadPricingRequest,
+    authorization: Optional[str] = Header(default=None),
+    _: None = Depends(limit_heartbeat),
+    db: Session = Depends(get_db),
+):
+    """The pricing page was opened: the lead the browser's key names, and a
+    signed-in account's own lead. Only the first view counts."""
+    leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization))
+    return None
+
+
 # ─── Time on site ─────────────────────────────────────────────────────────────
 
 class HeartbeatRequest(BaseModel):
@@ -4847,6 +4980,29 @@ async def admin_payments(
             "stripe_payment_intent_id": p.stripe_payment_intent_id,
         })
     return {"items": items, "has_more": len(rows) > limit}
+
+
+@app.get("/admin/leads", tags=["admin"])
+async def admin_leads(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """The email leads: the funnel's counts, then a page of leads (newest first)."""
+    rows = db.query(Lead).order_by(Lead.id.desc()).offset(offset).limit(limit).all()
+    return {
+        "funnel": leads.funnel(db),
+        "emails_enabled": leads.enabled(),
+        "items": [{
+            "id": r.id, "email": r.email, "status": r.status, "source_page": r.source_page,
+            "created_at": _iso(r.created_at), "consent_at": _iso(r.consent_at),
+            "confirmed_at": _iso(r.confirmed_at), "unsubscribed_at": _iso(r.unsubscribed_at),
+            "viewed_pricing_at": _iso(r.viewed_pricing_at), "signed_up_at": _iso(r.signed_up_at),
+            "paid_at": _iso(r.paid_at), "user_id": r.user_id, "emails_sent": r.emails_sent,
+            "last_email_at": _iso(r.last_email_at),
+        } for r in rows],
+    }
 
 
 @app.get("/admin/feedback", tags=["admin"])
