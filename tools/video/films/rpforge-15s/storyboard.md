@@ -4,38 +4,39 @@
 
 Three directions were weighed:
 
-1. **The orange block** (picked). The composer's orange send button is the one object in the film. It swallows
-   the sentence, opens into the plan card's header, becomes the highlight in the file tree, hops down the
-   checks turning each one green, and finally turns into the orange of the anvil mark. It's the brand's own
-   accent doing the product's own work, and it gives every handoff a fixed point.
-2. *Console red to green*: open on a wall of FiveM errors and clean them up. Rejected: `scenes/promo.html`
-   already does that, and it sells fear, not the product.
-3. *Words become files*: the prompt's words fly apart and land as file names. Rejected as the spine, because
-   the words don't map honestly onto files. A small trace of it survives in moment 1.
+1. **One real request, followed all the way.** (Picked.) One real benchmark prompt goes in and the real resource
+   comes out: its files, its code, its own NUI page and its real check report. Every frame is something that
+   actually exists. The orange accent is the thread: the caret, the Plan button, the selected row, the price
+   highlight, and the square that ticks the checks and becomes the mark.
+2. *Console red to green*: rejected. `scenes/promo.html` already sells fear that way.
+3. *Words become files*: rejected as the spine (the words don't map honestly onto files). Its honest version
+   survives: the plan's own file names become the file tree.
 
 **Three signature moments** (no effect names):
 
-- **The sentence goes into the button.** The whole prompt pours into the send button, and the button answers on
-  the downbeat.
-- **Nine files fall out of one bar.** The resource drops out of the Generate button one file at a time, on
-  the 16ths.
-- **The last check becomes the anvil.** The block that turned five checks green lands centre-frame as the mark.
+- **The request is the hook.** Frame 0 is the user's sentence at headline size, typing, with the money and the
+  rules in orange. Then the camera pulls back and it's a composer.
+- **The plan names the files, and the names become the resource.** Each name leaves the plan's Files line and
+  lands as a row in the tree.
+- **The last check becomes the anvil.** The square that turned five checks green flies into the mark on the drop.
 
 ## Grid
 
-128.57 BPM = **28 frames a beat** at 60 fps, a bar = 112 frames. Every cut and hit is on a whole frame
-(`timing.js` is the one source; `timing.json` is written from it).
+128.57 BPM = **28 frames a beat** at 60 fps; a bar = 112 frames. `timing.js` is the one source; `timing.json` is
+written from it plus the onsets measured in the rendered stems.
 
-## Table
+## Table (round 2)
 
 | Frames (s) | On screen | Purpose | Audio cue | Exit | Carries over |
 |---|---|---|---|---|---|
-| 0–224 (0.00–3.73) | **Frame 0 is finished:** "Describe the script." in big type, the ScriptForge composer with QBCore picked, RPForge 2.0, Plan on, and the prompt already started. The prompt types itself out (the real benchmark description). From 120 the camera pushes in on the send button "Plan · free". 196–224: the text pours into the button, which squashes. | Hook + the input: a plain sentence on a real framework. | Pad + plucked arp, no drums. Soft key ticks under the typing. Send click on 224. | The button pops on 224. | The **orange button** (screen rect at 224). |
-| 224–392 (3.73–6.53) | The button stretches into the plan card's header. The card opens: "PLAN · Free · edit it or generate it", a short summary, then Files / Events / Config options / Dependencies line by line. "Plan it. Free." comes in on the left. 364–392: "Generate · 8 credits" gets pressed. | Plans cost nothing; you see the design before paying. | Kick + bass come in on 224. Whoosh on 224. Click on 392. | The Generate button pops on 392. | The **Generate button** (orange). |
-| 392–476 (6.53–7.93) | The Generate button turns into the highlight bar of a file tree headed `qb-fishingjob/`. Nine files drop out of it every 6 frames; a big "9 files" counter and "1,148 lines" count up. "Get every file." | The whole resource, not a snippet. | Whoosh on 392. Nine rising blips. Hats come in. | The highlight slides onto `server/main.lua`. | The **highlight bar**. |
-| 476–560 (7.93–9.33) | Macro on the code: the real sell callback from `server/main.lua` scrolls in under a slow tilted camera; "Get every file." stays on. | Proof it's real code, written for qb-core. | Whoosh on 476. Claps on 2 and 4. | The code panel drops back and dims. | The highlight shrinks to a **square**. |
-| 560–728 (9.33–12.13) | "Automated checks" panel. The orange square hops down the five stages (Static validation, Lua 5.4 compile, Security rules · 8 handlers, NUI wiring, Manifest & framework); every landing turns that row's pill "passed" green (588, 602, 616, 630, 644). On 672 "No issues found" stamps in. "Checked before you get it." | Checked before you get it, with the real report. | Whoosh on 560. Five ticks, one chime on 672. Riser 672–728. | The panel falls away; the square flies to the centre. | The **square**. |
-| 728–900 (12.13–15.00) | The square opens into the RP Forge mark on the downbeat; "RP Forge" unmasks out of it; "rpforge.co" on 742; "Verify your email, get 1 free credit" on 756. The lockup keeps moving slightly to the end. | Name, URL, the one free offer. | Impact + chord on 728; the music rings out. | End card (last frame = brand still). | — |
+| 0–112 (0–1.87) | Macro: the prompt at ~50 px typing out, its key phrases in orange; "RP Forge · AI FiveM Script Generator" bottom-left. 40–96: the camera pulls back to the whole composer (QBCore, RPForge 2.0 · 8, Plan on). | Hook: who it's for and what you do. | Soft dark kick, shaker, filtered arp from frame 0; quiet keys. | Plan · free presses on 112. | The prompt text. |
+| 112–252 (1.87–4.2) | The prompt flies into the chat bubble; the composer drops away; the plan card grows out of the composer's own rect: Files / Events / Config options / Dependencies, "Generate · 8 credits". "Plan it. Free." | Plans are free; you see the design first. | The filter opens; bass in; an airy upward swish. | Generate presses on 252. | The Files line's names. |
+| 252–364 (4.2–6.07) | The names fly into a file tree; 9 rows land in their slots; "9 files" counts with them, then "1,148 lines". "Get every file." Caption: "Real RPForge 2.0 output · benchmark run, 3 Oct 2026". server/main.lua is selected. | The whole resource, and it's real output. | Drums in; downward swish; nine rising ticks. | The selected row opens into the code panel. | The selected row. |
+| 364–476 (6.07–7.93) | Flat code panel at its real line numbers (341–393); the camera pushes in on line 372 `local payout = fish.price * amount`, highlighted, annotated "Price from a server-only config". | Proof for Lua developers: the money is server-side. | A low thunk; a marker tick; a note tick. | The panel slides off. | — |
+| 476–588 (7.93–9.8) | The resource's own NUI page, live: "Fish Market", Cooler 0 / 40, five fish at their server prices with Sell buttons. "NUI included." | The in-game UI ships too, at the server's prices. | A glassy rising sweep; five row ticks; a tom fill in. | The page drops away. | — |
+| 588–784 (9.8–13.07) | "Automated checks": the orange square hops down five stages, ticking each green with accelerating rhythm; "No issues found" pops beside it. "Checked before you get it." | Checked before you get it, with the real report. | Rising bell chimes, a resolved chord; riser and snare roll 728–784. | The panel falls; the square flies to the centre. | The square. |
+| 784–900 (13.07–15) | The square opens into the mark on the downbeat; "RP Forge" unmasks; "rpforge.co"; "Start with 1 free credit". A slow push and a glow pulse on the beats. | Name, URL, the offer. | A layered impact + crash on 784; a last stab on 840 that rings out. | End card. | — |
 
-**Sound off:** the headline words alone say *Describe the script → Plan it. Free. → Get every file. → Checked
-before you get it. → RP Forge · rpforge.co*.
+**Sound off:** *RP Forge · AI FiveM Script Generator → (the request) → Plan it. Free. → Get every file. 9 files ·
+1,148 lines → Price from a server-only config → NUI included. → Checked before you get it. → RP Forge ·
+rpforge.co · Start with 1 free credit.*

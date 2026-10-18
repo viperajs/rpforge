@@ -72,44 +72,63 @@ function reverb(buf, wet = 0.18, size = 1) {
 }
 
 // ── the score ───────────────────────────────────────────────────────────
-// A minor → relative major. Bars of 112 frames. Chords: [bass midi, pad notes].
+// A minor → its relative major on the drop. Bars of 112 frames. Chords: [bass midi, pad notes].
 const CH = {
   Am9: [45, [57, 60, 64, 67, 71]],
   Fmaj9: [41, [53, 57, 60, 64, 67]],
   Cadd9: [48, [55, 60, 62, 64, 67]],
   G6: [43, [55, 59, 62, 64, 67]],
+  Dm9: [38, [53, 57, 60, 62, 64]],
   Cmaj9: [36, [60, 64, 67, 71, 74]],
 };
-// [start frame, end frame, chord]
+const K = T.act, SC = T.scenes;
+// [start frame, end frame, chord] — a change at every scene, so the loop never sits still
 const PROG = [
-  [0, 112, 'Am9'], [112, 224, 'Fmaj9'], [224, 336, 'Cadd9'], [336, 448, 'G6'],
-  [448, 560, 'Am9'], [560, 672, 'Fmaj9'], [672, 728, 'G6'], [728, 900, 'Cmaj9'],
+  [0, 112, 'Am9'], [112, 252, 'Fmaj9'], [252, 364, 'Cadd9'], [364, 476, 'G6'],
+  [476, 588, 'Am9'], [588, 700, 'Fmaj9'], [700, 784, 'G6'], [784, 900, 'Cmaj9'],
 ];
 const chordAt = f => PROG.find(([a, b]) => f >= a && f < b)[2];
 
-const K = T.act;
+// Kick: four on the floor from frame 0 (soft and dark under the hook), a break for the riser, two on the drop.
 const kicks = [];
-for (let f = T.scenes.plan[0]; f < K.clean; f += T.beatFrames) kicks.push(f);
+for (let f = 0; f < K.riser[0]; f += T.beatFrames) kicks.push(f);
 for (let f = K.logo; f < K.logo + 2 * T.beatFrames; f += T.beatFrames) kicks.push(f);
+const kickGain = f => (f < K.send ? 0.55 : 1);
 
-// Kick-driven sidechain gain (0.35 at the hit → 1 within ~a beat).
 const duck = new Float32Array(N).fill(1);
 for (const f of kicks) {
-  const s0 = f2s(f);
-  for (let i = 0; i < BEAT_S && s0 + i < N; i++) duck[s0 + i] = Math.min(duck[s0 + i], 1 - 0.65 * Math.exp(-i / (SR * 0.09)));
+  const s0 = f2s(f), depth = f < K.send ? 0.35 : 0.6;
+  for (let i = 0; i < BEAT_S && s0 + i < N; i++) duck[s0 + i] = Math.min(duck[s0 + i], 1 - depth * Math.exp(-i / (SR * 0.08)));
+}
+// The filter over the whole bed: dark under the hook, opens in 400 ms on the Plan press.
+const bedOpen = s => { const f = s / SPF; return f < K.send ? 0 : Math.min(1, (f - K.send) / 24); };
+
+// Kick: shorter tail than round 1 (less boom), its own level under the hook.
+function addKicks(m) {
+  for (const f of kicks) {
+    const s0 = f2s(f), g = kickGain(f);
+    const lp = f < K.send ? svf() : null;
+    for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) {
+      const tt = i / SR, ph = TAU * (50 * tt + 130 * (1 - Math.exp(-tt * 38)) / 38);
+      let y = 0.44 * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
+      if (lp) y = lp(y, 900, 0.7).lp;
+      add(m, s0 + i, y * g);
+    }
+  }
 }
 
 function music() {
   const m = stereo();
 
-  // Pad: four detuned saws per note, slow attack, lowpass that opens over the film.
+  // Pad: four detuned saws a note, lowpass opening over the film.
   const padF = [svf(), svf()];
   for (const [a, b, name] of PROG) {
     const notes = CH[name][1], s0 = f2s(a), len = f2s(b) - s0 + f2s(18);
     const phases = notes.map(() => [0, 0.31, 0.57, 0.83]);
+    const relLen = a >= K.logo ? N - s0 : f2s(18);
     for (let i = 0; i < len && s0 + i < N; i++) {
       const tt = i / SR, x0 = (s0 + i) / N;
-      const att = Math.min(1, tt / 0.12), rel = i > len - f2s(18) ? (len - i) / f2s(18) : 1;
+      const att = Math.min(1, tt / (a === 0 ? 0.02 : 0.12)), rel = a >= K.logo ? Math.exp(-tt / 0.9) : (i > len - relLen ? (len - i) / relLen : 1);
       let l = 0, r = 0;
       notes.forEach((n, j) => {
         const det = [-0.11, -0.04, 0.05, 0.12];
@@ -120,157 +139,185 @@ function music() {
           if (v < 2) l += s; else r += s;
         }
       });
-      const fc = 650 + 2400 * Math.pow(x0, 1.4) + (a >= K.logo ? 1800 : 0);
-      const g = 0.024 * att * rel * duck[s0 + i];
+      const fc = 500 + 900 * bedOpen(s0 + i) + 2200 * Math.pow(x0, 1.3) + (a >= K.logo ? 1500 : 0);
+      const g = 0.022 * att * rel * duck[s0 + i];
       add(m, s0 + i, padF[0](l, fc, 0.8).lp * g, padF[1](r, fc, 0.8).lp * g);
     }
   }
 
-  // Plucked arp: 16ths over the chord tones, an octave up, ping-ponged.
+  // Plucked arp: 16ths over the chord tones. Pattern changes with the scenes (files/nui/checks).
   const arpF = svf();
-  const pattern = [0, 2, 4, 1, 3, 4, 2, 1];
-  for (let f = 0, k = 0; f < T.frames - 30; f += 7, k++) {
-    if (f >= K.riser[0] && f < K.logo) continue;              // the riser owns this stretch
-    if (f >= K.logo && k % 2) continue;                       // sparser at the end
+  const PATS = { a: [0, 2, 4, 1, 3, 4, 2, 1], b: [0, 4, 2, 4, 1, 4, 3, 4], c: [4, 3, 2, 1, 4, 2, 3, 0] };
+  for (let f = 0, k = 0; f < 892; f += 7, k++) {
+    if (f >= K.riser[0] && f < K.logo) continue;
+    if (f >= K.logo && (k % 2 || f > 860)) continue;
+    const pat = f >= SC.checks[0] && f < K.logo ? PATS.c : f >= SC.files[0] && f < SC.checks[0] ? PATS.b : PATS.a;
     const notes = CH[chordAt(f)][1];
-    const n = notes[pattern[k % 8] % notes.length] + 12;
+    const n = notes[pat[k % 8] % notes.length] + 12 + (f >= SC.nui[0] && f < SC.checks[0] && k % 8 === 7 ? 12 : 0);
     const s0 = f2s(f), freq = mtof(n), pan = (k % 2 ? 0.35 : -0.35);
-    const open = 900 + 3800 * Math.min(1, f / 600);
+    const open = 600 + 900 * bedOpen(s0) + 3000 * Math.min(1, f / 600);
     let ph = 0;
-    for (let i = 0; i < SR * 0.32 && s0 + i < N; i++) {
+    for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) {
       const tt = i / SR, dt = freq / SR;
       ph += dt; ph -= Math.floor(ph);
       const s = (2 * ph - 1) - blep(ph, dt);
       const y = arpF(s, open * env(tt, 0.001, 0.06) + 300, 0.9).lp;
-      const g = 0.15 * env(tt, 0.002, 0.11) * (f < T.scenes.plan[0] ? 1.1 : 1) * (0.55 + 0.45 * duck[s0 + i]);
+      const g = 0.14 * env(tt, 0.002, 0.11) * (0.55 + 0.45 * duck[s0 + i]);
       add(m, s0 + i, y * g * (1 - pan), y * g * (1 + pan));
     }
   }
 
-  // Bass: 8ths on the root from the drop of the drums, saw through a lowpass, ducked.
+  // Bass: 8ths on the root from the Plan press, ducked under the kick so the low end stays clean.
   const bassF = svf();
-  for (let f = T.scenes.plan[0]; f < K.clean + 56; f += 14) {
-    if (f >= K.riser[0] + 28) break;
+  for (let f = K.send; f < K.riser[0]; f += 14) {
     const root = CH[chordAt(f)][0], s0 = f2s(f), freq = mtof(root);
     let ph = 0;
     for (let i = 0; i < 14 * SPF && s0 + i < N; i++) {
       const tt = i / SR, dt = freq / SR; ph += dt; ph -= Math.floor(ph);
-      const s = (2 * ph - 1) - blep(ph, dt) + 0.6 * Math.sin(TAU * ph);
-      const y = bassF(s, 380 + 900 * env(tt, 0.002, 0.05), 1.1).lp;
-      add(m, s0 + i, y * 0.15 * env(tt, 0.003, 0.16) * duck[s0 + i]);
+      const s = (2 * ph - 1) - blep(ph, dt) + 0.5 * Math.sin(TAU * ph);
+      const y = bassF(s, 320 + 900 * env(tt, 0.002, 0.05), 1.0).lp;
+      add(m, s0 + i, y * 0.13 * env(tt, 0.003, 0.14) * Math.pow(duck[s0 + i], 1.5));
     }
   }
-  // Final low C under the drop, long.
+  // Under the drop: one low C (65.4 Hz, the boom is tuned to it), long.
   { const s0 = f2s(K.logo), freq = mtof(36); let ph = 0;
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR; ph += freq / SR;
-      add(m, s0 + i, Math.sin(TAU * ph) * 0.16 * env(tt, 0.004, 1.1) * duck[s0 + i]); } }
+      add(m, s0 + i, Math.sin(TAU * ph) * 0.12 * env(tt, 0.004, 0.9)); } }
 
-  // Kick.
-  for (const f of kicks) {
-    const s0 = f2s(f);
-    for (let i = 0; i < SR * 0.4 && s0 + i < N; i++) {
-      const tt = i / SR, ph = TAU * (46 * tt + 120 * (1 - Math.exp(-tt * 32)) / 32);
-      add(m, s0 + i, 0.42 * Math.sin(ph) * env(tt, 0.0015, 0.13) + 0.08 * rnd() * env(tt, 0.0005, 0.004));
+  addKicks(m);
+  // Shaker (air) under the hook and the plan: soft 16ths, so the top end isn't empty.
+  const shF = svf();
+  for (let f = 0, k = 0; f < SC.files[0]; f += 7, k++) {
+    const s0 = f2s(f), acc = k % 2 ? 0.5 : 0.85;
+    for (let i = 0; i < SR * 0.06 && s0 + i < N; i++) {
+      const tt = i / SR, y = shF(rnd(), 7000, 0.7).hp;
+      add(m, s0 + i, y * 0.035 * acc * env(tt, 0.004, 0.02), y * 0.04 * acc * env(tt, 0.004, 0.02));
     }
   }
-  // Clap on 2 and 4 from the code scene to the clean stamp.
+  // Clap on 2 and 4 once the build starts.
   const clapF = svf();
-  for (let f = K.codeIn + 28; f < K.clean; f += 56) {
+  for (let f = K.generatePress + 28; f < K.riser[0]; f += 56) {
     const s0 = f2s(f);
     for (let i = 0; i < SR * 0.25 && s0 + i < N; i++) {
       const tt = i / SR;
       const burst = env(tt, 0.0005, 0.006) + 0.8 * env(tt - 0.011, 0.0005, 0.006) + 0.7 * env(tt - 0.022, 0.0005, 0.05);
       const y = clapF(rnd(), 1500, 1.2).bp;
-      add(m, s0 + i, y * burst * 0.33, y * burst * 0.3);
+      add(m, s0 + i, y * burst * 0.3, y * burst * 0.27);
     }
   }
-  // Hats: offbeat 8ths from the files scene, 16ths in the checks.
+  // Hats: offbeat 8ths from the build, 16ths from the NUI on.
   const hatF = svf();
-  for (let f = T.scenes.files[0] + 14; f < K.riser[0]; f += (f >= T.scenes.checks[0] ? 7 : 28)) {
-    const s0 = f2s(f), acc = (f - T.scenes.files[0]) % 28 === 14 ? 1 : 0.55;
+  for (let f = K.generatePress + 14; f < K.riser[0]; f += (f >= SC.nui[0] ? 7 : 28)) {
+    const s0 = f2s(f), off = (f - K.generatePress) % 28 === 14, acc = off ? 1 : 0.5;
     for (let i = 0; i < SR * 0.05 && s0 + i < N; i++) {
       const tt = i / SR, y = hatF(rnd(), 9000, 0.8).hp;
-      add(m, s0 + i, y * 0.07 * acc * env(tt, 0.0003, 0.012), y * 0.08 * acc * env(tt, 0.0003, 0.012));
+      add(m, s0 + i, y * 0.075 * acc * env(tt, 0.0003, 0.013), y * 0.085 * acc * env(tt, 0.0003, 0.013));
     }
+  }
+  // Fills: a short tom run into the NUI and into the checks.
+  const tomF = svf();
+  for (const [f0, notes] of [[SC.nui[0] - 14, [52, 48, 45]], [SC.checks[0] - 14, [55, 52, 48]]]) {
+    notes.forEach((n, j) => { const s0 = f2s(f0 + j * 4.67), fr = mtof(n);
+      for (let i = 0; i < SR * 0.18 && s0 + i < N; i++) { const tt = i / SR;
+        const y = 0.3 * Math.sin(TAU * fr * tt * (1 + 0.5 * Math.exp(-tt * 30))) * env(tt, 0.001, 0.07) + 0.06 * tomF(rnd(), 2000, 1).bp * env(tt, 0.0005, 0.02);
+        add(m, s0 + i, y); } });
   }
   // Riser into the drop: noise through a rising band-pass + a snare roll that speeds up.
   const riseF = svf();
   { const s0 = f2s(K.riser[0]), len = f2s(K.riser[1]) - s0;
-    for (let i = 0; i < len; i++) {
-      const p = i / len, y = riseF(rnd(), 400 + 7000 * p * p, 2).bp;
-      add(m, s0 + i, y * 0.16 * p * p, y * 0.16 * p * p);
-    }
+    for (let i = 0; i < len; i++) { const p = i / len, y = riseF(rnd(), 400 + 7000 * p * p, 2).bp; add(m, s0 + i, y * 0.15 * p * p); }
     const snF = svf();
-    for (const f of [672, 686, 700, 707, 714, 717.5, 721, 724.5]) {
-      const a = f2s(f);
+    for (const f of [728, 742, 756, 763, 770, 773.5, 777, 780.5]) {
+      const a = f2s(f), p = (f - 728) / 56;
       for (let i = 0; i < SR * 0.12 && a + i < f2s(K.logo); i++) {
         const tt = i / SR, y = snF(rnd(), 2200, 0.9).bp;
-        const p = (f - 672) / 56;
         add(m, a + i, (y * 0.5 + 0.25 * Math.sin(TAU * 190 * tt)) * env(tt, 0.0005, 0.04) * (0.12 + 0.2 * p));
       }
     }
   }
-  // Crash on the drop: long, high-passed noise.
-  const crF = svf();
-  { const s0 = f2s(K.logo);
-    for (let i = 0; s0 + i < N; i++) {
-      const tt = i / SR, y = crF(rnd(), 6500, 0.6).hp;
-      add(m, s0 + i, y * 0.09 * env(tt, 0.001, 0.9), crF(rnd(), 6500, 0.6).hp * 0.09 * env(tt, 0.001, 0.9));
-    }
+  // Crash on the drop, and a last stab + crash on beat 30 that rings out to the end.
+  const crF = [svf(), svf()];
+  for (const [f, g, d] of [[K.logo, 0.085, 0.8], [840, 0.05, 0.5]]) {
+    const s0 = f2s(f);
+    for (let i = 0; s0 + i < N; i++) { const tt = i / SR, e = g * env(tt, 0.001, d);
+      add(m, s0 + i, crF[0](rnd(), 6500, 0.6).hp * e, crF[1](rnd(), 6500, 0.6).hp * e); }
   }
+  { const s0 = f2s(840); const notes = [48, 55, 60, 64, 67, 71]; const ph = notes.map(() => 0); const F = svf();
+    for (let i = 0; s0 + i < N; i++) { const tt = i / SR; let y = 0;
+      notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
+      const v = F(y, 2400 * env(tt, 0.002, 0.25) + 400, 0.8).lp * 0.03 * env(tt, 0.003, 0.45); add(m, s0 + i, v); } }
 
   reverb(m, 0.22, 1.1);
-  // Tail fade over the last 0.25 s so the file ends clean.
-  const fade = Math.round(0.25 * SR);
+  // A 30 Hz high-pass on the bus keeps the sub from piling up under the kick.
+  for (const ch of ['L', 'R']) { const F = svf(); const x = m[ch]; for (let i = 0; i < N; i++) x[i] = F(x[i], 30, 0.7).hp; }
+  const fade = Math.round(0.15 * SR);
   for (let i = 0; i < fade; i++) { const g = i / fade; m.L[N - 1 - i] *= g; m.R[N - 1 - i] *= g; }
   return m;
 }
 
-// ── effects: only for things that happen on screen ──────────────────────
-function sfx(whooshes = true) {
+// ── effects: only for things that happen on screen, each in its own range ──
+function sfx(transitions = true) {
   const s = stereo();
+  // every voice ends with a 40 ms fade, so nothing stops mid-waveform
   const voice = (f, len, fn, pan = 0) => {
-    const s0 = f2s(f);
-    for (let i = 0; i < len * SR && s0 + i < N; i++) {
-      const y = fn(i / SR); add(s, s0 + i, y * (1 - pan), y * (1 + pan));
+    const s0 = f2s(f), n = Math.round(len * SR), fo = Math.round(0.04 * SR);
+    for (let i = 0; i < n && s0 + i < N; i++) {
+      const y = fn(i / SR) * (i > n - fo ? (n - i) / fo : 1); add(s, s0 + i, y * (1 - pan), y * (1 + pan));
     }
   };
-  // Keys: one tick roughly every 3–5 frames while the prompt types (seeded jitter).
-  const keyF = svf();
+  // Keys: softer than round 1 and low-passed, one tick every 3–5 frames while the prompt types.
+  const keyF = svf(), keyLP = svf();
   for (let f = K.typeStart + 2; f < K.typeEnd; ) {
-    voice(f, 0.03, tt => keyF(rnd(), 5200, 1.4).bp * 0.11 * env(tt, 0.0003, 0.004)
-      + 0.025 * Math.sin(TAU * 3100 * tt) * env(tt, 0.0003, 0.003), rnd() * 0.3);
-    f += 3 + Math.floor((rnd() + 1) * 1.2);
+    voice(f, 0.03, tt => keyLP(keyF(rnd(), 4200, 1.4).bp, 9000, 0.7).lp * 0.07 * env(tt, 0.0003, 0.004)
+      + 0.015 * Math.sin(TAU * 2600 * tt) * env(tt, 0.0003, 0.003), rnd() * 0.3);
+    f += 2 + Math.floor((rnd() + 1) * 1.2);
   }
-  // Button presses: a dry click + a short body.
-  const click = f => voice(f, 0.12, tt => 0.32 * Math.sin(TAU * 1250 * tt) * env(tt, 0.0004, 0.012)
-    + 0.2 * Math.sin(TAU * (520 - 1800 * tt) * tt) * env(tt, 0.001, 0.03) + 0.06 * rnd() * env(tt, 0.0002, 0.002));
+  // Button presses: 6 dB lower than round 1, a short soft-clipped transient + body.
+  const click = f => voice(f, 0.1, tt => Math.tanh(1.6 * (0.16 * Math.sin(TAU * 1250 * tt) * env(tt, 0.0006, 0.01)
+    + 0.1 * Math.sin(TAU * (520 - 1800 * tt) * tt) * env(tt, 0.001, 0.025))) * 0.6);
   click(K.send); click(K.generatePress);
-  // One soft whoosh per scene change, peaking on the cut.
-  for (const f of whooshes ? T.whooshes : []) {
-    const F = svf(), len = 0.42, pre = 0.26;
-    voice(f - pre * T.fps, len, tt => {
-      const p = tt / len, a = Math.sin(Math.PI * Math.min(1, tt / (pre * 2))) ** 2;
-      return F(rnd(), 500 + 2600 * Math.sin(Math.PI * p), 1.6).bp * 0.24 * a;
-    });
+  if (transitions) {
+    // 112 — plan: an airy swish upward as the card grows out of the composer
+    { const F = svf(); voice(K.send - 6, 0.4, tt => { const p = tt / 0.4; return F(rnd(), 1200 + 4000 * p, 1.4).bp * 0.16 * Math.sin(Math.PI * p) ** 2; }); }
+    // 252 — files: a downward swish as the names leave the plan
+    { const F = svf(); voice(K.generatePress - 4, 0.36, tt => { const p = tt / 0.36; return F(rnd(), 3600 - 2600 * p, 1.6).bp * 0.15 * Math.sin(Math.PI * p) ** 2; }); }
+    // 364 — code: a low thunk as the row opens into the panel
+    voice(K.codeIn, 0.3, tt => 0.32 * Math.sin(TAU * (95 * tt + 60 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.07)
+      + 0.05 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.01));
+    // 476 — NUI: a glassy rising sweep into the panel landing
+    { const F = svf(); voice(K.nuiIn, 0.42, tt => { const p = tt / 0.42; return (F(rnd(), 2000 + 5000 * p, 3).bp * 0.12 + 0.03 * Math.sin(TAU * (1500 + 1500 * p) * tt)) * Math.sin(Math.PI * p) ** 1.5; }); }
+    voice(K.nuiLand, 0.12, tt => 0.08 * Math.sin(TAU * 880 * tt) * env(tt, 0.001, 0.03));
+    // 588 — checks: a soft swoosh as the panel rises
+    { const F = svf(); voice(K.checksIn - 8, 0.38, tt => { const p = tt / 0.38; return F(rnd(), 900 + 1800 * Math.sin(Math.PI * p), 1.2).bp * 0.15 * Math.sin(Math.PI * p) ** 2; }); }
+    // 754–784 — the square flies to the mark: a rising whoosh that ends on the drop
+    { const F = svf(), len = (K.logo - K.fly[0]) / T.fps; voice(K.fly[0], len, tt => { const p = tt / len; return F(rnd(), 600 + 5000 * p * p, 1.8).bp * 0.17 * p * p; }); }
   }
-  // Nine file blips, rising pentatonic, high-mid so they sit above the arp.
+  // Price highlight: a dry marker tick.
+  voice(K.priceMark, 0.06, tt => 0.08 * Math.sin(TAU * 2100 * tt) * env(tt, 0.0005, 0.012));
+  voice(K.priceNote, 0.12, tt => 0.07 * (Math.sin(TAU * 1568 * tt) + 0.4 * Math.sin(TAU * 2352 * tt)) * env(tt, 0.001, 0.04));
+  // Nine file ticks as the rows land, rising pentatonic.
   const penta = [0, 2, 4, 7, 9, 12, 14, 16, 19];
-  K.fileDrops.forEach((f, n) => {
+  K.fileLand.forEach((f, n) => {
     const fr = 1320 * 2 ** (penta[n] / 12);
     voice(f, 0.14, tt => 0.1 * (Math.sin(TAU * fr * tt) + 0.25 * Math.sin(TAU * 2 * fr * tt)) * env(tt, 0.001, 0.035), n % 2 ? 0.25 : -0.25);
   });
-  // Check ticks: glassy, 2.6 kHz with a fifth on top.
-  for (const f of K.checks) voice(f, 0.25, tt => 0.11 * (Math.sin(TAU * 2637 * tt) + 0.5 * Math.sin(TAU * 3951 * tt)) * env(tt, 0.0008, 0.06));
-  // Clean stamp: a three-note bell.
-  voice(K.clean, 1.1, tt => [1568, 1976, 2637].reduce((a, fr, i) =>
-    a + (tt > i * 0.045 ? 0.07 * Math.sin(TAU * fr * (tt - i * 0.045)) * env(tt - i * 0.045, 0.002, 0.28) : 0), 0));
-  // Logo impact: a low thump and a breath of air.
-  const airF = svf();
-  voice(K.logo, 1.4, tt => 0.5 * Math.sin(TAU * (38 * tt + 70 * (1 - Math.exp(-tt * 18)) / 18)) * env(tt, 0.002, 0.32)
-    + airF(rnd(), 3500, 0.7).bp * 0.05 * env(tt, 0.004, 0.25));
-  // URL and call to action: two quiet ticks as they land.
-  for (const f of [K.url, K.cta]) voice(f, 0.08, tt => 0.06 * Math.sin(TAU * 1760 * tt) * env(tt, 0.0005, 0.02));
+  // NUI rows: five quiet ticks, low-mid.
+  K.nuiRows.forEach((f, n) => voice(f, 0.08, tt => 0.05 * Math.sin(TAU * (660 + 60 * n) * tt) * env(tt, 0.001, 0.02)));
+  // Check chimes: bell partials, pitch rising with each check.
+  const bell = [0, 2, 4, 7, 9];
+  K.checks.forEach((f, n) => { const fr = 1760 * 2 ** (bell[n] / 12);
+    voice(f, 0.4, tt => 0.06 * (Math.sin(TAU * fr * tt) * env(tt, 0.001, 0.12) + 0.45 * Math.sin(TAU * fr * 2.76 * tt) * env(tt, 0.001, 0.05) + 0.25 * Math.sin(TAU * fr * 5.4 * tt) * env(tt, 0.001, 0.025))); });
+  // No issues found: a resolved three-note chord.
+  voice(K.clean, 1.1, tt => [1568, 1976, 2349].reduce((a, fr, i) =>
+    a + (tt > i * 0.04 ? 0.06 * Math.sin(TAU * fr * (tt - i * 0.04)) * env(tt - i * 0.04, 0.002, 0.3) : 0), 0));
+  // Logo impact, layered: a 60–120 Hz punch, a 1–4 kHz transient for small speakers, a sub tail tuned to the drop's low C.
+  const trF = svf(), hp = svf();
+  voice(K.logo, 1.2, tt => 0.32 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
+    + trF(rnd(), 2400, 0.8).bp * 0.22 * env(tt, 0.0004, 0.018)
+    + hp(0.16 * Math.sin(TAU * 65.4 * tt) * env(tt, 0.01, 0.5), 35, 0.7).hp);
+  // URL and offer: two bright ticks, up where the music isn't.
+  voice(K.url, 0.1, tt => 0.09 * Math.sin(TAU * 2637 * tt) * env(tt, 0.0005, 0.025));
+  voice(K.cta, 0.1, tt => 0.11 * Math.sin(TAU * 3520 * tt) * env(tt, 0.0005, 0.025));
   return s;
 }
 
@@ -286,7 +333,9 @@ function writeWav(file, buf) {
 
 writeWav(path.join(OUT, 'music.wav'), music());
 writeWav(path.join(OUT, 'sfx.wav'), sfx());
-// The event hits alone, for measuring sync (a whoosh's rise would mask the click under it).
+// The event hits alone, for measuring sync (a transition swell would mask the click under it).
 writeWav(path.join(OUT, 'sfx-events.wav'), sfx(false));
-fs.writeFileSync(path.join(OUT, 'cues.json'), JSON.stringify({ kicks, whooshes: T.whooshes, act: T.act }, null, 1));
+// The kick alone, for measuring the beat grid.
+{ const k = stereo(); addKicks(k); writeWav(path.join(OUT, 'kick.wav'), k); }
+fs.writeFileSync(path.join(OUT, 'cues.json'), JSON.stringify({ kicks, transitions: T.transitions, act: T.act }, null, 1));
 console.log(`stems: ${OUT}/music.wav, ${OUT}/sfx.wav (${T.duration}s @ ${SR} Hz)`);

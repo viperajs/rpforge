@@ -11,6 +11,7 @@ def load(path):
     return np.frombuffer(raw, np.float32)
 
 def onsets(x, lo, hi, thresh, min_gap_s=0.09):
+    x = np.concatenate([np.zeros(2048, np.float32), x])   # so an onset at sample 0 has silence before it
     """Spectral-flux onsets in a band, 4 ms hop. Returns times in seconds."""
     sr, hop, win = 48000, 192, 1024
     n = (len(x) - win) // hop
@@ -21,10 +22,10 @@ def onsets(x, lo, hi, thresh, min_gap_s=0.09):
     out, last = [], -1e9
     for i in range(1, n - 1):
         if flux[i] > thresh and flux[i] >= flux[i-1] and flux[i] >= flux[i+1] and (i - last) * hop / sr > min_gap_s:
-            out.append((i * hop + win / 2) / sr); last = i
+            out.append((i * hop + win / 2 - 2048) / sr); last = i
     return out
 
-music, sfx = load('out/music.wav'), load('out/sfx-events.wav')
+music, sfx = load('out/kick.wav'), load('out/sfx-events.wav')
 kicks = onsets(music, 30, 120, 0.25)
 hits = onsets(sfx, 600, 6000, 0.12, 0.05)
 cues = json.load(open('out/cues.json'))
@@ -37,11 +38,11 @@ def match(planned, found):
     return rows
 k = match(cues['kicks'], kicks)
 a = T['act']
-events = sorted(set([a['send'], a['generatePress'], *a['fileDrops'], *a['checks'], a['clean'], a['url'], a['cta']]))
+events = sorted(set([a['send'], a['generatePress'], *a['fileLand'], a['priceMark'], *a['checks'], a['clean'], a['url'], a['cta']]))
 e = match(events, hits)
 out = {
     'fps': FPS, 'frames': T['frames'], 'duration_s': T['duration'], 'bpm': round(T['bpm'], 3), 'beat_frames': T['beatFrames'],
-    'beats': T['beats'], 'drop_frame': a['logo'], 'scenes': T['scenes'], 'actions': a, 'whooshes': T['whooshes'],
+    'beats': T['beats'], 'drop_frame': a['logo'], 'scenes': T['scenes'], 'actions': a, 'transitions': T['transitions'],
     'voice': None,
     'detected': {'kicks': k, 'sfx_hits': e,
                  'max_kick_off_frames': max(abs(r['off_frames']) for r in k),

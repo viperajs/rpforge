@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Fishing</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="panel" class="panel hidden">
+        <header class="panel-header">
+            <h1 id="panel-title">Fish Market</h1>
+            <button id="btn-close" class="btn-close" type="button">&times;</button>
+        </header>
+
+        <section id="view-market" class="view hidden">
+            <p id="market-hold" class="muted"></p>
+            <table class="fish-table">
+                <thead>
+                    <tr><th>Fish</th><th>Price</th><th>Owned</th><th>Amount</th><th></th></tr>
+                </thead>
+                <tbody id="market-rows"></tbody>
+            </table>
+        </section>
+
+        <section id="view-rental" class="view hidden">
+            <p id="rental-status"></p>
+            <p id="rental-deposit" class="muted"></p>
+            <div class="actions">
+                <button id="btn-rent" class="btn" type="button">Rent boat</button>
+                <button id="btn-return" class="btn" type="button">Return boat</button>
+                <button id="btn-claim" class="btn" type="button">Claim deposit</button>
+            </div>
+        </section>
+
+        <p id="message" class="message"></p>
+    </div>
+    <script src="script.js"></script>
+</body>
+</html>

@@ -2,99 +2,215 @@
   "_note": "Every word on screen traces to one entry here. 'source' is a repo path (the live site rpforge.co is built from it); 'sentence' is the exact text there.",
   "claims": [
     {
-      "id": "describe",
-      "on_screen": ["Describe the script."],
-      "sentence": "Describe a script in plain English. Get a working QBCore, ESX or Qbox resource — validated and ready to deploy.",
-      "source": "frontend-react/src/lib/i18n.tsx:52",
+      "id": "category",
+      "on_screen": [
+        "RP Forge",
+        "AI FiveM Script Generator"
+      ],
+      "sentence": "<title>RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox</title>",
+      "source": "frontend-react/index.html:20 (also src/lib/seo.ts:108)",
       "url": "https://www.rpforge.co/"
     },
     {
+      "id": "prompt",
+      "on_screen": [
+        "Fishing job: rent a boat at the pier for $500 (returned on boat return), fish at three configurable spots with an ox_lib skill check, and sell fish at the fish market. Fish prices are defined on the server only."
+      ],
+      "sentence": "\"description\": \"Fishing job: rent a boat at the pier for $500 (returned on boat return), fish at three configurable spots with an ox_lib skill check, and sell fish at the fish market. Fish prices are defined on the server only.\"",
+      "source": "benchmarks/tasks.jsonl:4 (also landingPages.ts:301)",
+      "url": "https://www.rpforge.co/qbcore-script-generator"
+    },
+    {
       "id": "frameworks",
-      "on_screen": ["QBCore", "ESX", "Qbox"],
+      "on_screen": [
+        "QBCore",
+        "ESX",
+        "Qbox"
+      ],
       "sentence": "RP Forge writes complete resources for QBCore, ESX, Qbox or Standalone — checked automatically",
       "source": "frontend-react/src/pages/Home.tsx:117",
       "url": "https://www.rpforge.co/"
     },
     {
+      "id": "ui_labels",
+      "on_screen": [
+        "Framework",
+        "Standard 1",
+        "Advanced 4",
+        "Generate",
+        "Convert",
+        "Fix",
+        "Edit"
+      ],
+      "sentence": "\"standard\": {... \"credits\": 1, \"label\": \"Standard\"}, \"advanced\": {... \"credits\": 4 ...}; the composer's mode toggle Generate / Convert / Fix; the plan card's Edit button",
+      "source": "backend/model_tiers.py:88-89; components/chat/Composer.tsx (mode toggle, 'Framework' label); components/chat/MessageList.tsx:223 (Edit)",
+      "url": "https://www.rpforge.co/scriptforge",
+      "note": "The real composer shows a coin icon before each tier's number; the film shows the number alone."
+    },
+    {
+      "id": "price_pro",
+      "on_screen": [
+        "RPForge 2.0",
+        "Generate · 8 credits"
+      ],
+      "sentence": "\"pro\": {\"model\": \"claude-opus-5-5\", \"credits\": 8, \"label\": \"RPForge 2.0\", ...}",
+      "source": "backend/model_tiers.py:90 (the plan card's 'Generate · N credits' label: components/chat/MessageList.tsx generateLabel / Composer.tsx:200)",
+      "url": "https://www.rpforge.co/pricing"
+    },
+    {
       "id": "plan_free",
-      "on_screen": ["Plan it. Free.", "Plan · free", "Plan", "Free · edit it or generate it"],
+      "on_screen": [
+        "Plan it. Free.",
+        "Plan · free",
+        "Plan",
+        "Free · edit it or generate it"
+      ],
       "sentence": "Plans are free. You only pay when you build or convert.",
-      "source": "frontend-react/src/lib/i18n.tsx:105 (labels: components/chat/Composer.tsx:198, components/chat/MessageList.tsx:175)",
+      "source": "frontend-react/src/lib/i18n.tsx:105 (labels: components/chat/Composer.tsx:199 'Plan · free', components/chat/MessageList.tsx:176 'Free · edit it or generate it')",
       "url": "https://www.rpforge.co/scriptforge"
     },
     {
       "id": "plan_contents",
-      "on_screen": ["Files:", "Events:", "Config options:", "Dependencies:"],
+      "on_screen": [
+        "Files:",
+        "Events:",
+        "Config options:",
+        "Dependencies:"
+      ],
       "sentence": "Turn on Plan and you first get a free plan: the files, events, config options and dependencies the script will have.",
       "source": "frontend-react/src/lib/landingPages.ts:274",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
-      "id": "price_pro",
-      "on_screen": ["RPForge 2.0", "Generate · 8 credits"],
-      "sentence": "\"pro\": {\"model\": \"claude-opus-5-5\", \"credits\": 8, \"label\": \"RPForge 2.0\", ...}",
-      "source": "backend/model_tiers.py:90 (button label: components/chat/Composer.tsx:199)",
-      "url": "https://www.rpforge.co/pricing"
+      "id": "plan_lines",
+      "on_screen": [
+        "qb-fishingjob:server:rent, :sell, :returnBoat …",
+        "Config.Spots, Config.SkillCheck, ServerConfig.Fish …",
+        "qb-core, oxmysql, ox_lib, /onesync"
+      ],
+      "sentence": "CreateCallback('qb-fishingjob:server:rent' … 'sell' … 'returnBoat'; Config.Spots, Config.SkillCheck, ServerConfig.Fish; dependencies { 'qb-core', 'oxmysql', 'ox_lib', '/onesync' }",
+      "source": "benchmarks/results/2026-10-03-after-fixes/raw/qb-fishing-job/rpforge-2.0.final.txt (fxmanifest.lua, server/main.lua, config.lua, server/config.lua)",
+      "url": "https://www.rpforge.co/qbcore-script-generator",
+      "note": "The Events line names the resource's server callbacks (CreateCallback). The Dependencies line is the manifest's dependencies block in full."
     },
     {
       "id": "every_file",
-      "on_screen": ["Get every file."],
+      "on_screen": [
+        "Get every file."
+      ],
       "sentence": "Describe a QBCore resource in plain English and get every file: fxmanifest, client, server, config and NUI, written for qb-core and checked before you get it.",
       "source": "frontend-react/src/lib/landingPages.ts:264",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
       "id": "this_run_files",
-      "on_screen": ["9 files", "1,148 lines", "fxmanifest.lua", "sql/install.sql", "config.lua", "server/config.lua", "server/main.lua", "client/main.lua", "html/index.html", "html/style.css", "html/script.js", "qb-fishingjob"],
+      "on_screen": [
+        "9 files",
+        "1,148 lines",
+        "qb-fishingjob/",
+        "fxmanifest.lua 39",
+        "sql/install.sql 14",
+        "config.lua 40",
+        "server/config.lua 24",
+        "server/main.lua 448",
+        "client/main.lua 270",
+        "html/index.html 39",
+        "html/style.css 66",
+        "html/script.js 208"
+      ],
       "sentence": "parse_script_output → [fxmanifest.lua 39, sql/install.sql 14, config.lua 40, server/config.lua 24, server/main.lua 448, client/main.lua 270, html/index.html 39, html/style.css 66, html/script.js 208] = 1148 lines",
       "source": "benchmarks/results/2026-10-03-after-fixes/raw/qb-fishing-job/rpforge-2.0.final.txt, parsed by backend/ai_generator.parse_script_output (qa/verify_report.json)",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
-      "id": "prompt",
-      "on_screen": ["Fishing job: rent a boat at the pier for $500 (returned on boat return), fish at three configurable spots with an ox_lib skill check, and sell fish at the fish market. Fish prices are defined on the server only."],
-      "sentence": "\"description\": \"Fishing job: rent a boat at the pier for $500 (returned on boat return), fish at three configurable spots with an ox_lib skill check, and sell fish at the fish market. Fish prices are defined on the server only.\"",
-      "source": "benchmarks/tasks.jsonl:4 (also landingPages.ts:301)",
+      "id": "real_output_caption",
+      "on_screen": [
+        "Real RPForge 2.0 output · benchmark run, 3 Oct 2026"
+      ],
+      "sentence": "Real output of the RPForge 2.0 tier, from our benchmark run of 2026-10-03, where the same description went through the production ScriptForge pipeline.",
+      "source": "frontend-react/src/lib/landingPages.ts:256,307 (BENCHMARK_NOTE + the QBCore example caption)",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
       "id": "code",
-      "on_screen": ["server/main.lua — the sell callback, verbatim"],
+      "on_screen": [
+        "server/main.lua — the sell callback, verbatim"
+      ],
       "sentence": "QBCore.Functions.CreateCallback('qb-fishingjob:server:sell', function(source, cb, key, amount) …",
       "source": "frontend-react/src/lib/landingPages.ts:60 (QBCORE_SELL, verbatim from the benchmark output)",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
-      "id": "plan_lines",
-      "on_screen": ["qb-fishingjob:server:rent", "qb-fishingjob:server:sell", "qb-fishingjob:server:returnBoat", "Config.Spots", "Config.SkillCheck", "ServerConfig.Fish", "qb-core", "oxmysql", "ox_lib"],
-      "sentence": "CreateCallback('qb-fishingjob:server:rent' … 'sell' … 'returnBoat'; Config.Spots, Config.SkillCheck, ServerConfig.Fish; dependencies { 'qb-core', 'oxmysql', 'ox_lib', '/onesync' }",
-      "source": "benchmarks/results/2026-10-03-after-fixes/raw/qb-fishing-job/rpforge-2.0.final.txt (fxmanifest.lua, server/main.lua, config.lua, server/config.lua)",
+      "id": "price_note",
+      "on_screen": [
+        "Price from a server-only config",
+        "local payout = fish.price * amount"
+      ],
+      "sentence": "the price comes from a server-only config",
+      "source": "frontend-react/src/lib/landingPages.ts:309; the line is server/main.lua:372 of the run, fish = FishByKey[key] built from ServerConfig.Fish in server/config.lua",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
+      "id": "nui",
+      "on_screen": [
+        "NUI included.",
+        "html/index.html · its own page, with the server's prices",
+        "Fish Market",
+        "Cooler: 0 / 40",
+        "Mackerel $30",
+        "Sea Bass $55",
+        "Tuna $120",
+        "Swordfish $250",
+        "Small Shark $450",
+        "Sell"
+      ],
+      "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 }",
+      "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua:611 sends — SendNUIMessage({action='open', mode='market', data=buildMarket(cid)}) — for a character with nothing in the cooler (server/main.lua:225-237)",
+      "url": "https://www.rpforge.co/",
+      "note": "Rendered in Chromium, not in-game; Arial is not installed in the render container, so the page's Arial falls back to a metric-compatible sans."
+    },
+    {
       "id": "checked",
-      "on_screen": ["Checked before you get it."],
+      "on_screen": [
+        "Checked before you get it."
+      ],
       "sentence": "Checked before you get it",
       "source": "frontend-react/src/lib/landingPages.ts:291 and components/chat/ScriptForgeIntro.tsx:18 (heading)",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
       "id": "check_stages",
-      "on_screen": ["Automated checks", "Static validation", "Lua 5.4 compile", "Security rules", "NUI wiring", "Manifest & framework", "passed", "No issues found", "8 handlers analysed"],
+      "on_screen": [
+        "Automated checks",
+        "Static validation",
+        "Lua 5.4 compile",
+        "Security rules",
+        "NUI wiring",
+        "Manifest & framework",
+        "passed",
+        "No issues found",
+        "8 handlers analysed"
+      ],
       "sentence": "stages: validation passed; lint passed (Lua 5.4 compiler (lupa), node --check); security passed ('8 client-reachable handler(s) analysed'); nui passed; manifest passed; findings: []",
       "source": "qa/verify_report.json (backend/verify_pipeline.static_report on the run above, 2026-10-18); labels from frontend-react/src/lib/i18n.tsx:116-133. 'Lua 5.4 compile' names the lint stage's tool instead of 'Lint': 'Every build is compiled as Lua 5.4' (pages/Home.tsx:40).",
       "url": "https://www.rpforge.co/"
     },
     {
       "id": "free_credit",
-      "on_screen": ["1 free credit when you verify your email"],
+      "on_screen": [
+        "Start with 1 free credit"
+      ],
       "sentence": "You get 1 free credit when you verify your email — enough for one Standard generation.",
       "source": "frontend-react/src/lib/i18n.tsx:64; backend/main.py:92 SIGNUP_FREE_CREDITS = 1",
-      "url": "https://www.rpforge.co/pricing"
+      "url": "https://www.rpforge.co/pricing",
+      "note": "Paraphrase of the site's sentence; the condition (verify your email) is on the site, not in the film's 5 words."
     },
     {
       "id": "url",
-      "on_screen": ["rpforge.co", "RP Forge"],
+      "on_screen": [
+        "rpforge.co",
+        "RP Forge"
+      ],
       "sentence": "RP Forge is an AI-powered FiveM roleplay content generator ... live at https://www.rpforge.co.",
       "source": "CLAUDE.md:7; brand name as in components/Navbar.tsx:100",
       "url": "https://www.rpforge.co/"
@@ -103,5 +219,10 @@
   "not_claimed": [
     "No ratings, testimonials, user counts, speeds or 'secure' guarantees. The product itself says the checks 'do not prove a script is secure' (i18n verify.disclaimer), so the film says 'checked', never 'secure'.",
     "No generation time: the real run took 457 s, so the film never implies seconds."
+  ],
+  "depictions": [
+    "The Plan step: the benchmark run sent the description straight to the RPForge 2.0 pipeline, without a plan. The plan card's four summary lines are the delivered resource's own files, callbacks, config keys and manifest dependencies, not a recorded planner answer, and it carries no other text.",
+    "The checks panel ticks its five stages one by one; the product shows them together when the build arrives. The results are the real report (qa/verify_report.json).",
+    "The NUI page is rendered in a browser with the payload the resource's own client code sends, not captured in-game."
   ]
 }
