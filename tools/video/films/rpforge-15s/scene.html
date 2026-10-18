@@ -109,7 +109,7 @@
   .tabs { display: flex; align-items: center; gap: 18px; height: 72px; padding: 0 26px; border-bottom: 1.5px solid var(--line); background: var(--surface-2); }
   .tab { font-family: 'JetBrains Mono', monospace; font-size: 22px; color: #fff; padding: 10px 16px; border-radius: 10px; background: var(--surface-3); box-shadow: inset 0 -3px 0 var(--accent); }
   .tabs .path { font-family: 'JetBrains Mono', monospace; font-size: 20px; color: var(--muted); }
-  .src { position: relative; height: calc(100% - 72px); overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 86%, transparent 99%); mask-image: linear-gradient(to right, #000 86%, transparent 99%); }
+  .src { position: relative; height: calc(100% - 72px); overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 86%, transparent 99%), linear-gradient(to bottom, transparent 0, #000 46px, #000 calc(100% - 30px), transparent 100%); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, #000 86%, transparent 99%), linear-gradient(to bottom, transparent 0, #000 46px, #000 calc(100% - 30px), transparent 100%); mask-composite: intersect; }
   .src-cam { position: absolute; left: 0; top: 0; right: 0; transform-origin: 0 0; }
   .cl { position: relative; display: flex; white-space: pre; font-family: 'JetBrains Mono', monospace; font-variant-ligatures: none; }
   .cl .g { flex: none; text-align: right; color: #8a8a94; padding-right: 26px; font-variant-numeric: tabular-nums; }
@@ -138,6 +138,7 @@
   .pill { margin-left: auto; min-width: 118px; height: 42px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; font-size: 20px; font-weight: 500;
     background: rgba(148,163,184,0.12); color: #cbd5e1; }
   .pill.ok { background: rgba(16,185,129,0.14); color: var(--ok-soft); }
+  .ch-row.big .ch-lab b { font-size: 36px; } .ch-row.big .ch-lab i { font-size: 24px; } .ch-row.big .pill { height: 50px; min-width: 136px; font-size: 24px; } .ch-row.big .box { width: 52px; height: 52px; } .ch-row.big .box svg { inset: 9px; width: 30px; height: 30px; }
 
   #carrier { background: linear-gradient(135deg, var(--accent-hi), var(--accent)); box-shadow: 0 0 40px rgba(249,115,22,0.35); }
   #mark { position: absolute; }
@@ -250,7 +251,7 @@ const L = FMT === 'wide' ? {
   h3: { x: 108, y: 300, size: 96, lines: [['The', 'whole'], ['FiveM', ['resource.', 'hl']]] },
   counter: { x: 100, y: 540, size: 250, lines: 70 },
   capFiles: { x: 112, y: 900, size: 22 },
-  tree: { x: 1040, y: 292, w: 780, font: 26, rowH: 62 },
+  tree: { x: 1024, y: 292, w: 780, font: 26, rowH: 62 },
   code: { x: 130, y: 96, w: 1660, h: 888, font: 28, push: 1.32 },
   note: { size: 26, h: 60 },
   h5: { x: 108, y: 330, size: 124, lines: [['In-game', 'UI'], ['included.']] },
@@ -273,9 +274,9 @@ const L = FMT === 'wide' ? {
   note: { size: 26, h: 58 },
   h5: { x: 64, y: 252, size: 100, lines: [['In-game', 'UI'], ['included.']] },
   capNui: { x: 66, y: 470, size: 30 },
-  nui: { x: 44, y: 580, scale: 1.58 },
+  nui: { x: 44, y: 640, scale: 1.58 },
   h4: { x: 64, y: 262, size: 108, lines: [['Checked', 'before'], ['you', 'get', 'it.']] },
-  checks: { x: 64, y: 580, w: 886, rowH: 112 },
+  checks: { x: 64, y: 600, w: 886, rowH: 136, big: true },
   h6: { x: 64, y: 252, size: 80, lines: [['One', 'description.'], [['The', 'hl'], ['whole', 'hl'], ['resource.', 'hl']]] },
   tiles: { tree: { x: 64, y: 470, w: 430 }, checks: { x: 520, y: 470, w: 430 }, nui: { x: 520, y: 820, w: 430 }, code: { x: 64, y: 860, w: 430 }, bubble: { x: 520, y: 1180, w: 430 } },
   lock: { markH: 250, word: 168, url: 78, cta: 38, cat: 26, cx: 520, cy: 760, row: false },
@@ -344,7 +345,7 @@ const codeLines = CODE.lines.map((ln, k) => {
 const CHECKS = [['Static validation', ''], ['Lua 5.4 compile', 'Lua 5.4 compiler · node --check'], ['Security rules', '8 client-reachable handlers analysed'], ['NUI wiring', ''], ['Manifest & framework', '']];
 const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="#07070b" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 const chRows = CHECKS.map(([lab, note]) => {
-  const r = document.createElement('div'); r.className = 'ch-row'; if (L.checks.rowH) r.style.height = L.checks.rowH + 'px';
+  const r = document.createElement('div'); r.className = 'ch-row'; if (L.checks.rowH) r.style.height = L.checks.rowH + 'px'; if (L.checks.big) r.classList.add('big');
   r.innerHTML = `<span class="box">${TICK}</span><span class="ch-lab"><b>${lab}</b>${note ? `<i>${note}</i>` : ''}</span><span class="pill">···</span>`;
   $('chRows').appendChild(r); return r;
 });
@@ -447,7 +448,7 @@ function fadeUp(el, f, a, b, dy = 24) {
 // zoom(f): the camera flying through the board into the mark (screen-space scale about the shield).
 function boardZoom(f) {
   const p = E.inQuart(prog(f, A.through[0], A.through[1]));
-  return { z: 1 + 3.2 * p, o: 1 - E.inCubic(prog(f, A.through[0] + 10, A.through[1] - 2)), p };
+  return { z: 1 + 3.2 * p, o: 1 - 0.35 * E.inOut(prog(f, A.through[0] + 8, A.through[1] - 4)) - 0.65 * prog(f, A.through[1] - 4, A.through[1] + 1), p };
 }
 function zoomRect(r, f) {
   const { z } = boardZoom(f), c = M.zc;
@@ -456,6 +457,7 @@ function zoomRect(r, f) {
 // Put an element (rest rect `rest`, transform-origin 0 0) on screen rect `r` (only x, y, w used).
 function onRect(el, rest, r, extra = {}) {
   const s = r.w / rest.w;
+  if (boardZoom(F_NOW).p > 0.02) extra = { ...extra, filter: `blur(${(4 * boardZoom(F_NOW).p).toFixed(2)}px)` };
   st(el, { transformOrigin: '0 0', transform: `translate(${r.x - rest.x}px, ${r.y - rest.y}px) scale(${s})`, ...extra });
 }
 // A tile's rect at frame f: from `from` (rect) at time a to its tile with a spring, then the board's slow pull-back, then the zoom.
@@ -463,11 +465,13 @@ function tileRect(key, rest, from, a, f) {
   const t = L.tiles[key], to = { x: t.x, y: t.y, w: t.w, h: rest.h * t.w / rest.w };
   const p = f < a ? 0 : Math.min(1, spring(f - a, 2.2, 0.8));
   let r = R.lerp(from, to, p);
-  const pull = 1 - 0.035 * E.inOut(prog(f, A.boardHead, A.through[0]));
+  const pull = 1 - 0.07 * E.inOut(prog(f, A.boardTiles[0], A.through[0]));
   r = { x: W / 2 + (r.x - W / 2) * pull, y: H / 2 + (r.y - H / 2) * pull, w: r.w * pull, h: r.h * pull };
   return zoomRect(r, f);
 }
 const offRect = (rest, dx, dy) => ({ x: rest.x + dx, y: rest.y + dy, w: rest.w, h: rest.h });
+// Off-screen start for a tile: its own tile rect pushed straight out along one axis, so no two paths cross.
+const offTile = (key, rest, dx, dy) => { const t = L.tiles[key]; return { x: t.x + dx, y: t.y + dy, w: t.w, h: rest.h * t.w / rest.w }; };
 function inBoard(f) { return f >= A.boardIn && f < A.logo + 2; }
 
 // ── S1 hook ─────────────────────────────────────────────────────────────
@@ -495,10 +499,14 @@ function renderHook(f) {
   if (caret.previousSibling !== last) last.after(caret);
   caret.style.opacity = f >= A.send ? 0 : (f < A.typeEnd || Math.floor(f / 14) % 2 === 0) ? 1 : 0.15;
   $('prompt').style.opacity = f >= A.send ? 0 : 1;      // the bubble copy takes over at the press
-  // the press: down 6 % over 10 frames, back with an overshoot
-  const sq = E.outCubic(prog(f, A.send - 10, A.send));
+  // the press: down to 0.92 and darker over 8 frames, contact on A.send, then it pops back with a ring
+  const sq = E.outCubic(prog(f, A.send - 8, A.send));
   const rel = f >= A.send ? spring(f - A.send, 4, 0.4) : 0;
-  st($('send'), { transform: `scale(${1 - 0.06 * sq + 0.06 * rel})`, boxShadow: f >= A.send ? `0 0 0 ${10 * prog(f, A.send, A.send + 8)}px rgba(249,115,22,${0.5 * (1 - prog(f, A.send, A.send + 8))})` : 'none' });
+  st($('send'), { transform: `scale(${1 - 0.08 * sq + 0.08 * rel})`, filter: `brightness(${1 - 0.22 * sq + 0.22 * rel})`,
+    boxShadow: f >= A.send ? `0 0 0 ${14 * prog(f, A.send, A.send + 10)}px rgba(249,115,22,${0.6 * (1 - prog(f, A.send, A.send + 10))})` : 'none' });
+  // the controls step back as the button goes down, so the prompt lifts over nothing
+  const ctl = 1 - E.inOut(prog(f, A.send - 8, A.send));
+  el.querySelectorAll('.c-fw, .c-ctl, .mode').forEach(n => { n.style.opacity = ctl; });
 }
 
 // ── S2 files: the prompt moves into the thread; the tree builds in fixed lanes ──
@@ -511,8 +519,8 @@ function renderBubble(f) {
   if (!show(bub, early || boardOn)) return;
   if (boardOn) {
     const rest = G.bubble;
-    const r = tileRect('bubble', rest, offRect(rest, 0, H * 0.6), tileA, f);
-    onRect(bub, rest, r, { opacity: clamp((f - tileA) / 6) * boardZoom(f).o, background: 'rgba(28,28,38,1)', borderColor: 'rgba(255,255,255,0.12)' });
+    const r = tileRect('bubble', rest, offTile('bubble', rest, FMT === 'wide' ? -W * 0.5 : 0, FMT === 'wide' ? 0 : H * 0.4), tileA, f);
+    onRect(bub, rest, r, { opacity: boardZoom(f).o, background: 'rgba(28,28,38,1)', borderColor: 'rgba(255,255,255,0.12)' });
     return;
   }
   const p = E.inOutQuint(prog(f, A.bubble[0], A.bubble[1]));
@@ -532,8 +540,8 @@ function renderFiles(f) {
   show(t, early || boardOn);
   if (boardOn) {
     rows.forEach(r => { r.style.opacity = 1; r.style.transform = ''; r.style.background = 'transparent'; r.style.boxShadow = 'none'; });
-    const r = tileRect('tree', G.tree, offRect(G.tree, -W * 0.7, 0), tileA, f);
-    onRect(t, G.tree, r, { opacity: clamp((f - tileA) / 6) * boardZoom(f).o, filter: 'none' });
+    const r = tileRect('tree', G.tree, offTile('tree', G.tree, 0, -H * 0.8), tileA, f);
+    onRect(t, G.tree, r, { opacity: boardZoom(f).o, filter: 'none' });
   } else if (early) {
     const pin = E.outExpo(prog(f, A.send + 12, A.send + 34));
     const pout = E.inCubic(prog(f, A.codeIn + 2, A.codeIn + 12));
@@ -553,7 +561,8 @@ function renderFiles(f) {
     const roll = n > 1 ? E.outCubic(prog(f, last, last + 6)) : 1;
     $('odoA').textContent = String(n); $('odoB').textContent = String(Math.max(1, n - 1));
     $('odoA').style.transform = `translateY(${(1 - roll) * 100}%)`;
-    $('odoB').style.transform = `translateY(${-roll * 100}%)`; $('odoB').style.opacity = roll < 1 ? 1 : 0;
+    $('odoB').style.opacity = 0;
+    $('odoA').style.opacity = String(0.35 + 0.65 * roll);
     $('countW').textContent = (n === 1 || (n === 2 && roll < 0.5)) ? 'file' : 'files';
     st($('countN'), { transform: `scale(${1 + 0.04 * Math.exp(-(f - last) / 4)})`, transformOrigin: '0% 80%' });
     const lp = E.outCubic(prog(f, A.linesCount[0], A.linesCount[1]));
@@ -563,15 +572,15 @@ function renderFiles(f) {
     st(co, { opacity: pin * (1 - pout), transform: `translate(${(1 - pin) * -50 - pout * 120}px, ${noise(f / 60, 4) * 3}px)` });
   }
   fadeUp($('capFiles'), f, A.fileLand[0], A.codeIn - 8);
-  head($('h3'), f, FMT === 'tall' ? L.bubble.hideAt[0] + 4 : A.fileLand[0] + 2, A.codeIn - 12);
+  head($('h3'), f, FMT === 'tall' ? L.bubble.hideAt[1] - 2 : A.fileLand[0] + 2, A.codeIn - 12);
 }
 
 // ── S3 code ─────────────────────────────────────────────────────────────
-function codeOpenRect(f) { return R.lerp(G.rowR[4], G.code, E.inOutQuint(prog(f, A.codeIn - 2, A.codeIn + 12))); }
+function codeOpenRect(f) { return R.lerp(G.rowR[4], G.code, E.inOutQuint(prog(f, A.codeIn, A.codeIn + 14))); }
 function carrierCode(f) {
-  if (f < A.codeIn - 2 || f >= A.codeIn + 16) return null;
-  const p = E.inOutQuint(prog(f, A.codeIn - 2, A.codeIn + 12));
-  return { r: codeOpenRect(f), rad: lerp(14, 26, p), edge: 1, op: 1 - E.outCubic(prog(f, A.codeIn + 10, A.codeIn + 16)), noBlur: true };
+  if (f < A.codeIn || f >= A.codeIn + 18) return null;
+  const p = E.inOutQuint(prog(f, A.codeIn, A.codeIn + 14));
+  return { r: codeOpenRect(f), rad: lerp(14, 26, p), edge: 1, op: 1 - E.outCubic(prog(f, A.codeIn + 12, A.codeIn + 18)), noBlur: true };
 }
 function codeCam(f) {
   const p = 0.85 * E.inOutQuint(prog(f, A.codePush[0], A.codePush[0] + 48)) + 0.15 * prog(f, A.codePush[0] + 48, A.codePush[1]);
@@ -582,7 +591,7 @@ function codeCam(f) {
 }
 function renderCode(f) {
   const el = $('code');
-  const early = f >= A.codeIn - 2 && f < A.nuiIn + 10;
+  const early = f >= A.codeIn && f < A.nuiIn + 10;
   const tileA = A.boardTiles[1], boardOn = inBoard(f) && f >= tileA - 1;
   show(el, early || boardOn);
   const c = codeCam(boardOn ? A.nuiIn - 1 : f);
@@ -592,13 +601,13 @@ function renderCode(f) {
   const hp = boardOn ? 1 : E.outExpo(prog(f, A.priceMark - 1, A.priceMark + 12));
   st($('hlBar'), { top: PAY * LH + 'px', height: LH + 'px', width: (G.payLine.w * hp) + 'px', opacity: hp > 0 && (boardOn || f < A.nuiIn) ? 1 : 0 });
   if (boardOn) {
-    const r = tileRect('code', G.code, offRect(G.code, 0, H * 0.7), tileA, f);
+    const r = tileRect('code', G.code, offTile('code', G.code, 0, H * 0.8), tileA, f);
     el.style.clipPath = 'none';
-    onRect(el, G.code, r, { opacity: clamp((f - tileA) / 6) * boardZoom(f).o, filter: 'none' });
+    onRect(el, G.code, r, { opacity: boardZoom(f).o, filter: 'none' });
   } else if (early) {
     const pout = E.inCubic(prog(f, A.nuiIn, A.nuiIn + 8));
-    const cr = codeOpenRect(f), rad = lerp(14, 26, E.inOutQuint(prog(f, A.codeIn - 2, A.codeIn + 12)));
-    el.style.clipPath = f < A.codeIn + 12 ? `inset(${cr.y - G.code.y}px ${G.code.x + G.code.w - cr.x - cr.w}px ${G.code.y + G.code.h - cr.y - cr.h}px ${cr.x - G.code.x}px round ${rad}px)` : 'none';
+    const cr = codeOpenRect(f), rad = lerp(14, 26, E.inOutQuint(prog(f, A.codeIn, A.codeIn + 14)));
+    el.style.clipPath = f < A.codeIn + 14 ? `inset(${cr.y - G.code.y}px ${G.code.x + G.code.w - cr.x - cr.w}px ${G.code.y + G.code.h - cr.y - cr.h}px ${cr.x - G.code.x}px round ${rad}px)` : 'none';
     st(el, { transformOrigin: '50% 50%', opacity: 1 - pout, transform: `translate(${-pout * (FMT === 'wide' ? 300 : 0)}px, ${-pout * (FMT === 'wide' ? 0 : 200)}px) scale(${1 - 0.12 * pout})`, filter: blur('a', pout * 22, pout * 4) });
   }
   const note = $('note');
@@ -607,7 +616,8 @@ function renderCode(f) {
   if (nOn) {
     const tok = R.of($('priceTok'));
     const p = spring(f - A.priceNote + 2, 2.6, 0.6), out = E.inCubic(prog(f, A.nuiIn - 6, A.nuiIn + 2));
-    st(note, { left: tok.x + 'px', top: (tok.y - tok.h * 0.5 - L.note.h - 4) + 'px', opacity: clamp((f - A.priceNote + 2) / 3) * (1 - out), transform: `translateY(${(1 - p) * 26}px) scale(${lerp(0.85, 1, p)})`, transformOrigin: '0 100%' });
+    const nx = Math.min(tok.x, (FMT === 'tall' ? 930 : W - 96) - note.offsetWidth);
+    st(note, { left: nx + 'px', top: (tok.y - tok.h * 0.5 - L.note.h - 4) + 'px', opacity: clamp((f - A.priceNote + 2) / 3) * (1 - out), transform: `translateY(${(1 - p) * 26}px) scale(${lerp(0.85, 1, p)})`, transformOrigin: '0 100%' });
   }
 }
 
@@ -630,35 +640,35 @@ function renderNui(f) {
   show(w, early || boardOn);
   if (boardOn) {
     nuiRows.forEach(tr => st(tr, { opacity: 1, transform: '' }));
-    const r = tileRect('nui', G.nuiWrap, offRect(G.nuiWrap, W * 0.7, 0), tileA, f);
-    onRect(w, G.nuiWrap, r, { opacity: clamp((f - tileA) / 6) * boardZoom(f).o, filter: 'none' });
+    const r = tileRect('nui', G.nuiWrap, offTile('nui', G.nuiWrap, W * 0.6, 0), tileA, f);
+    onRect(w, G.nuiWrap, r, { opacity: boardZoom(f).o, filter: 'none' });
   } else if (early) {
     const p = spring(f - A.nuiIn - 4, 2.4, 0.75);
     const pout = E.inCubic(prog(f, A.checksIn - 2, A.checksIn + 10));
     const drift = E.inOut(prog(f, A.nuiLand, A.checksIn));
-    st(w, { opacity: clamp((f - A.nuiIn - 4) / 4) * (1 - pout),
+    st(w, { opacity: 1 - pout,
       transformOrigin: FMT === 'wide' ? '50% 50%' : '0 0',
       transform: `translate(${(1 - p) * (FMT === 'wide' ? 160 : 0)}px, ${(1 - p) * (FMT === 'wide' ? 0 : 140) + pout * 140}px) scale(${(lerp(0.94, 1, p) + (FMT === 'wide' ? 0.05 : 0.0) * drift) * (1 - 0.08 * pout)})`, filter: blur('b', 0, pout * 18) });
     nuiRows.forEach((tr, i) => { const a = A.nuiRows[i] - 1, q = E.outExpo(prog(f, a, a + 10)); st(tr, { opacity: q, transform: `translateX(${(1 - q) * 24}px)` }); });
   }
   fadeUp($('capNui'), f, A.nuiIn + 12, A.checksIn - 12);
-  head($('h5'), f, A.nuiIn + 6, A.checksIn - 14);
+  head($('h5'), f, A.nuiLand - 4, A.checksIn - 24);
 }
 
 // ── S5 checks ───────────────────────────────────────────────────────────
 function renderChecks(f) {
   // one word per check, each punching in on its tick
   const h4 = $('h4');
-  if (show(h4, f >= A.checks[0] - 1 && f < A.boardIn + 14)) {
+  if (show(h4, f >= A.checks[0] - 1 && f < A.boardIn + 4)) {
     h4.querySelectorAll('.w').forEach((w, i) => {
-      const a = A.checks[i], pin = E.outExpo(prog(f, a, a + 12)), pout = E.inCubic(prog(f, A.boardIn + i * 1.5, A.boardIn + 10 + i * 1.5));
+      const a = A.checks[i], pin = E.outExpo(prog(f, a, a + 12)), pout = E.inCubic(prog(f, A.boardIn - 10 + i * 1.5, A.boardIn + i * 1.5));
       const punch = f >= a ? 1 + 0.07 * Math.exp(-(f - a) / 4) : 1;
       w.style.transform = `translateY(${(1 - pin) * 70 - pout * 118}%) scale(${punch})`; w.style.opacity = clamp((f - a + 1) / 3);
     });
     h4.style.transform = `translate(${noise(f / 70, 2) * 3}px, ${noise(f / 80, 9) * 3}px)`;
   }
   const el = $('checks');
-  const on = f >= A.checksIn - 14 && f < A.logo + 2;
+  const on = f >= A.checksIn - 12 && f < A.logo + 2;
   show(el, on);
   if (!on) return;
   chRows.forEach((r, k) => {
@@ -673,7 +683,7 @@ function renderChecks(f) {
   const cp = f >= A.clean ? spring(f - A.clean, 3, 0.45) : 0;
   st($('clean'), { opacity: clamp((f - A.clean + 1) / 2), transform: `scale(${lerp(0.4, 1, cp)})`, transformOrigin: '50% 50%' });
   if (f < A.boardIn) {
-    const df = f - A.checksIn + 14, p = spring(df, 2.3, 0.8);
+    const df = f - A.checksIn + 12, p = spring(df, 3.0, 0.88);
     const push = 1 + 0.03 * E.inOut(prog(f, A.checks[0], A.boardIn + 20));
     st(el, { transformOrigin: '50% 50%', opacity: 1, transform: `translateY(${(1 - p) * (H - L.checks.y + 40)}px) scale(${push})`, filter: 'none' });
   } else {
@@ -694,17 +704,17 @@ function renderBoardHead(f) {
     w.style.transform = `translateY(${(1 - pin) * 112}%)`;
   });
   const c = M.zc, ox = c.x - L.h6.x, oy = c.y - L.h6.y;
-  st(h6, { transformOrigin: `${ox}px ${oy}px`, transform: `translate(${noise(f / 70, 6) * 3}px, ${noise(f / 80, 7) * 3}px) scale(${z})`, opacity: o });
+  st(h6, { transformOrigin: `${ox}px ${oy}px`, transform: `translate(${noise(f / 70, 6) * 3}px, ${noise(f / 80, 7) * 3}px) scale(${z})`, opacity: o * (1 - E.inCubic(prog(f, A.through[0], A.through[0] + 12))) });
 }
 function renderEnd(f) {
   const lk = M.lock;
-  if (!show($('lockup'), f >= A.through[1] - 18)) return;
+  if (!show($('lockup'), f >= A.logo - 3)) return;
   const df = f - A.logo;
   // the mark comes out of the shield's direction as the board flies past, landing on the drop
-  const p = 1 + (E.outBack(prog(f, A.logo - 14, A.logo + 8), 1.6) - 1) * Math.exp(-Math.max(0, df - 8) / 10);
+  const p = 1 + (E.outBack(prog(f, A.logo - 3, A.logo + 9), 2.2) - 1) * Math.exp(-Math.max(0, df - 9) / 10);
   const beat = TIMING.beats.filter(b => b <= f && b >= A.logo).pop(), bp = beat === undefined ? 0 : Math.exp(-(f - beat) / 9);
-  const s = lerp(0.18, 1, p) * (1 + 0.006 * bp);
-  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s}) rotate(${(1 - Math.min(1, p)) * -10}deg)`, opacity: clamp((f - A.logo + 14) / 6),
+  const s = lerp(0.35, 1, p) * (1 + 0.006 * bp);
+  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s}) rotate(${(1 - Math.min(1, p)) * -10}deg)`, opacity: clamp((f - A.logo + 3) / 3),
     filter: `drop-shadow(0 0 ${26 + 26 * Math.exp(-Math.max(0, df) / 14) + 10 * bp}px rgba(249,115,22,${0.22 + 0.3 * Math.exp(-Math.max(0, df) / 12) + 0.08 * bp}))` });
   const wp = E.outExpo(prog(f, A.logo + 4, A.logo + 28));
   st($('word'), { left: lk.word.x + 'px', top: lk.word.y + 'px', clipPath: LK.row ? `inset(-10% ${(1 - wp) * 100}% -10% 0)` : `inset(${(1 - wp) * 100}% -5% -10% -5%)`,
@@ -720,8 +730,10 @@ function renderEnd(f) {
   st($('lockup'), { transformOrigin: `${LK.cx}px ${lk.mark.y + LK.markH}px`, transform: `translate(${noise(f / 90, 2) * 3}px, ${noise(f / 100, 5) * 3}px) scale(${push})` });
 }
 
+let F_NOW = 0;
 function render(t) {
   const f = Math.round(t * TIMING.fps * 1000) / 1000;
+  F_NOW = f;
   st($('grid'), { backgroundPosition: `${-f * 0.35}px ${-f * 0.14}px` });
   const glowAt = [
     [0, W * 0.5, H * 0.45, 1300], [A.send, R.cx(G.tree), R.cy(G.tree), 1200], [A.codeIn, W / 2, H / 2, 1600],

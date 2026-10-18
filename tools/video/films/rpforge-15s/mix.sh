@@ -7,13 +7,13 @@ node audio.js >/dev/null
 # Effects sit just above the music: +1.5 dB on the sfx bus.
 ffmpeg -hide_banner -loglevel error -y -i out/music.wav -i out/sfx.wav \
   -filter_complex "[1]volume=1.19[s];[0][s]amix=inputs=2:normalize=0" -c:a pcm_f32le out/premix.wav
-norm() { # <in> <out>: one linear gain to -14 LUFS, then a 4x-oversampled look-ahead limiter at -2.5 dBFS.
+norm() { # <in> <out>: one linear gain to -14 LUFS, then a 4x-oversampled look-ahead limiter at -2.9 dBFS.
   # (loudnorm's own "linear" mode falls back to dynamic AGC when the peaks can't fit, which flattened
   # the build and squashed the drop in round 3 — so the gain is computed and applied plainly here.)
   local I G
   I=$(ffmpeg -hide_banner -nostats -i "$1" -af ebur128 -f null - 2>&1 | grep -A2 'Integrated loudness' | grep ' I:' | tail -1 | awk '{print $2}')
   G=$(python3 -c "print(-14.0 - ($I) + 0.5)")
-  ffmpeg -hide_banner -loglevel error -y -i "$1" -af "volume=${G}dB,aresample=192000,alimiter=limit=0.75:attack=2:release=80:level=false,aresample=48000" -c:a pcm_s24le "$2"
+  ffmpeg -hide_banner -loglevel error -y -i "$1" -af "volume=${G}dB,aresample=192000,alimiter=limit=0.72:attack=2:release=80:level=false,aresample=48000" -c:a pcm_s24le "$2"
 }
 norm out/premix.wav out/mix.wav
 norm out/music.wav out/music-only.wav

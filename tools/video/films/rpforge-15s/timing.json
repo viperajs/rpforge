@@ -95,7 +95,7 @@
   ],
   "linesCount": [
    184,
-   204
+   198
   ],
   "select": 214,
   "codeIn": 252,
@@ -116,13 +116,13 @@
   ],
   "checksIn": 476,
   "checks": [
-   500,
-   518,
-   532,
-   542,
-   549
+   494,
+   512,
+   526,
+   536,
+   543
   ],
-  "clean": 560,
+  "clean": 548,
   "boardIn": 588,
   "boardTiles": [
    594,
@@ -140,8 +140,8 @@
    784
   ],
   "logo": 784,
-  "url": 796,
-  "cta": 808
+  "url": 792,
+  "cta": 800
  },
  "transitions": [
   112,
@@ -362,44 +362,44 @@
     "off_frames": 0.0
    },
    {
-    "planned_frame": 500,
-    "detected_frame": 499.92,
+    "planned_frame": 494,
+    "detected_frame": 493.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 518,
-    "detected_frame": 517.92,
+    "planned_frame": 512,
+    "detected_frame": 511.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 532,
-    "detected_frame": 531.84,
+    "planned_frame": 526,
+    "detected_frame": 525.84,
     "off_frames": -0.16
    },
    {
-    "planned_frame": 542,
-    "detected_frame": 541.92,
+    "planned_frame": 536,
+    "detected_frame": 535.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 549,
-    "detected_frame": 548.88,
+    "planned_frame": 543,
+    "detected_frame": 542.88,
     "off_frames": -0.12
    },
    {
-    "planned_frame": 560,
-    "detected_frame": 559.92,
+    "planned_frame": 548,
+    "detected_frame": 547.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 796,
-    "detected_frame": 795.84,
-    "off_frames": -0.16
+    "planned_frame": 792,
+    "detected_frame": 792.0,
+    "off_frames": 0.0
    },
    {
-    "planned_frame": 808,
-    "detected_frame": 807.84,
-    "off_frames": -0.16
+    "planned_frame": 800,
+    "detected_frame": 799.92,
+    "off_frames": -0.08
    }
   ],
   "max_kick_off_frames": 0.24,

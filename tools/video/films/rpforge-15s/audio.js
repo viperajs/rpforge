@@ -111,7 +111,7 @@ function addKicks(m) {
     const KN = SR * 0.3, KF = SR * 0.005;
     for (let i = 0; i < KN && s0 + i < N; i++) {
       const tt = i / SR, ph = TAU * (50 * tt + 130 * (1 - Math.exp(-tt * 38)) / 38);
-      let y = 0.44 * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
+      let y = (f >= SC.checks[0] ? 0.37 : 0.44) * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
       if (lp) y = lp(y, 900, 0.7).lp;
       add(m, s0 + i, y * g * Math.min(1, (KN - i) / KF));
     }
@@ -185,7 +185,7 @@ function music() {
   // Under the drop: one low C (65.4 Hz, the boom is tuned to it), long.
   { const s0 = f2s(K.logo), freq = mtof(36); let ph = 0;
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR; ph += freq / SR;
-      add(m, s0 + i, Math.sin(TAU * ph) * 0.07 * env(tt, 0.004, 0.9)); } }
+      add(m, s0 + i, Math.sin(TAU * ph) * 0.05 * env(tt, 0.004, 0.9)); } }
 
   addKicks(m);
   // Shaker (air) under the hook and the plan: soft 16ths, so the top end isn't empty.
@@ -235,7 +235,7 @@ function music() {
   { const s0 = f2s(K.riser[0]), len = f2s(K.riser[1]) - s0;
     const dk = Math.round(0.1 * SR);
     const gap = 2 * SPF;
-    for (let i = 0; i < len - gap; i++) { const p = i / len, y = riseF(rnd(), 400 + 7000 * p * p, 2).bp; add(m, s0 + i, y * 0.15 * p * p * (i > len - dk ? Math.max(0, (len - gap - i) / (dk - gap)) : 1)); }
+    for (let i = 0; i < len - gap; i++) { const p = i / len, y = riseF(rnd(), 400 + 4100 * p * p, 2).bp; add(m, s0 + i, y * 0.1 * p * p * (i > len - dk ? Math.max(0, (len - gap - i) / (dk - gap)) : 1)); }
     const snF = svf();
     for (const f of [728, 742, 756, 763, 770, 773.5, 777, 779.5]) {
       const a = f2s(f), p = (f - 728) / 56;
@@ -271,8 +271,9 @@ function music() {
     const F = svf(), B = svf(), Hs = svf(); const x = m[ch];
     for (let i = 0; i < N; i++) { let y = F(x[i], 30, 0.7).hp; y -= 0.2 * B(y, 80, 1.0).bp; y += 0.75 * Hs(y, 4500, 0.7).hp; x[i] = y * busGain(i); }
   }
-  const fade = Math.round(0.15 * SR);
+  const fade = Math.round(0.15 * SR), ramp = Math.round(0.008 * SR);
   for (let i = 0; i < fade; i++) { const g = i / fade; m.L[N - 1 - i] *= g; m.R[N - 1 - i] *= g; }
+  for (let i = 0; i < ramp; i++) { const g = i / ramp; m.L[i] *= g; m.R[i] *= g; }   // no click at t = 0
   return m;
 }
 
@@ -306,7 +307,7 @@ function sfx(transitions = true) {
     // 252 — files: a downward swish as the names leave the plan
     // 588 — board: the camera pulls back (a falling filtered swell) and four tiles settle
     { const F = svf(); voice(K.boardIn - 6, 0.5, tt => { const p = tt / 0.5; return F(rnd(), 3000 - 2400 * p, 1.4).bp * 0.13 * Math.sin(Math.PI * Math.min(1, p * 1.4)) ** 2; }); }
-    K.boardTiles.forEach((f, n) => voice(f + 8, 0.1, tt => 0.06 * Math.sin(TAU * (1320 + 165 * n) * tt) * env(tt, 0.001, 0.03)));
+    [K.boardIn, ...K.boardTiles].forEach((f, n) => voice(f + 6, 0.1, tt => 0.11 * Math.sin(TAU * (2637 + 330 * n) * tt) * env(tt, 0.0008, 0.03)));
     // 364 — code: a low thunk as the row opens into the panel
     { const F = svf(); voice(K.codeIn, 0.3, tt => 0.16 * Math.sin(TAU * (140 * tt + 80 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.06)
       + F(rnd(), 700, 1.2).bp * 0.16 * env(tt, 0.001, 0.03) + 0.06 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.012)); }
@@ -339,7 +340,7 @@ function sfx(transitions = true) {
     a + (tt > i * 0.04 ? 0.06 * Math.sin(TAU * fr * (tt - i * 0.04)) * env(tt - i * 0.04, 0.002, 0.3) : 0), 0));
   // Logo impact, layered: a 60–120 Hz punch, a 1–4 kHz transient for small speakers, a sub tail tuned to the drop's low C.
   const trF = svf(), hp = svf();
-  voice(K.logo, 1.2, tt => 0.14 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
+  voice(K.logo, 1.2, tt => 0.1 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
     + trF(rnd(), 2400, 0.8).bp * 0.6 * env(tt, 0.0004, 0.035)
     + hp(0.06 * Math.sin(TAU * 65.4 * tt) * env(tt, 0.01, 0.5), 40, 0.7).hp);
   // URL and offer: two bright ticks, up where the music isn't.

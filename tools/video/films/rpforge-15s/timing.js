@@ -27,7 +27,7 @@
       send: 112,                              // Generate · 8 credits pressed — the kick comes in
       bubble: [112, 134],
       fileLand: [128, 135, 142, 149, 156, 163, 170, 177, 184], // 9 rows, one every 16th (7 frames)
-      linesCount: [184, 204],
+      linesCount: [184, 198],
       select: 214,                            // server/main.lua selected
       codeIn: 252,                            // the row unfolds into the code panel
       codePush: [264, 364],
@@ -37,16 +37,16 @@
       nuiLand: 384,                           // …and lands on the page's first price row
       nuiRows: [382, 390, 396, 402, 408],
       checksIn: 476,
-      checks: [500, 518, 532, 542, 549],      // accelerating
-      clean: 560,
+      checks: [494, 512, 526, 536, 543],      // accelerating
+      clean: 548,
       boardIn: 588,                           // the checks panel pulls back into the board
       boardTiles: [594, 602, 610, 618],       // tree, code, NUI page, request arrive
       boardHead: 624,
       riser: [728, 784],
       through: [752, 784],                    // the board blows past camera; the shield becomes the mark
       logo: 784,                              // the drop
-      url: 796,
-      cta: 808,
+      url: 792,
+      cta: 800,
     },
     transitions: [112, 252, 364, 476, 588, 784],
   };
