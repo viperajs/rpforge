@@ -200,6 +200,24 @@ class ConfirmTest(LeadBase):
         self.assertEqual(self.client.post("/leads/confirm", json={"token": fresh}).json(), {"status": "subscribed"})
 
 
+class ExpiredConfirmationTest(LeadBase):
+    def test_the_form_sent_again_after_the_link_expired_sends_a_new_one(self):
+        lead = leads.capture(self.db, "late@test.io", True, "/", T0).lead
+        asyncio.run(self.run_one(lead.id, "confirm", T0))
+        old = leads.make_token("confirm", self.lead("late@test.io"))
+        self.assertIsNone(leads.confirm(self.db, old, T0 + timedelta(days=8)), "expired")
+        # Sent again within the week: no second confirmation.
+        self.assertFalse(leads.capture(self.db, "late@test.io", True, "/", T0 + timedelta(days=6)).confirm_due)
+        again = leads.capture(self.db, "late@test.io", True, "/", T0 + timedelta(days=8))
+        self.assertTrue(again.confirm_due)
+        self.assertTrue(asyncio.run(self.run_one(again.lead.id, "confirm", T0 + timedelta(days=8))))
+        fresh = leads.make_token("confirm", self.lead("late@test.io"))
+        self.assertNotEqual(fresh, old)
+        self.assertIsNone(leads.confirm(self.db, old, T0 + timedelta(days=8, hours=1)))
+        self.assertEqual(leads.confirm(self.db, fresh, T0 + timedelta(days=8, hours=1)), "subscribed")
+        self.assertEqual(self.lead("late@test.io").emails_sent, 2)
+
+
 class UnsubscribeTest(LeadBase):
     def test_link_and_one_click_both_stop_every_email(self):
         lead = self.captured()

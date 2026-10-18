@@ -147,6 +147,12 @@ def capture(db: Session, email: str, consent: bool, source: Optional[str], now: 
         except IntegrityError:  # the same address sent twice at once
             db.rollback()
             lead = db.query(Lead).filter(Lead.email == email).one()
+    if (consent and lead.status == PENDING and lead.confirm_sent_at is not None
+            and now - lead.confirm_sent_at > CONFIRM_TTL):
+        # Its link has expired: the form sent again gets a new one (the caps
+        # still decide when it can go out).
+        lead.confirm_sent_at = None
+        lead.updated_at = now
     if consent and lead.status in (NO_CONSENT, UNSUBSCRIBED):
         lead.status = PENDING
         lead.consent_at = now
