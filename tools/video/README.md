@@ -72,6 +72,13 @@ GHOSTED / YOU?“ на всеки удар (0, 0.5, 1.0 s); после първ�
 от youmind.com: куката на удара, match cut от куката към продукта, твърди
 срезове, без bounce easing, частици, glow и lens flare.
 
+`scenes/showcase.html` — 30 s, 1080x1920 → `promo/rpforge-showcase-30s.mp4`.
+Промптът „solution brief“ от същата библиотека с RP Forge като продукт:
+палитрата на сайта (`frontend-react/src/index.css` `:root`), всичко, което
+предлагаме, за 30 s. Кука „FIVEM SCRIPTS / FROM ONE / SENTENCE.“ от кадър 0,
+после описание → безплатен план → build → проверки → screenshot → converter →
+Fix my script → Deploy → цена → лого. Текстът е от началната страница.
+
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
 ## Как е устроено

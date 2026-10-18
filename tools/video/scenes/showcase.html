@@ -1,0 +1,548 @@
+<!doctype html>
+<!--
+  RP Forge showcase — 1080x1920, 30 s, rendered frame by frame by ../frames.js.
+
+  Brief (the YouMind Opus 5.5 "solution brief" prompt, with RP Forge as the
+  product): a dynamic 30-second motion graphics video in the website's own
+  palette (frontend-react/src/index.css :root) that shows what RP Forge offers
+  and what it can do, so anyone watching understands it at once. The brief is
+  the homepage copy; every claim on screen is one the site makes.
+
+  Every element is a pure function of t (see promo.html). 120 bpm: one beat =
+  0.5 s, and every cut and hit sits on a beat. The hook is fully on screen at
+  frame 0. No bouncy easing, particles, glows or lens flares.
+
+  Timeline (seconds):
+    0.0–2.0   HOOK        "FIVEM SCRIPTS / FROM ONE / SENTENCE." on 0, .5, 1.0
+    2.0–5.0   DESCRIBE    framework chips, the request typed, sent on 4.5
+    5.0–6.5   PLAN        the free plan's Files / Events / Config / Dependencies
+    6.5–10.5  BUILD       5 files, server/main.lua streams in
+    10.5–13.5 CHECKS      Lua 5.4 compile, security, manifest; "Fails? 0 credits."
+    13.5–16.5 SCREENSHOT  a UI screenshot becomes html/css/js
+    16.5–19.5 CONVERT     one line in ESX → QBCore → Qbox
+    19.5–22.5 FIX         console error → the diff that fixes it
+    22.5–25.0 DEPLOY      files staged on the paired server
+    25.0–27.0 PRICE       "No subscription."
+    27.0–30.0 END         logo, rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+:root{--bg:#07070b;--surface:#0d0d13;--surface-2:#13131a;--surface-3:#1c1c26;--line:rgba(255,255,255,.07);--line-strong:rgba(255,255,255,.12);
+  --text:#f0f0f5;--muted:#a1a1aa;--subtle:#71717a;--faint:#52525b;--accent:#f97316;--accent-2:#ef4444;--ok:#34d399;--warn:#fbbf24;--info:#60a5fa;
+  --esx:#60a5fa;--qbcore:#34d399;--qbox:#fbbf24;--standalone:#a78bfa}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:var(--bg)}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:var(--text)}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.95}
+.grad{background:linear-gradient(135deg,var(--accent) 0%,var(--accent-2) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.card{background:var(--surface);border:2px solid var(--line-strong);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.kicker{display:inline-flex;align-items:center;gap:14px;background:rgba(249,115,22,.1);border:2px solid rgba(249,115,22,.3);
+  color:#fb923c;border-radius:999px;padding:12px 28px;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.18em;text-transform:uppercase}
+.kicker i{width:12px;height:12px;border-radius:50%;background:#fb923c;display:block}
+.head{font-size:104px}
+.pill{display:inline-flex;align-items:center;gap:16px;border-radius:999px;padding:18px 34px;font-family:Outfit;font-weight:800;font-size:34px}
+.pill.ok{background:rgba(52,211,153,.12);border:2px solid rgba(52,211,153,.4);color:var(--ok)}
+.caret{display:inline-block;width:5px;height:56px;background:var(--accent);vertical-align:-10px;margin-left:4px}
+.k{color:#f472b6}.s{color:#a3e635}.f{color:var(--info)}.c{color:var(--faint)}.n{color:#fdba74}
+
+#bg{inset:0;background:var(--bg)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+
+/* HOOK */
+#codewall{left:40px;right:40px;top:0;font-size:24px;line-height:1.6;white-space:pre;color:rgba(240,240,245,.07)}
+.slam{left:0;right:0;text-align:center;font-size:178px}
+
+/* DESCRIBE */
+#fws{left:0;right:0;top:560px;display:flex;justify-content:center;gap:16px}
+.fw{display:flex;align-items:center;gap:12px;border:2px solid var(--line-strong);background:var(--surface-2);border-radius:18px;
+  padding:16px 24px;font-size:30px;font-weight:700;color:var(--subtle)}
+.fw i{width:16px;height:16px;border-radius:50%;display:block;opacity:.5}
+#chat{left:70px;right:70px;top:720px;padding:44px 46px 40px}
+#chatText{font-size:50px;line-height:1.32;font-weight:500;min-height:198px}
+#chatText .ph{color:#3f3f50}
+#chatRow{display:flex;align-items:center;gap:18px;margin-top:34px}
+.chip{border:2px solid var(--line-strong);background:var(--surface-2);border-radius:18px;padding:14px 22px;font-size:28px;font-weight:600;color:var(--muted)}
+.chip b{color:var(--text);font-weight:700}
+.sw{display:inline-block;width:52px;height:30px;border-radius:99px;background:var(--accent);vertical-align:-7px;margin-left:10px;position:relative}
+.sw:after{content:'';position:absolute;right:4px;top:4px;width:22px;height:22px;border-radius:50%;background:#fff}
+#send{margin-left:auto;width:112px;height:112px;border-radius:30px;background:linear-gradient(135deg,var(--accent),var(--accent-2));
+  display:flex;align-items:center;justify-content:center}
+
+/* PLAN */
+#planCard{left:70px;right:70px;top:560px;padding:46px 50px}
+.pl{font-size:36px;line-height:1.35;margin-bottom:30px}
+.pl b{display:block;font-family:Outfit;font-weight:800;font-size:28px;letter-spacing:.14em;text-transform:uppercase;color:var(--subtle);margin-bottom:6px}
+.pl span{font-family:"JetBrains Mono",monospace;font-size:31px}
+#genBtn{display:inline-flex;align-items:center;gap:14px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;border-radius:22px;
+  padding:24px 40px;font-family:Outfit;font-weight:800;font-size:40px}
+
+/* BUILD */
+#buildHead{left:70px;right:70px;top:190px;display:flex;align-items:center;gap:26px}
+#spinner{width:62px;height:62px;border-radius:50%;border:7px solid rgba(249,115,22,.2);border-top-color:var(--accent)}
+#buildTitle{font-family:Outfit;font-weight:800;font-size:58px;letter-spacing:-.02em}
+#buildSub{font-size:30px;color:var(--subtle);margin-top:6px}
+#files{left:70px;right:70px;top:350px;padding:30px 34px}
+.file{display:flex;align-items:center;gap:22px;height:66px;font-size:33px}
+.file .st{width:40px;height:40px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.file .nm{font-weight:600}
+.file .sz{margin-left:auto;color:var(--faint);font-size:26px}
+#code{left:50px;right:50px;top:790px;height:800px;padding:0;overflow:hidden}
+.bar{height:74px;display:flex;align-items:center;gap:14px;padding:0 30px;border-bottom:2px solid var(--line);font-size:26px;color:var(--muted)}
+.bar i{width:16px;height:16px;border-radius:50%;display:block}
+#codeBody{padding:22px 28px;font-size:22px;line-height:1.6;white-space:pre;color:#d4d4d8}
+#ok{left:0;right:0;top:1650px;text-align:center}
+
+/* CHECKS */
+.row{left:70px;right:70px;padding:38px 46px;display:flex;align-items:center;gap:36px}
+.row .ic{width:104px;height:104px;flex:none;border-radius:30px;display:flex;align-items:center;justify-content:center;
+  background:rgba(52,211,153,.12);border:2px solid rgba(52,211,153,.4)}
+.row h3{font-family:Outfit;font-weight:900;font-size:56px;letter-spacing:-.03em;line-height:1}
+.row p{font-size:31px;color:var(--muted);margin-top:10px;font-weight:500}
+
+/* SCREENSHOT */
+#shot{left:150px;width:780px;top:560px;height:560px;border-radius:24px;overflow:hidden;background:#15121f;border:2px solid var(--line-strong);
+  box-shadow:0 40px 120px rgba(0,0,0,.7)}
+#shot .top{height:90px;background:#221a33;display:flex;align-items:center;padding:0 34px;gap:18px}
+#shot .top i{display:block;height:22px;border-radius:6px;background:#3b2f57}
+#shot .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;padding:34px}
+#shot .tile{height:220px;border-radius:18px;background:#1d1830;border:2px solid #2c2444;display:flex;flex-direction:column;justify-content:flex-end;padding:18px;gap:10px}
+#shot .tile i{display:block;height:16px;border-radius:5px;background:#3b2f57}
+#shot .buy{margin:0 34px;height:84px;border-radius:18px;background:#7c3aed}
+#shotTag{left:170px;top:520px;background:var(--surface-3);border:2px solid var(--line-strong);border-radius:12px;padding:8px 18px;
+  font-family:"JetBrains Mono",monospace;font-size:24px;color:var(--muted)}
+#arrow{left:0;right:0;top:1150px;text-align:center}
+#shotFiles{left:0;right:0;top:1300px;display:flex;flex-direction:column;align-items:center;gap:18px}
+.fchip{display:flex;align-items:center;gap:16px;background:var(--surface);border:2px solid var(--line-strong);border-radius:20px;padding:20px 34px;
+  font-family:"JetBrains Mono",monospace;font-size:34px;font-weight:600}
+
+/* CONVERT */
+#cvLabel{left:0;right:0;top:620px;text-align:center}
+#cvLabel span{display:inline-flex;align-items:center;gap:16px;border-radius:999px;padding:16px 36px;font-family:Outfit;font-weight:900;font-size:64px;letter-spacing:-.01em}
+#cvCode{left:50px;right:50px;top:820px;padding:0}
+#cvBody{padding:40px 34px;font-size:31px;line-height:1.7;white-space:pre;color:#d4d4d8;min-height:290px}
+#cvTrack{left:0;right:0;top:1250px;display:flex;justify-content:center;gap:28px;align-items:center;font-family:Outfit;font-weight:800;font-size:40px;color:var(--faint)}
+
+/* FIX */
+#err{left:50px;right:50px;top:560px;padding:34px 36px;background:#170a0c;border:2px solid rgba(239,68,68,.45);border-radius:28px;
+  font-size:27px;line-height:1.55;color:#ff6b61;white-space:pre-wrap}
+#diff{left:50px;right:50px;top:900px;padding:0;overflow:hidden}
+.dl{font-size:26px;line-height:1.55;white-space:pre;padding:6px 30px;color:#d4d4d8}
+.dl.add{background:rgba(52,211,153,.12);color:#6ee7b7}
+#fixOk{left:0;right:0;top:1360px;text-align:center}
+
+/* DEPLOY */
+#srv{left:70px;right:70px;top:600px;padding:46px 50px}
+#srvRow{display:flex;align-items:center;gap:26px}
+#srvIc{width:110px;height:110px;border-radius:30px;background:var(--surface-3);display:flex;align-items:center;justify-content:center}
+#srvName{font-family:Outfit;font-weight:800;font-size:50px}
+#srvSub{font-size:30px;color:var(--ok);margin-top:4px;font-weight:600}
+#prog{height:22px;border-radius:99px;background:var(--surface-3);margin:44px 0 26px;overflow:hidden}
+#progIn{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:99px}
+#srvStatus{font-size:34px;color:var(--muted);font-weight:500}
+#srvStatus code{font-family:"JetBrains Mono",monospace;color:var(--text);background:var(--surface-3);padding:4px 12px;border-radius:10px}
+
+/* END */
+#logo{width:420px;height:420px;left:330px;top:430px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#cta{left:0;right:0;top:1330px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;border-radius:28px;
+  padding:34px 64px;font-family:Outfit;font-weight:800;font-size:56px;letter-spacing:-.01em}
+</style>
+
+<div class="abs" id="bg"></div>
+<div class="abs" id="grid"></div>
+
+<!-- HOOK -->
+<div class="scene" id="hook">
+  <div class="abs mono" id="codewall"></div>
+  <div class="abs center" id="hKicker" style="top:470px"><span class="kicker"><i></i>RP Forge</span></div>
+  <div class="abs display slam" id="h1" style="top:600px">FIVEM<br>SCRIPTS</div>
+  <div class="abs display slam" id="h2" style="top:960px">FROM ONE</div>
+  <div class="abs display slam" id="h3" style="top:1130px"><span class="grad">SENTENCE.</span></div>
+</div>
+
+<!-- DESCRIBE -->
+<div class="scene" id="describe">
+  <div class="abs center" id="dKicker" style="top:200px"><span class="kicker"><i></i>ScriptForge</span></div>
+  <div class="abs center display" id="dHead" style="top:300px;font-size:150px">Describe <span class="grad">it.</span></div>
+  <div class="abs" id="fws">
+    <div class="fw" data-c="--qbcore"><i></i>QBCore</div><div class="fw" data-c="--esx"><i></i>ESX</div>
+    <div class="fw" data-c="--qbox"><i></i>Qbox</div><div class="fw" data-c="--standalone"><i></i>Standalone</div>
+  </div>
+  <div class="abs card" id="chat">
+    <div id="chatText"></div>
+    <div id="chatRow">
+      <div class="chip">Plan<span class="sw"></span></div>
+      <div class="chip">Standard · <b>1 credit</b></div>
+      <div id="send"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<!-- PLAN -->
+<div class="scene" id="plan">
+  <div class="abs center" id="plKicker" style="top:220px"><span class="kicker"><i></i>Plan · free</span></div>
+  <div class="abs center display head" id="plHead" style="top:320px">See it <span class="grad">first</span></div>
+  <div class="abs card" id="planCard">
+    <div class="pl" id="pl1"><b>Files</b><span>fxmanifest.lua, config.lua, client/main.lua, server/main.lua</span></div>
+    <div class="pl" id="pl2"><b>Events</b><span>store_alert:server:robbery<br>store_alert:client:blip</span></div>
+    <div class="pl" id="pl3"><b>Config options</b><span>Stores, BlipSeconds</span></div>
+    <div class="pl" id="pl4"><b>Dependencies</b><span>qb-core</span></div>
+    <div id="genBtn">Generate · 1 credit</div>
+  </div>
+</div>
+
+<!-- BUILD -->
+<div class="scene" id="build">
+  <div class="abs" id="buildHead">
+    <div id="spinner"></div>
+    <div><div id="buildTitle">Building <span class="grad">store_alert</span></div><div id="buildSub">QBCore · 5 files</div></div>
+  </div>
+  <div class="abs card" id="files"></div>
+  <div class="abs card" id="code">
+    <div class="bar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i><span style="margin-left:16px" class="mono">server/main.lua</span></div>
+    <div id="codeBody" class="mono"></div>
+  </div>
+</div>
+
+<!-- CHECKS -->
+<div class="scene" id="checks">
+  <div class="abs center display head" id="cHead" style="top:220px;line-height:1.02">Checked before<br><span class="grad">you get it</span></div>
+  <div class="abs card row" id="c1" style="top:560px"><div class="ic">TICK</div><div><h3>Compiled as Lua 5.4</h3><p>Every .lua file in the resource</p></div></div>
+  <div class="abs card row" id="c2" style="top:780px"><div class="ic">TICK</div><div><h3>FiveM security checks</h3><p>Exploitable server events flagged</p></div></div>
+  <div class="abs card row" id="c3" style="top:1000px"><div class="ic">TICK</div><div><h3>Manifest checks</h3><p>Every file it loads is there</p></div></div>
+  <div class="abs center display" id="cFail" style="top:1300px;font-size:132px">Fails?<br><span class="grad">0 credits.</span></div>
+</div>
+
+<!-- SCREENSHOT -->
+<div class="scene" id="screenshot">
+  <div class="abs center display head" id="ssHead" style="top:240px;line-height:1.02">Got a <span class="grad">screenshot</span>?</div>
+  <div class="abs" id="shot">
+    <div class="top"><i style="width:180px"></i><i style="width:90px;margin-left:auto"></i></div>
+    <div class="grid3"><div class="tile"><i style="width:70%"></i><i style="width:40%"></i></div><div class="tile"><i style="width:60%"></i><i style="width:45%"></i></div><div class="tile"><i style="width:75%"></i><i style="width:35%"></i></div></div>
+    <div class="buy"></div>
+  </div>
+  <div class="abs" id="shotTag">shop_ui.png</div>
+  <div class="abs" id="arrow"><svg width="90" height="90" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+  <div class="abs" id="shotFiles">
+    <div class="fchip" id="sf1"><i class="dotc" style="width:14px;height:14px;border-radius:50%;background:#f97316;display:block"></i>html/index.html</div>
+    <div class="fchip" id="sf2"><i style="width:14px;height:14px;border-radius:50%;background:#60a5fa;display:block"></i>html/style.css</div>
+    <div class="fchip" id="sf3"><i style="width:14px;height:14px;border-radius:50%;background:#fbbf24;display:block"></i>html/script.js</div>
+  </div>
+</div>
+
+<!-- CONVERT -->
+<div class="scene" id="convert">
+  <div class="abs center" id="cvKicker" style="top:220px"><span class="kicker"><i></i>Framework Converter</span></div>
+  <div class="abs center display head" id="cvHead" style="top:320px">Switch <span class="grad">frameworks</span></div>
+  <div class="abs" id="cvLabel"><span></span></div>
+  <div class="abs card" id="cvCode">
+    <div class="bar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i><span style="margin-left:16px" class="mono">server/shop.lua</span></div>
+    <div id="cvBody" class="mono"></div>
+  </div>
+  <div class="abs" id="cvTrack"><span id="t1">ESX</span><span>→</span><span id="t2">QBCore</span><span>→</span><span id="t3">Qbox</span></div>
+</div>
+
+<!-- FIX -->
+<div class="scene" id="fix">
+  <div class="abs center display head" id="fxHead" style="top:240px;line-height:1.02">Broken script?<br><span class="grad">Fix it.</span></div>
+  <div class="abs mono" id="err">SCRIPT ERROR: @shop/server/main.lua:4: attempt to index a nil value (global 'QBCore')</div>
+  <div class="abs card" id="diff">
+    <div class="bar"><span class="mono">server/main.lua</span><span style="margin-left:auto;color:#6ee7b7" class="mono">+1</span></div>
+    <div style="padding:16px 0 22px">
+      <div class="dl add mono" id="dAdd">+ local QBCore = exports['qb-core']:GetCoreObject()</div>
+      <div class="dl mono">  RegisterNetEvent('shop:server:buy', function(item)</div>
+      <div class="dl mono">      local src = source</div>
+      <div class="dl mono">      local Player = QBCore.Functions.GetPlayer(src)</div>
+    </div>
+  </div>
+  <div class="abs" id="fixOk"><span class="pill ok">TICK Fixed · compiles · checked</span></div>
+</div>
+
+<!-- DEPLOY -->
+<div class="scene" id="deploy">
+  <div class="abs center" id="dpKicker" style="top:220px"><span class="kicker"><i></i>Deploy to Server</span></div>
+  <div class="abs center display head" id="dpHead" style="top:320px;line-height:1.02">Send it to<br><span class="grad">your server</span></div>
+  <div class="abs card" id="srv">
+    <div id="srvRow">
+      <div id="srvIc"><svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg></div>
+      <div><div id="srvName">My RP Server</div><div id="srvSub">● Paired</div></div>
+    </div>
+    <div id="prog"><div id="progIn"></div></div>
+    <div id="srvStatus"></div>
+  </div>
+</div>
+
+<!-- PRICE -->
+<div class="scene" id="price">
+  <div class="abs center display" id="prHead" style="top:620px;font-size:176px">No<br><span class="grad">subscription.</span></div>
+  <div class="abs center" id="prSub" style="top:1060px;font-size:44px;color:var(--muted);font-weight:500;line-height:1.55">
+    Credits spent only on <b style="color:var(--text)">working results</b><br>Credits never expire</div>
+</div>
+
+<!-- END -->
+<div class="scene" id="end">
+  <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+  <div class="abs center display" id="eName" style="top:900px;font-size:150px">RP <span class="grad">FORGE</span></div>
+  <div class="abs center" id="eTag" style="top:1085px;font-size:44px;color:var(--muted);font-weight:500">AI scripts for your FiveM server</div>
+  <div class="abs" id="cta"><span>rpforge.co
+    <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+</div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 30, fps: 30 };
+const TICK = '<svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+document.querySelectorAll('.row .ic').forEach(el => { el.innerHTML = TICK; });
+$('fixOk').firstElementChild.innerHTML = $('fixOk').firstElementChild.innerHTML.replace('TICK', TICK.replace(/54/g, '40'));
+
+// ---------- tokenised Lua: each frame shows the first N characters ----------
+const tokHTML = (toks, n) => {
+  let out = '', left = n;
+  for (const [cls, s] of toks) {
+    if (left <= 0) break;
+    const part = esc(s.slice(0, left)); left -= s.length;
+    out += cls ? `<span class="${cls}">${part}</span>` : part;
+  }
+  return out;
+};
+const tokLen = toks => toks.reduce((n, [, s]) => n + s.length, 0);
+
+// The generated server/main.lua (QBCore): a distance check before the alert, on-duty police only.
+const CODE = [
+  ['c', '-- server/main.lua'], ['', '\n'],
+  ['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()\n\n'],
+  ['f', 'RegisterNetEvent'], ['', '('], ['s', "'store_alert:server:robbery'"], ['', ', '], ['k', 'function'], ['', '(storeId)\n'],
+  ['', '    '], ['k', 'local'], ['', ' src = source\n'],
+  ['', '    '], ['k', 'local'], ['', ' store = Config.'], ['n', 'Stores'], ['', '[storeId]\n'],
+  ['', '    '], ['k', 'if not'], ['', ' store '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    '], ['k', 'local'], ['', ' ped = '], ['f', 'GetPlayerPed'], ['', '(src)\n'],
+  ['', '    '], ['k', 'if'], ['', ' #('], ['f', 'GetEntityCoords'], ['', '(ped) - store.coords) > '], ['n', '15.0'], ['k', ' then return end'], ['', '\n\n'],
+  ['', '    '], ['k', 'for'], ['', ' _, id '], ['k', 'in'], ['', ' '], ['f', 'pairs'], ['', '(QBCore.Functions.'], ['f', 'GetPlayers'], ['', '()) '], ['k', 'do'], ['', '\n'],
+  ['', '        '], ['k', 'local'], ['', ' p = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(id)\n'],
+  ['', '        '], ['k', 'if'], ['', ' p '], ['k', 'and'], ['', ' p.PlayerData.job.name == '], ['s', "'police'"], ['', '\n'],
+  ['', '           '], ['k', 'and'], ['', ' p.PlayerData.job.onduty '], ['k', 'then'], ['', '\n'],
+  ['', '            '], ['f', 'TriggerClientEvent'], ['', '('], ['s', "'store_alert:client:blip'"], ['', ', id,\n'],
+  ['', '                store.coords, store.label)\n'],
+  ['', '        '], ['k', 'end'], ['', '\n'], ['', '    '], ['k', 'end'], ['', '\n'], ['k', 'end'], ['', ')'],
+];
+const CODE_LEN = tokLen(CODE);
+
+// Lines for the hook's background texture.
+$('codewall').textContent = Array.from({ length: 6 }, () => CODE.map(([, s]) => s).join('')).join('\n\n');
+
+// ---------- timings ----------
+const PROMPT = 'Police alert when a store is robbed — a blip on the map for on-duty cops.';
+const TYPE_A = 2.6, TYPE_B = 4.25, SEND_T = 4.5;
+const FILES = [['fxmanifest.lua', '0.3 KB'], ['config.lua', '1.1 KB'], ['client/main.lua', '2.4 KB'], ['server/main.lua', '1.2 KB'], ['README.md', '1.9 KB']];
+const FILE_T0 = 6.75, FILE_DT = 0.35;
+const fileStart = i => FILE_T0 + i * FILE_DT, fileDone = i => fileStart(i) + 0.4;
+const CODE_A = 7.0, CODE_B = 9.7, OK_T = 9.85;
+
+// ---------- convert: one line in each framework ----------
+const CV = [
+  ['ESX', '--esx', [['k', 'local'], ['', ' xPlayer = ESX.'], ['f', 'GetPlayerFromId'], ['', '(src)\n'], ['', 'xPlayer.'], ['f', 'removeMoney'], ['', '('], ['n', '500'], ['', ')']]],
+  ['QBCore', '--qbcore', [['k', 'local'], ['', ' Player = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(src)\n'], ['', 'Player.Functions.'], ['f', 'RemoveMoney'], ['', '('], ['s', "'cash'"], ['', ', '], ['n', '500'], ['', ')']]],
+  ['Qbox', '--qbox', [['c', '-- qbx_core export'], ['', '\n'], ['', 'exports.qbx_core:'], ['f', 'RemoveMoney'], ['', '(src, '], ['s', "'cash'"], ['', ', '], ['n', '500'], ['', ')']]],
+];
+const CV_T = [16.5, 17.5, 18.5];
+// Deterministic scramble: while a line changes, each character flickers through glyphs, then settles left to right.
+const GLYPHS = 'abcdefghijklmnopqrstuvwxyz_:.()[]=';
+function scramble(toks, p, seed) {
+  const plain = toks.map(([, s]) => s).join('');
+  if (p >= 1) return tokHTML(toks, plain.length);
+  const settled = Math.floor(plain.length * p);
+  let out = tokHTML(toks, settled);
+  out += '<span style="color:#71717a">' + esc([...plain.slice(settled)].map((ch, i) =>
+    ch === '\n' || ch === ' ' ? ch : GLYPHS[Math.floor(hash(i * 13 + seed + Math.floor(p * 30)) * GLYPHS.length)]).join('')) + '</span>';
+  return out;
+}
+
+// ---------- sound cues ----------
+window.SFX = [
+  { t: 0.0, k: 'impact' }, { t: 0.5, k: 'impact' }, { t: 1.0, k: 'impact' }, { t: 1.4, k: 'riser', d: .55 }, { t: 2.0, k: 'whoosh' },
+  { t: 2.0, k: 'blip', n: 0 }, { t: 2.5, k: 'blip', n: 1 }, { t: 3.0, k: 'blip', n: 2 }, { t: 3.5, k: 'blip', n: 3 },
+  ...Array.from({ length: PROMPT.length }, (_, i) => ({ t: TYPE_A + (TYPE_B - TYPE_A) * i / PROMPT.length, k: 'key' }))
+    .filter((_, i) => PROMPT[i] !== ' '),
+  { t: SEND_T, k: 'pop' }, { t: 5.0, k: 'whoosh' },
+  { t: 5.25, k: 'thump' }, { t: 5.5, k: 'thump' }, { t: 5.75, k: 'thump' }, { t: 6.0, k: 'thump' }, { t: 6.25, k: 'pop' }, { t: 6.5, k: 'whoosh' },
+  ...FILES.map((_, i) => ({ t: fileDone(i), k: 'blip', n: i })), { t: OK_T, k: 'chime' },
+  { t: 10.5, k: 'whoosh' }, { t: 11.0, k: 'thump' }, { t: 11.5, k: 'thump' }, { t: 12.0, k: 'thump' }, { t: 12.5, k: 'impact' },
+  { t: 13.5, k: 'whoosh' }, { t: 13.6, k: 'stamp' }, { t: 15.0, k: 'blip', n: 2 }, { t: 15.25, k: 'blip', n: 3 }, { t: 15.5, k: 'blip', n: 4 },
+  { t: 16.5, k: 'whoosh' }, { t: 17.5, k: 'glitch' }, { t: 18.5, k: 'glitch' },
+  { t: 19.5, k: 'whoosh' }, { t: 19.75, k: 'stamp' }, { t: 20.5, k: 'pop' }, { t: 21.5, k: 'chime' },
+  { t: 22.5, k: 'whoosh' }, { t: 24.0, k: 'chime' },
+  { t: 25.0, k: 'impact' }, { t: 27.0, k: 'hit' },
+  { k: 'beat', t: 2.0, end: 27.0, bpm: 120 },
+];
+
+// ---------- motion helpers (no overshoot: exponential settles only) ----------
+const land = (el, t, a, from = 1.18, dur = .22) => {
+  const p = prog(t, a, a + dur);
+  style(el, { opacity: t < a ? 0 : 1, transform: `scale(${lerp(from, 1, easeOutExpo(p))})` });
+};
+const rise = (el, t, a, dist = 80, dur = .3) => {
+  const p = easeOutExpo(prog(t, a, a + dur));
+  style(el, { opacity: t < a ? 0 : p, transform: `translateY(${(1 - p) * dist}px)` });
+};
+// A scene snaps in from below and leaves upward in its last 0.2 s: one hard cut per beat.
+const scene = (id, t, a, b, dy = 0) => {
+  const el = $(id);
+  if (!show(el, t, a, b)) return false;
+  const inn = easeOutExpo(prog(t, a, a + .25)), out = easeInCubic(prog(t, b - .2, b));
+  style(el, { opacity: Math.min(inn, 1 - out), transform: `translateY(${dy + (1 - inn) * 140 - out * 220}px)` });
+  return true;
+};
+
+window.render = function (t) {
+  // ---------------- HOOK 0–2.0 ----------------
+  if (show($('hook'), t, 0, 2.0)) {
+    const kick = Math.max(...[0, .5, 1].map(a => (t >= a ? Math.exp(-(t - a) * 10) : 0)));
+    const sh = 2 + 16 * kick;
+    style($('hook'), { transform: `translate(${noise(t * 26, 1) * sh}px,${noise(t * 26, 2) * sh}px)` });
+    style($('codewall'), { transform: `translateY(${-t * 260}px)` });
+    style($('hKicker'), { opacity: 1 });
+    [['h1', 0], ['h2', .5], ['h3', 1.0]].forEach(([id, a]) => land($(id), t, a, 1.1, .2));
+    // Out: the first two lines drop away; "SENTENCE." shrinks toward where the prompt box opens.
+    const o = easeInCubic(prog(t, 1.5, 1.8));
+    if (o > 0) {
+      style($('h1'), { opacity: 1 - o, transform: `translateY(${o * 300}px)` });
+      style($('h2'), { opacity: 1 - o, transform: `translateY(${o * 300}px)` });
+      style($('hKicker'), { opacity: 1 - o });
+      style($('h3'), { opacity: 1 - prog(t, 1.75, 1.9), transform: `translateY(${o * -160}px) scale(${lerp(1, .32, o)})` });
+    }
+  }
+
+  // ---------------- DESCRIBE 2.0–5.0 ----------------
+  if (scene('describe', t, 1.85, 5.0, 200)) {
+    rise($('dKicker'), t, 2.0);
+    land($('dHead'), t, 2.0);
+    // Framework chips light up one per beat, ending on QBCore.
+    const order = [1, 2, 3, 0], lit = order[clamp(Math.floor((t - 2.0) / .5), 0, 3)];
+    [...$('fws').children].forEach((el, i) => {
+      const c = getComputedStyle(document.documentElement).getPropertyValue(el.dataset.c).trim();
+      const on = t >= 2.0 && i === lit;
+      style(el, { borderColor: on ? c : 'rgba(255,255,255,.12)', color: on ? '#f0f0f5' : '#71717a', opacity: t < 2.1 ? 0 : 1 });
+      style(el.firstElementChild, { background: c, opacity: on ? 1 : .45 });
+    });
+    const cp = easeOutExpo(prog(t, 1.85, 2.15));
+    style($('chat'), { opacity: cp, transform: `scale(${lerp(.5, 1, cp)})` });
+    const n = Math.round(PROMPT.length * prog(t, TYPE_A, TYPE_B));
+    $('chatText').innerHTML = t < TYPE_A
+      ? `<span class="caret" style="opacity:${Math.floor(t * 3.3) % 2 ? 1 : 0};margin:0 4px 0 0"></span><span class="ph">Describe your script…</span>`
+      : esc(PROMPT.slice(0, n)) + (t < SEND_T ? '<span class="caret"></span>' : '');
+    const pr = t < SEND_T ? 0 : t < SEND_T + .07 ? prog(t, SEND_T, SEND_T + .07) : 1 - easeOutCubic(prog(t, SEND_T + .07, SEND_T + .3));
+    style($('send'), { transform: `scale(${1 - .14 * pr})` });
+  }
+
+  // ---------------- PLAN 5.0–6.5 ----------------
+  if (scene('plan', t, 5.0, 6.5, 120)) {
+    rise($('plKicker'), t, 5.0); land($('plHead'), t, 5.0);
+    ['pl1', 'pl2', 'pl3', 'pl4'].forEach((id, i) => rise($(id), t, 5.25 + i * .25, 40, .25));
+    rise($('genBtn'), t, 5.5, 30);
+    const pr = t < 6.25 ? 0 : t < 6.32 ? prog(t, 6.25, 6.32) : 1 - easeOutCubic(prog(t, 6.32, 6.5));
+    if (t >= 5.5) style($('genBtn'), { transform: `scale(${1 - .08 * pr})` });
+  }
+
+  // ---------------- BUILD 6.5–10.5 ----------------
+  if (scene('build', t, 6.5, 10.5)) {
+    const done = t >= OK_T;
+    style($('spinner'), { transform: `rotate(${t * 540}deg)`, display: done ? 'none' : 'block' });
+    $('buildTitle').innerHTML = done ? '<span class="grad">store_alert</span> is ready' : 'Building <span class="grad">store_alert</span>';
+    $('buildSub').textContent = done ? 'QBCore · 5 files · compiled and checked' : 'QBCore · 5 files';
+    $('files').innerHTML = FILES.map(([nm, sz], i) => {
+      const a = fileStart(i), p = easeOutExpo(prog(t, a, a + .22)), ok = t >= fileDone(i);
+      if (t < a) return `<div class="file" style="opacity:0"></div>`;
+      const st = ok
+        ? `<div class="st" style="background:rgba(52,211,153,.16)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>`
+        : `<div class="st" style="border:5px solid rgba(249,115,22,.25);border-top-color:#f97316;transform:rotate(${t * 720}deg)"></div>`;
+      return `<div class="file" style="opacity:${p};transform:translateX(${(1 - p) * -60}px)">${st}
+        <span class="nm mono" style="color:${ok ? '#f0f0f5' : '#a1a1aa'}">${nm}</span><span class="sz">${ok ? sz : ''}</span></div>`;
+    }).join('');
+    rise($('code'), t, 6.85);
+    const n = Math.floor(CODE_LEN * prog(t, CODE_A, CODE_B));
+    $('codeBody').innerHTML = tokHTML(CODE, n) + (t < CODE_B + .1 ? '<span class="caret" style="height:28px;width:13px;vertical-align:-5px"></span>' : '');
+  }
+
+  // ---------------- CHECKS 10.5–13.5 ----------------
+  if (scene('checks', t, 10.5, 13.5, 80)) {
+    rise($('cHead'), t, 10.5, -60);
+    [['c1', 11.0], ['c2', 11.5], ['c3', 12.0]].forEach(([id, a], i) => {
+      const p = easeOutExpo(prog(t, a, a + .3)), side = i % 2 ? 1 : -1;
+      style($(id), { opacity: t < a ? 0 : 1, transform: `translateX(${side * (1 - p) * 1100}px)` });
+    });
+    land($('cFail'), t, 12.5, 1.5);
+  }
+
+  // ---------------- SCREENSHOT 13.5–16.5 ----------------
+  if (scene('screenshot', t, 13.5, 16.5, 100)) {
+    land($('ssHead'), t, 13.5);
+    // The screenshot drops in tilted and straightens.
+    const d = easeOutExpo(prog(t, 13.6, 14.0));
+    style($('shot'), { opacity: t < 13.6 ? 0 : 1, transform: `translateY(${(1 - d) * -500}px) rotate(${lerp(-9, -2, d)}deg)` });
+    style($('shotTag'), { opacity: t < 13.9 ? 0 : 1, transform: `rotate(${lerp(-9, -2, d)}deg)` });
+    rise($('arrow'), t, 14.5, -40);
+    ['sf1', 'sf2', 'sf3'].forEach((id, i) => rise($(id), t, 15.0 + i * .25, 50, .25));
+  }
+
+  // ---------------- CONVERT 16.5–19.5 ----------------
+  if (scene('convert', t, 16.5, 19.5, 220)) {
+    rise($('cvKicker'), t, 16.5); land($('cvHead'), t, 16.5);
+    const k = CV_T.filter(a => t >= a).length - 1;
+    const [name, cvar, toks] = CV[Math.max(0, k)];
+    const c = getComputedStyle(document.documentElement).getPropertyValue(cvar).trim();
+    const lbl = $('cvLabel').firstElementChild;
+    lbl.innerHTML = `<i style="width:22px;height:22px;border-radius:50%;background:${c};display:block"></i>${name}`;
+    style(lbl, { color: c, border: `3px solid ${c}`, background: 'rgba(255,255,255,.03)' });
+    land($('cvLabel'), t, CV_T[Math.max(0, k)], 1.25, .2);
+    rise($('cvCode'), t, 16.6);
+    $('cvBody').innerHTML = k <= 0 ? tokHTML(toks, 999) : scramble(toks, prog(t, CV_T[k], CV_T[k] + .4), k * 31);
+    ['t1', 't2', 't3'].forEach((id, i) => {
+      const col = getComputedStyle(document.documentElement).getPropertyValue(CV[i][1]).trim();
+      style($(id), { color: i <= k ? col : '#3f3f46' });
+    });
+  }
+
+  // ---------------- FIX 19.5–22.5 ----------------
+  if (scene('fix', t, 19.5, 22.5, 130)) {
+    land($('fxHead'), t, 19.5);
+    land($('err'), t, 19.75, 1.08, .18);
+    style($('err'), { transform: `translateX(${t < 19.75 ? 0 : noise(t * 40, 3) * 10 * Math.exp(-(t - 19.75) * 6)}px)` });
+    rise($('diff'), t, 20.25);
+    const a = prog(t, 20.5, 20.8);
+    style($('dAdd'), { opacity: t < 20.5 ? 0 : 1, transform: `translateX(${(1 - easeOutExpo(a)) * -80}px)` });
+    land($('fixOk'), t, 21.5, 1.3);
+  }
+
+  // ---------------- DEPLOY 22.5–25.0 ----------------
+  if (scene('deploy', t, 22.5, 25.0, 220)) {
+    rise($('dpKicker'), t, 22.5); land($('dpHead'), t, 22.5);
+    rise($('srv'), t, 22.75);
+    const p = easeInOut(prog(t, 23.0, 24.0));
+    style($('progIn'), { width: p * 100 + '%' });
+    $('srvStatus').innerHTML = t < 23.0 ? 'Queued…' : t < 24.0 ? `Sending files… ${Math.round(p * 5)}/5`
+      : '<span style="color:#34d399;font-weight:700">Staged.</span> Move it in and run <code>ensure store_alert</code>';
+  }
+
+  // ---------------- PRICE 25.0–27.0 ----------------
+  if (scene('price', t, 25.0, 27.0)) {
+    land($('prHead'), t, 25.0, 1.6);
+    rise($('prSub'), t, 25.5, 50);
+  }
+
+  // ---------------- END 27.0–30.0 ----------------
+  if (show($('end'), t, 27.0, 99)) {
+    const l = easeOutExpo(prog(t, 27.0, 27.4));
+    style($('logo'), { opacity: l, transform: `scale(${lerp(.6, 1, l)})` });
+    const n = easeOutExpo(prog(t, 27.25, 27.7));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    rise($('eTag'), t, 27.5, 40);
+    land($('cta'), t, 28.0, 1.3, .3);
+  }
+};
+</script>
