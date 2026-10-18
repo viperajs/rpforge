@@ -58,7 +58,8 @@ from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtract
 from resource_name import resource_name, script_title
 from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
-from pricing import CREDIT_PACKS, CURRENCY, current_price_cents, catalog as pricing_catalog
+from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
+                     catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits)
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip, connection_report
 import rate_limit
@@ -3149,8 +3150,12 @@ async def deploy_status_report(
 async def credit_packs():
     """Public pack catalog so the frontend renders prices from one source of truth.
     `amount_cents` is what checkout charges right now (launch or regular — the
-    server decides); `promo.ends_at` drives the page's display-only countdown."""
-    return pricing_catalog()
+    server decides); `promo.ends_at` drives the page's display-only countdown.
+    `subscription` carries every monthly plan size already priced, and `tiers`
+    what a Standard and an RPForge 2.0 generation cost, so the page can say
+    how many generations a pack or a plan buys without a number of its own."""
+    return {**pricing_catalog(), "tiers": {
+        key: {"label": TIERS[key]["label"], "credits": TIERS[key]["credits"]} for key in ("standard", "pro")}}
 
 
 @app.get("/credits/launch-bonus", tags=["credits"])
@@ -3732,6 +3737,14 @@ async def admin_stats(
     }
 
 
+def _pack_label(pack: str, credits: Optional[int]) -> str:
+    """A purchase's name in the admin Payments list: a pack on sale, a retired
+    pack, or one month of the subscription."""
+    if pack == "subscription":
+        return f"Monthly — {credits} credits"
+    return (CREDIT_PACKS.get(pack) or {}).get("label") or RETIRED_PACK_LABELS.get(pack, pack)
+
+
 def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
     """EUR one charged credit brought in, for the admin cost view's revenue
     estimate, and how it was arrived at. Generations record credits spent, not
@@ -3740,8 +3753,9 @@ def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
     Until something is paid, the mean per-credit price of the packs on sale now.
 
     This was a hardcoded €0.36 (the Builder rate) — above every pack at launch
-    prices (€0.307–0.349) and below every pack but Studio at regular ones
-    (€0.367–0.499)."""
+    prices (€0.32–0.349) and below every pack at regular ones (€0.40–0.499).
+    Paid subscription months are Purchase rows too (pack "subscription"), so
+    they are part of the blend."""
     from sqlalchemy import func
 
     total_cents, total_credits = db.query(
@@ -4111,7 +4125,7 @@ async def admin_payments(
             "user_id": p.user_id,
             "user_email": email,
             "pack": p.pack,
-            "pack_label": CREDIT_PACKS.get(p.pack, {}).get("label", p.pack),
+            "pack_label": _pack_label(p.pack, p.credits_purchased),
             "credits_purchased": p.credits_purchased,
             "bonus_credits": p.bonus_credits or 0,
             "credits_granted": p.credits_granted or 0,

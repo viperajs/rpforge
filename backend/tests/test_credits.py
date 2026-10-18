@@ -47,10 +47,12 @@ def make_user(db, credits=0, **kw):
 
 class CreditPacksTest(unittest.TestCase):
     def test_approved_pricing(self):
-        """EUR base. Regular €4.99 / €19.99 / €54.99; launch €3.49 / €15.99 / €45.99
-        (2026-09-22). Credit amounts are fixed at 10 / 50 / 150."""
+        """EUR base. Regular €4.99 / €19.99; launch €3.49 / €15.99 (2026-09-22).
+        Credit amounts are fixed at 10 / 50; the 150-credit Studio pack is off
+        sale since 2026-10-18."""
         self.assertEqual(CURRENCY, "eur")
-        expected = {"starter": (10, 499, 349), "builder": (50, 1999, 1599), "studio": (150, 5499, 4599)}
+        expected = {"starter": (10, 499, 349), "builder": (50, 1999, 1599)}
+        self.assertEqual(set(CREDIT_PACKS), set(expected))
         for key, (credits, regular, launch) in expected.items():
             p = CREDIT_PACKS[key]
             self.assertEqual((p["credits"], p["regular_cents"], p["launch_cents"]), (credits, regular, launch), key)
@@ -176,6 +178,23 @@ class ApplyCreditPurchaseTest(unittest.TestCase):
         self.assertTrue(granted)
         self.assertEqual(user.credits, 12)
         self.assertEqual(user.stripe_customer_id, "cus_1")
+
+    def test_a_studio_checkout_opened_before_it_was_retired_is_still_granted(self):
+        """The 150-credit pack is off sale, but a checkout started before the
+        deploy carries its own locked Purchase row: the webhook honours it."""
+        from models import Purchase
+        db, _ = make_session()
+        user = make_user(db)
+        db.add(Purchase(id="p_studio", user_id=user.id, pack="studio", credits_purchased=150,
+                        amount=4599, currency="eur", stripe_session_id="cs_studio"))
+        db.commit()
+        evt = {"id": "evt_studio", "type": "checkout.session.completed", "data": {"object": {
+            "id": "cs_studio", "payment_status": "paid", "mode": "payment", "amount_total": 4599,
+            "currency": "eur", "metadata": {"user_id": str(user.id), "pack": "studio", "credits": "150",
+                                            "purchase_id": "p_studio"}}}}
+        self.assertTrue(main._apply_credit_purchase(db, evt))
+        db.refresh(user)
+        self.assertEqual(user.credits, 150)
 
     def test_duplicate_event_id_is_idempotent(self):
         db, _ = make_session()
