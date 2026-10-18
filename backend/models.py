@@ -57,6 +57,15 @@ class User(Base):
     # When resend_contacts last made this verified user a Resend contact; NULL
     # means not yet, and the sync loop picks them up (_migrate_resend_contacts).
     resend_synced_at = Column(DateTime, nullable=True)
+    # Monthly subscription (2026-10-18, subscriptions.py): this period's unspent
+    # plan credits, what carried over from the period before, the plan size that
+    # granted `sub_credits` (the next carry-over's cap) and when both expire —
+    # the period's end, checked at read time like the trial. Spent before
+    # `credits`, after the trial (main._reserve_credits).
+    sub_credits = Column(Integer, default=0, nullable=False)
+    sub_carry_credits = Column(Integer, default=0, nullable=False)
+    sub_plan_credits = Column(Integer, nullable=True)
+    sub_expires_at = Column(DateTime, nullable=True)
 
 
 class StripeEvent(Base):
@@ -102,6 +111,10 @@ class Purchase(Base):
     credits_granted = Column(Integer, default=0, nullable=False)  # includes bonus
     bonus_credits = Column(Integer, default=0, nullable=False)
     payment_status = Column(String, default="pending", nullable=False)
+    # A paid subscription invoice is a Purchase too (pack "subscription"), so
+    # revenue, profit and the Payments list need nothing new. Unique: an
+    # invoice grants once whatever events refer to it (_migrate_subscriptions).
+    stripe_invoice_id = Column(String, unique=True, nullable=True)
 
 
 class LaunchBonus(Base):
@@ -118,6 +131,77 @@ class LaunchBonus(Base):
     credits = Column(Integer, nullable=False)            # bonus amount granted (audit)
     stripe_event_id = Column(String, nullable=True)      # the checkout event that triggered it
     created_at = Column(DateTime, default=datetime.utcnow)
+    # 1..LAUNCH_BONUS_LIMIT, unique: a slot is taken by one INSERT … SELECT, so
+    # two webhooks racing for the last one can't both get it (_migrate_subscriptions).
+    slot = Column(Integer, unique=True, nullable=True)
+
+
+class Subscription(Base):
+    """A monthly subscription (2026-10-18). Created when checkout opens
+    (`pending`), then kept in step with Stripe by the webhook. `id` is our own
+    reference, sent to Stripe as `sub_ref` in the subscription's metadata.
+    `credits_per_month` and `amount_cents` are what the NEXT invoice bills (a
+    plan change takes effect at the next renewal); what this period granted is
+    on the user (`sub_plan_credits`). `allowed_plans` (JSON [[credits, cents]])
+    is every plan this server ever set on the subscription: the webhook grants
+    an invoice only for one of them — the price lock. Brand-new table."""
+    __tablename__ = "subscriptions"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    # pending | expired (checkout never paid) | Stripe's own: incomplete, active,
+    # past_due, unpaid, canceled, incomplete_expired, paused, trialing
+    status = Column(String, nullable=False, default="pending")
+    credits_per_month = Column(Integer, nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    currency = Column(String, nullable=False)
+    allowed_plans = Column(Text, nullable=False)
+    stripe_checkout_session_id = Column(String, unique=True, nullable=True)
+    stripe_subscription_id = Column(String, unique=True, nullable=True, index=True)
+    stripe_customer_id = Column(String, nullable=True)
+    cancel_at_period_end = Column(Boolean, default=False, nullable=False)
+    current_period_start = Column(DateTime, nullable=True)
+    current_period_end = Column(DateTime, nullable=True)
+    payment_failed_at = Column(DateTime, nullable=True)
+    invoice_url = Column(Text, nullable=True)          # Stripe's hosted page to pay a failed invoice
+    first_paid_at = Column(DateTime, nullable=True)
+    first_bonus_credits = Column(Integer, default=0, nullable=False)
+    last_event_created = Column(Integer, nullable=True)  # newest Stripe event applied (unix)
+    terms_version = Column(String, nullable=True)
+    refund_policy_version = Column(String, nullable=True)
+    consent_text = Column(Text, nullable=True)
+    accepted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    canceled_at = Column(DateTime, nullable=True)
+
+
+class Lead(Base):
+    """An email address left on the site (leads.py, 2026-10-18): consent,
+    the double opt-in, the funnel (captured → viewed pricing → signed up →
+    paid) and the email bookkeeping behind the caps. Brand-new table."""
+    __tablename__ = "leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String, unique=True, nullable=False, index=True)
+    status = Column(String, nullable=False, default="no_consent")  # no_consent|pending|subscribed|unsubscribed
+    source_page = Column(String, nullable=True)        # the page of the first capture
+    consent_at = Column(DateTime, nullable=True)
+    consent_text = Column(Text, nullable=True)         # the exact text the box showed
+    consent_source = Column(String, nullable=True)     # the page the box was ticked on
+    confirm_sent_at = Column(DateTime, nullable=True)
+    confirmed_at = Column(DateTime, nullable=True)
+    unsubscribed_at = Column(DateTime, nullable=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    viewed_pricing_at = Column(DateTime, nullable=True)
+    signed_up_at = Column(DateTime, nullable=True)
+    paid_at = Column(DateTime, nullable=True)
+    emails_sent = Column(Integer, default=0, nullable=False)
+    last_email_at = Column(DateTime, nullable=True)
+    reminder_sent_at = Column(DateTime, nullable=True)
+    pricing_email_sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class CreditLedger(Base):
@@ -474,6 +558,43 @@ def create_tables():
     _migrate_generation_images(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
+    _migrate_subscriptions(engine)
+
+
+def _migrate_subscriptions(target_engine):
+    """Additive migration (2026-10-18) for subscriptions and the bonus slots:
+    the users' subscription bucket, purchases.stripe_invoice_id (unique), and
+    launch_bonuses.slot (unique), numbered for existing rows in id order. Each
+    piece only if absent, so safe to re-run. New tables come from create_all."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    tables = inspector.get_table_names()
+    with target_engine.begin() as conn:
+        if "users" in tables:
+            columns = [c["name"] for c in inspector.get_columns("users")]
+            if "sub_credits" not in columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN sub_credits INTEGER NOT NULL DEFAULT 0"))
+            if "sub_carry_credits" not in columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN sub_carry_credits INTEGER NOT NULL DEFAULT 0"))
+            if "sub_plan_credits" not in columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN sub_plan_credits INTEGER"))
+            if "sub_expires_at" not in columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN sub_expires_at TIMESTAMP"))
+        if "purchases" in tables:
+            columns = [c["name"] for c in inspector.get_columns("purchases")]
+            if "stripe_invoice_id" not in columns:
+                conn.execute(text("ALTER TABLE purchases ADD COLUMN stripe_invoice_id VARCHAR"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_purchases_stripe_invoice_id "
+                                  "ON purchases (stripe_invoice_id)"))
+        if "launch_bonuses" in tables:
+            columns = [c["name"] for c in inspector.get_columns("launch_bonuses")]
+            if "slot" not in columns:
+                conn.execute(text("ALTER TABLE launch_bonuses ADD COLUMN slot INTEGER"))
+                conn.execute(text("UPDATE launch_bonuses SET slot = (SELECT COUNT(*) FROM launch_bonuses b2 "
+                                  "WHERE b2.id <= launch_bonuses.id) WHERE slot IS NULL"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_launch_bonuses_slot "
+                                  "ON launch_bonuses (slot)"))
 
 
 def _migrate_resend_contacts(target_engine):

@@ -58,6 +58,8 @@ from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtract
 from resource_name import resource_name, script_title
 from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
+import subscriptions
+from subscriptions import SubHold
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits)
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
@@ -966,12 +968,35 @@ def _trial_balance(user: User) -> dict:
     }
 
 
+def _live_sub_credits(user: User, now: Optional[datetime] = None) -> int:
+    """Spendable subscription credits: this period's and the carried ones while
+    the period runs, 0 after it ended (subscriptions.py)."""
+    return subscriptions.live_sub_credits(user.sub_credits, user.sub_carry_credits, user.sub_expires_at,
+                                          now or datetime.utcnow())
+
+
+def _sub_balance(user: User) -> dict:
+    """The subscription half of every balance the API shows; an expired or
+    empty bucket reads as none."""
+    live = _live_sub_credits(user)
+    return {
+        "subscription_credits": live,
+        "subscription_expires_at": user.sub_expires_at.isoformat() if live else None,
+    }
+
+
+def _spendable(user: User) -> int:
+    """What pays for any tier: pack credits plus live subscription credits."""
+    return (user.credits or 0) + _live_sub_credits(user)
+
+
 def _user_dict(user: User) -> dict:
     return {
         "id": user.id,
         "email": user.email,
         "credits": user.credits or 0,
         **_trial_balance(user),
+        **_sub_balance(user),
         "generations_used": user.generations_used,
         "is_admin": user.is_admin,
         "email_verified": bool(user.email_verified),
@@ -997,20 +1022,56 @@ def _resolve_tier_or_400(name: Optional[str]) -> str:
 
 
 def _sync_balance(db: Session, user: User):
-    """Reflect the authoritative balance — `credits` and the trial bucket — from
+    """Reflect the authoritative balance — `credits`, the trial and the subscription bucket — from
     the DB onto the passed-in `user` object (for the response body / error
     message). A plain re-read plus attribute set — deliberately NOT
     db.refresh(user), which raises "not persistent within this Session" when
     `user` was loaded by a different Session: the SSE path re-fetches its own
     User via db.get(), and tests inject a detached one."""
-    row = (db.query(User.credits, User.trial_credits, User.trial_expires_at)
+    row = (db.query(User.credits, User.trial_credits, User.trial_expires_at,
+                    User.sub_credits, User.sub_carry_credits, User.sub_expires_at)
            .filter(User.id == user.id).first())
     user.credits = (row.credits if row else None) or 0
     user.trial_credits = (row.trial_credits if row else None) or 0
     user.trial_expires_at = row.trial_expires_at if row else None
+    user.sub_credits = (row.sub_credits if row else None) or 0
+    user.sub_carry_credits = (row.sub_carry_credits if row else None) or 0
+    user.sub_expires_at = row.sub_expires_at if row else None
 
 
-def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> bool:
+def _reserve_with_subscription(db: Session, user: User, cost: int) -> Optional[SubHold]:
+    """The subscription half of the gate: expiring credits first — the carried
+    ones, then this period's — topped up from pack credits (subscriptions.
+    split_hold). One conditional UPDATE takes every part and refuses to make
+    any of them negative; a concurrent change between the read and the write
+    makes it match nothing, and it is planned again from a fresh read. None
+    when the user has no live subscription credits (the caller's paid-only
+    path, byte for byte the old one) or not enough with their pack credits."""
+    for _attempt in range(8):
+        now = datetime.utcnow()
+        row = (db.query(User.credits, User.sub_credits, User.sub_carry_credits, User.sub_expires_at)
+               .filter(User.id == user.id).first())
+        if row is None or not subscriptions.live_sub_credits(row.sub_credits, row.sub_carry_credits,
+                                                             row.sub_expires_at, now):
+            return None
+        hold = subscriptions.split_hold(cost, row.sub_carry_credits, row.sub_credits, row.credits)
+        if hold is None:
+            return None
+        matched = (
+            db.query(User)
+            .filter(User.id == user.id, User.sub_carry_credits >= hold.carry, User.sub_credits >= hold.fresh,
+                    User.credits >= hold.paid, User.sub_expires_at > now)
+            .update({User.sub_carry_credits: User.sub_carry_credits - hold.carry,
+                     User.sub_credits: User.sub_credits - hold.fresh,
+                     User.credits: User.credits - hold.paid}, synchronize_session=False)
+        )
+        db.commit()
+        if matched:
+            return hold
+    return None
+
+
+def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> "bool | SubHold":
     """Atomic credit HOLD taken up front (the gate). Debits `cost` in a single
     conditional statement —
 
@@ -1031,7 +1092,13 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     callers (the legacy lore/mission/npc/business/prompt generators) never touch
     the trial bucket. Returns True when the trial bucket paid — callers pass it
     back as `trial=` to every release of this hold so a refund lands in the bucket
-    it came from, never turning a trial credit into a paid one."""
+    it came from, never turning a trial credit into a paid one.
+
+    Subscription (2026-10-18): after the trial, live subscription credits pay,
+    topped up from pack credits (_reserve_with_subscription). That hold is a
+    SubHold — falsy, so it never reads as "the trial paid" — and is handed back
+    as `trial=` like the bool, so _refund_credits returns each part to its own
+    column. Without live subscription credits nothing below changed."""
     if tier_accepts_trial(tier):
         matched = (
             db.query(User)
@@ -1043,6 +1110,10 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
         if matched:
             _sync_balance(db, user)
             return True
+    sub_hold = _reserve_with_subscription(db, user, cost)
+    if sub_hold is not None:
+        _sync_balance(db, user)
+        return sub_hold
     matched = (
         db.query(User)
         .filter(User.id == user.id, User.credits >= cost)
@@ -1053,6 +1124,7 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     if matched:
         return False
     trial = _active_trial_credits(user)
+    have = _spendable(user)
     if trial and not tier_accepts_trial(tier):
         raise HTTPException(
             status_code=402,
@@ -1060,10 +1132,10 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
                 "error": "trial_standard_only",
                 "message": (
                     f"Trial credits work for Standard only. This costs {cost} "
-                    f"credit{'s' if cost != 1 else ''} and you have {user.credits or 0} paid "
-                    f"credit{'s' if (user.credits or 0) != 1 else ''}. Pick Standard, or buy a credit pack."
+                    f"credit{'s' if cost != 1 else ''} and you have {have} paid "
+                    f"credit{'s' if have != 1 else ''}. Pick Standard, or buy a credit pack."
                 ),
-                "credits": user.credits or 0,
+                "credits": have,
                 "trial_credits": trial,
                 "required": cost,
             },
@@ -1074,26 +1146,39 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
             "error": "insufficient_credits",
             "message": (
                 f"This generation costs {cost} credit{'s' if cost != 1 else ''} and you have "
-                f"{user.credits or 0}. Buy a credit pack or pick the Standard tier."
+                f"{have}. Buy a credit pack or pick the Standard tier."
                 if cost > 1 else
                 "You're out of credits. Buy a credit pack to keep generating."
             ),
-            "credits": user.credits or 0,
+            "credits": have,
             "trial_credits": trial,
             "required": cost,
         },
     )
 
 
-def _refund_credits(db: Session, user: User, cost: int = 1, trial: bool = False):
+def _refund_credits(db: Session, user: User, cost: int = 1, trial: "bool | SubHold" = False):
     """Release a hold taken by _reserve_credits (credits = credits + cost, atomic).
     Called on every reserved-but-not-charged outcome so credits are never silently
     kept for a generation the user didn't receive. No-op for cost <= 0.
 
     `trial=True` (what _reserve_credits returned) returns the hold to the trial
     bucket instead — even if the trial expired meanwhile, where it is then simply
-    ignored like the rest of that bucket."""
+    ignored like the rest of that bucket. A SubHold returns each of its parts
+    to its own column: an expired period's parts stay expired, and a hold that
+    spanned a renewal lands in the new period."""
     if cost <= 0:
+        return
+    if isinstance(trial, SubHold):
+        if trial.total != cost:
+            logger.error("refund of %s credits for a hold of %s (%s) — returning the hold's parts",
+                         cost, trial.total, trial)
+        db.query(User).filter(User.id == user.id).update(
+            {User.sub_carry_credits: User.sub_carry_credits + trial.carry,
+             User.sub_credits: User.sub_credits + trial.fresh,
+             User.credits: User.credits + trial.paid}, synchronize_session=False)
+        db.commit()
+        _sync_balance(db, user)
         return
     column = User.trial_credits if trial else User.credits
     db.query(User).filter(User.id == user.id).update(
@@ -2762,9 +2847,10 @@ async def get_generations(
 
 @app.get("/user/credits", tags=["user"])
 async def get_credits(current_user: User = Depends(get_current_user)):
-    """Paid credits and the tester-trial bucket, kept apart (an expired trial
-    reads as 0 with no expiry date)."""
-    return {"credits": current_user.credits or 0, **_trial_balance(current_user)}
+    """Pack credits, the tester-trial bucket and the subscription bucket, kept
+    apart (an expired trial or subscription period reads as 0 with no expiry
+    date)."""
+    return {"credits": current_user.credits or 0, **_trial_balance(current_user), **_sub_balance(current_user)}
 
 
 @app.get("/models/tiers", tags=["generate"])
