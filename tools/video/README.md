@@ -64,6 +64,14 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 блъска в „YOUR SERVER: QBCORE“ → „WON'T START.“, после двете половини се
 отварят като врати към продукта; всеки ESX ред се „разбърква“ в QBCore реда си.
 
+`scenes/ghosted.html` — 15.5 s, 1080x1920 → `promo/rpforge-ghosted-short.mp4`.
+Кука по ритъма (120 bpm): от кадър 0 — DM, оставен на „Seen“, и „YOUR DEV /
+GHOSTED / YOU?“ на всеки удар (0, 0.5, 1.0 s); после първото съобщение се
+превръща (match cut) в полето за описание на ScriptForge. Финалът връща куката:
+„Never left on seen.“ Структурата следва промптовете за Opus 5.5 motion видео
+от youmind.com: куката на удара, match cut от куката към продукта, твърди
+срезове, без bounce easing, частици, glow и lens flare.
+
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
 ## Как е устроено
