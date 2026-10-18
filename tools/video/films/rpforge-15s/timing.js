@@ -27,23 +27,23 @@
       send: 112,                             // Plan · free pressed — the filter opens
       bubble: [112, 138],                    // the prompt moves into the thread
       planOpen: 124,                         // the plan card grows out of the composer
-      planLines: [138, 148, 158, 168, 182],  // Files, Events, Config options, Dependencies, buttons
+      planLines: [124, 132, 140, 148, 160],  // Files, Events, Config options, Dependencies, buttons
       generatePress: 252,                    // drums in
       fileLand: [264, 268, 272, 276, 280, 284, 289, 294, 299], // 9 rows land, counter steps with them
       linesCount: [299, 318],
       select: 326,                           // server/main.lua selected
       codeIn: 364,                           // the row unfolds into the code panel
-      codePush: [380, 436],
-      priceMark: 404,                        // highlight under `local payout = fish.price * amount`
-      priceNote: 414,                        // "Price from a server-only config"
+      codePush: [376, 476],                  // a slow push that runs through the hold
+      priceMark: 396,                        // highlight under `local payout = fish.price * amount`
+      priceNote: 404,                        // "Price from a server-only config"
       nuiIn: 476,
-      nuiLand: 500,
-      nuiRows: [508, 514, 520, 526, 532],    // 5 fish rows
+      nuiLand: 496,                          // the price bar lands on the Mackerel row
+      nuiRows: [494, 502, 508, 514, 520],    // 5 fish rows (Mackerel first, under the bar)
       checksIn: 588,
       checks: [616, 636, 652, 664, 672],     // accelerating
       clean: 682,
       riser: [728, 784],
-      fly: [754, 784],                       // the square flies into the mark
+      fly: [712, 784],                       // the square lifts off the pill and flies into the mark
       logo: 784,                             // the drop
       url: 796,
       cta: 808,

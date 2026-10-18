@@ -43,7 +43,7 @@
   .c-row { display: flex; align-items: center; gap: 14px; }
   .c-fw { padding-bottom: 16px; flex-wrap: nowrap; }
   .c-ctl { padding-bottom: 18px; border-bottom: 1.5px solid var(--line); gap: 22px; }
-  .lbl { font-family: 'JetBrains Mono', monospace; font-size: 15px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+  .lbl { font-family: 'JetBrains Mono', monospace; font-size: 15px; letter-spacing: 0.1em; text-transform: uppercase; color: #c4c4cc; margin-right: 4px; }
   .chip { display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 20px 0 14px; border-radius: 99px; font-size: 21px; color: var(--muted);
     background: var(--surface-2); border: 1.5px solid var(--line-strong); white-space: nowrap; }
   .chip img { width: 28px; height: 28px; object-fit: contain; }
@@ -96,13 +96,16 @@
   .fly { position: absolute; left: 0; top: 0; font-family: 'JetBrains Mono', monospace; color: #e4e4e7; white-space: nowrap; transform-origin: 0 0; }
 
   .count-big { font-family: 'Outfit', sans-serif; font-weight: 900; letter-spacing: -0.05em; line-height: 0.9; color: #fff; white-space: nowrap; }
+  .odo { position: relative; display: inline-block; overflow: hidden; vertical-align: -0.08em; height: 1em; line-height: 1em; padding: 0 0.03em; }
+  .odo span { display: block; height: 1em; line-height: 1em; }
+  .odo #odoB { position: absolute; left: 0.03em; top: 0; }
   .count-big small { font-size: 0.4em; letter-spacing: -0.02em; color: var(--muted); font-weight: 800; margin-left: 0.12em; }
   .count-lines { font-family: 'Outfit', sans-serif; font-weight: 800; letter-spacing: -0.02em; color: var(--accent-hi); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   .tabs { display: flex; align-items: center; gap: 18px; height: 72px; padding: 0 26px; border-bottom: 1.5px solid var(--line); background: var(--surface-2); }
   .tab { font-family: 'JetBrains Mono', monospace; font-size: 22px; color: #fff; padding: 10px 16px; border-radius: 10px; background: var(--surface-3); box-shadow: inset 0 -3px 0 var(--accent); }
   .tabs .path { font-family: 'JetBrains Mono', monospace; font-size: 20px; color: var(--muted); }
-  .src { position: relative; height: calc(100% - 72px); overflow: hidden; }
+  .src { position: relative; height: calc(100% - 72px); overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 86%, transparent 99%); mask-image: linear-gradient(to right, #000 86%, transparent 99%); }
   .src-cam { position: absolute; left: 0; top: 0; right: 0; transform-origin: 0 0; }
   .cl { position: relative; display: flex; white-space: pre; font-family: 'JetBrains Mono', monospace; }
   .cl .g { flex: none; text-align: right; color: #5c5c66; padding-right: 26px; font-variant-numeric: tabular-nums; }
@@ -119,7 +122,7 @@
   .ch-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 34px; border-bottom: 1.5px solid var(--line); background: rgba(52,211,153,0.04); }
   .ch-title { display: inline-flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; color: var(--ok-soft); }
   .ch-title svg { width: 34px; height: 34px; }
-  .clean { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 99px; font-size: 22px; font-weight: 600; color: var(--ok-soft);
+  .clean { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px 0 46px; border-radius: 99px; font-size: 22px; font-weight: 600; color: var(--ok-soft);
     background: rgba(16,185,129,0.12); border: 1.5px solid rgba(16,185,129,0.3); white-space: nowrap; }
   .ch-rows { padding: 14px 22px 22px; }
   .ch-row { display: flex; align-items: center; gap: 22px; height: 92px; padding: 0 14px; border-radius: 16px; }
@@ -135,7 +138,8 @@
   #carrier { background: linear-gradient(135deg, var(--accent-hi), var(--accent)); box-shadow: 0 0 40px rgba(249,115,22,0.35); }
   #mark { position: absolute; }
   .word { font-family: 'Outfit', sans-serif; font-weight: 800; letter-spacing: -0.03em; line-height: 1; white-space: nowrap;
-    background: linear-gradient(135deg, #f97316 0%, #ef4444 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; padding: 0.06em 0.04em 0.12em; }
+    background: linear-gradient(105deg, transparent 42%, rgba(255,236,220,0.75) 50%, transparent 58%) no-repeat, linear-gradient(135deg, #f97316 0%, #ef4444 100%);
+    background-size: 300% 100%, 100% 100%; background-position: 150% 0, 0 0; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; padding: 0.06em 0.04em 0.12em; }
   .url { font-family: 'Outfit', sans-serif; font-weight: 700; letter-spacing: -0.01em; color: #fff; white-space: nowrap; }
   .cta { font-family: 'Inter', sans-serif; font-weight: 500; color: #d4d4d8; white-space: nowrap; }
   .cta b { color: #fff; font-weight: 700; }
@@ -152,6 +156,23 @@
 <div id="stage">
   <div id="grid"></div>
   <div id="glow"></div>
+
+  <div id="planShell"></div>
+  <div class="abs plan" id="plan">
+    <div class="plan-head"><span class="badge">Plan</span><em>Free · edit it or generate it</em></div>
+    <div class="plan-sum">
+      <div><b>Files:</b><span id="planFiles"></span></div>
+      <div><b>Events:</b><span>qb-fishingjob:server:rent, :sell, :returnBoat …</span></div>
+      <div><b>Config options:</b><span>Config.Spots, Config.SkillCheck, ServerConfig.Fish …</span></div>
+      <div><b>Dependencies:</b><span>qb-core, oxmysql, ox_lib, /onesync</span></div>
+    </div>
+    <div class="plan-btns">
+      <span class="btn" id="gen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Generate · 8 credits</span>
+      <span class="ghost"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Edit</span>
+    </div>
+  </div>
+
+  <div class="abs caption" id="capPlan">Plan view rebuilt from the delivered files</div>
 
   <div class="abs composer" id="composer">
     <div class="c-row c-fw"><span class="lbl">Framework</span>
@@ -170,34 +191,19 @@
     </div>
   </div>
 
+
   <div class="abs" id="eyebrow"><img id="ebMark" src="../../../../promo/logo/mark.png"><b>RP Forge</b><i></i><span>AI FiveM Script Generator</span></div>
   <div class="abs bubble" id="bubble"><div class="ptext" id="bubbleText"></div></div>
-
-  <div id="planShell"></div>
-  <div class="abs plan" id="plan">
-    <div class="plan-head"><span class="badge">Plan</span><em>Free · edit it or generate it</em></div>
-    <div class="plan-sum">
-      <div><b>Files:</b><span id="planFiles"></span></div>
-      <div><b>Events:</b><span>qb-fishingjob:server:rent, :sell, :returnBoat …</span></div>
-      <div><b>Config options:</b><span>Config.Spots, Config.SkillCheck, ServerConfig.Fish …</span></div>
-      <div><b>Dependencies:</b><span>qb-core, oxmysql, ox_lib, /onesync</span></div>
-    </div>
-    <div class="plan-btns">
-      <span class="btn" id="gen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Generate · 8 credits</span>
-      <span class="ghost"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Edit</span>
-    </div>
-  </div>
-
   <div class="abs card tree" id="tree">
     <div class="tree-head"><svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>qb-fishingjob/</div>
     <div class="rows" id="rows"></div>
   </div>
   <div class="abs" id="flyLayer"></div>
   <div class="abs" id="counter">
-    <div class="count-big" id="countN">9<small>files</small></div>
+    <div class="count-big" id="countN"><span class="odo"><span id="odoA">9</span><span id="odoB">9</span></span><small id="countW">files</small></div>
     <div class="count-lines" id="countL">1,148 lines</div>
   </div>
-  <div class="abs caption" id="capFiles"><b>Real RPForge 2.0 output</b> · benchmark run, 3 Oct 2026</div>
+  <div class="abs caption" id="capFiles"><b>Real output</b> · benchmark, 3 Oct 2026</div>
 
   <div class="abs card" id="code">
     <div class="tabs"><span class="tab">server/main.lua</span><span class="path">qb-fishingjob</span></div>
@@ -207,7 +213,7 @@
   <div class="abs" id="note">Price from a server-only config</div>
 
   <div class="abs" id="nuiWrap"><iframe id="nuiFrame"></iframe></div>
-  <div class="abs caption" id="capNui"><b>html/index.html</b> · its own page, with the server's prices</div>
+  <div class="abs caption" id="capNui">Its own <b>html/index.html</b></div>
 
   <div class="abs card" id="checks">
     <div class="ch-head">
@@ -227,6 +233,7 @@
   <div class="abs" id="lockup">
     <img id="mark" src="../../../../promo/logo/mark.png">
     <div class="abs word" id="word">RP Forge</div>
+    <div class="abs caption" id="cat">AI FiveM Script Generator</div>
     <div class="abs url" id="url">rpforge.co</div>
     <div class="abs cta" id="cta">Start with <b>1 free credit</b></div>
   </div>
@@ -250,40 +257,42 @@ const st = (el, o) => Object.assign(el.style, o);
 // y 240–1500 (clear of the Shorts/TikTok overlays). ─────────────────────────
 const L = FMT === 'wide' ? {
   eyebrow: { x: 96, y: 964, size: 22, markH: 40 },
-  composer: { x: 410, y: 372, w: 1100, font: 30, macro: 1.68, macroAt: { x: 92, y: 300 } },
+  composer: { x: 410, y: 372, w: 1100, font: 30, macro: 1.52, macroAt: { x: 160, y: 352 } },
   bubble: { right: 1810, y: 92, k: 0.6 },
   plan: { x: 110, y: 300, w: 1080 },
   h2: { x: 1290, y: 470, size: 136, lines: [['Plan', 'it.'], [['Free.', 'hl']]] },
-  h3: { x: 108, y: 150, size: 100, lines: [['Get', 'every', 'file.']] },
-  counter: { x: 100, y: 330, size: 330, lines: 80 },
+  h3: { x: 108, y: 130, size: 96, lines: [['The', 'whole'], ['FiveM', ['resource.', 'hl']]] },
+  counter: { x: 100, y: 380, size: 300, lines: 76 },
   capFiles: { x: 112, y: 810, size: 22 },
+  capPlan: { x: 112, y: 0, size: 20 },
   tree: { x: 1040, y: 104, w: 780, font: 27 },
   code: { x: 130, y: 96, w: 1660, h: 888, font: 28, push: 1.32 },
   note: { size: 26, h: 60 },
-  h5: { x: 108, y: 360, size: 140, lines: [['NUI'], ['included.']] },
-  capNui: { x: 112, y: 680, size: 22 },
+  h5: { x: 108, y: 330, size: 124, lines: [['In-game', 'UI'], ['included.']] },
+  capNui: { x: 112, y: 620, size: 22 },
   nui: { x: 830, y: 210, scale: 1.72 },
   h4: { x: 0, y: 112, size: 104, center: true, lines: [['Checked', 'before', 'you', 'get', 'it.']] },
   checks: { x: 440, y: 286, w: 1040 },
-  lock: { markH: 214, word: 178, url: 72, cta: 44, cx: 960, cy: 452, row: true },
+  lock: { markH: 200, word: 166, url: 72, cta: 42, cat: 28, cx: 960, cy: 400, row: true },
 } : {
   eyebrow: { x: 64, y: 1420, size: 20, markH: 36 },
-  composer: { x: 64, y: 700, w: 886, font: 42, macro: 1.1, macroAt: { x: 44, y: 560 } },
+  composer: { x: 80, y: 700, w: 870, font: 42, macro: 1.0, macroAt: { x: 108, y: 902 } },
   bubble: { right: 950, y: 262, k: 0.66 },
   plan: { x: 64, y: 560, w: 886 },
   h2: { x: 64, y: 1310, size: 112, lines: [['Plan', 'it.', ['Free.', 'hl']]] },
-  h3: { x: 64, y: 262, size: 98, lines: [['Get', 'every', 'file.']] },
-  counter: { x: 58, y: 400, size: 230, lines: 64, inline: true },
-  capFiles: { x: 66, y: 690, size: 19 },
+  h3: { x: 64, y: 252, size: 92, lines: [['The', 'whole', 'FiveM'], [['resource.', 'hl']]] },
+  counter: { x: 58, y: 470, size: 200, lines: 60, inline: true },
+  capFiles: { x: 66, y: 700, size: 24 },
+  capPlan: { x: 66, y: 0, size: 22 },
   tree: { x: 64, y: 748, w: 886, font: 25 },
   code: { x: 64, y: 262, w: 886, h: 1200, font: 22, push: 1.3 },
   note: { size: 24, h: 56 },
-  h5: { x: 64, y: 262, size: 116, lines: [['NUI', 'included.']] },
-  capNui: { x: 66, y: 400, size: 19 },
-  nui: { x: 72, y: 560, scale: 1.5 },
+  h5: { x: 64, y: 252, size: 100, lines: [['In-game', 'UI'], ['included.']] },
+  capNui: { x: 66, y: 470, size: 24 },
+  nui: { x: 44, y: 560, scale: 1.58 },
   h4: { x: 64, y: 262, size: 108, lines: [['Checked', 'before'], ['you', 'get', 'it.']] },
-  checks: { x: 64, y: 560, w: 886 },
-  lock: { markH: 250, word: 168, url: 78, cta: 44, cx: 520, cy: 800, row: false },
+  checks: { x: 64, y: 580, w: 886, rowH: 112 },
+  lock: { markH: 250, word: 168, url: 78, cta: 44, cat: 26, cx: 520, cy: 760, row: false },
 };
 st($('stage'), { width: W + 'px', height: H + 'px' });
 
@@ -359,7 +368,7 @@ const codeLines = CODE.lines.map((ln, k) => {
 const CHECKS = [['Static validation', ''], ['Lua 5.4 compile', 'Lua 5.4 compiler · node --check'], ['Security rules', '8 client-reachable handlers analysed'], ['NUI wiring', ''], ['Manifest & framework', '']];
 const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="#07070b" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 const chRows = CHECKS.map(([lab, note]) => {
-  const r = document.createElement('div'); r.className = 'ch-row';
+  const r = document.createElement('div'); r.className = 'ch-row'; if (L.checks.rowH) r.style.height = L.checks.rowH + 'px';
   r.innerHTML = `<span class="box">${TICK}</span><span class="ch-lab"><b>${lab}</b>${note ? `<i>${note}</i>` : ''}</span><span class="pill">···</span>`;
   $('chRows').appendChild(r); return r;
 });
@@ -380,7 +389,7 @@ st($('countN'), { fontSize: L.counter.size + 'px' });
 st($('countL'), { fontSize: L.counter.lines + 'px', marginTop: (FMT === 'wide' ? 24 : 0) + 'px' });
 st($('counter'), { left: L.counter.x + 'px', top: L.counter.y + 'px' });
 if (L.counter.inline) st($('counter'), { display: 'flex', alignItems: 'baseline', gap: '30px' });
-['capFiles', 'capNui'].forEach(k => st($(k), { left: L[k].x + 'px', top: L[k].y + 'px', fontSize: L[k].size + 'px' }));
+['capFiles', 'capNui', 'capPlan'].forEach(k => st($(k), { left: L[k].x + 'px', top: L[k].y + 'px', fontSize: L[k].size + 'px' }));
 st($('note'), { fontSize: L.note.size + 'px', height: L.note.h + 'px' });
 // bubble: same text as the composer at k× size and k× width, so it wraps identically
 const BK = L.bubble.k;
@@ -410,12 +419,12 @@ function nuiReady() {
 
 const LK = L.lock, MW = LK.markH * 1233 / 618;
 st($('mark'), { width: MW + 'px', height: LK.markH + 'px' });
-st($('word'), { fontSize: LK.word + 'px' }); st($('url'), { fontSize: LK.url + 'px' }); st($('cta'), { fontSize: LK.cta + 'px' });
+st($('word'), { fontSize: LK.word + 'px' }); st($('cat'), { fontSize: LK.cat + 'px', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#d4d4d8', fontWeight: 600 }); st($('url'), { fontSize: LK.url + 'px' }); st($('cta'), { fontSize: LK.cta + 'px' });
 
 // ── measured rest geometry ──────────────────────────────────────────────
 const G = {}, M = {};
 function measure() {
-  for (const k of ['send', 'gen', 'plan', 'tree', 'rows', 'code', 'src', 'checks', 'clean', 'word', 'url', 'cta', 'composer', 'shield', 'nuiWrap'])
+  for (const k of ['send', 'gen', 'plan', 'tree', 'rows', 'code', 'src', 'checks', 'clean', 'word', 'url', 'cta', 'cat', 'composer', 'shield', 'nuiWrap'])
     G[k] = R.of($(k));
   G.input = R.of($('prompt'));
   G.rowR = rows.map(r => R.of(r)); G.rowName = rows.map(r => R.of(r.querySelector('.nm')));
@@ -431,16 +440,22 @@ function measure() {
   const ww = G.word.w, gap = LK.markH * 0.16;
   if (LK.row) {
     const total = MW + gap + ww, x0 = LK.cx - total / 2;
+    const yb = LK.cy + LK.markH / 2;
     M.lock = { mark: { x: x0, y: LK.cy - LK.markH / 2, w: MW, h: LK.markH }, word: { x: x0 + MW + gap, y: LK.cy - G.word.h / 2 - LK.markH * 0.02 },
-      url: { x: LK.cx - G.url.w / 2, y: LK.cy + LK.markH / 2 + 92 }, cta: { x: LK.cx - G.cta.w / 2, y: LK.cy + LK.markH / 2 + 92 + LK.url * 1.3 } };
+      cat: { x: LK.cx - G.cat.w / 2, y: yb + 40 },
+      url: { x: LK.cx - G.url.w / 2, y: yb + 104 }, cta: { x: LK.cx - G.cta.w / 2, y: yb + 104 + LK.url * 1.3 } };
   } else {
     M.lock = { mark: { x: LK.cx - MW / 2, y: LK.cy - LK.markH - 30, w: MW, h: LK.markH }, word: { x: LK.cx - ww / 2, y: LK.cy },
-      url: { x: LK.cx - G.url.w / 2, y: LK.cy + G.word.h + 70 }, cta: { x: LK.cx - G.cta.w / 2, y: LK.cy + G.word.h + 70 + LK.url * 1.3 } };
+      cat: { x: LK.cx - G.cat.w / 2, y: LK.cy + G.word.h + 16 },
+      url: { x: LK.cx - G.url.w / 2, y: LK.cy + G.word.h + 90 }, cta: { x: LK.cx - G.cta.w / 2, y: LK.cy + G.word.h + 90 + LK.url * 1.3 } };
   }
   const sq = (cx, cy, s) => ({ x: cx - s / 2, y: cy - s / 2, w: s, h: s });
   M.markSq = sq(M.lock.mark.x + M.lock.mark.w * 0.43, M.lock.mark.y + M.lock.mark.h * 0.5, LK.markH * 0.5);
   M.shieldSq = sq(R.cx(G.shield), R.cy(G.shield), 34);
-  M.cleanDot = sq(G.clean.x - 30, G.clean.y + G.clean.h / 2, 22);
+  M.bar = barRect();
+  if (nuiRows[0]) { const rr = nuiRows[0].getBoundingClientRect(), sc = L.nui.scale;
+    M.nuiRow = { x: G.nuiWrap.x + rr.left * sc, y: G.nuiWrap.y + rr.top * sc, w: rr.width * sc, h: rr.height * sc }; }
+  M.cleanDot = sq(G.clean.x + 24, G.clean.y + G.clean.h / 2, 18);
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────
@@ -517,13 +532,15 @@ function renderPlan(f) {
       background: `rgba(28,28,38,${bgIn})`, borderColor: `rgba(255,255,255,${0.12 * bgIn})`, opacity: 1 - outP });
   }
   // the card grows out of the composer's own rect (shell), its content follows
+  const cp = $('capPlan'); st(cp, { top: (G.plan.y + G.plan.h + 18) + 'px' });
+  fadeUp(cp, f, A.planLines[3], A.generatePress - 8, 14);
   const shell = $('planShell');
   const planOn = f >= A.send && f < A.generatePress + 14;
   show(shell, planOn); show($('plan'), planOn);
   if (!planOn) return;
   const c = composerCam(A.send);
   const fromR = { x: L.composer.x + c.ox - c.ox * c.s + c.x, y: L.composer.y + c.oy - c.oy * c.s + c.y, w: G.composer.w * c.s, h: G.composer.h * c.s };
-  const g = E.inOutQuint(prog(f, A.send, A.planOpen + 16));
+  const g = E.inOutQuint(prog(f, A.send + 2, A.planOpen + 12));
   const drift = E.inOut(prog(f, A.planOpen, A.generatePress));
   const outP = E.inCubic(prog(f, A.generatePress, A.generatePress + 12));
   const rest = { ...G.plan };
@@ -534,12 +551,12 @@ function renderPlan(f) {
   st($('plan'), { transform: `translate(${-outP * (FMT === 'wide' ? 160 : 0)}px, ${-10 * drift + outP * (FMT === 'wide' ? 40 : 140)}px) scale(${sc * (1 - 0.1 * outP)})`, opacity: 1 - outP, filter: blur('c', outP * 16, outP * 12) });
   const parts = [$('plan').querySelector('.plan-head'), ...$('plan').querySelectorAll('.plan-sum > div'), $('plan').querySelector('.plan-btns')];
   parts.forEach((el, i) => {
-    const a = i === 0 ? A.planOpen + 6 : A.planLines[i - 1];
+    const a = i === 0 ? A.send + 6 : A.planLines[i - 1];
     const p = E.outExpo(prog(f, a - 2, a + 16));
     st(el, { opacity: p, transform: `translateY(${(1 - p) * 22}px)` });
   });
   // the file names leave their line as the tree takes them (renderFiles flies them)
-  pfSpans.forEach(s => { s.style.opacity = f >= A.generatePress ? 0 : 1; });
+  $('planFiles').style.opacity = f >= A.generatePress ? 0 : 1;
   const pr = E.outCubic(prog(f, A.generatePress - 14, A.generatePress - 1));
   st($('gen'), { transform: `scale(${1 + 0.05 * pr}, ${1 - 0.1 * pr})` });
 }
@@ -583,27 +600,34 @@ function renderFiles(f) {
   show(co, cOn, L.counter.inline ? 'flex' : 'block');
   if (cOn) {
     const n = A.fileLand.filter(d => f >= d).length, last = A.fileLand[Math.max(0, n - 1)];
-    $('countN').innerHTML = `${n}<small>${n === 1 ? 'file' : 'files'}</small>`;
-    st($('countN'), { transform: `scale(${n ? 1 + 0.06 * Math.exp(-(f - last) / 4) : 1})`, transformOrigin: '0% 80%' });
+    // odometer: the new digit rolls up from below as each row lands
+    const roll = n > 1 ? E.outCubic(prog(f, last, last + 6)) : 1;
+    $('odoA').textContent = String(n); $('odoB').textContent = String(Math.max(1, n - 1));
+    $('odoA').style.transform = `translateY(${(1 - roll) * 100}%)`;
+    $('odoB').style.transform = `translateY(${-roll * 100}%)`; $('odoB').style.opacity = roll < 1 ? 1 : 0;
+    $('countW').textContent = n === 1 ? 'file' : 'files';
+    st($('countN'), { transform: `scale(${1 + 0.04 * Math.exp(-(f - last) / 4)})`, transformOrigin: '0% 80%' });
     const lp = E.outCubic(prog(f, A.linesCount[0], A.linesCount[1]));
     $('countL').textContent = `${Math.round(1148 * lp).toLocaleString('en-US')} lines`;
     $('countL').style.opacity = prog(f, A.linesCount[0] - 2, A.linesCount[0] + 4);
     const pin = E.outExpo(prog(f, A.fileLand[0], A.fileLand[0] + 18)), pout = E.inCubic(prog(f, A.codeIn - 4, A.codeIn + 8));
     st(co, { opacity: pin * (1 - pout), transform: `translate(${(1 - pin) * -50 - pout * 120}px, ${noise(f / 60, 4) * 3}px)` });
   }
-  fadeUp($('capFiles'), f, A.fileLand[2], A.codeIn - 10);
+  fadeUp($('capFiles'), f, A.fileLand[0], A.codeIn - 6);
   head($('h3'), f, A.fileLand[1], A.codeIn - 12);
+  // the tree keeps drifting through the hold
+  if (on) t.style.transform += ` scale(${1 + 0.025 * E.inOut(prog(f, A.fileLand[8], A.codeIn))})`;
 }
 
 // ── S4 code: the selected row unfolds into the panel; push in on the price line ──
 function carrierCode(f) {
-  if (f < A.codeIn - 2 || f >= A.codeIn + 18) return null;
+  if (f < A.codeIn - 2 || f >= A.codeIn + 12) return null;
   const p = E.inOutQuint(prog(f, A.codeIn - 2, A.codeIn + 12));
-  return { r: R.lerp(G.rowR[4], G.code, p), rad: lerp(14, 26, p), fill: lerp(0.84, 1, E.outCubic(prog(f, A.codeIn - 2, A.codeIn + 8))), op: 1 - E.outCubic(prog(f, A.codeIn + 8, A.codeIn + 18)), noBlur: true };
+  return { r: R.lerp(G.rowR[4], G.code, p), rad: lerp(14, 26, p), fill: lerp(0.84, 1, E.outCubic(prog(f, A.codeIn - 2, A.codeIn + 6))), op: 1 - E.outCubic(prog(f, A.codeIn + 4, A.codeIn + 12)), noBlur: true };
 }
 function codeCam(f) {
   // src-cam maps y → ty + s·y. Keep the price line's centre on a fixed screen line while zooming in.
-  const p = E.inOutQuint(prog(f, A.codePush[0], A.codePush[1]));
+  const p = 0.85 * E.inOutQuint(prog(f, A.codePush[0], A.codePush[0] + 48)) + 0.15 * prog(f, A.codePush[0] + 48, A.codePush[1]);
   const s = lerp(1, L.code.push, p);
   const lineY = PAY * LH + LH / 2;
   const target = G.src.h * lerp(0.58, 0.42, p);
@@ -611,48 +635,60 @@ function codeCam(f) {
 }
 function renderCode(f) {
   const el = $('code');
-  const on = f >= A.codeIn + 6 && f < A.nuiIn + 22;
+  const on = f >= A.codeIn + 3 && f < A.nuiIn + 10;
   show(el, on);
   if (on) {
-    const pin = clamp((f - A.codeIn - 6) / 8);
-    const pout = E.inCubic(prog(f, A.nuiIn - 2, A.nuiIn + 18));
-    st(el, { opacity: pin * (1 - pout), transform: `translate(${-pout * (FMT === 'wide' ? 260 : 0)}px, ${-pout * (FMT === 'wide' ? 0 : 160)}px) scale(${1 - 0.12 * pout})`, filter: blur('a', pout * 22, 0) });
+    const pin = clamp((f - A.codeIn - 3) / 4);
+    const pout = E.inCubic(prog(f, A.nuiIn, A.nuiIn + 8));
+    st(el, { opacity: pin * (1 - pout), transform: `translate(${-pout * (FMT === 'wide' ? 300 : 0)}px, ${-pout * (FMT === 'wide' ? 0 : 200)}px) scale(${1 - 0.12 * pout})`, filter: blur('a', pout * 22, pout * 4) });
     const c = codeCam(f);
     $('srcCam').style.transform = `translate(${c.tx}px, ${c.ty}px) scale(${c.s})`;
-    codeLines.forEach((d, k) => { const a = A.codeIn + 4 + Math.abs(k - PAY) * 0.5; const p = E.outCubic(prog(f, a, a + 10));
-      d.style.opacity = (k === PAY ? 1 : lerp(1, 0.42, E.inOut(prog(f, A.priceMark - 6, A.priceMark + 12)))) * p; });
-    const hp = E.outExpo(prog(f, A.priceMark, A.priceMark + 16));
-    st($('hlBar'), { top: PAY * LH + 'px', height: LH + 'px', width: (G.payLine.w * hp) + 'px', opacity: hp > 0 ? 1 : 0 });
+    codeLines.forEach((d, k) => { d.style.opacity = k === PAY ? 1 : lerp(1, 0.62, E.inOut(prog(f, A.priceMark - 6, A.priceMark + 12))); });
+    const hp = E.outExpo(prog(f, A.priceMark - 1, A.priceMark + 12));
+    st($('hlBar'), { top: PAY * LH + 'px', height: LH + 'px', width: (G.payLine.w * hp) + 'px', opacity: hp > 0 && f < A.nuiIn ? 1 : 0 });
   }
   // the note: pinned to `fish.price` on screen, after the camera
   const note = $('note'), line = $('noteLine');
-  const nOn = f >= A.priceNote && f < A.nuiIn + 6;
+  const nOn = f >= A.priceNote - 2 && f < A.nuiIn + 2;
   show(note, nOn, 'inline-flex'); show(line, nOn);
   if (nOn) {
     const tok = R.of($('priceTok'));
-    const p = spring(f - A.priceNote, 2.6, 0.6), out = E.inCubic(prog(f, A.nuiIn - 6, A.nuiIn + 4));
-    const nx = tok.x + tok.w * 0.2, ny = tok.y + tok.h + (FMT === 'wide' ? 70 : 64);
-    st(note, { left: nx + 'px', top: ny + 'px', opacity: clamp((f - A.priceNote) / 4) * (1 - out), transform: `translateY(${(1 - p) * 26}px) scale(${lerp(0.85, 1, p)})`, transformOrigin: '0 0' });
-    const lp = E.outCubic(prog(f, A.priceNote, A.priceNote + 10));
-    st(line, { left: tok.x + tok.w * 0.45 + 'px', top: tok.y + tok.h + 4 + 'px', width: '3px', height: (ny - tok.y - tok.h - 4) * lp + 'px', opacity: 1 - out });
+    const p = spring(f - A.priceNote + 2, 2.6, 0.6), out = E.inCubic(prog(f, A.nuiIn - 6, A.nuiIn + 2));
+    // on the blank line above the price line, starting under `fish.price`
+    const nx = tok.x, ny = tok.y - tok.h * 0.5 - L.note.h - 4;
+    st(note, { left: nx + 'px', top: ny + 'px', opacity: clamp((f - A.priceNote + 2) / 3) * (1 - out), transform: `translateY(${(1 - p) * 26}px) scale(${lerp(0.85, 1, p)})`, transformOrigin: '0 100%' });
+    st(line, { display: 'none' });
   }
 }
 
 // ── S5 the resource's own NUI ───────────────────────────────────────────
+// The highlighted price line's bar leaves the code and lands on the page's first price row.
+function barRect() {
+  const c = codeCam(A.nuiIn);
+  return { x: G.src.x + c.tx, y: G.src.y + c.ty + c.s * PAY * LH, w: G.payLine.w * c.s, h: LH * c.s };
+}
+function carrierBar(f) {
+  if (f < A.nuiIn || f >= A.nuiLand + 12) return null;
+  const p = E.inOutQuint(prog(f, A.nuiIn, A.nuiLand));
+  const r = R.lerp(M.bar, M.nuiRow, p);
+  r.y -= Math.sin(Math.PI * p) * 40;
+  const o = 0.9 * (1 - E.inCubic(prog(f, A.nuiLand, A.nuiLand + 12)));
+  return { r, rad: lerp(8, 4, p), op: o, tint: 1 };
+}
 function renderNui(f) {
   const w = $('nuiWrap');
-  const on = f >= A.nuiIn + 4 && f < A.checksIn + 6;
+  const on = f >= A.nuiIn + 6 && f < A.checksIn + 6;
   show(w, on);
   if (on && nuiPanel) {
-    const p = spring(f - A.nuiIn - 4, 2.0, 0.7);
-    const pout = E.inCubic(prog(f, A.checksIn - 10, A.checksIn + 4));
+    const p = spring(f - A.nuiIn - 6, 2.4, 0.75);
+    const pout = E.inCubic(prog(f, A.checksIn - 10, A.checksIn + 6));
     const drift = E.inOut(prog(f, A.nuiLand, A.checksIn));
-    st(w, { opacity: clamp((f - A.nuiIn - 4) / 8) * (1 - pout), transform: `translateY(${(1 - p) * 140 - pout * 100}px) scale(${(lerp(0.92, 1, p) + 0.025 * drift) * (1 - 0.08 * pout)})`,
+    st(w, { opacity: clamp((f - A.nuiIn - 6) / 5) * (1 - pout), transform: `translate(${(1 - p) * (FMT === 'wide' ? 160 : 0)}px, ${(1 - p) * (FMT === 'wide' ? 0 : 140) + pout * 140}px) scale(${(lerp(0.94, 1, p) + 0.04 * drift) * (1 - 0.08 * pout)})`,
       transformOrigin: '50% 50%', filter: blur('b', 0, pout * 18) });
-    nuiRows.forEach((tr, i) => { const a = A.nuiRows[i]; const q = E.outExpo(prog(f, a, a + 14));
+    nuiRows.forEach((tr, i) => { const a = A.nuiRows[i] - 1; const q = E.outExpo(prog(f, a, a + 10));
       st(tr, { opacity: q, transform: `translateX(${(1 - q) * 24}px)` }); });
   }
-  fadeUp($('capNui'), f, A.nuiLand, A.checksIn - 8);
+  fadeUp($('capNui'), f, A.nuiIn + 14, A.checksIn - 8);
   head($('h5'), f, A.nuiIn + 8, A.checksIn - 10);
 }
 
@@ -662,16 +698,17 @@ function carrierChecks(f) {
   const legs = [[A.checks[0] - 18, A.checks[0], M.shieldSq, G.boxR[0], 60]];
   for (let k = 1; k < 5; k++) legs.push([A.checks[k - 1], A.checks[k], G.boxR[k - 1], G.boxR[k], 46 + 10 * (A.checks[k] - A.checks[k - 1]) / 20]);
   legs.push([A.checks[4], A.clean, G.boxR[4], M.cleanDot, 110]);
-  legs.push([A.fly[0], A.fly[1], M.cleanDot, M.markSq, FMT === 'wide' ? 150 : 240]);
+  legs.push([A.fly[0], A.fly[1], M.cleanDot, M.markSq, FMT === 'wide' ? 24 : 40]);
   if (f < legs[0][0]) return null;
   for (const [a, b, ra, rb, arc] of legs) {
-    if (f < a) return { r: ra, rad: 10, op: 1 };
+    if (f < a) return { r: ra, rad: ra === M.cleanDot ? 9 : 10, op: 1, green: ra === M.cleanDot ? 1 : 0 };
     if (f < b) {
-      const p = E.inOut(prog(f, a, b)), r = R.lerp(ra, rb, p);
+      const p = rb === M.markSq ? E.inOut(prog(f, a, b)) : E.inOut(prog(f, a, b)), r = R.lerp(ra, rb, p);
       r.y -= Math.sin(Math.PI * p) * arc;
       const s2 = Math.sin(Math.PI * p), sx = 1 - 0.18 * s2, sy = 1 + 0.22 * s2, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
       r.w *= sx; r.h *= sy; r.x = cx - r.w / 2; r.y = cy - r.h / 2;
-      return { r, rad: lerp(10, rb === M.markSq ? 30 : 10, p), op: a === legs[0][0] ? clamp((f - a) / 5) : 1 };
+      const green = rb === M.cleanDot ? E.inOut(prog(f, b - 6, b)) : ra === M.cleanDot ? 1 - E.inOut(prog(f, a, a + 14)) : 0;
+      return { r, rad: lerp(10, rb === M.markSq ? 30 : rb === M.cleanDot ? 9 : 10, p), op: a === legs[0][0] ? clamp((f - a) / 5) : 1, green, sharp: rb === M.markSq };
     }
   }
   if (f < A.logo + 6) return { r: M.markSq, rad: 30, op: 1 - prog(f, A.logo, A.logo + 6) };
@@ -679,13 +716,13 @@ function carrierChecks(f) {
 }
 function renderChecks(f) {
   const el = $('checks');
-  const on = f >= A.checksIn + 4 && f < A.fly[0] + 24;
+  const on = f >= A.checksIn - 8 && f < A.fly[0] + 70;
   show(el, on);
   if (on) {
-    const df = f - A.checksIn - 4, p = spring(df, 1.9, 0.72);
-    const pout = E.inCubic(prog(f, A.fly[0] - 4, A.fly[0] + 22));
-    const push = 1 + 0.03 * E.inOut(prog(f, A.clean, A.fly[0]));
-    st(el, { opacity: clamp(df / 8) * (1 - pout), transform: `translateY(${(1 - p) * 220 + pout * 160}px) scale(${push * (1 - 0.1 * pout)})`, filter: blur('c', 0, pout * 22) });
+    const df = f - A.checksIn + 8, p = spring(df, 2.1, 0.78);
+    const pout = E.inCubic(prog(f, A.fly[0] + 38, A.fly[0] + 66));
+    const push = 1 + 0.03 * E.inOut(prog(f, A.checks[0], A.fly[0] + 30));
+    st(el, { opacity: (1 - pout), transform: `translateY(${(1 - p) * (H - L.checks.y + 40) + pout * 160}px) scale(${push * (1 - 0.1 * pout)})`, filter: blur('c', 0, pout * 22) });
     chRows.forEach((r, k) => {
       const done = f >= A.checks[k], box = r.querySelector('.box'), pill = r.querySelector('.pill');
       const pop = done ? 1 + 0.16 * Math.exp(-(f - A.checks[k]) / 3.5) * Math.cos((f - A.checks[k]) / 2) : 1;
@@ -697,9 +734,18 @@ function renderChecks(f) {
       r.style.background = done ? `rgba(52,211,153,${0.07 * Math.exp(-(f - A.checks[k]) / 14)})` : 'transparent';
     });
     const cp = f >= A.clean ? spring(f - A.clean, 3, 0.45) : 0;
-    st($('clean'), { opacity: clamp((f - A.clean) / 3), transform: `scale(${lerp(0.4, 1, cp)})`, transformOrigin: '12% 50%' });
+    st($('clean'), { opacity: clamp((f - A.clean + 1) / 2), transform: `scale(${lerp(0.4, 1, cp)})`, transformOrigin: '12% 50%' });
   }
-  head($('h4'), f, A.checksIn + 12, A.fly[0] - 14);
+  // one word per check, each punching in on its tick
+  const h4 = $('h4');
+  if (show(h4, f >= A.checks[0] - 1 && f < A.fly[0] + 50)) {
+    h4.querySelectorAll('.w').forEach((w, i) => {
+      const a = A.checks[i], pin = E.outExpo(prog(f, a, a + 12)), pout = E.inCubic(prog(f, A.fly[0] + 30 + i * 1.5, A.fly[0] + 40 + i * 1.5));
+      const punch = f >= a ? 1 + 0.07 * Math.exp(-(f - a) / 4) : 1;
+      w.style.transform = `translateY(${(1 - pin) * 70 - pout * 118}%) scale(${punch})`; w.style.opacity = clamp((f - a + 1) / 3);
+    });
+    h4.style.transform = `translate(${noise(f / 70, 2) * 3}px, ${noise(f / 80, 9) * 3}px)`;
+  }
 }
 
 // ── S7 end ──────────────────────────────────────────────────────────────
@@ -714,7 +760,11 @@ function renderEnd(f) {
   const wp = E.outExpo(prog(f, A.logo + 4, A.logo + 28));
   st($('word'), { left: lk.word.x + 'px', top: lk.word.y + 'px', clipPath: LK.row ? `inset(-10% ${(1 - wp) * 100}% -10% 0)` : `inset(${(1 - wp) * 100}% -5% -10% -5%)`,
     transform: LK.row ? `translateX(${(1 - wp) * -60}px)` : `translateY(${(1 - wp) * 60}px)` });
-  const up = E.outExpo(prog(f, A.url, A.url + 20)), cp = E.outExpo(prog(f, A.cta, A.cta + 20));
+  const sweep = E.inOut(prog(f, A.cta + 14, A.cta + 50));
+  $('word').style.backgroundPosition = `${lerp(150, -50, sweep)}% 0, 0 0`;
+  const up = E.outExpo(prog(f, A.url - 1, A.url + 14)), cp = E.outExpo(prog(f, A.cta - 1, A.cta + 14));
+  const ctp = E.outExpo(prog(f, A.logo + 8, A.logo + 26));
+  st($('cat'), { left: lk.cat.x + 'px', top: lk.cat.y + 'px', opacity: ctp, transform: `translateY(${(1 - ctp) * 20}px)` });
   st($('url'), { left: lk.url.x + 'px', top: lk.url.y + 'px', opacity: up, transform: `translateY(${(1 - up) * 34}px)` });
   st($('cta'), { left: lk.cta.x + 'px', top: lk.cta.y + 'px', opacity: cp, transform: `translateY(${(1 - cp) * 30}px)` });
   const push = 1 + 0.05 * E.inOut(prog(f, A.logo + 16, TIMING.frames + 20));
@@ -738,15 +788,16 @@ function render(t) {
   head($('h2'), f, A.planOpen + 4, A.generatePress - 6);
   renderFiles(f); renderCode(f); renderNui(f); renderChecks(f); renderEnd(f);
 
-  const car = $('carrier'), cf = x => carrierCode(x) || carrierChecks(x), c = cf(f);
+  const car = $('carrier'), cf = x => carrierCode(x) || carrierBar(x) || carrierChecks(x), c = cf(f);
   if (!c) { car.style.display = 'none'; }
   else {
     const c0 = cf(f - 0.5), c1 = cf(f + 0.5); let bx = 0, by = 0;
-    if (c0 && c1 && !c.noBlur) { bx = (c1.r.x + c1.r.w / 2 - c0.r.x - c0.r.w / 2) * 0.5; by = (c1.r.y + c1.r.h / 2 - c0.r.y - c0.r.h / 2) * 0.5; }
+    if (c0 && c1 && !c.noBlur && !c.sharp) { bx = (c1.r.x + c1.r.w / 2 - c0.r.x - c0.r.w / 2) * 0.5; by = (c1.r.y + c1.r.h / 2 - c0.r.y - c0.r.h / 2) * 0.5; }
     const fl = c.fill || 0;
     st(car, { display: 'block', left: c.r.x + 'px', top: c.r.y + 'px', width: c.r.w + 'px', height: c.r.h + 'px', borderRadius: c.rad + 'px', opacity: c.op, filter: blur('carrier', bx, by),
-      background: fl ? `linear-gradient(135deg, ${mix('#fb923c', '#0d0d13', fl)}, ${mix('#f97316', '#0d0d13', fl)})` : '',
-      boxShadow: fl ? `0 0 ${40 * (1 - fl)}px rgba(249,115,22,${0.35 * (1 - fl)}), inset 0 0 0 1.5px rgba(249,115,22,${0.5 * fl})` : '' });
+      background: fl ? `linear-gradient(135deg, ${mix('#fb923c', '#0d0d13', fl)}, ${mix('#f97316', '#0d0d13', fl)})` : c.green ? `linear-gradient(135deg, ${mix('#fb923c', '#6ee7b7', c.green)}, ${mix('#f97316', '#34d399', c.green)})` : '',
+      ...(c.tint ? { background: 'rgba(249,115,22,0.32)', boxShadow: 'inset 5px 0 0 #f97316' } : {}),
+      boxShadow: c.tint ? 'inset 5px 0 0 #f97316' : fl ? `0 0 ${40 * (1 - fl)}px rgba(249,115,22,${0.35 * (1 - fl)}), inset 0 0 0 1.5px rgba(249,115,22,${0.5 * fl})` : '' });
   }
 }
 

@@ -81,7 +81,7 @@ const CH = {
   Dm9: [38, [53, 57, 60, 62, 64]],
   Cmaj9: [36, [60, 64, 67, 71, 74]],
 };
-const K = T.act, SC = T.scenes;
+const K = T.act, SC = T.scenes, A_NUI_LAND = T.act.nuiLand;
 // [start frame, end frame, chord] — a change at every scene, so the loop never sits still
 const PROG = [
   [0, 112, 'Am9'], [112, 252, 'Fmaj9'], [252, 364, 'Cadd9'], [364, 476, 'G6'],
@@ -108,11 +108,12 @@ function addKicks(m) {
   for (const f of kicks) {
     const s0 = f2s(f), g = kickGain(f);
     const lp = f < K.send ? svf() : null;
-    for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) {
+    const KN = SR * 0.3, KF = SR * 0.005;
+    for (let i = 0; i < KN && s0 + i < N; i++) {
       const tt = i / SR, ph = TAU * (50 * tt + 130 * (1 - Math.exp(-tt * 38)) / 38);
       let y = 0.44 * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
       if (lp) y = lp(y, 900, 0.7).lp;
-      add(m, s0 + i, y * g);
+      add(m, s0 + i, y * g * Math.min(1, (KN - i) / KF));
     }
   }
 }
@@ -162,7 +163,8 @@ function music() {
       ph += dt; ph -= Math.floor(ph);
       const s = (2 * ph - 1) - blep(ph, dt);
       const y = arpF(s, open * env(tt, 0.001, 0.06) + 300, 0.9).lp;
-      const g = 0.14 * env(tt, 0.002, 0.11) * (0.55 + 0.45 * duck[s0 + i]);
+      const build = 1 + 0.4 * Math.min(1, Math.max(0, (f - SC.files[0]) / (K.riser[0] - SC.files[0])));
+      const g = 0.14 * build * env(tt, 0.002, 0.11) * (0.55 + 0.45 * duck[s0 + i]);
       add(m, s0 + i, y * g * (1 - pan), y * g * (1 + pan));
     }
   }
@@ -191,7 +193,7 @@ function music() {
     const s0 = f2s(f), acc = k % 2 ? 0.5 : 0.85;
     for (let i = 0; i < SR * 0.06 && s0 + i < N; i++) {
       const tt = i / SR, y = shF(rnd(), 7000, 0.7).hp;
-      add(m, s0 + i, y * 0.035 * acc * env(tt, 0.004, 0.02), y * 0.04 * acc * env(tt, 0.004, 0.02));
+      add(m, s0 + i, y * 0.06 * acc * env(tt, 0.004, 0.022), y * 0.068 * acc * env(tt, 0.004, 0.022));
     }
   }
   // Clap on 2 and 4 once the build starts.
@@ -211,7 +213,8 @@ function music() {
     const s0 = f2s(f), off = (f - K.generatePress) % 28 === 14, acc = off ? 1 : 0.5;
     for (let i = 0; i < SR * 0.05 && s0 + i < N; i++) {
       const tt = i / SR, y = hatF(rnd(), 9000, 0.8).hp;
-      add(m, s0 + i, y * 0.075 * acc * env(tt, 0.0003, 0.013), y * 0.085 * acc * env(tt, 0.0003, 0.013));
+      const hb = 1 + 0.4 * Math.min(1, (f - K.generatePress) / (K.riser[0] - K.generatePress));
+      add(m, s0 + i, y * 0.085 * hb * acc * env(tt, 0.0003, 0.013), y * 0.095 * hb * acc * env(tt, 0.0003, 0.013));
     }
   }
   // Fills: a short tom run into the NUI and into the checks.
@@ -225,7 +228,8 @@ function music() {
   // Riser into the drop: noise through a rising band-pass + a snare roll that speeds up.
   const riseF = svf();
   { const s0 = f2s(K.riser[0]), len = f2s(K.riser[1]) - s0;
-    for (let i = 0; i < len; i++) { const p = i / len, y = riseF(rnd(), 400 + 7000 * p * p, 2).bp; add(m, s0 + i, y * 0.15 * p * p); }
+    const dk = Math.round(0.1 * SR);
+    for (let i = 0; i < len; i++) { const p = i / len, y = riseF(rnd(), 400 + 7000 * p * p, 2).bp; add(m, s0 + i, y * 0.15 * p * p * (i > len - dk ? 0.5 + 0.5 * (len - i) / dk : 1)); }
     const snF = svf();
     for (const f of [728, 742, 756, 763, 770, 773.5, 777, 780.5]) {
       const a = f2s(f), p = (f - 728) / 56;
@@ -236,20 +240,31 @@ function music() {
     }
   }
   // Crash on the drop, and a last stab + crash on beat 30 that rings out to the end.
-  const crF = [svf(), svf()];
-  for (const [f, g, d] of [[K.logo, 0.085, 0.8], [840, 0.05, 0.5]]) {
+  const crF = [svf(), svf()], crL = [svf(), svf()];
+  for (const [f, g, d] of [[K.logo, 0.11, 0.5], [840, 0.06, 0.35]]) {
     const s0 = f2s(f);
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR, e = g * env(tt, 0.001, d);
-      add(m, s0 + i, crF[0](rnd(), 6500, 0.6).hp * e, crF[1](rnd(), 6500, 0.6).hp * e); }
+      add(m, s0 + i, crL[0](crF[0](rnd(), 4500, 0.6).hp, 11000, 0.7).lp * e, crL[1](crF[1](rnd(), 4500, 0.6).hp, 11000, 0.7).lp * e); }
   }
+  { const s0 = f2s(K.logo), F = svf();
+    for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) { const tt = i / SR;
+      const burst = env(tt, 0.0005, 0.008) + 0.7 * env(tt - 0.012, 0.0005, 0.07);
+      add(m, s0 + i, F(rnd(), 1800, 0.9).bp * burst * 0.55 + 0.18 * Math.sin(TAU * 210 * tt) * env(tt, 0.001, 0.06)); } }
+  { const s0 = f2s(K.logo); const notes = [60, 64, 67, 71, 74, 79]; const ph = notes.map(() => 0); const F = svf();
+    for (let i = 0; i < SR * 1.2 && s0 + i < N; i++) { const tt = i / SR; let y = 0;
+      notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
+      add(m, s0 + i, F(y, 4200 * env(tt, 0.002, 0.18) + 600, 0.8).lp * 0.045 * env(tt, 0.002, 0.35)); } }
   { const s0 = f2s(840); const notes = [48, 55, 60, 64, 67, 71]; const ph = notes.map(() => 0); const F = svf();
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR; let y = 0;
       notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
-      const v = F(y, 2400 * env(tt, 0.002, 0.25) + 400, 0.8).lp * 0.03 * env(tt, 0.003, 0.45); add(m, s0 + i, v); } }
+      const v = F(y, 2400 * env(tt, 0.002, 0.3) + 400, 0.8).lp * 0.032 * env(tt, 0.003, 0.7); add(m, s0 + i, v); } }
 
   reverb(m, 0.22, 1.1);
   // A 30 Hz high-pass on the bus keeps the sub from piling up under the kick.
-  for (const ch of ['L', 'R']) { const F = svf(); const x = m[ch]; for (let i = 0; i < N; i++) x[i] = F(x[i], 30, 0.7).hp; }
+  for (const ch of ['L', 'R']) {
+    const F = svf(), B = svf(), Hs = svf(); const x = m[ch];
+    for (let i = 0; i < N; i++) { let y = F(x[i], 30, 0.7).hp; y -= 0.2 * B(y, 80, 1.0).bp; y += 0.41 * Hs(y, 5000, 0.7).hp; x[i] = y; }
+  }
   const fade = Math.round(0.15 * SR);
   for (let i = 0; i < fade; i++) { const g = i / fade; m.L[N - 1 - i] *= g; m.R[N - 1 - i] *= g; }
   return m;
@@ -274,27 +289,29 @@ function sfx(transitions = true) {
   }
   // Button presses: 6 dB lower than round 1, a short soft-clipped transient + body.
   const click = f => voice(f, 0.1, tt => Math.tanh(1.6 * (0.16 * Math.sin(TAU * 1250 * tt) * env(tt, 0.0006, 0.01)
-    + 0.1 * Math.sin(TAU * (520 - 1800 * tt) * tt) * env(tt, 0.001, 0.025))) * 0.6);
+    + 0.1 * Math.sin(TAU * (520 - 1800 * tt) * tt) * env(tt, 0.001, 0.025) + 0.1 * Math.sin(TAU * 1600 * tt) * env(tt, 0.0004, 0.006))) * 0.6);
   click(K.send); click(K.generatePress);
   if (transitions) {
     // 112 — plan: an airy swish upward as the card grows out of the composer
-    { const F = svf(); voice(K.send - 6, 0.4, tt => { const p = tt / 0.4; return F(rnd(), 1200 + 4000 * p, 1.4).bp * 0.16 * Math.sin(Math.PI * p) ** 2; }); }
+    { const F = svf(); voice(K.send, 0.16, tt => F(rnd(), 5200 - 9000 * tt, 1.1).bp * 0.2 * env(tt, 0.002, 0.04)); }
     // 252 — files: a downward swish as the names leave the plan
     { const F = svf(); voice(K.generatePress - 4, 0.36, tt => { const p = tt / 0.36; return F(rnd(), 3600 - 2600 * p, 1.6).bp * 0.15 * Math.sin(Math.PI * p) ** 2; }); }
     // 364 — code: a low thunk as the row opens into the panel
-    voice(K.codeIn, 0.3, tt => 0.32 * Math.sin(TAU * (95 * tt + 60 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.07)
-      + 0.05 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.01));
+    { const F = svf(); voice(K.codeIn, 0.3, tt => 0.16 * Math.sin(TAU * (140 * tt + 80 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.06)
+      + F(rnd(), 700, 1.2).bp * 0.16 * env(tt, 0.001, 0.03) + 0.06 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.012)); }
     // 476 — NUI: a glassy rising sweep into the panel landing
-    { const F = svf(); voice(K.nuiIn, 0.42, tt => { const p = tt / 0.42; return (F(rnd(), 2000 + 5000 * p, 3).bp * 0.12 + 0.03 * Math.sin(TAU * (1500 + 1500 * p) * tt)) * Math.sin(Math.PI * p) ** 1.5; }); }
+    { const len = (A_NUI_LAND - K.nuiIn) / T.fps, F = svf(); voice(K.nuiIn, len, tt => { const p = tt / len; return (F(rnd(), 1500 + 4500 * p, 4).bp * 0.12 + 0.025 * Math.sign(Math.sin(TAU * (300 + 900 * p) * tt))) * Math.sin(Math.PI * p); }); }
     voice(K.nuiLand, 0.12, tt => 0.08 * Math.sin(TAU * 880 * tt) * env(tt, 0.001, 0.03));
     // 588 — checks: a soft swoosh as the panel rises
-    { const F = svf(); voice(K.checksIn - 8, 0.38, tt => { const p = tt / 0.38; return F(rnd(), 900 + 1800 * Math.sin(Math.PI * p), 1.2).bp * 0.15 * Math.sin(Math.PI * p) ** 2; }); }
+    { const F = svf(); voice(K.checksIn - 10, 0.22, tt => { const p = tt / 0.22; return F(rnd(), 2400 - 1600 * p, 2.2).bp * 0.12 * Math.sin(Math.PI * p); });
+      voice(K.checksIn, 0.12, tt => 0.14 * Math.sin(TAU * (330 - 400 * tt) * tt) * env(tt, 0.001, 0.035) + 0.05 * Math.sin(TAU * 2200 * tt) * env(tt, 0.0004, 0.008)); }
     // 754–784 — the square flies to the mark: a rising whoosh that ends on the drop
-    { const F = svf(), len = (K.logo - K.fly[0]) / T.fps; voice(K.fly[0], len, tt => { const p = tt / len; return F(rnd(), 600 + 5000 * p * p, 1.8).bp * 0.17 * p * p; }); }
+    { const F = svf(), len = 0.55; voice(K.logo - len * T.fps, len, tt => { const p = tt / len; return F(rnd(), 600 + 5000 * p * p, 1.8).bp * 0.17 * p * p; }); }
+    voice(K.fly[0], 0.1, tt => 0.06 * Math.sin(TAU * (1200 + 2000 * tt) * tt) * env(tt, 0.002, 0.04));
   }
   // Price highlight: a dry marker tick.
   voice(K.priceMark, 0.06, tt => 0.08 * Math.sin(TAU * 2100 * tt) * env(tt, 0.0005, 0.012));
-  voice(K.priceNote, 0.12, tt => 0.07 * (Math.sin(TAU * 1568 * tt) + 0.4 * Math.sin(TAU * 2352 * tt)) * env(tt, 0.001, 0.04));
+  voice(K.priceNote, 0.12, tt => 0.12 * (Math.sin(TAU * 1568 * tt) + 0.4 * Math.sin(TAU * 2352 * tt)) * env(tt, 0.001, 0.04));
   // Nine file ticks as the rows land, rising pentatonic.
   const penta = [0, 2, 4, 7, 9, 12, 14, 16, 19];
   K.fileLand.forEach((f, n) => {
@@ -302,7 +319,7 @@ function sfx(transitions = true) {
     voice(f, 0.14, tt => 0.1 * (Math.sin(TAU * fr * tt) + 0.25 * Math.sin(TAU * 2 * fr * tt)) * env(tt, 0.001, 0.035), n % 2 ? 0.25 : -0.25);
   });
   // NUI rows: five quiet ticks, low-mid.
-  K.nuiRows.forEach((f, n) => voice(f, 0.08, tt => 0.05 * Math.sin(TAU * (660 + 60 * n) * tt) * env(tt, 0.001, 0.02)));
+  K.nuiRows.forEach((f, n) => voice(f, 0.08, tt => 0.09 * Math.sin(TAU * (1760 + 220 * n) * tt) * env(tt, 0.001, 0.02)));
   // Check chimes: bell partials, pitch rising with each check.
   const bell = [0, 2, 4, 7, 9];
   K.checks.forEach((f, n) => { const fr = 1760 * 2 ** (bell[n] / 12);
@@ -312,11 +329,11 @@ function sfx(transitions = true) {
     a + (tt > i * 0.04 ? 0.06 * Math.sin(TAU * fr * (tt - i * 0.04)) * env(tt - i * 0.04, 0.002, 0.3) : 0), 0));
   // Logo impact, layered: a 60–120 Hz punch, a 1–4 kHz transient for small speakers, a sub tail tuned to the drop's low C.
   const trF = svf(), hp = svf();
-  voice(K.logo, 1.2, tt => 0.32 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
-    + trF(rnd(), 2400, 0.8).bp * 0.22 * env(tt, 0.0004, 0.018)
-    + hp(0.16 * Math.sin(TAU * 65.4 * tt) * env(tt, 0.01, 0.5), 35, 0.7).hp);
+  voice(K.logo, 1.2, tt => 0.24 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
+    + trF(rnd(), 2400, 0.8).bp * 0.4 * env(tt, 0.0004, 0.03)
+    + hp(0.11 * Math.sin(TAU * 65.4 * tt) * env(tt, 0.01, 0.5), 35, 0.7).hp);
   // URL and offer: two bright ticks, up where the music isn't.
-  voice(K.url, 0.1, tt => 0.09 * Math.sin(TAU * 2637 * tt) * env(tt, 0.0005, 0.025));
+  voice(K.url, 0.1, tt => 0.14 * Math.sin(TAU * 3136 * tt) * env(tt, 0.0005, 0.025));
   voice(K.cta, 0.1, tt => 0.11 * Math.sin(TAU * 3520 * tt) * env(tt, 0.0005, 0.025));
   return s;
 }

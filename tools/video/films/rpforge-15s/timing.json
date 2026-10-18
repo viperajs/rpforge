@@ -84,11 +84,11 @@
   ],
   "planOpen": 124,
   "planLines": [
-   138,
+   124,
+   132,
+   140,
    148,
-   158,
-   168,
-   182
+   160
   ],
   "generatePress": 252,
   "fileLand": [
@@ -109,19 +109,19 @@
   "select": 326,
   "codeIn": 364,
   "codePush": [
-   380,
-   436
+   376,
+   476
   ],
-  "priceMark": 404,
-  "priceNote": 414,
+  "priceMark": 396,
+  "priceNote": 404,
   "nuiIn": 476,
-  "nuiLand": 500,
+  "nuiLand": 496,
   "nuiRows": [
+   494,
+   502,
    508,
    514,
-   520,
-   526,
-   532
+   520
   ],
   "checksIn": 588,
   "checks": [
@@ -137,7 +137,7 @@
    784
   ],
   "fly": [
-   754,
+   712,
    784
   ],
   "logo": 784,
@@ -232,8 +232,8 @@
    },
    {
     "planned_frame": 420,
-    "detected_frame": 420.0,
-    "off_frames": 0.0
+    "detected_frame": 419.76,
+    "off_frames": -0.24
    },
    {
     "planned_frame": 448,
@@ -353,9 +353,9 @@
     "off_frames": -0.2
    },
    {
-    "planned_frame": 404,
-    "detected_frame": 403.92,
-    "off_frames": -0.08
+    "planned_frame": 396,
+    "detected_frame": 395.76,
+    "off_frames": -0.24
    },
    {
     "planned_frame": 616,
@@ -399,6 +399,6 @@
    }
   ],
   "max_kick_off_frames": 0.24,
-  "max_sfx_off_frames": 0.2
+  "max_sfx_off_frames": 0.24
  }
 }
