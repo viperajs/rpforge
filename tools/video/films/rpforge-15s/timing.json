@@ -108,29 +108,29 @@
   "nuiIn": 364,
   "nuiLand": 384,
   "nuiRows": [
-   382,
-   390,
-   396,
-   402,
-   408
+   384,
+   368,
+   372,
+   376,
+   380
   ],
   "checksIn": 476,
   "checks": [
-   494,
-   512,
-   526,
-   536,
-   543
+   490,
+   504,
+   516,
+   524,
+   530
   ],
-  "clean": 548,
+  "clean": 536,
   "boardIn": 588,
   "boardTiles": [
+   590,
    594,
-   602,
-   610,
-   618
+   598,
+   602
   ],
-  "boardHead": 624,
+  "boardHead": 612,
   "riser": [
    728,
    784
@@ -337,58 +337,58 @@
     "off_frames": 0.0
    },
    {
-    "planned_frame": 382,
-    "detected_frame": 381.84,
-    "off_frames": -0.16
-   },
-   {
-    "planned_frame": 390,
-    "detected_frame": 390.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 396,
-    "detected_frame": 396.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 402,
-    "detected_frame": 402.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 408,
-    "detected_frame": 408.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 494,
-    "detected_frame": 493.92,
+    "planned_frame": 368,
+    "detected_frame": 367.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 512,
-    "detected_frame": 511.92,
+    "planned_frame": 372,
+    "detected_frame": 372.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 376,
+    "detected_frame": 375.84,
+    "off_frames": -0.16
+   },
+   {
+    "planned_frame": 380,
+    "detected_frame": 379.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 526,
-    "detected_frame": 525.84,
+    "planned_frame": 384,
+    "detected_frame": 384.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 490,
+    "detected_frame": 489.84,
     "off_frames": -0.16
+   },
+   {
+    "planned_frame": 504,
+    "detected_frame": 504.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 516,
+    "detected_frame": 516.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 524,
+    "detected_frame": 523.92,
+    "off_frames": -0.08
+   },
+   {
+    "planned_frame": 530,
+    "detected_frame": 529.92,
+    "off_frames": -0.08
    },
    {
     "planned_frame": 536,
     "detected_frame": 535.92,
-    "off_frames": -0.08
-   },
-   {
-    "planned_frame": 543,
-    "detected_frame": 542.88,
-    "off_frames": -0.12
-   },
-   {
-    "planned_frame": 548,
-    "detected_frame": 547.92,
     "off_frames": -0.08
    },
    {

@@ -35,13 +35,13 @@
       priceNote: 282,
       nuiIn: 364,                             // the price bar leaves the code…
       nuiLand: 384,                           // …and lands on the page's first price row
-      nuiRows: [382, 390, 396, 402, 408],
+      nuiRows: [384, 368, 372, 376, 380],    // rows 2–5 fill while the bar flies; row 1 lights as it lands
       checksIn: 476,
-      checks: [494, 512, 526, 536, 543],      // accelerating
-      clean: 548,
+      checks: [490, 504, 516, 524, 530],      // accelerating
+      clean: 536,
       boardIn: 588,                           // the checks panel pulls back into the board
-      boardTiles: [594, 602, 610, 618],       // tree, code, NUI page, request arrive
-      boardHead: 624,
+      boardTiles: [590, 594, 598, 602],       // tree, code, NUI page, request arrive — all within the first beat
+      boardHead: 612,
       riser: [728, 784],
       through: [752, 784],                    // the board blows past camera; the shield becomes the mark
       logo: 784,                              // the drop

@@ -111,7 +111,7 @@ function addKicks(m) {
     const KN = SR * 0.3, KF = SR * 0.005;
     for (let i = 0; i < KN && s0 + i < N; i++) {
       const tt = i / SR, ph = TAU * (50 * tt + 130 * (1 - Math.exp(-tt * 38)) / 38);
-      let y = (f >= SC.checks[0] ? 0.37 : 0.44) * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
+      let y = (f >= SC.checks[0] && f < K.logo ? 0.32 : 0.44) * Math.sin(ph) * env(tt, 0.0015, 0.085) + 0.1 * rnd() * env(tt, 0.0004, 0.003);
       if (lp) y = lp(y, 900, 0.7).lp;
       add(m, s0 + i, y * g * Math.min(1, (KN - i) / KF));
     }
@@ -241,7 +241,7 @@ function music() {
       const a = f2s(f), p = (f - 728) / 56;
       for (let i = 0; i < SR * 0.12 && a + i < f2s(K.logo) - 2 * SPF; i++) {
         const tt = i / SR, y = snF(rnd(), 2200, 0.9).bp;
-        add(m, a + i, (y * 0.5 + 0.25 * Math.sin(TAU * 190 * tt)) * env(tt, 0.0005, 0.04) * (0.12 + 0.2 * p));
+        add(m, a + i, (y * 0.5 + 0.25 * Math.sin(TAU * 190 * tt)) * env(tt, 0.0005, 0.04) * (0.12 + 0.1 * p));
       }
     }
   }
@@ -249,17 +249,17 @@ function music() {
   const crF = [svf(), svf()], crL = [svf(), svf()];
   for (const [f, g, d] of [[K.logo, 0.16, 0.28], [840, 0.045, 0.22]]) {
     const s0 = f2s(f);
-    for (let i = 0; s0 + i < N; i++) { const tt = i / SR, e = g * env(tt, 0.001, d);
+    for (let i = 0; s0 + i < N; i++) { const tt = i / SR, e = g * env(tt, 0.008, d);
       add(m, s0 + i, crL[0](crF[0](rnd(), 4500, 0.6).hp, 8500, 0.7).lp * e, crL[1](crF[1](rnd(), 4500, 0.6).hp, 8500, 0.7).lp * e); }
   }
   { const s0 = f2s(K.logo), F = svf();
     for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) { const tt = i / SR;
-      const burst = env(tt, 0.0005, 0.008) + 0.7 * env(tt - 0.012, 0.0005, 0.07);
-      add(m, s0 + i, F(rnd(), 1800, 0.9).bp * burst * 0.95 + 0.26 * Math.sin(TAU * 210 * tt) * env(tt, 0.001, 0.07)); } }
+      const burst = 0.45 * env(tt, 0.006, 0.02) + 0.8 * env(tt - 0.012, 0.006, 0.16);
+      add(m, s0 + i, F(rnd(), 1800, 0.9).bp * burst * 0.6 + 0.2 * Math.sin(TAU * 210 * tt) * env(tt, 0.001, 0.07)); } }
   { const s0 = f2s(K.logo); const notes = [60, 64, 67, 71, 74, 79]; const ph = notes.map(() => 0); const F = svf();
     for (let i = 0; i < SR * 1.2 && s0 + i < N; i++) { const tt = i / SR; let y = 0;
       notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
-      add(m, s0 + i, F(y, 4200 * env(tt, 0.002, 0.18) + 600, 0.8).lp * 0.07 * env(tt, 0.002, 0.35)); } }
+      add(m, s0 + i, F(y, 4200 * env(tt, 0.01, 0.22) + 600, 0.8).lp * 0.17 * env(tt, 0.015, 0.5)); } }
   { const s0 = f2s(840); const notes = [48, 55, 60, 64, 67, 71]; const ph = notes.map(() => 0); const F = svf();
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR; let y = 0;
       notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
@@ -269,7 +269,7 @@ function music() {
   // A 30 Hz high-pass on the bus keeps the sub from piling up under the kick.
   for (const ch of ['L', 'R']) {
     const F = svf(), B = svf(), Hs = svf(); const x = m[ch];
-    for (let i = 0; i < N; i++) { let y = F(x[i], 30, 0.7).hp; y -= 0.2 * B(y, 80, 1.0).bp; y += 0.75 * Hs(y, 4500, 0.7).hp; x[i] = y * busGain(i); }
+    for (let i = 0; i < N; i++) { let y = F(x[i], 30, 0.7).hp; y -= 0.2 * B(y, 80, 1.0).bp; y += 1.25 * Hs(y, 5000, 0.7).hp; x[i] = y * busGain(i); }
   }
   const fade = Math.round(0.15 * SR), ramp = Math.round(0.008 * SR);
   for (let i = 0; i < fade; i++) { const g = i / fade; m.L[N - 1 - i] *= g; m.R[N - 1 - i] *= g; }
@@ -278,7 +278,7 @@ function music() {
 }
 
 // The arc: the music sits a little lower under the hook and rides up ~3 dB from the NUI to the riser.
-function busGain(i) { const f = i / SPF; return f < K.send ? 0.9 : f < SC.nui[0] ? 1 : f < K.riser[0] ? 1 + 0.4 * (f - SC.nui[0]) / (K.riser[0] - SC.nui[0]) : f < K.logo ? 1.4 : 1.25; }
+function busGain(i) { const f = i / SPF; return f < K.send ? 0.9 : f < SC.nui[0] ? 1 : f < K.riser[0] ? 1 + 0.2 * (f - SC.nui[0]) / (K.riser[0] - SC.nui[0]) : f < K.logo ? 1.2 : f < K.logo + 10 ? 0.95 : 0.9; }
 
 // ── effects: only for things that happen on screen, each in its own range ──
 function sfx(transitions = true) {
@@ -307,7 +307,7 @@ function sfx(transitions = true) {
     // 252 — files: a downward swish as the names leave the plan
     // 588 — board: the camera pulls back (a falling filtered swell) and four tiles settle
     { const F = svf(); voice(K.boardIn - 6, 0.5, tt => { const p = tt / 0.5; return F(rnd(), 3000 - 2400 * p, 1.4).bp * 0.13 * Math.sin(Math.PI * Math.min(1, p * 1.4)) ** 2; }); }
-    [K.boardIn, ...K.boardTiles].forEach((f, n) => voice(f + 6, 0.1, tt => 0.11 * Math.sin(TAU * (2637 + 330 * n) * tt) * env(tt, 0.0008, 0.03)));
+    [K.boardIn, ...K.boardTiles].forEach((f, n) => voice(f + 13, 0.1, tt => 0.11 * Math.sin(TAU * (2637 + 330 * n) * tt) * env(tt, 0.0008, 0.03)));
     // 364 — code: a low thunk as the row opens into the panel
     { const F = svf(); voice(K.codeIn, 0.3, tt => 0.16 * Math.sin(TAU * (140 * tt + 80 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.06)
       + F(rnd(), 700, 1.2).bp * 0.16 * env(tt, 0.001, 0.03) + 0.06 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.012)); }
@@ -341,7 +341,7 @@ function sfx(transitions = true) {
   // Logo impact, layered: a 60–120 Hz punch, a 1–4 kHz transient for small speakers, a sub tail tuned to the drop's low C.
   const trF = svf(), hp = svf();
   voice(K.logo, 1.2, tt => 0.1 * Math.sin(TAU * (65.4 * tt + 55 * (1 - Math.exp(-tt * 30)) / 30)) * env(tt, 0.0015, 0.12)
-    + trF(rnd(), 2400, 0.8).bp * 0.6 * env(tt, 0.0004, 0.035)
+    + trF(rnd(), 2400, 0.8).bp * 0.4 * env(tt, 0.004, 0.05)
     + hp(0.06 * Math.sin(TAU * 65.4 * tt) * env(tt, 0.01, 0.5), 40, 0.7).hp);
   // URL and offer: two bright ticks, up where the music isn't.
   voice(K.url, 0.1, tt => 0.14 * Math.sin(TAU * 3136 * tt) * env(tt, 0.0005, 0.025));

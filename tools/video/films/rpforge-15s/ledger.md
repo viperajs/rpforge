@@ -72,3 +72,41 @@ falling back to dynamic AGC.
 Measured on round 4 (`qa/measure-r4.json`, builder's numbers): both formats 15.000 s / 900 frames / 60 fps;
 −14.1 LUFS, −1.5 dBTP, LRA 3.1 LU; no frozen stretch over 0.1 s; 0 blank frames; kicks within 0.24 frame of
 the grid (24/24), effect hits within 0.24 frame of `timing.json` (25/25).
+
+## Round 4 → round 6 (round 5 was a builder-only pass, checked by measurement)
+
+Verdicts on round 4: fact check "ship" after one correction (the benchmark sent a wrapped prompt, depiction #1
+fixed); sound-off "understood"; 16:9, 9:16, sync and director "one more pass" (`qa/r4-issues.md`).
+
+| # | Problem (round 4) | Before | After (round 6) |
+|---|---|---|---|
+| 1 | The prompt crossed the composer's rows at the press | f117–119 | the controls step back over send−8..send; the prompt leaves above them |
+| 2 | Press invisible, result late | no scale-down, +2–3 f | 0.88 scale + 30 % darker over 6 f, contact on the beat, ring on release |
+| 3 | Code reveal snapped early, spilled, top line sliced | row snap at 250 | the row opens by clip-path from 252 on the thunk; the code is masked inside it, top/bottom fades |
+| 4–5 | Headlines over the next card; board tiles crossing | f472–474, f595–601, f619–631 | each headline clears before the next card; tiles fly in their own lanes with a spring and land in fixed slots |
+| 6 | Mark faded in before the drop; stray periods; empty frames | 3–9 f early | the camera zooms through the board (blur rises with speed); the mark appears on 784 with an outBack pop |
+| 7 | 9:16 pill in the platform strip; NUI/checks small | x 1005 | the pill is clamped inside x 930; NUI × 1.58, checks rows enlarged |
+| 8 | NUI see-through at entry; bar over a half headline | | NUI opaque from its first frame; the bar flies after the headline is set |
+| 9 | Proof points short | No issues 0.48 s, 1,148 lines 0.72 s | holds lengthened; finished in round 8 (below) |
+| 10 | "1 free generation…" after an 8-credit build | | "1 free credit · verify your email" (true: `SIGNUP_FREE_CREDITS = 1`, granted on verification) |
+| 11 | Odometer slices; card 2 px inside the margin | | a single rolling digit; card inside the 5 % margin |
+| 12 | Drop limited 6.3 dB; riser top louder than the hit on phones; board ticks masked; TP −1.43 dBTP; kick limited on every second-half beat; cold start | | riser band-passed ≤ 4.5 kHz and silent for 2 frames before 784; layered hit; kick 0.37 in the second half; master TP −2.1 dBTP; an 8 ms start ramp |
+
+Measured on round 6 (`qa/measure-r6.json`): −14.0 LUFS, −2.1 dBTP, LRA 3.0 LU; blank frames only 781–782 (the
+deliberate air before the drop).
+
+## Round 6 → round 8 (the final cut)
+
+Verdicts on round 6: all critics "one more pass", on smaller items. The sync critic's main charge: the master
+limiter still took ≈7 dB off the drop, so it did not stand far enough above the build.
+
+| Problem (round 6) | Before | After (round 8) |
+|---|---|---|
+| The limiter flattened the drop | 7.2–7.8 dB GR on the first 10 ms; the pre-master music peak at the hit 6.8 dB over anywhere else | the drop's clap, stab and crash given 6–15 ms attacks and longer bodies, the clap halved, the bus boost at the hit removed: 4.5–4.9 dB GR for ≈80 ms, recovering by 100 ms |
+| The hit not clearly above the board build on phone speakers | 400 Hz–6 kHz: hit −14.4 vs board −14.7 dB (50 ms RMS peak) | hit −12.1, board −14.6, end bed −16.9, riser −19.2 dB |
+| Second-half kick limited on every beat | 2–3 dB GR per beat | kick 0.32 from the checks to the logo: worst beat ≤ 2 dB GR |
+| Board ticks off the tile landings | tile start + 6 f | tile start + 13 f, on the spring's first stop |
+| Riser and snare roll too bright at the top | | the snare roll's ramp halved |
+| "No issues found" short; checks slow | full size ≈0.55 s | checks tick at 490/504/516/524/530, "No issues found" from 536 (≈0.87 s before the pull-back) |
+| Odometer blink between digits | 1 frame near-empty per step | the next digit fades 60→100 % in place, the count pops 7 % on each landing |
+| 9:16 NUI caption over the checks' entry; NUI near the left edge | | the caption leaves 26 f before the checks; NUI x 30 |

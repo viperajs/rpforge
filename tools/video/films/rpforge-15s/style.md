@@ -28,17 +28,17 @@ orange pool (≤ 13 % alpha) follows the active component, plus a vignette. No o
 
 - **Arrive slowly, leave fast.** Entries: `outExpo` / `outQuint` over 18–34 frames, or a damped spring
   (2–3 Hz, ζ 0.45–0.72). Exits: `inCubic` over 10–22 frames, with directional blur on the way out.
-- **Words** rise out of a mask with a 3-frame stagger and leave upwards with a 1.5-frame stagger; the checks headline instead punches in one word per check; the file count rolls like an odometer.
+- **Words** rise out of a mask with a 3-frame stagger and leave upwards with a 1.5-frame stagger; the checks headline instead punches in one word per check; the file count steps like an odometer, each new digit fading up in place.
 - **Handoffs are made of content**, measured as screen rects so they land on the pixels they replace: the prompt
   becomes the chat bubble; the selected row opens into the code panel (the code revealed inside it); the price
   line's highlight flies onto the NUI's first price row; the checks card shrinks into the board; the camera flies
   through the board into the mark.
-- **Anticipation:** the Generate button goes down to 0.92 and 22 % darker over 8 frames, contact on the beat, then pops back with a ring; the controls step back first.
+- **Anticipation:** the Generate button goes down to 0.88 and 30 % darker over 6 frames, contact on the beat, then pops back with a ring; the controls step back first.
 - **Holds breathe:** noise drift of ±3 px, slow pushes of 3–5 %, a glow pulse on the beats in the end card.
 - **Motion blur:** an SVG Gaussian per axis, set from each moving element's velocity (a 180° shutter).
 - **Every value is a function of the frame number** (`render(t)`); no CSS animations, timers or randomness.
 
 ## Style frames
 
-From the final render (`out/rpforge-15s-*-r6.mp4`): `qa/style-frame-1-hook.png` (f 0), `qa/style-frame-2-code.png`
+From the final render (`promo/rpforge-15s-*.mp4`, round 8): `qa/style-frame-1-hook.png` (f 0), `qa/style-frame-2-code.png`
 (f 330), `qa/style-frame-3-board.png` (f 700) and the 9:16 `qa/style-frame-*-tall.png`.

@@ -260,7 +260,7 @@ const L = FMT === 'wide' ? {
   h4: { x: 0, y: 112, size: 104, center: true, lines: [['Checked', 'before', 'you', 'get', 'it.']] },
   checks: { x: 440, y: 286, w: 1040 },
   h6: { x: 108, y: 300, size: 96, lines: [['One'], ['description.'], [['The', 'hl'], ['whole', 'hl']], [['resource.', 'hl']]] },
-  tiles: { tree: { x: 780, y: 96, w: 480 }, code: { x: 780, y: 590, w: 480 }, nui: { x: 1300, y: 470, w: 520 }, checks: { x: 1300, y: 96, w: 520 }, bubble: { x: 112, y: 780, w: 560 } },
+  tiles: { tree: { x: 780, y: 96, w: 480 }, code: { x: 780, y: 542, w: 480 }, nui: { x: 1290, y: 440, w: 530 }, checks: { x: 1290, y: 96, w: 530 }, bubble: { x: 112, y: 780, w: 560 } },
   lock: { markH: 200, word: 166, url: 72, cta: 40, cat: 28, cx: 960, cy: 400, row: true },
 } : {
   eyebrow: { x: 64, y: 300, size: 30, markH: 44 },
@@ -274,7 +274,7 @@ const L = FMT === 'wide' ? {
   note: { size: 26, h: 58 },
   h5: { x: 64, y: 252, size: 100, lines: [['In-game', 'UI'], ['included.']] },
   capNui: { x: 66, y: 470, size: 30 },
-  nui: { x: 44, y: 640, scale: 1.58 },
+  nui: { x: 30, y: 640, scale: 1.58 },
   h4: { x: 64, y: 262, size: 108, lines: [['Checked', 'before'], ['you', 'get', 'it.']] },
   checks: { x: 64, y: 600, w: 886, rowH: 136, big: true },
   h6: { x: 64, y: 252, size: 80, lines: [['One', 'description.'], [['The', 'hl'], ['whole', 'hl'], ['resource.', 'hl']]] },
@@ -448,7 +448,7 @@ function fadeUp(el, f, a, b, dy = 24) {
 // zoom(f): the camera flying through the board into the mark (screen-space scale about the shield).
 function boardZoom(f) {
   const p = E.inQuart(prog(f, A.through[0], A.through[1]));
-  return { z: 1 + 3.2 * p, o: 1 - 0.35 * E.inOut(prog(f, A.through[0] + 8, A.through[1] - 4)) - 0.65 * prog(f, A.through[1] - 4, A.through[1] + 1), p };
+  return { z: 1 + 3.2 * p, o: 1 - 0.35 * E.inOut(prog(f, A.through[0] + 8, A.through[1] - 4)) - 0.65 * prog(f, A.through[1] - 4, A.through[1] - 1), p };
 }
 function zoomRect(r, f) {
   const { z } = boardZoom(f), c = M.zc;
@@ -500,9 +500,9 @@ function renderHook(f) {
   caret.style.opacity = f >= A.send ? 0 : (f < A.typeEnd || Math.floor(f / 14) % 2 === 0) ? 1 : 0.15;
   $('prompt').style.opacity = f >= A.send ? 0 : 1;      // the bubble copy takes over at the press
   // the press: down to 0.92 and darker over 8 frames, contact on A.send, then it pops back with a ring
-  const sq = E.outCubic(prog(f, A.send - 8, A.send));
-  const rel = f >= A.send ? spring(f - A.send, 4, 0.4) : 0;
-  st($('send'), { transform: `scale(${1 - 0.08 * sq + 0.08 * rel})`, filter: `brightness(${1 - 0.22 * sq + 0.22 * rel})`,
+  const sq = E.outCubic(prog(f, A.send - 6, A.send));
+  const rel = f >= A.send ? spring(f - A.send, 5, 0.7) : 0;
+  st($('send'), { transform: `scale(${1 - 0.12 * sq + 0.12 * rel})`, filter: `brightness(${1 - 0.3 * sq + 0.3 * rel})`,
     boxShadow: f >= A.send ? `0 0 0 ${14 * prog(f, A.send, A.send + 10)}px rgba(249,115,22,${0.6 * (1 - prog(f, A.send, A.send + 10))})` : 'none' });
   // the controls step back as the button goes down, so the prompt lifts over nothing
   const ctl = 1 - E.inOut(prog(f, A.send - 8, A.send));
@@ -535,15 +535,15 @@ function renderBubble(f) {
 }
 function renderFiles(f) {
   const t = $('tree');
-  const early = f >= A.send + 12 && f < A.codeIn + 12;
+  const early = f >= A.send + 4 && f < A.codeIn + 12;
   const tileA = A.boardTiles[0], boardOn = inBoard(f) && f >= tileA - 1;
   show(t, early || boardOn);
   if (boardOn) {
     rows.forEach(r => { r.style.opacity = 1; r.style.transform = ''; r.style.background = 'transparent'; r.style.boxShadow = 'none'; });
-    const r = tileRect('tree', G.tree, offTile('tree', G.tree, 0, -H * 0.8), tileA, f);
+    const r = tileRect('tree', G.tree, offTile('tree', G.tree, 0, H * 0.9), tileA, f);
     onRect(t, G.tree, r, { opacity: boardZoom(f).o, filter: 'none' });
   } else if (early) {
-    const pin = E.outExpo(prog(f, A.send + 12, A.send + 34));
+    const pin = E.outExpo(prog(f, A.send + 4, A.send + 26));
     const pout = E.inCubic(prog(f, A.codeIn + 2, A.codeIn + 12));
     const drift = 1 + 0.02 * E.inOut(prog(f, A.fileLand[8], A.codeIn));
     st(t, { transformOrigin: '50% 50%', opacity: pin * (1 - pout), transform: `translate(${(1 - pin) * (FMT === 'wide' ? 70 : 0)}px, ${(1 - pin) * (FMT === 'wide' ? 0 : 70)}px) scale(${drift * (1 - 0.06 * pout)})`, filter: blur('d', pout * 10, pout * 10) });
@@ -560,11 +560,11 @@ function renderFiles(f) {
     const n = Math.max(1, A.fileLand.filter(d => f >= d).length), last = A.fileLand[Math.max(0, n - 1)];
     const roll = n > 1 ? E.outCubic(prog(f, last, last + 6)) : 1;
     $('odoA').textContent = String(n); $('odoB').textContent = String(Math.max(1, n - 1));
-    $('odoA').style.transform = `translateY(${(1 - roll) * 100}%)`;
+    $('odoA').style.transform = 'none';
     $('odoB').style.opacity = 0;
-    $('odoA').style.opacity = String(0.35 + 0.65 * roll);
+    $('odoA').style.opacity = String(0.6 + 0.4 * roll);
     $('countW').textContent = (n === 1 || (n === 2 && roll < 0.5)) ? 'file' : 'files';
-    st($('countN'), { transform: `scale(${1 + 0.04 * Math.exp(-(f - last) / 4)})`, transformOrigin: '0% 80%' });
+    st($('countN'), { transform: `scale(${1 + 0.07 * Math.exp(-(f - last) / 4)})`, transformOrigin: '0% 80%' });
     const lp = E.outCubic(prog(f, A.linesCount[0], A.linesCount[1]));
     $('countL').textContent = `${Math.round(1148 * lp).toLocaleString('en-US')} lines`;
     $('countL').style.opacity = prog(f, A.linesCount[0] - 2, A.linesCount[0] + 4);
@@ -651,7 +651,7 @@ function renderNui(f) {
       transform: `translate(${(1 - p) * (FMT === 'wide' ? 160 : 0)}px, ${(1 - p) * (FMT === 'wide' ? 0 : 140) + pout * 140}px) scale(${(lerp(0.94, 1, p) + (FMT === 'wide' ? 0.05 : 0.0) * drift) * (1 - 0.08 * pout)})`, filter: blur('b', 0, pout * 18) });
     nuiRows.forEach((tr, i) => { const a = A.nuiRows[i] - 1, q = E.outExpo(prog(f, a, a + 10)); st(tr, { opacity: q, transform: `translateX(${(1 - q) * 24}px)` }); });
   }
-  fadeUp($('capNui'), f, A.nuiIn + 12, A.checksIn - 12);
+  fadeUp($('capNui'), f, A.nuiIn + 12, A.checksIn - 26);
   head($('h5'), f, A.nuiLand - 4, A.checksIn - 24);
 }
 
@@ -708,13 +708,13 @@ function renderBoardHead(f) {
 }
 function renderEnd(f) {
   const lk = M.lock;
-  if (!show($('lockup'), f >= A.logo - 3)) return;
+  if (!show($('lockup'), f >= A.logo - 1)) return;
   const df = f - A.logo;
   // the mark comes out of the shield's direction as the board flies past, landing on the drop
-  const p = 1 + (E.outBack(prog(f, A.logo - 3, A.logo + 9), 2.2) - 1) * Math.exp(-Math.max(0, df - 9) / 10);
+  const p = 1 + (E.outBack(prog(f, A.logo - 1, A.logo + 9), 2.2) - 1) * Math.exp(-Math.max(0, df - 9) / 10);
   const beat = TIMING.beats.filter(b => b <= f && b >= A.logo).pop(), bp = beat === undefined ? 0 : Math.exp(-(f - beat) / 9);
   const s = lerp(0.35, 1, p) * (1 + 0.006 * bp);
-  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s}) rotate(${(1 - Math.min(1, p)) * -10}deg)`, opacity: clamp((f - A.logo + 3) / 3),
+  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s}) rotate(${(1 - Math.min(1, p)) * -10}deg)`, opacity: f >= A.logo ? 1 : 0.5 * clamp(f - A.logo + 2),
     filter: `drop-shadow(0 0 ${26 + 26 * Math.exp(-Math.max(0, df) / 14) + 10 * bp}px rgba(249,115,22,${0.22 + 0.3 * Math.exp(-Math.max(0, df) / 12) + 0.08 * bp}))` });
   const wp = E.outExpo(prog(f, A.logo + 4, A.logo + 28));
   st($('word'), { left: lk.word.x + 'px', top: lk.word.y + 'px', clipPath: LK.row ? `inset(-10% ${(1 - wp) * 100}% -10% 0)` : `inset(${(1 - wp) * 100}% -5% -10% -5%)`,
