@@ -134,7 +134,9 @@
     {
       "id": "code",
       "on_screen": [
-        "server/main.lua — the sell callback, verbatim"
+        "server/main.lua",
+        "qb-fishingjob",
+        "lines 341–393 of server/main.lua, verbatim, with their real line numbers"
       ],
       "sentence": "QBCore.Functions.CreateCallback('qb-fishingjob:server:sell', function(source, cb, key, amount) …",
       "source": "frontend-react/src/lib/landingPages.ts:60 (QBCORE_SELL, verbatim from the benchmark output)",
@@ -165,7 +167,7 @@
         "Sell"
       ],
       "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 }",
-      "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua:611 sends — SendNUIMessage({action='open', mode='market', data=buildMarket(cid)}) — for a character with nothing in the cooler (server/main.lua:225-237)",
+      "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua sends — SendNUIMessage({ action = 'open', mode = panelMode, data = panelData }) (client/main.lua line 35; raw file line 611), with panelMode 'market' and panelData = the server's buildMarket(cid) reply — for a character with nothing in the cooler (server/main.lua:225-237)",
       "url": "https://www.rpforge.co/",
       "note": "Rendered in Chromium, not in-game; Arial is not installed in the render container, so the page's Arial falls back to a metric-compatible sans."
     },
@@ -223,6 +225,9 @@
   "depictions": [
     "The Plan step: the benchmark run sent the description straight to the RPForge 2.0 pipeline, without a plan. The plan card's four summary lines are the delivered resource's own files, callbacks, config keys and manifest dependencies, not a recorded planner answer, and it carries no other text.",
     "The checks panel ticks its five stages one by one; the product shows them together when the build arrives. The results are the real report (qa/verify_report.json).",
-    "The NUI page is rendered in a browser with the payload the resource's own client code sends, not captured in-game."
+    "The NUI page is rendered in a browser with the payload the resource's own client code sends, not captured in-game.",
+    "The checks panel shows the current verification pipeline (backend/verify_pipeline.static_report) run on the 3 Oct output on 2026-10-18, not the report delivered on 3 Oct; the NUI wiring stage was added on 2026-10-04. The 3 Oct benchmark scored the same output 0 critical / 0 high / 0 medium / 0 low (scores.json).",
+    "The panel is restyled from the product's VerificationPanel: the 'Lint' stage is labelled 'Lua 5.4 compile' (its tool), the tools line is shortened, and the product's disclaimer ('they do not prove a script is secure') and retry note are left out. The film never says 'secure'.",
+    "The composer, plan card, file tree and checks panel are rebuilt in HTML from the product's own CSS and labels, not screen captures; the per-file line counts in the tree are not a product view."
   ]
 }
