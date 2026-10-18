@@ -119,7 +119,7 @@ gain-reduction number is measured on 2 ms windows with the limiter's 96-sample l
 
 | Problem (round 8) | Before | After (round 9) |
 |---|---|---|
-| Drop still limited ≈7 dB: clap, stab, crash and the 1–4 kHz layer peaked together at +15 ms | 6.8 dB at +16 ms; music stem +3.4 dB at the hit vs −0.9 elsewhere | the stab's attack moved to 60 ms (body, not transient), the clap's second hit cut to 0.5: 4.9 dB max, on the body at +60 ms; music stem at the hit ≈ its level elsewhere |
+| Drop still limited ≈7 dB: clap, stab, crash and the 1–4 kHz layer peaked together at +15 ms | 6.8 dB at +16 ms; music stem +3.4 dB at the hit vs −0.9 elsewhere | the stab's attack moved to 60 ms (body, not transient), the clap's second hit cut to 0.5: 4.9 dB max, on the body at +60 ms (2.9 dB over the first 12 ms). The recheck found the music stem at the hit still ≈3 dB over the board's kick peaks (the builder had claimed parity) |
 | Hit only ≈1–2 dB over the middle of the film on a phone | checks −13.6 vs hit −12.7 (50 ms) | the NUI zip −2.5 dB, claps −2 dB, the bus ride flat 0.93 through files–NUI, 0.86 under the checks, then up to 1.2 over the board: hit −11.7 vs checks −13.6 / board −13.7 (50 ms); −13.5 vs −15.8 / −16.6 (400 ms) |
 | The send limited 4.6 dB | | the first kick at 0.8: 4.2 dB |
 | No real air before the drop | 782–783 at −20 dBFS, ≈5 dB under the riser | the bus drops to 0.25 for 2 frames, the whoosh fades out over them: −23 dBFS full band, music stem −41 dBFS |
@@ -131,3 +131,12 @@ gain-reduction number is measured on 2 ms windows with the limiter's 96-sample l
 
 Left as taste (named by the round-8 critics): the closing board's length (≈3.3 s), "1,148 lines" at ≈0.83 s,
 a quieter first second than the file count, the offer wording putting the email step after the credit.
+
+Recheck of round 9 (a fresh critic, every row above measured independently): **ship**. All rows confirmed except
+the music-stem claim, corrected above; the hit's phone-band margin measured +2.3–2.5 dB over the checks (50 ms)
+and +2.7 dB (400 ms). Minor items it found and left as they are:
+- 16:9 f124–127: the darkest frames of the film (mean luma 8.8) — the composer has gone and the tree card is still
+  empty while the bubble flies; a side effect of holding the label back until the bubble has passed.
+- f128: the first row and "1 file" arrive 2 frames before the folder label.
+- f590 headline exit leaves clipped glyph fragments for a frame; 16:9 f772 the checks tile is cropped at the right
+  edge during the fly-through.

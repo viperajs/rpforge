@@ -18,7 +18,7 @@ with `qa.py` (`qa/measure-r9.json`), `beats.py` (`timing.json`) and the measurem
 | Understood with the sound off | every critic round's sound-off read (a 2 fps silent sheet, `qa/soundoff-r*.png`) restated the idea; round 8: "You type one fishing-job description into RP Forge, and it hands back a whole FiveM resource: 9 files and 1,148 lines of real code, its own in-game UI, and checks run before you get it. Then rpforge.co, with 1 free credit when you verify your email." | ✅ |
 | Every claim in facts.json, nothing invented | every on-screen claim has a source line in `facts.json`; no testimonials, ratings, user counts, speeds or "secure". The code, file list, line count and NUI page are real benchmark output; the price (8 credits) and the offer (1 free credit on verification) are the backend's constants; staged elements are listed under `depictions` | ✅ |
 | Anything generated is labelled | "Real output · benchmark, 3 Oct 2026" under the files; "Its own html/index.html" under the NUI; the music and effects are synthesized (no samples) | ✅ |
-| Judged: beside the references without looking weaker | the round-8 director: "ship … premium and on-brand"; picture and sound "one more pass" on round 8, rechecked on round 9 (`ledger.md`). Taste items left open are listed there | judged |
+| Judged: beside the references without looking weaker | the round-8 director: "ship … premium and on-brand"; picture and sound "one more pass" on round 8; a fresh recheck of round 9: "ship" (`ledger.md`). Taste and minor items left open are listed there | judged |
 
 Notes:
 - LRA fell from 3.0 to 1.7 LU in round 9: the middle of the film was brought down so the logo hit stands above it

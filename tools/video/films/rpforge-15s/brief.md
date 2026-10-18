@@ -30,3 +30,19 @@ says about it today (`qa/verify_report.json`).
 chat, no plan), so showing a plan card was a reconstruction. The final cut shows the composer with Plan off and
 "Generate · 8 credits", the way the run was actually made. What remains staged is listed under `depictions` in
 `facts.json`, and in `notes-for-humans.md`.
+
+## Deliverables
+
+| What | Where |
+|---|---|
+| Final film, 16:9 and 9:16 | `promo/rpforge-15s-wide.mp4`, `promo/rpforge-15s-tall.mp4` |
+| Music-only version | `promo/rpforge-15s-music-only.m4a` |
+| Contact sheets (18 frames) | `qa/contact-sheet.png`, `qa/contact-sheet-tall.png` |
+| Brief, facts, style bible, storyboard | `brief.md`, `facts.json`, `style.md`, `storyboard.md` |
+| Timing (grid, cues, measured onsets) | `timing.json` (from `timing.js` + `beats.py`) |
+| Critic ledger | `ledger.md`, `qa/r*-issues.md` |
+| Quality-bar results | `qa/quality-bar.md`, `qa/measure-r9.json` |
+| What a person should still check | `notes-for-humans.md` |
+
+Rebuild: `./mix.sh && python3 beats.py && node render.js wide out/v.mp4 && ./mux.sh out/v.mp4 out/final.mp4`
+(`tall` for 9:16; Playwright's Chromium and a real ffmpeg from `tools/video/setup.sh`).
