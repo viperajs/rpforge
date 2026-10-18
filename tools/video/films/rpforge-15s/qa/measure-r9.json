@@ -1,0 +1,49 @@
+{
+ "out/rpforge-15s-wide-r9.mp4": {
+  "size": "1920x1080",
+  "fps": "60/1",
+  "frames": 900,
+  "duration": 15.0,
+  "lufs": -14.1,
+  "tp": -2.6,
+  "lra": 1.7,
+  "longest_still_s": 0.07,
+  "frozen_over_0.5s_total_s": 0.0,
+  "low_motion_s": 4.15,
+  "blank_frames": [
+   780,
+   781,
+   782,
+   783
+  ],
+  "accent_px": 151272,
+  "ground_rgb_top_centre": [
+   7,
+   6,
+   9
+  ]
+ },
+ "out/rpforge-15s-tall-r9.mp4": {
+  "size": "1080x1920",
+  "fps": "60/1",
+  "frames": 900,
+  "duration": 15.0,
+  "lufs": -14.1,
+  "tp": -2.6,
+  "lra": 1.7,
+  "longest_still_s": 0.12,
+  "frozen_over_0.5s_total_s": 0.0,
+  "low_motion_s": 4.63,
+  "blank_frames": [
+   781,
+   782,
+   783
+  ],
+  "accent_px": 188645,
+  "ground_rgb_top_centre": [
+   7,
+   6,
+   11
+  ]
+ }
+}

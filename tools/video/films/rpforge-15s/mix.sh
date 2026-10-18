@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 node audio.js >/dev/null
-# Effects sit just above the music: +1.5 dB on the sfx bus.
+# +1.5 dB on the sfx bus; effects still sit under the music (≈6 LU integrated, never above it over any 400 ms).
 ffmpeg -hide_banner -loglevel error -y -i out/music.wav -i out/sfx.wav \
   -filter_complex "[1]volume=1.19[s];[0][s]amix=inputs=2:normalize=0" -c:a pcm_f32le out/premix.wav
 norm() { # <in> <out>: one linear gain to -14 LUFS, then a 4x-oversampled look-ahead limiter at -2.9 dBFS.

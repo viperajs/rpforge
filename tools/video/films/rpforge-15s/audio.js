@@ -93,7 +93,7 @@ const chordAt = f => PROG.find(([a, b]) => f >= a && f < b)[2];
 const kicks = [];
 for (let f = K.send; f < K.riser[0]; f += T.beatFrames) kicks.push(f);
 for (let f = K.logo; f < K.logo + 2 * T.beatFrames; f += T.beatFrames) kicks.push(f);
-const kickGain = f => (f >= K.logo ? 0.7 : 1);
+const kickGain = f => (f >= K.logo ? 0.7 : f === K.send ? 0.8 : 1);
 
 const duck = new Float32Array(N).fill(1);
 for (const f of kicks) {
@@ -208,7 +208,7 @@ function music() {
       const tt = i / SR;
       const burst = env(tt, 0.0005, 0.006) + 0.8 * env(tt - 0.011, 0.0005, 0.006) + 0.7 * env(tt - 0.022, 0.0005, 0.05);
       const y = clapF(rnd(), 1500, 1.2).bp;
-      add(m, s0 + i, y * burst * 0.18, y * burst * 0.16);
+      add(m, s0 + i, y * burst * 0.14, y * burst * 0.125);
     }
   }
   // Hats: offbeat 8ths from the build, 16ths from the NUI on.
@@ -254,12 +254,12 @@ function music() {
   }
   { const s0 = f2s(K.logo), F = svf();
     for (let i = 0; i < SR * 0.3 && s0 + i < N; i++) { const tt = i / SR;
-      const burst = 0.45 * env(tt, 0.006, 0.02) + 0.8 * env(tt - 0.012, 0.006, 0.16);
+      const burst = 0.45 * env(tt, 0.006, 0.02) + 0.5 * env(tt - 0.012, 0.006, 0.16);
       add(m, s0 + i, F(rnd(), 1800, 0.9).bp * burst * 0.6 + 0.2 * Math.sin(TAU * 210 * tt) * env(tt, 0.001, 0.07)); } }
   { const s0 = f2s(K.logo); const notes = [60, 64, 67, 71, 74, 79]; const ph = notes.map(() => 0); const F = svf();
     for (let i = 0; i < SR * 1.2 && s0 + i < N; i++) { const tt = i / SR; let y = 0;
       notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
-      add(m, s0 + i, F(y, 4200 * env(tt, 0.01, 0.22) + 600, 0.8).lp * 0.17 * env(tt, 0.015, 0.5)); } }
+      add(m, s0 + i, F(y, 4200 * env(tt, 0.01, 0.22) + 600, 0.8).lp * 0.15 * env(tt, 0.06, 0.5)); } }
   { const s0 = f2s(840); const notes = [48, 55, 60, 64, 67, 71]; const ph = notes.map(() => 0); const F = svf();
     for (let i = 0; s0 + i < N; i++) { const tt = i / SR; let y = 0;
       notes.forEach((n, j) => { const fr = mtof(n); ph[j] += fr / SR; ph[j] -= Math.floor(ph[j]); y += (2 * ph[j] - 1) - blep(ph[j], fr / SR); });
@@ -278,7 +278,7 @@ function music() {
 }
 
 // The arc: the music sits a little lower under the hook and rides up ~3 dB from the NUI to the riser.
-function busGain(i) { const f = i / SPF; return f < K.send ? 0.9 : f < SC.nui[0] ? 1 : f < K.riser[0] ? 1 + 0.2 * (f - SC.nui[0]) / (K.riser[0] - SC.nui[0]) : f < K.logo ? 1.2 : f < K.logo + 10 ? 0.95 : 0.9; }
+function busGain(i) { const f = i / SPF; return f < K.send ? 0.9 : f < SC.checks[0] ? 0.93 : f < SC.board[0] ? 0.86 : f < K.riser[0] ? 0.86 + 0.34 * (f - SC.board[0]) / (K.riser[0] - SC.board[0]) : f < K.logo - 3 ? 1.2 : f < K.logo - 2 ? 1.2 - 0.95 * (f - K.logo + 3) : f < K.logo ? 0.25 : f < K.logo + 10 ? 0.95 : 0.9; }   // two frames of air before the hit
 
 // ── effects: only for things that happen on screen, each in its own range ──
 function sfx(transitions = true) {
@@ -312,13 +312,13 @@ function sfx(transitions = true) {
     { const F = svf(); voice(K.codeIn, 0.3, tt => 0.16 * Math.sin(TAU * (140 * tt + 80 * (1 - Math.exp(-tt * 25)) / 25)) * env(tt, 0.002, 0.06)
       + F(rnd(), 700, 1.2).bp * 0.16 * env(tt, 0.001, 0.03) + 0.06 * Math.sin(TAU * 1800 * tt) * env(tt, 0.0005, 0.012)); }
     // 476 — NUI: a glassy rising sweep into the panel landing
-    { const len = (A_NUI_LAND - K.nuiIn) / T.fps, F = svf(); voice(K.nuiIn, len, tt => { const p = tt / len; return (F(rnd(), 1500 + 4500 * p, 4).bp * 0.12 + 0.025 * Math.sign(Math.sin(TAU * (300 + 900 * p) * tt))) * Math.sin(Math.PI * p); }); }
+    { const len = (A_NUI_LAND - K.nuiIn) / T.fps, F = svf(); voice(K.nuiIn, len, tt => { const p = tt / len; return (F(rnd(), 1500 + 4500 * p, 4).bp * 0.09 + 0.018 * Math.sign(Math.sin(TAU * (300 + 900 * p) * tt))) * Math.sin(Math.PI * p); }); }
     voice(K.nuiLand, 0.12, tt => 0.08 * Math.sin(TAU * 880 * tt) * env(tt, 0.001, 0.03));
     // 588 — checks: a soft swoosh as the panel rises
     { const F = svf(); voice(K.checksIn - 10, 0.22, tt => { const p = tt / 0.22; return F(rnd(), 2400 - 1600 * p, 2.2).bp * 0.12 * Math.sin(Math.PI * p); });
       voice(K.checksIn, 0.12, tt => 0.14 * Math.sin(TAU * (330 - 400 * tt) * tt) * env(tt, 0.001, 0.035) + 0.05 * Math.sin(TAU * 2200 * tt) * env(tt, 0.0004, 0.008)); }
     // 754–784 — the square flies to the mark: a rising whoosh that ends on the drop
-    { const F = svf(), len = 0.55; voice(K.logo - len * T.fps, len, tt => { const p = tt / len; return F(rnd(), 600 + 5000 * p * p, 1.8).bp * 0.17 * p * p; }); }
+    { const F = svf(), len = 0.55; voice(K.logo - len * T.fps, len, tt => { const p = tt / len; return F(rnd(), 600 + 5000 * p * p, 1.8).bp * 0.17 * p * p * Math.min(1, (len - tt) * T.fps / 2); }); }
   }
   // Price highlight: a dry marker tick.
   voice(K.priceMark, 0.06, tt => 0.08 * Math.sin(TAU * 2100 * tt) * env(tt, 0.0005, 0.012));

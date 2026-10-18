@@ -6,7 +6,7 @@ v, out, spec = sys.argv[1:4]; cols = int(sys.argv[4]) if len(sys.argv) > 4 else 
 if ':' in spec:
     a, b, st = map(int, spec.split(':')); fr = list(range(a, b, st))
 else:
-    fr = [int(x) for x in spec.split(',')]
+    fr = sorted(int(x) for x in spec.split(','))   # ffmpeg's select emits frames in video order
 w = int(subprocess.check_output(['ffprobe','-v','error','-select_streams','v','-show_entries','stream=width','-of','csv=p=0',v]).strip())
 h = int(subprocess.check_output(['ffprobe','-v','error','-select_streams','v','-show_entries','stream=height','-of','csv=p=0',v]).strip())
 tw = 480 if w > h else 270; th = int(tw * h / w)

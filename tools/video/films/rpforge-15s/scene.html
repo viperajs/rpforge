@@ -126,8 +126,8 @@
   .ch-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 34px; border-bottom: 1.5px solid var(--line); background: rgba(52,211,153,0.04); }
   .ch-title { display: inline-flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; color: var(--ok-soft); }
   .ch-title svg { width: 34px; height: 34px; }
-  .clean { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 99px; font-size: 22px; font-weight: 600; color: var(--ok-soft);
-    background: rgba(16,185,129,0.12); border: 1.5px solid rgba(16,185,129,0.3); white-space: nowrap; }
+  .clean { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 26px; border-radius: 99px; font-size: 27px; font-weight: 700; color: #d1fae5;
+    background: rgba(16,185,129,0.26); border: 2px solid rgba(52,211,153,0.75); white-space: nowrap; }
   .ch-rows { padding: 14px 22px 22px; }
   .ch-row { display: flex; align-items: center; gap: 22px; height: 92px; padding: 0 14px; border-radius: 16px; }
   .box { position: relative; width: 44px; height: 44px; flex: none; border-radius: 12px; border: 2px solid var(--line-strong); }
@@ -261,7 +261,7 @@ const L = FMT === 'wide' ? {
   checks: { x: 440, y: 286, w: 1040 },
   h6: { x: 108, y: 300, size: 96, lines: [['One'], ['description.'], [['The', 'hl'], ['whole', 'hl']], [['resource.', 'hl']]] },
   tiles: { tree: { x: 780, y: 96, w: 480 }, code: { x: 780, y: 542, w: 480 }, nui: { x: 1290, y: 440, w: 530 }, checks: { x: 1290, y: 96, w: 530 }, bubble: { x: 112, y: 780, w: 560 } },
-  lock: { markH: 200, word: 166, url: 72, cta: 40, cat: 28, cx: 960, cy: 400, row: true },
+  lock: { markH: 200, word: 166, url: 72, cta: 40, cat: 34, cx: 960, cy: 400, row: true },
 } : {
   eyebrow: { x: 64, y: 300, size: 30, markH: 44 },
   composer: { x: 80, y: 430, w: 870, font: 46, macro: 1.0, macroAt: { x: 108, y: 632 } },
@@ -278,8 +278,8 @@ const L = FMT === 'wide' ? {
   h4: { x: 64, y: 262, size: 108, lines: [['Checked', 'before'], ['you', 'get', 'it.']] },
   checks: { x: 64, y: 600, w: 886, rowH: 136, big: true },
   h6: { x: 64, y: 252, size: 80, lines: [['One', 'description.'], [['The', 'hl'], ['whole', 'hl'], ['resource.', 'hl']]] },
-  tiles: { tree: { x: 64, y: 470, w: 430 }, checks: { x: 520, y: 470, w: 430 }, nui: { x: 520, y: 820, w: 430 }, code: { x: 64, y: 860, w: 430 }, bubble: { x: 520, y: 1180, w: 430 } },
-  lock: { markH: 250, word: 168, url: 78, cta: 38, cat: 26, cx: 520, cy: 760, row: false },
+  tiles: { tree: { x: 64, y: 470, w: 430 }, checks: { x: 520, y: 470, w: 430 }, nui: { x: 520, y: 900, w: 430 }, code: { x: 64, y: 860, w: 430 }, bubble: { x: 520, y: 1250, w: 430 } },
+  lock: { markH: 250, word: 168, url: 78, cta: 38, cat: 32, cx: 520, cy: 760, row: false },
 };
 st($('stage'), { width: W + 'px', height: H + 'px' });
 
@@ -395,7 +395,7 @@ function nuiReady() {
 const LK = L.lock, MW = LK.markH * 1233 / 618;
 st($('mark'), { width: MW + 'px', height: LK.markH + 'px' });
 st($('word'), { fontSize: LK.word + 'px' }); st($('url'), { fontSize: LK.url + 'px' }); st($('cta'), { fontSize: LK.cta + 'px' });
-st($('cat'), { fontSize: LK.cat + 'px', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#d4d4d8', fontWeight: 600 });
+st($('cat'), { fontSize: LK.cat + 'px', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#ececf1', fontWeight: 600 });
 
 // ── measured rest geometry ──────────────────────────────────────────────
 const G = {}, M = {};
@@ -540,12 +540,14 @@ function renderFiles(f) {
   show(t, early || boardOn);
   if (boardOn) {
     rows.forEach(r => { r.style.opacity = 1; r.style.transform = ''; r.style.background = 'transparent'; r.style.boxShadow = 'none'; });
+    t.querySelector('.tree-head').style.opacity = '1';
     const r = tileRect('tree', G.tree, offTile('tree', G.tree, 0, H * 0.9), tileA, f);
     onRect(t, G.tree, r, { opacity: boardZoom(f).o, filter: 'none' });
   } else if (early) {
     const pin = E.outExpo(prog(f, A.send + 4, A.send + 26));
     const pout = E.inCubic(prog(f, A.codeIn + 2, A.codeIn + 12));
     const drift = 1 + 0.02 * E.inOut(prog(f, A.fileLand[8], A.codeIn));
+    t.querySelector('.tree-head').style.opacity = String(E.outCubic(prog(f, A.bubble[1] - 6, A.bubble[1] + 4)));
     st(t, { transformOrigin: '50% 50%', opacity: pin * (1 - pout), transform: `translate(${(1 - pin) * (FMT === 'wide' ? 70 : 0)}px, ${(1 - pin) * (FMT === 'wide' ? 0 : 70)}px) scale(${drift * (1 - 0.06 * pout)})`, filter: blur('d', pout * 10, pout * 10) });
     rows.forEach((r, i) => {
       const a = A.fileLand[i], q = E.outExpo(prog(f, a - 2, a + 10));
@@ -681,7 +683,9 @@ function renderChecks(f) {
     r.style.background = done ? `rgba(52,211,153,${0.07 * Math.exp(-(f - A.checks[k]) / 14)})` : 'transparent';
   });
   const cp = f >= A.clean ? spring(f - A.clean, 3, 0.45) : 0;
-  st($('clean'), { opacity: clamp((f - A.clean + 1) / 2), transform: `scale(${lerp(0.4, 1, cp)})`, transformOrigin: '50% 50%' });
+  const glow = f >= A.clean ? Math.exp(-(f - A.clean) / 16) : 0;
+  st($('clean'), { opacity: clamp((f - A.clean + 1) / 2), transform: `scale(${lerp(0.4, 1, cp)})`, transformOrigin: '50% 50%',
+    boxShadow: `0 0 ${18 + 40 * glow}px rgba(52,211,153,${0.25 + 0.45 * glow})` });
   if (f < A.boardIn) {
     const df = f - A.checksIn + 12, p = spring(df, 3.0, 0.88);
     const push = 1 + 0.03 * E.inOut(prog(f, A.checks[0], A.boardIn + 20));
@@ -708,13 +712,13 @@ function renderBoardHead(f) {
 }
 function renderEnd(f) {
   const lk = M.lock;
-  if (!show($('lockup'), f >= A.logo - 1)) return;
+  if (!show($('lockup'), f >= A.logo - 1)) return;   // painted (invisibly) a frame early so the image is decoded on the hit
   const df = f - A.logo;
   // the mark comes out of the shield's direction as the board flies past, landing on the drop
-  const p = 1 + (E.outBack(prog(f, A.logo - 1, A.logo + 9), 2.2) - 1) * Math.exp(-Math.max(0, df - 9) / 10);
+  const p = 1 + 0.16 * Math.exp(-df / 3.2) * Math.cos(df / 2.2);   // on the hit: 116 %, settling by ~10 frames
   const beat = TIMING.beats.filter(b => b <= f && b >= A.logo).pop(), bp = beat === undefined ? 0 : Math.exp(-(f - beat) / 9);
-  const s = lerp(0.35, 1, p) * (1 + 0.006 * bp);
-  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s}) rotate(${(1 - Math.min(1, p)) * -10}deg)`, opacity: f >= A.logo ? 1 : 0.5 * clamp(f - A.logo + 2),
+  const s = p * (1 + 0.006 * bp);
+  st($('mark'), { left: lk.mark.x + 'px', top: lk.mark.y + 'px', transform: `scale(${s})`, opacity: f >= A.logo ? 1 : 0.01,
     filter: `drop-shadow(0 0 ${26 + 26 * Math.exp(-Math.max(0, df) / 14) + 10 * bp}px rgba(249,115,22,${0.22 + 0.3 * Math.exp(-Math.max(0, df) / 12) + 0.08 * bp}))` });
   const wp = E.outExpo(prog(f, A.logo + 4, A.logo + 28));
   st($('word'), { left: lk.word.x + 'px', top: lk.word.y + 'px', clipPath: LK.row ? `inset(-10% ${(1 - wp) * 100}% -10% 0)` : `inset(${(1 - wp) * 100}% -5% -10% -5%)`,

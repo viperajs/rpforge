@@ -95,18 +95,39 @@ fixed); sound-off "understood"; 16:9, 9:16, sync and director "one more pass" (`
 Measured on round 6 (`qa/measure-r6.json`): −14.0 LUFS, −2.1 dBTP, LRA 3.0 LU; blank frames only 781–782 (the
 deliberate air before the drop).
 
-## Round 6 → round 8 (the final cut)
+## Round 6 → round 8
 
 Verdicts on round 6: all critics "one more pass", on smaller items. The sync critic's main charge: the master
 limiter still took ≈7 dB off the drop, so it did not stand far enough above the build.
 
 | Problem (round 6) | Before | After (round 8) |
 |---|---|---|
-| The limiter flattened the drop | 7.2–7.8 dB GR on the first 10 ms; the pre-master music peak at the hit 6.8 dB over anywhere else | the drop's clap, stab and crash given 6–15 ms attacks and longer bodies, the clap halved, the bus boost at the hit removed: 4.5–4.9 dB GR for ≈80 ms, recovering by 100 ms |
-| The hit not clearly above the board build on phone speakers | 400 Hz–6 kHz: hit −14.4 vs board −14.7 dB (50 ms RMS peak) | hit −12.1, board −14.6, end bed −16.9, riser −19.2 dB |
+| The limiter flattened the drop | 7.2–7.8 dB GR (10 ms windows) | the drop's clap, stab and crash given 6–15 ms attacks and longer bodies, the clap halved, the bus boost at the hit removed. The builder measured 4.5–4.9 dB on 10 ms windows; the round-8 critic, on 2 ms windows, still found **6.6–7.0 dB at +16–22 ms** — the builder's claim was wrong (window too long) |
+| The hit not clearly above the board build on phone speakers | 400 Hz–6 kHz: hit −14.4 vs board −14.7 dB (50 ms RMS peak) | builder: hit −12.1, board −14.6; the critic, from the MP4: the hit beat the loudest other section (checks) by only ≈1.7 dB |
 | Second-half kick limited on every beat | 2–3 dB GR per beat | kick 0.32 from the checks to the logo: worst beat ≤ 2 dB GR |
 | Board ticks off the tile landings | tile start + 6 f | tile start + 13 f, on the spring's first stop |
 | Riser and snare roll too bright at the top | | the snare roll's ramp halved |
 | "No issues found" short; checks slow | full size ≈0.55 s | checks tick at 490/504/516/524/530, "No issues found" from 536 (≈0.87 s before the pull-back) |
 | Odometer blink between digits | 1 frame near-empty per step | the next digit fades 60→100 % in place, the count pops 7 % on each landing |
 | 9:16 NUI caption over the checks' entry; NUI near the left edge | | the caption leaves 26 f before the checks; NUI x 30 |
+
+## Round 8 → round 9 (the final cut)
+
+Verdicts on round 8: director "ship" (one note: the free credit is not the 8-credit build shown — now in
+`facts.json` → `not_claimed` and `notes-for-humans.md`); picture and sound "one more pass". From here every
+gain-reduction number is measured on 2 ms windows with the limiter's 96-sample lag removed.
+
+| Problem (round 8) | Before | After (round 9) |
+|---|---|---|
+| Drop still limited ≈7 dB: clap, stab, crash and the 1–4 kHz layer peaked together at +15 ms | 6.8 dB at +16 ms; music stem +3.4 dB at the hit vs −0.9 elsewhere | the stab's attack moved to 60 ms (body, not transient), the clap's second hit cut to 0.5: 4.9 dB max, on the body at +60 ms; music stem at the hit ≈ its level elsewhere |
+| Hit only ≈1–2 dB over the middle of the film on a phone | checks −13.6 vs hit −12.7 (50 ms) | the NUI zip −2.5 dB, claps −2 dB, the bus ride flat 0.93 through files–NUI, 0.86 under the checks, then up to 1.2 over the board: hit −11.7 vs checks −13.6 / board −13.7 (50 ms); −13.5 vs −15.8 / −16.6 (400 ms) |
+| The send limited 4.6 dB | | the first kick at 0.8: 4.2 dB |
+| No real air before the drop | 782–783 at −20 dBFS, ≈5 dB under the riser | the bus drops to 0.25 for 2 frames, the whoosh fades out over them: −23 dBFS full band, music stem −41 dBFS |
+| Prompt text over the tree card's label | f118–124 (worse in 9:16) | the label fades in only as the bubble finishes (from 128) |
+| Logo reached full size ≈4 frames after the hit; tiny mark on 783 | 60 % size on 784 | nothing on 783; the mark slams in at 116 % on 784 and settles in ≈10 frames |
+| "No issues found" weakest proof point | dim teal 22 px | brighter green, 27 px, a glow pulse when it lands |
+| 9:16 board: checks and NUI tiles touching | 0 px | ≈25 px gap (NUI y 900, bubble y 1250) |
+| End tagline small and grey | 26–28 px #d4d4d8 | 32–34 px #ececf1 |
+
+Left as taste (named by the round-8 critics): the closing board's length (≈3.3 s), "1,148 lines" at ≈0.83 s,
+a quieter first second than the file count, the offer wording putting the email step after the credit.
