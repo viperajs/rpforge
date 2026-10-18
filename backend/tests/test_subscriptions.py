@@ -180,6 +180,42 @@ class SpendOrderTest(unittest.TestCase):
         self.assertEqual((d["subscription_credits"], d["subscription_expires_at"]), (0, None))
 
 
+class LegacyGeneratorRefundTest(unittest.TestCase):
+    """The untiered generators (lore, mission, npc, business, from-prompt,
+    expand-prompt) hand their hold back too: a failure returns a subscription
+    credit to the subscription bucket, never to pack credits that don't
+    expire (that would launder expiring credits into permanent ones)."""
+
+    def setUp(self):
+        self.db, self.engine = make_session()
+        self.user = make_user(self.db, credits=0, email_verified=True)
+        give_sub(self.db, self.user, fresh=5, carry=1)
+        self.client = TestClient(main.app)
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        main.app.dependency_overrides[main.require_verified] = lambda: self.user
+        rate_limit.api_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.clear()
+        self.db.close()
+        self.engine.dispose()
+
+    def test_every_untiered_generator_refunds_into_the_bucket_it_took(self):
+        cases = [
+            ("/generate/lore", "generate_gang_lore", {"name": "Ballas", "zone": "Grove", "style": "street", "tone": "dark"}),
+            ("/generate/mission", "generate_mission", {"mission_type": "heist", "difficulty": "hard", "players": "4", "setting": "bank"}),
+            ("/generate/npc", "generate_npc", {"role": "dealer", "personality": "calm", "backstory_depth": "short"}),
+            ("/generate/business", "generate_business", {"business_type": "bar", "is_front": False}),
+            ("/generate/from-prompt", "generate_from_prompt", {"prompt": "a gang story", "content_type": "lore", "length": "short"}),
+            ("/generate/expand-prompt", "expand_script_prompt", {"idea": "a drug lab", "framework": "QBCore"}),
+        ]
+        for path, fn, body in cases:
+            with self.subTest(path=path), patch(f"main.{fn}", side_effect=RuntimeError("model down")):
+                r = self.client.post(path, json=body)
+                self.assertEqual(r.status_code, 500, r.text)
+                self.assertEqual(balance(self.db, self.user), (1, 5, 0), path)
+
+
 class ConcurrentHoldsTest(unittest.TestCase):
     """Real threads on a file SQLite: holds racing over a split bucket never
     take more than there is, and every credit is accounted for."""

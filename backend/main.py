@@ -1610,18 +1610,18 @@ async def gen_lore(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_gang_lore(req.name, req.zone, req.style, req.tone)
     except Exception:
         logger.exception("lore generation failed")
-        _fail_no_charge(db, current_user, "lore", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "lore", req.model_dump(), "AI generation failed.", trial=hold)
 
     if not _lore_output_usable(output):
-        _fail_no_charge(db, current_user, "lore", req.model_dump(), "The AI returned empty content.")
+        _fail_no_charge(db, current_user, "lore", req.model_dump(), "The AI returned empty content.", trial=hold)
 
-    gen = _save_generation(db, current_user, "lore", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "lore", req.model_dump(), output, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1631,18 +1631,18 @@ async def gen_mission(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_mission(req.mission_type, req.difficulty, req.players, req.setting)
     except Exception:
         logger.exception("mission generation failed")
-        _fail_no_charge(db, current_user, "mission", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "mission", req.model_dump(), "AI generation failed.", trial=hold)
 
     if not _lore_output_usable(output):
-        _fail_no_charge(db, current_user, "mission", req.model_dump(), "The AI returned empty content.")
+        _fail_no_charge(db, current_user, "mission", req.model_dump(), "The AI returned empty content.", trial=hold)
 
-    gen = _save_generation(db, current_user, "mission", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "mission", req.model_dump(), output, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1652,18 +1652,18 @@ async def gen_npc(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_npc(req.role, req.personality, req.backstory_depth)
     except Exception:
         logger.exception("npc generation failed")
-        _fail_no_charge(db, current_user, "npc", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "npc", req.model_dump(), "AI generation failed.", trial=hold)
 
     if not _lore_output_usable(output):
-        _fail_no_charge(db, current_user, "npc", req.model_dump(), "The AI returned empty content.")
+        _fail_no_charge(db, current_user, "npc", req.model_dump(), "The AI returned empty content.", trial=hold)
 
-    gen = _save_generation(db, current_user, "npc", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "npc", req.model_dump(), output, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1673,18 +1673,18 @@ async def gen_business(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_business(req.business_type, req.is_front, req.gang_name or "")
     except Exception:
         logger.exception("business generation failed")
-        _fail_no_charge(db, current_user, "business", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "business", req.model_dump(), "AI generation failed.", trial=hold)
 
     if not _lore_output_usable(output):
-        _fail_no_charge(db, current_user, "business", req.model_dump(), "The AI returned empty content.")
+        _fail_no_charge(db, current_user, "business", req.model_dump(), "The AI returned empty content.", trial=hold)
 
-    gen = _save_generation(db, current_user, "business", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "business", req.model_dump(), output, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1850,18 +1850,18 @@ async def gen_from_prompt(
     db: Session = Depends(get_db),
 ):
     """Final generation step of the prompt-builder flow. Counts toward the limit."""
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
         output = await generate_from_prompt(req.prompt, req.content_type, req.length, req.context or {})
     except Exception:
         logger.exception("from_prompt generation failed")
-        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "AI generation failed.")
+        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "AI generation failed.", trial=hold)
 
     if not _lore_output_usable(output):
-        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "The AI returned empty content.")
+        _fail_no_charge(db, current_user, "from_prompt", req.model_dump(), "The AI returned empty content.", trial=hold)
 
-    gen = _save_generation(db, current_user, "from_prompt", req.model_dump(), output)
+    gen = _save_generation(db, current_user, "from_prompt", req.model_dump(), output, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -1877,7 +1877,7 @@ async def gen_expand_prompt(
     idea = req.idea.strip()
     if len(idea) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
-    _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     spend = track_spend()  # what the call cost, whatever happens after it
     try:
@@ -1886,16 +1886,17 @@ async def gen_expand_prompt(
         logger.exception("script_prompt generation failed")
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.",
                         model=getattr(exc, "model", None) or PLAN_MODEL,
-                        usage=spend.usage() or getattr(exc, "usage", None), stop_reason=spend.stop_reason())
+                        usage=spend.usage() or getattr(exc, "usage", None), stop_reason=spend.stop_reason(),
+                        trial=hold)
 
     if not ((output or {}).get("prompt") or "").strip():
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.",
                         model=PLAN_MODEL, usage=spend.usage() or (output or {}).get("usage"),
-                        stop_reason=spend.stop_reason())
+                        stop_reason=spend.stop_reason(), trial=hold)
 
     gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output,
                            model=output.get("model"), usage=spend.usage() or output.get("usage"),
-                           stop_reason=spend.stop_reason())
+                           stop_reason=spend.stop_reason(), trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
