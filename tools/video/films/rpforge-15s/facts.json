@@ -133,7 +133,12 @@
         "Tuna $120",
         "Swordfish $250",
         "Small Shark $450",
-        "Sell"
+        "Sell",
+        "Fish",
+        "Price",
+        "Owned",
+        "Amount",
+        "×"
       ],
       "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 } / NUI is FiveM's in-game browser UI layer: the page a resource shows over the game (ui_page 'html/index.html' in the run's fxmanifest.lua).",
       "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua sends — SendNUIMessage({ action = 'open', mode = panelMode, data = panelData }) (client/main.lua line 35; raw file line 611), with panelMode 'market' and panelData = the server's buildMarket(cid) reply — for a character with nothing in the cooler (server/main.lua lines 99–111; raw file lines 225–237)",
@@ -153,14 +158,15 @@
       "id": "check_stages",
       "on_screen": [
         "Automated checks",
+        "No issues found",
         "Static validation",
         "Lua 5.4 compile",
+        "Lua 5.4 compiler · node --check",
         "Security rules",
+        "8 client-reachable handlers analysed",
         "NUI wiring",
         "Manifest & framework",
-        "passed",
-        "No issues found",
-        "8 handlers analysed"
+        "passed"
       ],
       "sentence": "stages: validation passed; lint passed (Lua 5.4 compiler (lupa), node --check); security passed ('8 client-reachable handler(s) analysed'); nui passed; manifest passed; findings: []",
       "source": "qa/verify_report.json (backend/verify_pipeline.static_report on the run above, 2026-10-18); labels from frontend-react/src/lib/i18n.tsx:116-133. 'Lua 5.4 compile' names the lint stage's tool instead of 'Lint': 'Every build is compiled as Lua 5.4' (pages/Home.tsx:40).",
@@ -179,12 +185,12 @@
     {
       "id": "free_credit",
       "on_screen": [
-        "1 free generation after email verification"
+        "1 free credit · verify your email"
       ],
-      "sentence": "1 free generation after email verification · No subscription needed · Pack credits never expire",
-      "source": "frontend-react/src/lib/i18n.tsx:53 (home.hero.note, verbatim); backend/main.py:92 SIGNUP_FREE_CREDITS = 1",
+      "sentence": "You get 1 free credit when you verify your email — enough for one Standard generation.",
+      "source": "frontend-react/src/lib/i18n.tsx:64; backend/main.py:92 SIGNUP_FREE_CREDITS = 1",
       "url": "https://www.rpforge.co/pricing",
-      "note": "Site copy verbatim. The free credit pays for one Standard generation (i18n.tsx:64), not the 8-credit RPForge 2.0 build shown; once per signup network (main._signup_ip_already_rewarded)."
+      "note": "A credit, not 'a generation', so it doesn't read as a free copy of the 8-credit RPForge 2.0 build shown. Once per signup network (main._signup_ip_already_rewarded)."
     },
     {
       "id": "url",
@@ -202,12 +208,13 @@
     "No generation time: the real run took 457 s, so the film never implies seconds."
   ],
   "depictions": [
-    "The run: the benchmark sent this description straight to the RPForge 2.0 pipeline on 2026-10-03 (no Plan step), so the composer is shown with Plan off and 'Generate · 8 credits'. It took 457 s with one correction retry; the film implies no time.",
+    "The run: the benchmark (benchmarks/run_benchmark._run_rpforge) sent the task's prompt — this description wrapped in one sentence naming QBCore ('Write a complete, production-ready FiveM resource for the QBCore framework. Task: …') and the file-delimiter format instructions — through the production generate_script pipeline (_build_user_prompt → _claude_complete → _finish_script) at the then 64k per-call ceiling, with no chat and no Plan step. The composer stages that request with the description alone, as the site's own example does ('One description, sent with QBCore selected'). It took 457 s with one correction retry; the film implies no time.",
     "The composer, file tree and checks panel are rebuilt in HTML from the product's own CSS and labels, not screen captures; the tier pills show their number without the coin icon; the per-file line counts in the tree are not a product view.",
     "9 files / 1,148 lines count what the model wrote; a delivered build also carries an auto-generated README.md (ai_generator._with_readme).",
     "The checks panel shows the current verification pipeline (verify_pipeline.static_report) run on the 3 Oct output on 2026-10-18; the NUI wiring stage was added on 2026-10-04. The 3 Oct benchmark scored the same output 0 critical / 0 high / 0 medium / 0 low.",
     "The panel is restyled from the product's VerificationPanel: 'Lint' is labelled 'Lua 5.4 compile' (its tool); the tools line is shortened (the note that selene is unavailable is dropped); the FXServer boot row (skipped) is not shown; the disclaimer ('they do not prove a script is secure') and the retry note are left out. The film never says 'secure'. It ticks the five stages one by one; the product shows them together.",
     "The NUI page is rendered in Chromium with the payload the resource's own client code sends, not captured in-game (Arial falls back to a metric-compatible sans in the render container). Its dim Sell buttons are the page's own disabled state for an empty cooler.",
-    "The closing board shows the same real artifacts (the request, the tree, the code at line 372, the NUI page, the checks) as tiles at reduced size."
+    "The closing board shows the same real artifacts (the request, the tree, the code at line 372, the NUI page, the checks) as tiles at reduced size.",
+    "Staging details: the four orange phrases inside the prompt are emphasis added by the film (the real textarea has no highlighting); the Plan switch's label is shortened from 'Plan · free, N left'; the mode buttons' icons and the Screenshot button are left out; the NUI rows reveal one by one and the price bar's flight onto the Mackerel row are film motion, not how the page renders."
   ]
 }
