@@ -5,7 +5,7 @@
       "id": "category",
       "on_screen": [
         "RP Forge",
-        "AI FiveM Script Generator"
+        "AI FiveM Script Generator (frame 0 and the end card)"
       ],
       "sentence": "<title>RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox</title>",
       "source": "frontend-react/index.html:20 (also src/lib/seo.ts:108)",
@@ -63,11 +63,13 @@
         "Plan it. Free.",
         "Plan · free",
         "Plan",
-        "Free · edit it or generate it"
+        "Free · edit it or generate it",
+        "Plan view rebuilt from the delivered files"
       ],
       "sentence": "Plans are free. You only pay when you build or convert.",
       "source": "frontend-react/src/lib/i18n.tsx:105 (labels: components/chat/Composer.tsx:199 'Plan · free', components/chat/MessageList.tsx:176 'Free · edit it or generate it')",
-      "url": "https://www.rpforge.co/scriptforge"
+      "url": "https://www.rpforge.co/scriptforge",
+      "note": "The caption under the plan card discloses the depiction (see depictions[0])."
     },
     {
       "id": "plan_contents",
@@ -96,10 +98,10 @@
     {
       "id": "every_file",
       "on_screen": [
-        "Get every file."
+        "The whole FiveM resource."
       ],
-      "sentence": "Describe a QBCore resource in plain English and get every file: fxmanifest, client, server, config and NUI, written for qb-core and checked before you get it.",
-      "source": "frontend-react/src/lib/landingPages.ts:264",
+      "sentence": "The whole resource — fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / Describe the resource you want for your QBCore server and ScriptForge writes the whole thing",
+      "source": "frontend-react/src/pages/Home.tsx:39 ('The whole resource'); landingPages.ts:268; 'FiveM' as in the site title (index.html:20)",
       "url": "https://www.rpforge.co/qbcore-script-generator"
     },
     {
@@ -125,7 +127,7 @@
     {
       "id": "real_output_caption",
       "on_screen": [
-        "Real RPForge 2.0 output · benchmark run, 3 Oct 2026"
+        "Real output · benchmark, 3 Oct 2026"
       ],
       "sentence": "Real output of the RPForge 2.0 tier, from our benchmark run of 2026-10-03, where the same description went through the production ScriptForge pipeline.",
       "source": "frontend-react/src/lib/landingPages.ts:256,307 (BENCHMARK_NOTE + the QBCore example caption)",
@@ -155,8 +157,8 @@
     {
       "id": "nui",
       "on_screen": [
-        "NUI included.",
-        "html/index.html · its own page, with the server's prices",
+        "In-game UI included.",
+        "Its own html/index.html",
         "Fish Market",
         "Cooler: 0 / 40",
         "Mackerel $30",
@@ -166,7 +168,7 @@
         "Small Shark $450",
         "Sell"
       ],
-      "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 }",
+      "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 } / NUI is FiveM's in-game browser UI layer: the page a resource shows over the game (ui_page 'html/index.html' in the run's fxmanifest.lua).",
       "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua sends — SendNUIMessage({ action = 'open', mode = panelMode, data = panelData }) (client/main.lua line 35; raw file line 611), with panelMode 'market' and panelData = the server's buildMarket(cid) reply — for a character with nothing in the cooler (server/main.lua:225-237)",
       "url": "https://www.rpforge.co/",
       "note": "Rendered in Chromium, not in-game; Arial is not installed in the render container, so the page's Arial falls back to a metric-compatible sans."
