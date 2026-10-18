@@ -23,22 +23,40 @@ function expired(iso: string): boolean {
   return Date.parse(s) <= Date.now();
 }
 
-/** Live balance: paid `credits` (null while loading or logged out) and the
- *  trial bucket, kept apart. The server already reports an expired trial as
- *  none; a trial that runs out while the page is open is dropped here too. */
-export function useCredits(): { credits: number | null; trial: TrialBalance | null; refresh: () => void } {
+/** Live subscription credits: this month's and the carried ones, until the
+ *  billing month ends (backend subscriptions.py). */
+export interface SubscriptionBalance {
+  credits: number;
+  expiresAt: string;
+}
+
+/** Live balance. `credits` is what pays for any tier — pack credits plus live
+ *  subscription credits (null while loading or logged out) — with `paid` and
+ *  `subscription` its two parts; the trial bucket is kept apart. The server
+ *  already reports an expired trial or billing month as none; one that runs
+ *  out while the page is open is dropped here too. */
+export function useCredits(): {
+  credits: number | null; paid: number | null; subscription: SubscriptionBalance | null;
+  trial: TrialBalance | null; refresh: () => void;
+} {
   const { token, user } = useAuth();
   const verified = user?.email_verified;
-  const [credits, setCredits] = useState<number | null>(null);
+  const [paid, setPaid] = useState<number | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionBalance | null>(null);
   const [trial, setTrial] = useState<TrialBalance | null>(null);
 
   const refresh = useCallback(() => {
-    if (!token) { setCredits(null); setTrial(null); return; }
-    apiFetch<{ credits: number; trial_credits?: number; trial_expires_at?: string | null }>('/user/credits')
+    if (!token) { setPaid(null); setTrial(null); setSubscription(null); return; }
+    apiFetch<{
+      credits: number; trial_credits?: number; trial_expires_at?: string | null;
+      subscription_credits?: number; subscription_expires_at?: string | null;
+    }>('/user/credits')
       .then((d) => {
-        setCredits(d.credits);
+        setPaid(d.credits);
         setTrial(d.trial_credits && d.trial_expires_at
           ? { credits: d.trial_credits, expiresAt: d.trial_expires_at } : null);
+        setSubscription(d.subscription_credits && d.subscription_expires_at
+          ? { credits: d.subscription_credits, expiresAt: d.subscription_expires_at } : null);
       })
       .catch(() => { /* silent — badge just stays stale */ });
   }, [token]);
@@ -50,12 +68,21 @@ export function useCredits(): { credits: number | null; trial: TrialBalance | nu
     return () => window.removeEventListener(CREDITS_EVENT, refresh);
   }, [refresh, verified]);
 
-  return { credits, trial: trial && !expired(trial.expiresAt) ? trial : null, refresh };
+  const sub = subscription && !expired(subscription.expiresAt) ? subscription : null;
+  return {
+    credits: paid === null ? null : paid + (sub?.credits ?? 0),
+    paid,
+    subscription: sub,
+    trial: trial && !expired(trial.expiresAt) ? trial : null,
+    refresh,
+  };
 }
 
 /** Whether a `cost`-credit charge would go through — the backend gate's rule
  *  (main._reserve_credits): trial credits pay only on a tier that accepts them
- *  (`trialOk`, from /models/tiers), and pay the whole charge or none of it. */
+ *  (`trialOk`, from /models/tiers), and pay the whole charge or none of it.
+ *  `credits` is useCredits()'s: pack and subscription credits together, which
+ *  one hold can split. */
 export function covers(credits: number | null, trial: TrialBalance | null, cost: number, trialOk: boolean): boolean {
   return (credits ?? 0) >= cost || (trialOk && (trial?.credits ?? 0) >= cost);
 }

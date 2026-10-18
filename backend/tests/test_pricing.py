@@ -1,4 +1,5 @@
-"""Pack pricing: per-credit ladder, cost floor, and the server-decided launch promo."""
+"""Pack and subscription pricing: per-credit ladder, cost floor, the
+server-decided launch promo, and the monthly plan's price grid."""
 import os
 import sys
 import unittest
@@ -20,7 +21,7 @@ from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 from models import Purchase, get_db
 from test_credits import make_session, make_user, checkout_event
 
-ORDER = ("starter", "builder", "studio")
+ORDER = ("starter", "builder")
 
 
 class PerCreditLadderTest(unittest.TestCase):
@@ -52,8 +53,8 @@ class CostFloorTest(unittest.TestCase):
             self.assertGreaterEqual(net, COST_FLOOR_PER_CREDIT, f"{k}: €{net:.4f}/credit net is below the €{COST_FLOOR_PER_CREDIT} floor")
 
     def test_net_formula(self):
-        # Studio launch: 4599 − 1.4% − 25 = 4509.614c over 150 credits.
-        self.assertAlmostEqual(pricing.net_per_credit_eur(4599, 150), 4509.614 / 150 / 100)
+        # Builder launch: 1599 − 1.4% − 25 = 1551.614c over 50 credits.
+        self.assertAlmostEqual(pricing.net_per_credit_eur(1599, 50), 1551.614 / 50 / 100)
 
     def test_every_fix_price_row_stays_under_the_floor(self):
         """Fix my script (model_tiers.FIX_TIERS): the worst first call of each
@@ -74,9 +75,74 @@ class CostFloorTest(unittest.TestCase):
                 self.assertAlmostEqual(limit_usd * fx / row["credits"], COST_FLOOR_PER_CREDIT)
 
 
+class PacksOnSaleTest(unittest.TestCase):
+    def test_only_the_10_and_50_credit_packs(self):
+        self.assertEqual(
+            {k: (p["credits"], p["regular_cents"], p["launch_cents"]) for k, p in CREDIT_PACKS.items()},
+            {"starter": (10, 499, 349), "builder": (50, 1999, 1599)})
+
+    def test_catalog_offers_no_studio(self):
+        self.assertNotIn("studio", pricing.catalog())
+        self.assertNotIn("studio", TestClient(main.app).get("/credits/packs").json())
+
+
+class SubscriptionPriceTest(unittest.TestCase):
+    """The monthly plan: 20..500 credits in steps of 10, priced by the credits a
+    month — ≤49 €0.35, 50–149 €0.32, 150–299 €0.31, 300+ €0.30 per credit."""
+
+    def test_rate_brackets(self):
+        expected = {20: 35, 40: 35, 50: 32, 140: 32, 150: 31, 290: 31, 300: 30, 500: 30}
+        for credits, cents in expected.items():
+            with self.subTest(credits=credits):
+                self.assertEqual(pricing.subscription_rate_cents(credits), cents)
+                self.assertEqual(pricing.subscription_price_cents(credits), credits * cents)
+
+    def test_known_prices(self):
+        self.assertEqual(pricing.subscription_price_cents(20), 700)       # €7.00
+        self.assertEqual(pricing.subscription_price_cents(100), 3200)     # €32.00
+        self.assertEqual(pricing.subscription_price_cents(500), 15000)    # €150.00
+
+    def test_off_the_grid_is_refused(self):
+        for credits in (0, 10, 19, 25, 49, 501, 510, -20, 20.0, "20", None, True):
+            with self.subTest(credits=credits):
+                self.assertFalse(pricing.valid_subscription_credits(credits))
+                with self.assertRaises(ValueError):
+                    pricing.subscription_price_cents(credits)
+
+    def test_no_rate_below_the_cost_floor(self):
+        for _start, cents in pricing.SUBSCRIPTION_PLAN["rates"]:
+            self.assertGreaterEqual(cents / 100, COST_FLOOR_PER_CREDIT)
+        for option in pricing.subscription_options():
+            self.assertGreaterEqual(option["amount_cents"] / option["credits"] / 100, COST_FLOOR_PER_CREDIT,
+                                    option)
+
+    def test_bigger_plans_never_cost_more_per_credit(self):
+        rates = [o["cents_per_credit"] for o in pricing.subscription_options()]
+        self.assertEqual(rates, sorted(rates, reverse=True))
+        prices = [o["amount_cents"] for o in pricing.subscription_options()]
+        self.assertEqual(prices, sorted(set(prices)), "every plan size has its own price")
+
+    def test_catalog_options_are_the_price_function(self):
+        sub = TestClient(main.app).get("/credits/packs").json()["subscription"]
+        self.assertEqual((sub["min_credits"], sub["max_credits"], sub["step"], sub["carry_over_pct"], sub["currency"]),
+                         (20, 500, 10, 50, "eur"))
+        self.assertEqual([o["credits"] for o in sub["options"]], list(range(20, 501, 10)))
+        for o in sub["options"]:
+            self.assertEqual(o["amount_cents"], pricing.subscription_price_cents(o["credits"]))
+
+    def test_catalog_carries_the_tier_costs(self):
+        tiers = TestClient(main.app).get("/credits/packs").json()["tiers"]
+        self.assertEqual(tiers["standard"], {"label": model_tiers.TIERS["standard"]["label"],
+                                             "credits": model_tiers.TIERS["standard"]["credits"]})
+        self.assertEqual(set(tiers), {"standard", "advanced", "pro"})
+        for key in tiers:
+            self.assertEqual(tiers[key], {"label": model_tiers.TIERS[key]["label"],
+                                          "credits": model_tiers.TIERS[key]["credits"]})
+
+
 class DiscountTest(unittest.TestCase):
     def test_discounts_computed_from_prices(self):
-        self.assertEqual([pricing.discount_pct(k) for k in ORDER], [30, 20, 16])
+        self.assertEqual([pricing.discount_pct(k) for k in ORDER], [30, 20])
 
 
 class PromoWindowTest(unittest.TestCase):
@@ -100,10 +166,12 @@ class PromoWindowTest(unittest.TestCase):
         live = pricing.catalog(self.END - timedelta(days=1))
         self.assertTrue(live["promo"]["active"])
         self.assertEqual(live["promo"]["ends_at"], "2026-10-02T12:00:00Z")
-        self.assertEqual((live["studio"]["amount_cents"], live["studio"]["launch_cents"], live["studio"]["discount_pct"]), (4599, 4599, 16))
+        self.assertEqual((live["builder"]["amount_cents"], live["builder"]["launch_cents"], live["builder"]["discount_pct"]), (1599, 1599, 20))
         ended = pricing.catalog(self.END + timedelta(days=1))
         self.assertFalse(ended["promo"]["active"])
-        self.assertEqual((ended["studio"]["amount_cents"], ended["studio"]["launch_cents"], ended["studio"]["discount_pct"]), (5499, None, None))
+        self.assertEqual((ended["builder"]["amount_cents"], ended["builder"]["launch_cents"], ended["builder"]["discount_pct"]), (1999, None, None))
+        # The monthly plan has no launch price: the same grid either side.
+        self.assertEqual(live["subscription"], ended["subscription"])
 
     def test_parse_iso_variants(self):
         for raw in ("2026-10-02T12:00:00Z", "2026-10-02T12:00:00+00:00", "2026-10-02T14:00:00+02:00", "2026-10-02T12:00:00"):

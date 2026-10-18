@@ -3,7 +3,7 @@
  * — each pack at the price pricing.py set at build time (lib/buildCatalog.ts),
  * so the JSON-LD can't quote a price the page doesn't. Pure — the test loads
  * it straight in node. */
-import type { Catalog } from './catalog';
+import { PACK_KEYS, type Catalog } from './catalog.ts';
 import { SOCIAL_PROFILES } from './socials.ts';
 
 /** The brand as written, and the forms people search for it by. */
@@ -14,7 +14,7 @@ const ALTERNATE_NAMES = ['RPForge'];
 const price = (cents: number) => (cents / 100).toFixed(2);
 
 export function siteJsonLd(origin: string, catalog: Catalog): object {
-  const packs = (['starter', 'builder', 'studio'] as const).map((key) => catalog[key]);
+  const packs = PACK_KEYS.map((key) => catalog[key]);
   const amounts = packs.map((p) => p.amount_cents);
   const currency = packs[0].currency.toUpperCase();
   return {

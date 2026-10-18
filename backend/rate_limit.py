@@ -98,6 +98,10 @@ admin_2fa_limiter = RateLimiter(_int_env("RL_ADMIN_2FA_MAX", 30), _int_env("RL_A
 # ten minutes per user (40 per network) leaves room for swapping a few.
 image_upload_user_limiter = RateLimiter(_int_env("RL_IMAGE_USER_MAX", 20), _int_env("RL_IMAGE_USER_WINDOW", 600), "image-upload-user")
 image_upload_ip_limiter = RateLimiter(_int_env("RL_IMAGE_IP_MAX", 40), _int_env("RL_IMAGE_IP_WINDOW", 600), "image-upload-ip")
+# The public email form (POST /leads) and the confirm/unsubscribe links, per IP.
+# A confirmation email per address is held by leads.MIN_GAP on top of this.
+lead_limiter = RateLimiter(_int_env("RL_LEAD_MAX", 10), _int_env("RL_LEAD_WINDOW", 3600), "leads")
+lead_link_limiter = RateLimiter(_int_env("RL_LEAD_LINK_MAX", 30), _int_env("RL_LEAD_LINK_WINDOW", 3600), "lead-links")
 
 
 def _deny(retry_after: int, scope: str):
@@ -148,6 +152,18 @@ def limit_survey(request: Request) -> None:
     ok, retry = survey_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "survey requests")
+
+
+def limit_leads(request: Request) -> None:
+    ok, retry = lead_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "email sign-ups")
+
+
+def limit_lead_links(request: Request) -> None:
+    ok, retry = lead_link_limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        _deny(retry, "email links")
 
 
 def limit_admin_2fa(request: Request) -> None:

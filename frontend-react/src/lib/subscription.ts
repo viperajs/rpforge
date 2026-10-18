@@ -1,0 +1,84 @@
+/** The monthly plan as the Account page and Pricing show it: GET /subscription's
+ * shape and the sentences built from it. Pure — no fetch, no React — so node's
+ * test runner covers it (tests/subscription.test.mjs). The API calls are in
+ * lib/subscriptionApi.ts. */
+
+export interface SubscriptionInfo {
+  /** pending | expired | incomplete | active | past_due | unpaid | canceled | … (Stripe's) */
+  status: string;
+  /** What the next invoice bills (a size change takes effect at the next renewal). */
+  credits_per_month: number;
+  amount_cents: number;
+  currency: string;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  /** Set while the plan renews; else `ends_at`. */
+  renews_at: string | null;
+  ends_at: string | null;
+  /** The next invoice bills another size than this month's grant. */
+  changes_next_renewal: boolean;
+  payment_failed: boolean;
+  /** Stripe's hosted page to pay a failed invoice, with another card if need be. */
+  invoice_url: string | null;
+}
+
+export interface SubscriptionCredits {
+  this_month: number;
+  carried: number;
+  total: number;
+  expires_at: string | null;
+  plan_credits: number | null;
+  /** The most a renewal carries over from this month (0 when it won't renew). */
+  carry_cap: number;
+}
+
+export interface SubscriptionState {
+  subscription: SubscriptionInfo | null;
+  credits: SubscriptionCredits;
+}
+
+/** backend subscriptions.LIVE_STATUSES: still billing, or may bill again. */
+export const LIVE_STATUSES = ['active', 'past_due', 'unpaid', 'incomplete', 'trialing', 'paused'];
+
+export const isLive = (sub: SubscriptionInfo | null | undefined): sub is SubscriptionInfo =>
+  !!sub && LIVE_STATUSES.includes(sub.status);
+
+export type Tone = 'green' | 'amber' | 'red' | 'neutral';
+
+/** The badge next to the plan. */
+export function statusBadge(sub: SubscriptionInfo, date: (iso: string) => string): { text: string; tone: Tone } {
+  if (sub.payment_failed && isLive(sub)) return { text: 'Payment failed', tone: 'red' };
+  if (sub.status === 'incomplete') return { text: 'Waiting for payment', tone: 'amber' };
+  if (isLive(sub) && sub.cancel_at_period_end) {
+    return { text: sub.ends_at ? `Ends ${date(sub.ends_at)}` : 'Ending', tone: 'amber' };
+  }
+  if (isLive(sub)) return { text: 'Active', tone: 'green' };
+  return { text: 'Ended', tone: 'neutral' };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** "65 subscription credits left · they expire on Nov 7 (5 carried over from last month)". */
+export function creditsLine(c: SubscriptionCredits, date: (iso: string) => string): string {
+  if (!c.total || !c.expires_at) return 'No subscription credits left this month.';
+  const carried = c.carried ? ` (${c.carried} carried over from last month)` : '';
+  return `${plural(c.total, 'subscription credit')} left · ${c.total === 1 ? 'it expires' : 'they expire'} on ${date(c.expires_at)}${carried}.`;
+}
+
+/** What renewing does with what's left — said only while the plan renews. */
+export function carryLine(state: SubscriptionState): string | null {
+  const sub = state.subscription;
+  if (!isLive(sub) || sub.cancel_at_period_end || !state.credits.carry_cap) return null;
+  return `When it renews, up to ${plural(state.credits.carry_cap, 'unused credit')} from this month carry over for one more month; the rest expire.`;
+}
+
+/** "Renews on Nov 7 for €32.00 (100 credits)." / "Ends on Nov 7. Nothing more is charged." */
+export function renewalLine(sub: SubscriptionInfo, date: (iso: string) => string, money: (cents: number) => string): string {
+  if (isLive(sub) && sub.renews_at) {
+    return `Renews on ${date(sub.renews_at)} for ${money(sub.amount_cents)} (${plural(sub.credits_per_month, 'credit')})${sub.changes_next_renewal ? ', the new size' : ''}.`;
+  }
+  if (isLive(sub) && sub.ends_at) return `Ends on ${date(sub.ends_at)}. Nothing more is charged.`;
+  return sub.ends_at || sub.current_period_end
+    ? `Ended. Its credits last until ${date((sub.ends_at || sub.current_period_end) as string)}.`
+    : 'Ended.';
+}

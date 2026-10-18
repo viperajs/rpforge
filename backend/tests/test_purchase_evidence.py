@@ -211,7 +211,7 @@ class PurchaseEvidenceTest(unittest.TestCase):
 
     def test_catalog_and_checkout_use_updated_prices_for_every_pack(self):
         catalog = self.client.get('/credits/packs').json()
-        for pack, amount, credits in [('starter', 499, 10), ('builder', 1999, 50), ('studio', 5499, 150)]:
+        for pack, amount, credits in [('starter', 499, 10), ('builder', 1999, 50)]:
             with self.subTest(pack=pack):
                 self.assertEqual(catalog[pack]['amount_cents'], amount)
                 with patch('stripe_handler.stripe.checkout.Session.create', return_value=SimpleNamespace(id='cs_' + pack, url='https://checkout.stripe.com/test')) as create:
@@ -219,6 +219,12 @@ class PurchaseEvidenceTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 price = create.call_args.kwargs['line_items'][0]['price_data']
                 self.assertEqual((price['unit_amount'], price['currency']), (amount, 'eur'))
+
+    def test_the_retired_studio_pack_cannot_be_bought(self):
+        with patch('stripe_handler.stripe.checkout.Session.create') as create:
+            response = self.client.post('/credits/purchase', json={**self.body, 'pack': 'studio', 'amount': 5499, 'credits': 150})
+        self.assertEqual(response.status_code, 400)
+        create.assert_not_called()
 
     def test_frontend_versions_and_consent_match(self):
         source = (Path(__file__).resolve().parents[2] / 'frontend-react/src/lib/legal.ts').read_text()

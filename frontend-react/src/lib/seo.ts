@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { BUILD_CATALOG } from './buildCatalog';
-import { starterOffer } from './catalog';
+import { formatPrice, starterOffer } from './catalog';
 import { LANDING_PAGES } from './landingPages';
 
 /**
@@ -107,7 +107,7 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   '/': {
     title: 'RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox',
     description:
-      'Generate complete FiveM scripts, convert resources between ESX, QBCore and Qbox, and build GTA roleplay content with AI. Prepaid credits, no subscription.',
+      'Generate complete FiveM scripts, convert resources between ESX, QBCore and Qbox, and build GTA roleplay content with AI. Prepaid credit packs or a monthly plan.',
     path: '/',
   },
   '/scriptforge': {
@@ -120,7 +120,7 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
     title: 'Pricing — Prepaid RP Forge Credits',
     // The Starter price pricing.py set at build time (lib/buildCatalog.ts).
     description:
-      `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ' at launch prices' : ''}. Credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
+      `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ' at launch prices' : ''}, or a monthly plan from ${formatPrice(BUILD_CATALOG.subscription.options[0].amount_cents, BUILD_CATALOG.subscription.currency)}. Pack credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
     path: '/pricing',
   },
   '/terms': {
