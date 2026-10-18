@@ -7,6 +7,7 @@ import { apiFetch } from '../lib/api';
 import { PrerenderCatalog } from '../lib/prerenderCatalog';
 import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, type PackKey } from '../lib/catalog';
 import LeadCapture from '../components/LeadCapture';
+import { HalloweenHero } from '../components/Halloween';
 import { useT } from '../lib/i18n';
 import { SCRIPT_FILES } from '../lib/demoScript';
 import { creditsText, useTiers } from '../lib/scriptforge';
@@ -105,6 +106,7 @@ export default function Home() {
           aria-hidden="true"
           style={{ background: 'radial-gradient(ellipse 70% 60% at 85% 0%, rgba(249,115,22,0.10), transparent 60%)' }}
         />
+        <HalloweenHero />
         <div className="page relative flex flex-1 flex-col justify-center gap-12 py-12 sm:py-16">
           <div className="grid gap-12 lg:grid-cols-[1.05fr_1fr] lg:items-center">
             <div>

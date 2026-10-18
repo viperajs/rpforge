@@ -57,8 +57,11 @@ SUBSCRIPTION_PLAN: dict = {
 }
 
 # A fixed literal, not "now + N days": a computed default would move the
-# deadline on every server restart.
-_DEFAULT_PROMO_END = "2026-10-02T12:00:00+00:00"
+# deadline on every server restart. The launch promo ended 2026-10-02; the
+# same prices came back on 2026-10-18 as the Halloween sale, which ends with
+# 31 October in Bulgaria (midnight EET, UTC+2). The frontend's Halloween decor
+# ends at the same moment (frontend-react/src/lib/halloween.ts).
+_DEFAULT_PROMO_END = "2026-10-31T22:00:00+00:00"
 
 
 def _parse_iso(value: str) -> datetime:

@@ -59,7 +59,7 @@ export function siteJsonLd(origin: string, catalog: Catalog): object {
             price: price(p.amount_cents),
             priceCurrency: p.currency.toUpperCase(),
             url: `${origin}/pricing`,
-            // Launch prices hold until the promo's end; regular ones have no end.
+            // Sale prices (launch, then Halloween) hold until the promo's end; regular ones have no end.
             ...(catalog.promo.active ? { priceValidUntil: catalog.promo.ends_at.slice(0, 10) } : {}),
           })),
         },
