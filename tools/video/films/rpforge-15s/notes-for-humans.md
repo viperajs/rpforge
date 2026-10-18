@@ -36,6 +36,10 @@ spectra, never a real screen or a real speaker. These are the things only a pers
 10. **The offer**: "1 free credit · verify your email" is true today (`SIGNUP_FREE_CREDITS = 1`, granted on email
     verification, once per signup IP). If that constant changes, the end card must change (`scene.html`, and
     `tools/check_claims.py` does not read the film).
+10b. **The free credit is not this build.** 1 credit buys one Standard generation; the run on screen is RPForge
+    2.0 at 8 credits, and the button says so. On this exact task Standard delivered nothing in the 3 Oct benchmark
+    (its then 16k output ceiling; it was never charged). Its budget has doubled since, but whoever posts the film
+    should not caption it "try this for free".
 11. **"RPForge 2.0 · 8 credits"** on the composer is the price today and on the day of the run (raised from 6 on
     2026-09-25, `backend/model_tiers.py`). If the tier price changes, the composer label must change.
 12. **The run's date** "Real output · benchmark, 3 Oct 2026" is on screen; the check report was re-run on

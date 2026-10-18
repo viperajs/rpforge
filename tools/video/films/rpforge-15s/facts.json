@@ -205,7 +205,8 @@
   ],
   "not_claimed": [
     "No ratings, testimonials, user counts, speeds or 'secure' guarantees. The product itself says the checks 'do not prove a script is secure' (i18n verify.disclaimer), so the film says 'checked', never 'secure'.",
-    "No generation time: the real run took 457 s, so the film never implies seconds."
+    "No generation time: the real run took 457 s, so the film never implies seconds.",
+    "The film does not claim the free credit reproduces the run shown. 1 credit buys a Standard generation; the run shown is RPForge 2.0 (8 credits). In the same 3 Oct benchmark, Standard delivered nothing on this task (it hit its then 16k output ceiling; benchmarks/results/2026-10-03-after-fixes/report.md, 'Where RPForge loses'), and a run that delivers nothing is never charged. Standard's output budget doubled to 32k on 2026-10-05, so today's result may differ. The button keeps its price on screen."
   ],
   "depictions": [
     "The run: the benchmark (benchmarks/run_benchmark._run_rpforge) sent the task's prompt — this description wrapped in one sentence naming QBCore ('Write a complete, production-ready FiveM resource for the QBCore framework. Task: …') and the file-delimiter format instructions — through the production generate_script pipeline (_build_user_prompt → _claude_complete → _finish_script) at the then 64k per-call ceiling, with no chat and no Plan step. The composer stages that request with the description alone, as the site's own example does ('One description, sent with QBCore selected'). It took 457 s with one correction retry; the film implies no time.",
