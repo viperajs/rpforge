@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
 import Icon from '../components/Icon';
+import LeadCapture from '../components/LeadCapture';
 import { LANDING_BY_PATH, LANDING_LINK_LABELS, type LandingPage } from '../lib/landingPages';
 
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
@@ -121,6 +122,8 @@ export default function Landing({ page }: { page: LandingPage }) {
           <p className="lead mx-auto mt-3 max-w-xl">{page.cta.body}</p>
           <Link to={page.cta.to} className="btn-primary btn-lg mt-6"><Icon name="sparkles" /> {page.cta.label}</Link>
         </section>
+
+        <LeadCapture />
 
         <nav aria-label="Related pages">
           <div className="field-label mb-3">Related</div>

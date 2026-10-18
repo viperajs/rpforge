@@ -381,7 +381,7 @@ export default function ScriptForge() {
             sentence left the thread no room and pushed the composer off screen. */}
         <span className="hidden md:inline">
           Plans are still free — turn Plan on to shape an idea.
-          To generate or convert, pick a credit pack; credits never expire.{' '}
+          To generate or convert, pick a credit pack (pack credits never expire) or a monthly plan.{' '}
         </span>
         <Link to="/pricing" className="link">See pricing</Link>
       </span>

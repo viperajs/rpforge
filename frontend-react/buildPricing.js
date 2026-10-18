@@ -1,4 +1,5 @@
-/** The credit catalog as backend/pricing.py sets it, read when the site is
+/** The credit catalog as backend/pricing.py (and the tier costs as
+ * backend/model_tiers.py) set it, read when the site is
  * built (vite.config.ts) — for the text that has to exist before any request
  * reaches the API: the prerendered Pricing and Home pages, the Pricing meta
  * description and the JSON-LD offers. What the browser shows once the page
@@ -45,7 +46,50 @@ export function parsePricingPy(src) {
         throw new Error('buildPricing: CREDIT_PACKS is empty');
     if (Number.isNaN(Date.parse(defaultPromoEnd)))
         throw new Error(`buildPricing: _DEFAULT_PROMO_END is not a date: ${defaultPromoEnd}`);
-    return { currency, packs, defaultPromoEnd };
+    return { currency, packs, defaultPromoEnd, plan: parsePlan(src) };
+}
+/** pricing.py's SUBSCRIPTION_PLAN: the slider's grid and the rate brackets. */
+function parsePlan(src) {
+    const block = /^SUBSCRIPTION_PLAN\s*:\s*dict\s*=\s*\{([\s\S]*?)^\}/m.exec(src)?.[1];
+    if (!block)
+        throw new Error('buildPricing: pricing.py has no SUBSCRIPTION_PLAN');
+    const int = (name) => {
+        const v = Number(new RegExp(`"${name}"\\s*:\\s*(\\d+)`).exec(block)?.[1]);
+        if (!Number.isSafeInteger(v) || v <= 0)
+            throw new Error(`buildPricing: SUBSCRIPTION_PLAN lacks ${name}`);
+        return v;
+    };
+    const ratesText = /"rates"\s*:\s*\(([^\n]*)\)\s*,?\s*$/m.exec(block)?.[1] ?? '';
+    const rates = [...ratesText.matchAll(/\((\d+)\s*,\s*(\d+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    if (!rates.length)
+        throw new Error('buildPricing: SUBSCRIPTION_PLAN has no rates');
+    return { min_credits: int('min_credits'), max_credits: int('max_credits'), step: int('step'),
+        carry_over_pct: int('carry_over_pct'), rates };
+}
+/** pricing.subscription_options(): every plan size, priced by the last bracket
+ *  its credits reach (subscription_rate_cents). */
+export function planOptions(plan) {
+    const out = [];
+    for (let c = plan.min_credits; c <= plan.max_credits; c += plan.step) {
+        let rate = 0;
+        for (const [from, cents] of plan.rates)
+            if (c >= from)
+                rate = cents;
+        out.push({ credits: c, amount_cents: c * rate, cents_per_credit: rate });
+    }
+    return out;
+}
+/** model_tiers.py's TIERS: the label and credit price of Standard and RPForge 2.0. */
+export function parseTiersPy(src) {
+    const tier = (key) => {
+        const line = new RegExp(`^\\s*"${key}"\\s*:\\s*\\{([^\\n]*)\\}`, 'm').exec(src)?.[1] ?? '';
+        const credits = Number(/"credits"\s*:\s*(\d+)/.exec(line)?.[1]);
+        const label = /"label"\s*:\s*"([^"]+)"/.exec(line)?.[1];
+        if (!Number.isSafeInteger(credits) || credits <= 0 || !label)
+            throw new Error(`buildPricing: model_tiers.py TIERS lacks ${key}`);
+        return { label, credits };
+    };
+    return { standard: tier('standard'), pro: tier('pro') };
 }
 /** "2026-10-02T12:00:00Z" — the backend's isoformat() with +00:00 as Z. A
  * naive value is UTC, as pricing._parse_iso takes it. */
@@ -61,9 +105,10 @@ function pyRound(x) {
     const r = Math.round(x);
     return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
-/** pricing.catalog(now) for the parsed source. `promoEnd` is the
- * LAUNCH_PROMO_ENDS_AT override, when the environment has one. */
-export function buildCatalog(source, now, promoEnd) {
+/** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
+ * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
+ * environment has one. */
+export function buildCatalog(source, now, promoEnd, tiers) {
     const endsAt = isoUtc(promoEnd || source.defaultPromoEnd);
     const active = now.getTime() < Date.parse(endsAt);
     const out = {};
@@ -78,6 +123,15 @@ export function buildCatalog(source, now, promoEnd) {
             currency: source.currency,
         };
     }
+    out.subscription = {
+        min_credits: source.plan.min_credits,
+        max_credits: source.plan.max_credits,
+        step: source.plan.step,
+        carry_over_pct: source.plan.carry_over_pct,
+        currency: source.currency,
+        options: planOptions(source.plan),
+    };
+    out.tiers = tiers;
     out.promo = { active, ends_at: endsAt, server_now: now.toISOString() };
     return out;
 }
@@ -85,13 +139,14 @@ export function buildCatalog(source, now, promoEnd) {
  * missing — on Vercel that means the build can't see outside frontend-react
  * ("Include files outside the root directory in the Build Step"). */
 export function readBuildCatalog(root, env, now = new Date()) {
-    const file = resolve(root, '../backend/pricing.py');
-    let src;
-    try {
-        src = readFileSync(file, 'utf8');
-    }
-    catch {
-        throw new Error(`buildPricing: cannot read ${file} — the prerendered prices come from it`);
-    }
-    return buildCatalog(parsePricingPy(src), now, env.LAUNCH_PROMO_ENDS_AT);
+    const read = (name) => {
+        const file = resolve(root, `../backend/${name}`);
+        try {
+            return readFileSync(file, 'utf8');
+        }
+        catch {
+            throw new Error(`buildPricing: cannot read ${file} — the prerendered prices come from it`);
+        }
+    };
+    return buildCatalog(parsePricingPy(read('pricing.py')), now, env.LAUNCH_PROMO_ENDS_AT, parseTiersPy(read('model_tiers.py')));
 }

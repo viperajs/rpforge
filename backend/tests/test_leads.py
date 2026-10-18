@@ -481,5 +481,51 @@ class AdminLeadsTest(LeadBase):
         self.assertEqual(len(r.json()["items"]), 2)
 
 
+LEGAL_PAGE = Path(__file__).resolve().parents[2] / "frontend-react/src/pages/Legal.tsx"
+
+
+def legal_section(heading: str) -> str:
+    """One section's text from pages/Legal.tsx (escaped apostrophes undone), or ''."""
+    import re
+    src = LEGAL_PAGE.read_text(encoding="utf-8")
+    m = re.search(r"\['" + re.escape(heading) + r"', [`'](.*?)[`']\],?\n", src)
+    return m.group(1).replace("\\'", "'") if m else ""
+
+
+class PolicyCopyTest(unittest.TestCase):
+    """The Privacy Policy and the Terms say what the code does."""
+
+    def test_privacy_policy_describes_the_lead_emails_as_coded(self):
+        text = legal_section("Email updates")
+        self.assertTrue(text, "the Privacy Policy has an Email updates section")
+        self.assertIn(leads.CONSENT_TEXT, text)
+        self.assertEqual(leads.MIN_GAP, timedelta(hours=48))
+        self.assertIn("one email every 48 hours", text)
+        self.assertEqual(leads.MAX_EMAILS, 3)
+        self.assertIn("three in total, the confirmation included", text)
+        self.assertEqual((leads.REMINDER_AFTER, leads.PRICING_AFTER), (timedelta(hours=24), timedelta(hours=24)))
+        self.assertIn("24 hours after leaving your email", text)
+        self.assertIn(f"deleted {leads.RETENTION.days} days after", text)
+        self.assertIn("unsubscribe link", text)
+        self.assertIn("we never email you", text)
+
+    def test_terms_state_the_carry_over_and_the_cancellation(self):
+        credits = legal_section("RPForge Credits")
+        self.assertEqual(pricing.SUBSCRIPTION_PLAN["carry_over_pct"], 50)
+        self.assertIn("up to half of that month's plan size", credits)
+        self.assertIn("never carry over again", credits)
+        self.assertIn("Credits from a one-time credit pack do not expire", credits)
+        plans = legal_section("Monthly plans")
+        self.assertIn("renews automatically every month", plans)
+        self.assertIn("cancel at any time in your account with one click", plans)
+        self.assertIn("takes effect from the next renewal", plans)
+
+    def test_the_subscription_checkout_box_matches_the_server(self):
+        from legal import SUBSCRIPTION_CONSENT_TEXT
+        src = (Path(__file__).resolve().parents[2] / "frontend-react/src/lib/legal.ts").read_text()
+        end = src.split('SUBSCRIPTION_CONSENT_END = "', 1)[1].split('";', 1)[0]
+        self.assertEqual("I agree to the Terms of Service and Refund Policy" + end, SUBSCRIPTION_CONSENT_TEXT)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

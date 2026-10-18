@@ -2,14 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCatalog, samePrices, settleCatalog, starterOffer } from '../src/lib/catalog.ts';
-import { buildCatalog, parsePricingPy } from '../buildPricing.ts';
+import { buildCatalog, parsePricingPy, parseTiersPy } from '../buildPricing.ts';
 
 const PROMO = { active: false, ends_at: '2026-10-02T12:00:00Z', server_now: '2026-10-01T12:00:00Z' };
+const PLAN = () => ({
+  min_credits: 20, max_credits: 40, step: 10, carry_over_pct: 50, currency: 'eur',
+  options: [20, 30, 40].map((c) => ({ credits: c, amount_cents: c * 35, cents_per_credit: 35 })),
+});
 const valid = () => ({
-  ...Object.fromEntries(['starter', 'builder', 'studio'].map(key => [key, {
+  ...Object.fromEntries(['starter', 'builder'].map(key => [key, {
     credits: 10, amount_cents: 500, regular_cents: 500, launch_cents: null, discount_pct: null, currency: 'EUR', label: key,
   }])),
   promo: { ...PROMO },
+  subscription: PLAN(),
+  tiers: { standard: { label: 'Standard', credits: 1 }, pro: { label: 'RPForge 2.0', credits: 8 } },
 });
 
 // What GET /credits/packs returns for Starter either side of LAUNCH_PROMO_ENDS_AT
@@ -32,12 +38,31 @@ test('rejects old backend catalog without currency', () => {
   assert.throws(() => parseCatalog(data));
 });
 test('rejects missing packs, invalid currency, and invalid amounts', () => {
-  for (const data of [null, {}, { ...valid(), studio: null }]) assert.throws(() => parseCatalog(data));
+  for (const data of [null, {}, { ...valid(), builder: null }]) assert.throws(() => parseCatalog(data));
   for (const [field, values] of Object.entries({ currency: ['', null, 'EURO'], credits: [0, -1, 1.5, '10'], amount_cents: [0, -1, NaN, '500'] })) {
     for (const value of values) {
       const data = valid(); data.starter[field] = value;
       assert.throws(() => parseCatalog(data));
     }
+  }
+});
+
+test('rejects a monthly plan or tier costs it cannot trust', () => {
+  const breaks = [
+    (c) => { delete c.subscription; },
+    (c) => { c.subscription.options = []; },
+    (c) => { c.subscription.options[1].credits = 35; },        // off the step grid
+    (c) => { c.subscription.options[2].amount_cents = 0; },
+    (c) => { c.subscription.options.pop(); },                  // stops short of max_credits
+    (c) => { c.subscription.step = 0; },
+    (c) => { delete c.tiers; },
+    (c) => { c.tiers.pro.credits = 0; },
+    (c) => { c.tiers.standard.label = ''; },
+  ];
+  for (const change of breaks) {
+    const data = valid();
+    change(data);
+    assert.throws(() => parseCatalog(data), String(change));
   }
 });
 
@@ -52,8 +77,9 @@ test('home CTA shows the regular Starter price after the deadline', () => {
 // GET /credits/packs: the API's answer at the same moment, as pricing.catalog()
 // would give it, differs only in its clock.
 const SOURCE = parsePricingPy(readFileSync(new URL('../../backend/pricing.py', import.meta.url), 'utf8'));
+const TIERS = parseTiersPy(readFileSync(new URL('../../backend/model_tiers.py', import.meta.url), 'utf8'));
 const END = Date.parse(SOURCE.defaultPromoEnd);
-const atBuild = (when) => parseCatalog(buildCatalog(SOURCE, new Date(when)));
+const atBuild = (when) => parseCatalog(buildCatalog(SOURCE, new Date(when), undefined, TIERS));
 const apiAnswer = (when, later = 3_600_000) => {
   const c = structuredClone(atBuild(when));
   c.promo.server_now = new Date(when + later).toISOString();
@@ -78,7 +104,10 @@ test('any price the API quotes differently replaces the build-time catalog', () 
   const shown = atBuild(END + 1000);
   const changes = {
     amount: (c) => { c.builder.amount_cents += 100; },
-    regular: (c) => { c.studio.regular_cents -= 100; },
+    regular: (c) => { c.builder.regular_cents -= 100; },
+    plan: (c) => { c.subscription.options[3].amount_cents += 1; },
+    carry: (c) => { c.subscription.carry_over_pct = 40; },
+    tier: (c) => { c.tiers.pro.credits = 9; },
     launch: (c) => { c.starter.launch_cents = 299; c.starter.discount_pct = 40; },
     credits: (c) => { c.starter.credits = 12; },
     currency: (c) => { c.starter.currency = 'usd'; },
@@ -104,8 +133,10 @@ test('/pricing renders the build-time prices first and waits for the API before 
   assert.match(page, /useState<Catalog>\(BUILD_CATALOG\)/);
   assert.match(page, /setCatalog\(\(shown\) => settleCatalog\(shown, fresh\)\)/);
   assert.ok(!page.includes("'—'"), 'no placeholder price left to flash');
-  // Picking a pack and checkout need the server's answer; the deadline timer runs on its clock.
-  assert.match(page, /disabled=\{busy !== null \|\| !serverPromo\}/);
-  assert.match(page, /if \(!selectedPack \|\| !accepted \|\| !serverPromo \|\| busy\) return;/);
+  // Picking a pack or the plan and checkout need the server's answer; the deadline timer runs on its clock.
+  assert.equal(page.match(/disabled=\{busy \|\| !serverPromo\}/g)?.length, 2, 'both the packs and the plan wait');
+  assert.match(page, /if \(!selected \|\| !accepted \|\| !serverPromo \|\| busy\) return;/);
+  // The plan's checkout sends the server's own price for the size, never one of its own.
+  assert.match(page, /const option = planOption\(catalog\.subscription, selected\.credits\);/);
   assert.match(page, /Date\.parse\(serverPromo\.server_now\)/);
 });

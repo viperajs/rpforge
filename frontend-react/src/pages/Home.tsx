@@ -5,7 +5,8 @@ import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
 import { apiFetch } from '../lib/api';
 import { PrerenderCatalog } from '../lib/prerenderCatalog';
-import { formatPrice, parseCatalog, PACK_KEYS, type Catalog, type PackKey } from '../lib/catalog';
+import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, type PackKey } from '../lib/catalog';
+import LeadCapture from '../components/LeadCapture';
 import { useT } from '../lib/i18n';
 import { SCRIPT_FILES } from '../lib/demoScript';
 import { creditsText, useTiers } from '../lib/scriptforge';
@@ -19,7 +20,7 @@ const CONVERT_LINK = '/scriptforge?mode=convert';
 /** The per-framework generator pages, linked under the hero's framework cards. */
 const FRAMEWORK_PAGES = ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator'];
 
-const PACK_NAMES: Record<PackKey, string> = { starter: 'Starter', builder: 'Builder', studio: 'Studio' };
+const PACK_NAMES: Record<PackKey, string> = { starter: 'Starter', builder: 'Builder' };
 
 const FRAMEWORK_NOTE: Record<(typeof FRAMEWORKS)[number], string> = {
   QBCore: 'qb-core',
@@ -224,7 +225,7 @@ export default function Home() {
               <div className="eyebrow mb-3">Pricing</div>
               <h2 className="h-section">Pay for what you generate</h2>
               <p className="lead mt-3">
-                Buy credits once, no subscription. {standard && advanced && pro
+                Buy a credit pack once, or get credits every month. {standard && advanced && pro
                   ? `A script costs ${creditsText(standard.credits)} on ${standard.label}, ${creditsText(advanced.credits)} on ${advanced.label} and ${creditsText(pro.credits)} on ${pro.label}. Plans are free.`
                   : 'Plans are free.'}
               </p>
@@ -243,11 +244,23 @@ export default function Home() {
                   <div className="mt-1 text-sm text-subtle">
                     {pack ? `${pack.credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.credits), pack.currency)} per credit` : ' '}
                   </div>
+                  {pack && catalog && <div className="mt-1 text-sm text-subtle">{generationsText(pack.credits, catalog.tiers)}</div>}
                 </Link>
               );
             })}
+            <Link to="/pricing#monthly" className="card card-link">
+              <div className="font-display font-semibold">Monthly</div>
+              <div className="mt-4 font-display text-4xl font-bold tabular-nums">
+                {catalog ? formatPrice(catalog.subscription.options[0].amount_cents, catalog.subscription.currency) : '—'}
+              </div>
+              <div className="mt-1 text-sm text-subtle">
+                {catalog ? `from ${catalog.subscription.min_credits} credits a month, up to ${catalog.subscription.max_credits}` : ''}
+              </div>
+              <div className="mt-1 text-sm text-subtle">Cancel any time</div>
+            </Link>
           </div>
-          <p className="mt-6 text-sm text-subtle">Credits never expire. Prices in EUR.</p>
+          <p className="mt-6 text-sm text-subtle">Pack credits never expire. Prices in EUR.</p>
+          <LeadCapture className="mt-8 max-w-2xl" />
         </div>
       </section>
 

@@ -35,13 +35,24 @@ def truth() -> dict:
     ns: dict = {}
     exec(compile(re.search(r"TIERS = \{.*?\n\}", tiers_src, re.S).group(), "<t>", "exec"), ns)
     exec(compile(re.search(r"CREDIT_PACKS: dict = \{.*?\n\}", pricing_src, re.S).group(), "<p>", "exec"), ns)
+    exec(compile(re.search(r"SUBSCRIPTION_PLAN: dict = \{.*?\n\}", pricing_src, re.S).group(), "<s>", "exec"), ns)
 
     m = re.search(r"^SIGNUP_FREE_CREDITS\s*=\s*(\d+)", main, re.M)
     return {
         "tiers": ns["TIERS"],
         "packs": ns["CREDIT_PACKS"],
+        "plan_prices": _plan_prices(ns["SUBSCRIPTION_PLAN"]),
         "free": int(m.group(1)) if m else None,
     }
+
+
+def _plan_prices(plan: dict) -> set:
+    """Всяка месечна цена на абонамента (pricing.subscription_price_cents)."""
+    out = set()
+    for c in range(plan["min_credits"], plan["max_credits"] + 1, plan["step"]):
+        rate = [cents for start, cents in plan["rates"] if c >= start][-1]
+        out.add(c * rate / 100)
+    return out
 
 
 def check_free_claims(t: dict) -> None:
@@ -73,14 +84,14 @@ def check_free_claims(t: dict) -> None:
 def check_pack_prices(t: dict) -> None:
     """Цените идват от /credits/packs; всяка твърдо изписана цена в копито
     трябва да е реална launch или regular цена от pricing.CREDIT_PACKS."""
-    prices = {c / 100 for p in t["packs"].values() for c in (p["regular_cents"], p["launch_cents"])}
+    prices = {c / 100 for p in t["packs"].values() for c in (p["regular_cents"], p["launch_cents"])} | t["plan_prices"]
     per_credit = {cr: {p["regular_cents"] / 100 / cr, p["launch_cents"] / 100 / cr}
                   for p in t["packs"].values() for cr in [p["credits"]]}
     for f in (FE / "pages" / "Home.tsx", FE / "pages" / "Pricing.tsx"):
         for i, line in enumerate(read(f).splitlines(), 1):
             for m in re.finditer(r"€(\d+\.\d\d)(?!\s+each)", line):
                 if float(m.group(1)) not in prices:
-                    problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от pricing.CREDIT_PACKS")
+                    problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от pricing.CREDIT_PACKS / SUBSCRIPTION_PLAN")
             for m in re.finditer(r"(\d+)\s+credits?\s*—\s*€([\d.]+)\s+each", line, re.I):
                 cr, each = int(m.group(1)), float(m.group(2))
                 if cr in per_credit and all(abs(v - each) > 0.005 for v in per_credit[cr]):
@@ -95,6 +106,25 @@ def check_tier_costs(t: dict) -> None:
         for m in re.finditer(rf"{re.escape(label)}[^.\n]{{0,4}}?(\d+)\s*(?:credit|кредит)", copy, re.I):
             if int(m.group(1)) != cr:
                 problems.append(f"копито: {label} = {m.group(1)} кредита, реално {cr}")
+
+
+def check_subscription_claims() -> None:
+    """От 2026-10-18 има месечен абонамент и само 10/50 пакети: „без
+    абонамент“ и „кредитите не изтичат“ без уточнение вече са неверни
+    (абонаментните кредити изтичат), а Studio / 150 кредита не се продава."""
+    stale = re.compile(
+        r"no subscription(?!\s+(?:needed|required|credits))|not a subscription|without a subscription|"
+        r"(?<!pack )(?<!Pack )credits (?:never|don't|do not) expire|"
+        r"без абонамент|няма абонамент|(?<!от пакети )кредитите не изтичат|"
+        r"\bstudio\b|\b150 credits\b|150 кредита", re.I)
+    files = sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")) + [ROOT / "frontend-react" / "index.html"]
+    for f in files:
+        for i, line in enumerate(read(f).splitlines(), 1):
+            if line.lstrip().startswith(("//", "*", "/*")):
+                continue
+            m = stale.search(line)
+            if m:
+                problems.append(f"{f.relative_to(ROOT)}:{i}: остаряло твърдение „{m.group(0)}“ (абонамент / пакети)")
 
 
 def check_stale_positioning() -> None:
@@ -113,6 +143,7 @@ def main() -> int:
     check_free_claims(t)
     check_pack_prices(t)
     check_tier_costs(t)
+    check_subscription_claims()
     check_stale_positioning()
     if problems:
         print(f"🔴 {len(problems)} разминавания:\n")

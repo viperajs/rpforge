@@ -22,7 +22,7 @@ test('slots remaining: the FAQ answer ends with the bonus sentence', () => {
   assert.equal(bonusOpen(SLOTS_LEFT), true);
   const answer = trialAnswer(t, bonusOpen(SLOTS_LEFT));
   assert.ok(answer.startsWith(copy('pricing.faq.trial.a')));
-  assert.ok(answer.endsWith(' The first customers also get bonus credits on their first purchase.'));
+  assert.ok(answer.endsWith(' The first customers also get bonus credits on their first payment, for a pack or a monthly plan.'));
 });
 
 test('limit reached: the FAQ answer says nothing about a bonus', () => {

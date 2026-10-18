@@ -14,6 +14,7 @@ import Admin from './pages/Admin';
 import Legal from './pages/Legal';
 import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
+import EmailUpdates from './pages/EmailUpdates';
 import Landing from './pages/Landing';
 import NotFound from './pages/NotFound';
 import { LANDING_PAGES } from './lib/landingPages';
@@ -50,6 +51,7 @@ export default function App() {
             <Route path="/admin"        element={<Admin />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/feedback" element={<Feedback />} />
+            <Route path="/email-updates" element={<EmailUpdates />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />

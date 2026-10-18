@@ -50,7 +50,7 @@ const EN: Dict = {
   // ── Home (the rest of the page is English-only for now)
   'home.hero.subtitle':
     'Describe a script in plain English. Get a working QBCore, ESX or Qbox resource — validated and ready to deploy.',
-  'home.hero.note': '1 free generation after email verification · No subscription · Credits never expire',
+  'home.hero.note': '1 free generation after email verification · No subscription needed · Pack credits never expire',
   'home.feature.script.desc':
     'Generate complete Lua scripts for ESX, QBCore, Qbox or Standalone with custom features from a plain-English description.',
   'home.feature.convert.desc':
@@ -61,9 +61,9 @@ const EN: Dict = {
   'pricing.getCredits': 'Get {n} Credits',
   'pricing.faq.trial.q': 'Is there a free trial?',
   'pricing.faq.trial.a':
-    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack; there's no subscription.",
+    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack, or a monthly plan if you'd rather get credits every month.",
   // Shown after the answer only while bonus slots remain (lib/launchBonus.ts).
-  'pricing.faq.trial.bonus': 'The first customers also get bonus credits on their first purchase.',
+  'pricing.faq.trial.bonus': 'The first customers also get bonus credits on their first payment, for a pack or a monthly plan.',
 
   // ── ScriptForge
 
@@ -155,7 +155,7 @@ const EN: Dict = {
   'upgrade.trialOne': '1 trial credit',
   'upgrade.trialMany': '{n} trial credits',
   'upgrade.oneBucket': 'One charge is paid whole from your paid or your trial credits, never from both together.',
-  'upgrade.noExpiry': 'Credits never expire. Grab a pack and keep building.',
+  'upgrade.noExpiry': 'Pack credits never expire. Grab a pack and keep building.',
   'upgrade.later': 'Later',
 
   // ── Dashboard
@@ -167,7 +167,7 @@ const EN: Dict = {
   'dash.stat.costValue': '1–8 credits / gen',
   'dash.balance.title': 'Credit Balance',
   'dash.balance.note':
-    'Standard: 1 credit · Advanced: 4 credits · RPForge 2.0: 8 credits · credits never expire · failed generations are free',
+    'Standard: 1 credit · Advanced: 4 credits · RPForge 2.0: 8 credits · pack credits never expire · failed generations are free',
   'dash.recent': 'Recent Generations',
   'dash.loadFailed': "Couldn't load more — try again.",
   'dash.empty': 'No generations yet.',
@@ -294,7 +294,7 @@ const BG: Dict = {
 
   'home.hero.subtitle':
     'Опиши скрипт с обикновени думи. Получаваш работещ QBCore, ESX или Qbox ресурс — валидиран и готов за сървъра.',
-  'home.hero.note': '1 безплатна генерация след потвърждение на имейла · Без абонамент · Кредитите не изтичат',
+  'home.hero.note': '1 безплатна генерация след потвърждение на имейла · Не е нужен абонамент · Кредитите от пакети не изтичат',
   'home.feature.script.desc':
     'Генерирай пълни Lua скриптове за ESX, QBCore, Qbox или Standalone с функциите, които ти трябват — от описание с обикновени думи.',
   'home.feature.convert.desc':
@@ -304,8 +304,8 @@ const BG: Dict = {
   'pricing.getCredits': 'Вземи {n} кредита',
   'pricing.faq.trial.q': 'Има ли безплатен пробен период?',
   'pricing.faq.trial.a':
-    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет; няма абонамент.',
-  'pricing.faq.trial.bonus': 'Първите клиенти получават и бонус кредити при първата си покупка.',
+    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет или месечен план, ако предпочиташ кредити всеки месец.',
+  'pricing.faq.trial.bonus': 'Първите клиенти получават и бонус кредити при първото си плащане — за пакет или месечен план.',
 
   // ── ScriptForge чат
   'chat.new': 'Нов чат',
@@ -395,7 +395,7 @@ const BG: Dict = {
   'upgrade.trialOne': '1 пробен кредит',
   'upgrade.trialMany': '{n} пробни кредита',
   'upgrade.oneBucket': 'Едно плащане идва изцяло от платените или от пробните кредити, никога от двете заедно.',
-  'upgrade.noExpiry': 'Кредитите не изтичат. Вземи пакет и продължавай.',
+  'upgrade.noExpiry': 'Кредитите от пакети не изтичат. Вземи пакет и продължавай.',
   'upgrade.later': 'По-късно',
 
   'dash.title': 'Табло',
@@ -406,7 +406,7 @@ const BG: Dict = {
   'dash.stat.costValue': '1–8 кредита / ген.',
   'dash.balance.title': 'Баланс кредити',
   'dash.balance.note':
-    'Standard: 1 кредит · Advanced: 4 кредита · RPForge 2.0: 8 кредита · кредитите не изтичат · провалените генерации са безплатни',
+    'Standard: 1 кредит · Advanced: 4 кредита · RPForge 2.0: 8 кредита · кредитите от пакети не изтичат · провалените генерации са безплатни',
   'dash.recent': 'Последни генерации',
   'dash.loadFailed': 'Не успях да заредя още — опитай пак.',
   'dash.empty': 'Още няма генерации.',

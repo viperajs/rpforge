@@ -9,6 +9,7 @@ import { useToast } from '../lib/toast';
 import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
+import SubscriptionCard from '../components/SubscriptionCard';
 import FilesCard from '../components/chat/FilesCard';
 import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
@@ -40,7 +41,7 @@ export default function Dashboard() {
   const { hash } = location;
   const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
-  const { credits, trial } = useCredits();
+  const { credits, paid, subscription, trial } = useCredits();
   const [history, setHistory] = useState<Generation[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -168,8 +169,13 @@ export default function Dashboard() {
             <div className={`font-display text-4xl font-bold tabular-nums ${credits === 0 && !trial ? 'text-red-400' : 'text-ink'}`}>
               {credits ?? '—'} <span className="text-lg font-medium text-subtle">{credits === 1 ? 'credit' : 'credits'}</span>
             </div>
+            {subscription && (
+              <p className="mt-1 text-sm text-muted">
+                {paid ?? 0} pack {paid === 1 ? 'credit' : 'credits'} + {subscription.credits} from your monthly plan, which expire {formatShortDate(subscription.expiresAt)}
+              </p>
+            )}
             {trial && <p className="mt-1 text-sm text-sky-400">{trialText(t, trial)} · {t('credits.trialStandardOnly')}</p>}
-            <p className="mt-2 text-sm text-subtle">Credits never expire. Failed generations are never charged.</p>
+            <p className="mt-2 text-sm text-subtle">Pack credits never expire. Failed generations are never charged.</p>
           </div>
           <Link to="/pricing" className="btn-outline self-start sm:self-center">Buy credits</Link>
         </div>
@@ -185,6 +191,10 @@ export default function Dashboard() {
             <div className="text-xs text-subtle">generations</div>
           </div>
         </div>
+      </div>
+
+      <div className="mt-4">
+        <SubscriptionCard />
       </div>
 
       <div className="mt-4">

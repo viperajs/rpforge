@@ -328,7 +328,7 @@ export const LANDING_PAGES: LandingPage[] = [
       },
       {
         q: 'What does a script cost?',
-        a: 'Generation uses prepaid credits, with no subscription. The send button shows the credit price before you send, plans are free, and a generation that fails is not charged.',
+        a: 'Generation uses prepaid credits: a pack you buy once, or a monthly plan you can cancel any time. The send button shows the credit price before you send, plans are free, and a generation that fails is not charged.',
       },
     ],
     cta: {
@@ -494,7 +494,7 @@ export const LANDING_PAGES: LandingPage[] = [
       },
       {
         q: 'How is it paid for?',
-        a: 'With prepaid credits, no subscription. Every button shows its price first, plans cost nothing, and a failed generation is never charged.',
+        a: 'With prepaid credits: a pack you buy once, or a monthly plan you can cancel any time. Every button shows its price first, plans cost nothing, and a failed generation is never charged.',
       },
     ],
     cta: {

@@ -1,4 +1,26 @@
 /** Same shape as GET /credits/packs (src/lib/catalog.ts `Catalog`). */
+export interface BuildPlan {
+    min_credits: number;
+    max_credits: number;
+    step: number;
+    carry_over_pct: number;
+    currency: string;
+    options: {
+        credits: number;
+        amount_cents: number;
+        cents_per_credit: number;
+    }[];
+}
+export interface BuildTiers {
+    standard: {
+        label: string;
+        credits: number;
+    };
+    pro: {
+        label: string;
+        credits: number;
+    };
+}
 export interface BuildPack {
     credits: number;
     amount_cents: number;
@@ -14,7 +36,17 @@ export type BuildCatalog = Record<string, BuildPack> & {
         ends_at: string;
         server_now: string;
     };
+    subscription: BuildPlan;
+    tiers: BuildTiers;
 };
+export interface PlanSource {
+    min_credits: number;
+    max_credits: number;
+    step: number;
+    carry_over_pct: number;
+    /** [from credits a month, cents per credit], in order. */
+    rates: [number, number][];
+}
 export interface PricingSource {
     currency: string;
     packs: Record<string, {
@@ -24,13 +56,20 @@ export interface PricingSource {
         label: string;
     }>;
     defaultPromoEnd: string;
+    plan: PlanSource;
 }
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
  * can't read is an error: a build must never ship prices it guessed. */
 export declare function parsePricingPy(src: string): PricingSource;
-/** pricing.catalog(now) for the parsed source. `promoEnd` is the
- * LAUNCH_PROMO_ENDS_AT override, when the environment has one. */
-export declare function buildCatalog(source: PricingSource, now: Date, promoEnd?: string): BuildCatalog;
+/** pricing.subscription_options(): every plan size, priced by the last bracket
+ *  its credits reach (subscription_rate_cents). */
+export declare function planOptions(plan: PlanSource): BuildPlan['options'];
+/** model_tiers.py's TIERS: the label and credit price of Standard and RPForge 2.0. */
+export declare function parseTiersPy(src: string): BuildTiers;
+/** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
+ * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
+ * environment has one. */
+export declare function buildCatalog(source: PricingSource, now: Date, promoEnd: string | undefined, tiers: BuildTiers): BuildCatalog;
 /** The catalog from ../backend/pricing.py at `now`. Throws when the file is
  * missing — on Vercel that means the build can't see outside frontend-react
  * ("Include files outside the root directory in the Build Step"). */

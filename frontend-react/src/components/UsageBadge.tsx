@@ -1,12 +1,15 @@
 import Icon from './Icon';
 import { Link } from 'react-router-dom';
 import { trialText, useCredits } from '../lib/credits';
+import { formatShortDate } from '../lib/format';
 import { useT } from '../lib/i18n';
 
-/** Credit balance pill — links to the pricing page to top up. Trial credits
- *  (Standard-only, expiring) are shown next to the paid balance, never added to it. */
+/** Credit balance pill — links to the pricing page to top up. The number is
+ *  pack plus monthly-plan credits (both pay for any tier; the title says how
+ *  many are the plan's and when they expire). Trial credits (Standard-only,
+ *  expiring) are shown next to it, never added to it. */
 export default function UsageBadge({ compact = false }: { compact?: boolean }) {
-  const { credits, trial } = useCredits();
+  const { credits, subscription, trial } = useCredits();
   const t = useT();
 
   if (credits === null) return null;
@@ -19,7 +22,7 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
       to="/pricing"
       title={empty
         ? 'You have no credits left. Buy a pack on Pricing.'
-        : `Your credit balance${trial ? ` · ${trialLabel} · ${t('credits.trialStandardOnly')}` : ''}`}
+        : `Your credit balance${subscription ? ` · ${subscription.credits} of them from your monthly plan, expiring ${formatShortDate(subscription.expiresAt)}` : ''}${trial ? ` · ${trialLabel} · ${t('credits.trialStandardOnly')}` : ''}`}
       className={`usage-badge gap-1.5 rounded-full border text-sm transition-colors ${
         compact ? 'px-3 min-h-[36px]' : 'px-4 min-h-[40px]'
       } ${
