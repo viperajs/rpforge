@@ -4,51 +4,50 @@
  * it plus the onsets detected in the rendered stems.
  *
  * 60 fps, 28 frames a beat (128.571 BPM), 112 frames a bar, 900 frames.
- * Round 2 (after the critics): a big-type hook, seven scenes, 1.9–3.3 s each.
+ * Round 4: the reconstructed Plan step is gone (the benchmark run built
+ * straight from the description); a closing board gathers every real artifact.
  */
 (function (root) {
   const FPS = 60, BEAT = 28, BAR = 112, FRAMES = 900;
   const T = {
     fps: FPS, frames: FRAMES, duration: FRAMES / FPS,
     beatFrames: BEAT, barFrames: BAR, bpm: 60 * FPS / BEAT,
-    // Scene windows [start, end) in frames.
     scenes: {
       hook: [0, 112],      // the prompt as big type, pull back to the composer
-      plan: [112, 252],    // prompt → chat bubble, free plan card
-      files: [252, 364],   // the plan's file names become the tree; 9 files · 1,148 lines
-      code: [364, 476],    // macro on the server-side price line
-      nui: [476, 588],     // the resource's own NUI page, live
-      checks: [588, 784],  // five checks, accelerating, "No issues found"
+      files: [112, 252],   // prompt → chat bubble; the tree builds; 9 files · 1,148 lines
+      code: [252, 364],    // macro on the server-side price line
+      nui: [364, 476],     // the resource's own NUI page, live
+      checks: [476, 588],  // five checks, accelerating, "No issues found"
+      board: [588, 784],   // everything real in one frame, then through it into the mark
       end: [784, 900],     // mark, wordmark, URL, offer
     },
     act: {
-      typeStart: 0, typeEnd: 84,             // prompt finishes typing
-      pullBack: [40, 96],                    // macro → composer
-      send: 112,                             // Plan · free pressed — the filter opens
-      bubble: [112, 138],                    // the prompt moves into the thread
-      planOpen: 124,                         // the plan card grows out of the composer
-      planLines: [124, 132, 140, 148, 160],  // Files, Events, Config options, Dependencies, buttons
-      generatePress: 252,                    // drums in
-      fileLand: [264, 268, 272, 276, 280, 284, 289, 294, 299], // 9 rows land, counter steps with them
-      linesCount: [299, 318],
-      select: 326,                           // server/main.lua selected
-      codeIn: 364,                           // the row unfolds into the code panel
-      codePush: [376, 476],                  // a slow push that runs through the hold
-      priceMark: 396,                        // highlight under `local payout = fish.price * amount`
-      priceNote: 404,                        // "Price from a server-only config"
-      nuiIn: 476,
-      nuiLand: 496,                          // the price bar lands on the Mackerel row
-      nuiRows: [494, 502, 508, 514, 520],    // 5 fish rows (Mackerel first, under the bar)
-      checksIn: 588,
-      checks: [616, 636, 652, 664, 672],     // accelerating
-      clean: 682,
+      typeStart: 0, typeEnd: 84,
+      pullBack: [40, 96],
+      send: 112,                              // Generate · 8 credits pressed — the kick comes in
+      bubble: [112, 134],
+      fileLand: [128, 135, 142, 149, 156, 163, 170, 177, 184], // 9 rows, one every 16th (7 frames)
+      linesCount: [184, 204],
+      select: 214,                            // server/main.lua selected
+      codeIn: 252,                            // the row unfolds into the code panel
+      codePush: [264, 364],
+      priceMark: 276,
+      priceNote: 282,
+      nuiIn: 364,                             // the price bar leaves the code…
+      nuiLand: 384,                           // …and lands on the page's first price row
+      nuiRows: [382, 390, 396, 402, 408],
+      checksIn: 476,
+      checks: [500, 518, 532, 542, 549],      // accelerating
+      clean: 560,
+      boardIn: 588,                           // the checks panel pulls back into the board
+      boardTiles: [594, 602, 610, 618],       // tree, code, NUI page, request arrive
+      boardHead: 624,
       riser: [728, 784],
-      fly: [712, 784],                       // the square lifts off the pill and flies into the mark
-      logo: 784,                             // the drop
+      through: [752, 784],                    // the board blows past camera; the shield becomes the mark
+      logo: 784,                              // the drop
       url: 796,
       cta: 808,
     },
-    // Scene changes, each with its own transition sound (audio.js).
     transitions: [112, 252, 364, 476, 588, 784],
   };
   T.beats = [];

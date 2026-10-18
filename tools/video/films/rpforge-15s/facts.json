@@ -5,10 +5,11 @@
       "id": "category",
       "on_screen": [
         "RP Forge",
-        "AI FiveM Script Generator (frame 0 and the end card)"
+        "Build a FiveM script with AI (frame 0 to the press)",
+        "AI FiveM Script Generator (end card)"
       ],
-      "sentence": "<title>RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox</title>",
-      "source": "frontend-react/index.html:20 (also src/lib/seo.ts:108)",
+      "sentence": "<title>RP Forge — AI FiveM Script Generator for QBCore, ESX & Qbox</title> / <h1 className=\"chat-empty-title\">Build a FiveM script with AI</h1>",
+      "source": "frontend-react/index.html:20 (also src/lib/seo.ts:108); frontend-react/src/pages/ScriptForge.tsx:461 (the ScriptForge page's own heading)",
       "url": "https://www.rpforge.co/"
     },
     {
@@ -35,65 +36,31 @@
       "id": "ui_labels",
       "on_screen": [
         "Framework",
+        "QBCore",
+        "ESX",
+        "Qbox",
+        "Standalone",
         "Standard 1",
         "Advanced 4",
+        "Plan (switch off)",
         "Generate",
         "Convert",
-        "Fix",
-        "Edit"
+        "Fix"
       ],
       "sentence": "\"standard\": {... \"credits\": 1, \"label\": \"Standard\"}, \"advanced\": {... \"credits\": 4 ...}; the composer's mode toggle Generate / Convert / Fix; the plan card's Edit button",
-      "source": "backend/model_tiers.py:88-89; components/chat/Composer.tsx (mode toggle, 'Framework' label); components/chat/MessageList.tsx:223 (Edit)",
+      "source": "backend/model_tiers.py:88-89; components/FrameworkPicker.tsx:1 (QBCore, ESX, Qbox, Standalone; Standalone's mark drawn as in FrameworkPicker.tsx:36-50); components/chat/Composer.tsx (mode toggle, Framework label, Plan switch)",
       "url": "https://www.rpforge.co/scriptforge",
       "note": "The real composer shows a coin icon before each tier's number; the film shows the number alone."
     },
     {
       "id": "price_pro",
       "on_screen": [
-        "RPForge 2.0",
+        "RPForge 2.0 8",
         "Generate · 8 credits"
       ],
       "sentence": "\"pro\": {\"model\": \"claude-opus-5-5\", \"credits\": 8, \"label\": \"RPForge 2.0\", ...}",
-      "source": "backend/model_tiers.py:90 (the plan card's 'Generate · N credits' label: components/chat/MessageList.tsx generateLabel / Composer.tsx:200)",
+      "source": "backend/model_tiers.py:90; the composer's send label `${p.hasBuild ? 'Update' : 'Generate'} · ${creditsText(cost)}` (components/chat/Composer.tsx:200) with Plan off",
       "url": "https://www.rpforge.co/pricing"
-    },
-    {
-      "id": "plan_free",
-      "on_screen": [
-        "Plan it. Free.",
-        "Plan · free",
-        "Plan",
-        "Free · edit it or generate it",
-        "Plan view rebuilt from the delivered files"
-      ],
-      "sentence": "Plans are free. You only pay when you build or convert.",
-      "source": "frontend-react/src/lib/i18n.tsx:105 (labels: components/chat/Composer.tsx:199 'Plan · free', components/chat/MessageList.tsx:176 'Free · edit it or generate it')",
-      "url": "https://www.rpforge.co/scriptforge",
-      "note": "The caption under the plan card discloses the depiction (see depictions[0])."
-    },
-    {
-      "id": "plan_contents",
-      "on_screen": [
-        "Files:",
-        "Events:",
-        "Config options:",
-        "Dependencies:"
-      ],
-      "sentence": "Turn on Plan and you first get a free plan: the files, events, config options and dependencies the script will have.",
-      "source": "frontend-react/src/lib/landingPages.ts:274",
-      "url": "https://www.rpforge.co/qbcore-script-generator"
-    },
-    {
-      "id": "plan_lines",
-      "on_screen": [
-        "qb-fishingjob:server:rent, :sell, :returnBoat …",
-        "Config.Spots, Config.SkillCheck, ServerConfig.Fish …",
-        "qb-core, oxmysql, ox_lib, /onesync"
-      ],
-      "sentence": "CreateCallback('qb-fishingjob:server:rent' … 'sell' … 'returnBoat'; Config.Spots, Config.SkillCheck, ServerConfig.Fish; dependencies { 'qb-core', 'oxmysql', 'ox_lib', '/onesync' }",
-      "source": "benchmarks/results/2026-10-03-after-fixes/raw/qb-fishing-job/rpforge-2.0.final.txt (fxmanifest.lua, server/main.lua, config.lua, server/config.lua)",
-      "url": "https://www.rpforge.co/qbcore-script-generator",
-      "note": "The Events line names the resource's server callbacks (CreateCallback). The Dependencies line is the manifest's dependencies block in full."
     },
     {
       "id": "every_file",
@@ -169,7 +136,7 @@
         "Sell"
       ],
       "sentence": "fxmanifest, client, server, config and NUI files — not a snippet to finish yourself. / ServerConfig.MaxHold = 40; ServerConfig.Fish = { mackerel 30, seabass 55, tuna 120, swordfish 250, shark 450 } / NUI is FiveM's in-game browser UI layer: the page a resource shows over the game (ui_page 'html/index.html' in the run's fxmanifest.lua).",
-      "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua sends — SendNUIMessage({ action = 'open', mode = panelMode, data = panelData }) (client/main.lua line 35; raw file line 611), with panelMode 'market' and panelData = the server's buildMarket(cid) reply — for a character with nothing in the cooler (server/main.lua:225-237)",
+      "source": "frontend-react/src/pages/Home.tsx:39; the page is the run's html/index.html + style.css + script.js verbatim (nui/), opened with the message client/main.lua sends — SendNUIMessage({ action = 'open', mode = panelMode, data = panelData }) (client/main.lua line 35; raw file line 611), with panelMode 'market' and panelData = the server's buildMarket(cid) reply — for a character with nothing in the cooler (server/main.lua lines 99–111; raw file lines 225–237)",
       "url": "https://www.rpforge.co/",
       "note": "Rendered in Chromium, not in-game; Arial is not installed in the render container, so the page's Arial falls back to a metric-compatible sans."
     },
@@ -200,14 +167,24 @@
       "url": "https://www.rpforge.co/"
     },
     {
+      "id": "board",
+      "on_screen": [
+        "One description.",
+        "The whole resource."
+      ],
+      "sentence": "One description, sent with QBCore selected: / The whole resource",
+      "source": "frontend-react/src/lib/landingPages.ts:300 (the QBCore example's intro, about this exact prompt); frontend-react/src/pages/Home.tsx:39",
+      "url": "https://www.rpforge.co/qbcore-script-generator"
+    },
+    {
       "id": "free_credit",
       "on_screen": [
-        "Start with 1 free credit"
+        "1 free generation after email verification"
       ],
-      "sentence": "You get 1 free credit when you verify your email — enough for one Standard generation.",
-      "source": "frontend-react/src/lib/i18n.tsx:64; backend/main.py:92 SIGNUP_FREE_CREDITS = 1",
+      "sentence": "1 free generation after email verification · No subscription needed · Pack credits never expire",
+      "source": "frontend-react/src/lib/i18n.tsx:53 (home.hero.note, verbatim); backend/main.py:92 SIGNUP_FREE_CREDITS = 1",
       "url": "https://www.rpforge.co/pricing",
-      "note": "Paraphrase of the site's sentence; the condition (verify your email) is on the site, not in the film's 5 words."
+      "note": "Site copy verbatim. The free credit pays for one Standard generation (i18n.tsx:64), not the 8-credit RPForge 2.0 build shown; once per signup network (main._signup_ip_already_rewarded)."
     },
     {
       "id": "url",
@@ -225,11 +202,12 @@
     "No generation time: the real run took 457 s, so the film never implies seconds."
   ],
   "depictions": [
-    "The Plan step: the benchmark run sent the description straight to the RPForge 2.0 pipeline, without a plan. The plan card's four summary lines are the delivered resource's own files, callbacks, config keys and manifest dependencies, not a recorded planner answer, and it carries no other text.",
-    "The checks panel ticks its five stages one by one; the product shows them together when the build arrives. The results are the real report (qa/verify_report.json).",
-    "The NUI page is rendered in a browser with the payload the resource's own client code sends, not captured in-game.",
-    "The checks panel shows the current verification pipeline (backend/verify_pipeline.static_report) run on the 3 Oct output on 2026-10-18, not the report delivered on 3 Oct; the NUI wiring stage was added on 2026-10-04. The 3 Oct benchmark scored the same output 0 critical / 0 high / 0 medium / 0 low (scores.json).",
-    "The panel is restyled from the product's VerificationPanel: the 'Lint' stage is labelled 'Lua 5.4 compile' (its tool), the tools line is shortened, and the product's disclaimer ('they do not prove a script is secure') and retry note are left out. The film never says 'secure'.",
-    "The composer, plan card, file tree and checks panel are rebuilt in HTML from the product's own CSS and labels, not screen captures; the per-file line counts in the tree are not a product view."
+    "The run: the benchmark sent this description straight to the RPForge 2.0 pipeline on 2026-10-03 (no Plan step), so the composer is shown with Plan off and 'Generate · 8 credits'. It took 457 s with one correction retry; the film implies no time.",
+    "The composer, file tree and checks panel are rebuilt in HTML from the product's own CSS and labels, not screen captures; the tier pills show their number without the coin icon; the per-file line counts in the tree are not a product view.",
+    "9 files / 1,148 lines count what the model wrote; a delivered build also carries an auto-generated README.md (ai_generator._with_readme).",
+    "The checks panel shows the current verification pipeline (verify_pipeline.static_report) run on the 3 Oct output on 2026-10-18; the NUI wiring stage was added on 2026-10-04. The 3 Oct benchmark scored the same output 0 critical / 0 high / 0 medium / 0 low.",
+    "The panel is restyled from the product's VerificationPanel: 'Lint' is labelled 'Lua 5.4 compile' (its tool); the tools line is shortened (the note that selene is unavailable is dropped); the FXServer boot row (skipped) is not shown; the disclaimer ('they do not prove a script is secure') and the retry note are left out. The film never says 'secure'. It ticks the five stages one by one; the product shows them together.",
+    "The NUI page is rendered in Chromium with the payload the resource's own client code sends, not captured in-game (Arial falls back to a metric-compatible sans in the render container). Its dim Sell buttons are the page's own disabled state for an empty cooler.",
+    "The closing board shows the same real artifacts (the request, the tree, the code at line 372, the NUI page, the checks) as tiles at reduced size."
   ]
 }

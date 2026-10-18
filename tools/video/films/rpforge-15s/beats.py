@@ -27,7 +27,7 @@ def onsets(x, lo, hi, thresh, min_gap_s=0.09):
 
 music, sfx = load('out/kick.wav'), load('out/sfx-events.wav')
 kicks = onsets(music, 30, 120, 0.25)
-hits = onsets(sfx, 600, 6000, 0.12, 0.05)
+hits = onsets(sfx, 600, 6000, 0.05, 0.05)
 cues = json.load(open('out/cues.json'))
 def match(planned, found):
     rows = []
@@ -38,7 +38,7 @@ def match(planned, found):
     return rows
 k = match(cues['kicks'], kicks)
 a = T['act']
-events = sorted(set([a['send'], a['generatePress'], *a['fileLand'], a['priceMark'], *a['checks'], a['clean'], a['url'], a['cta']]))
+events = sorted(set([a['send'], *a['fileLand'], a['priceMark'], a['priceNote'], *a['nuiRows'], *a['checks'], a['clean'], a['url'], a['cta']]))
 e = match(events, hits)
 out = {
     'fps': FPS, 'frames': T['frames'], 'duration_s': T['duration'], 'bpm': round(T['bpm'], 3), 'beat_frames': T['beatFrames'],

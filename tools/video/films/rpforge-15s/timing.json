@@ -45,23 +45,23 @@
    0,
    112
   ],
-  "plan": [
+  "files": [
    112,
    252
   ],
-  "files": [
+  "code": [
    252,
    364
   ],
-  "code": [
+  "nui": [
    364,
    476
   ],
-  "nui": [
+  "checks": [
    476,
    588
   ],
-  "checks": [
+  "board": [
    588,
    784
   ],
@@ -80,64 +80,63 @@
   "send": 112,
   "bubble": [
    112,
-   138
+   134
   ],
-  "planOpen": 124,
-  "planLines": [
-   124,
-   132,
-   140,
-   148,
-   160
-  ],
-  "generatePress": 252,
   "fileLand": [
-   264,
-   268,
-   272,
-   276,
-   280,
-   284,
-   289,
-   294,
-   299
+   128,
+   135,
+   142,
+   149,
+   156,
+   163,
+   170,
+   177,
+   184
   ],
   "linesCount": [
-   299,
-   318
+   184,
+   204
   ],
-  "select": 326,
-  "codeIn": 364,
+  "select": 214,
+  "codeIn": 252,
   "codePush": [
-   376,
-   476
+   264,
+   364
   ],
-  "priceMark": 396,
-  "priceNote": 404,
-  "nuiIn": 476,
-  "nuiLand": 496,
+  "priceMark": 276,
+  "priceNote": 282,
+  "nuiIn": 364,
+  "nuiLand": 384,
   "nuiRows": [
-   494,
-   502,
-   508,
-   514,
-   520
+   382,
+   390,
+   396,
+   402,
+   408
   ],
-  "checksIn": 588,
+  "checksIn": 476,
   "checks": [
-   616,
-   636,
-   652,
-   664,
-   672
+   500,
+   518,
+   532,
+   542,
+   549
   ],
-  "clean": 682,
+  "clean": 560,
+  "boardIn": 588,
+  "boardTiles": [
+   594,
+   602,
+   610,
+   618
+  ],
+  "boardHead": 624,
   "riser": [
    728,
    784
   ],
-  "fly": [
-   712,
+  "through": [
+   752,
    784
   ],
   "logo": 784,
@@ -155,26 +154,6 @@
  "voice": null,
  "detected": {
   "kicks": [
-   {
-    "planned_frame": 0,
-    "detected_frame": 0.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 28,
-    "detected_frame": 27.84,
-    "off_frames": -0.16
-   },
-   {
-    "planned_frame": 56,
-    "detected_frame": 55.92,
-    "off_frames": -0.08
-   },
-   {
-    "planned_frame": 84,
-    "detected_frame": 84.0,
-    "off_frames": 0.0
-   },
    {
     "planned_frame": 112,
     "detected_frame": 111.84,
@@ -247,8 +226,8 @@
    },
    {
     "planned_frame": 504,
-    "detected_frame": 503.76,
-    "off_frames": -0.24
+    "detected_frame": 504.0,
+    "off_frames": 0.0
    },
    {
     "planned_frame": 532,
@@ -303,89 +282,114 @@
     "off_frames": -0.16
    },
    {
-    "planned_frame": 252,
-    "detected_frame": 252.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 264,
-    "detected_frame": 264.0,
-    "off_frames": 0.0
-   },
-   {
-    "planned_frame": 268,
-    "detected_frame": 267.84,
-    "off_frames": -0.16
-   },
-   {
-    "planned_frame": 272,
-    "detected_frame": 271.92,
+    "planned_frame": 128,
+    "detected_frame": 127.92,
     "off_frames": -0.08
    },
    {
-    "planned_frame": 276,
-    "detected_frame": 276.0,
-    "off_frames": 0.0
+    "planned_frame": 135,
+    "detected_frame": 134.88,
+    "off_frames": -0.12
    },
    {
-    "planned_frame": 280,
-    "detected_frame": 279.84,
+    "planned_frame": 142,
+    "detected_frame": 141.84,
     "off_frames": -0.16
    },
    {
-    "planned_frame": 284,
-    "detected_frame": 283.92,
-    "off_frames": -0.08
+    "planned_frame": 149,
+    "detected_frame": 149.04,
+    "off_frames": 0.04
    },
    {
-    "planned_frame": 289,
-    "detected_frame": 288.96,
+    "planned_frame": 156,
+    "detected_frame": 156.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 163,
+    "detected_frame": 162.96,
     "off_frames": -0.04
    },
    {
-    "planned_frame": 294,
-    "detected_frame": 294.0,
-    "off_frames": 0.0
+    "planned_frame": 170,
+    "detected_frame": 169.92,
+    "off_frames": -0.08
    },
    {
-    "planned_frame": 299,
-    "detected_frame": 298.8,
-    "off_frames": -0.2
+    "planned_frame": 177,
+    "detected_frame": 176.88,
+    "off_frames": -0.12
    },
    {
-    "planned_frame": 396,
-    "detected_frame": 395.76,
+    "planned_frame": 184,
+    "detected_frame": 183.84,
+    "off_frames": -0.16
+   },
+   {
+    "planned_frame": 276,
+    "detected_frame": 275.76,
     "off_frames": -0.24
    },
    {
-    "planned_frame": 616,
-    "detected_frame": 615.84,
-    "off_frames": -0.16
-   },
-   {
-    "planned_frame": 636,
-    "detected_frame": 636.0,
+    "planned_frame": 282,
+    "detected_frame": 282.0,
     "off_frames": 0.0
    },
    {
-    "planned_frame": 652,
-    "detected_frame": 651.84,
+    "planned_frame": 382,
+    "detected_frame": 381.84,
     "off_frames": -0.16
    },
    {
-    "planned_frame": 664,
-    "detected_frame": 663.84,
-    "off_frames": -0.16
-   },
-   {
-    "planned_frame": 672,
-    "detected_frame": 672.0,
+    "planned_frame": 390,
+    "detected_frame": 390.0,
     "off_frames": 0.0
    },
    {
-    "planned_frame": 682,
-    "detected_frame": 682.08,
-    "off_frames": 0.08
+    "planned_frame": 396,
+    "detected_frame": 396.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 402,
+    "detected_frame": 402.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 408,
+    "detected_frame": 408.0,
+    "off_frames": 0.0
+   },
+   {
+    "planned_frame": 500,
+    "detected_frame": 499.92,
+    "off_frames": -0.08
+   },
+   {
+    "planned_frame": 518,
+    "detected_frame": 517.92,
+    "off_frames": -0.08
+   },
+   {
+    "planned_frame": 532,
+    "detected_frame": 531.84,
+    "off_frames": -0.16
+   },
+   {
+    "planned_frame": 542,
+    "detected_frame": 541.92,
+    "off_frames": -0.08
+   },
+   {
+    "planned_frame": 549,
+    "detected_frame": 548.88,
+    "off_frames": -0.12
+   },
+   {
+    "planned_frame": 560,
+    "detected_frame": 559.92,
+    "off_frames": -0.08
    },
    {
     "planned_frame": 796,
