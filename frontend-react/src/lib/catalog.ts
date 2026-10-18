@@ -36,9 +36,10 @@ export interface SubscriptionPlan {
   options: PlanOption[];
 }
 
-/** What a Standard and an RPForge 2.0 generation cost (backend model_tiers.py). */
+/** What a generation costs on each model (backend model_tiers.py TIERS). */
 export interface TierCost { label: string; credits: number }
-export interface TierCosts { standard: TierCost; pro: TierCost }
+export interface TierCosts { standard: TierCost; advanced: TierCost; pro: TierCost }
+export const TIER_KEYS = ['standard', 'advanced', 'pro'] as const;
 
 export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
@@ -88,7 +89,7 @@ export function parseCatalog(value: unknown): Catalog {
     }
   });
   if (plan.options[plan.options.length - 1].credits !== plan.max_credits) throw new Error('Invalid credit catalog');
-  for (const key of ['standard', 'pro'] as const) {
+  for (const key of TIER_KEYS) {
     const tier = data.tiers?.[key];
     if (!tier || typeof tier.label !== 'string' || !tier.label || !isCents(tier.credits)) {
       throw new Error('Invalid credit catalog');
@@ -103,12 +104,12 @@ export function planOption(plan: SubscriptionPlan, credits: number): PlanOption 
   return plan.options[Math.min(plan.options.length - 1, Math.max(0, Number.isFinite(i) ? i : 0))];
 }
 
-/** "≈ 10 Standard or ≈ 1 RPForge 2.0 generations": what `credits` buys at the
- *  tier prices the server sent (never a number of our own). Rounded down — a
- *  generation is all or nothing. */
+/** "≈ 50 Standard, ≈ 12 Advanced or ≈ 6 RPForge 2.0 generations": what
+ *  `credits` buys on each model at the prices the server sent (never a number
+ *  of our own). Rounded down — a generation is all or nothing. */
 export function generationsText(credits: number, tiers: TierCosts): string {
-  const n = (t: TierCost) => Math.floor(credits / t.credits);
-  return `≈ ${n(tiers.standard)} ${tiers.standard.label} or ≈ ${n(tiers.pro)} ${tiers.pro.label} generations`;
+  const n = (t: TierCost) => `≈ ${Math.floor(credits / t.credits)} ${t.label}`;
+  return `${n(tiers.standard)}, ${n(tiers.advanced)} or ${n(tiers.pro)} generations`;
 }
 
 const PACK_FIELDS = ['credits', 'amount_cents', 'regular_cents', 'launch_cents', 'discount_pct', 'currency', 'label'] as const;
@@ -122,7 +123,7 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && a.promo.active === b.promo.active
     && Date.parse(a.promo.ends_at) === Date.parse(b.promo.ends_at)
     && samePlan(a.subscription, b.subscription)
-    && (['standard', 'pro'] as const).every((k) =>
+    && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);
 }
 

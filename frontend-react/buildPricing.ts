@@ -29,6 +29,7 @@ export interface BuildPlan {
 }
 export interface BuildTiers {
   standard: { label: string; credits: number };
+  advanced: { label: string; credits: number };
   pro: { label: string; credits: number };
 }
 export interface BuildPack {
@@ -117,7 +118,7 @@ export function planOptions(plan: PlanSource): BuildPlan['options'] {
   return out;
 }
 
-/** model_tiers.py's TIERS: the label and credit price of Standard and RPForge 2.0. */
+/** model_tiers.py's TIERS: the label and credit price of every model. */
 export function parseTiersPy(src: string): BuildTiers {
   const tier = (key: string) => {
     const line = new RegExp(`^\\s*"${key}"\\s*:\\s*\\{([^\\n]*)\\}`, 'm').exec(src)?.[1] ?? '';
@@ -126,7 +127,7 @@ export function parseTiersPy(src: string): BuildTiers {
     if (!Number.isSafeInteger(credits) || credits <= 0 || !label) throw new Error(`buildPricing: model_tiers.py TIERS lacks ${key}`);
     return { label, credits };
   };
-  return { standard: tier('standard'), pro: tier('pro') };
+  return { standard: tier('standard'), advanced: tier('advanced'), pro: tier('pro') };
 }
 
 /** "2026-10-02T12:00:00Z" — the backend's isoformat() with +00:00 as Z. A

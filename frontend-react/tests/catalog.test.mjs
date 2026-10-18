@@ -15,7 +15,7 @@ const valid = () => ({
   }])),
   promo: { ...PROMO },
   subscription: PLAN(),
-  tiers: { standard: { label: 'Standard', credits: 1 }, pro: { label: 'RPForge 2.0', credits: 8 } },
+  tiers: { standard: { label: 'Standard', credits: 1 }, advanced: { label: 'Advanced', credits: 4 }, pro: { label: 'RPForge 2.0', credits: 8 } },
 });
 
 // What GET /credits/packs returns for Starter either side of LAUNCH_PROMO_ENDS_AT
@@ -58,6 +58,7 @@ test('rejects a monthly plan or tier costs it cannot trust', () => {
     (c) => { delete c.tiers; },
     (c) => { c.tiers.pro.credits = 0; },
     (c) => { c.tiers.standard.label = ''; },
+    (c) => { delete c.tiers.advanced; },
   ];
   for (const change of breaks) {
     const data = valid();
@@ -108,6 +109,7 @@ test('any price the API quotes differently replaces the build-time catalog', () 
     plan: (c) => { c.subscription.options[3].amount_cents += 1; },
     carry: (c) => { c.subscription.carry_over_pct = 40; },
     tier: (c) => { c.tiers.pro.credits = 9; },
+    advanced: (c) => { c.tiers.advanced.credits = 5; },
     launch: (c) => { c.starter.launch_cents = 299; c.starter.discount_pct = 40; },
     credits: (c) => { c.starter.credits = 12; },
     currency: (c) => { c.starter.currency = 'usd'; },

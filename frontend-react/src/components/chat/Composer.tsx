@@ -5,6 +5,7 @@ import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
+import { tierTitle } from '../../lib/tierStrengths';
 import {
   FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
   readFixZip, sizeText, type FixSource,
@@ -511,7 +512,7 @@ export default function Composer(p: Props) {
                   key={key}
                   type="button"
                   aria-pressed={p.tier === key}
-                  title={p.tiers?.[key] ? `${p.tiers[key].label} · ${creditsText(p.tiers[key].credits)} per message` : undefined}
+                  title={p.tiers?.[key] ? tierTitle(key, p.tiers[key].label, creditsText(p.tiers[key].credits)) : undefined}
                   onClick={() => p.onTier(key)}
                 >
                   {p.tiers?.[key]?.label ?? key}

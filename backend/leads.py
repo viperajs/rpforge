@@ -318,6 +318,8 @@ class Facts:
     monthly_from: str                # "€7.00"
     monthly_min_credits: int
     standard_credits: int
+    advanced_credits: int
+    advanced_label: str
     pro_credits: int
     pro_label: str
     operator: str = ""               # LEGAL_OPERATOR / LEGAL_ADDRESS, when set
@@ -360,8 +362,9 @@ def compose(kind: str, f: Facts, links: dict) -> "tuple[str, str]":
             f"- Credit packs: {packs}. Pack credits never expire.\n"
             f"- Monthly plan: from {f.monthly_min_credits} credits for {f.monthly_from} a month. "
             "Unused credits carry over for one month, up to half the plan. Cancel any time in your account.\n"
-            f"- A Standard script costs {f.standard_credits} credit"
-            f"{'' if f.standard_credits == 1 else 's'}, {f.pro_label} costs {f.pro_credits}. "
+            f"- A script costs {f.standard_credits} credit{'' if f.standard_credits == 1 else 's'} on Standard "
+            f"(smaller scripts), {f.advanced_credits} on {f.advanced_label} (multi-file resources with a UI) "
+            f"and {f.pro_credits} on {f.pro_label} (big systems). "
             "Planning a script is free and failed builds are not charged.\n\n"
             f"Pricing: {f.site}/pricing"
             + _footer(f, links["unsubscribe"], "You're getting this because you asked for RPForge updates.")

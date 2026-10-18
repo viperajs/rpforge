@@ -14,7 +14,7 @@ import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
 import {
-  formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS,
+  formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
   type PackKey, type Catalog, type PromoStatus,
 } from '../lib/catalog';
 import { useT } from '../lib/i18n';
@@ -22,6 +22,7 @@ import { reportPricingView } from '../lib/leadsApi';
 import { trackEvent } from '../lib/presence';
 import { creditsText, useTiers } from '../lib/scriptforge';
 import { isLive, type SubscriptionInfo } from '../lib/subscription';
+import { TIER_STRENGTHS } from '../lib/tierStrengths';
 import { getSubscription, startSubscriptionCheckout, subscriptionCheckoutStatus } from '../lib/subscriptionApi';
 
 interface PurchaseStatus {
@@ -339,6 +340,23 @@ export default function Pricing() {
         </div>
         {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
         <p className="mt-6 text-center text-sm text-muted">Every pack and plan works with every model and the Converter. Subscription credits are spent before pack credits.</p>
+
+        <section aria-labelledby="models-title" className="mt-10">
+          <h2 id="models-title" className="h-card">Which model for which script</h2>
+          <p className="mt-1 text-sm text-muted">You pick the model per message in ScriptForge; its price is on the button.</p>
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            {TIER_KEYS.map((key) => (
+              <div key={key} className="card-quiet !p-5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-display font-semibold">{catalog.tiers[key].label}</span>
+                  <span className="text-sm tabular-nums text-muted">{creditsText(catalog.tiers[key].credits)}</span>
+                </div>
+                <p className="mt-2 text-sm font-semibold text-ink">{TIER_STRENGTHS[key].bestFor}</p>
+                <p className="mt-1 text-sm text-muted">{TIER_STRENGTHS[key].examples}</p>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {selected && (selectedPack || selectedPlan) && (
           <div id="purchase-review" className="card scroll-mt-24 mx-auto mt-8 max-w-2xl">

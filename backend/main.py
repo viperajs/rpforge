@@ -3251,10 +3251,11 @@ async def credit_packs():
     `amount_cents` is what checkout charges right now (launch or regular — the
     server decides); `promo.ends_at` drives the page's display-only countdown.
     `subscription` carries every monthly plan size already priced, and `tiers`
-    what a Standard and an RPForge 2.0 generation cost, so the page can say
-    how many generations a pack or a plan buys without a number of its own."""
+    what a Standard, an Advanced and an RPForge 2.0 generation cost, so the page
+    can say how many generations a pack or a plan buys without a number of its own."""
     return {**pricing_catalog(), "tiers": {
-        key: {"label": TIERS[key]["label"], "credits": TIERS[key]["credits"]} for key in ("standard", "pro")}}
+        key: {"label": TIERS[key]["label"], "credits": TIERS[key]["credits"]}
+        for key in ("standard", "advanced", "pro")}}
 
 
 @app.get("/credits/launch-bonus", tags=["credits"])
@@ -4181,6 +4182,8 @@ def _lead_facts() -> leads.Facts:
         monthly_from=euro(subscription_price_cents(SUBSCRIPTION_PLAN["min_credits"])),
         monthly_min_credits=SUBSCRIPTION_PLAN["min_credits"],
         standard_credits=TIERS["standard"]["credits"],
+        advanced_credits=TIERS["advanced"]["credits"],
+        advanced_label=TIERS["advanced"]["label"],
         pro_credits=TIERS["pro"]["credits"],
         pro_label=TIERS["pro"]["label"],
         operator=operator,

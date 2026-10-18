@@ -66,6 +66,7 @@ test('a pricing.py it cannot read fails the build instead of guessing', () => {
   assert.throws(() => parsePricingPy(PRICING_PY.replace(/"step": \d+,/, '')), /step/);
   assert.throws(() => parsePricingPy(PRICING_PY.replace(/"rates": \(.*\),/, '"rates": (),')), /rates/);
   assert.throws(() => parseTiersPy(TIERS_PY.replace(/"pro":\s*\{/, '"pro_": {')), /pro/);
+  assert.throws(() => parseTiersPy(TIERS_PY.replace(/"advanced":\s*\{/, '"advanced_": {')), /advanced/);
 });
 
 test("the monthly plan's grid and prices as pricing.py sets them", () => {
@@ -85,12 +86,13 @@ test("the monthly plan's grid and prices as pricing.py sets them", () => {
 
 test('the tier costs come from model_tiers.py', () => {
   const match = (key) => new RegExp(`"${key}":\\s*\\{[^\\n]*"credits": ${TIERS[key].credits}, "label": "${TIERS[key].label}"`);
-  assert.match(TIERS_PY, match('standard'));
-  assert.match(TIERS_PY, match('pro'));
-  assert.equal(generationsText(10, TIERS),
-    `≈ ${Math.floor(10 / TIERS.standard.credits)} ${TIERS.standard.label} or ≈ ${Math.floor(10 / TIERS.pro.credits)} ${TIERS.pro.label} generations`);
-  assert.equal(generationsText(20, { standard: { label: 'Standard', credits: 1 }, pro: { label: 'RPForge 2.0', credits: 8 } }),
-    '≈ 20 Standard or ≈ 2 RPForge 2.0 generations');
-  assert.equal(generationsText(7, { standard: { label: 'S', credits: 2 }, pro: { label: 'P', credits: 8 } }),
-    '≈ 3 S or ≈ 0 P generations', 'rounded down: a generation is all or nothing');
+  for (const key of ['standard', 'advanced', 'pro']) assert.match(TIERS_PY, match(key));
+  const n = (t) => `≈ ${Math.floor(50 / t.credits)} ${t.label}`;
+  assert.equal(generationsText(50, TIERS), `${n(TIERS.standard)}, ${n(TIERS.advanced)} or ${n(TIERS.pro)} generations`);
+  const today = { standard: { label: 'Standard', credits: 1 }, advanced: { label: 'Advanced', credits: 4 },
+    pro: { label: 'RPForge 2.0', credits: 8 } };
+  assert.equal(generationsText(10, today), '≈ 10 Standard, ≈ 2 Advanced or ≈ 1 RPForge 2.0 generations');
+  assert.equal(generationsText(50, today), '≈ 50 Standard, ≈ 12 Advanced or ≈ 6 RPForge 2.0 generations');
+  assert.equal(generationsText(7, { standard: { label: 'S', credits: 2 }, advanced: { label: 'A', credits: 4 },
+    pro: { label: 'P', credits: 8 } }), '≈ 3 S, ≈ 1 A or ≈ 0 P generations', 'rounded down: a generation is all or nothing');
 });

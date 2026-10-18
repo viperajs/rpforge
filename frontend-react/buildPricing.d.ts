@@ -16,6 +16,10 @@ export interface BuildTiers {
         label: string;
         credits: number;
     };
+    advanced: {
+        label: string;
+        credits: number;
+    };
     pro: {
         label: string;
         credits: number;
@@ -64,7 +68,7 @@ export declare function parsePricingPy(src: string): PricingSource;
 /** pricing.subscription_options(): every plan size, priced by the last bracket
  *  its credits reach (subscription_rate_cents). */
 export declare function planOptions(plan: PlanSource): BuildPlan['options'];
-/** model_tiers.py's TIERS: the label and credit price of Standard and RPForge 2.0. */
+/** model_tiers.py's TIERS: the label and credit price of every model. */
 export declare function parseTiersPy(src: string): BuildTiers;
 /** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
  * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the

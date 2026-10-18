@@ -134,8 +134,10 @@ class SubscriptionPriceTest(unittest.TestCase):
         tiers = TestClient(main.app).get("/credits/packs").json()["tiers"]
         self.assertEqual(tiers["standard"], {"label": model_tiers.TIERS["standard"]["label"],
                                              "credits": model_tiers.TIERS["standard"]["credits"]})
-        self.assertEqual(tiers["pro"], {"label": model_tiers.TIERS["pro"]["label"],
-                                        "credits": model_tiers.TIERS["pro"]["credits"]})
+        self.assertEqual(set(tiers), {"standard", "advanced", "pro"})
+        for key in tiers:
+            self.assertEqual(tiers[key], {"label": model_tiers.TIERS[key]["label"],
+                                          "credits": model_tiers.TIERS[key]["credits"]})
 
 
 class DiscountTest(unittest.TestCase):
