@@ -10,8 +10,8 @@ was invented for the film.
 | Ground | `#07070b` | Every frame; a 72 px grid at 2.8 % white drifts with the camera so moves read. |
 | Surface | `#0d0d13` / `#13131a` / `#1c1c26`, composer `#101017`, lines at 7–12 % white | Cards, panels, chips. |
 | Text | `#f0f0f5` (headlines `#fff`) | Headlines, UI labels. |
-| Muted | `#a1a1aa` | Secondary text, the call-to-action sentence (≥ 7:1 on the ground). |
-| Accent | `#f97316` → `#fb923c`; wordmark gradient `#f97316 → #ef4444` | The carrier block, buttons, the mark, "Free.", keywords in code. |
+| Muted | `#a1a1aa` (labels lifted to `#c4c4cc`) | Secondary text (≥ 7:1 on the ground). |
+| Accent | `#f97316` → `#fb923c`; wordmark gradient `#f97316 → #ef4444` | Buttons (with `#1a0b02` text, ≈7:1 — the product's white-on-orange measured 2.6–2.9:1), the mark, highlights, keywords in code. |
 | OK | `#34d399` / `#6ee7b7` | Passed checks only. |
 
 The framework logos (QBCore, ESX, Qbox) and the file-type dots keep their own colours, small. Light: one soft
@@ -19,7 +19,7 @@ orange pool (≤ 13 % alpha) follows the active component, plus a vignette. No o
 
 ## Type (local woff2 from `tools/video/bin/fonts`)
 
-- **Outfit 900**, −3.5 % tracking: headlines, 96–148 px, masked line by line.
+- **Outfit 900**, −2 % tracking (opened from −3.5 % after critics saw letters touching): headlines, 80–124 px.
 - **Outfit 800**: the "9 files" counter (230–320 px) and the wordmark.
 - **Inter 400–600**: UI text, 20–30 px.
 - **JetBrains Mono 400–600**: file names, code, labels.
@@ -28,16 +28,17 @@ orange pool (≤ 13 % alpha) follows the active component, plus a vignette. No o
 
 - **Arrive slowly, leave fast.** Entries: `outExpo` / `outQuint` over 18–34 frames, or a damped spring
   (2–3 Hz, ζ 0.45–0.72). Exits: `inCubic` over 10–22 frames, with directional blur on the way out.
-- **Words** rise out of a mask with a 3-frame stagger and leave upwards with a 1.5-frame stagger.
-- **The carrier** (one orange block) flies on arcs with squash on take-off and landing and stretch in flight.
-  It's always a measured screen rect, so every handoff lands on the pixels of what it replaces.
-- **Anticipation:** buttons inhale (scaleX +5 %, scaleY −10 %) for 12–14 frames before the hit.
+- **Words** rise out of a mask with a 3-frame stagger and leave upwards with a 1.5-frame stagger; the checks headline instead punches in one word per check; the file count rolls like an odometer.
+- **Handoffs are made of content**, measured as screen rects so they land on the pixels they replace: the prompt
+  becomes the chat bubble; the selected row opens into the code panel (the code revealed inside it); the price
+  line's highlight flies onto the NUI's first price row; the checks card shrinks into the board; the camera flies
+  through the board into the mark.
+- **Anticipation:** the Generate button goes down to 0.92 and 22 % darker over 8 frames, contact on the beat, then pops back with a ring; the controls step back first.
 - **Holds breathe:** noise drift of ±3 px, slow pushes of 3–5 %, a glow pulse on the beats in the end card.
 - **Motion blur:** an SVG Gaussian per axis, set from each moving element's velocity (a 180° shutter).
 - **Every value is a function of the frame number** (`render(t)`); no CSS animations, timers or randomness.
 
 ## Style frames
 
-Rendered in code from `scene.html` (`node render.js <fmt> qa/sf.png --still <frames>`):
-`qa/style-frame-1-describe.png` (f 0), `qa/style-frame-2-files.png` (f 470), `qa/style-frame-3-checks.png` (f 690),
-plus the 9:16 versions `qa/style-frame-*-tall.png`.
+From the final render (`out/rpforge-15s-*-r6.mp4`): `qa/style-frame-1-hook.png` (f 0), `qa/style-frame-2-code.png`
+(f 330), `qa/style-frame-3-board.png` (f 700) and the 9:16 `qa/style-frame-*-tall.png`.
