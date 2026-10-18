@@ -1,0 +1,407 @@
+<!doctype html>
+<!--
+  RP Forge short "Your script broke" — 1080x1920, 15 s, rendered frame by frame by ../frames.js.
+
+  Every element is a pure function of t (see promo.html). 120 bpm: one beat =
+  0.5 s; every cut and its glitch sit on a beat. Frame 0 is already mid-action.
+
+  Timeline (seconds):
+    0.0–0.5   HOOK     console flooding red, shake, "YOUR SCRIPT BROKE." + "AGAIN."
+    0.5–3.0   TYPE     black, blinking cursor, one sentence typed, a click per key
+    3.0–8.0   BUILD    Lua builds up line by line, a cut per file, push-in; ESX / QBCore / Qbox
+    8.0–11.0  SPLIT    6 hours by hand vs ~2 minutes with RP Forge
+    11.0–12.5 GREEN    the same console, now "Started resource police_job"
+    12.5–15.0 END      logo, "Stop debugging. Start building.", rpforge.co
+
+  "~2 minutes": benchmarks/results/2026-10-03*/scores.json, Standard tier,
+  76–126 s per run (median 112–116 s). Don't put a shorter time on screen.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+:root{--bg:#050607;--green:#39ff88;--green-dim:rgba(57,255,136,.14);--red:#ff3b4a;--red-dim:rgba(255,59,74,.14);--text:#f0f0f5;--muted:#8a8f98;--panel:#0b0d10;--line:rgba(255,255,255,.08)}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:var(--bg)}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:var(--text)}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+#stage{position:absolute;inset:0}
+
+/* console (hook and the green return) */
+.console{left:-6px;right:-6px;top:0;font-size:25px;line-height:1.55;white-space:pre;padding:0 26px}
+#hook{background:#0d0204}
+#hookCon{color:var(--red)}
+#hookCon .dim{color:#7a2a2a}#hookCon .warn{color:#f59e0b}
+#hookShade{inset:0;background:radial-gradient(75% 50% at 50% 50%,rgba(13,2,4,.35) 0%,rgba(13,2,4,.92) 80%)}
+.slam{left:0;right:0;text-align:center;font-size:136px;text-shadow:0 10px 50px rgba(0,0,0,.9)}
+.slam .r,.slam .g{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .r{color:var(--red)}.slam .g{color:var(--green)}
+#again{left:0;right:0;text-align:center}
+#again span{display:inline-block;background:var(--red);color:#fff;padding:10px 46px 18px;border-radius:14px;font-family:Outfit;font-weight:900;font-size:150px;letter-spacing:-.03em}
+#flash{inset:0;background:var(--red);mix-blend-mode:screen}
+
+/* type */
+#type{background:#000}
+#tLabel{left:90px;top:770px;font-size:28px;color:rgba(57,255,136,.55);letter-spacing:.12em;text-transform:uppercase}
+#tText{left:80px;right:80px;top:830px;font-size:70px;line-height:1.35;color:var(--text);white-space:pre-wrap}
+#tText .p{color:var(--green)}
+.cur{display:inline-block;width:38px;height:76px;background:var(--green);vertical-align:-12px;margin-left:4px}
+#tEnter{left:90px;top:1110px;font-size:30px;color:var(--green)}
+
+/* build */
+#build{background:var(--bg)}
+#bHead{left:60px;right:60px;top:250px;display:flex;align-items:center;gap:22px;font-size:32px;color:var(--muted)}
+#bHead b{color:var(--text);font-family:Outfit;font-weight:800;font-size:44px}
+#bDot{width:20px;height:20px;border-radius:50%;background:var(--green)}
+#bCount{margin-left:auto;font-family:"JetBrains Mono",monospace;color:var(--green)}
+#panel{left:40px;width:790px;top:350px;height:1200px;background:var(--panel);border:2px solid var(--line);border-radius:28px;overflow:hidden}
+#tab{height:78px;display:flex;align-items:center;gap:14px;padding:0 28px;border-bottom:2px solid var(--line);font-size:28px;color:var(--text)}
+#tab i{width:14px;height:14px;border-radius:50%;background:var(--green);display:block}
+#codeBody{padding:24px 24px;font-size:21px;line-height:1.75;white-space:pre}
+.ln{display:block}
+.k{color:#ff79c6}.s{color:var(--green)}.f{color:#7dd3fc}.c{color:#4b5563}.n{color:#fdba74}
+#fileList{padding:30px 30px}
+.fl{display:flex;align-items:center;gap:20px;height:84px;font-size:32px}
+.fl .ck{width:44px;height:44px;border-radius:50%;background:var(--green-dim);border:2px solid rgba(57,255,136,.5);display:flex;align-items:center;justify-content:center}
+#compiled{left:40px;width:790px;top:1600px;text-align:center}
+#compiled span{display:inline-flex;align-items:center;gap:14px;border:3px solid var(--green);color:var(--green);border-radius:16px;padding:14px 30px;
+  font-family:Outfit;font-weight:900;font-size:44px;letter-spacing:.06em}
+.tag{left:846px;width:180px;text-align:center;border-radius:18px;padding:18px 0;font-family:Outfit;font-weight:900;font-size:40px;letter-spacing:.01em;
+  border:3px solid var(--green);color:var(--green);background:rgba(57,255,136,.08)}
+
+/* split */
+#split{background:var(--bg)}
+.half{top:0;bottom:0;width:540px;overflow:hidden}
+#left{left:0;background:linear-gradient(180deg,#140406,#0a0203)}
+#right{left:540px;background:linear-gradient(180deg,#03140a,#020a05)}
+#divider{left:536px;width:8px;top:0;bottom:0;background:#000}
+.big{left:0;right:0;text-align:center;font-family:Outfit;font-weight:900;letter-spacing:-.04em;line-height:.9}
+.unit{left:0;right:0;text-align:center;font-family:Outfit;font-weight:900;font-size:82px;letter-spacing:.02em}
+.sub{left:0;right:0;text-align:center;font-size:40px;font-weight:600}
+#xmark{inset:0}
+
+/* green console */
+#green{background:#020a05}
+#greenCon{color:rgba(57,255,136,.55)}
+#greenCon .hi{color:var(--green);background:rgba(57,255,136,.12)}
+#greenShade{inset:0;background:radial-gradient(75% 50% at 50% 50%,rgba(2,10,5,.3) 0%,rgba(2,10,5,.9) 80%)}
+#started{left:0;right:0;text-align:center;font-size:132px;color:var(--green)}
+#startedLine{left:0;right:0;text-align:center}
+#startedLine span{display:inline-block;background:#000;border:2px solid rgba(57,255,136,.5);color:var(--green);border-radius:14px;padding:16px 26px;font-size:30px}
+
+/* end */
+#end{background:var(--bg)}
+#logo{width:360px;height:360px;left:360px;top:440px;mix-blend-mode:lighten;filter:contrast(1.14) saturate(1.1)}
+#e1{top:880px;font-size:120px}
+#e2{top:1010px;font-size:120px;color:var(--green)}
+#url{left:0;right:0;top:1290px;text-align:center}
+#url span{display:inline-block;border:3px solid var(--green);color:var(--green);border-radius:22px;padding:24px 56px;font-family:Outfit;font-weight:800;font-size:58px}
+
+/* glitch overlay */
+#glitch{inset:0;pointer-events:none}
+.gb{position:absolute;left:0;right:0;mix-blend-mode:screen}
+#scan{inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 2px,transparent 2px 5px)}
+</style>
+
+<div id="stage">
+<!-- HOOK -->
+<div class="scene" id="hook">
+  <div class="abs mono console" id="hookCon"></div>
+  <div class="abs" id="hookShade"></div>
+  <div class="abs display slam" id="s1" style="top:640px"></div>
+  <div class="abs" id="again" style="top:1000px"><span>AGAIN.</span></div>
+  <div class="abs" id="flash"></div>
+</div>
+
+<!-- TYPE -->
+<div class="scene" id="type">
+  <div class="abs mono" id="tLabel">describe your script</div>
+  <div class="abs mono" id="tText"></div>
+  <div class="abs mono" id="tEnter">↵ sent</div>
+</div>
+
+<!-- BUILD -->
+<div class="scene" id="build">
+  <div id="push" class="scene">
+    <div class="abs" id="bHead"><div id="bDot"></div><b>RPForge</b><span>writing police_job</span><span id="bCount"></span></div>
+    <div class="abs" id="panel">
+      <div id="tab"><i></i><span class="mono" id="tabName"></span></div>
+      <div id="codeBody" class="mono"></div>
+      <div id="fileList" class="mono"></div>
+    </div>
+    <div class="abs" id="compiled"><span>COMPILED · CHECKED</span></div>
+    <div class="abs tag" id="tg1" style="top:520px">ESX</div>
+    <div class="abs tag" id="tg2" style="top:640px">QBCore</div>
+    <div class="abs tag" id="tg3" style="top:760px">Qbox</div>
+  </div>
+</div>
+
+<!-- SPLIT -->
+<div class="scene" id="split">
+  <div class="abs half" id="left">
+    <svg class="abs" id="clock" style="left:150px;top:470px" width="240" height="240" viewBox="0 0 240 240">
+      <circle cx="120" cy="120" r="104" fill="none" stroke="#ff3b4a" stroke-width="12"/>
+      <line id="hHand" x1="120" y1="120" x2="120" y2="66" stroke="#ff3b4a" stroke-width="14" stroke-linecap="round"/>
+      <line id="mHand" x1="120" y1="120" x2="120" y2="38" stroke="#f0f0f5" stroke-width="9" stroke-linecap="round"/>
+      <circle cx="120" cy="120" r="12" fill="#ff3b4a"/>
+    </svg>
+    <div class="abs big" id="lNum" style="top:780px;font-size:300px;color:#ff3b4a">6</div>
+    <div class="abs unit" id="lUnit" style="top:1060px;color:#ff3b4a">HOURS</div>
+    <div class="abs sub" id="lSub" style="top:1170px;color:#f0f0f5">by hand</div>
+    <svg class="abs" id="xmark" viewBox="0 0 540 1920"><path id="xp1" d="M90 700 L450 1300" stroke="#ff3b4a" stroke-width="22" stroke-linecap="round" fill="none"/><path id="xp2" d="M450 700 L90 1300" stroke="#ff3b4a" stroke-width="22" stroke-linecap="round" fill="none"/></svg>
+  </div>
+  <div class="abs half" id="right">
+    <svg class="abs" id="check" style="left:150px;top:470px" width="240" height="240" viewBox="0 0 240 240">
+      <circle cx="120" cy="120" r="104" fill="rgba(57,255,136,.1)" stroke="#39ff88" stroke-width="12"/>
+      <path id="ckPath" d="M70 124 L106 160 L174 88" fill="none" stroke="#39ff88" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="abs big" id="rNum" style="top:780px;font-size:300px;color:#39ff88">~2</div>
+    <div class="abs unit" id="rUnit" style="top:1060px;color:#39ff88">MINUTES</div>
+    <div class="abs sub" id="rSub" style="top:1170px;color:#f0f0f5">with RPForge</div>
+  </div>
+  <div class="abs" id="divider"></div>
+</div>
+
+<!-- GREEN -->
+<div class="scene" id="green">
+  <div class="abs mono console" id="greenCon"></div>
+  <div class="abs" id="greenShade"></div>
+  <div class="abs display" id="started" style="top:700px">RESOURCE<br>STARTED.</div>
+  <div class="abs mono" id="startedLine" style="top:1000px"><span>[ resources] Started resource police_job</span></div>
+</div>
+
+<!-- END -->
+<div class="scene" id="end">
+  <img class="abs" id="logo" src="../../../frontend-react/public/icon-512.png">
+  <div class="abs center display" id="e1">Stop debugging.</div>
+  <div class="abs center display" id="e2">Start building.</div>
+  <div class="abs" id="url"><span>rpforge.co</span></div>
+</div>
+</div>
+
+<div class="abs" id="glitch"><div id="bands"></div><div class="abs" id="scan"></div></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 15, fps: 30 };
+
+// ---------- HOOK console ----------
+const ERR = [
+  ["SCRIPT ERROR: @police_job/server/main.lua:42: attempt to index a nil value (global 'QBCore')", ''],
+  ['> handler (@police_job/server/main.lua:42)', 'dim'],
+  ["[   script:police_job] Error loading script server/main.lua in resource police_job", ''],
+  ["Couldn't start resource police_job.", 'warn'],
+  ["SCRIPT ERROR: attempt to call a nil value (field 'GetPlayerFromId')", ''],
+  ['Warning: could not find file `client/cuffs.lua` (defined in fxmanifest.lua)', 'warn'],
+  ['> fn (@police_job/client/garage.lua:17)', 'dim'],
+  ["SCRIPT ERROR: @police_job/client/garage.lua:88: bad argument #1 to 'SpawnVehicle'", ''],
+  ["[ citizen-server-impl] Couldn't load resource police_job.", 'warn'],
+  ["SCRIPT ERROR: attempt to index a nil value (local 'Player')", ''],
+];
+$('hookCon').innerHTML = Array.from({ length: 160 }, (_, i) => { const [s, c] = ERR[(i * 7) % ERR.length]; return `<div class="${c}">${esc(s)}</div>`; }).join('');
+$('s1').innerHTML = ['r', 'g', ''].map(c => `<span class="${c}"${c ? '' : ' style="position:relative"'}>YOUR SCRIPT<br>BROKE.</span>`).join('');
+
+// ---------- GREEN console: the same server, starting cleanly ----------
+const OK = [
+  '[ c-scripting-core] Creating script environments for qb-core', '[ resources] Started resource qb-core',
+  '[ c-scripting-core] Creating script environments for oxmysql', '[ resources] Started resource oxmysql',
+  '[ c-scripting-core] Creating script environments for police_job',
+  '[ resources] Started resource police_job', '[ citizen-server-impl] Server started',
+];
+$('greenCon').innerHTML = Array.from({ length: 90 }, (_, i) => {
+  const s = OK[i % OK.length]; return `<div class="${s.endsWith('police_job') && s.includes('Started') ? 'hi' : ''}">${esc(s)}</div>`;
+}).join('');
+
+// ---------- TYPE ----------
+const SENTENCE = 'make a police job with cuffs and a garage';
+const TYPE_A = 0.9, TYPE_B = 2.5, ENTER_T = 2.75;
+const keyT = i => TYPE_A + (TYPE_B - TYPE_A) * i / SENTENCE.length;
+
+// ---------- BUILD: one file per beat-pair, Lua tokenised per line ----------
+const FILES = [
+  ['fxmanifest.lua', [
+    [['k', 'fx_version'], ['s', " 'cerulean'"]], [['k', 'game'], ['s', " 'gta5'"]], [['k', 'lua54'], ['s', " 'yes'"]], [],
+    [['k', 'shared_script'], ['s', " 'config.lua'"]],
+    [['k', 'client_scripts'], ['', ' { '], ['s', "'client/cuffs.lua'"], ['', ', '], ['s', "'client/garage.lua'"], ['', ' }']],
+    [['k', 'server_script'], ['s', " 'server/main.lua'"]], [['k', 'dependency'], ['s', " 'qb-core'"]],
+  ]],
+  ['config.lua', [
+    [['', 'Config = {}']], [],
+    [['', 'Config.Job = '], ['s', "'police'"]], [['', 'Config.CuffDistance = '], ['n', '2.0']], [],
+    [['', 'Config.Garage = {']],
+    [['', '    coords = '], ['f', 'vec4'], ['', '('], ['n', '454.6, -1017.4, 28.4, 90.0'], ['', '),']],
+    [['', '    vehicles = { '], ['s', "'police'"], ['', ', '], ['s', "'police2'"], ['', ', '], ['s', "'police3'"], ['', ' },']],
+    [['', '}']],
+  ]],
+  ['server/main.lua', [
+    [['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()']], [],
+    [['f', 'RegisterNetEvent'], ['', '('], ['s', "'police_job:cuff'"], ['', ', '], ['k', 'function'], ['', '(target)']],
+    [['', '    '], ['k', 'local'], ['', ' Player = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(source)']],
+    [['', '    '], ['k', 'if not'], ['', ' Player '], ['k', 'then return end']],
+    [['', '    '], ['k', 'local'], ['', ' job = Player.PlayerData.job']],
+    [['', '    '], ['k', 'if'], ['', ' job.name ~= Config.Job '], ['k', 'then return end']],
+    [['', '    '], ['k', 'if not'], ['', ' job.onduty '], ['k', 'then return end']],
+    [['', '    '], ['k', 'local'], ['', ' a = '], ['f', 'GetEntityCoords'], ['', '('], ['f', 'GetPlayerPed'], ['', '(source))']],
+    [['', '    '], ['k', 'local'], ['', ' b = '], ['f', 'GetEntityCoords'], ['', '('], ['f', 'GetPlayerPed'], ['', '(target))']],
+    [['', '    '], ['k', 'if'], ['', ' #(a - b) > Config.CuffDistance '], ['k', 'then return end']],
+    [['', '    '], ['f', 'TriggerClientEvent'], ['', '('], ['s', "'police_job:cuffed'"], ['', ', target)']],
+    [['k', 'end'], ['', ')']],
+  ]],
+  ['client/garage.lua', [
+    [['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()']], [],
+    [['k', 'local function'], ['', ' '], ['f', 'takeOut'], ['', '(model)']],
+    [['', '    '], ['k', 'local'], ['', ' g = Config.Garage.coords']],
+    [['', '    QBCore.Functions.'], ['f', 'SpawnVehicle'], ['', '(model, '], ['k', 'function'], ['', '(veh)']],
+    [['', '        '], ['f', 'SetEntityHeading'], ['', '(veh, g.w)']],
+    [['', '        '], ['f', 'TaskWarpPedIntoVehicle'], ['', '('], ['f', 'PlayerPedId'], ['', '(), veh, '], ['n', '-1'], ['', ')']],
+    [['', '        '], ['f', 'TriggerEvent'], ['', '('], ['s', "'vehiclekeys:client:SetOwner'"], ['', ',']],
+    [['', '            QBCore.Functions.'], ['f', 'GetPlate'], ['', '(veh))']],
+    [['', '    '], ['k', 'end'], ['', ', g, '], ['k', 'true'], ['', ')']],
+    [['k', 'end'], ['', '']],
+  ]],
+];
+const ALL_FILES = ['fxmanifest.lua', 'config.lua', 'client/cuffs.lua', 'client/garage.lua', 'server/main.lua', 'README.md'];
+const BUILD_A = 3.0, FILE_DUR = 1.0, LIST_T = 7.0;
+const lineHTML = toks => toks.map(([c, s]) => (c ? `<span class="${c}">${esc(s)}</span>` : esc(s))).join('') || ' ';
+
+// ---------- cuts (each gets a glitch) ----------
+const CUTS = [0.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 11.0, 12.5];
+const GL = .14;   // glitch length, centred on the cut
+
+// ---------- sound ----------
+window.SFX = [
+  { t: 0.0, k: 'impact' }, { t: 0.0, k: 'glitch' }, { t: 0.25, k: 'impact' }, { t: 0.25, k: 'stamp' },
+  ...CUTS.map(t => ({ t: t - .05, k: 'glitch' })),
+  ...Array.from({ length: SENTENCE.length }, (_, i) => ({ t: keyT(i), k: 'click' })),
+  { t: ENTER_T, k: 'pop' },
+  { t: 3.5, k: 'thump' }, { t: 4.5, k: 'thump' }, { t: 5.5, k: 'thump' },
+  ...ALL_FILES.map((_, i) => ({ t: LIST_T + .1 + i * .1, k: 'blip', n: i })), { t: 7.5, k: 'chime' },
+  { t: 8.0, k: 'impact' }, { t: 8.5, k: 'impact' }, { t: 9.5, k: 'stamp' }, { t: 10.0, k: 'chime' },
+  { t: 11.0, k: 'hit' }, { t: 12.5, k: 'impact' }, { t: 13.0, k: 'thump' }, { t: 13.5, k: 'thump' }, { t: 14.0, k: 'pop' },
+  { k: 'beat', t: 3.0, end: 12.5, bpm: 120 },
+];
+
+const land = (el, t, a, from = 1.25, dur = .18) => {
+  const p = prog(t, a, a + dur);
+  style(el, { opacity: t < a ? 0 : 1, transform: `scale(${lerp(from, 1, easeOutExpo(p))})` });
+};
+const tagPop = (el, t, a) => {
+  const p = easeOutExpo(prog(t, a, a + .2));
+  style(el, { opacity: t < a ? 0 : 1, transform: `translateX(${(1 - p) * 260}px) scale(${lerp(1.3, 1, p)})` });
+};
+
+window.render = function (t) {
+  // ---------------- glitch around each cut ----------------
+  const g = CUTS.map(c => 1 - Math.abs(t - c) / (GL / 2)).reduce((a, b) => Math.max(a, b), 0);
+  const gi = clamp(g), seed = Math.floor(t * 60);
+  style($('stage'), { transform: gi > 0 ? `translateX(${(hash(seed) * 2 - 1) * 60 * gi}px) skewX(${(hash(seed + 3) * 2 - 1) * 8 * gi}deg)` : 'none',
+    filter: gi > 0 ? `contrast(${1 + gi}) saturate(${1 + 2 * gi})` : 'none' });
+  style($('glitch'), { display: gi > 0 ? 'block' : 'none' });
+  if (gi > 0) $('bands').innerHTML = Array.from({ length: 7 }, (_, i) => {
+    const y = hash(seed * 7 + i) * 1920, h = 10 + hash(seed * 11 + i) * 90, col = i % 2 ? '255,59,74' : '57,255,136';
+    return `<div class="gb" style="top:${y}px;height:${h}px;background:rgba(${col},${.25 + .5 * gi});transform:translateX(${(hash(seed + i * 5) * 2 - 1) * 120}px)"></div>`;
+  }).join('');
+
+  // ---------------- HOOK 0–0.5 ----------------
+  if (show($('hook'), t, 0, 0.5)) {
+    const kick = Math.max(Math.exp(-t * 9), t >= .25 ? Math.exp(-(t - .25) * 9) : 0);
+    const amp = 10 + 34 * kick;
+    style($('hook'), { transform: `translate(${noise(t * 40, 1) * amp}px,${noise(t * 40, 2) * amp}px) scale(${1.04 + t * .1})` });
+    style($('hookCon'), { transform: `translateY(${-t * 2600 - 200}px)` });
+    // Frame 0 already shows the line, a little large, with a wide colour split.
+    const split = 22 * Math.exp(-t * 6) + 6;
+    style($('s1'), { transform: `scale(${lerp(1.04, 1, easeOutExpo(prog(t, 0, .15)))})` });
+    style($('s1').children[0], { transform: `translateX(${-split}px)`, opacity: .8 });
+    style($('s1').children[1], { transform: `translateX(${split}px)`, opacity: .8 });
+    const ap = prog(t, .25, .34);
+    style($('again'), { opacity: t < .25 ? 0 : 1, transform: `scale(${lerp(1.9, 1, easeOutExpo(ap))}) rotate(-4deg)` });
+    style($('flash'), { opacity: .35 * Math.max(Math.exp(-t * 18), t >= .25 ? Math.exp(-(t - .25) * 18) : 0) });
+  }
+
+  // ---------------- TYPE 0.5–3.0 ----------------
+  if (show($('type'), t, 0.5, 3.0)) {
+    let n = 0; while (n < SENTENCE.length && keyT(n) <= t) n++;
+    const blink = t < TYPE_A || t > TYPE_B ? Math.floor(t * 4) % 2 === 0 : true;
+    const sent = t >= ENTER_T;
+    $('tText').innerHTML = `<span class="p">&gt; </span>${esc(SENTENCE.slice(0, n))}${!sent && blink ? '<span class="cur"></span>' : ''}`;
+    style($('tText'), { color: sent ? '#39ff88' : '#f0f0f5' });
+    style($('tLabel'), { opacity: t > .6 ? 1 : 0 });
+    land($('tEnter'), t, ENTER_T, 1.3, .12);
+    // A small push on each key so the typing feels physical.
+    const lastKey = n > 0 ? keyT(n - 1) : -9;
+    style($('type'), { transform: `scale(${1 + .008 * Math.exp(-(t - lastKey) * 30)})` });
+  }
+
+  // ---------------- BUILD 3.0–8.0 ----------------
+  if (show($('build'), t, 3.0, 8.0)) {
+    // Camera pushes in across the whole build.
+    style($('push'), { transform: `scale(${1 + .1 * easeInOut(prog(t, 3.0, 8.0))})`, transformOrigin: '50% 45%' });
+    const fi = Math.floor((t - BUILD_A) / FILE_DUR);
+    const inList = t >= LIST_T;
+    $('bCount').textContent = inList ? '6 files' : `file ${Math.min(fi + 1, 4)}/6`;
+    style($('bDot'), { opacity: inList ? 1 : (Math.floor(t * 6) % 2 ? 1 : .3) });
+    style($('codeBody'), { display: inList ? 'none' : 'block' });
+    style($('fileList'), { display: inList ? 'block' : 'none' });
+    if (!inList) {
+      const [name, lines] = FILES[clamp(fi, 0, 3)];
+      const f0 = BUILD_A + fi * FILE_DUR;
+      $('tabName').textContent = name;
+      // Lines land one after another, fast: the whole file in ~0.7 s.
+      const per = .7 / lines.length;
+      $('codeBody').innerHTML = lines.map((toks, i) => {
+        const a = f0 + .04 + i * per, p = easeOutExpo(prog(t, a, a + .12));
+        if (t < a) return '<span class="ln" style="opacity:0"> </span>';
+        const hl = t < a + .18 ? 'background:rgba(57,255,136,.12);' : '';
+        return `<span class="ln" style="${hl}opacity:${p};transform:translateX(${(1 - p) * -40}px)">${lineHTML(toks)}</span>`;
+      }).join('');
+    } else {
+      $('tabName').textContent = 'police_job/';
+      $('fileList').innerHTML = ALL_FILES.map((f, i) => {
+        const a = LIST_T + .1 + i * .1, p = easeOutExpo(prog(t, a, a + .15));
+        return `<div class="fl" style="opacity:${t < a ? 0 : 1};transform:translateX(${(1 - p) * -50}px)"><div class="ck">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#39ff88" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>${f}</div>`;
+      }).join('');
+    }
+    land($('compiled'), t, 7.5, 1.4);
+    tagPop($('tg1'), t, 3.5); tagPop($('tg2'), t, 4.5); tagPop($('tg3'), t, 5.5);
+  }
+
+  // ---------------- SPLIT 8.0–11.0 ----------------
+  if (show($('split'), t, 8.0, 11.0)) {
+    const l = easeOutExpo(prog(t, 8.0, 8.25)), r = easeOutExpo(prog(t, 8.5, 8.75));
+    style($('left'), { transform: `translateY(${(1 - l) * -1920}px)` });
+    style($('right'), { transform: `translateY(${t < 8.5 ? 1920 : (1 - r) * 1920}px)` });
+    // The clock spins fast: hours fly by.
+    const sp = (t - 8.0) * 1440;
+    $('mHand').setAttribute('transform', `rotate(${sp} 120 120)`);
+    $('hHand').setAttribute('transform', `rotate(${sp / 12} 120 120)`);
+    // 9.5: the hand-written side gets crossed out; 10.0: the RPForge side punches up.
+    const x = prog(t, 9.5, 9.75);
+    $('xp1').setAttribute('stroke-dasharray', `${700 * clamp(x * 2)} 999`);
+    $('xp2').setAttribute('stroke-dasharray', `${700 * clamp(x * 2 - 1)} 999`);
+    style($('left'), { filter: `saturate(${1 - .6 * x}) brightness(${1 - .35 * x})` });
+    const ck = prog(t, 8.6, 8.9);
+    $('ckPath').setAttribute('stroke-dasharray', `${200 * easeOutCubic(ck)} 999`);
+    const pu = t >= 10 ? 1 + .08 * Math.exp(-(t - 10) * 6) : 1;
+    ['rNum', 'rUnit', 'rSub', 'check'].forEach(id => style($(id), { transform: `scale(${pu})` }));
+  }
+
+  // ---------------- GREEN 11.0–12.5 ----------------
+  if (show($('green'), t, 11.0, 12.5)) {
+    style($('greenCon'), { transform: `translateY(${-(t - 11) * 160 - 300}px)` });
+    land($('started'), t, 11.0, 1.35, .2);
+    land($('startedLine'), t, 11.5, 1.2, .15);
+  }
+
+  // ---------------- END 12.5–15.0 ----------------
+  if (show($('end'), t, 12.5, 99)) {
+    land($('logo'), t, 12.5, .7, .3);
+    land($('e1'), t, 13.0, 1.3);
+    land($('e2'), t, 13.5, 1.3);
+    land($('url'), t, 14.0, 1.25);
+  }
+};
+</script>

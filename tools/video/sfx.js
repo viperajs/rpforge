@@ -46,6 +46,8 @@ const VOICES = {
   kick: { len: .35, fn: x => { const ph = 2 * Math.PI * (48 * x + 110 * (1 - Math.exp(-x * 35)) / 35);
     return .5 * Math.sin(ph) * env(x, .001, .1); } },
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
+  // Sharp keyboard click: a very short noise tick on top of a high, fast-decaying tone.
+  click: { len: .03, fn: x => .5 * rnd() * env(x, .0002, .0025) + .28 * Math.sin(2 * Math.PI * 3800 * x) * env(x, .0002, .002) },
 };
 
 function synth(cues, duration) {
