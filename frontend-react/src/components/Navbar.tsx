@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
 import { accountLinks, navMenuKey } from '../lib/frame';
+import { Pumpkin, useHalloween } from './Halloween';
 
 type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
 
@@ -86,6 +87,7 @@ export default function Navbar() {
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  const halloween = useHalloween();
 
   // Any navigation closes the drawer — otherwise it stays over the page.
   const closeOn = navMenuKey(location);
@@ -99,6 +101,7 @@ export default function Navbar() {
             <span className="font-bold text-xl sm:text-[22px] tracking-tight text-gradient font-display whitespace-nowrap">
               RP Forge
             </span>
+            {halloween && <Pumpkin size={24} glow className="-ml-0.5 shrink-0 -rotate-6" />}
             <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>
           </Link>
 

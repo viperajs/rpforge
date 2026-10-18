@@ -10,9 +10,11 @@ import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
 import LeadCapture from '../components/LeadCapture';
 import PlanSlider from '../components/PlanSlider';
+import { HalloweenCorner, Pumpkin, useHalloween } from '../components/Halloween';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
+import { promoLastDay, promoLastDayShort, SALE_NAME } from '../lib/halloween';
 import {
   formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
   type PackKey, type Catalog, type PromoStatus,
@@ -224,9 +226,10 @@ export default function Pricing() {
     const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
     return Math.round((1 - per(key) / per('starter')) * 100);
   };
-  const promoEnds = catalog.promo.active
-    ? new Date(catalog.promo.ends_at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
-    : null;
+  // The sale's last day, not the first day of the regular prices (lib/halloween.ts).
+  const promoEnds = catalog.promo.active ? promoLastDay(catalog.promo.ends_at) : null;
+  const promoEndsShort = catalog.promo.active ? promoLastDayShort(catalog.promo.ends_at) : null;
+  const halloween = useHalloween();
 
   const costRows: { what: string; cost: string }[] = tiers ? [
     ...(['standard', 'advanced', 'pro'] as const).filter((k) => tiers[k]).map((k) => ({
@@ -240,7 +243,9 @@ export default function Pricing() {
 
   return (
     <>
-      <section className="page pt-12 sm:pt-16 pb-4">
+      <section className="relative">
+      <HalloweenCorner />
+      <div className="page relative pt-12 sm:pt-16 pb-4">
         <div className="max-w-2xl">
           <div className="eyebrow mb-3">Pricing</div>
           <h1 className="h-page">Buy credits once, or get them every month.</h1>
@@ -256,11 +261,12 @@ export default function Pricing() {
             </span>
           )}
           {promoEnds && (
-            <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
-              Launch prices for packs until {promoEnds}
+            <span className={`badge !text-xs !normal-case !tracking-normal !py-1.5 !px-3 ${halloween ? 'badge-amber' : 'badge-neutral'}`}>
+              {halloween && <Pumpkin size={16} className="mr-1" />}{SALE_NAME} prices for packs until {promoEnds}
             </span>
           )}
         </div>
+      </div>
       </section>
 
       <section className="page py-8">
@@ -272,7 +278,8 @@ export default function Pricing() {
             // Builder is the one pack set apart; the others outline when chosen.
             const featured = key === FEATURED_PACK;
             return (
-              <div key={key} className={`card flex flex-col ${featured ? 'pack-featured' : isSelected ? 'card-accent' : ''}`}>
+              <div key={key} className={`card relative flex flex-col ${featured ? 'pack-featured' : isSelected ? 'card-accent' : ''}`}>
+                {halloween && featured && <Pumpkin size={44} glow className="pointer-events-none absolute -top-6 right-6 rotate-6" />}
                 <div className={`font-display text-lg font-semibold ${featured ? 'text-accent' : ''}`}>{PACKS[key].name}</div>
                 <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{PACKS[key].blurb}</p>
                 <div className="mt-6 flex flex-wrap items-end gap-x-2">
@@ -282,7 +289,7 @@ export default function Pricing() {
                   <span className="pb-2 text-sm text-subtle">one-time</span>
                 </div>
                 {pack.launch_cents != null && (
-                  <div className="mt-1 text-sm text-subtle">Launch price · {formatPrice(pack.regular_cents, pack.currency)} after launch</div>
+                  <div className="mt-1 text-sm text-subtle">{SALE_NAME} price · {formatPrice(pack.regular_cents, pack.currency)} after {promoEndsShort}</div>
                 )}
                 <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
                   <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>

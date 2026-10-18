@@ -38,7 +38,7 @@ test('launch prices before the deadline, regular after — as pricing.catalog()'
   assert.equal(before.studio, undefined, 'the 150-credit pack is off sale');
   assert.equal(before.promo.active, true);
   assert.equal(after.promo.active, false);
-  assert.equal(after.promo.ends_at, '2026-10-02T12:00:00Z');
+  assert.equal(after.promo.ends_at, '2026-10-31T22:00:00Z');
   // The page code reads it like the API's answer.
   assert.doesNotThrow(() => parseCatalog(before));
   assert.doesNotThrow(() => parseCatalog(after));

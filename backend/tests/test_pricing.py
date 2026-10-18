@@ -145,6 +145,17 @@ class DiscountTest(unittest.TestCase):
         self.assertEqual([pricing.discount_pct(k) for k in ORDER], [30, 20])
 
 
+class HalloweenSaleTest(unittest.TestCase):
+    """The launch prices came back as the Halloween sale, which runs through
+    31 October 2026 in Bulgaria — the default deadline is midnight there."""
+
+    def test_default_deadline_is_the_end_of_31_october_in_sofia(self):
+        from zoneinfo import ZoneInfo
+        end = pricing._parse_iso(pricing._DEFAULT_PROMO_END)
+        self.assertEqual(end, datetime(2026, 11, 1, 0, 0, tzinfo=ZoneInfo("Europe/Sofia")))
+        self.assertEqual(end, datetime(2026, 10, 31, 22, 0, tzinfo=timezone.utc))
+
+
 class PromoWindowTest(unittest.TestCase):
     END = datetime(2026, 10, 2, 12, 0, tzinfo=timezone.utc)
 

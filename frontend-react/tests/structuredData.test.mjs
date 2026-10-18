@@ -25,7 +25,7 @@ test('the offers are the packs at the price pricing.py charges at build time', (
     assert.deepEqual(offers.offers.map((o) => o.price), cents.map((c) => (c / 100).toFixed(2)));
     assert.deepEqual(offers.offers.map((o) => o.name), Object.values(SOURCE.packs).map((p) => p.label));
     // Launch prices say when they end; regular ones don't.
-    assert.equal(offers.offers[0].priceValidUntil, active ? '2026-10-02' : undefined);
+    assert.equal(offers.offers[0].priceValidUntil, active ? '2026-10-31' : undefined);
   }
   const regular = node(siteJsonLd(ORIGIN, at(END)), 'SoftwareApplication').offers;
   assert.deepEqual([regular.lowPrice, regular.highPrice], ['4.99', '19.99']);

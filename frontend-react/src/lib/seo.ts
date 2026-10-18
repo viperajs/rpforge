@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
 import { LANDING_PAGES } from './landingPages';
+import { SALE_NAME } from './halloween';
 
 /**
  * Canonical production origin.
@@ -120,7 +121,7 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
     title: 'Pricing — Prepaid RP Forge Credits',
     // The Starter price pricing.py set at build time (lib/buildCatalog.ts).
     description:
-      `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ' at launch prices' : ''}, or a monthly plan from ${formatPrice(BUILD_CATALOG.subscription.options[0].amount_cents, BUILD_CATALOG.subscription.currency)}. Pack credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
+      `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ` at ${SALE_NAME} prices` : ''}, or a monthly plan from ${formatPrice(BUILD_CATALOG.subscription.options[0].amount_cents, BUILD_CATALOG.subscription.currency)}. Pack credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
     path: '/pricing',
   },
   '/terms': {
