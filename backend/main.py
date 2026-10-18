@@ -3867,6 +3867,14 @@ def _subscription_row(db: Session, sub_id: Optional[str], meta: dict) -> Optiona
     return row
 
 
+def _meta_user_exists(db: Session, meta: dict) -> bool:
+    try:
+        user_id = int(meta.get("user_id", ""))
+    except (TypeError, ValueError):
+        return True  # unreadable: let the caller's checks refuse it loudly
+    return db.query(User.id).filter(User.id == user_id).first() is not None
+
+
 def _seen(db: Session, event_id: Optional[str]) -> bool:
     return not event_id or db.query(StripeEvent.id).filter(StripeEvent.id == event_id).first() is not None
 
@@ -3921,6 +3929,17 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
     if _seen(db, event_id):
         return False
     row = _subscription_row(db, sub_id, meta)
+    if row is None and not _meta_user_exists(db, meta):
+        # The account was deleted (its rows with it) while a checkout it had
+        # opened was paid, or before its plan could be cancelled: nobody can
+        # receive these credits. End the plan, refund the invoice, and say so.
+        await run_in_threadpool(stripe_handler.cancel_now, sub_id)
+        await run_in_threadpool(stripe_handler.refund_invoice, inv.get("id"))
+        logger.error("invoice %s of subscription %s paid for a deleted account: cancelled and refunded",
+                     inv.get("id"), sub_id)
+        db.add(StripeEvent(id=event_id))
+        db.commit()
+        return False
     if row is None:
         raise RuntimeError("Subscription record is missing")
     try:
@@ -3930,15 +3949,25 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
     if row.user_id != user_id or row.stripe_subscription_id not in (None, sub_id):
         raise RuntimeError("Invoice metadata does not match the subscription")
     amount, currency = inv.get("subtotal"), inv.get("currency")
-    if [credits, amount] not in json.loads(row.allowed_plans or "[]") or currency != CURRENCY:
-        raise RuntimeError("Paid invoice does not match a plan this server set")
+    plans = json.loads(row.allowed_plans or "[]")
+    if currency != CURRENCY:
+        raise RuntimeError("Paid invoice is not in EUR")
+    if [credits, amount] not in plans:
+        # The metadata and the price can disagree when the plan changed while
+        # Stripe held the renewal as a draft (its lines keep the old price):
+        # grant what was paid for, if exactly one plan this server set costs it.
+        paid_for = [c for c, a in plans if a == amount]
+        if len(paid_for) != 1:
+            raise RuntimeError("Paid invoice does not match a plan this server set")
+        logger.warning("invoice %s: metadata says %s credits, %s cents pays for %s — granting what was paid",
+                       inv.get("id"), credits, amount, paid_for[0])
+        credits = paid_for[0]
     period_start, period_end = _invoice_period(inv)
     if period_start is None or period_end is None:
         raise RuntimeError("Paid invoice has no billing period")
     user = db.query(User).filter_by(id=user_id).with_for_update().first()
-    if user is None:
-        logger.error("subscription invoice %s paid for deleted user %s — refund by hand", inv.get("id"), user_id)
-        return False
+    if user is None:  # deleted between the check above and now
+        raise RuntimeError("Subscription invoice for an account that is being deleted")
     reason = inv.get("billing_reason")
     now = datetime.utcnow()
     duplicate = reason == "subscription_create" and (
@@ -4164,17 +4193,19 @@ async def _send_lead(db: Session, lead_id: int, kind: str, now: datetime) -> boo
 
 
 async def _lead_emails_once(now: Optional[datetime] = None) -> int:
-    """One pass of the lead job: retention always, the due emails when enabled."""
+    """One pass of the lead job: retention and waiting confirmations always,
+    the follow-up emails when enabled."""
     db = SessionLocal()
     try:
         now = now or datetime.utcnow()
         purged = leads.purge(db, now)
         if purged:
             logger.info("leads.purged count=%s", purged)
-        if not leads.enabled():
-            return 0
+        # A confirmation the caps held back goes out whenever they allow; the
+        # follow-ups only when the owner turned them on.
+        kinds = leads.KINDS if leads.enabled() else ("confirm",)
         return await leads.run_due(db, now, _lead_facts(), email_sender._frontend_url(),
-                                   email_sender._base_url(), email_sender.send_lead_email)
+                                   email_sender._base_url(), email_sender.send_lead_email, kinds=kinds)
     finally:
         db.close()
 
@@ -4224,9 +4255,12 @@ async def unsubscribe_lead(req: LeadTokenRequest, _: None = Depends(limit_lead_l
 
 @app.post("/leads/unsubscribe/one-click", tags=["leads"])
 async def unsubscribe_lead_one_click(t: str = Query(..., min_length=3, max_length=100),
-                                     _: None = Depends(limit_lead_links), db: Session = Depends(get_db)):
+                                     db: Session = Depends(get_db)):
     """RFC 8058 one-click unsubscribe: the mail client POSTs to the
-    List-Unsubscribe URL (the token has to be in it) with no Origin header."""
+    List-Unsubscribe URL (the token has to be in it) with no Origin header.
+    No per-IP limit beyond the API's own: mailbox providers send these from a
+    few shared addresses, and an unsubscribe must never be refused. The token
+    is an HMAC, so there is nothing to guess."""
     if not leads.unsubscribe(db, t, datetime.utcnow()):
         raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.")
     return {"ok": True}
@@ -4604,7 +4638,7 @@ def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
     total_cents, total_credits = db.query(
         func.coalesce(func.sum(Purchase.amount), 0),
         func.coalesce(func.sum(Purchase.credits_granted), 0),
-    ).filter(Purchase.payment_status == "paid").one()
+    ).filter(Purchase.payment_status == "paid", Purchase.credits_granted > 0).one()
     if total_credits:
         return round(total_cents / 100 / total_credits, 4), "realised from paid purchases"
     prices = [current_price_cents(k) / 100 / p["credits"] for k, p in CREDIT_PACKS.items()]
@@ -5204,8 +5238,14 @@ async def admin_delete_user(
             logger.exception("could not cancel subscription %s of user %s", sub.stripe_subscription_id, user_id)
             raise HTTPException(status_code=502, detail="Couldn't cancel this user's Stripe subscription, "
                                                         "so nothing was deleted. Try again.")
+    # An open checkout could still be paid after the account is gone: close it.
+    for sub in db.query(Subscription).filter(Subscription.user_id == user_id,
+                                             Subscription.status == "pending",
+                                             Subscription.stripe_checkout_session_id.isnot(None)).all():
+        await run_in_threadpool(stripe_handler.expire_checkout, sub.stripe_checkout_session_id)
     # Their subscription rows go (a reused id must not inherit a plan); the paid
-    # months stay as Purchase rows like every payment. Their leads go too.
+    # months stay as Purchase rows like every payment. A plan paid after this
+    # anyway is cancelled and refunded by the webhook. Their leads go too.
     db.query(Subscription).filter(Subscription.user_id == user_id).delete(synchronize_session=False)
     leads.delete_for_user(db, user_id, user.email)
     conv_ids = [c.id for c in db.query(Conversation.id).filter(Conversation.user_id == user_id).all()]

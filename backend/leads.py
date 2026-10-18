@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
 
-from sqlalchemy import and_, exists, or_
+from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -295,12 +295,12 @@ def release(db: Session, c: Claim) -> None:
     db.commit()
 
 
-def due(db: Session, now: datetime, limit: int = 50) -> "list[tuple[int, str]]":
+def due(db: Session, now: datetime, limit: int = 50, kinds=KINDS) -> "list[tuple[int, str]]":
     """(lead id, kind) pairs that may get an email now, the reminder before the
     pricing email for a lead due both (the 48 h gap then holds the second)."""
     out: "list[tuple[int, str]]" = []
     seen: set = set()
-    for kind in KINDS:
+    for kind in kinds:
         rows = (db.query(Lead.id).filter(*_kind_conditions(kind, now), *_cap_conditions(now))
                 .order_by(Lead.id).limit(limit).all())
         for (lead_id,) in rows:
@@ -362,7 +362,7 @@ def compose(kind: str, f: Facts, links: dict) -> "tuple[str, str]":
             "Unused credits carry over for one month, up to half the plan. Cancel any time in your account.\n"
             f"- A Standard script costs {f.standard_credits} credit"
             f"{'' if f.standard_credits == 1 else 's'}, {f.pro_label} costs {f.pro_credits}. "
-            "Plans are free and failed builds are not charged.\n\n"
+            "Planning a script is free and failed builds are not charged.\n\n"
             f"Pricing: {f.site}/pricing"
             + _footer(f, links["unsubscribe"], "You're getting this because you asked for RPForge updates.")
         )
@@ -405,19 +405,24 @@ async def send_one(db: Session, lead_id: int, kind: str, now: datetime, facts: F
 
 
 async def run_due(db: Session, now: datetime, facts: Facts, frontend: str, backend: str,
-                  send: Sender) -> int:
+                  send: Sender, kinds=KINDS) -> int:
     """One pass of the scheduled job: every due email, each claimed on its own."""
     sent = 0
-    for lead_id, kind in due(db, now):
+    for lead_id, kind in due(db, now, kinds=kinds):
         if await send_one(db, lead_id, kind, now, facts, frontend, backend, send):
             sent += 1
     return sent
 
 
 def purge(db: Session, now: datetime) -> int:
-    """Deletes leads that never consented, or never confirmed, after RETENTION."""
+    """Deletes leads that never consented (RETENTION after they were left) or
+    never confirmed (RETENTION after the consent)."""
+    cutoff = now - RETENTION
+    # A pending lead's clock starts at its consent: an address that comes back
+    # and ticks the box again isn't deleted the next pass for its old age.
     n = (db.query(Lead)
-         .filter(Lead.status.in_((NO_CONSENT, PENDING)), Lead.created_at < now - RETENTION)
+         .filter(or_(and_(Lead.status == NO_CONSENT, Lead.created_at < cutoff),
+                     and_(Lead.status == PENDING, func.coalesce(Lead.consent_at, Lead.created_at) < cutoff)))
          .delete(synchronize_session=False))
     db.commit()
     return n

@@ -15,7 +15,7 @@ export const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valu
 /** What the form says after a successful send. */
 export function leadThanks(consent: boolean): string {
   return consent
-    ? 'Thanks. Open the link we just emailed you to confirm. Until you do, we send nothing else.'
+    ? "Thanks. Unless this address is already confirmed, we'll email it a link to confirm (never more than one email every two days). Until you confirm, we send nothing else."
     : "Thanks, we saved your address. We won't email you: tick the box if you'd like updates.";
 }
 

@@ -233,6 +233,12 @@ class UnsubscribeTest(LeadBase):
             self.run_job(T0 + timedelta(days=days))
         self.assertEqual(self.kinds(), ["Confirm RPForge updates"])
 
+    def test_one_click_is_never_rate_limited_per_network(self):
+        lead = self.captured()
+        token = leads.make_token("unsubscribe", lead)
+        codes = {self.client.post(f"/leads/unsubscribe/one-click?t={token}").status_code for _ in range(40)}
+        self.assertEqual(codes, {200}, "mail providers send these from a few shared addresses")
+
     def test_one_click_alone(self):
         lead = self.captured()
         r = self.client.post(f"/leads/unsubscribe/one-click?t={leads.make_token('unsubscribe', lead)}")
@@ -405,7 +411,39 @@ class ScheduleTest(LeadBase):
         self.assertEqual(self.db.query(Lead).filter(Lead.id == old_id).count(), 0)
 
 
+class HeldConfirmationTest(LeadBase):
+    def test_a_confirmation_the_gap_held_back_goes_out_later_even_with_follow_ups_off(self):
+        lead = self.captured()                                    # confirmed, emailed at T0
+        token = leads.make_token("unsubscribe", lead)
+        leads.unsubscribe(self.db, token, T0 + H)
+        again = leads.capture(self.db, "fan@test.io", True, "/", T0 + 2 * H)   # ticks the box again
+        self.assertTrue(again.confirm_due)
+        self.assertFalse(asyncio.run(self.run_one(again.lead.id, "confirm", T0 + 2 * H)), "inside 48 h")
+        sent = []
+
+        async def record(to, subject, text, unsub, one_click):
+            sent.append(subject)
+            return True
+
+        with patch.dict(os.environ, {"LEAD_EMAILS_ENABLED": ""}), \
+                patch("main.SessionLocal", return_value=self.db), patch("email_sender.send_lead_email", side_effect=record):
+            self.db.close = lambda: None
+            asyncio.run(main._lead_emails_once(T0 + 50 * H))
+        self.assertEqual(sent, ["Confirm RPForge updates"])
+
+
 class RetentionTest(LeadBase):
+    def test_an_old_address_that_ticks_the_box_again_is_kept(self):
+        old = T0 - timedelta(days=400)
+        lead = leads.capture(self.db, "back@test.io", True, "/", old).lead
+        self.db.query(Lead).filter(Lead.id == lead.id).update({Lead.status: "unsubscribed"})
+        self.db.commit()
+        leads.capture(self.db, "back@test.io", True, "/", T0)
+        self.assertEqual(leads.purge(self.db, T0 + H), 0)
+        self.assertEqual(self.lead("back@test.io").status, "pending")
+        self.assertEqual(leads.purge(self.db, T0 + leads.RETENTION + H), 1, "still deleted if never confirmed")
+
+
     def test_only_never_consented_or_never_confirmed_leads_expire(self):
         old = T0 - timedelta(days=181)
         for email, consent in (("nc@test.io", False), ("pending@test.io", True)):
@@ -470,6 +508,13 @@ class EmailContentTest(LeadBase):
                 self.assertLogs("rpforge", level="WARNING") as logs:
             self.assertTrue(asyncio.run(REAL_SEND("fan@test.io", "S", "Body text", "u", "o")))
         self.assertIn("NOT sent", "\n".join(logs.output))
+
+    def test_no_dry_run_by_default_in_production(self):
+        with patch.dict(os.environ, {"EMAIL_PROVIDER": "none", "EMAIL_DRY_RUN": "", "RPFORGE_ENV": "production"}), \
+                self.assertLogs("rpforge", level="ERROR") as logs:
+            self.assertFalse(asyncio.run(REAL_SEND("fan@test.io", "S", "Body", "u", "o")))
+        self.assertIn("NOT sent", "\n".join(logs.output))
+        self.assertNotIn("Body", "\n".join(logs.output), "the body (its links) is never logged in production")
 
     def test_dry_run_can_be_forced_with_a_provider(self):
         provider = AsyncMock(return_value=True)

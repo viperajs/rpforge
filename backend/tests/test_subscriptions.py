@@ -639,6 +639,33 @@ class WebhookTest(ApiBase):
             self.assertTrue(apply(self.db, renewal))
         self.assertEqual(self.state()[:3], (50, 200, 200), "carry capped by the 100 plan that granted it")
 
+    def test_a_change_during_the_renewal_draft_grants_what_was_paid(self):
+        """Stripe holds a renewal as a draft for about an hour: a plan change
+        then can leave the new size in the metadata and the old price on the
+        line. The invoice grants what it charged for."""
+        apply(self.db, self.first())
+        self.row.allowed_plans = json.dumps([[100, 3200], [200, 6200]])
+        self.db.commit()
+        renewal = invoice_event(self.user.id, "ref_A", 200, 3200, self.end, self.end + timedelta(days=30),
+                                event_id="evt_r1", invoice_id="in_2", reason="subscription_cycle")
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(minutes=5)
+            self.assertTrue(apply(self.db, renewal))
+        self.assertEqual(self.state()[1:3], (100, 100), "the 100 that €32.00 pays for")
+        odd = invoice_event(self.user.id, "ref_A", 200, 4100, self.end, self.end + timedelta(days=30),
+                            event_id="evt_r2", invoice_id="in_3", reason="subscription_cycle")
+        with self.assertRaises(RuntimeError):
+            apply(self.db, odd)
+
+    def test_an_invoice_for_a_deleted_account_is_refunded_once(self):
+        evt = invoice_event(987654, "ref_gone", 100, 3200, self.start, self.end, event_id="evt_gone",
+                            invoice_id="in_gone", sub_id="sub_gone")
+        self.assertFalse(apply(self.db, evt))
+        self.assertIn(("cancel_now", "sub_gone"), self.stripe.calls)
+        self.assertIn(("refund", "in_gone"), self.stripe.calls)
+        self.assertFalse(apply(self.db, evt))
+        self.assertEqual(self.stripe.names().count("refund"), 1, "a replay refunds nothing more")
+
     def test_a_price_or_plan_this_server_never_set_is_refused(self):
         for kw in ({"amount": 100}, {"credits": 500, "amount": 15000}, {"currency": "usd"}):
             args = {"credits": 100, "amount": 3200, **kw}
@@ -925,6 +952,12 @@ class DeleteUserTest(ApiBase):
         self.assertIn(("cancel_now", "sub_live"), self.stripe.calls)
         self.assertEqual(self.db.query(Subscription).count(), 0)
         self.assertEqual(self.db.query(Lead).count(), 0)
+
+    def test_an_open_checkout_is_closed_too(self):
+        make_row(self.db, self.user, 20, status="pending", id="ref_open", stripe_checkout_session_id="cs_open")
+        r = self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(("expire", "cs_open"), self.stripe.calls)
 
     def test_nothing_is_deleted_when_stripe_cant_cancel(self):
         self.stripe.fail.add("cancel_now")

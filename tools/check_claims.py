@@ -117,7 +117,8 @@ def check_subscription_claims() -> None:
         r"(?<!pack )(?<!Pack )credits (?:never|don't|do not) expire|"
         r"без абонамент|няма абонамент|(?<!от пакети )кредитите не изтичат|"
         r"\bstudio\b|\b150 credits\b|150 кредита", re.I)
-    files = sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts")) + [ROOT / "frontend-react" / "index.html"]
+    files = (sorted(FE.rglob("*.tsx")) + sorted(FE.rglob("*.ts"))
+             + [ROOT / "frontend-react" / "index.html", ROOT / "README.md"])
     for f in files:
         for i, line in enumerate(read(f).splitlines(), 1):
             if line.lstrip().startswith(("//", "*", "/*")):

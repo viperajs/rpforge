@@ -233,7 +233,7 @@ export default function Pricing() {
     })),
     ...(tiers.standard ? [{ what: 'Convert a file', cost: creditsText(tiers.standard.credits) }] : []),
     ...(tiers.advanced ? [{ what: 'Convert a resource', cost: creditsText(tiers.advanced.credits) }] : []),
-    { what: 'Plan', cost: 'Free' },
+    { what: 'Script plan', cost: 'Free' },
     { what: 'Failed build', cost: 'Free' },
   ] : [];
 
@@ -406,7 +406,7 @@ export default function Pricing() {
             <summary className="cursor-pointer font-semibold">How do credits work?</summary>
             <p className="mt-3 text-sm text-muted">
               Each message that generates or changes a script costs the price of the model you picked; the button shows it
-              before you send. Plans are free. Credits from a monthly plan are spent first, then pack credits.
+              before you send. Planning a script first is free. Credits from a monthly plan are spent first, then pack credits.
             </p>
           </details>
           <details className="card !p-5">

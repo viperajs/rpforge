@@ -253,13 +253,15 @@ async def _send_sendgrid(sender: str, to_email: str, subject: str, html: Optiona
 
 
 def _lead_dry_run(provider: str) -> bool:
-    """Lead emails are only logged when EMAIL_DRY_RUN is on — by default
-    whenever no provider is configured — and then count as sent, so the flows
-    can be walked through locally without an email leaving the machine."""
+    """Lead emails are only logged when EMAIL_DRY_RUN is on — by default in
+    development without a provider — and then count as sent, so the flows can
+    be walked through locally without an email leaving the machine. Never by
+    default in production: a confirmation that counted as sent there would
+    never arrive, and the lead could never confirm."""
     flag = (os.getenv("EMAIL_DRY_RUN") or "").strip().lower()
     if flag:
         return flag in ("1", "true", "yes", "on")
-    return provider in ("", "none", "disabled")
+    return provider in ("", "none", "disabled") and _is_dev()
 
 
 async def send_lead_email(to_email: str, subject: str, text: str, unsubscribe_url: str,
@@ -278,6 +280,9 @@ async def send_lead_email(to_email: str, subject: str, text: str, unsubscribe_ur
             # The body holds the lead's links: never logged outside development.
             logger.info("EMAIL_DRY_RUN — lead email not sent (%s)", subject)
         return True
+    if provider in ("", "none", "disabled"):
+        logger.error("EMAIL_PROVIDER not configured in production — lead email (%s) NOT sent", subject)
+        return False
     sender = os.getenv("EMAIL_FROM", "RP Forge <onboarding@resend.dev>")
     try:
         if provider == "resend":

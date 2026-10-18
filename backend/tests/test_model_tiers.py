@@ -817,6 +817,14 @@ class PerCreditRateTest(unittest.TestCase):
         rate, _ = main._price_per_credit_eur(self.db)
         self.assertAlmostEqual(rate, round(45.99 / 150, 4), places=4)
 
+    def test_paid_invoices_that_granted_nothing_are_left_out(self):
+        # A subscription invoice for a period already over is paid but grants
+        # nothing: counting its euros against no credits would inflate the rate.
+        self._paid("p6", "starter", 10, 499, 10)
+        self._paid("p7", "subscription", 100, 3200, 0)
+        rate, _ = main._price_per_credit_eur(self.db)
+        self.assertAlmostEqual(rate, round(4.99 / 10, 4), places=4)
+
     def test_the_old_hardcoded_rate_is_gone(self):
         self.assertFalse(hasattr(main, "_PRICE_PER_CREDIT_EUR"))
 

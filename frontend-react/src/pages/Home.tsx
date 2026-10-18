@@ -39,7 +39,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   { icon: 'code', title: 'The whole resource', body: 'fxmanifest, client, server, config and NUI files — not a snippet to finish yourself.' },
   { icon: 'shield', title: 'Checked automatically', body: 'Every build is compiled as Lua 5.4 and run through FiveM security and manifest checks. A draft that fails is corrected once before you get it.' },
   { icon: 'clipboard', title: 'README in every script', body: 'Install steps, dependencies, config notes and the check results, in the zip.' },
-  { icon: 'lightbulb', title: 'Free plans', body: 'Plan on: see the files, events, config options and dependencies first, edit them, then generate.' },
+  { icon: 'lightbulb', title: 'Free script plans', body: 'Plan on: see the files, events, config options and dependencies first, edit them, then generate.' },
   { icon: 'server', title: 'Deploy to Server', body: 'Pair your FiveM server once, then send a script to it from its result card.' },
   { icon: 'credits', title: 'Failed means free', body: 'Credits are only spent when you get a working result. Each button shows its price first.' },
 ];
@@ -226,8 +226,8 @@ export default function Home() {
               <h2 className="h-section">Pay for what you generate</h2>
               <p className="lead mt-3">
                 Buy a credit pack once, or get credits every month. {standard && advanced && pro
-                  ? `A script costs ${creditsText(standard.credits)} on ${standard.label}, ${creditsText(advanced.credits)} on ${advanced.label} and ${creditsText(pro.credits)} on ${pro.label}. Plans are free.`
-                  : 'Plans are free.'}
+                  ? `A script costs ${creditsText(standard.credits)} on ${standard.label}, ${creditsText(advanced.credits)} on ${advanced.label} and ${creditsText(pro.credits)} on ${pro.label}. Planning a script is free.`
+                  : 'Planning a script is free.'}
               </p>
             </div>
             <Link to="/pricing" className="btn-outline">See pricing</Link>

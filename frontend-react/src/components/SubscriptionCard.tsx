@@ -117,6 +117,9 @@ export default function SubscriptionCard() {
         <p>{renewalLine(sub, dateText, money)}</p>
         <p>{creditsLine(state.credits, dateText)}</p>
         {carry && <p>{carry}</p>}
+        {live && !sub.cancel_at_period_end && (
+          <p>Each month’s credits arrive once Stripe confirms that month’s payment, usually within an hour of the renewal.</p>
+        )}
         <p className="text-subtle">Subscription credits are spent before pack credits. Pack credits never expire.</p>
       </div>
 

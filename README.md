@@ -33,9 +33,12 @@ serves the creative generators only.
   run `ensure`.
 - **Creative generators** — gang lore, missions, NPCs, business profiles.
 
-**Billing:** prepaid credits, no subscription. €5 / 10, €18 / 50, €48 / 150.
-Credits never expire. New accounts get `SIGNUP_FREE_CREDITS = 1` free credit once
-their email is verified (never at signup), then buy a pack.
+**Billing:** prepaid credit packs — €4.99 / 10 and €19.99 / 50 (€3.49 / €15.99 while
+the launch promo runs) — or a monthly plan of 20–500 credits at €0.35–€0.30 a credit,
+priced only in `backend/pricing.py`. Pack credits never expire; monthly-plan credits
+expire at the end of their month (half the plan carries over once). New accounts get
+`SIGNUP_FREE_CREDITS = 1` free credit once their email is verified (never at signup),
+then buy a pack or a plan.
 
 Generations are statically validated before they reach you, and **a truncated or
 manifest-incomplete resource is never charged**. Nothing parses or executes your
