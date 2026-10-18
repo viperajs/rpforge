@@ -32,3 +32,43 @@ Verdicts on round 1: all six "one more pass", except the sound-off read ("unders
 
 Measured after round 2 (builder's own numbers, pending the critics): mix −13.9 LUFS, peaks −1.9 dBFS; kicks
 within 0.24 frame of the grid (28/28); effect hits within 0.2 frame of `timing.json` (20/20).
+
+## Round 2 → round 3
+
+Verdicts on round 2: fact check "ship", sound-off "understood"; 16:9, 9:16, sync and director "one more pass".
+
+| Problem (round 2) | Before | After (round 3) |
+|---|---|---|
+| Blank frames on the beat | f112–122 (0 % readable px), f370–375, f589–595 | the plan card sits behind the composer, which slides away to reveal it; the code is present from its first frame; the checks overlap the NUI's exit — measured blank frames: 0 in 16:9 |
+| Code → NUI and NUI → checks were cross-fades | blur + dissolve | the highlighted price bar flies out of the code onto the NUI's Mackerel row; the checks card slides up opaque |
+| Price pill short, leader through `pcall`, code frozen 0.57 s | 0.6–1.0 s | 1.2 s on the blank line above, no leader, the push continues through the hold |
+| Drop inaudible on phones | phone-band envelope −9 dB at the hit | a chord stab, a louder 1–4 kHz transient, a clap on the drop, the riser ducked: the drop became the loudest 50 ms on the phone proxy (−2.3 dB peak vs −5.2 riser) |
+| Reveal sounds ahead of their fades | ≈2 frames | reveals reach ~50 % on their cue (0–1 frame) |
+| Music dull, flat, same swell ×3, hiss | 4 kHz −10…−25 dB | a +3 dB shelf above 5 kHz, a build on the arp/hats, distinct transition sounds, crash tails low-passed |
+| "NUI" jargon; no category on the end card | | "In-game UI included."; "AI FiveM Script Generator" under the wordmark |
+| The orange dot read as a warning | amber beside a green pill | it lands as the pill's green status dot, lifts off orange |
+| One reveal for every headline | 4× mask-up | "Checked before you get it." punches in one word per check; the counter rolls like an odometer |
+
+## Round 3 → round 4
+
+Verdicts on round 3: fact check "ship", sound-off "understood"; 16:9, 9:16, sync and director "one more pass". The
+director's main charge: a feature list with no single idea, and the plan scene was both the least true (a
+reconstruction; the run had no plan) and the slowest. The sync critic found that `loudnorm`'s linear mode had been
+falling back to dynamic AGC.
+
+| Problem (round 3) | Before | After (round 4) |
+|---|---|---|
+| Plan scene: a reconstruction, slow, the source of most text collisions | 2.3 s, f121–126 and f255–292 collisions | removed; the composer shows Plan off / "Generate · 8 credits", as the run was made |
+| No single idea; the logo lands on a blurring checklist | five equal claims | a closing board — every real artifact in one frame under "One description. The whole resource." (site copy) — and the camera flies through it into the mark |
+| File names crossing in flight | ≈0.45 s of overlaps | rows land in fixed lanes, one per 16th; nothing crosses |
+| Code faded in over the list; empty row box | 4 + 2 frames | the code is revealed inside the opening row (a clip), opaque; the list leaves underneath |
+| Master acted as an AGC; pumping; flat; TP −1.3 dBTP | LRA 1.8 LU; 6.5 dB GR at the drop, 4.8 dB at the press | one linear gain + a 4×-oversampled limiter: LRA 3.1 LU, no drift, AAC true peak −1.5 dBTP |
+| Drop not louder than the riser/beats on phones | −19.3 vs −17.8 / −18 dBFS (above 200 Hz) | 50 ms RMS above 200 Hz: drop −12.5, riser −16.5, median beat −16.1 dB |
+| No build | flat short-term loudness | no kick under the hook, kick from the press, thinner drums under the code, claps from the NUI, 16ths from the checks, the bus riding up ≈3 dB to the riser |
+| Send press invisible | 2–6 px | 6 % press + an orange ring, a 2–5 kHz click |
+| 9:16: empty top band, NUI into the right strip, tiny captions | y 220–720 empty; x 983 | the "Build a FiveM script with AI" line in the top band, composer raised; NUI anchored left; captions 30 px |
+| The offer next to an 8-credit build | "Start with 1 free credit" | the site's own line: "1 free generation after email verification" |
+
+Measured on round 4 (`qa/measure-r4.json`, builder's numbers): both formats 15.000 s / 900 frames / 60 fps;
+−14.1 LUFS, −1.5 dBTP, LRA 3.1 LU; no frozen stretch over 0.1 s; 0 blank frames; kicks within 0.24 frame of
+the grid (24/24), effect hits within 0.24 frame of `timing.json` (25/25).
