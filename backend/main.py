@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator
-from sqlalchemy import case, or_
+from sqlalchemy import case, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
@@ -23,7 +23,7 @@ logger = logging.getLogger("rpforge")
 logging.basicConfig(level=logging.INFO)
 
 from models import (
-    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger,
+    User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, AdminMfa, AdminSession, UploadedImage,
     SessionLocal, get_db, create_tables,
@@ -58,11 +58,14 @@ from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtract
 from resource_name import resource_name, script_title
 from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
+import stripe_handler
+import leads
 import subscriptions
 from subscriptions import SubHold
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
-                     catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits)
-from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT
+                     catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
+                     SUBSCRIPTION_PLAN)
+from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT, SUBSCRIPTION_CONSENT_TEXT
 from security import is_valid_email, is_disposable_email, normalize_email, client_ip, connection_report
 import rate_limit
 from rate_limit import (
@@ -660,6 +663,9 @@ async def register(
     db.add(user)
     db.commit()
     db.refresh(user)
+    # A lead who left this address on the site has signed up now.
+    leads.link_signup(db, user, datetime.utcnow())
+    db.commit()
 
     # Deliver the verification link by email. The token is intentionally NOT
     # returned in the response — otherwise a farmer could read it from the HTTP
@@ -776,6 +782,7 @@ async def google_auth(
             db.add(user)
             db.flush()
             _grant_signup_bonus(db, user.id)
+            leads.link_signup(db, user, datetime.utcnow())
         db.commit()
         db.refresh(user)
 
@@ -3341,25 +3348,48 @@ async def credits_purchase(
         raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
 
 
-def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str]) -> int:
-    """Launch-promo bonus for this purchase (0 if it doesn't apply). Grants
-    LAUNCH_BONUS_CREDITS to each of the first LAUNCH_BONUS_LIMIT distinct paying
-    users — once per user (a unique launch_bonuses row), counted globally. The
-    row is added to the session but NOT committed here: the caller commits it in
-    the same transaction as the pack credits + StripeEvent, so the whole grant is
-    atomic and a replayed event (blocked upstream by the StripeEvent check) never
-    reaches this code twice."""
+def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str],
+                        purchase_id: Optional[str] = None) -> int:
+    """New-buyer bonus for this payment (0 if it doesn't apply): LAUNCH_BONUS_CREDITS
+    for each of the first LAUNCH_BONUS_LIMIT paying customers, on their first
+    successful payment — a pack or a subscription month. Once per user (the
+    unique launch_bonuses.user_id), and a customer who had paid before
+    (`purchase_id` is the payment being granted now) isn't a new buyer.
+
+    The slot is taken by one INSERT … SELECT that only inserts while fewer than
+    LAUNCH_BONUS_LIMIT rows exist and numbers its row max(slot) + 1. slot is
+    unique, so two webhooks racing for the last slot on Postgres can't both
+    land: the loser's savepoint rolls back, it counts again and finds none
+    left. (SQLite serialises the whole grant on its write lock anyway.)
+
+    Nothing is committed here: the caller commits the bonus row in the same
+    transaction as the payment's credits and its StripeEvent, and adds the
+    returned credits to `credits` (they never expire)."""
     if LAUNCH_BONUS_CREDITS <= 0 or LAUNCH_BONUS_LIMIT <= 0:
         return 0
-    # Once per user — an existing row means this customer already got the bonus
-    # (e.g. this is their second purchase).
-    if db.query(LaunchBonus).filter(LaunchBonus.user_id == user.id).first():
+    if db.query(LaunchBonus.id).filter(LaunchBonus.user_id == user.id).first():
         return 0
-    # Global slots: only the first LAUNCH_BONUS_LIMIT distinct customers qualify.
-    if db.query(LaunchBonus).count() >= LAUNCH_BONUS_LIMIT:
+    earlier = (db.query(Purchase.id)
+               .filter(Purchase.user_id == user.id, Purchase.id != (purchase_id or ""),
+                       or_(Purchase.granted_at.isnot(None), Purchase.payment_status == "paid"))
+               .first())
+    if earlier:
         return 0
-    db.add(LaunchBonus(user_id=user.id, credits=LAUNCH_BONUS_CREDITS, stripe_event_id=event_id))
-    return LAUNCH_BONUS_CREDITS
+    for _attempt in range(3):
+        try:
+            with db.begin_nested():
+                taken = db.execute(text(
+                    "INSERT INTO launch_bonuses (user_id, credits, stripe_event_id, slot, created_at) "
+                    "SELECT :user_id, :credits, :event_id, COALESCE(MAX(slot), 0) + 1, :now "
+                    "FROM launch_bonuses HAVING COUNT(*) < :limit"),
+                    {"user_id": user.id, "credits": LAUNCH_BONUS_CREDITS, "event_id": event_id,
+                     "now": datetime.utcnow(), "limit": LAUNCH_BONUS_LIMIT}).rowcount
+            return LAUNCH_BONUS_CREDITS if taken else 0
+        except IntegrityError:
+            # Another payment took that slot number (or this user's row) first.
+            if db.query(LaunchBonus.id).filter(LaunchBonus.user_id == user.id).first():
+                return 0
+    return 0
 
 
 def _apply_credit_purchase(db: Session, event: dict) -> bool:
@@ -3445,7 +3475,7 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         if not claimed:
             db.rollback()
             return False
-        bonus = _maybe_launch_bonus(db, user, event_id)
+        bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
         purchase.bonus_credits = bonus
         purchase.credits_granted = credits + bonus
         db.query(User).filter_by(id=user_id).update(
@@ -3453,6 +3483,7 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
              User.stripe_customer_id: session_obj.get("customer") or user.stripe_customer_id},
             synchronize_session=False,
         )
+        leads.mark_paid(db, user_id, user.email, datetime.utcnow())
         db.add(StripeEvent(id=event_id))
         db.commit()
         db.refresh(user)
@@ -3480,12 +3511,604 @@ async def stripe_webhook(
         logger.warning("stripe webhook rejected: %s", e)
         raise HTTPException(status_code=400, detail=str(e))
 
-    granted = _apply_credit_purchase(db, event)
+    granted = await _apply_stripe_event(db, event)
     logger.info(
-        "stripe webhook processed: id=%s type=%s credits_granted=%s",
+        "stripe webhook processed: id=%s type=%s applied=%s",
         event.get("id"), event.get("type"), granted,
     )
     return {"status": "ok"}
+
+
+# ─── Monthly subscription ─────────────────────────────────────────────────────
+#
+# Credits a month on a slider (pricing.SUBSCRIPTION_PLAN, priced only there),
+# billed by Stripe every month until cancelled. Each paid invoice grants the
+# plan's credits into the user's expiring bucket (subscriptions.py) and is a
+# Purchase row (pack "subscription"). A plan change takes effect at the next
+# renewal; cancelling keeps the plan and its credits until the period ends.
+# See docs/superpowers/specs/2026-10-18-subscriptions-and-leads-design.md.
+
+_LIVE = tuple(subscriptions.LIVE_STATUSES)
+
+
+class SubscriptionCheckoutRequest(BaseModel):
+    credits: int = Field(ge=0, le=100_000)
+    # The price the page showed: a checkout at any other price is refused.
+    amount: int = Field(ge=0, le=10_000_000)
+    currency: str = Field(default="", max_length=3)
+    terms_accepted: StrictBool = False
+    terms_version: str = Field(default="", max_length=40)
+    refund_policy_version: str = Field(default="", max_length=40)
+    success_url: str = Field(max_length=500)
+    cancel_url: str = Field(max_length=500)
+
+
+class SubscriptionChangeRequest(BaseModel):
+    credits: int = Field(ge=0, le=100_000)
+    amount: int = Field(ge=0, le=10_000_000)
+    currency: str = Field(default="", max_length=3)
+
+
+def _iso(dt: Optional[datetime]) -> Optional[str]:
+    return dt.isoformat() if dt else None
+
+
+def _plan_price_or_error(credits: int, amount: int, currency: str) -> int:
+    """The server's price for a plan of `credits` a month — 400 for a size the
+    slider doesn't offer, 409 when the page showed another price."""
+    if not valid_subscription_credits(credits):
+        plan = SUBSCRIPTION_PLAN
+        raise HTTPException(status_code=400, detail={
+            "error": "bad_plan",
+            "message": (f"Pick {plan['min_credits']}–{plan['max_credits']} credits a month, "
+                        f"in steps of {plan['step']}."),
+        })
+    price = subscription_price_cents(credits)
+    if amount != price or currency != CURRENCY:
+        raise HTTPException(status_code=409, detail={
+            "error": "price_changed",
+            "message": "The plan's price has changed. Reload the page and review it again.",
+            "amount_cents": price,
+        })
+    return price
+
+
+def _live_subscription(db: Session, user_id: int) -> Optional[Subscription]:
+    return (db.query(Subscription)
+            .filter(Subscription.user_id == user_id, Subscription.status.in_(_LIVE),
+                    Subscription.stripe_subscription_id.isnot(None))
+            .order_by(Subscription.created_at.desc()).first())
+
+
+def _shown_subscription(db: Session, user_id: int) -> Optional[Subscription]:
+    """The subscription the account page talks about: the live one, else the
+    newest that was ever paid (ended or ending)."""
+    return _live_subscription(db, user_id) or (
+        db.query(Subscription)
+        .filter(Subscription.user_id == user_id, Subscription.first_paid_at.isnot(None))
+        .order_by(Subscription.created_at.desc()).first())
+
+
+def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> dict:
+    """GET /subscription and every account action's answer."""
+    _sync_balance(db, user)
+    plan_credits = db.query(User.sub_plan_credits).filter(User.id == user.id).scalar()
+    now = datetime.utcnow()
+    live = subscriptions.bucket_live(user.sub_expires_at, now)
+    fresh = (user.sub_credits or 0) if live else 0
+    carry = (user.sub_carry_credits or 0) if live else 0
+    renewing = bool(row and row.status in _LIVE and not row.cancel_at_period_end)
+    credits = {
+        "this_month": fresh,
+        "carried": carry,
+        "total": fresh + carry,
+        "expires_at": _iso(user.sub_expires_at) if live else None,
+        "plan_credits": plan_credits if live else None,
+        # What renewing would carry over at most, from this month's grant.
+        "carry_cap": subscriptions.carry_cap(plan_credits) if (live and renewing) else 0,
+    }
+    if row is None:
+        return {"subscription": None, "credits": credits}
+    failed = bool(row.payment_failed_at) and row.status in _LIVE
+    return {
+        "subscription": {
+            "status": row.status,
+            "credits_per_month": row.credits_per_month,
+            "amount_cents": row.amount_cents,
+            "currency": row.currency,
+            "current_period_end": _iso(row.current_period_end),
+            "cancel_at_period_end": bool(row.cancel_at_period_end),
+            "renews_at": _iso(row.current_period_end) if renewing else None,
+            "ends_at": _iso(row.current_period_end) if not renewing else None,
+            # The next invoice bills another size than this month was (a change).
+            "changes_next_renewal": bool(renewing and live and plan_credits
+                                         and plan_credits != row.credits_per_month),
+            "payment_failed": failed,
+            "invoice_url": row.invoice_url if failed else None,
+        },
+        "credits": credits,
+    }
+
+
+def _allow_plan(db: Session, row_id: str, credits: int, amount: int) -> None:
+    """Add [credits, amount] to the subscription's price lock, compare-and-swap
+    on the JSON so two changes at once can't lose one."""
+    for _attempt in range(5):
+        current = db.query(Subscription.allowed_plans).filter(Subscription.id == row_id).scalar()
+        plans = json.loads(current or "[]")
+        if [credits, amount] in plans:
+            return
+        updated = (db.query(Subscription)
+                   .filter(Subscription.id == row_id, Subscription.allowed_plans == current)
+                   .update({Subscription.allowed_plans: json.dumps(plans + [[credits, amount]])},
+                           synchronize_session=False))
+        db.commit()
+        if updated:
+            return
+    raise HTTPException(status_code=409, detail="The plan is being changed elsewhere. Try again.")
+
+
+@app.get("/subscription", tags=["credits"])
+async def get_subscription(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The caller's monthly plan and subscription credits, for the Account page."""
+    return _subscription_view(db, current_user, _shown_subscription(db, current_user.id))
+
+
+@app.post("/subscription/checkout", tags=["credits"])
+async def subscription_checkout(
+    req: SubscriptionCheckoutRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Open Stripe Checkout for a plan of `credits` a month at the server's
+    price. One live subscription per account: a second is refused, and an
+    unfinished checkout from another tab is closed before a new one opens."""
+    if not req.terms_accepted:
+        raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
+    if req.terms_version != TERMS_VERSION or req.refund_policy_version != REFUND_POLICY_VERSION:
+        raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
+    price = _plan_price_or_error(req.credits, req.amount, req.currency)
+    if not (_is_frontend_url(req.success_url) and _is_frontend_url(req.cancel_url)):
+        raise HTTPException(status_code=400, detail="Checkout can only return to the RP Forge site.")
+    if _live_subscription(db, current_user.id):
+        raise HTTPException(status_code=409, detail={
+            "error": "subscription_exists",
+            "message": "You already have a monthly plan. Change or cancel it in your account.",
+        })
+    for old in db.query(Subscription).filter(Subscription.user_id == current_user.id,
+                                             Subscription.status == "pending").all():
+        if old.stripe_checkout_session_id:
+            await run_in_threadpool(stripe_handler.expire_checkout, old.stripe_checkout_session_id)
+        old.status = "expired"
+        old.updated_at = datetime.utcnow()
+    now = datetime.utcnow()
+    row = Subscription(
+        id=secrets.token_hex(16), user_id=current_user.id, status="pending",
+        credits_per_month=req.credits, amount_cents=price, currency=CURRENCY,
+        allowed_plans=json.dumps([[req.credits, price]]),
+        terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
+        consent_text=SUBSCRIPTION_CONSENT_TEXT, accepted_at=now, created_at=now, updated_at=now,
+    )
+    db.add(row)
+    db.commit()  # the consent is kept even if Stripe times out
+    try:
+        customer = await run_in_threadpool(stripe_handler.ensure_customer, current_user.email,
+                                           current_user.id, current_user.stripe_customer_id)
+        if customer != current_user.stripe_customer_id:
+            db.query(User).filter(User.id == current_user.id).update(
+                {User.stripe_customer_id: customer}, synchronize_session=False)
+        session = await run_in_threadpool(
+            stripe_handler.create_subscription_checkout, customer, req.credits, price, current_user.id,
+            row.id, req.success_url, req.cancel_url)
+        row.stripe_checkout_session_id = session["id"]
+        row.stripe_customer_id = customer
+        db.commit()
+        return {"checkout_url": session["url"]}
+    except Exception:
+        db.rollback()
+        logger.exception("stripe subscription checkout failed for %s", row.id)
+        db.query(Subscription).filter(Subscription.id == row.id).update(
+            {Subscription.status: "expired"}, synchronize_session=False)
+        db.commit()
+        raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
+
+
+@app.get("/subscription/checkout-status", tags=["credits"])
+async def subscription_checkout_status(
+    session_id: str = Query(..., min_length=1, max_length=255),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The caller's own subscription checkout after Stripe sends them back:
+    whether its first month was granted yet, and any new-buyer bonus."""
+    row = db.query(Subscription).filter(Subscription.stripe_checkout_session_id == session_id,
+                                        Subscription.user_id == current_user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    return {"status": row.status, "granted": row.first_paid_at is not None,
+            "credits": row.credits_per_month, "bonus_credits": row.first_bonus_credits or 0}
+
+
+def _require_live(db: Session, user: User) -> Subscription:
+    row = _live_subscription(db, user.id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "no_subscription",
+                                                     "message": "You don't have an active monthly plan."})
+    return row
+
+
+@app.post("/subscription/change", tags=["credits"])
+async def subscription_change(
+    req: SubscriptionChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Change the plan's size from the next renewal (no proration: this month
+    stays as paid). The new [credits, price] joins the price lock before Stripe
+    is told, so an invoice made a moment later is accepted."""
+    price = _plan_price_or_error(req.credits, req.amount, req.currency)
+    row = _require_live(db, current_user)
+    if row.cancel_at_period_end:
+        raise HTTPException(status_code=409, detail={"error": "subscription_ending",
+                                                     "message": "This plan ends at the end of the month. Resume it first to change its size."})
+    if row.credits_per_month == req.credits:
+        raise HTTPException(status_code=409, detail={"error": "same_plan",
+                                                     "message": f"Your plan is already {req.credits} credits a month."})
+    _allow_plan(db, row.id, req.credits, price)
+    try:
+        await run_in_threadpool(stripe_handler.schedule_plan_change, row.stripe_subscription_id, req.credits, price)
+    except Exception:
+        logger.exception("stripe plan change failed for %s", row.id)
+        raise HTTPException(status_code=502, detail="Couldn't change the plan right now. Nothing changed — try again.")
+    db.query(Subscription).filter(Subscription.id == row.id).update(
+        {Subscription.credits_per_month: req.credits, Subscription.amount_cents: price,
+         Subscription.updated_at: datetime.utcnow()}, synchronize_session=False)
+    db.commit()
+    return _subscription_view(db, current_user, db.get(Subscription, row.id))
+
+
+async def _set_cancel(db: Session, user: User, cancel: bool) -> dict:
+    row = _require_live(db, user)
+    if bool(row.cancel_at_period_end) != cancel:
+        try:
+            await run_in_threadpool(stripe_handler.set_cancel_at_period_end, row.stripe_subscription_id, cancel)
+        except Exception:
+            logger.exception("stripe cancel_at_period_end=%s failed for %s", cancel, row.id)
+            raise HTTPException(status_code=502, detail="Couldn't reach the payment provider. Nothing changed — try again.")
+        db.query(Subscription).filter(Subscription.id == row.id).update(
+            {Subscription.cancel_at_period_end: cancel, Subscription.updated_at: datetime.utcnow()},
+            synchronize_session=False)
+        db.commit()
+    return _subscription_view(db, user, db.get(Subscription, row.id))
+
+
+@app.post("/subscription/cancel", tags=["credits"])
+async def subscription_cancel(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """One click: the plan stops renewing. It and its credits last until the
+    period ends; nothing more is charged."""
+    return await _set_cancel(db, current_user, True)
+
+
+@app.post("/subscription/resume", tags=["credits"])
+async def subscription_resume(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Undo a cancellation before the period ends: the plan renews again."""
+    return await _set_cancel(db, current_user, False)
+
+
+# ─── Stripe webhook: every event type ─────────────────────────────────────────
+
+def _event_obj(event: dict) -> dict:
+    return (event.get("data") or {}).get("object") or {}
+
+
+def _unix(value) -> Optional[datetime]:
+    try:
+        return datetime.utcfromtimestamp(int(value)) if value else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _invoice_subscription(inv: dict) -> "tuple[Optional[str], dict]":
+    """(subscription id, the subscription's metadata as the invoice copied it)
+    in the library's API version (invoice.subscription + subscription_details)
+    and in the account's (2025+: invoice.parent.subscription_details)."""
+    parent = inv.get("parent") or {}
+    details = parent.get("subscription_details") or inv.get("subscription_details") or {}
+    sub_id = details.get("subscription") or inv.get("subscription")
+    if isinstance(sub_id, dict):
+        sub_id = sub_id.get("id")
+    return sub_id, dict(details.get("metadata") or {})
+
+
+def _invoice_period(inv: dict) -> "tuple[Optional[datetime], Optional[datetime]]":
+    """The period the invoice pays for: its subscription line's. (A renewal
+    invoice's own period_start/end are the period before.)"""
+    for line in ((inv.get("lines") or {}).get("data") or []):
+        period = line.get("period") or {}
+        if period.get("start") and period.get("end"):
+            return _unix(period["start"]), _unix(period["end"])
+    return None, None
+
+
+def _invoice_payment_intent(inv: dict) -> Optional[str]:
+    pi = inv.get("payment_intent")
+    if isinstance(pi, dict):
+        pi = pi.get("id")
+    if pi:
+        return pi
+    for p in ((inv.get("payments") or {}).get("data") or []):
+        found = (p.get("payment") or {}).get("payment_intent")
+        if found:
+            return found.get("id") if isinstance(found, dict) else found
+    return None
+
+
+def _subscription_period(sub: dict) -> "tuple[Optional[datetime], Optional[datetime]]":
+    """The current period, top-level (library version) or per item (2025+)."""
+    start, end = sub.get("current_period_start"), sub.get("current_period_end")
+    if not end:
+        items = ((sub.get("items") or {}).get("data") or [])
+        if items:
+            start, end = items[0].get("current_period_start"), items[0].get("current_period_end")
+    return _unix(start), _unix(end)
+
+
+def _subscription_row(db: Session, sub_id: Optional[str], meta: dict) -> Optional[Subscription]:
+    row = (db.query(Subscription).filter(Subscription.stripe_subscription_id == sub_id).first()
+           if sub_id else None)
+    if row is None and meta.get("sub_ref"):
+        row = db.query(Subscription).filter(Subscription.id == str(meta["sub_ref"])).first()
+    return row
+
+
+def _seen(db: Session, event_id: Optional[str]) -> bool:
+    return not event_id or db.query(StripeEvent.id).filter(StripeEvent.id == event_id).first() is not None
+
+
+def _grant_subscription_credits(db: Session, user_id: int, credits: int,
+                                period_start: datetime, period_end: datetime) -> None:
+    """One paid month into the bucket, in one UPDATE: the unused part of the
+    month before carries over once — at most half the plan that granted it, and
+    only when that month ended where this one starts — and the old carry and the
+    rest of it expire. sub_credits is read by the UPDATE itself, so a hold taken
+    meanwhile is counted; sub_expires_at guards the write against another grant
+    (the plan for it was made from the read before). Not committed here."""
+    for _attempt in range(8):
+        before = (db.query(User.sub_plan_credits, User.sub_expires_at)
+                  .filter(User.id == user_id).one())
+        cap = (subscriptions.carry_cap(before.sub_plan_credits)
+               if subscriptions.contiguous(before.sub_expires_at, period_start) else 0)
+        carry = case((User.sub_credits < cap, User.sub_credits), else_=cap) if cap > 0 else 0
+        same = (User.sub_expires_at.is_(None) if before.sub_expires_at is None
+                else User.sub_expires_at == before.sub_expires_at)
+        updated = (db.query(User).filter(User.id == user_id, same)
+                   .update({User.sub_carry_credits: carry, User.sub_credits: credits,
+                            User.sub_plan_credits: credits, User.sub_expires_at: period_end},
+                           synchronize_session=False))
+        if updated:
+            return
+    raise RuntimeError("Could not grant subscription credits")
+
+
+async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
+    """invoice.paid for one of our subscriptions: verify it against the local
+    row — the user, a [credits, amount] this server set (the price lock), EUR —
+    and grant the month: the plan's credits until the period ends, the
+    new-buyer bonus on a first payment, the lead marked paid. Idempotent: the
+    StripeEvent row, and the invoice's own unique Purchase row whatever event
+    refers to it. A mismatch raises (a 500, so Stripe retries and it shows in
+    the logs); one invoice that isn't ours returns False.
+
+    Granted: the subscription's first invoice and each renewal, for a period
+    that hasn't ended. A paid invoice for a period already over, or one Stripe
+    made for another reason (prorations — we never make them), is recorded as
+    paid with nothing granted and logged for a manual look. A first invoice of
+    a second plan paid while the account already has a live one (two checkout
+    tabs) is refunded and that plan cancelled: nothing granted."""
+    inv = _event_obj(event)
+    event_id = event.get("id")
+    if inv.get("status") != "paid":
+        return False
+    sub_id, meta = _invoice_subscription(inv)
+    if not sub_id or not meta.get("sub_ref"):
+        return False
+    if _seen(db, event_id):
+        return False
+    row = _subscription_row(db, sub_id, meta)
+    if row is None:
+        raise RuntimeError("Subscription record is missing")
+    try:
+        user_id, credits = int(meta.get("user_id", "")), int(meta.get("credits", ""))
+    except (TypeError, ValueError):
+        raise RuntimeError("Subscription metadata is unreadable")
+    if row.user_id != user_id or row.stripe_subscription_id not in (None, sub_id):
+        raise RuntimeError("Invoice metadata does not match the subscription")
+    amount, currency = inv.get("subtotal"), inv.get("currency")
+    if [credits, amount] not in json.loads(row.allowed_plans or "[]") or currency != CURRENCY:
+        raise RuntimeError("Paid invoice does not match a plan this server set")
+    period_start, period_end = _invoice_period(inv)
+    if period_start is None or period_end is None:
+        raise RuntimeError("Paid invoice has no billing period")
+    user = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if user is None:
+        logger.error("subscription invoice %s paid for deleted user %s — refund by hand", inv.get("id"), user_id)
+        return False
+    reason = inv.get("billing_reason")
+    now = datetime.utcnow()
+    duplicate = reason == "subscription_create" and (
+        db.query(Subscription.id)
+        .filter(Subscription.user_id == user_id, Subscription.id != row.id,
+                Subscription.status.in_(_LIVE), Subscription.stripe_subscription_id.isnot(None))
+        .first() is not None)
+    grants = (reason in ("subscription_create", "subscription_cycle") and period_end > now
+              and not duplicate)
+    purchase = Purchase(
+        id=secrets.token_hex(16), user_id=user_id, pack="subscription", credits_purchased=credits,
+        amount=amount, currency=currency, stripe_invoice_id=inv.get("id"),
+        stripe_customer_id=inv.get("customer"), stripe_event_id=event_id,
+        stripe_payment_intent_id=_invoice_payment_intent(inv),
+        amount_paid=inv.get("amount_paid"), paid_currency=currency,
+        purchased_at=_unix(event.get("created")) or now,
+        terms_accepted=True, terms_version=row.terms_version, refund_policy_version=row.refund_policy_version,
+        consent_text=row.consent_text, accepted_at=row.accepted_at,
+        payment_status="paid", credits_granted=0, bonus_credits=0,
+    )
+    try:
+        db.add(purchase)
+        db.flush()  # the invoice's unique row: a second delivery stops here
+        if grants:
+            _grant_subscription_credits(db, user_id, credits, period_start, period_end)
+            bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
+            if bonus:
+                db.query(User).filter(User.id == user_id).update(
+                    {User.credits: User.credits + bonus}, synchronize_session=False)
+            purchase.credits_granted = credits + bonus
+            purchase.bonus_credits = bonus
+            purchase.granted_at = now
+            if row.first_paid_at is None:
+                row.first_paid_at = now
+                row.first_bonus_credits = bonus
+            leads.mark_paid(db, user_id, user.email, now)
+        elif duplicate:
+            # Refunded through Stripe before this commits: if that fails, the
+            # whole event rolls back and Stripe delivers it again.
+            await run_in_threadpool(stripe_handler.cancel_now, sub_id)
+            await run_in_threadpool(stripe_handler.refund_invoice, inv.get("id"))
+            purchase.payment_status = "refunded"
+            row.status = "canceled"
+            row.canceled_at = now
+            logger.warning("duplicate subscription %s for user %s cancelled and refunded", sub_id, user_id)
+        else:
+            logger.error("subscription invoice %s (%s, period ending %s) paid, nothing granted — review for a refund",
+                         inv.get("id"), reason, period_end)
+        row.stripe_subscription_id = row.stripe_subscription_id or sub_id
+        row.stripe_customer_id = row.stripe_customer_id or inv.get("customer")
+        if not duplicate:
+            if row.status in ("pending", "expired", "incomplete", "past_due", "unpaid"):
+                row.status = "active"
+            if grants:
+                row.current_period_start, row.current_period_end = period_start, period_end
+            row.payment_failed_at = None
+            row.invoice_url = None
+        row.updated_at = now
+        db.add(StripeEvent(id=event_id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if _seen(db, event_id) or db.query(Purchase.id).filter(
+                Purchase.stripe_invoice_id == inv.get("id")).first():
+            return False
+        raise
+    return grants
+
+
+def _apply_invoice_failed(db: Session, event: dict) -> bool:
+    """invoice.payment_failed: the account page says so, with Stripe's hosted
+    page to pay it with another card. Stripe retries by itself; no credits
+    until an invoice is paid."""
+    inv = _event_obj(event)
+    sub_id, meta = _invoice_subscription(inv)
+    if not sub_id or not meta.get("sub_ref") or _seen(db, event.get("id")):
+        return False
+    row = _subscription_row(db, sub_id, meta)
+    if row is None:
+        return False
+    now = datetime.utcnow()
+    row.payment_failed_at = now
+    row.invoice_url = inv.get("hosted_invoice_url")
+    if row.status == "active":
+        row.status = "past_due"
+    row.updated_at = now
+    db.add(StripeEvent(id=event["id"]))
+    db.commit()
+    return True
+
+
+def _apply_subscription_update(db: Session, event: dict) -> bool:
+    """customer.subscription.created/updated/deleted: status, cancellation,
+    period and plan, as Stripe has them. An event older than the newest one
+    applied is recorded and ignored (Stripe doesn't promise order)."""
+    sub = _event_obj(event)
+    meta = dict(sub.get("metadata") or {})
+    row = _subscription_row(db, sub.get("id"), meta)
+    if row is None or _seen(db, event.get("id")):
+        return False
+    created = event.get("created")
+    now = datetime.utcnow()
+    if row.last_event_created and created and int(created) < row.last_event_created:
+        db.add(StripeEvent(id=event["id"]))
+        db.commit()
+        return False
+    status = "canceled" if event.get("type") == "customer.subscription.deleted" else (sub.get("status") or row.status)
+    if row.status != "canceled":   # a cancelled duplicate stays cancelled
+        row.status = status
+    row.cancel_at_period_end = bool(sub.get("cancel_at_period_end") or sub.get("cancel_at"))
+    start, end = _subscription_period(sub)
+    if end:
+        row.current_period_start, row.current_period_end = start, end
+    try:
+        credits = int(meta.get("credits", ""))
+        items = ((sub.get("items") or {}).get("data") or [])
+        amount = ((items[0].get("price") or {}).get("unit_amount")) if items else None
+        if [credits, amount] in json.loads(row.allowed_plans or "[]"):
+            row.credits_per_month, row.amount_cents = credits, amount
+    except (TypeError, ValueError):
+        pass
+    row.stripe_subscription_id = row.stripe_subscription_id or sub.get("id")
+    row.stripe_customer_id = row.stripe_customer_id or sub.get("customer")
+    if status == "canceled":
+        row.canceled_at = row.canceled_at or now
+    if created:
+        row.last_event_created = int(created)
+    row.updated_at = now
+    db.add(StripeEvent(id=event["id"]))
+    db.commit()
+    return True
+
+
+def _link_subscription_checkout(db: Session, event: dict) -> bool:
+    """checkout.session.completed / expired in subscription mode: the local
+    row learns its Stripe ids, or that the checkout was never paid. Credits
+    come with invoice.paid only."""
+    session = _event_obj(event)
+    meta = dict(session.get("metadata") or {})
+    row = db.query(Subscription).filter(Subscription.id == str(meta.get("sub_ref") or "")).first()
+    if row is None or _seen(db, event.get("id")):
+        return False
+    if event.get("type") == "checkout.session.expired":
+        if row.status == "pending":
+            row.status = "expired"
+    else:
+        sub_id = session.get("subscription")
+        if isinstance(sub_id, dict):
+            sub_id = sub_id.get("id")
+        row.stripe_subscription_id = row.stripe_subscription_id or sub_id
+        row.stripe_customer_id = row.stripe_customer_id or session.get("customer")
+        if row.status in ("pending", "expired"):
+            row.status = "incomplete"
+    row.updated_at = datetime.utcnow()
+    db.add(StripeEvent(id=event["id"]))
+    db.commit()
+    return True
+
+
+async def _apply_stripe_event(db: Session, event: dict) -> bool:
+    """Route a verified Stripe event. Every handler is idempotent by
+    stripe_events.id, written in the same transaction as its effect."""
+    kind = event.get("type")
+    if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded",
+                "checkout.session.expired"):
+        if _event_obj(event).get("mode") == "subscription":
+            return _link_subscription_checkout(db, event)
+        return _apply_credit_purchase(db, event) if kind != "checkout.session.expired" else False
+    if kind == "invoice.paid":
+        return await _apply_subscription_invoice(db, event)
+    if kind == "invoice.payment_failed":
+        return _apply_invoice_failed(db, event)
+    if kind in ("customer.subscription.created", "customer.subscription.updated",
+                "customer.subscription.deleted"):
+        return _apply_subscription_update(db, event)
+    return False
 
 
 # ─── Time on site ─────────────────────────────────────────────────────────────
@@ -4413,6 +5036,21 @@ async def admin_delete_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    # A live monthly plan is cancelled at Stripe first: a deleted account must
+    # never be charged again. If Stripe can't be reached, nothing is deleted.
+    for sub in db.query(Subscription).filter(Subscription.user_id == user_id,
+                                             Subscription.stripe_subscription_id.isnot(None),
+                                             Subscription.status.in_(_LIVE)).all():
+        try:
+            await run_in_threadpool(stripe_handler.cancel_now, sub.stripe_subscription_id)
+        except Exception:
+            logger.exception("could not cancel subscription %s of user %s", sub.stripe_subscription_id, user_id)
+            raise HTTPException(status_code=502, detail="Couldn't cancel this user's Stripe subscription, "
+                                                        "so nothing was deleted. Try again.")
+    # Their subscription rows go (a reused id must not inherit a plan); the paid
+    # months stay as Purchase rows like every payment. Their leads go too.
+    db.query(Subscription).filter(Subscription.user_id == user_id).delete(synchronize_session=False)
+    leads.delete_for_user(db, user_id, user.email)
     conv_ids = [c.id for c in db.query(Conversation.id).filter(Conversation.user_id == user_id).all()]
     if conv_ids:
         db.query(ChatMessage).filter(ChatMessage.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
