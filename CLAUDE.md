@@ -117,7 +117,16 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `scenes/flight.html` (2026-10-19) is a 34 s
+  9:16 flying-car commercial in three.js — procedural eVTOL hull
+  (`scenes/flight/hull.js`, SDF + marching cubes), studio and sunset-sea worlds,
+  each frame the average of 8–10 sub-frames (motion blur, lens DOF, AA,
+  `scenes/flight/post.js`), attitude from thrust (a − g + drag), synthesised
+  score in `film-audio.js` (cues prefixed `film:` so `sfx.js`'s own voices and
+  the older scenes' audio are untouched). `render-flight.sh <out.mp4> [samples]`
+  renders it in two parallel halves (~2.5 h on 4 cores, no GPU; `2` samples ≈ 45
+  min preview); `frames.js` waits for `window.sceneReady` and takes
+  `--from/--to/--query`.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.
