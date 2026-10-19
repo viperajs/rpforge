@@ -14,6 +14,11 @@
  *   node frames.js <сцена.html> <изход.mp4>          пълното видео
  *   node frames.js <сцена.html> <изход.png> --still 1.2   един кадър (за преглед)
  *   ... --no-audio                                    без звук
+ *   ... --from <сек> --to <сек>                       само част от видеото
+ *   ... --query "samples=2"                           параметри към сцената (?samples=2)
+ *
+ * WebGL сцените (scenes/flight.html) се зареждат асинхронно: ако сцената
+ * дефинира window.sceneReady (Promise), чакаме го преди първия кадър.
  */
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -29,6 +34,7 @@ const FF = path.join(__dirname, 'bin', 'ffmpeg');
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1] ?? ''; };
 const still = flag('--still');
+const from = flag('--from'), to = flag('--to'), query = flag('--query');
 const noAudio = args.includes('--no-audio') && args.splice(args.indexOf('--no-audio'), 1);
 const [scenePath, out] = args;
 if (!scenePath || !out) {
@@ -43,7 +49,9 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     args: ['--allow-file-access-from-files'] });
   const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
   page.on('pageerror', e => { console.error('грешка в сцената:', e.message); process.exit(1); });
-  await page.goto('file://' + path.resolve(scenePath), { waitUntil: 'load' });
+  await page.goto('file://' + path.resolve(scenePath) + (query ? '?' + query : ''), { waitUntil: 'load' });
+  await page.waitForFunction(() => window.SCENE, null, { timeout: 120000 });
+  await page.evaluate(() => window.sceneReady);
   // Без изчакване на шрифтовете първите кадри излизат с резервния шрифт.
   // Шрифтовете се зареждат мързеливо — само когато нещо видимо ги ползва. Ако
   // първият кадър не ползва даден шрифт, document.fonts.ready не го чака и
@@ -58,19 +66,22 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
 
   if (still !== null) {
     await page.evaluate(t => window.render(t), Number(still));
-    await page.screenshot({ path: out });
+    await page.screenshot({ path: out, timeout: 0 });
     await browser.close();
     console.log(`кадър: ${out} (t=${still}s)`);
     return;
   }
 
-  const { fps, duration } = scene;
-  const total = Math.round(duration * fps);
+  const { fps } = scene;
+  const first = from !== null ? Math.round(Number(from) * fps) : 0;
+  const end = to !== null ? Math.round(Number(to) * fps) : Math.round(scene.duration * fps);
+  const duration = (end - first) / fps;
+  const total = end - first;
   const ffArgs = ['-y', '-hide_banner', '-loglevel', 'error',
     '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
-  if (sfx && !noAudio) {
+  if (sfx && !noAudio && first === 0) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
     fs.writeFileSync(wav, synth(sfx, duration));
     ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
@@ -82,8 +93,8 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
 
   const t0 = Date.now();
   for (let i = 0; i < total; i++) {
-    await page.evaluate(t => window.render(t), i / fps);
-    const buf = await page.screenshot({ type: 'png' });
+    await page.evaluate(t => window.render(t), (first + i) / fps);
+    const buf = await page.screenshot({ type: 'png', timeout: 0 });
     if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
     if (i % fps === 0) process.stdout.write(`\r${i}/${total} кадъра`);
   }

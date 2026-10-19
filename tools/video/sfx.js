@@ -8,6 +8,7 @@
  * плюс { k: 'beat', t, end, bpm } за ритъма отдолу.
  */
 const SR = 44100;
+const film = require('./film-audio');
 
 // Детерминиран шум — същото видео, същият звук при всяко пускане.
 let seed = 1;
@@ -60,7 +61,11 @@ function synth(cues, duration) {
       L[s0 + i] += y * (1 - pan); R[s0 + i] += y * (1 + pan);
     }
   };
+  // The flight film's score and sound design (film-audio.js) mix in first.
+  const filmCues = cues.filter(e => film.handles(e.k));
+  if (filmCues.length) film.mix(filmCues, L, R, SR);
   for (const e of cues) {
+    if (film.handles(e.k)) continue;
     if (e.k === 'beat') {
       const step = 60 / e.bpm;
       for (let t = e.t; t < e.end - .01; t += step) { add(t, 'kick', e); add(t + step / 2, 'hat', e, .3); }
@@ -76,10 +81,12 @@ function synth(cues, duration) {
   buf.writeUInt32LE(SR, 24); buf.writeUInt32LE(SR * 4, 28); buf.writeUInt16LE(4, 32); buf.writeUInt16LE(16, 34);
   buf.write('data', 36); buf.writeUInt32LE(n * 4, 40);
   const fadeOut = Math.round(.6 * SR);
+  // A film mix arrives mastered (film-audio.js); it skips the tanh stage.
+  const soft = x => (filmCues.length ? Math.max(-1, Math.min(1, x)) : Math.tanh(x * 1.1));
   for (let i = 0; i < n; i++) {
     const g = i > n - fadeOut ? (n - i) / fadeOut : 1;
-    buf.writeInt16LE(Math.round(Math.tanh(L[i] * 1.1) * g * 32000), 44 + i * 4);
-    buf.writeInt16LE(Math.round(Math.tanh(R[i] * 1.1) * g * 32000), 46 + i * 4);
+    buf.writeInt16LE(Math.round(soft(L[i]) * g * 32000), 44 + i * 4);
+    buf.writeInt16LE(Math.round(soft(R[i]) * g * 32000), 46 + i * 4);
   }
   return buf;
 }

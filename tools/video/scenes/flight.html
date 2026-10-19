@@ -1,0 +1,41 @@
+<!doctype html>
+<!--
+  RPForge — "Beyond the road". 1080x1920, 24 fps, rendered frame by frame by
+  ../frames.js through WebGL (three.js), no real-time playback.
+
+  Each frame is the average of several sub-frame renders (flight/post.js):
+  every sample sits at its own instant inside a 180° shutter, its own point on
+  the lens aperture and its own sub-pixel offset — real motion blur, depth of
+  field and anti-aliasing. The craft is modelled in code (flight/car.js); its
+  attitude comes from the thrust it needs (flight/util.js: a − g + drag), so it
+  banks and pitches the way a ducted-fan aircraft has to.
+
+  Shots: flight/shots.js. Sound cues: window.SFX, synthesised by ../sfx.js.
+  ?samples=N overrides the samples per frame (2–3 for quick previews).
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
+canvas{position:absolute;left:0;top:0;width:1080px;height:1920px}
+/* End card: real type over the rendered frame (AI and 3D both garble letters). */
+#card{position:absolute;inset:0;display:none;color:#f4f4f7;text-align:center}
+#card .abs{position:absolute;left:0;right:0}
+#mark{width:300px;height:auto;left:390px !important;right:auto !important;top:770px}
+#word{top:968px;font-family:Outfit,Inter,sans-serif;font-weight:800;font-size:74px;letter-spacing:.3em;padding-left:.3em;line-height:1}
+#word b{font-weight:800;background:linear-gradient(135deg,#fb923c 0%,#f97316 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+#tag{top:1132px;font-family:Inter,sans-serif;font-weight:500;font-size:25px;letter-spacing:.46em;padding-left:.46em;color:#b4b4bd}
+#what{top:1612px;font-family:Inter,sans-serif;font-weight:400;font-size:31px;color:#8f8f99;letter-spacing:.01em}
+#url{top:1664px;font-family:Inter,sans-serif;font-weight:600;font-size:36px;letter-spacing:.1em;color:#f4f4f7}
+</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="card">
+  <img class="abs" id="mark" src="../../../promo/logo/mark.png" alt="">
+  <div class="abs" id="word">RP <b>FORGE</b></div>
+  <div class="abs" id="tag">FORGED FOR WHAT'S NEXT</div>
+  <div class="abs" id="what">AI scripts for your FiveM server</div>
+  <div class="abs" id="url">rpforge.co</div>
+</div>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+<script type="module" src="flight/main.js"></script>
