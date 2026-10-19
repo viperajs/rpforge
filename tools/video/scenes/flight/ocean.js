@@ -132,13 +132,19 @@ export class Spray {
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { uSun: { value: new THREE.Vector3() }, uScale: { value: 1 }, uK: { value: 1 },
-        uBase: { value: new THREE.Color(.12, .12, .17) }, uGlow: { value: new THREE.Color(14, 5.6, 1.7) },
-        uSize: { value: new THREE.Vector2(.3, 3.2) }, uAlpha: { value: .34 } },
+        uBase: { value: new THREE.Color(.1, .1, .14) }, uGlow: { value: new THREE.Color(7, 2.8, .85) },
+        uSize: { value: new THREE.Vector2(.3, 3.2) }, uAlpha: { value: .26 } },
       vertexShader: `attribute vec2 aLife; uniform float uScale, uAlpha; uniform vec2 uSize; uniform vec3 uSun; varying float vA; varying float vPh;
         void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
-          float age = aLife.x; float size = mix(uSize.x, uSize.y, sqrt(age));
-          gl_PointSize = size * uScale / -mv.z;
-          vA = aLife.y > 0.0 ? pow(1.0 - age, 1.4) * uAlpha * min(aLife.y * 1.6, 1.0) : 0.0;
+          float age = aLife.x;
+          // Per-droplet variety: most puffs small, a few large.
+          float rnd = fract(sin(float(gl_VertexID) * 12.9898) * 43758.5453);
+          float size = mix(uSize.x, uSize.y, sqrt(age)) * (0.45 + 1.1 * rnd * rnd);
+          float px = size * uScale / -mv.z;
+          gl_PointSize = min(px, 360.0);
+          // Fade puffs that come close to the lens (they would be clamped squares).
+          float nearFade = smoothstep(1.5, 6.0, -mv.z) * (px > 360.0 ? 360.0 / px : 1.0);
+          vA = aLife.y > 0.0 ? pow(1.0 - age, 1.4) * uAlpha * min(aLife.y * 1.6, 1.0) * nearFade * (0.6 + 0.8 * fract(rnd * 7.31)) : 0.0;
           vec3 vd = normalize((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition);
           float mu = dot(vd, uSun); float g = 0.72;
           vPh = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) / 12.566;

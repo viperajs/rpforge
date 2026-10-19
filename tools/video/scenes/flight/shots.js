@@ -179,10 +179,12 @@ const once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k);
 const T5 = [14.6, 20.2];
 const path5 = t => { const u = t - T5[0]; return V(56 * u, 2.7 + .3 * Math.sin(u * 1.25) + .12 * Math.sin(u * 2.7), 7 * Math.sin(u * .62) + .6 * Math.sin(u * 1.4 + 1)); };
 // 6 — FLY-BY. Camera on the water; the craft comes out of the sun and passes.
-const T6 = [20.2, 24.4];
-const path6 = t => { const u = t - T6[0]; return V(150 - 66 * u, 3.0 + .25 * Math.sin(u * 1.7) + 1.6 * Math.max(0, u - 2.5) ** 2, 4.6 + .4 * u + 3.0 * Math.max(0, u - 2.4) ** 2); };
+const T6 = [20.2, 23.2];
+const X6 = 112, V6 = 66, PASS6 = T6[0] + X6 / V6;          // the moment it passes the camera
+const path6 = t => { const u = t - T6[0], a = Math.max(0, t - PASS6 - .25);
+  return V(X6 - V6 * u, 3.0 + .25 * Math.sin(u * 1.7) + 1.5 * a * a, 4.6 + .4 * u + 3.2 * a * a); };
 // 7 — SUN. 300 mm from far away: it crosses the sun's disc and climbs.
-const T7 = [24.4, 28.6];
+const T7 = [23.2, 28.6];
 const TAN_SUN = Math.tan(.035);
 const path7 = t => { const u = t - T7[0]; const x = 300 + 46 * u; return V(x, 1.6 + x * TAN_SUN - 5.0 + 1.6 * u + .6 * u * u, 15 - 8.2 * u - .35 * u * u); };
 
@@ -191,10 +193,11 @@ SHOTS.push(
     world: 'ocean', t0: T5[0], t1: T5[1], samples: 9,
     at(t, { car, world }) {
       const { trail } = overWater(t, car, world, path5, { t0: T5[0] - 3, t1: T5[1] });
+      // The helicopter slowly comes round from behind to the craft's flank.
       const follow = once('cam5', () => springFollow(tt => {
         const p = path5(tt), v = flightState(path5, tt).v.setY(0).normalize();
-        const side = new THREE.Vector3(-v.z, 0, v.x);
-        return p.clone().addScaledVector(v, -13.5).addScaledVector(side, 2.6).add(V(0, .75, 0));
+        const side = new THREE.Vector3(-v.z, 0, v.x), k = easeInOut(prog(tt, T5[0], T5[1]));
+        return p.clone().addScaledVector(v, lerp(-15, -10, k)).addScaledVector(side, lerp(1.2, 4.0, k)).add(V(0, lerp(.9, .5, k), 0));
       }, T5[0] - 2, T5[1] + .2, { omega: 2.4 }));
       const cp = follow(t).add(shake(t, .06, 5));
       const p = path5(t), fwd = flightState(path5, t).v.setY(0).normalize();
@@ -317,15 +320,15 @@ export function soundCues() {
     { k: 'film:whoosh', t: 12.75, dur: 1.7, g: .35, from: 0, to: 0 },
     { k: 'film:riser', t: 13.1, dur: 1.5, g: .4 },
     { k: 'film:boom', t: 14.6, g: .75, rv: .5 },
-    { k: 'film:wind', t: 14.6, end: 28.6, g: .2, amp: A(14.6, [[14.6, 0], [14.9, .75], [20.2, .8], [22.3, .9], [24.4, .55], [28.6, .5]]) },
+    { k: 'film:wind', t: 14.6, end: 28.6, g: .2, amp: A(14.6, [[14.6, 0], [14.9, .75], [20.2, .8], [PASS6, .9], [24.4, .55], [28.6, .5]]) },
     { k: 'film:hum', t: 14.6, end: 20.25, g: .22, lvl: [[0, .5], [5.6, .55], [5.65, 0]], pit: [[0, 1.22]] },
     { k: 'film:pulse', t: 14.6, end: 28.55, bpm: 100, bar: 1.2, g: .2,
       chords: [[50, 57, 62, 65], [46, 53, 58, 62], [41, 48, 53, 57], [48, 55, 60, 64]],
-      cut: A(14.6, [[14.6, 500], [20.2, 1800], [22.2, 650], [22.9, 2200], [28.5, 3600]]),
-      amp: A(14.6, [[14.6, 0], [15.0, 1], [22.2, .55], [22.9, 1], [28.5, 1.25]]) },
+      cut: A(14.6, [[14.6, 500], [20.2, 1800], [PASS6 - .3, 650], [PASS6 + .4, 2200], [28.5, 3600]]),
+      amp: A(14.6, [[14.6, 0], [15.0, 1], [PASS6 - .3, .55], [PASS6 + .4, 1], [28.5, 1.25]]) },
     { k: 'film:pad', t: 14.6, dur: 5.6, notes: [38, 50, 57, 62, 65], g: .075, att: 1.5, rel: .8, cut: [[0, 700], [5.6, 1500]] },
     { k: 'film:flyby', t: T6[0], pts: flybyPoints(), g: 1 },
-    { k: 'film:boom', t: 22.5, g: .38, rv: .3 },
+    { k: 'film:boom', t: PASS6 + .03, g: .38, rv: .3 },
     { k: 'film:pad', t: 20.2, dur: 8.4, notes: [46, 53, 58, 62, 65, 69], g: .13, att: 4, rel: .2, cut: [[0, 600], [8.4, 4200]], amp: [[0, .6], [8.4, 1.3]] },
     { k: 'film:riser', t: 26.9, dur: 1.7, g: .45 },
     // End card: the light bar ignites with a deep hit; a held chord; three bell notes.
