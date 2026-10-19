@@ -211,7 +211,8 @@ SHOTS.push(
     },
   },
   {
-    world: 'ocean', t0: T6[0], t1: T6[1], samples: 10,
+    // A faster shutter (≈125°) than the rest: at 66 m/s and 5 m a 180° smear hides the car.
+    world: 'ocean', t0: T6[0], t1: T6[1], samples: 10, shutter: .35,
     at(t, { car, world }) {
       const { trail } = overWater(t, car, world, path6, { t0: T6[0] - 3, t1: T6[1], rpm: 90 });
       const cp = V(0, 1.35, 0).add(shake(t, .02, 6));

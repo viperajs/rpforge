@@ -7,6 +7,10 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
+// The shots' exposures were graded against half the averaged scene radiance;
+// this keeps that scale (it is a plain exposure factor on the average).
+const FILM_SPEED = .5;
+
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 function rt(w, h, depth = false) {
@@ -124,8 +128,12 @@ export class Film {
     for (let i = 0; i < n; i++) {
       r.setRenderTarget(this.sample); r.setClearColor(0x000000, 1); r.clear();
       drawSample(i, this.sample);
-      this.copy.uniforms.tex.value = this.sample.texture; this.copy.uniforms.w.value = 1 / n;
+      // Additive copy into the average. autoClear must be off here, or the
+      // renderer wipes the accumulator before each sample lands in it.
+      this.copy.uniforms.tex.value = this.sample.texture; this.copy.uniforms.w.value = FILM_SPEED / n;
+      const ac = r.autoClear; r.autoClear = false;
       this.pass(this.copy, this.accum);
+      r.autoClear = ac;
     }
     // The look comes from the shot, which the samples just evaluated.
     this.develop(typeof look === 'function' ? look() : look);
