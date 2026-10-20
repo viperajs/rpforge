@@ -1,0 +1,17 @@
+{
+  "_help": "Colours, fonts, logo and links. Edit, then run `npm run render` (no new voice needed). See README.md.",
+  "colors": {
+    "background": "#07070B",
+    "surface": "#111118",
+    "accent": "#F97316",
+    "accentLight": "#FB923C",
+    "text": "#FFFFFF",
+    "muted": "#A1A1AA"
+  },
+  "logo": "logo.png",
+  "wordmark": "RPForge",
+  "showWordmark": true,
+  "site": "rpforge.co",
+  "discord": "discord.gg/rfcWARKgpc",
+  "gameplayOpacity": 0.22
+}
