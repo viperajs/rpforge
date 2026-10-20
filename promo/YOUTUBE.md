@@ -461,3 +461,68 @@ this video. Test on your own dev server before going live.
 Being upfront about this is worth more than the extra click. FiveM server owners
 will find out in ten minutes anyway, and "honest about what it does" is a much
 better reputation for a paid tool than "overpromised".
+
+---
+
+# 15 s film — "One description. The whole resource." (`rpforge-15s-wide.mp4` / `rpforge-15s-tall.mp4`)
+
+Everything on screen is one real run: the benchmark task `qb-fishing-job` (QBCore), built by RPForge 2.0 on
+3 Oct 2026. Claims and sources: `tools/video/films/rpforge-15s/facts.json`. Keep the copy to what the run
+shows: **never** "try this free" — the free credit buys one Standard generation, not the 8-credit build shown.
+
+## YouTube (16:9, `rpforge-15s-wide.mp4`)
+
+**Title**
+> One description → a whole FiveM resource (real AI output, 15 s)
+
+**Description**
+```
+One description in, the whole FiveM resource out.
+
+This is one real run, start to finish: a QBCore fishing job described in a single paragraph, built by RP Forge's RPForge 2.0 model in our 3 Oct 2026 benchmark.
+
+What came back:
+• 9 files, 1,148 lines — fxmanifest, config, server and client Lua, SQL, and its own in-game UI (html/css/js)
+• Prices read from a server-only config, so the client can't set what it gets paid
+• Automated checks before you get it: Lua 5.4 compile, security rules, NUI wiring, manifest & framework — no issues found
+
+Works with QBCore, ESX and Qbox. Generate new scripts, convert between frameworks, or fix a broken one.
+
+Start at https://www.rpforge.co — 1 free credit when you verify your email.
+
+The UI around the code is rebuilt for the video; the code, file list and in-game page are the run's real output. Automated checks catch known problems but don't prove a script is secure — test on your dev server before going live.
+
+#FiveM #QBCore #FiveMScripts #GTARP #AI
+```
+
+## YouTube Shorts (9:16, `rpforge-15s-tall.mp4`)
+
+**Title**
+> One paragraph → a whole FiveM script 🎣
+
+**Description**
+```
+One description in, a whole QBCore resource out — 9 files, 1,148 lines, its own in-game UI, checked before you get it. Real RPForge 2.0 output. https://www.rpforge.co
+#FiveM #QBCore #FiveMScripts #GTARP #AI #Shorts
+```
+
+## TikTok (9:16, `rpforge-15s-tall.mp4`)
+
+**Caption**
+```
+I wrote one paragraph. It wrote the whole FiveM resource 🎣
+
+9 files, 1,148 lines of Lua, its own in-game UI, and automated checks before I got it. Real output from RP Forge (RPForge 2.0, QBCore).
+
+QBCore • ESX • Qbox → rpforge.co (1 free credit when you verify your email)
+
+#fivem #qbcore #gtarp #fivemscripts #fivemdev #lua #gta5rp #ai
+```
+
+## Pinned comment (YouTube and TikTok)
+
+```
+This is one real generation (benchmark run, 3 Oct 2026): the code, files and in-game UI are what the model
+delivered. The checks are static — they compile the Lua and scan for known problems; they don't prove a script
+is secure and the resource wasn't booted on a live server in the video. Test on your own dev server first.
+```
