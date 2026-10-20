@@ -46,10 +46,10 @@ export const Benefits: React.FC<{ scene: Scene }> = ({ scene }) => {
         }}
       >
         {cards.map((card, i) => {
-          const s = spring({ frame: frame - card.startFrame + 3, fps, config: { damping: 13, stiffness: 160, mass: 0.8 } });
-          const active = frame >= card.startFrame && (i + 1 >= cards.length || frame < cards[i + 1].startFrame);
-          const lit = spring({ frame: frame - card.startFrame, fps, config: { damping: 30 } });
-          const fade = active ? 1 : frame < card.startFrame ? 0 : 0.55;
+          const s = spring({ frame: frame - card.startFrame + 8, fps, config: { damping: 13, stiffness: 160, mass: 0.8 } });
+          const active = frame >= card.startFrame - 5 && (i + 1 >= cards.length || frame < cards[i + 1].startFrame - 5);
+          const lit = spring({ frame: frame - card.startFrame + 5, fps, config: { damping: 30 } });
+          const fade = active ? 1 : frame < card.startFrame - 5 ? 0 : 0.55;
           return (
             <div
               key={i}

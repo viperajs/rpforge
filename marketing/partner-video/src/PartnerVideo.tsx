@@ -37,10 +37,10 @@ const SceneShell: React.FC<{ scene: Scene; first: boolean; last: boolean; childr
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const enter = first ? 1 : spring({ frame, fps, config: { damping: 20, stiffness: 200 } });
+  const enter = first ? 1 : spring({ frame, fps, config: { damping: 22, stiffness: 320 } });
   const exit = last
     ? 1
-    : interpolate(frame, [scene.durationFrames - 7, scene.durationFrames], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+    : interpolate(frame, [scene.durationFrames - 5, scene.durationFrames], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const out = 1 - exit;
   return (
     <AbsoluteFill

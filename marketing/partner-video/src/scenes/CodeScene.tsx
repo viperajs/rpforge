@@ -42,8 +42,8 @@ export const CodeScene: React.FC<{ scene: Scene }> = ({ scene }) => {
   const { vertical } = useLayout();
   const lines = (scene.code ?? "").split("\n");
   const total = lines.reduce((n, l) => n + l.length + 1, 0);
-  const typeStart = 8;
-  const typeEnd = scene.durationFrames - 30;
+  const typeStart = 2;
+  const typeEnd = scene.durationFrames - 26;
   const typed = Math.floor(interpolate(frame, [typeStart, typeEnd], [0, total], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }));
   const done = typed >= total;
   const panel = spring({ frame, fps, config: { damping: 15, stiffness: 120 } });

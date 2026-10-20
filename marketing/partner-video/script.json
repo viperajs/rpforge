@@ -1,16 +1,16 @@
 {
-  "_help": "Edit the lines below, then run `npm run build`. Wrap words in *stars* to colour them orange on screen (the stars are never spoken). See README.md.",
+  "_help": "Edit the lines below, then run `npm run build`. Wrap words in *stars* to colour them orange on screen (the stars are never spoken). [shown|spoken] shows one thing and says another, e.g. [€0.30|thirty cents]. See README.md.",
   "voice": {
     "engine": "kokoro",
     "kokoroVoice": "am_michael",
     "kokoroLang": "en-us",
     "piperModel": ".models/piper/en_US-ryan-medium.onnx",
-    "speed": 0.9
+    "speed": 1.1
   },
   "timing": {
     "fps": 30,
-    "pauseBefore": 0.15,
-    "pauseAfter": 0.7,
+    "pauseBefore": 0.05,
+    "pauseAfter": 0.3,
     "ctaHold": 2.0
   },
   "music": {
@@ -20,19 +20,21 @@
   "lines": [
     {
       "scene": "hook",
-      "text": "Running a *FiveM* server?",
-      "pauseBefore": 0.1,
-      "pauseAfter": 0.45
+      "text": "Running a *FiveM* server? Scripts from *[€0.30|thirty cents]*.",
+      "pauseBefore": 0.05,
+      "pauseAfter": 0.35,
+      "priceLabel": "per script",
+      "footnote": "1 credit per Standard script · €0.30 a credit on the 300+ credit monthly plan"
     },
     {
       "scene": "logo",
       "text": "RPForge is looking for *partners*.",
-      "pauseAfter": 1.0
+      "pauseAfter": 0.35
     },
     {
       "scene": "benefits",
-      "text": "Partners get big discounts on credits, early access to new features, and direct help from our team.",
-      "pauseAfter": 1.6,
+      "text": "Partners get big discounts, early access, and direct help from our team.",
+      "pauseAfter": 0.6,
       "cards": [
         {
           "title": "Discounts",
@@ -57,8 +59,8 @@
     {
       "scene": "code",
       "text": "You run the server. *We help you build it.*",
-      "pauseBefore": 1.0,
-      "pauseAfter": 1.8,
+      "pauseBefore": 0.35,
+      "pauseAfter": 0.8,
       "file": "partner_welcome.lua",
       "framework": "QBCore",
       "code": "-- Built with RPForge\nlocal QBCore = exports['qb-core']:GetCoreObject()\n\nRegisterNetEvent('partner:server:welcome', function()\n    local src = source\n    local Player = QBCore.Functions.GetPlayer(src)\n    if not Player then return end\n\n    TriggerClientEvent('ox_lib:notify', src, {\n        title = 'Welcome to the city',\n        type = 'success'\n    })\nend)"
@@ -66,7 +68,7 @@
     {
       "scene": "cta",
       "text": "Want in? Open a ticket in our *Discord*.",
-      "pauseBefore": 0.3
+      "pauseBefore": 0.15
     }
   ]
 }

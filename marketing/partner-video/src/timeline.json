@@ -1,55 +1,85 @@
 {
   "fps": 30,
-  "durationFrames": 753,
+  "durationFrames": 562,
   "scenes": [
     {
       "scene": "hook",
+      "priceLabel": "per script",
+      "footnote": "1 credit per Standard script \u00b7 \u20ac0.30 a credit on the 300+ credit monthly plan",
       "index": 1,
-      "text": "Running a *FiveM* server?",
+      "text": "Running a *FiveM* server? Scripts from *[\u20ac0.30|thirty cents]*.",
       "words": [
         {
           "text": "Running",
           "accent": false,
           "start": 0.04,
-          "end": 0.513,
+          "end": 0.461,
           "clause": 0,
-          "startFrame": 4,
-          "endFrame": 18
+          "startFrame": 3,
+          "endFrame": 16
         },
         {
           "text": "a",
           "accent": false,
-          "start": 0.513,
-          "end": 0.67,
+          "start": 0.461,
+          "end": 0.601,
           "clause": 0,
-          "startFrame": 18,
-          "endFrame": 23
+          "startFrame": 16,
+          "endFrame": 20
         },
         {
           "text": "FiveM",
           "accent": true,
-          "start": 0.67,
-          "end": 1.038,
+          "start": 0.601,
+          "end": 0.929,
           "clause": 0,
-          "startFrame": 23,
-          "endFrame": 34
+          "startFrame": 20,
+          "endFrame": 30
         },
         {
           "text": "server?",
           "accent": false,
-          "start": 1.038,
-          "end": 1.51,
+          "start": 0.929,
+          "end": 1.35,
           "clause": 0,
-          "startFrame": 34,
-          "endFrame": 48
+          "startFrame": 30,
+          "endFrame": 42
+        },
+        {
+          "text": "Scripts",
+          "accent": false,
+          "start": 1.62,
+          "end": 2.02,
+          "clause": 1,
+          "startFrame": 51,
+          "endFrame": 63
+        },
+        {
+          "text": "from",
+          "accent": false,
+          "start": 2.02,
+          "end": 2.287,
+          "clause": 1,
+          "startFrame": 63,
+          "endFrame": 71
+        },
+        {
+          "text": "\u20ac0.30.",
+          "accent": true,
+          "say": "thirty cents",
+          "start": 2.287,
+          "end": 2.91,
+          "clause": 1,
+          "startFrame": 71,
+          "endFrame": 89
         }
       ],
       "startFrame": 0,
-      "durationFrames": 63,
+      "durationFrames": 101,
       "voice": {
         "file": "voice/line-1.wav",
-        "startFrame": 3,
-        "seconds": 1.55
+        "startFrame": 2,
+        "seconds": 2.95
       }
     },
     {
@@ -61,54 +91,54 @@
           "text": "RPForge",
           "accent": false,
           "start": 0.04,
-          "end": 0.604,
+          "end": 0.533,
           "clause": 0,
-          "startFrame": 5,
-          "endFrame": 22
+          "startFrame": 3,
+          "endFrame": 18
         },
         {
           "text": "is",
           "accent": false,
-          "start": 0.604,
-          "end": 0.854,
+          "start": 0.533,
+          "end": 0.752,
           "clause": 0,
-          "startFrame": 22,
-          "endFrame": 30
+          "startFrame": 18,
+          "endFrame": 25
         },
         {
           "text": "looking",
           "accent": false,
-          "start": 0.854,
-          "end": 1.418,
+          "start": 0.752,
+          "end": 1.244,
           "clause": 0,
-          "startFrame": 30,
-          "endFrame": 47
+          "startFrame": 25,
+          "endFrame": 39
         },
         {
           "text": "for",
           "accent": false,
-          "start": 1.418,
-          "end": 1.731,
+          "start": 1.244,
+          "end": 1.518,
           "clause": 0,
-          "startFrame": 47,
-          "endFrame": 56
+          "startFrame": 39,
+          "endFrame": 48
         },
         {
           "text": "partners.",
           "accent": true,
-          "start": 1.731,
-          "end": 2.42,
+          "start": 1.518,
+          "end": 2.12,
           "clause": 0,
-          "startFrame": 56,
-          "endFrame": 77
+          "startFrame": 48,
+          "endFrame": 66
         }
       ],
-      "startFrame": 63,
-      "durationFrames": 109,
+      "startFrame": 101,
+      "durationFrames": 77,
       "voice": {
         "file": "voice/line-2.wav",
-        "startFrame": 4,
-        "seconds": 2.46
+        "startFrame": 2,
+        "seconds": 2.16
       }
     },
     {
@@ -119,186 +149,141 @@
           "sub": "Big discounts on credits",
           "icon": "percent",
           "cue": "discounts",
-          "startFrame": 37
+          "startFrame": 32
         },
         {
           "title": "Early access",
           "sub": "New features first",
           "icon": "bolt",
           "cue": "early",
-          "startFrame": 91
+          "startFrame": 60
         },
         {
           "title": "Direct support",
           "sub": "Help from our team",
           "icon": "chat",
           "cue": "direct",
-          "startFrame": 156
+          "startFrame": 82
         }
       ],
       "index": 3,
-      "text": "Partners get big discounts on credits, early access to new features, and direct help from our team.",
+      "text": "Partners get big discounts, early access, and direct help from our team.",
       "words": [
         {
           "text": "Partners",
           "accent": false,
           "start": 0.04,
-          "end": 0.564,
+          "end": 0.521,
           "clause": 0,
-          "startFrame": 5,
-          "endFrame": 21
+          "startFrame": 3,
+          "endFrame": 18
         },
         {
           "text": "get",
           "accent": false,
-          "start": 0.564,
-          "end": 0.827,
+          "start": 0.521,
+          "end": 0.762,
           "clause": 0,
-          "startFrame": 21,
-          "endFrame": 29
+          "startFrame": 18,
+          "endFrame": 25
         },
         {
           "text": "big",
           "accent": false,
-          "start": 0.827,
-          "end": 1.089,
+          "start": 0.762,
+          "end": 1.002,
           "clause": 0,
-          "startFrame": 29,
-          "endFrame": 37
+          "startFrame": 25,
+          "endFrame": 32
         },
         {
-          "text": "discounts",
+          "text": "discounts,",
           "accent": false,
-          "start": 1.089,
-          "end": 1.666,
+          "start": 1.002,
+          "end": 1.58,
           "clause": 0,
-          "startFrame": 37,
-          "endFrame": 54
-        },
-        {
-          "text": "on",
-          "accent": false,
-          "start": 1.666,
-          "end": 1.876,
-          "clause": 0,
-          "startFrame": 54,
-          "endFrame": 60
-        },
-        {
-          "text": "credits,",
-          "accent": false,
-          "start": 1.876,
-          "end": 2.4,
-          "clause": 0,
-          "startFrame": 60,
-          "endFrame": 76
+          "startFrame": 32,
+          "endFrame": 49
         },
         {
           "text": "early",
           "accent": false,
-          "start": 2.91,
-          "end": 3.264,
+          "start": 1.95,
+          "end": 2.15,
           "clause": 1,
-          "startFrame": 91,
-          "endFrame": 102
+          "startFrame": 60,
+          "endFrame": 66
         },
         {
-          "text": "access",
+          "text": "access,",
           "accent": false,
-          "start": 3.264,
-          "end": 3.669,
+          "start": 2.15,
+          "end": 2.406,
           "clause": 1,
-          "startFrame": 102,
-          "endFrame": 114
-        },
-        {
-          "text": "to",
-          "accent": false,
-          "start": 3.669,
-          "end": 3.871,
-          "clause": 1,
-          "startFrame": 114,
-          "endFrame": 120
-        },
-        {
-          "text": "new",
-          "accent": false,
-          "start": 3.871,
-          "end": 4.124,
-          "clause": 1,
-          "startFrame": 120,
-          "endFrame": 128
-        },
-        {
-          "text": "features,",
-          "accent": false,
-          "start": 4.124,
-          "end": 4.68,
-          "clause": 1,
-          "startFrame": 128,
-          "endFrame": 144
+          "startFrame": 66,
+          "endFrame": 74
         },
         {
           "text": "and",
           "accent": false,
-          "start": 4.79,
-          "end": 5.06,
+          "start": 2.406,
+          "end": 2.653,
           "clause": 2,
-          "startFrame": 148,
-          "endFrame": 156
+          "startFrame": 74,
+          "endFrame": 82
         },
         {
           "text": "direct",
           "accent": false,
-          "start": 5.06,
-          "end": 5.493,
+          "start": 2.653,
+          "end": 3.047,
           "clause": 2,
-          "startFrame": 156,
-          "endFrame": 169
+          "startFrame": 82,
+          "endFrame": 93
         },
         {
           "text": "help",
           "accent": false,
-          "start": 5.493,
-          "end": 5.817,
+          "start": 3.047,
+          "end": 3.343,
           "clause": 2,
-          "startFrame": 169,
-          "endFrame": 179
+          "startFrame": 93,
+          "endFrame": 102
         },
         {
           "text": "from",
           "accent": false,
-          "start": 5.817,
-          "end": 6.141,
+          "start": 3.343,
+          "end": 3.638,
           "clause": 2,
-          "startFrame": 179,
-          "endFrame": 188
+          "startFrame": 102,
+          "endFrame": 111
         },
         {
           "text": "our",
           "accent": false,
-          "start": 6.141,
-          "end": 6.412,
+          "start": 3.638,
+          "end": 3.885,
           "clause": 2,
-          "startFrame": 188,
-          "endFrame": 196
+          "startFrame": 111,
+          "endFrame": 119
         },
         {
           "text": "team.",
           "accent": false,
-          "start": 6.412,
-          "end": 6.79,
+          "start": 3.885,
+          "end": 4.23,
           "clause": 2,
-          "startFrame": 196,
-          "endFrame": 208
+          "startFrame": 119,
+          "endFrame": 129
         }
       ],
-      "startFrame": 172,
-      "durationFrames": 258,
+      "startFrame": 178,
+      "durationFrames": 148,
       "voice": {
         "file": "voice/line-3.wav",
-        "startFrame": 4,
-        "seconds": 6.83
+        "startFrame": 2,
+        "seconds": 4.27
       }
     },
     {
@@ -313,90 +298,90 @@
           "text": "You",
           "accent": false,
           "start": 0.04,
-          "end": 0.269,
+          "end": 0.242,
           "clause": 0,
-          "startFrame": 31,
-          "endFrame": 38
+          "startFrame": 11,
+          "endFrame": 17
         },
         {
           "text": "run",
           "accent": false,
-          "start": 0.269,
-          "end": 0.498,
+          "start": 0.242,
+          "end": 0.444,
           "clause": 0,
-          "startFrame": 38,
-          "endFrame": 45
+          "startFrame": 17,
+          "endFrame": 23
         },
         {
           "text": "the",
           "accent": false,
-          "start": 0.498,
-          "end": 0.727,
+          "start": 0.444,
+          "end": 0.646,
           "clause": 0,
-          "startFrame": 45,
-          "endFrame": 52
+          "startFrame": 23,
+          "endFrame": 29
         },
         {
           "text": "server.",
           "accent": false,
-          "start": 0.727,
-          "end": 1.14,
+          "start": 0.646,
+          "end": 1.01,
           "clause": 0,
-          "startFrame": 52,
-          "endFrame": 64
+          "startFrame": 29,
+          "endFrame": 40
         },
         {
           "text": "We",
           "accent": true,
-          "start": 1.42,
-          "end": 1.561,
+          "start": 1.21,
+          "end": 1.331,
           "clause": 1,
-          "startFrame": 73,
-          "endFrame": 77
+          "startFrame": 46,
+          "endFrame": 50
         },
         {
           "text": "help",
           "accent": true,
-          "start": 1.561,
-          "end": 1.772,
+          "start": 1.331,
+          "end": 1.514,
           "clause": 1,
-          "startFrame": 77,
-          "endFrame": 83
+          "startFrame": 50,
+          "endFrame": 55
         },
         {
           "text": "you",
           "accent": true,
-          "start": 1.772,
-          "end": 1.948,
+          "start": 1.514,
+          "end": 1.666,
           "clause": 1,
-          "startFrame": 83,
-          "endFrame": 88
+          "startFrame": 55,
+          "endFrame": 60
         },
         {
           "text": "build",
           "accent": true,
-          "start": 1.948,
-          "end": 2.194,
+          "start": 1.666,
+          "end": 1.878,
           "clause": 1,
-          "startFrame": 88,
-          "endFrame": 96
+          "startFrame": 60,
+          "endFrame": 66
         },
         {
           "text": "it.",
           "accent": true,
-          "start": 2.194,
-          "end": 2.37,
+          "start": 1.878,
+          "end": 2.03,
           "clause": 1,
-          "startFrame": 96,
-          "endFrame": 101
+          "startFrame": 66,
+          "endFrame": 71
         }
       ],
-      "startFrame": 430,
-      "durationFrames": 157,
+      "startFrame": 326,
+      "durationFrames": 97,
       "voice": {
         "file": "voice/line-4.wav",
-        "startFrame": 30,
-        "seconds": 2.41
+        "startFrame": 10,
+        "seconds": 2.07
       }
     },
     {
@@ -408,81 +393,81 @@
           "text": "Want",
           "accent": false,
           "start": 0.04,
-          "end": 0.362,
+          "end": 0.335,
           "clause": 0,
-          "startFrame": 10,
-          "endFrame": 20
+          "startFrame": 5,
+          "endFrame": 14
         },
         {
           "text": "in?",
           "accent": false,
-          "start": 0.362,
-          "end": 0.63,
+          "start": 0.335,
+          "end": 0.58,
           "clause": 0,
-          "startFrame": 20,
-          "endFrame": 28
+          "startFrame": 14,
+          "endFrame": 21
         },
         {
           "text": "Open",
           "accent": false,
-          "start": 0.9,
-          "end": 1.163,
+          "start": 0.78,
+          "end": 1.007,
           "clause": 1,
-          "startFrame": 36,
-          "endFrame": 44
+          "startFrame": 27,
+          "endFrame": 34
         },
         {
           "text": "a",
           "accent": false,
-          "start": 1.163,
-          "end": 1.295,
+          "start": 1.007,
+          "end": 1.12,
           "clause": 1,
-          "startFrame": 44,
-          "endFrame": 48
+          "startFrame": 34,
+          "endFrame": 38
         },
         {
           "text": "ticket",
           "accent": false,
-          "start": 1.295,
-          "end": 1.646,
+          "start": 1.12,
+          "end": 1.422,
           "clause": 1,
-          "startFrame": 48,
-          "endFrame": 58
+          "startFrame": 38,
+          "endFrame": 47
         },
         {
           "text": "in",
           "accent": false,
-          "start": 1.646,
-          "end": 1.822,
+          "start": 1.422,
+          "end": 1.573,
           "clause": 1,
-          "startFrame": 58,
-          "endFrame": 64
+          "startFrame": 47,
+          "endFrame": 51
         },
         {
           "text": "our",
           "accent": false,
-          "start": 1.822,
-          "end": 2.041,
+          "start": 1.573,
+          "end": 1.762,
           "clause": 1,
-          "startFrame": 64,
-          "endFrame": 70
+          "startFrame": 51,
+          "endFrame": 57
         },
         {
           "text": "Discord.",
           "accent": true,
-          "start": 2.041,
-          "end": 2.48,
+          "start": 1.762,
+          "end": 2.14,
           "clause": 1,
-          "startFrame": 70,
-          "endFrame": 83
+          "startFrame": 57,
+          "endFrame": 68
         }
       ],
-      "startFrame": 587,
-      "durationFrames": 166,
+      "startFrame": 423,
+      "durationFrames": 139,
       "voice": {
         "file": "voice/line-5.wav",
-        "startFrame": 9,
-        "seconds": 2.52
+        "startFrame": 4,
+        "seconds": 2.18
       }
     }
   ],

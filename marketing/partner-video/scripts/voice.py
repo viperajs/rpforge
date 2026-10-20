@@ -42,19 +42,29 @@ EDGE_PAD_S = 0.04       # silence kept around the trimmed speech
 MIN_GAP_S = 0.05        # shortest pause that can mark a clause boundary
 
 
+SAY_RE = re.compile(r"\[([^|\]]*)\|([^\]]*)\]")  # [shown on screen|spoken]
+TOKEN_RE = re.compile(r"\*?\[[^\]]*\]\*?[.,?!;:]*|\S+")
+
+
 def spoken(text: str) -> str:
-    return text.replace("*", "")
+    return SAY_RE.sub(r"\2", text).replace("*", "")
 
 
 def words_of(text: str) -> list[dict]:
-    """Split on spaces; *starred* runs are accent words (stars may span words)."""
+    """Split on spaces; *starred* runs are accent words (stars may span words).
+    [€0.30|thirty cents] is one word on screen that takes as long as the words
+    the voice says for it."""
     out, accent = [], False
-    for raw in text.split():
+    for raw in TOKEN_RE.findall(text):
         starts, ends = raw.startswith("*"), raw.rstrip(".,?!;:").endswith("*")
         if starts:
             accent = True
-        word = raw.replace("*", "")
-        out.append({"text": word, "accent": accent})
+        say = SAY_RE.search(raw)
+        word = SAY_RE.sub(r"\1", raw).replace("*", "")
+        entry = {"text": word, "accent": accent}
+        if say:
+            entry["say"] = say.group(2)
+        out.append(entry)
         if ends:
             accent = False
     return out
@@ -150,7 +160,7 @@ def word_times(words: list[dict], samples: np.ndarray, sr: int) -> None:
     """Fill start/end (seconds) on every word, in place."""
     dur = len(samples) / sr
     t0, t1 = EDGE_PAD_S, dur - EDGE_PAD_S
-    weight = [len(w["text"]) + 2 for w in words]
+    weight = [len(w.get("say", w["text"])) + 2 for w in words]
     total = sum(weight)
     clause_ends = [i for i, w in enumerate(words[:-1]) if re.search(r"[,.;:?!]$", w["text"])]
     gaps = pauses(samples, sr)

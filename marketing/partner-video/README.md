@@ -1,6 +1,6 @@
 # RPForge partner video
 
-A 25-second promo for the partner program, rendered frame by frame with
+A 19-second promo for the partner program, rendered frame by frame with
 [Remotion](https://www.remotion.dev/) (React), with a local AI voiceover.
 
 | Output | Size | For |
@@ -43,6 +43,16 @@ Edit `script.json` → `lines[].text`, then run `npm run build`.
 
 - Wrap words in `*stars*` to colour them orange on screen
   (`"Running a *FiveM* server?"`). The stars are never spoken.
+- `[shown|spoken]` puts one thing on screen and has the voice say another:
+  `*[€0.30|thirty cents]*` shows the price and says "thirty cents". The
+  on-screen word lasts as long as the spoken words.
+- **Scene 1 (hook):** the first clause is the question ("Running a FiveM
+  server?"). In the rest, the starred word is the giant price (on screen from
+  frame 0, so it is also the thumbnail) and the other words are its label
+  ("Scripts from"). `priceLabel` is the line under the price, and `footnote` is
+  the small print at the bottom. **Keep the price true:** €0.30 is the
+  300+ credit monthly plan's rate in `backend/pricing.py`, and one Standard
+  script costs 1 credit. If pricing changes, change the line and the footnote.
 - Every line is burned in as captions that light up word by word. In scenes 1,
   2 and 5 the headline *is* the spoken line, so it doubles as the caption. In
   scenes 3 and 4 a caption bar at the bottom shows it.
@@ -67,7 +77,8 @@ In `script.json` → `voice`:
   `am_liam`, and British `bm_george`, `bm_lewis`, `bm_daniel`, `bm_fable`
   (set `kokoroLang` to `en-gb` for these). Kokoro's own quality grades rank
   michael, fenrir and puck highest among the US male voices.
-- `speed`: 0.9 now. Lower is slower and calmer, and makes the video longer.
+- `speed`: 1.1 now (it was 0.9 in the first, 25 s cut). Lower is slower and calmer,
+  and makes the video longer.
 - **Piper fallback:** run `npm run setup -- --piper` once, then either set
   `"engine": "piper"` or run `npm run voice -- --engine piper`, then
   `npm run render`. The voice is `en_US-ryan-medium` (change `piperModel`).

@@ -23,6 +23,8 @@ export type Scene = {
   code?: string;
   file?: string;
   framework?: string;
+  priceLabel?: string;
+  footnote?: string;
 };
 
 export type Timeline = {
