@@ -1,0 +1,2 @@
+// Генерирано от ../../voice.py — не го редактирай на ръка.
+window.VOICE = {"src": "voice/hook-ensure-short.wav", "voice": "af_heart", "duration": 4.97, "gainDb": 4.5, "lines": [[["I", 0.08], ["typed", 0.21], ["one", 0.52], ["idea…", 0.79]], [["got", 1.24], ["a", 1.5], ["full", 1.65], ["FiveM", 1.8], ["script.", 2.21]], [["I", 2.61], ["haven’t", 2.73], ["changed", 3.09], ["a", 3.54], ["line…", 3.66]], [["now", 3.96], ["I", 4.15], ["type", 4.29], ["ensure.", 4.6]]]};

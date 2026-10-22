@@ -10,10 +10,11 @@
   footage that follows is what answers it. Nothing here shows anything the run
   didn't produce: no console output, no code, no results.
 
-  Before the final render, set CONFIG to the real run (the idea as typed, the
-  framework, tier and button, the resource's files and folder name) and retime
-  LINES to the recorded voice-over. While CONFIG.sample is on, every frame
-  carries a SAMPLE tag, so this preview can't go out as the real run.
+  Before the final render, set hook-ensure.config.js to the real run (the idea
+  as typed, the framework, tier and button, the resource's files and folder
+  name; the Short reads it too) and retime LINES to the recorded voice-over.
+  While its `sample` is on, every frame carries a SAMPLE tag, so this preview
+  can't go out as the real run.
 
   Timeline (seconds, from LINES):
     0.00–1.80  "I typed one idea…"         the idea typed into the composer, Generate pressed
@@ -125,17 +126,9 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
 <div class="abs" id="sample">SAMPLE VALUES · NOT A REAL RUN</div>
 
 <script src="lib.js"></script>
+<script src="hook-ensure.config.js"></script>
 <script>
-// ============ Set these to the real run before the final render ============
-const CONFIG = {
-  sample: true,  // draws the SAMPLE tag; turn it off once every value below is the real run's
-  idea: 'A tow truck job: pick up broken-down cars around the city and get paid for each one.',
-  framework: 'QBCore',
-  tier: 'Standard',
-  button: 'Generate · 1 credit',   // the send button exactly as it read
-  resource: 'tow-truck-job',       // the folder name you `ensure`
-  files: ['fxmanifest.lua', 'config.lua', 'client.lua', 'server.lua', 'README.md'],
-};
+const CONFIG = window.HOOK;
 
 // When each word is spoken (seconds). Retime these to the recorded voice-over:
 // each beat starts on the first word of its line.
@@ -145,7 +138,6 @@ const LINES = [
   [['I', 3.45], ['haven’t', 3.56], ['changed', 3.88], ['a', 4.22], ['line…', 4.32]],
   [['now', 5.15], ['I', 5.40], ['type', 5.50], ['ensure.', 5.82]],
 ];
-// ============================================================================
 
 const at = (line, word = 0) => LINES[line][word][1];
 const B = at(1), C = at(2), D = at(3);

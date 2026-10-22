@@ -1,0 +1,12 @@
+{
+  "voice": "af_heart",
+  "speed": 1.2,
+  "lead": 0.08,
+  "gaps": [0.12, 0.06, 0.12],
+  "lines": [
+    "I typed one idea…",
+    "got a full FiveM script.",
+    "I haven’t changed a line…",
+    "now I type ensure."
+  ]
+}

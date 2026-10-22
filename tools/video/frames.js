@@ -8,7 +8,8 @@
  * резултатът е еднакъв при всяко пускане и не зависи от бързината на машината.
  *
  * Ако сцената дефинира window.SFX, sfx.js синтезира звук от него и той влиза
- * в mp4-ката.
+ * в mp4-ката. window.VOICE = { src, gainDb?, sfxGain? } (от voice.py или запис)
+ * добавя глас: src е спрямо сцената, сигналите се свиват под него.
  *
  * Употреба:
  *   node frames.js <сцена.html> <изход.mp4>          пълното видео
@@ -70,11 +71,27 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
+  const voice = noAudio ? null : await page.evaluate(() => window.VOICE || null);
   if (sfx && !noAudio) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
     fs.writeFileSync(wav, synth(sfx, duration));
-    ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
+    ffArgs.push('-i', wav);
   }
+  if (voice) {
+    const src = path.resolve(path.dirname(scenePath), voice.src);
+    if (!fs.existsSync(src)) { console.error(`няма глас: ${src} — пусни voice.py`); process.exit(1); }
+    ffArgs.push('-i', src);
+    // Гласът е последният вход. apad: по-краткият глас не съкращава видеото
+    // (-shortest); със сигнали дължината е тяхната (duration=first). gainDb
+    // вдига гласа до нивото на YouTube, а лимитерът държи върховете под −1 dBFS
+    // (level=false: без автоматично усилване; latency: без закъснение спрямо картината).
+    const lim = 'alimiter=limit=0.89:level=false:latency=true';
+    const v = `[${wav ? 2 : 1}:a]volume=${voice.gainDb ?? 0}dB,apad`;
+    ffArgs.push('-filter_complex', wav
+      ? `[1:a]volume=${voice.sfxGain ?? 0.35}[s];${v}[v];[s][v]amix=inputs=2:duration=first:normalize=0,${lim}[a]`
+      : `${v},${lim}[a]`, '-map', '0:v', '-map', '[a]');
+  }
+  if (wav || voice) ffArgs.push('-c:a', 'aac', '-b:a', '192k');
   ffArgs.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
     '-r', String(fps), '-movflags', '+faststart', '-shortest', out);
   const ff = spawn(FF, ffArgs, { stdio: ['pipe', 'inherit', 'inherit'] });

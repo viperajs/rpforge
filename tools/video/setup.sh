@@ -31,7 +31,23 @@ open(F + '/local.css', 'w').write('\n'.join(out) + '\n')
 PY
   echo "шрифтове: $F"
 }
+# Гласът за voice.py, само със `setup.sh --voice`: Kokoro (Apache-2.0, ~340 MB) от
+# release-ите на kokoro-onnx в GitHub и venv с runtime-а му в bin/venv.
+fetch_voice() {
+  local T="$DIR/bin/tts" V="$DIR/bin/venv"
+  [ -x "$V/bin/python" ] || python3 -m venv "$V"
+  "$V/bin/pip" install -q --disable-pip-version-check kokoro-onnx soundfile
+  mkdir -p "$T"
+  for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+    [ -f "$T/$f" ] && continue
+    curl -sSL --fail -o "$T/$f.part" \
+      "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$f"
+    mv "$T/$f.part" "$T/$f"
+  done
+  echo "глас: $T"
+}
 fetch_fonts
+if [ "${1:-}" = "--voice" ]; then fetch_voice; fi
 if [ -x "$DIR/bin/ffmpeg" ]; then echo "ffmpeg вече е тук: $DIR/bin/ffmpeg"; exit 0; fi
 TMP="$(mktemp -d)"
 ( cd "$TMP" && npm i ffmpeg-static --no-audit --no-fund --silent >/dev/null 2>&1 )
