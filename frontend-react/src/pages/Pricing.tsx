@@ -450,7 +450,11 @@ export default function Pricing() {
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">What if a generation fails?</summary>
-            <p className="mt-3 text-sm text-muted">It's free. Credits are only spent when you actually receive a working result.</p>
+            <p className="mt-3 text-sm text-muted">
+              It's free. A build that comes back incomplete, whose Lua still won't compile after the automatic retry, or
+              that ends in a model error is not delivered, and its credits go back automatically. So does a fix that
+              doesn't apply or still fails the checks. A delivered result is charged, so test it on a dev server first.
+            </p>
           </details>
           <details className="card !p-5">
             <summary className="cursor-pointer font-semibold">{t('pricing.faq.trial.q')}</summary>
