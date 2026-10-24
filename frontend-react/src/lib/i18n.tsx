@@ -50,7 +50,7 @@ const EN: Dict = {
   // ── Home (the rest of the page is English-only for now)
   'home.hero.subtitle':
     'Describe a script in plain English. Get a working QBCore, ESX or Qbox resource — validated and ready to deploy.',
-  'home.hero.note': '1 free generation after email verification · No subscription needed · Pack credits never expire',
+  'home.hero.note': '1 free credit after email verification: a Standard build, a single-file conversion or a small fix · No subscription needed · Pack credits never expire',
   'home.feature.script.desc':
     'Generate complete Lua scripts for ESX, QBCore, Qbox or Standalone with custom features from a plain-English description.',
   'home.feature.convert.desc':
@@ -61,7 +61,7 @@ const EN: Dict = {
   'pricing.getCredits': 'Get {n} Credits',
   'pricing.faq.trial.q': 'Is there a free trial?',
   'pricing.faq.trial.a':
-    "You get 1 free credit when you verify your email — enough for one Standard generation. After that you buy a pack, or a monthly plan if you'd rather get credits every month.",
+    "You get 1 free credit when you verify your email — enough for one Standard build, one single-file conversion or one small fix. A whole-resource conversion costs more; the table above has every price. After that you buy a pack, or a monthly plan if you'd rather get credits every month.",
   // Shown after the answer only while bonus slots remain (lib/launchBonus.ts).
   'pricing.faq.trial.bonus': 'The first customers also get bonus credits on their first payment, for a pack or a monthly plan.',
 
@@ -294,7 +294,7 @@ const BG: Dict = {
 
   'home.hero.subtitle':
     'Опиши скрипт с обикновени думи. Получаваш работещ QBCore, ESX или Qbox ресурс — валидиран и готов за сървъра.',
-  'home.hero.note': '1 безплатна генерация след потвърждение на имейла · Не е нужен абонамент · Кредитите от пакети не изтичат',
+  'home.hero.note': '1 безплатен кредит след потвърждение на имейла: Standard генерация, конвертиране на един файл или малка поправка · Не е нужен абонамент · Кредитите от пакети не изтичат',
   'home.feature.script.desc':
     'Генерирай пълни Lua скриптове за ESX, QBCore, Qbox или Standalone с функциите, които ти трябват — от описание с обикновени думи.',
   'home.feature.convert.desc':
@@ -304,7 +304,7 @@ const BG: Dict = {
   'pricing.getCredits': 'Вземи {n} кредита',
   'pricing.faq.trial.q': 'Има ли безплатен пробен период?',
   'pricing.faq.trial.a':
-    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация. След това купуваш пакет или месечен план, ако предпочиташ кредити всеки месец.',
+    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация, конвертиране на един файл или малка поправка. Конвертирането на цял ресурс струва повече; таблицата по-горе има всяка цена. След това купуваш пакет или месечен план, ако предпочиташ кредити всеки месец.',
   'pricing.faq.trial.bonus': 'Първите клиенти получават и бонус кредити при първото си плащане — за пакет или месечен план.',
 
   // ── ScriptForge чат

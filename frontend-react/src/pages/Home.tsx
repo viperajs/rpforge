@@ -17,6 +17,7 @@ import { LANDING_LINK_LABELS } from '../lib/landingPages';
 if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
 
 const CONVERT_LINK = '/scriptforge?mode=convert';
+const FIX_LINK = '/scriptforge?mode=fix';
 
 /** The per-framework generator pages, linked under the hero's framework cards. */
 const FRAMEWORK_PAGES = ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator'];
@@ -42,7 +43,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   { icon: 'clipboard', title: 'README in every script', body: 'Install steps, dependencies, config notes and the check results, in the zip.' },
   { icon: 'lightbulb', title: 'Free script plans', body: 'Plan on: see the files, events, config options and dependencies first, edit them, then generate.' },
   { icon: 'server', title: 'Deploy to Server', body: 'Pair your FiveM server once, then send a script to it from its result card.' },
-  { icon: 'credits', title: 'Failed means free', body: 'Credits are only spent when you get a working result. Each button shows its price first.' },
+  { icon: 'credits', title: 'Pay only for what\'s delivered', body: 'A build that comes back incomplete, or whose Lua still won\'t compile after the automatic retry, is not delivered and costs nothing. Each button shows its price first.' },
 ];
 
 function ScriptPreview() {
@@ -96,6 +97,9 @@ export default function Home() {
   const standard = tiers?.standard;
   const pro = tiers?.pro;
   const advanced = tiers?.advanced;
+  // What the free credit covers in Fix mode: the smallest Standard fix bracket (/models/tiers).
+  const firstFix = standard?.fix?.slice().sort((a, b) => a.max_bytes - b.max_bytes)[0];
+  const wholeResource = advanced ?? catalog?.tiers.advanced;
 
   return (
     <>
@@ -117,11 +121,16 @@ export default function Home() {
               </h1>
               <p className="lead mt-5 max-w-xl">
                 RP Forge writes complete resources for QBCore, ESX, Qbox or Standalone — checked automatically, with a
-                README, ready to install. Already have a script? Convert it to another framework.
+                README, ready to test on your dev server. Already have a script? Convert it to another framework, or fix it from its
+                console error.
               </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              {/* Three large buttons overflow the hero column: the generator gets a row of its own. */}
+              <div className="mt-8 flex flex-col gap-3 sm:items-start">
                 <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
-                <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <Link to={FIX_LINK} className="btn-outline btn-lg"><Icon name="wrench" /> Fix my script</Link>
+                  <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
+                </div>
               </div>
               <p className="mt-4 text-sm text-subtle">{t('home.hero.note')}</p>
             </div>
@@ -195,8 +204,8 @@ export default function Home() {
             <div className="eyebrow mb-3">Framework Converter</div>
             <h2 className="h-section">Convert an existing script</h2>
             <p className="lead mt-3">
-              Attach a resource written for one framework and get the same script rewritten for another — same features,
-              the new framework's functions.
+              Attach a resource written for one framework and get it ported to another: the converter is told to keep every
+              check and message and to switch to the new framework's functions. Compare the result with your original.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
               <Link to={CONVERT_LINK} className="btn-primary"><Icon name="convert" /> Convert a script</Link>
@@ -268,10 +277,15 @@ export default function Home() {
 
       {/* CTA */}
       <section className="page section text-center">
-        <h2 className="h-section">Start with a description</h2>
-        <p className="lead mx-auto mt-3 max-w-xl">Open ScriptForge, pick your framework and say what the script should do.</p>
-        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+        <h2 className="h-section">Start with one free credit</h2>
+        <p className="lead mx-auto mt-3 max-w-xl">
+          Verify your email and it's yours: one Standard build, one single-file conversion or one
+          {firstFix?.credits === 1 ? ` fix of up to ${firstFix.max_bytes / 1000} KB of code` : ' small fix'}.
+          {wholeResource ? ` A whole-resource conversion is ${creditsText(wholeResource.credits)}, however many files it has.` : ''}
+        </p>
+        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
           <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
+          <Link to={FIX_LINK} className="btn-outline btn-lg"><Icon name="wrench" /> Fix my script</Link>
           <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
         </div>
       </section>

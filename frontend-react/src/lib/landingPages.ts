@@ -12,7 +12,7 @@
  */
 
 /** Date the page copy last changed. The sitemap's <lastmod> must match it. */
-export const LANDING_LASTMOD = '2026-10-14';
+export const LANDING_LASTMOD = '2026-10-24';
 
 export interface LandingSection {
   heading: string;
@@ -411,7 +411,7 @@ export const LANDING_PAGES: LandingPage[] = [
       },
       {
         q: 'What happens if a generation fails?',
-        a: 'You are not charged. Credits are held when a build starts and only kept when you get a working result; a failed or incomplete build gives them back.',
+        a: "You are not charged. Credits are held when a build starts and only kept when the build is delivered; an incomplete build, or one whose Lua still won't compile after the automatic retry, gives them back.",
       },
     ],
     cta: {
@@ -525,10 +525,10 @@ export const LANDING_PAGES: LandingPage[] = [
       {
         heading: 'A port, not a rewrite',
         paragraphs: [
-          'The goal is the same script on another framework, not a new one. Every conversion follows the same rules:',
+          'The goal is the same script on another framework, not a new one. Every conversion is given the same rules. They are instructions to the model, not a promise, so compare the result with your original:',
         ],
         bullets: [
-          'Every check the source makes stays — job, grade, on-duty, money and items, distance, cooldowns, input validation — and no new gameplay restriction is added.',
+          'It is told to keep every check the source makes — job, grade, on-duty, money and items, distance, cooldowns, input validation — and to add no new gameplay restriction.',
           'Notifications go to the same players with the same text, and keep their type (QBCore primary = ESX info = Qbox inform).',
           "An on-duty check is never dropped: QBCore's job.onduty becomes job.onDuty ~= false on ESX.",
           "The resource's own event names stay as they are; only framework events change, such as QBCore:Client:OnPlayerLoaded to esx:playerLoaded.",
@@ -592,8 +592,8 @@ export const LANDING_PAGES: LandingPage[] = [
       },
     ],
     cta: {
-      heading: 'Convert a script',
-      body: 'Open ScriptForge in Convert mode, attach your resource and pick the target framework.',
+      heading: 'Start with one file, free',
+      body: 'Verify your email for 1 free credit and convert a single file with it; a whole resource is one charge, however many files it has. Open ScriptForge in Convert mode, attach your resource and pick the target framework.',
       label: 'Convert a script',
       to: '/scriptforge?mode=convert',
     },
