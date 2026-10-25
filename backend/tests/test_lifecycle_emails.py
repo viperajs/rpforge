@@ -136,6 +136,40 @@ class MigrationTest(unittest.TestCase):
         models._migrate_lifecycle_emails(engine)
         self.assertIn("email_opt_out_at", [c["name"] for c in inspect(engine).get_columns("users")])
 
+    def test_carries_earlier_lead_unsubscribes_into_the_opt_out(self):
+        """An address that unsubscribed from the lead emails before the column
+        existed starts opted out; nobody else does. Plain SQL both databases run."""
+        engine = create_engine("sqlite://", poolclass=StaticPool)
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR)"))
+            conn.execute(text("CREATE TABLE leads (id INTEGER PRIMARY KEY, email VARCHAR UNIQUE, status VARCHAR, "
+                              "unsubscribed_at TIMESTAMP, updated_at TIMESTAMP)"))
+            conn.execute(text("INSERT INTO users (id, email) VALUES (1, 'Gone@Test.io'), (2, 'sub@test.io'), "
+                              "(3, 'nolead@test.io'), (4, 'old@test.io')"))
+            conn.execute(text(
+                "INSERT INTO leads (email, status, unsubscribed_at, updated_at) VALUES "
+                "('gone@test.io', 'unsubscribed', '2026-10-20 08:00:00', '2026-10-21 09:00:00'), "
+                "('sub@test.io', 'subscribed', NULL, '2026-10-20 08:00:00'), "
+                "('old@test.io', 'unsubscribed', NULL, '2026-10-19 07:00:00')"))
+
+        def opted_out():
+            with engine.connect() as conn:
+                return dict(conn.execute(text("SELECT id, email_opt_out_at FROM users ORDER BY id")).all())
+        models._migrate_lifecycle_emails(engine)
+        expected = {1: "2026-10-20 08:00:00", 2: None, 3: None, 4: "2026-10-19 07:00:00"}
+        self.assertEqual(opted_out(), expected)
+        models._migrate_lifecycle_emails(engine)
+        self.assertEqual(opted_out(), expected, "a second run changes nothing")
+
+    def test_no_leads_table_yet(self):
+        engine = create_engine("sqlite://", poolclass=StaticPool)
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR)"))
+            conn.execute(text("INSERT INTO users (id, email) VALUES (1, 'a@test.io')"))
+        models._migrate_lifecycle_emails(engine)
+        with engine.connect() as conn:
+            self.assertIsNone(conn.execute(text("SELECT email_opt_out_at FROM users")).scalar())
+
 
 class TokenTest(EmailBase):
     def test_the_link_names_its_user_and_nothing_else(self):
@@ -180,6 +214,16 @@ class OptOutTest(EmailBase):
         self.assertTrue(leads.unsubscribe(self.db, leads.make_token("unsubscribe", lead), T0 + H))
         self.assertEqual(self.get(User, uid).email_opt_out_at, T0 + H)
 
+    def test_an_old_lead_unsubscribe_link_opened_again_opts_the_account_out(self):
+        lead = leads.capture(self.db, "u@test.io", True, "/", T0 - 10 * D).lead
+        token = leads.make_token("unsubscribe", lead)
+        self.assertTrue(leads.unsubscribe(self.db, token, T0 - 5 * D))      # before the account existed
+        uid = self.user()
+        self.assertIsNone(self.get(User, uid).email_opt_out_at)
+        self.assertTrue(leads.unsubscribe(self.db, token, T0))
+        self.assertEqual(self.get(User, uid).email_opt_out_at, T0)
+        self.assertEqual(self.get(Lead, lead.id).unsubscribed_at, T0 - 5 * D, "the lead keeps its first date")
+
     def test_opt_in_clears_it(self):
         uid = self.user(email_opt_out_at=T0)
         le.opt_in(self.db, uid)
@@ -187,6 +231,48 @@ class OptOutTest(EmailBase):
 
     def test_unknown_user(self):
         self.assertIsNone(le.opt_out(self.db, 999, T0))
+
+
+class SignupAfterLeadUnsubscribeTest(EmailBase):
+    """An address that unsubscribed as a lead and then creates an account starts opted out."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(main.app)
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        self.addCleanup(main.app.dependency_overrides.clear)
+        for limiter in (rate_limit.register_limiter, rate_limit.login_limiter, rate_limit.api_limiter):
+            limiter.reset()
+        lead = leads.capture(self.db, "fan@test.io", True, "/", T0 - 10 * D).lead
+        self.assertTrue(leads.unsubscribe(self.db, leads.make_token("unsubscribe", lead), T0 - 5 * D))
+
+    def assert_opted_out_and_never_due(self, uid):
+        self.assertIsNotNone(self.get(User, uid).email_opt_out_at)
+        self.set(uid, email_verified=True, credits=1, created_at=T0 - 30 * D)     # would be inactive
+        self.assertEqual(self.due(T0), [])
+        self.set(uid, email_opt_out_at=None)
+        self.assertEqual(self.due(T0), [(uid, "inactive")], "only the opt-out kept it out")
+
+    def test_signup_by_password(self):
+        with patch("main.send_verification_email", new=AsyncMock(return_value=False)):
+            r = self.client.post("/auth/register", json={"email": "fan@test.io", "password": "Str0ng!Passw0rd#2026"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assert_opted_out_and_never_due(r.json()["user"]["id"])
+
+    def test_signup_with_google(self):
+        claims = {"sub": "g-123", "email": "fan@test.io", "email_verified": True}
+        with patch("main.verify_google_id_token", return_value=claims):
+            r = self.client.post("/auth/google", json={"credential": "x" * 40})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assert_opted_out_and_never_due(r.json()["user"]["id"])
+
+    def test_a_subscribed_lead_does_not_opt_out(self):
+        lead = leads.capture(self.db, "keen@test.io", True, "/", T0 - 10 * D).lead
+        self.db.query(Lead).filter(Lead.id == lead.id).update({Lead.status: "subscribed"})
+        self.db.commit()
+        with patch("main.send_verification_email", new=AsyncMock(return_value=False)):
+            r = self.client.post("/auth/register", json={"email": "keen@test.io", "password": "Str0ng!Passw0rd#2026"})
+        self.assertIsNone(self.get(User, r.json()["user"]["id"]).email_opt_out_at)
 
 
 # ─── Who is due what ──────────────────────────────────────────────────────────

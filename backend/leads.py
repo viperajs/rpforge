@@ -208,10 +208,11 @@ def unsubscribe(db: Session, token: str, now: datetime) -> bool:
         db.query(Lead).filter(Lead.id == lead.id).update(
             {Lead.status: UNSUBSCRIBED, Lead.unsubscribed_at: now, Lead.updated_at: now},
             synchronize_session=False)
-        # An objection to our emails covers the account emails to this address too.
-        db.query(User).filter(User.email == lead.email, User.email_opt_out_at.is_(None)).update(
-            {User.email_opt_out_at: now}, synchronize_session=False)
-        db.commit()
+    # An objection to our emails covers the account emails to this address too,
+    # also when the link is opened again after the account was made.
+    db.query(User).filter(User.email == lead.email, User.email_opt_out_at.is_(None)).update(
+        {User.email_opt_out_at: now}, synchronize_session=False)
+    db.commit()
     return True
 
 
@@ -227,9 +228,15 @@ def unsubscribe_address(db: Session, email: str, now: datetime) -> None:
 # ─── Funnel ──────────────────────────────────────────────────────────────────
 
 def link_signup(db: Session, user: User, now: datetime) -> None:
-    """A new account: its lead (same email) is signed up. The caller commits."""
-    db.query(Lead).filter(Lead.email == normalize_email(user.email), Lead.user_id.is_(None)).update(
+    """A new account: its lead (same email) is signed up. An address that has
+    unsubscribed from the lead emails starts with the account emails off too.
+    The caller commits."""
+    email = normalize_email(user.email)
+    db.query(Lead).filter(Lead.email == email, Lead.user_id.is_(None)).update(
         {Lead.user_id: user.id, Lead.signed_up_at: now, Lead.updated_at: now}, synchronize_session=False)
+    if db.query(Lead.id).filter(Lead.email == email, Lead.status == UNSUBSCRIBED).first() is not None:
+        db.query(User).filter(User.id == user.id, User.email_opt_out_at.is_(None)).update(
+            {User.email_opt_out_at: now}, synchronize_session=False)
 
 
 def mark_paid(db: Session, user_id: int, email: Optional[str], now: datetime) -> None:

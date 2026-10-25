@@ -620,18 +620,30 @@ def _migrate_subscriptions(target_engine):
 
 def _migrate_lifecycle_emails(target_engine):
     """Additive migration (2026-10-25): `email_opt_out_at` on a pre-existing
-    users table. Added only if absent, so safe to re-run; every existing user
-    reads NULL (not opted out)."""
+    users table. Added only if absent, so safe to re-run. An account whose
+    address had already unsubscribed from the lead emails starts opted out, on
+    the date of that unsubscribe (an objection to our emails covers these too);
+    everyone else reads NULL (not opted out). Standard SQL, for Postgres and
+    SQLite alike; runs once, with the column."""
     from sqlalchemy import inspect, text
 
     inspector = inspect(target_engine)
-    if "users" not in inspector.get_table_names():
+    tables = inspector.get_table_names()
+    if "users" not in tables:
         return
     columns = [c["name"] for c in inspector.get_columns("users")]
     if "email_opt_out_at" in columns:
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN email_opt_out_at TIMESTAMP"))
+        if "leads" in tables:
+            conn.execute(text(
+                "UPDATE users SET email_opt_out_at = ("
+                " SELECT COALESCE(leads.unsubscribed_at, leads.updated_at) FROM leads"
+                " WHERE leads.email = LOWER(users.email) AND leads.status = 'unsubscribed')"
+                " WHERE email_opt_out_at IS NULL AND EXISTS ("
+                " SELECT 1 FROM leads"
+                " WHERE leads.email = LOWER(users.email) AND leads.status = 'unsubscribed')"))
 
 
 def _migrate_resend_contacts(target_engine):
