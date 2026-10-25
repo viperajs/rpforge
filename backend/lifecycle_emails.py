@@ -323,9 +323,11 @@ def _plan_text(a: Account, when: str) -> str:
         return text + (f"If you don't use {them} by then, "
                        f"{_verb(left, 'it carries', f'all {left} carry')} over into the next month.")
     if carry:
-        return text + (f"If you don't use them by then, {carry} carry over into the next month "
+        return text + (f"If you don't use them by then, {carry} {_verb(carry, 'carries', 'carry')} over into the next month "
                        f"(at most half of your {a.sub_plan}-credit plan) and {left - carry} "
                        f"{_verb(left - carry, 'expires', 'expire')}.")
+    if a.sub_fresh > 0:
+        return text + f"{_verb(left, 'It expires', 'They expire')} then."
     return text + (f"{_verb(left, 'It was', 'They were')} carried over from last month and "
                    f"{_verb(left, 'expires', 'expire')} then.")
 
@@ -366,8 +368,12 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
         parts = [f"You still have {_n(a.balance)} in your RPForge account."]
         plan = a.sub_fresh + a.sub_carry
         if plan:
-            parts.append(f"{_n(plan)} {_verb(plan, 'is', 'are')} from your monthly plan and "
-                         f"{_verb(plan, 'expires', 'expire')} on {day(a.sub_expires_at)}.")
+            if a.renews:
+                parts.append(f"{_n(plan)} {_verb(plan, 'is', 'are')} from your monthly plan, "
+                             f"which renews on {day(a.sub_expires_at)}.")
+            else:
+                parts.append(f"{_n(plan)} {_verb(plan, 'is', 'are')} from your monthly plan and "
+                             f"{_verb(plan, 'expires', 'expire')} on {day(a.sub_expires_at)}.")
         if a.trial:
             parts.append(f"{_n(a.trial, 'trial credit')} for the Standard model "
                          f"{_verb(a.trial, 'expires', 'expire')} on {day(a.trial_expires_at)}.")
@@ -432,18 +438,19 @@ async def send_one(db: Session, d: Due, now: datetime, facts: leads.Facts, front
     c = claim(db, d, now)
     if c is None:
         return False
-    user = db.query(User).filter(User.id == d.user_id).one()
-    links = links_for(user, frontend, backend)
-    if c.survey_token:
-        # Same link as email_sender.survey_link: the token in the query string, never the path.
-        links["survey"] = f"{frontend}/feedback?t={c.survey_token}"
-    subject, text = compose(d.kind, facts, account(db, user, now), links)
     try:
+        user = db.query(User).filter(User.id == d.user_id).one()
+        links = links_for(user, frontend, backend)
+        if c.survey_token:
+            # Same link as email_sender.survey_link: the token in the query string, never the path.
+            links["survey"] = f"{frontend}/feedback?t={c.survey_token}"
+        subject, text = compose(d.kind, facts, account(db, user, now), links)
         ok = await send(user.email, subject, text, links["unsubscribe"], links["one_click"])
     except Exception:
         logger.exception("lifecycle email failed user=%s kind=%s", d.user_id, d.kind)
         ok = False
     if not ok:
+        db.rollback()
         release(db, c)
         return False
     logger.info("lifecycle email sent user=%s kind=%s", d.user_id, d.kind)

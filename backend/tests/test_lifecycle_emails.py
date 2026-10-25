@@ -404,6 +404,23 @@ class SendTest(EmailBase):
         self.assertIsNone(le.claim(self.db, d, T0), "taken")
 
 
+    def test_a_compose_that_raises_is_given_back_and_the_pass_goes_on(self):
+        a = self.user("a@test.io")
+        self.script(a, T0)
+        b = self.user("b@test.io", credits=1)
+        real = le.compose
+
+        def flaky(kind, f, acct, links):
+            if kind == "first_script":
+                raise RuntimeError("bad copy")
+            return real(kind, f, acct, links)
+        with patch.object(le, "compose", flaky), self.assertLogs("rpforge", level="ERROR"):
+            self.assertEqual(self.run_job(T0 + 2 * D), 1)
+        self.assertEqual([m["to"] for m in self.sent], ["b@test.io"])
+        self.assertEqual(self.db.query(UserEmail).filter(UserEmail.user_id == a).count(), 0)
+        self.assertEqual(self.db.query(ProductSurvey).count(), 0)
+
+
 class ClaimRaceTest(unittest.TestCase):
     def test_four_passes_at_once_send_one(self):
         from test_payment_races import FileDb, run_together
@@ -508,6 +525,27 @@ class ContentTest(EmailBase):
         self.set(uid2, sub_credits=2, sub_plan_credits=20, sub_expires_at=T0 + 10 * D)
         self.assertIn("2 credits are from your monthly plan and expire on 12 November 2026.",
                       self.mail(T0)["text"])
+
+    def test_inactive_for_a_renewing_plan_does_not_claim_an_expiry(self):
+        uid = self.user()
+        self.set(uid, sub_credits=2, sub_plan_credits=20, sub_expires_at=T0 + 10 * D)
+        self.plan(uid)
+        text = self.mail(T0)["text"]
+        self.assertIn("2 credits are from your monthly plan, which renews on 12 November 2026.", text)
+        self.assertNotIn("expire", text)
+
+    def test_plan_expiring_when_the_plan_is_too_small_to_carry(self):
+        self.plan_user(fresh=3, carry=0)
+        self.set(1, sub_plan_credits=1)
+        text = self.mail(T0)["text"]
+        self.assertIn("They expire then.", text)
+        self.assertNotIn("carried over", text)
+
+    def test_plan_expiring_says_one_carries(self):
+        self.plan_user(fresh=11, carry=0)
+        self.set(1, sub_plan_credits=2)
+        self.assertIn("If you don't use them by then, 1 carries over into the next month "
+                      "(at most half of your 2-credit plan) and 10 expire.", self.mail(T0)["text"])
 
     def all_four(self):
         a = self.user("a@test.io")
