@@ -716,5 +716,30 @@ class PreviewToolTest(EmailBase):
         self.assertEqual(self.sent, [])
 
 
+# ─── The Privacy Policy ───────────────────────────────────────────────────────
+
+class PolicyCopyTest(unittest.TestCase):
+    def test_privacy_policy_describes_the_account_emails_as_coded(self):
+        from test_leads import legal_section
+        text = legal_section("Emails about your account")
+        self.assertTrue(text, "the Privacy Policy has an Emails about your account section")
+        self.assertEqual(le.FIRST_SCRIPT_AFTER, timedelta(days=2))
+        self.assertIn("two days after your first script", text)
+        self.assertEqual(le.CREDITS_OUT_AFTER, timedelta(days=1))
+        self.assertIn("a day after you have used all the credits you bought", text)
+        self.assertEqual(le.PLAN_WARN_BEFORE, timedelta(days=3))
+        self.assertIn("three days before the credits from your monthly plan expire", text)
+        self.assertEqual((le.INACTIVE_AFTER, le.INACTIVE_REPEAT), (timedelta(days=21), timedelta(days=60)))
+        self.assertIn("after 21 days without using RPForge", text)
+        self.assertIn("at most once every 60 days", text)
+        self.assertEqual(le.GAP, timedelta(hours=72))
+        self.assertIn("more than one of these every 72 hours", text)
+        for phrase in ("unsubscribe link", "turn them off and on again in your account",
+                       "also stops our email updates", "Closing your account deletes"):
+            self.assertIn(phrase, text)
+        self.assertIn("Emails about your own account", legal_section("Purposes and legal bases"))
+        self.assertIn("marks the contact unsubscribed", legal_section("Providers and sharing"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
