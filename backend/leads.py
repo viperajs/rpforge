@@ -341,6 +341,7 @@ class Facts:
     pro_credits: int
     pro_label: str
     operator: str = ""               # LEGAL_OPERATOR / LEGAL_ADDRESS, when set
+    promo_last_day: str = ""         # the launch prices' last day while they run ("31 October 2026")
 
 
 def _footer(f: Facts, unsubscribe_url: str, why: str) -> str:

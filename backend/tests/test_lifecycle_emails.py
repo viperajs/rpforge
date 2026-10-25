@@ -28,6 +28,7 @@ from sqlalchemy.pool import StaticPool
 import feedback_store
 import leads
 import lifecycle_emails as le
+from lifecycle_emails import Due
 import main
 import models
 import pricing
@@ -358,6 +359,182 @@ class GapAndOrderTest(EmailBase):
     def test_at_most_limit_per_pass(self):
         ids = [self.user(f"u{i}@test.io", credits=1) for i in range(5)]
         self.assertEqual([d.user_id for d in le.due(self.db, T0, limit=3)], ids[:3])
+
+
+# ─── Sending ──────────────────────────────────────────────────────────────────
+
+class SendTest(EmailBase):
+    def test_first_script_sends_the_survey_once(self):
+        uid = self.user()
+        self.script(uid, T0)
+        self.assertEqual(self.run_job(T0 + 2 * D), 1)
+        mail = self.sent[0]
+        self.assertEqual((mail["to"], mail["subject"]), ("u@test.io", "How did your first script go?"))
+        token = mail["text"].split(f"{FRONT}/feedback?t=", 1)[1].split()[0]
+        survey = feedback_store.survey_by_token(self.db, token)
+        self.assertEqual((survey.user_id, survey.sent_by), (uid, None))
+        self.assertEqual(self.run_job(T0 + 10 * D), 0)
+        self.assertNotIn(uid, [u["user_id"] for u in feedback_store.eligible_survey_users(self.db)])
+
+    def test_a_failed_send_is_given_back_and_tried_again(self):
+        uid = self.user()
+        self.script(uid, T0)
+        self.deliver = False
+        self.assertEqual(self.run_job(T0 + 2 * D), 0)
+        self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))
+        self.deliver = True
+        self.assertEqual(self.run_job(T0 + 2 * D + 10 * M), 1)
+        self.assertEqual(self.db.query(UserEmail).filter(UserEmail.user_id == uid).count(), 1)
+
+    def test_a_send_that_raises_is_given_back(self):
+        self.user(credits=1)
+
+        async def broken(*_):
+            raise RuntimeError("provider down")
+        self.send = broken
+        with self.assertLogs("rpforge", level="ERROR"):
+            self.assertEqual(self.run_job(T0), 0)
+        self.assertEqual(self.db.query(UserEmail).count(), 0)
+
+    def test_a_claim_is_refused_when_no_longer_due(self):
+        uid = self.user(credits=1)                         # inactive
+        d = le.due(self.db, T0)[0]
+        self.assertIsNone(le.claim(self.db, Due(uid, "inactive", "another key"), T0))
+        self.assertIsNotNone(le.claim(self.db, d, T0))
+        self.assertIsNone(le.claim(self.db, d, T0), "taken")
+
+
+class ClaimRaceTest(unittest.TestCase):
+    def test_four_passes_at_once_send_one(self):
+        from test_payment_races import FileDb, run_together
+        with FileDb() as fdb:
+            uid = fdb.user(email="race@gmail.com", credits=1, created_at=T0 - 30 * D)
+            d = Due(uid, "inactive", le._stamp(T0 - 30 * D))
+
+            def go(_):
+                with fdb.Session() as db:
+                    return le.claim(db, d, T0) is not None
+            self.assertEqual(sorted(run_together(4, go)), [False, False, False, True])
+            with fdb.Session() as db:
+                self.assertEqual(db.query(UserEmail).count(), 1)
+
+
+class ContentTest(EmailBase):
+    def mail(self, now):
+        self.sent.clear()
+        self.assertEqual(self.run_job(now), 1)
+        return self.sent[0]
+
+    def with_promo_end(self, end):
+        old = pricing.LAUNCH_PROMO_ENDS_AT
+        pricing.LAUNCH_PROMO_ENDS_AT = end
+        self.addCleanup(setattr, pricing, "LAUNCH_PROMO_ENDS_AT", old)
+
+    def ran_out(self):
+        uid = self.user()
+        self.surveyed(uid)
+        self.purchase(uid, T0 - 5 * D)
+        self.script(uid, T0)
+        return uid
+
+    def test_credits_out_quotes_pricing_py(self):
+        self.ran_out()
+        self.with_promo_end(datetime.now(timezone.utc) - D)
+        mail = self.mail(T0 + 2 * D)
+        self.assertEqual(mail["subject"], "You've used all your RPForge credits")
+        self.assertIn("- Credit packs: 10 credits for €4.99, 50 credits for €19.99. Pack credits never expire.",
+                      mail["text"])
+        self.assertIn("from 20 credits for €7.00 a month", mail["text"])
+        self.assertIn("A script costs 1 credit on Standard, 4 on Advanced and 8 on RPForge 2.0.", mail["text"])
+        self.assertIn(f"Buy credits: {FRONT}/pricing", mail["text"])
+
+    def test_credits_out_says_when_launch_prices_end(self):
+        self.ran_out()
+        self.with_promo_end(datetime(2099, 1, 1, tzinfo=timezone.utc))
+        self.assertIn("10 credits for €3.49, 50 credits for €15.99 until 31 December 2098.",
+                      self.mail(T0 + 2 * D)["text"])
+
+    def plan_user(self, fresh, carry, renews=True):
+        uid = self.user()
+        self.visit(uid, T0 - D)
+        self.set(uid, sub_credits=fresh, sub_carry_credits=carry, sub_plan_credits=20, sub_expires_at=T0 + 2 * D)
+        self.plan(uid, cancelling=not renews)
+        return uid
+
+    def test_plan_expiring_says_what_the_renewal_carries_over(self):
+        self.plan_user(fresh=15, carry=3)
+        mail = self.mail(T0)
+        self.assertEqual(mail["subject"], "Your monthly credits expire on 4 November 2026")
+        carry = subscriptions.carry_over(15, 20, T0 + 2 * D, T0 + 2 * D)
+        self.assertEqual(carry, 10)
+        self.assertIn("You have 18 unused credits from your RPForge monthly plan. "
+                      "Your plan renews on 4 November 2026.", mail["text"])
+        self.assertIn(f"If you don't use them by then, {carry} carry over into the next month "
+                      "(at most half of your 20-credit plan) and 8 expire.", mail["text"])
+        self.assertIn(f"Your plan: {FRONT}/dashboard#subscription", mail["text"])
+
+    def test_plan_expiring_when_all_of_them_carry_over(self):
+        self.plan_user(fresh=4, carry=0)
+        self.assertIn("If you don't use them by then, all 4 carry over into the next month.",
+                      self.mail(T0)["text"])
+
+    def test_plan_expiring_with_only_carried_credits_left(self):
+        self.plan_user(fresh=0, carry=1)
+        self.assertIn("You have 1 unused credit from your RPForge monthly plan. Your plan renews on "
+                      "4 November 2026.\n\nIt was carried over from last month and expires then.",
+                      self.mail(T0)["text"])
+
+    def test_plan_expiring_for_a_plan_that_ends(self):
+        self.plan_user(fresh=5, carry=0, renews=False)
+        self.assertIn("Your RPForge monthly plan ends on 4 November 2026, and your 5 unused plan credits "
+                      "expire then. Pack credits never expire.", self.mail(T0)["text"])
+
+    def test_first_script_points_at_the_survey_fix_and_convert(self):
+        uid = self.user()
+        self.script(uid, T0)
+        text = self.mail(T0 + 2 * D)["text"]
+        self.assertIn("We ask this only once.", text)
+        self.assertIn(f"{FRONT}/scriptforge?mode=fix", text)
+        self.assertIn(f"{FRONT}/scriptforge?mode=convert", text)
+
+    def test_inactive_names_each_part_that_expires(self):
+        uid = self.user(credits=2)
+        self.set(uid, trial_credits=1, trial_expires_at=T0 + 5 * D)
+        mail = self.mail(T0)
+        self.assertEqual(mail["subject"], "You still have 3 RPForge credits")
+        self.assertIn("You still have 3 credits in your RPForge account. 1 trial credit for the Standard model "
+                      "expires on 7 November 2026. Pack credits never expire.", mail["text"])
+        uid2 = self.user("plan@test.io")
+        self.set(uid2, sub_credits=2, sub_plan_credits=20, sub_expires_at=T0 + 10 * D)
+        self.assertIn("2 credits are from your monthly plan and expire on 12 November 2026.",
+                      self.mail(T0)["text"])
+
+    def all_four(self):
+        a = self.user("a@test.io")
+        self.script(a, T0 - 3 * D)                                       # first_script
+        b = self.user("b@test.io")
+        self.purchase(b, T0 - 5 * D)
+        self.script(b, T0 - 2 * D)                                       # credits_out
+        c = self.user("c@test.io")
+        self.visit(c, T0 - D)
+        self.set(c, sub_credits=5, sub_plan_credits=20, sub_expires_at=T0 + 2 * D)
+        self.plan(c)                                                     # plan_expiring
+        self.user("d@test.io", credits=1)                                # inactive
+        self.assertEqual(self.run_job(T0), 4)
+        return self.sent
+
+    def test_calm_true_and_every_one_can_be_unsubscribed(self):
+        mails = self.all_four()
+        self.assertEqual([m["to"] for m in mails], ["c@test.io", "b@test.io", "a@test.io", "d@test.io"])
+        for m in mails:
+            self.assertNotIn("!", m["text"] + m["subject"])
+            for word in ("guarantee", "best", "amazing", "limited time", "hurry", "act now", "tested",
+                         "one-click", "every check"):
+                self.assertNotIn(word, m["text"].lower(), (m["subject"], word))
+            self.assertIn(f"Unsubscribe: {m['unsubscribe']}", m["text"])
+            token = m["unsubscribe"].split("/email-updates?stop=", 1)[1]
+            self.assertEqual(m["one_click"], f"{BACK}/emails/unsubscribe/one-click?t={token}")
+            self.assertEqual(le.user_for_token(self.db, token).email, m["to"])
 
 
 if __name__ == "__main__":

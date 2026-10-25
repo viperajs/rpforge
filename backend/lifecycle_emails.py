@@ -247,3 +247,216 @@ def due(db: Session, now: datetime, limit: int = BATCH_LIMIT) -> "list[Due]":
             taken.add(d.user_id)
             out.append(d)
     return out
+
+
+# ─── What an email may say ───────────────────────────────────────────────────
+
+def day(dt: datetime) -> str:
+    return f"{dt.day} {dt:%B} {dt.year}"
+
+
+def _n(count: int, noun: str = "credit") -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _verb(count: int, singular: str, plural: str) -> str:
+    return singular if count == 1 else plural
+
+
+@dataclass
+class Account:
+    """A user's credits as they stand when the email is written."""
+    pack: int
+    sub_fresh: int                       # this period's plan credits, while live
+    sub_carry: int                       # carried from last period, while live
+    sub_plan: Optional[int]              # the plan size that granted sub_fresh
+    sub_expires_at: Optional[datetime]
+    trial: int
+    trial_expires_at: Optional[datetime]
+    renews: bool                         # a plan that is active and not cancelling
+
+    @property
+    def balance(self) -> int:
+        return self.pack + self.sub_fresh + self.sub_carry + self.trial
+
+
+def account(db: Session, user: User, now: datetime) -> Account:
+    sub_live = bucket_live(user.sub_expires_at, now)
+    trial_live = bucket_live(user.trial_expires_at, now)
+    renews = db.query(Subscription.id).filter(
+        Subscription.user_id == user.id, Subscription.status.in_(("active", "trialing")),
+        Subscription.cancel_at_period_end.is_(False)).first() is not None
+    return Account(pack=user.credits or 0,
+                   sub_fresh=(user.sub_credits or 0) if sub_live else 0,
+                   sub_carry=(user.sub_carry_credits or 0) if sub_live else 0,
+                   sub_plan=user.sub_plan_credits,
+                   sub_expires_at=user.sub_expires_at if sub_live else None,
+                   trial=(user.trial_credits or 0) if trial_live else 0,
+                   trial_expires_at=user.trial_expires_at if trial_live else None,
+                   renews=renews)
+
+
+def links_for(user: User, frontend: str, backend: str) -> dict:
+    token = make_token(user)
+    return {"unsubscribe": f"{frontend}/email-updates?stop={token}",
+            "one_click": f"{backend}/emails/unsubscribe/one-click?t={token}"}
+
+
+def _footer(f: leads.Facts, unsubscribe_url: str) -> str:
+    who = f"\n{f.operator}" if f.operator else ""
+    return ("\n\n--\nYou're getting this because you have an RPForge account. "
+            "You can also turn these emails off in your account.\n"
+            f"Unsubscribe: {unsubscribe_url}\nRPForge · {f.site}{who}\n")
+
+
+def _plan_text(a: Account, when: str) -> str:
+    left = a.sub_fresh + a.sub_carry
+    if not a.renews:
+        return (f"Your RPForge monthly plan ends on {when}, and your {_n(left, 'unused plan credit')} "
+                f"{_verb(left, 'expires', 'expire')} then. Pack credits never expire.")
+    text = (f"You have {_n(left, 'unused credit')} from your RPForge monthly plan. "
+            f"Your plan renews on {when}.\n\n")
+    # What the renewal will carry over, by the renewal's own rule.
+    carry = carry_over(a.sub_fresh, a.sub_plan, a.sub_expires_at, a.sub_expires_at)
+    them = _verb(left, "it", "them")
+    if carry and carry == left:
+        return text + (f"If you don't use {them} by then, "
+                       f"{_verb(left, 'it carries', f'all {left} carry')} over into the next month.")
+    if carry:
+        return text + (f"If you don't use them by then, {carry} carry over into the next month "
+                       f"(at most half of your {a.sub_plan}-credit plan) and {left - carry} "
+                       f"{_verb(left - carry, 'expires', 'expire')}.")
+    return text + (f"{_verb(left, 'It was', 'They were')} carried over from last month and "
+                   f"{_verb(left, 'expires', 'expire')} then.")
+
+
+def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, str]":
+    """(subject, plain-text body). Calm, short, nothing the server can't check."""
+    footer = _footer(f, links["unsubscribe"])
+    if kind == "plan_expiring":
+        when = day(a.sub_expires_at)
+        body = (f"Hi,\n\n{_plan_text(a, when)}\n\n"
+                f"Use them in ScriptForge: {f.site}/scriptforge\n"
+                f"Your plan: {f.site}/dashboard#subscription" + footer)
+        return f"Your monthly credits expire on {when}", body
+    if kind == "credits_out":
+        packs = ", ".join(f"{c} credits for {p}" for c, p in f.packs)
+        until = f" until {f.promo_last_day}" if f.promo_last_day else ""
+        body = (
+            "Hi,\n\nYou've used all your RPForge credits.\n\n"
+            f"- Credit packs: {packs}{until}. Pack credits never expire.\n"
+            f"- Monthly plan: from {f.monthly_min_credits} credits for {f.monthly_from} a month. "
+            "Unused credits carry over for one month, up to half the plan. Cancel any time in your account.\n"
+            f"- A script costs {_n(f.standard_credits)} on Standard, {f.advanced_credits} on {f.advanced_label} "
+            f"and {f.pro_credits} on {f.pro_label}. Planning a script is free and failed builds are not charged.\n\n"
+            f"Buy credits: {f.site}/pricing" + footer)
+        return "You've used all your RPForge credits", body
+    if kind == "first_script":
+        body = (
+            "Hi,\n\nYou made your first script with RPForge a few days ago. How did it go? "
+            "Two quick questions, about a minute:\n\n"
+            f"{links['survey']}\n\n"
+            "We ask this only once.\n\n"
+            "If a script shows an error on your server, Fix my script reads the resource and the console error "
+            "and returns the files with its changes; a fix that can't be delivered costs nothing: "
+            f"{f.site}/scriptforge?mode=fix\n"
+            f"To move a resource between ESX, QBCore and Qbox: {f.site}/scriptforge?mode=convert" + footer)
+        return "How did your first script go?", body
+    if kind == "inactive":
+        parts = [f"You still have {_n(a.balance)} in your RPForge account."]
+        plan = a.sub_fresh + a.sub_carry
+        if plan:
+            parts.append(f"{_n(plan)} {_verb(plan, 'is', 'are')} from your monthly plan and "
+                         f"{_verb(plan, 'expires', 'expire')} on {day(a.sub_expires_at)}.")
+        if a.trial:
+            parts.append(f"{_n(a.trial, 'trial credit')} for the Standard model "
+                         f"{_verb(a.trial, 'expires', 'expire')} on {day(a.trial_expires_at)}.")
+        if a.pack:
+            parts.append("Pack credits never expire.")
+        body = (
+            "Hi,\n\n" + " ".join(parts) + "\n\n"
+            "With them you can describe a FiveM resource in ScriptForge and get its files, fix a script "
+            "that shows an error on your server, or convert a resource between ESX, QBCore and Qbox. "
+            "Planning a script is free.\n\n"
+            f"ScriptForge: {f.site}/scriptforge" + footer)
+        return f"You still have {a.balance} RPForge {_verb(a.balance, 'credit', 'credits')}", body
+    raise ValueError(kind)
+
+
+# ─── Claiming and sending ────────────────────────────────────────────────────
+
+@dataclass
+class Claim:
+    row_id: int
+    survey_id: Optional[int] = None
+    survey_token: Optional[str] = None
+
+
+def claim(db: Session, d: Due, now: datetime) -> Optional[Claim]:
+    """Take the right to send `d` now: still due with the same key, nobody
+    emailed in the last GAP, and its row (with first_script's survey row)
+    committed before the send. None when not; when two passes race, the unique
+    index lets one through."""
+    if d not in _candidates(db, d.kind, now, user_id=d.user_id) or _recently_emailed(db, now, d.user_id):
+        return None
+    row = UserEmail(user_id=d.user_id, kind=d.kind, key=d.key, sent_at=now)
+    db.add(row)
+    survey, token = None, None
+    if d.kind == "first_script":
+        token, token_hash = feedback_store.new_survey_token()
+        survey = ProductSurvey(user_id=d.user_id, token_hash=token_hash, sent_by=None, sent_at=now)
+        db.add(survey)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
+    return Claim(row.id, survey.id if survey is not None else None, token)
+
+
+def release(db: Session, c: Claim) -> None:
+    """The send failed: delete the claim (and its survey) so a later pass tries again."""
+    db.query(UserEmail).filter(UserEmail.id == c.row_id).delete(synchronize_session=False)
+    if c.survey_id is not None:
+        db.query(ProductSurvey).filter(ProductSurvey.id == c.survey_id).delete(synchronize_session=False)
+    db.commit()
+
+
+# send(to, subject, text, unsubscribe_url, one_click_url) -> delivered?
+Sender = Callable[[str, str, str, str, str], Awaitable[bool]]
+
+
+async def send_one(db: Session, d: Due, now: datetime, facts: leads.Facts, frontend: str, backend: str,
+                   send: Sender) -> bool:
+    """Claim, compose, send; release the claim if the send fails."""
+    c = claim(db, d, now)
+    if c is None:
+        return False
+    user = db.query(User).filter(User.id == d.user_id).one()
+    links = links_for(user, frontend, backend)
+    if c.survey_token:
+        # Same link as email_sender.survey_link: the token in the query string, never the path.
+        links["survey"] = f"{frontend}/feedback?t={c.survey_token}"
+    subject, text = compose(d.kind, facts, account(db, user, now), links)
+    try:
+        ok = await send(user.email, subject, text, links["unsubscribe"], links["one_click"])
+    except Exception:
+        logger.exception("lifecycle email failed user=%s kind=%s", d.user_id, d.kind)
+        ok = False
+    if not ok:
+        release(db, c)
+        return False
+    logger.info("lifecycle email sent user=%s kind=%s", d.user_id, d.kind)
+    return True
+
+
+async def run_due(db: Session, now: datetime, facts: leads.Facts, frontend: str, backend: str,
+                  send: Sender, spacing: float = SEND_SPACING_SECONDS) -> int:
+    """One pass of the job: every due email, each claimed on its own, `spacing` apart."""
+    sent = 0
+    for i, d in enumerate(due(db, now)):
+        if i and spacing:
+            await asyncio.sleep(spacing)
+        if await send_one(db, d, now, facts, frontend, backend, send):
+            sent += 1
+    return sent

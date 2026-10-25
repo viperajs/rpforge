@@ -60,6 +60,8 @@ from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
 import stripe_handler
 import leads
+import lifecycle_emails
+import pricing
 import subscriptions
 from subscriptions import SubHold
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
@@ -4187,6 +4189,9 @@ def _lead_facts() -> leads.Facts:
         pro_credits=TIERS["pro"]["credits"],
         pro_label=TIERS["pro"]["label"],
         operator=operator,
+        # Read off the module at call time, so a test (or an env change) moving the end is seen.
+        promo_last_day=(lifecycle_emails.day(pricing.LAUNCH_PROMO_ENDS_AT - timedelta(milliseconds=1))
+                        if pricing.promo_active() else ""),
     )
 
 
