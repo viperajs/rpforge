@@ -575,5 +575,124 @@ class ContentTest(EmailBase):
             self.assertEqual(le.user_for_token(self.db, token).email, m["to"])
 
 
+# ─── The job and the endpoints ────────────────────────────────────────────────
+
+class EndpointTest(EmailBase):
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(main.app)
+        main.app.dependency_overrides[get_db] = lambda: self.db
+        self.addCleanup(main.app.dependency_overrides.clear)
+        for limiter in (rate_limit.lead_link_limiter, rate_limit.api_limiter):
+            limiter.reset()
+        self.resend = AsyncMock(return_value=True)
+        p = patch.object(resend_contacts, "unsubscribe_contact", new=self.resend)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_link_stops_everything(self):
+        uid = self.user()
+        lead_id = self.lead("u@test.io", "subscribed")
+        token = le.make_token(self.get(User, uid))
+        r = self.client.post("/emails/unsubscribe", json={"token": token})
+        self.assertEqual((r.status_code, r.json()), (200, {"ok": True}))
+        self.assertIsNotNone(self.get(User, uid).email_opt_out_at)
+        self.assertEqual(self.get(Lead, lead_id).status, "unsubscribed")
+        self.resend.assert_awaited_once_with("u@test.io")
+        self.assertEqual(self.client.post("/emails/unsubscribe", json={"token": token}).status_code, 200)
+
+    def test_one_click_as_a_mail_client_sends_it(self):
+        uid = self.user()
+        token = le.make_token(self.get(User, uid))
+        r = self.client.post(f"/emails/unsubscribe/one-click?t={token}", content=b"List-Unsubscribe=One-Click",
+                             headers={"content-type": "application/x-www-form-urlencoded"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNotNone(self.get(User, uid).email_opt_out_at)
+
+    def test_forged_links(self):
+        uid = self.user()
+        for path, kw in (("/emails/unsubscribe", {"json": {"token": f"{uid}.{'B' * 32}"}}),
+                         (f"/emails/unsubscribe/one-click?t={uid}.{'B' * 32}", {})):
+            self.assertEqual(self.client.post(path, **kw).status_code, 400)
+        self.assertIsNone(self.get(User, uid).email_opt_out_at)
+        self.resend.assert_not_awaited()
+
+    def test_the_account_switch(self):
+        uid = self.user()
+        user = self.get(User, uid)
+        main.app.dependency_overrides[main.get_current_user] = lambda: user
+        self.assertEqual(self.client.get("/user/email-preferences").json(), {"account_emails": True})
+        r = self.client.patch("/user/email-preferences", json={"account_emails": False})
+        self.assertEqual((r.status_code, r.json()), (200, {"account_emails": False}))
+        self.db.expire_all()
+        self.assertEqual(self.client.get("/user/email-preferences").json(), {"account_emails": False})
+        self.resend.assert_awaited_once_with("u@test.io")
+        self.client.patch("/user/email-preferences", json={"account_emails": True})
+        self.assertIsNone(self.get(User, uid).email_opt_out_at)
+        self.assertEqual(self.resend.await_count, 1, "turning them on never resubscribes the Resend contact")
+
+    def test_the_job_is_off_unless_enabled(self):
+        self.user(credits=1)                                            # inactive
+        self.db.close = lambda: None      # the job closes its session; keep the test's
+        with patch("main.SessionLocal", return_value=self.db), \
+                patch("email_sender.send_lead_email", side_effect=self.send):
+            with patch.dict(os.environ, {"LIFECYCLE_EMAILS_ENABLED": ""}):
+                self.assertEqual(asyncio.run(main._lifecycle_emails_once(T0)), 0)
+            with patch.dict(os.environ, {"LIFECYCLE_EMAILS_ENABLED": "1"}):
+                self.assertEqual(asyncio.run(main._lifecycle_emails_once(T0)), 1)
+        self.assertEqual(self.sent[0]["subject"], "You still have 1 RPForge credit")
+
+    def test_deleting_a_user_deletes_their_email_record(self):
+        from admin_session import trust_admin_session
+        admin = make_user(self.db, email="admin@test.io", is_admin=True)
+        main.app.dependency_overrides[main.get_current_user] = lambda: admin
+        trust_admin_session(main)
+        uid = self.user()
+        self.mailed(uid, "inactive", T0)
+        r = self.client.delete(f"/admin/users/{uid}?reason=test")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.db.query(UserEmail).filter(UserEmail.user_id == uid).count(), 0)
+
+
+class ResendUnsubscribeTest(unittest.TestCase):
+    ON = {"RESEND_SYNC_CONTACTS": "1", "RESEND_API_KEY": "re_test"}
+
+    def call(self, handler, env=ON):
+        transport = httpx.MockTransport(handler)
+        with patch.dict(os.environ, env), \
+                patch.object(resend_contacts, "_client", lambda: httpx.AsyncClient(transport=transport)):
+            return asyncio.run(resend_contacts.unsubscribe_contact("fan@test.io"))
+
+    def test_marks_the_contact_unsubscribed(self):
+        seen = []
+
+        def handler(request):
+            seen.append((request.method, request.url.path, json.loads(request.content)))
+            return httpx.Response(200, json={"object": "contact", "id": "c1"})
+        self.assertTrue(self.call(handler))
+        self.assertEqual(seen, [("PATCH", "/contacts/fan@test.io", {"unsubscribed": True})])
+
+    def test_no_such_contact_is_done_and_an_outage_is_not(self):
+        self.assertTrue(self.call(lambda r: httpx.Response(404, json={"name": "not_found"})))
+        self.assertFalse(self.call(lambda r: httpx.Response(503, json={"name": "down"})))
+
+    def test_off_unless_the_sync_is_on(self):
+        def handler(request):
+            raise AssertionError("no request when the sync is off")
+        self.assertFalse(self.call(handler, env={"RESEND_SYNC_CONTACTS": "", "RESEND_API_KEY": ""}))
+
+    def test_the_sync_skips_opted_out_users(self):
+        from sqlalchemy.orm import sessionmaker
+        db, engine = make_session()
+        try:
+            make_user(db, email="keep@test.io", email_verified=True)
+            make_user(db, email="stop@test.io", email_verified=True, email_opt_out_at=T0)
+            pending = resend_contacts._pending(sessionmaker(bind=engine), 10)
+            self.assertEqual([email for _, email in pending], ["keep@test.io"])
+        finally:
+            db.close()
+            engine.dispose()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

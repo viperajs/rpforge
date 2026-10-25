@@ -25,7 +25,7 @@ logging.basicConfig(level=logging.INFO)
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
-    GenerationFeedback, ProductSurvey, AdminMfa, AdminSession, UploadedImage,
+    GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage,
     SessionLocal, get_db, create_tables,
 )
 import admin_metrics
@@ -146,11 +146,14 @@ async def lifespan(_app):
                 if resend_contacts.enabled() else None)
     # Lead follow-up emails and lead retention (the emails only with LEAD_EMAILS_ENABLED=1).
     lead_job = asyncio.create_task(_lead_email_loop())
+    # Automatic account emails (only with LIFECYCLE_EMAILS_ENABLED=1).
+    account_job = asyncio.create_task(_lifecycle_email_loop())
     try:
         yield
     finally:
         sweeper.cancel()
         lead_job.cancel()
+        account_job.cancel()
         if contacts:
             contacts.cancel()
 
@@ -4227,6 +4230,28 @@ async def _lead_email_loop():
         await asyncio.sleep(leads.JOB_INTERVAL_SECONDS)
 
 
+async def _lifecycle_emails_once(now: Optional[datetime] = None) -> int:
+    """One pass of the account-email job; nothing unless LIFECYCLE_EMAILS_ENABLED=1."""
+    if not lifecycle_emails.enabled():
+        return 0
+    db = SessionLocal()
+    try:
+        return await lifecycle_emails.run_due(db, now or datetime.utcnow(), _lead_facts(),
+                                              email_sender._frontend_url(), email_sender._base_url(),
+                                              email_sender.send_lead_email)
+    finally:
+        db.close()
+
+
+async def _lifecycle_email_loop():
+    while True:
+        try:
+            await _lifecycle_emails_once()
+        except Exception:
+            logger.exception("lifecycle email pass failed")
+        await asyncio.sleep(lifecycle_emails.JOB_INTERVAL_SECONDS)
+
+
 @app.post("/leads", tags=["leads"])
 async def capture_lead(req: LeadRequest, _: None = Depends(limit_leads), db: Session = Depends(get_db)):
     """A visitor's email from the site's form. The answer is the same whether
@@ -4285,6 +4310,60 @@ async def lead_seen_pricing(
     signed-in account's own lead. Only the first view counts."""
     leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization))
     return None
+
+
+# ─── Account emails (lifecycle_emails.py) ────────────────────────────────────
+
+class AccountEmailsRequest(BaseModel):
+    account_emails: bool
+
+
+async def _stop_account_emails(db: Session, user_id: int) -> None:
+    email = lifecycle_emails.opt_out(db, user_id, datetime.utcnow())
+    if email:
+        # The owner's broadcasts skip the contact too (a no-op unless the contact sync is on).
+        await resend_contacts.unsubscribe_contact(email)
+
+
+@app.post("/emails/unsubscribe", tags=["emails"])
+async def unsubscribe_account_emails(req: LeadTokenRequest, _: None = Depends(limit_lead_links),
+                                     db: Session = Depends(get_db)):
+    """The unsubscribe link of every automatic account email (the frontend's
+    /email-updates?stop= page posts it). Also stops the lead emails to the address."""
+    user = lifecycle_emails.user_for_token(db, req.token)
+    if user is None:
+        raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.")
+    await _stop_account_emails(db, user.id)
+    return {"ok": True}
+
+
+@app.post("/emails/unsubscribe/one-click", tags=["emails"])
+async def unsubscribe_account_emails_one_click(t: str = Query(..., min_length=3, max_length=100),
+                                               db: Session = Depends(get_db)):
+    """RFC 8058 one-click unsubscribe for the account emails; like
+    /leads/unsubscribe/one-click, no per-IP limit beyond the API's own."""
+    user = lifecycle_emails.user_for_token(db, t)
+    if user is None:
+        raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.")
+    await _stop_account_emails(db, user.id)
+    return {"ok": True}
+
+
+@app.get("/user/email-preferences", tags=["user"])
+async def get_email_preferences(current_user: User = Depends(get_current_user)):
+    return {"account_emails": current_user.email_opt_out_at is None}
+
+
+@app.patch("/user/email-preferences", tags=["user"])
+async def set_email_preferences(req: AccountEmailsRequest, current_user: User = Depends(get_current_user),
+                                db: Session = Depends(get_db)):
+    """The Account page's switch. Off works like the unsubscribe link; on clears
+    only the account's own opt-out."""
+    if req.account_emails:
+        lifecycle_emails.opt_in(db, current_user.id)
+    else:
+        await _stop_account_emails(db, current_user.id)
+    return {"account_emails": req.account_emails}
 
 
 # ─── Time on site ─────────────────────────────────────────────────────────────
@@ -5269,6 +5348,8 @@ async def admin_delete_user(
     # as already asked the one-time survey.
     db.query(GenerationFeedback).filter(GenerationFeedback.user_id == user_id).delete(synchronize_session=False)
     db.query(ProductSurvey).filter(ProductSurvey.user_id == user_id).delete(synchronize_session=False)
+    # And the record of the automatic emails they were sent.
+    db.query(UserEmail).filter(UserEmail.user_id == user_id).delete(synchronize_session=False)
     # Their screenshots too (rows and any bytes still kept).
     image_store.delete_for_user(db, user_id)
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)

@@ -150,12 +150,33 @@ async def remove_contact(email: str) -> bool:
     return False
 
 
+async def unsubscribe_contact(email: str) -> bool:
+    """Mark the contact for `email` unsubscribed, so the owner's broadcasts skip
+    it (the user stopped our emails). True when Resend has it so, or has no such
+    contact; never raises."""
+    if not enabled():
+        return False
+    try:
+        async with _client() as client:
+            resp = await client.patch(f"{API}/contacts/{quote(email, safe='@')}",
+                                      headers=_headers(), json={"unsubscribed": True})
+    except httpx.HTTPError as e:
+        logger.warning("resend contact unsubscribe: %s", type(e).__name__)
+        return False
+    if resp.status_code < 300 or resp.status_code == 404:
+        return True
+    logger.warning("resend contact unsubscribe answered %s %s", resp.status_code, _error_name(resp))
+    return False
+
+
 def _pending(session_factory, limit: int) -> "list[tuple[int, str]]":
     from models import User
 
     with session_factory() as db:
         q = (db.query(User.id, User.email)
-             .filter(User.email_verified.is_(True), User.resend_synced_at.is_(None)))
+             .filter(User.email_verified.is_(True), User.resend_synced_at.is_(None),
+                     # Someone who stopped our emails is never added as a subscribed contact.
+                     User.email_opt_out_at.is_(None)))
         if _refused:
             q = q.filter(User.id.notin_(_refused))
         return [(uid, email) for uid, email in q.order_by(User.id).limit(limit).all()]
