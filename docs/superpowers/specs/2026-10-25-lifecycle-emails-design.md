@@ -23,7 +23,7 @@ A user's "balance" below is pack credits + live subscription credits
 | kind | due when | key (once per) |
 |---|---|---|
 | `plan_expiring` | `sub_expires_at` is between now + 12 h and now + 3 days, live subscription credits > 0, and the user's subscription is not `past_due`/`unpaid` | `sub_expires_at` (one per period) |
-| `credits_out` | at least one paid `Purchase`; balance is 0; the newest generation that charged credits (`credits_charged > 0`) is newer than the newest paid purchase, at least 1 day old and at most 14 days old; no live subscription that renews (status in `LIVE_STATUSES` and not `cancel_at_period_end`) | the newest paid purchase's id |
+| `credits_out` | at least one paid `Purchase`; balance is 0; the newest generation that charged credits (`credits_charged > 0`) is newer than the newest paid purchase, at least 1 day old and at most 14 days old; no live subscription that renews (status in `LIVE_STATUSES` and not `cancel_at_period_end`) | the newest paid purchase's time (one per purchase) |
 | `first_script` | the first usable generation (`feedback_store._usable`) is at least 2 days old and at most 14 days old; no `product_surveys` row | `once` |
 | `inactive` | balance > 0; last activity — the newest of `users.created_at`, the newest generation of any type, the newest `site_sessions.last_seen_at` for the user — at least 21 days ago; no `inactive` email in the last 60 days | the last activity's timestamp (one per stretch of inactivity) |
 
@@ -77,6 +77,10 @@ marketing vault's offer/FACTS.md).
 `backend/lifecycle_emails.py` (pure where it can be, like `leads.py`):
 
 - `due(db, now, limit)` → `[(user_id, kind, key)]`, grouped queries, not one per user.
+  Each kind is kept from repeating by the time of the last one of its kind (`credits_out`
+  after the newest purchase, `plan_expiring` within 3 days, `inactive` after the last
+  activity), so `due` never returns one already sent; the unique key is the gate when
+  two passes race.
 - `claim(db, user_id, kind, key, now)`: INSERT the `user_emails` row (and, for
   `first_script`, the `product_surveys` row) and commit **before** the send; an
   `IntegrityError` means another send got there first → skip. The 72 h cap is re-checked
@@ -113,6 +117,8 @@ leads.
   400 for a forged token.
 - The reverse: a lead's unsubscribe also sets `email_opt_out_at` on an account with the
   same address. An objection to direct marketing stops all of it.
+- The Resend contact sync (`resend_contacts._pending`) skips opted-out users, so a user
+  who unsubscribes before the sync reached them is never added as a subscribed contact.
 - Not affected: verification, password-reset and the subscription emails Stripe sends.
 - Frontend: `/email-updates?stop=<token>` (the page that already handles the lead
   links; the token moves into history state and goes in a POST body, as there), view
