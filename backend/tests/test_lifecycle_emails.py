@@ -437,6 +437,27 @@ class GapAndOrderTest(EmailBase):
         self.assertEqual(self.due(T0 + 2 * H), [])
         self.assertEqual(self.due(T0 + 73 * H), [(uid, "inactive")])
 
+    def test_a_lead_email_waits_72_hours_after_an_account_email_too(self):
+        self.assertEqual(leads.ACCOUNT_EMAIL_GAP, le.GAP)
+        uid = self.user(credits=1)                                  # inactive
+        self.user("other@test.io")                                  # no credits: no account email
+        for email in ("u@test.io", "other@test.io"):                # a pricing email due to each
+            self.db.add(Lead(email=email, status="subscribed", emails_sent=1, last_email_at=T0 - 10 * D,
+                             viewed_pricing_at=T0 - 5 * D, created_at=T0 - 20 * D, updated_at=T0 - 5 * D))
+        self.db.commit()
+        self.assertEqual(self.run_job(T0), 1)
+        self.assertEqual(self.sent[-1]["to"], "u@test.io")
+
+        def lead_job(now):
+            self.db.expire_all()
+            return asyncio.run(leads.run_due(self.db, now, main._lead_facts(), FRONT, BACK, self.send))
+        self.assertEqual(lead_job(T0 + H), 1)
+        self.assertEqual(self.sent[-1]["to"], "other@test.io", "only the address with the account email waits")
+        self.assertEqual(lead_job(T0 + 71 * H), 0)
+        self.assertEqual(lead_job(T0 + 73 * H), 1)
+        self.assertEqual((self.sent[-1]["to"], self.sent[-1]["subject"]), ("u@test.io", "RPForge pricing"))
+        self.assertEqual(self.db.query(UserEmail).filter(UserEmail.user_id == uid).count(), 1)
+
     def test_one_email_per_user_per_pass_time_bound_first(self):
         uid = self.user()
         self.set(uid, sub_credits=5, sub_plan_credits=20, sub_expires_at=T0 + 2 * D)   # also inactive

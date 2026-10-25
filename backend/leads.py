@@ -19,7 +19,8 @@ Emails — plain text, from facts the server checks at send time:
             signed up or not
 A purchase or an unsubscribe stops every email; signing up stops the
 reminder. At most one email per MIN_GAP (48 h) and MAX_EMAILS (3) in total,
-the confirmation included. Each send is claimed by one conditional UPDATE
+the confirmation included, and none within ACCOUNT_EMAIL_GAP (72 h) of an
+account email to the same address (lifecycle_emails). Each send is claimed by one conditional UPDATE
 committed before the email goes out and undone if it fails (`claim` /
 `release`), so two workers or a retried run never send the same email twice
 and a failed send can be tried again.
@@ -42,7 +43,7 @@ from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Lead, Purchase, User
+from models import Lead, Purchase, User, UserEmail
 
 logger = logging.getLogger("rpforge")
 
@@ -52,6 +53,9 @@ NO_CONSENT, PENDING, SUBSCRIBED, UNSUBSCRIBED = "no_consent", "pending", "subscr
 
 MAX_EMAILS = 3
 MIN_GAP = timedelta(hours=48)
+# No lead email within this long after an account email to the same address
+# (lifecycle_emails.GAP; a test keeps them equal — lifecycle_emails imports this module).
+ACCOUNT_EMAIL_GAP = timedelta(hours=72)
 REMINDER_AFTER = timedelta(hours=24)
 PRICING_AFTER = timedelta(hours=24)
 CONFIRM_TTL = timedelta(days=7)
@@ -288,8 +292,13 @@ def _kind_conditions(kind: str, now: datetime) -> list:
 
 
 def _cap_conditions(now: datetime) -> list:
+    # The account emails wait for the lead emails to the same address, and the
+    # lead emails for the account emails: nobody gets two in a day.
+    account_email = exists().where(and_(UserEmail.user_id == User.id, User.email == Lead.email,
+                                        UserEmail.sent_at > now - ACCOUNT_EMAIL_GAP))
     return [Lead.emails_sent < MAX_EMAILS,
-            or_(Lead.last_email_at.is_(None), Lead.last_email_at <= now - MIN_GAP)]
+            or_(Lead.last_email_at.is_(None), Lead.last_email_at <= now - MIN_GAP),
+            ~account_email]
 
 
 @dataclass
