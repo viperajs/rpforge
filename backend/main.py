@@ -4315,14 +4315,16 @@ async def lead_seen_pricing(
 # ─── Account emails (lifecycle_emails.py) ────────────────────────────────────
 
 class AccountEmailsRequest(BaseModel):
-    account_emails: bool
+    account_emails: StrictBool
 
 
 async def _stop_account_emails(db: Session, user_id: int) -> None:
     email = lifecycle_emails.opt_out(db, user_id, datetime.utcnow())
     if email:
         # The owner's broadcasts skip the contact too (a no-op unless the contact sync is on).
-        await resend_contacts.unsubscribe_contact(email)
+        if not await resend_contacts.unsubscribe_contact(email) and resend_contacts.enabled():
+            # The contact is still subscribed in Resend: the owner marks it by hand.
+            logger.warning("resend unsubscribe failed user=%s", user_id)
 
 
 @app.post("/emails/unsubscribe", tags=["emails"])

@@ -57,6 +57,9 @@ INACTIVE_REPEAT = timedelta(days=60)
 BATCH_LIMIT = 50
 # Resend's 10 requests/s is per team and shared with the verification emails.
 SEND_SPACING_SECONDS = 0.5
+# This many failed sends in a row end the pass (an outage or a hit rate limit);
+# one bad address resets nothing but its own claim.
+MAX_FAILURES_IN_A_ROW = 3
 JOB_INTERVAL_SECONDS = 600
 
 TOKEN_PURPOSE = "account-emails-off"
@@ -442,11 +445,12 @@ Sender = Callable[[str, str, str, str, str], Awaitable[bool]]
 
 
 async def send_one(db: Session, d: Due, now: datetime, facts: leads.Facts, frontend: str, backend: str,
-                   send: Sender) -> bool:
-    """Claim, compose, send; release the claim if the send fails."""
+                   send: Sender) -> Optional[bool]:
+    """Claim, compose, send; release the claim if the send fails. True when
+    sent, False when the send failed, None when it was no longer due."""
     c = claim(db, d, now)
     if c is None:
-        return False
+        return None
     try:
         user = db.query(User).filter(User.id == d.user_id).one()
         links = links_for(user, frontend, backend)
@@ -468,11 +472,20 @@ async def send_one(db: Session, d: Due, now: datetime, facts: leads.Facts, front
 
 async def run_due(db: Session, now: datetime, facts: leads.Facts, frontend: str, backend: str,
                   send: Sender, spacing: float = SEND_SPACING_SECONDS) -> int:
-    """One pass of the job: every due email, each claimed on its own, `spacing` apart."""
-    sent = 0
+    """One pass of the job: every due email, each claimed on its own, `spacing`
+    apart, until MAX_FAILURES_IN_A_ROW sends fail one after the other."""
+    sent = failed = 0
     for i, d in enumerate(due(db, now)):
         if i and spacing:
             await asyncio.sleep(spacing)
-        if await send_one(db, d, now, facts, frontend, backend, send):
+        ok = await send_one(db, d, now, facts, frontend, backend, send)
+        if ok:
             sent += 1
+            failed = 0
+        elif ok is False:
+            failed += 1
+            if failed >= MAX_FAILURES_IN_A_ROW:
+                logger.warning("lifecycle email pass stopped after %s failed sends in a row; "
+                               "the next pass tries again", failed)
+                break
     return sent

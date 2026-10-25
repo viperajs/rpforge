@@ -503,6 +503,32 @@ class SendTest(EmailBase):
             self.assertEqual(self.run_job(T0), 0)
         self.assertEqual(self.db.query(UserEmail).count(), 0)
 
+    def test_three_failed_sends_in_a_row_end_the_pass(self):
+        """A provider outage or a hit rate limit: stop after three, give every claim back."""
+        for i in range(6):
+            self.user(f"u{i}@test.io", credits=1)                   # six inactive users
+        self.deliver = False
+        with self.assertLogs("rpforge", level="WARNING") as logs:
+            self.assertEqual(self.run_job(T0), 0)
+        self.assertEqual([m["to"] for m in self.sent], ["u0@test.io", "u1@test.io", "u2@test.io"])
+        self.assertEqual(self.db.query(UserEmail).count(), 0)
+        warnings = [r for r in logs.records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1, logs.output)
+        self.assertIn("3 failed sends in a row", warnings[0].getMessage())
+
+    def test_one_bad_address_does_not_stop_the_others(self):
+        for i in range(6):
+            self.user(f"u{i}@test.io", credits=1)
+        bad = {"u0@test.io", "u1@test.io", "u3@test.io", "u4@test.io"}    # never three in a row
+
+        async def picky(to, subject, text, unsubscribe_url, one_click_url):
+            self.sent.append({"to": to})
+            return to not in bad
+        self.send = picky
+        self.assertEqual(self.run_job(T0), 2)
+        self.assertEqual(len(self.sent), 6, "every address was tried")
+        self.assertEqual(self.db.query(UserEmail).count(), 2)
+
     def test_a_claim_is_refused_when_no_longer_due(self):
         uid = self.user(credits=1)                         # inactive
         d = le.due(self.db, T0)[0]
@@ -770,6 +796,31 @@ class EndpointTest(EmailBase):
         self.assertIsNone(self.get(User, uid).email_opt_out_at)
         self.assertEqual(self.resend.await_count, 1, "turning them on never resubscribes the Resend contact")
 
+    def test_the_switch_takes_only_true_or_false(self):
+        uid = self.user()
+        user = self.get(User, uid)
+        main.app.dependency_overrides[main.get_current_user] = lambda: user
+        for value in ("yes", "false", 0, 1, None):
+            r = self.client.patch("/user/email-preferences", json={"account_emails": value})
+            self.assertEqual(r.status_code, 422, value)
+        self.assertIsNone(self.get(User, uid).email_opt_out_at)
+        self.resend.assert_not_awaited()
+
+    def test_a_failed_resend_unsubscribe_is_logged_by_user_id_when_the_sync_is_on(self):
+        self.resend.return_value = False
+        uid = self.user()
+        token = le.make_token(self.get(User, uid))
+        with patch.object(resend_contacts, "enabled", return_value=True), \
+                self.assertLogs("rpforge", level="WARNING") as logs:
+            self.assertEqual(self.client.post("/emails/unsubscribe", json={"token": token}).status_code, 200)
+        self.assertIn(f"resend unsubscribe failed user={uid}", logs.output[-1])
+        self.assertNotIn("u@test.io", "\n".join(logs.output))
+        self.assertIsNotNone(self.get(User, uid).email_opt_out_at, "the opt-out itself stands")
+        other = self.user("off@test.io")
+        token = le.make_token(self.get(User, other))
+        with patch.object(resend_contacts, "enabled", return_value=False), self.assertNoLogs("rpforge", "WARNING"):
+            self.assertEqual(self.client.post("/emails/unsubscribe", json={"token": token}).status_code, 200)
+
     def test_the_job_is_off_unless_enabled(self):
         self.user(credits=1)                                            # inactive
         self.db.close = lambda: None      # the job closes its session; keep the test's
@@ -853,6 +904,17 @@ class PreviewToolTest(EmailBase):
         self.assertIn("Subject: You still have 1 RPForge credit", out[1])
         self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))
         self.assertEqual(self.sent, [])
+
+    def test_says_how_many_are_due_in_all(self):
+        for i in range(3):
+            self.user(f"u{i}@test.io", credits=1)                   # three inactive users
+        tool = self.tool()
+        out = tool.report(self.db, T0, main._lead_facts(), limit=2)
+        self.assertIn("3 emails due in all, showing the first 2. Nothing was sent or written.", out)
+        self.assertEqual(out.count("=== user "), 2)
+        self.assertIn("3 emails due in all. Nothing was sent or written.", tool.report(self.db, T0, main._lead_facts()))
+        self.assertIn("Nobody is due an email", tool.report(self.db, T0 - 300 * D, main._lead_facts()))
+        self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))
 
 
 # ─── The Privacy Policy ───────────────────────────────────────────────────────

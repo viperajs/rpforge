@@ -32,6 +32,18 @@ def preview(db, now: datetime, facts, limit: int = lifecycle_emails.BATCH_LIMIT)
     return out
 
 
+def report(db, now: datetime, facts, limit: int = lifecycle_emails.BATCH_LIMIT) -> str:
+    """What the tool prints: the first `limit` due emails and how many are due in
+    all (a pass sends at most BATCH_LIMIT; the rest wait for later passes). Reads only."""
+    emails = preview(db, now, facts, limit)
+    if not emails:
+        return f"Nobody is due an email at {now.isoformat()}. Nothing was sent or written."
+    total = len(lifecycle_emails.due(db, now, limit=10 ** 9))
+    count = f"{total} email{'' if total == 1 else 's'} due in all"
+    shown = f", showing the first {len(emails)}" if total > len(emails) else ""
+    return "\n\n".join(emails) + f"\n\n{count}{shown}. Nothing was sent or written."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Preview the automatic account emails; sends nothing.")
     parser.add_argument("--at", help="as of this UTC time (ISO 8601), default now")
@@ -42,9 +54,7 @@ def main() -> None:
     now = datetime.fromisoformat(args.at) if args.at else datetime.utcnow()
     db = SessionLocal()
     try:
-        emails = preview(db, now, app._lead_facts(), args.limit)
-        print("\n\n".join(emails) if emails else f"Nobody is due an email at {now.isoformat()}.")
-        print(f"\n{len(emails)} email(s) due. Nothing was sent or written.")
+        print(report(db, now, app._lead_facts(), args.limit))
     finally:
         db.rollback()
         db.close()
