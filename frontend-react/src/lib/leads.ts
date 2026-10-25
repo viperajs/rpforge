@@ -44,10 +44,10 @@ export function forgetLeadKey(store: Pick<Storage, 'removeItem'> | null): void {
   }
 }
 
-/** /email-updates?confirm=… or ?unsubscribe=…: which link this is. */
-export function emailLink(params: URLSearchParams, state: unknown): { action: 'confirm' | 'unsubscribe'; token: string } | null {
+/** /email-updates?confirm=…, ?unsubscribe=… (lead emails) or ?stop=… (account emails): which link this is. */
+export function emailLink(params: URLSearchParams, state: unknown): { action: 'confirm' | 'unsubscribe' | 'stop'; token: string } | null {
   const fromState = state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
-  for (const action of ['confirm', 'unsubscribe'] as const) {
+  for (const action of ['confirm', 'unsubscribe', 'stop'] as const) {
     const token = params.get(action) || (typeof fromState[action] === 'string' ? fromState[action] as string : '');
     if (token) return { action, token };
   }
