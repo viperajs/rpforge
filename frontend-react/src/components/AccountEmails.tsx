@@ -9,12 +9,13 @@ export default function AccountEmails() {
   const { show } = useToast();
   const [on, setOn] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
     getAccountEmails()
       .then((r) => { if (live) setOn(r.account_emails); })
-      .catch(() => { if (live) setOn(null); });
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, []);
 
@@ -35,14 +36,16 @@ export default function AccountEmails() {
     <section id="emails" className="card scroll-mt-24 flex items-start justify-between gap-4">
       <div className="min-w-0">
         <div className="field-label">{ACCOUNT_EMAILS_LABEL}</div>
-        <p className="mt-1 text-sm text-subtle">{ACCOUNT_EMAILS_HINT}</p>
+        <p id="account-emails-hint" className="mt-1 text-sm text-subtle">{ACCOUNT_EMAILS_HINT}</p>
+        {failed && <p className="mt-2 text-sm text-subtle">Couldn’t load this setting. Reload the page to change it.</p>}
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={on === true}
         aria-label={ACCOUNT_EMAILS_LABEL}
-        className="switch mt-1"
+        aria-describedby="account-emails-hint"
+        className="switch mt-1 disabled:opacity-50"
         disabled={on === null || saving}
         onClick={toggle}
       />
