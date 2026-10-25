@@ -66,6 +66,10 @@ class User(Base):
     sub_carry_credits = Column(Integer, default=0, nullable=False)
     sub_plan_credits = Column(Integer, nullable=True)
     sub_expires_at = Column(DateTime, nullable=True)
+    # Automatic account emails (2026-10-25, lifecycle_emails.py): when the user
+    # stopped them (a link in one of them, the Account switch, or a lead
+    # unsubscribe for the same address). NULL = they may be sent.
+    email_opt_out_at = Column(DateTime, nullable=True)
 
 
 class StripeEvent(Base):
@@ -522,6 +526,22 @@ class ProductSurvey(Base):
     improve = Column(Text, nullable=True)              # ≤ 1000 chars, NULL when empty
 
 
+class UserEmail(Base):
+    """One automatic account email sent to a user (lifecycle_emails.py,
+    2026-10-25). The unique (user_id, kind, key) makes each one once-only: the
+    row is committed before the email goes out and deleted again if the send
+    fails. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "user_emails"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String, nullable=False)     # plan_expiring | credits_out | first_script | inactive
+    key = Column(String, nullable=False)      # a period end, a purchase time, "once", a last activity
+    sent_at = Column(DateTime, nullable=False, index=True)
+
+    __table_args__ = (Index("uq_user_emails_once", "user_id", "kind", "key", unique=True),)
+
+
 def _migrate_google(target_engine):
     """One-time additive migration: add `google_sub` to a pre-existing users
     table. Idempotent — added only if absent. Note: SQLite cannot DROP the
@@ -559,6 +579,7 @@ def create_tables():
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
     _migrate_subscriptions(engine)
+    _migrate_lifecycle_emails(engine)
 
 
 def _migrate_subscriptions(target_engine):
@@ -595,6 +616,22 @@ def _migrate_subscriptions(target_engine):
                                   "WHERE b2.id <= launch_bonuses.id) WHERE slot IS NULL"))
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_launch_bonuses_slot "
                                   "ON launch_bonuses (slot)"))
+
+
+def _migrate_lifecycle_emails(target_engine):
+    """Additive migration (2026-10-25): `email_opt_out_at` on a pre-existing
+    users table. Added only if absent, so safe to re-run; every existing user
+    reads NULL (not opted out)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    if "email_opt_out_at" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN email_opt_out_at TIMESTAMP"))
 
 
 def _migrate_resend_contacts(target_engine):

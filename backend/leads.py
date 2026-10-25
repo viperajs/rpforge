@@ -123,6 +123,12 @@ def lead_for_token(db: Session, purpose: str, token: str) -> Optional[Lead]:
     return lead
 
 
+def sign(purpose: str, record_id: int, email: str) -> str:
+    """An HMAC with the lead tokens' secret, for the other email links that must
+    keep working without being stored (lifecycle_emails' unsubscribe link)."""
+    return _mac(purpose, record_id, email)
+
+
 # ─── Capture, confirm, unsubscribe ───────────────────────────────────────────
 
 @dataclass
@@ -202,8 +208,20 @@ def unsubscribe(db: Session, token: str, now: datetime) -> bool:
         db.query(Lead).filter(Lead.id == lead.id).update(
             {Lead.status: UNSUBSCRIBED, Lead.unsubscribed_at: now, Lead.updated_at: now},
             synchronize_session=False)
+        # An objection to our emails covers the account emails to this address too.
+        db.query(User).filter(User.email == lead.email, User.email_opt_out_at.is_(None)).update(
+            {User.email_opt_out_at: now}, synchronize_session=False)
         db.commit()
     return True
+
+
+def unsubscribe_address(db: Session, email: str, now: datetime) -> None:
+    """The address asked to stop our emails somewhere else (an account email's
+    link or the Account switch, lifecycle_emails.opt_out): its lead gets nothing
+    more either. A lead that never consented is left to its retention. The
+    caller commits."""
+    db.query(Lead).filter(Lead.email == normalize_email(email), Lead.status.in_((PENDING, SUBSCRIBED))).update(
+        {Lead.status: UNSUBSCRIBED, Lead.unsubscribed_at: now, Lead.updated_at: now}, synchronize_session=False)
 
 
 # ─── Funnel ──────────────────────────────────────────────────────────────────
