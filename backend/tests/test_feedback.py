@@ -224,6 +224,18 @@ class SurveyStoreTest(unittest.TestCase):
         self.assertEqual(reason(self.db, asked), "already_asked")
         self.assertIsNone(reason(self.db, ok))
 
+    def test_a_user_who_stopped_the_account_emails_is_never_asked(self):
+        """The survey is one of the account emails the opt-out stops (Privacy Policy)."""
+        stopped = make_user(self.db, "stopped@test.io", email_opt_out_at=datetime.utcnow())
+        kept = make_user(self.db, "kept@test.io")
+        for u in (stopped, kept):
+            make_gen(self.db, u.id)
+        self.assertEqual(feedback_store.survey_ineligibility(self.db, stopped), "opted_out")
+        self.assertEqual([r["user_id"] for r in feedback_store.eligible_survey_users(self.db)], [kept.id])
+        make_survey(self.db, stopped.id)
+        self.assertEqual(feedback_store.survey_ineligibility(self.db, stopped), "opted_out",
+                         "said before already_asked")
+
     def test_eligible_users_newest_activity_first_with_counts_and_flags(self):
         now = datetime.utcnow()
         earlier = make_user(self.db, "earlier@test.io")
@@ -470,6 +482,17 @@ class SurveySendApiTest(FeedbackApiBase):
             {"user_id": 424242, "reason": "not_found"},
         ])
         self.assertEqual((r.json()["sent"], r.json()["failed"]), ([], []))
+        self.mail.assert_not_awaited()
+        self.assertEqual(self.db.query(ProductSurvey).count(), 0)
+
+    def test_a_user_who_stopped_the_account_emails_is_skipped(self):
+        self.db.query(User).filter(User.id == self.user_id).update({User.email_opt_out_at: datetime.utcnow()})
+        self.db.commit()
+        self.assertEqual(self.client.get("/admin/survey").json()["eligible"], [])
+        r = self.send(self.user_id)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"sent": [], "failed": [],
+                                    "skipped": [{"user_id": self.user_id, "reason": "opted_out"}]})
         self.mail.assert_not_awaited()
         self.assertEqual(self.db.query(ProductSurvey).count(), 0)
 

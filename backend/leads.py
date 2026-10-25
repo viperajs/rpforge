@@ -19,7 +19,8 @@ Emails — plain text, from facts the server checks at send time:
             signed up or not
 A purchase or an unsubscribe stops every email; signing up stops the
 reminder. At most one email per MIN_GAP (48 h) and MAX_EMAILS (3) in total,
-the confirmation included. Each send is claimed by one conditional UPDATE
+the confirmation included, and none within ACCOUNT_EMAIL_GAP (72 h) of an
+account email to the same address (lifecycle_emails). Each send is claimed by one conditional UPDATE
 committed before the email goes out and undone if it fails (`claim` /
 `release`), so two workers or a retried run never send the same email twice
 and a failed send can be tried again.
@@ -42,7 +43,7 @@ from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Lead, Purchase, User
+from models import Lead, Purchase, User, UserEmail
 
 logger = logging.getLogger("rpforge")
 
@@ -52,6 +53,9 @@ NO_CONSENT, PENDING, SUBSCRIBED, UNSUBSCRIBED = "no_consent", "pending", "subscr
 
 MAX_EMAILS = 3
 MIN_GAP = timedelta(hours=48)
+# No lead email within this long after an account email to the same address
+# (lifecycle_emails.GAP; a test keeps them equal — lifecycle_emails imports this module).
+ACCOUNT_EMAIL_GAP = timedelta(hours=72)
 REMINDER_AFTER = timedelta(hours=24)
 PRICING_AFTER = timedelta(hours=24)
 CONFIRM_TTL = timedelta(days=7)
@@ -121,6 +125,12 @@ def lead_for_token(db: Session, purpose: str, token: str) -> Optional[Lead]:
     if not hmac.compare_digest(mac, _mac(purpose, lead.id, lead.email, extra)):
         return None
     return lead
+
+
+def sign(purpose: str, record_id: int, email: str) -> str:
+    """An HMAC with the lead tokens' secret, for the other email links that must
+    keep working without being stored (lifecycle_emails' unsubscribe link)."""
+    return _mac(purpose, record_id, email)
 
 
 # ─── Capture, confirm, unsubscribe ───────────────────────────────────────────
@@ -202,16 +212,35 @@ def unsubscribe(db: Session, token: str, now: datetime) -> bool:
         db.query(Lead).filter(Lead.id == lead.id).update(
             {Lead.status: UNSUBSCRIBED, Lead.unsubscribed_at: now, Lead.updated_at: now},
             synchronize_session=False)
-        db.commit()
+    # An objection to our emails covers the account emails to this address too,
+    # also when the link is opened again after the account was made.
+    db.query(User).filter(User.email == lead.email, User.email_opt_out_at.is_(None)).update(
+        {User.email_opt_out_at: now}, synchronize_session=False)
+    db.commit()
     return True
+
+
+def unsubscribe_address(db: Session, email: str, now: datetime) -> None:
+    """The address asked to stop our emails somewhere else (an account email's
+    link or the Account switch, lifecycle_emails.opt_out): its lead gets nothing
+    more either. A lead that never consented is left to its retention. The
+    caller commits."""
+    db.query(Lead).filter(Lead.email == normalize_email(email), Lead.status.in_((PENDING, SUBSCRIBED))).update(
+        {Lead.status: UNSUBSCRIBED, Lead.unsubscribed_at: now, Lead.updated_at: now}, synchronize_session=False)
 
 
 # ─── Funnel ──────────────────────────────────────────────────────────────────
 
 def link_signup(db: Session, user: User, now: datetime) -> None:
-    """A new account: its lead (same email) is signed up. The caller commits."""
-    db.query(Lead).filter(Lead.email == normalize_email(user.email), Lead.user_id.is_(None)).update(
+    """A new account: its lead (same email) is signed up. An address that has
+    unsubscribed from the lead emails starts with the account emails off too.
+    The caller commits."""
+    email = normalize_email(user.email)
+    db.query(Lead).filter(Lead.email == email, Lead.user_id.is_(None)).update(
         {Lead.user_id: user.id, Lead.signed_up_at: now, Lead.updated_at: now}, synchronize_session=False)
+    if db.query(Lead.id).filter(Lead.email == email, Lead.status == UNSUBSCRIBED).first() is not None:
+        db.query(User).filter(User.id == user.id, User.email_opt_out_at.is_(None)).update(
+            {User.email_opt_out_at: now}, synchronize_session=False)
 
 
 def mark_paid(db: Session, user_id: int, email: Optional[str], now: datetime) -> None:
@@ -263,8 +292,13 @@ def _kind_conditions(kind: str, now: datetime) -> list:
 
 
 def _cap_conditions(now: datetime) -> list:
+    # The account emails wait for the lead emails to the same address, and the
+    # lead emails for the account emails: nobody gets two in a day.
+    account_email = exists().where(and_(UserEmail.user_id == User.id, User.email == Lead.email,
+                                        UserEmail.sent_at > now - ACCOUNT_EMAIL_GAP))
     return [Lead.emails_sent < MAX_EMAILS,
-            or_(Lead.last_email_at.is_(None), Lead.last_email_at <= now - MIN_GAP)]
+            or_(Lead.last_email_at.is_(None), Lead.last_email_at <= now - MIN_GAP),
+            ~account_email]
 
 
 @dataclass
@@ -323,6 +357,7 @@ class Facts:
     pro_credits: int
     pro_label: str
     operator: str = ""               # LEGAL_OPERATOR / LEGAL_ADDRESS, when set
+    promo_last_day: str = ""         # the launch prices' last day while they run ("31 October 2026")
 
 
 def _footer(f: Facts, unsubscribe_url: str, why: str) -> str:

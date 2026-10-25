@@ -46,6 +46,8 @@ test('which email link the page was opened with, from the URL or the history ent
   assert.deepEqual(emailLink(new URLSearchParams('confirm=1.abc'), null), { action: 'confirm', token: '1.abc' });
   assert.deepEqual(emailLink(new URLSearchParams('unsubscribe=2.def'), null), { action: 'unsubscribe', token: '2.def' });
   assert.deepEqual(emailLink(new URLSearchParams(''), { unsubscribe: '3.x' }), { action: 'unsubscribe', token: '3.x' });
+  assert.deepEqual(emailLink(new URLSearchParams('stop=4.ghi'), null), { action: 'stop', token: '4.ghi' });
+  assert.deepEqual(emailLink(new URLSearchParams(''), { stop: '5.x' }), { action: 'stop', token: '5.x' });
   assert.equal(emailLink(new URLSearchParams(''), null), null);
   assert.equal(emailLink(new URLSearchParams(''), { confirm: 7 }), null);
 });

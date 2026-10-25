@@ -10,6 +10,7 @@ import AuthModal from '../components/AuthModal';
 import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
 import SubscriptionCard from '../components/SubscriptionCard';
+import AccountEmails from '../components/AccountEmails';
 import FilesCard from '../components/chat/FilesCard';
 import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
@@ -199,6 +200,10 @@ export default function Dashboard() {
 
       <div className="mt-4">
         <PairedServers />
+      </div>
+
+      <div className="mt-4">
+        <AccountEmails />
       </div>
 
       <section id="history" className="mt-4 scroll-mt-24 overflow-hidden rounded-[14px] border border-line bg-surface">
