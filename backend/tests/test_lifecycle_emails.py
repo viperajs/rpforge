@@ -694,5 +694,27 @@ class ResendUnsubscribeTest(unittest.TestCase):
             engine.dispose()
 
 
+class PreviewToolTest(EmailBase):
+    def tool(self):
+        path = Path(__file__).resolve().parents[1] / "tools" / "preview_lifecycle_emails.py"
+        spec = importlib.util.spec_from_file_location("preview_lifecycle_emails", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_prints_the_due_emails_and_writes_nothing(self):
+        a = self.user("a@test.io")
+        self.script(a, T0 - 3 * D)                       # first_script
+        self.user("d@test.io", credits=1)                # inactive
+        out = self.tool().preview(self.db, T0, main._lead_facts())
+        self.assertEqual(len(out), 2)
+        self.assertIn("first_script", out[0])
+        self.assertIn("Subject: How did your first script go?", out[0])
+        self.assertIn(f"{FRONT}/feedback?t=…", out[0])
+        self.assertIn("Subject: You still have 1 RPForge credit", out[1])
+        self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))
+        self.assertEqual(self.sent, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
