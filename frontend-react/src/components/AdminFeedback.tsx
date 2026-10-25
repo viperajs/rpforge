@@ -338,7 +338,7 @@ function SurveySection({ survey, selected, sending, onToggle, onToggleAll, onSen
         <Tile label="Answered" value={<>{sum.answered} <span className="text-base text-subtle">· {pct(sum.answered, sum.sent)}%</span></>} />
         <Tile label="Average usefulness" hint="1 to 5, from the answered surveys."
               value={sum.avgUsefulness === null ? '—' : <>{sum.avgUsefulness.toFixed(1)}<span className="text-base text-subtle"> / 5</span></>} />
-        <Tile label="Can be asked" value={eligible.length} hint="Verified, not an admin, at least one successful generation, never sent the survey." />
+        <Tile label="Can be asked" value={eligible.length} hint="Verified, not an admin, account emails not turned off, at least one successful generation, never sent the survey." />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
