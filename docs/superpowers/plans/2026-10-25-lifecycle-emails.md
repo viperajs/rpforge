@@ -184,7 +184,7 @@ class EmailBase(unittest.TestCase):
         self.db.expire_all()
         return [(d.user_id, d.kind) for d in le.due(self.db, now)]
 
-    def run(self, now):
+    def run_job(self, now):
         return asyncio.run(le.run_due(self.db, now, main._lead_facts(), FRONT, BACK, self.send, spacing=0))
 
 
@@ -859,23 +859,23 @@ class SendTest(EmailBase):
     def test_first_script_sends_the_survey_once(self):
         uid = self.user()
         self.script(uid, T0)
-        self.assertEqual(self.run(T0 + 2 * D), 1)
+        self.assertEqual(self.run_job(T0 + 2 * D), 1)
         mail = self.sent[0]
         self.assertEqual((mail["to"], mail["subject"]), ("u@test.io", "How did your first script go?"))
         token = mail["text"].split(f"{FRONT}/feedback?t=", 1)[1].split()[0]
         survey = feedback_store.survey_by_token(self.db, token)
         self.assertEqual((survey.user_id, survey.sent_by), (uid, None))
-        self.assertEqual(self.run(T0 + 10 * D), 0)
+        self.assertEqual(self.run_job(T0 + 10 * D), 0)
         self.assertNotIn(uid, [u["user_id"] for u in feedback_store.eligible_survey_users(self.db)])
 
     def test_a_failed_send_is_given_back_and_tried_again(self):
         uid = self.user()
         self.script(uid, T0)
         self.deliver = False
-        self.assertEqual(self.run(T0 + 2 * D), 0)
+        self.assertEqual(self.run_job(T0 + 2 * D), 0)
         self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))
         self.deliver = True
-        self.assertEqual(self.run(T0 + 2 * D + 10 * M), 1)
+        self.assertEqual(self.run_job(T0 + 2 * D + 10 * M), 1)
         self.assertEqual(self.db.query(UserEmail).filter(UserEmail.user_id == uid).count(), 1)
 
     def test_a_send_that_raises_is_given_back(self):
@@ -885,7 +885,7 @@ class SendTest(EmailBase):
             raise RuntimeError("provider down")
         self.send = broken
         with self.assertLogs("rpforge", level="ERROR"):
-            self.assertEqual(self.run(T0), 0)
+            self.assertEqual(self.run_job(T0), 0)
         self.assertEqual(self.db.query(UserEmail).count(), 0)
 
     def test_a_claim_is_refused_when_no_longer_due(self):
@@ -914,7 +914,7 @@ class ClaimRaceTest(unittest.TestCase):
 class ContentTest(EmailBase):
     def mail(self, now):
         self.sent.clear()
-        self.assertEqual(self.run(now), 1)
+        self.assertEqual(self.run_job(now), 1)
         return self.sent[0]
 
     def with_promo_end(self, end):
@@ -1012,7 +1012,7 @@ class ContentTest(EmailBase):
         self.set(c, sub_credits=5, sub_plan_credits=20, sub_expires_at=T0 + 2 * D)
         self.plan(c)                                                     # plan_expiring
         self.user("d@test.io", credits=1)                                # inactive
-        self.assertEqual(self.run(T0), 4)
+        self.assertEqual(self.run_job(T0), 4)
         return self.sent
 
     def test_calm_true_and_every_one_can_be_unsubscribed(self):
