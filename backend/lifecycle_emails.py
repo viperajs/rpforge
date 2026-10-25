@@ -6,20 +6,24 @@ Four kinds, each due from what the database says, each sent once per key:
                  while some are left; says what the renewal carries over
   credits_out    a paying customer whose balance reached 0 on a charge 1-14 days
                  ago, with no plan that renews: the current prices
-  first_script   2-14 days after the first usable script: the one-time survey
-                 (a product_surveys row, so the admin's manual send never repeats
-                 it) and what to try next
+  first_script   2-14 days after the first usable generation (a script, a
+                 conversion or a fix, so the copy never says which): the
+                 one-time survey (a product_surveys row, so the admin's manual
+                 send never repeats it) and what to try next
   inactive       21 days without a script, a signed-in visit or signup, while
                  credits are left; 60 days apart, once per stretch
 Only to verified, non-admin users who haven't opted out, and only with
 LIFECYCLE_EMAILS_ENABLED=1. At most one per user every GAP (72 h), lead emails
-to the same address included. A send is claimed by INSERTing its user_emails
+to the same address included (and the lead job waits as long after one of
+these, leads.ACCOUNT_EMAIL_GAP). A send is claimed by INSERTing its user_emails
 row (unique user, kind, key) and committing BEFORE the email goes out; a failed
 send deletes it again (`claim` / `release`), so a later pass can try again.
+MAX_FAILURES_IN_A_ROW failed sends end the pass.
 
 The unsubscribe link is an HMAC (leads.sign), never stored and never expiring.
 Opting out also unsubscribes the address's lead (and main marks the Resend
-contact unsubscribed); a lead's unsubscribe opts the account out (leads.py).
+contact unsubscribed); a lead's unsubscribe, earlier or later, opts the account
+out (leads.unsubscribe, leads.link_signup, models._migrate_lifecycle_emails).
 """
 from __future__ import annotations
 
