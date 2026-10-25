@@ -738,7 +738,11 @@ class PolicyCopyTest(unittest.TestCase):
                        "also stops our email updates", "Closing your account deletes"):
             self.assertIn(phrase, text)
         self.assertIn("Emails about your own account", legal_section("Purposes and legal bases"))
-        self.assertIn("marks the contact unsubscribed", legal_section("Providers and sharing"))
+        for phrase in ("if your address is a contact with our email provider",
+                       "Unsubscribing from our email updates stops these emails too",
+                       "turning them on does not restart our email updates"):
+            self.assertIn(phrase, text)
+        self.assertIn("asks Resend to mark the contact unsubscribed", legal_section("Providers and sharing"))
 
 
 if __name__ == "__main__":
