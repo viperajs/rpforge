@@ -455,7 +455,7 @@ class SendTest(EmailBase):
         self.script(uid, T0)
         self.assertEqual(self.run_job(T0 + 2 * D), 1)
         mail = self.sent[0]
-        self.assertEqual((mail["to"], mail["subject"]), ("u@test.io", "How did your first script go?"))
+        self.assertEqual((mail["to"], mail["subject"]), ("u@test.io", "How is RPForge working for you?"))
         token = mail["text"].split(f"{FRONT}/feedback?t=", 1)[1].split()[0]
         survey = feedback_store.survey_by_token(self.db, token)
         self.assertEqual((survey.user_id, survey.sent_by), (uid, None))
@@ -574,6 +574,7 @@ class ContentTest(EmailBase):
                       "Your plan renews on 4 November 2026.", mail["text"])
         self.assertIn(f"If you don't use them by then, {carry} carry over into the next month "
                       "(at most half of your 20-credit plan) and 8 expire.", mail["text"])
+        self.assertIn(f"Use them in ScriptForge: {FRONT}/scriptforge\n", mail["text"])
         self.assertIn(f"Your plan: {FRONT}/dashboard#subscription", mail["text"])
 
     def test_plan_expiring_when_all_of_them_carry_over(self):
@@ -583,9 +584,10 @@ class ContentTest(EmailBase):
 
     def test_plan_expiring_with_only_carried_credits_left(self):
         self.plan_user(fresh=0, carry=1)
+        text = self.mail(T0)["text"]
         self.assertIn("You have 1 unused credit from your RPForge monthly plan. Your plan renews on "
-                      "4 November 2026.\n\nIt was carried over from last month and expires then.",
-                      self.mail(T0)["text"])
+                      "4 November 2026.\n\nIt was carried over from last month and expires then.", text)
+        self.assertIn(f"Use it in ScriptForge: {FRONT}/scriptforge\n", text)
 
     def test_plan_expiring_for_a_plan_that_ends(self):
         self.plan_user(fresh=5, carry=0, renews=False)
@@ -595,7 +597,13 @@ class ContentTest(EmailBase):
     def test_first_script_points_at_the_survey_fix_and_convert(self):
         uid = self.user()
         self.script(uid, T0)
-        text = self.mail(T0 + 2 * D)["text"]
+        mail = self.mail(T0 + 2 * D)
+        text = mail["text"]
+        # The first usable generation may be a conversion or a fix, so the copy never says "script".
+        self.assertEqual(mail["subject"], "How is RPForge working for you?")
+        self.assertIn("Hi,\n\nYou first used RPForge a few days ago. How did it go? "
+                      "Two quick questions, about a minute:\n\n", text)
+        self.assertNotIn("first script", text)
         self.assertIn("We ask this only once.", text)
         self.assertIn(f"{FRONT}/scriptforge?mode=fix", text)
         self.assertIn(f"{FRONT}/scriptforge?mode=convert", text)
@@ -606,10 +614,34 @@ class ContentTest(EmailBase):
         mail = self.mail(T0)
         self.assertEqual(mail["subject"], "You still have 3 RPForge credits")
         self.assertIn("You still have 3 credits in your RPForge account. 1 trial credit for the Standard model "
-                      "expires on 7 November 2026. Pack credits never expire.", mail["text"])
+                      "expires on 7 November 2026. The other 2 credits never expire.", mail["text"])
+        self.assertIn("\n\nWith them you can ", mail["text"])
         uid2 = self.user("plan@test.io")
         self.set(uid2, sub_credits=2, sub_plan_credits=20, sub_expires_at=T0 + 10 * D)
-        self.assertIn("2 credits are from your monthly plan and expire on 12 November 2026.",
+        text = self.mail(T0)["text"]
+        self.assertIn("2 credits are from your monthly plan and expire on 12 November 2026.\n\n", text)
+        self.assertNotIn("never expire", text, "no pack credits, nothing that never expires")
+
+    def test_inactive_with_one_credit_never_promises_a_whole_resource(self):
+        """Most recipients hold only the signup credit: one Standard build, one
+        single-file conversion or one small fix. Prices come from model_tiers."""
+        self.user(credits=1)
+        text = self.mail(T0)["text"]
+        self.assertIn("You still have 1 credit in your RPForge account. It never expires.\n\n", text)
+        self.assertIn("With it you can describe a FiveM resource in ScriptForge and get its files "
+                      "(1 credit on Standard), fix a script that shows an error on your server, or convert "
+                      "a script between ESX, QBCore and Qbox (1 credit for a single file on Standard, "
+                      "4 for a whole resource). Planning a script is free.", text)
+        self.assertNotIn("Pack credits", text, "the signup credit is not a pack credit")
+        with patch.dict(main.TIERS["advanced"], {"credits": 5}), patch.dict(main.TIERS["standard"], {"credits": 2}):
+            self.user("two@test.io", credits=1)
+            text = self.mail(T0)["text"]
+        self.assertIn("get its files (2 credits on Standard)", text)
+        self.assertIn("(2 credits for a single file on Standard, 5 for a whole resource)", text)
+
+    def test_inactive_with_only_pack_credits_says_they_never_expire(self):
+        self.user(credits=4)
+        self.assertIn("You still have 4 credits in your RPForge account. They never expire.\n\nWith them you can ",
                       self.mail(T0)["text"])
 
     def test_inactive_for_a_renewing_plan_does_not_claim_an_expiry(self):
@@ -795,7 +827,7 @@ class PreviewToolTest(EmailBase):
         out = self.tool().preview(self.db, T0, main._lead_facts())
         self.assertEqual(len(out), 2)
         self.assertIn("first_script", out[0])
-        self.assertIn("Subject: How did your first script go?", out[0])
+        self.assertIn("Subject: How is RPForge working for you?", out[0])
         self.assertIn(f"{FRONT}/feedback?t=…", out[0])
         self.assertIn("Subject: You still have 1 RPForge credit", out[1])
         self.assertEqual((self.db.query(UserEmail).count(), self.db.query(ProductSurvey).count()), (0, 0))

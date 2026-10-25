@@ -337,8 +337,9 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
     footer = _footer(f, links["unsubscribe"])
     if kind == "plan_expiring":
         when = day(a.sub_expires_at)
+        left = a.sub_fresh + a.sub_carry
         body = (f"Hi,\n\n{_plan_text(a, when)}\n\n"
-                f"Use them in ScriptForge: {f.site}/scriptforge\n"
+                f"{_verb(left, 'Use it', 'Use them')} in ScriptForge: {f.site}/scriptforge\n"
                 f"Your plan: {f.site}/dashboard#subscription" + footer)
         return f"Your monthly credits expire on {when}", body
     if kind == "credits_out":
@@ -354,8 +355,9 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             f"Buy credits: {f.site}/pricing" + footer)
         return "You've used all your RPForge credits", body
     if kind == "first_script":
+        # The first usable generation may be a conversion or a fix, so nothing here says "script".
         body = (
-            "Hi,\n\nYou made your first script with RPForge a few days ago. How did it go? "
+            "Hi,\n\nYou first used RPForge a few days ago. How did it go? "
             "Two quick questions, about a minute:\n\n"
             f"{links['survey']}\n\n"
             "We ask this only once.\n\n"
@@ -363,7 +365,7 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             "and returns the files with its changes; a fix that can't be delivered costs nothing: "
             f"{f.site}/scriptforge?mode=fix\n"
             f"To move a resource between ESX, QBCore and Qbox: {f.site}/scriptforge?mode=convert" + footer)
-        return "How did your first script go?", body
+        return "How is RPForge working for you?", body
     if kind == "inactive":
         parts = [f"You still have {_n(a.balance)} in your RPForge account."]
         plan = a.sub_fresh + a.sub_carry
@@ -378,11 +380,18 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             parts.append(f"{_n(a.trial, 'trial credit')} for the Standard model "
                          f"{_verb(a.trial, 'expires', 'expire')} on {day(a.trial_expires_at)}.")
         if a.pack:
-            parts.append("Pack credits never expire.")
+            # users.credits holds the signup credit too, not only bought packs: never "pack credits".
+            if plan or a.trial:
+                parts.append(f"The other {_n(a.pack)} {_verb(a.pack, 'never expires', 'never expire')}.")
+            else:
+                parts.append(_verb(a.pack, "It never expires.", "They never expire."))
+        # Most recipients hold only the signup credit: what one credit buys is in the prices.
         body = (
             "Hi,\n\n" + " ".join(parts) + "\n\n"
-            "With them you can describe a FiveM resource in ScriptForge and get its files, fix a script "
-            "that shows an error on your server, or convert a resource between ESX, QBCore and Qbox. "
+            f"{_verb(a.balance, 'With it', 'With them')} you can describe a FiveM resource in ScriptForge "
+            f"and get its files ({_n(f.standard_credits)} on Standard), fix a script that shows an error "
+            "on your server, or convert a script between ESX, QBCore and Qbox "
+            f"({_n(f.standard_credits)} for a single file on Standard, {f.advanced_credits} for a whole resource). "
             "Planning a script is free.\n\n"
             f"ScriptForge: {f.site}/scriptforge" + footer)
         return f"You still have {a.balance} RPForge {_verb(a.balance, 'credit', 'credits')}", body
