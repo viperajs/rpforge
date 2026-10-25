@@ -188,5 +188,177 @@ class OptOutTest(EmailBase):
         self.assertIsNone(le.opt_out(self.db, 999, T0))
 
 
+# ─── Who is due what ──────────────────────────────────────────────────────────
+
+class FirstScriptDueTest(EmailBase):
+    def test_two_to_fourteen_days_after_the_first_script(self):
+        uid = self.user()
+        self.script(uid, T0)
+        self.assertEqual(self.due(T0 + 2 * D - M), [])
+        self.assertEqual(self.due(T0 + 2 * D), [(uid, "first_script")])
+        self.assertEqual(self.due(T0 + 14 * D - M), [(uid, "first_script")])
+        self.assertEqual(self.due(T0 + 14 * D), [])
+        self.assertEqual(le.due(self.db, T0 + 3 * D)[0].key, "once")
+
+    def test_counts_only_scripts_the_user_received(self):
+        uid = self.user()
+        self.script(uid, T0, output=None)              # a failed build
+        self.script(uid, T0, type_="chat_plan")        # a free plan
+        self.assertEqual(self.due(T0 + 3 * D), [])
+        self.script(uid, T0 + D)
+        self.assertEqual(self.due(T0 + 3 * D), [(uid, "first_script")])
+
+    def test_never_once_the_survey_was_sent(self):
+        uid = self.user()
+        self.script(uid, T0)
+        self.surveyed(uid)
+        self.assertEqual(self.due(T0 + 3 * D), [])
+
+    def test_only_verified_non_admin_users_who_kept_the_emails(self):
+        for kw in ({"email_verified": False}, {"is_admin": True}, {"email_opt_out_at": T0}):
+            uid = self.user(f"{len(kw)}{list(kw)[0]}@test.io", **kw)
+            self.script(uid, T0)
+        self.assertEqual(self.due(T0 + 3 * D), [])
+
+
+class CreditsOutDueTest(EmailBase):
+    def setUp(self):
+        super().setUp()
+        self.uid = self.user()
+        self.surveyed(self.uid)              # keeps first_script out of these tests
+        self.purchase(self.uid, T0 - 5 * D)
+        self.script(self.uid, T0)            # the charge that took the balance to 0
+
+    def test_a_day_after_the_last_charge_within_two_weeks(self):
+        self.assertEqual(self.due(T0 + D - M), [])
+        self.assertEqual(self.due(T0 + D), [(self.uid, "credits_out")])
+        self.assertEqual(self.due(T0 + 14 * D - M), [(self.uid, "credits_out")])
+        self.assertEqual(self.due(T0 + 14 * D), [])
+        self.assertEqual(le.due(self.db, T0 + D)[0].key, le._stamp(T0 - 5 * D))
+
+    def test_not_while_any_credit_is_left(self):
+        for left in ({"credits": 1}, {"trial_credits": 1, "trial_expires_at": T0 + 30 * D},
+                     {"sub_credits": 1, "sub_expires_at": T0 + 30 * D},
+                     {"sub_carry_credits": 1, "sub_expires_at": T0 + 30 * D}):
+            self.set(self.uid, **left)
+            self.assertEqual(self.due(T0 + 2 * D), [], left)
+            self.set(self.uid, credits=0, trial_credits=0, sub_credits=0, sub_carry_credits=0)
+
+    def test_expired_trial_and_plan_credits_count_as_none(self):
+        self.set(self.uid, trial_credits=3, trial_expires_at=T0, sub_credits=5, sub_expires_at=T0)
+        self.assertEqual(self.due(T0 + 2 * D), [(self.uid, "credits_out")])
+
+    def test_not_for_a_plan_that_renews(self):
+        self.plan(self.uid)
+        self.assertEqual(self.due(T0 + 2 * D), [])
+        self.db.query(Subscription).update({Subscription.cancel_at_period_end: True})
+        self.db.commit()
+        self.assertEqual(self.due(T0 + 2 * D), [(self.uid, "credits_out")])
+
+    def test_only_customers_who_paid(self):
+        other = self.user("free@test.io")
+        self.surveyed(other)
+        self.script(other, T0)
+        self.assertEqual(self.due(T0 + 2 * D), [(self.uid, "credits_out")])
+
+    def test_a_purchase_after_the_last_charge_is_not_running_out(self):
+        self.purchase(self.uid, T0 + H)
+        self.assertEqual(self.due(T0 + 2 * D), [])
+
+    def test_once_per_purchase(self):
+        self.mailed(self.uid, "credits_out", T0 + 2 * D, key=le._stamp(T0 - 5 * D))
+        self.assertEqual(self.due(T0 + 6 * D), [], "the same purchase, after the 72 h gap")
+        self.purchase(self.uid, T0 + 7 * D)
+        self.script(self.uid, T0 + 8 * D)
+        self.assertEqual(self.due(T0 + 9 * D), [(self.uid, "credits_out")])
+        self.assertEqual(le.due(self.db, T0 + 9 * D)[0].key, le._stamp(T0 + 7 * D))
+
+
+class PlanExpiringDueTest(EmailBase):
+    def setUp(self):
+        super().setUp()
+        self.uid = self.user()
+        self.end = T0 + 3 * D
+        self.visit(self.uid, T0 - D)         # active, so inactive stays out of these tests
+        self.set(self.uid, sub_credits=5, sub_plan_credits=20, sub_expires_at=self.end)
+        self.plan(self.uid)
+
+    def test_from_three_days_to_twelve_hours_before_the_end(self):
+        self.assertEqual(self.due(self.end - 3 * D - M), [])
+        self.assertEqual(self.due(self.end - 3 * D), [(self.uid, "plan_expiring")])
+        self.assertEqual(self.due(self.end - 12 * H - M), [(self.uid, "plan_expiring")])
+        self.assertEqual(self.due(self.end - 12 * H), [])
+        self.assertEqual(le.due(self.db, T0)[0].key, le._stamp(self.end))
+
+    def test_carried_credits_alone_count(self):
+        self.set(self.uid, sub_credits=0, sub_carry_credits=2)
+        self.assertEqual(self.due(T0 + D), [(self.uid, "plan_expiring")])
+
+    def test_nothing_left_nothing_sent(self):
+        self.set(self.uid, sub_credits=0)
+        self.assertEqual(self.due(T0 + D), [])
+
+    def test_not_while_a_payment_has_failed(self):
+        for status in ("past_due", "unpaid"):
+            self.db.query(Subscription).update({Subscription.status: status})
+            self.db.commit()
+            self.assertEqual(self.due(T0 + D), [], status)
+
+
+class InactiveDueTest(EmailBase):
+    def setUp(self):
+        super().setUp()
+        self.uid = self.user(credits=2, created=T0 - 60 * D)
+        self.visit(self.uid, T0 - 21 * D)
+
+    def test_after_21_days_without_activity_while_credits_are_left(self):
+        self.assertEqual(self.due(T0 - M), [])
+        self.assertEqual(self.due(T0), [(self.uid, "inactive")])
+        self.assertEqual(le.due(self.db, T0)[0].key, le._stamp(T0 - 21 * D))
+
+    def test_a_plan_counts_as_activity(self):
+        self.script(self.uid, T0 - 10 * D, charged=0, type_="chat_plan")
+        self.assertEqual(self.due(T0), [])
+        self.assertEqual(self.due(T0 + 11 * D), [(self.uid, "inactive")])
+
+    def test_a_new_account_waits_21_days_too(self):
+        self.user("new@test.io", credits=1, created=T0 - 20 * D)
+        self.assertEqual(self.due(T0), [(self.uid, "inactive")])
+
+    def test_not_at_balance_zero(self):
+        self.set(self.uid, credits=0)
+        self.assertEqual(self.due(T0), [])
+
+    def test_once_per_stretch_and_60_days_apart(self):
+        self.mailed(self.uid, "inactive", T0, key=le._stamp(T0 - 21 * D))
+        self.assertEqual(self.due(T0 + 70 * D), [], "no activity since the last one")
+        self.visit(self.uid, T0 + D)
+        self.assertEqual(self.due(T0 + 22 * D), [], "inactive again, but within 60 days of the last one")
+        self.assertEqual(self.due(T0 + 60 * D), [(self.uid, "inactive")])
+        self.assertEqual(le.due(self.db, T0 + 60 * D)[0].key, le._stamp(T0 + D))
+
+
+class GapAndOrderTest(EmailBase):
+    def test_72_hours_between_any_two_emails_lead_emails_included(self):
+        uid = self.user(credits=1)                                  # inactive since signup
+        self.mailed(uid, "first_script", T0 - 71 * H, key="once")
+        self.assertEqual(self.due(T0), [])
+        self.assertEqual(self.due(T0 + H), [(uid, "inactive")])
+        self.db.add(Lead(email="u@test.io", status="subscribed", emails_sent=1, last_email_at=T0 + H,
+                         created_at=T0, updated_at=T0))
+        self.db.commit()
+        self.assertEqual(self.due(T0 + 2 * H), [])
+        self.assertEqual(self.due(T0 + 73 * H), [(uid, "inactive")])
+
+    def test_one_email_per_user_per_pass_time_bound_first(self):
+        uid = self.user()
+        self.set(uid, sub_credits=5, sub_plan_credits=20, sub_expires_at=T0 + 2 * D)   # also inactive
+        self.assertEqual(self.due(T0), [(uid, "plan_expiring")])
+
+    def test_at_most_limit_per_pass(self):
+        ids = [self.user(f"u{i}@test.io", credits=1) for i in range(5)]
+        self.assertEqual([d.user_id for d in le.due(self.db, T0, limit=3)], ids[:3])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

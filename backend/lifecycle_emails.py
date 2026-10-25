@@ -103,3 +103,147 @@ def opt_in(db: Session, user_id: int) -> None:
     contact: an unsubscribe made there stays the user's to undo."""
     db.query(User).filter(User.id == user_id).update({User.email_opt_out_at: None}, synchronize_session=False)
     db.commit()
+
+
+# ─── Who is due what ─────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Due:
+    user_id: int
+    kind: str
+    key: str
+
+
+def _stamp(dt: Optional[datetime]) -> str:
+    return dt.replace(microsecond=0).isoformat() if dt else ""
+
+
+def _eligible() -> list:
+    # A NULL is_admin is not an admin (as in feedback_store).
+    return [User.email_verified.is_(True), User.is_admin.isnot(True), User.email_opt_out_at.is_(None)]
+
+
+def _balance(now: datetime):
+    """What the navbar shows: pack credits + live plan credits + a live trial."""
+    return (User.credits
+            + case((User.sub_expires_at > now, User.sub_credits + User.sub_carry_credits), else_=0)
+            + case((User.trial_expires_at > now, User.trial_credits), else_=0))
+
+
+def _sent_since(kind: str, since):
+    return exists().where(and_(UserEmail.user_id == User.id, UserEmail.kind == kind, UserEmail.sent_at > since))
+
+
+def _plan_expiring(db: Session, now: datetime):
+    q = (db.query(User.id, User.sub_expires_at)
+         .filter(*_eligible(),
+                 User.sub_expires_at > now + PLAN_WARN_UNTIL,
+                 User.sub_expires_at <= now + PLAN_WARN_BEFORE,
+                 User.sub_credits + User.sub_carry_credits > 0,
+                 # A failed payment: the Account page already shows its link.
+                 ~exists().where(and_(Subscription.user_id == User.id,
+                                      Subscription.status.in_(("past_due", "unpaid")))),
+                 ~_sent_since("plan_expiring", now - PLAN_WARN_BEFORE)))
+    return q, lambda row: _stamp(row[1])
+
+
+def _credits_out(db: Session, now: datetime):
+    bought = (db.query(Purchase.user_id.label("user_id"),
+                       func.max(func.coalesce(Purchase.purchased_at, Purchase.created_at)).label("at"))
+              .filter(Purchase.payment_status == "paid").group_by(Purchase.user_id).subquery())
+    spent = (db.query(Generation.user_id.label("user_id"), func.max(Generation.created_at).label("at"))
+             .filter(Generation.credits_charged > 0).group_by(Generation.user_id).subquery())
+    # A plan that renews brings credits by itself.
+    renewing = exists().where(and_(Subscription.user_id == User.id,
+                                   Subscription.status.in_(tuple(LIVE_STATUSES)),
+                                   Subscription.cancel_at_period_end.is_(False)))
+    q = (db.query(User.id, bought.c.at)
+         .join(bought, bought.c.user_id == User.id)
+         .join(spent, spent.c.user_id == User.id)
+         .filter(*_eligible(), _balance(now) <= 0, ~renewing,
+                 spent.c.at > bought.c.at,
+                 spent.c.at <= now - CREDITS_OUT_AFTER,
+                 spent.c.at > now - RECENT_WINDOW,
+                 ~_sent_since("credits_out", bought.c.at)))
+    return q, lambda row: _stamp(row[1])
+
+
+def _first_script(db: Session, now: datetime):
+    # The survey's own rule for a script the user received (no failed builds, no free plans).
+    first = (feedback_store._usable(db.query(Generation.user_id.label("user_id"),
+                                             func.min(Generation.created_at).label("at")))
+             .group_by(Generation.user_id).subquery())
+    q = (db.query(User.id)
+         .join(first, first.c.user_id == User.id)
+         .filter(*_eligible(),
+                 first.c.at <= now - FIRST_SCRIPT_AFTER,
+                 first.c.at > now - RECENT_WINDOW,
+                 User.id.notin_(select(ProductSurvey.user_id))))
+    return q, lambda row: "once"
+
+
+def _inactive(db: Session, now: datetime):
+    cutoff = now - INACTIVE_AFTER
+    made = (db.query(Generation.user_id.label("user_id"), func.max(Generation.created_at).label("at"))
+            .group_by(Generation.user_id).subquery())
+    seen = (db.query(SiteSession.user_id.label("user_id"), func.max(SiteSession.last_seen_at).label("at"))
+            .filter(SiteSession.user_id.isnot(None)).group_by(SiteSession.user_id).subquery())
+    mailed = (db.query(UserEmail.user_id.label("user_id"), func.max(UserEmail.sent_at).label("at"))
+              .filter(UserEmail.kind == "inactive").group_by(UserEmail.user_id).subquery())
+    q = (db.query(User.id, User.created_at, made.c.at, seen.c.at)
+         .outerjoin(made, made.c.user_id == User.id)
+         .outerjoin(seen, seen.c.user_id == User.id)
+         .outerjoin(mailed, mailed.c.user_id == User.id)
+         .filter(*_eligible(), _balance(now) > 0,
+                 # The newest of signup, a generation and a visit is at least INACTIVE_AFTER ago.
+                 or_(User.created_at.is_(None), User.created_at <= cutoff),
+                 or_(made.c.at.is_(None), made.c.at <= cutoff),
+                 or_(seen.c.at.is_(None), seen.c.at <= cutoff),
+                 # Never one before, or the last one INACTIVE_REPEAT ago with activity since.
+                 or_(mailed.c.at.is_(None),
+                     and_(mailed.c.at <= now - INACTIVE_REPEAT,
+                          or_(User.created_at > mailed.c.at, made.c.at > mailed.c.at,
+                              seen.c.at > mailed.c.at)))))
+    return q, lambda row: _stamp(max((t for t in row[1:] if t is not None), default=None))
+
+
+_QUERIES = {"plan_expiring": _plan_expiring, "credits_out": _credits_out,
+            "first_script": _first_script, "inactive": _inactive}
+
+
+def _candidates(db: Session, kind: str, now: datetime, *, user_id: Optional[int] = None,
+                exclude=(), limit: Optional[int] = None) -> "list[Due]":
+    q, key = _QUERIES[kind](db, now)
+    if user_id is not None:
+        q = q.filter(User.id == user_id)
+    if exclude:
+        q = q.filter(User.id.notin_(list(exclude)))
+    q = q.order_by(User.id)
+    if limit is not None:
+        q = q.limit(limit)
+    return [Due(row[0], kind, key(row)) for row in q.all()]
+
+
+def _recently_emailed(db: Session, now: datetime, user_id: Optional[int] = None) -> "set[int]":
+    """Users who got one of these, or a lead email to their address, in the last GAP."""
+    since = now - GAP
+    ours = db.query(UserEmail.user_id).filter(UserEmail.sent_at > since)
+    lead = db.query(User.id).join(Lead, Lead.email == User.email).filter(Lead.last_email_at > since)
+    if user_id is not None:
+        ours = ours.filter(UserEmail.user_id == user_id)
+        lead = lead.filter(User.id == user_id)
+    return {u for (u,) in ours.distinct()} | {u for (u,) in lead.distinct()}
+
+
+def due(db: Session, now: datetime, limit: int = BATCH_LIMIT) -> "list[Due]":
+    """The emails that may go out now: one per user, the time-bound kinds first,
+    nobody emailed in the last GAP, at most `limit`. Reads only."""
+    taken = _recently_emailed(db, now)
+    out: "list[Due]" = []
+    for kind in KINDS:
+        if len(out) >= limit:
+            break
+        for d in _candidates(db, kind, now, exclude=taken, limit=limit - len(out)):
+            taken.add(d.user_id)
+            out.append(d)
+    return out
