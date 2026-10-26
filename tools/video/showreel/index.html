@@ -1,0 +1,18 @@
+<!doctype html>
+<!--
+  RPForge showreel — 1920x1080, 60 fps, 15 s. Rendered frame by frame by
+  render.js: window.render(t) draws the frame for time t and nothing animates
+  on its own (no CSS animation, no timers), so every run gives the same video.
+  The voice-over's word timings (data/vo.js, written by audio.py) drive the cuts.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#000}canvas{display:block}</style>
+<canvas id="out" width="1920" height="1080"></canvas>
+<script src="lib.js"></script>
+<script src="post.js"></script>
+<script src="city.js"></script>
+<script src="character.js"></script>
+<script src="data/vo.js"></script>
+<script src="shots.js"></script>
+<script src="main.js"></script>

@@ -1,0 +1,7 @@
+# Build outputs — the finished video is promo/rpforge-showreel.mp4.
+data/mix.wav
+data/mix_raw.wav
+data/vo_raw.mp3
+data/vo_tmp.wav
+data/vo_fast.wav
+preview/

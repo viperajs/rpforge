@@ -66,6 +66,14 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
+## Showreel (`showreel/`)
+
+15-секунден motion-graphics клип, 1920x1080 @ 60 fps: разказвач с LED маска,
+нощен град, кодът се стриймва, framework значките, VALIDATED, папката влиза в
+сървъра, ESX → QBCore, кредитите, логото. 2D сцена + WebGL post (motion blur,
+bloom, anamorphic streak), гласът е ElevenLabs с тайминг на всяка дума — тези
+тайминги режат картината. Всичко е описано в `showreel/README.md`.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
