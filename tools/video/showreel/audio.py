@@ -2,12 +2,16 @@
 """
 The showreel's soundtrack.
 
-  python3 audio.py voice [--voice <id>] [--speed 1.0]
-      ElevenLabs text-to-speech *with timestamps*: data/vo.mp3 plus data/vo.js,
-      which carries every word's and every letter's timing and the loudness
-      envelope. The picture cuts on those words and the narrator's LED mask
-      talks with that envelope, so re-render after a new take.
-      Needs ELEVENLABS_API_KEY in the environment (never in a file here).
+  python3 take.py [--voice <id>] [--speed 1.0]
+      The take itself: ElevenLabs text-to-speech *with timestamps* →
+      data/take.json. Needs ELEVENLABS_API_KEY (never in a file here) and the
+      internet; standard library only, so it can run on any machine.
+
+  python3 audio.py voice
+      data/take.json → data/vo.mp3 plus data/vo.js, which carries every word's
+      and every letter's timing and the loudness envelope. The picture cuts on
+      those words and the narrator's LED mask talks with that envelope, so
+      re-render after a new take.
 
   python3 audio.py mix
       Score + sound design, all synthesised below (no samples, no library
@@ -17,7 +21,7 @@ The showreel's soundtrack.
 
 Needs numpy and scipy.
 """
-import base64, json, math, os, subprocess, sys, urllib.request
+import base64, json, math, os, subprocess, sys
 import numpy as np
 from scipy.signal import butter, sosfilt, lfilter
 
@@ -26,14 +30,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, 'data')
 FFMPEG = '/usr/bin/ffmpeg' if os.path.exists('/usr/bin/ffmpeg') else os.path.join(HERE, '..', 'bin', 'ffmpeg')
 
-# What the narrator says. Spelled for the voice: "RP Forge", "QB Core" and
-# "Five M" are read letter by letter, which is how people say them.
-SCRIPT = ("Running a Five M server? Describe the script you need. "
-          "RP Forge writes it for QB Core, ESX, Q-box, or Standalone, checks it, and gives you a ready resource. "
-          "Convert frameworks in one click. No subscription needed, just credits. RP Forge.")
+from take import SCRIPT
 VO_START = .26          # first word starts here
 VO_LAST_END = 14.45     # the last word must be over by here (the logo needs a beat)
-DEFAULT_VOICE = 'nPczCjzI2devNBz1zQrb'   # "Brian" — deep, calm, unhurried
 
 
 # ------------------------------------------------------------------ io
@@ -55,15 +54,6 @@ def write_wav(path, x):
 
 
 # ------------------------------------------------------------------ voice
-def el_post(path, body):
-    key = os.environ.get('ELEVENLABS_API_KEY')
-    if not key: raise SystemExit('set ELEVENLABS_API_KEY')
-    req = urllib.request.Request('https://api.elevenlabs.io' + path, data=json.dumps(body).encode(),
-                                 headers={'xi-api-key': key, 'content-type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
-
-
 def words_from_alignment(al, offset):
     chars = al['characters']; s = al['character_start_times_seconds']; e = al['character_end_times_seconds']
     words, cur = [], None
@@ -78,11 +68,12 @@ def words_from_alignment(al, offset):
     return words, letters
 
 
-def voice(voice_id, speed):
-    os.makedirs(DATA, exist_ok=True)
-    body = {'text': SCRIPT, 'model_id': 'eleven_multilingual_v2',
-            'voice_settings': {'stability': .55, 'similarity_boost': .8, 'style': .15, 'use_speaker_boost': True, 'speed': speed}}
-    res = json.loads(el_post(f'/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128', body))
+def voice():
+    path = os.path.join(DATA, 'take.json')
+    if not os.path.exists(path): raise SystemExit('no data/take.json — record one with take.py first')
+    res = json.load(open(path))
+    voice_id = res.get('_request', {}).get('voice', '?')
+    if res.get('_request', {}).get('text', SCRIPT) != SCRIPT: print('note: the take reads an older script than take.py has now')
     raw = os.path.join(DATA, 'vo_raw.mp3')
     open(raw, 'wb').write(base64.b64decode(res['audio_base64']))
     al = res.get('alignment') or res['normalized_alignment']
@@ -113,7 +104,7 @@ def voice(voice_id, speed):
     rms = np.sqrt(np.convolve(mono ** 2, np.ones(hop * 3) / (hop * 3), 'same'))[::hop]
     env = np.clip(rms / (np.percentile(rms[rms > 1e-4], 95) + 1e-9), 0, 1.2)
     vo = {'words': [{'w': w['w'], 's': round(w['s'], 4), 'e': round(w['e'], 4)} for w in words],
-          'chars': letters, 'env': [round(float(v), 3) for v in env], 'envRate': 100, 'voice': voice_id, 'text': SCRIPT}
+          'chars': letters, 'env': [round(float(v), 3) for v in env], 'envRate': 100, 'voice': voice_id, 'text': res.get('_request', {}).get('text', SCRIPT)}
     with open(os.path.join(DATA, 'vo.js'), 'w') as f:
         f.write('// Written by audio.py from the ElevenLabs take — word timings drive the cuts.\n')
         f.write('window.VO = ' + json.dumps(vo, separators=(',', ':')) + ';\n')
@@ -467,7 +458,6 @@ def mix():
 
 if __name__ == '__main__':
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
-    arg = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-    if cmd == 'voice': voice(arg('--voice', DEFAULT_VOICE), float(arg('--speed', 1.0)))
+    if cmd == 'voice': voice()
     elif cmd == 'mix': mix()
     else: print(__doc__)

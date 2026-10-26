@@ -41,10 +41,12 @@ const Shots = (() => {
       Q[k] = WORDS[i].s; Q[k + '_end'] = WORDS[i].e; i++; }
     Q.end = WORDS[WORDS.length - 1].e; }
 
-  // Shot boundaries.
+  // Shot boundaries. A cut sits just before its word, but never before the
+  // previous shot has landed: a quick take must not swallow "SERVER?" or the
+  // decode, so those cuts wait for their shot's minimum.
   const T = {
-    compose: Q.describe - .24, code: Q.rpforge - .14, check: Q.checks - .1, res: Q.gives - .06,
-    conv: Q.convert - .2, cred: Q.no - .2, end: Q.rpforge2 - .3,
+    compose: Math.max(Q.describe - .24, Q.server + .3), code: Q.rpforge - .14, check: Q.checks - .1, res: Q.gives - .06,
+    conv: Q.convert - .2, cred: Math.max(Q.no - .2, Q.click + .62), end: Q.rpforge2 - .3,
   };
 
   // ---------------------------------------------------------------- speech → mouth

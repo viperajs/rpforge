@@ -17,7 +17,8 @@ tools/video/setup.sh                       # fonts (once per container)
 pip install numpy scipy                    # audio.py
 cd tools/video/showreel
 
-ELEVENLABS_API_KEY=… python3 audio.py voice   # → data/vo.mp3, data/vo.js (word timings)
+ELEVENLABS_API_KEY=… python3 take.py          # the take → data/take.json (needs api.elevenlabs.io)
+python3 audio.py voice                        # → data/vo.mp3, data/vo.js (word timings)
 node render.js --events data/events.json      # the cue sheet, from the picture's clock
 python3 audio.py mix                          # → data/mix.wav, -14 LUFS
 node render.js --video ../../../promo/rpforge-showreel.mp4 --audio data/mix.wav
@@ -26,8 +27,12 @@ node render.js --video ../../../promo/rpforge-showreel.mp4 --audio data/mix.wav
 Preview stills while working: `node render.js --still 3.2 --still 7.5 --out /tmp/x`
 (each prints its render time), or `--contact 0.5` for one every half second.
 
+`take.py` is the only step that touches the internet and uses nothing but
+Python's standard library, so it can be run on any machine and its
+`data/take.json` committed — the rest runs offline.
+
 **Order matters.** The voice-over's word timings decide every cut, so after a
-new take re-run `--events`, `mix` and the video. Without `data/vo.js` the scene
+new take re-run `voice`, `--events`, `mix` and the video. Without `data/vo.js` the scene
 falls back to the estimated timings in `shots.js` (`FALLBACK`) — fine for
 previews, wrong for the final.
 
@@ -43,7 +48,8 @@ previews, wrong for the final.
 | `post.js` | WebGL2: motion-blur accumulation in linear light, dual-Kawase bloom, an anamorphic streak, chromatic aberration, glitch, grain. |
 | `main.js` | Per frame: N sub-frames of the 2D scene → accumulate → post. |
 | `render.js` | Local HTTP server + 4 Chromium workers, each rendering a range of frames to an MJPEG segment; one final H.264 encode with the mix. |
-| `audio.py` | ElevenLabs TTS *with timestamps*; the score and every sound effect synthesised with numpy/scipy; the mix. |
+| `take.py` | ElevenLabs TTS *with timestamps* → `data/take.json` (stdlib only). |
+| `audio.py` | The take fitted into the 15 s (a pitch-keeping stretch if it runs long), word/letter timings + loudness → `data/vo.js`; the score and every sound effect synthesised with numpy/scipy; the mix. |
 
 Speed notes, measured in this container (SwiftShader, no GPU):
 
