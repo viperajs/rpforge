@@ -49,6 +49,11 @@ const Shots = (() => {
     conv: Q.convert - .2, cred: Math.max(Q.no - .2, Q.click + .62), end: Q.rpforge2 - .3,
   };
 
+  // The RESOURCE sequence (files → folder → server) is 1.5 s long at its own
+  // pace; a quicker read leaves it less, so it runs faster rather than being cut.
+  const RK = clamp((T.conv - .22 - T.res) / 1.5, .7, 1);
+  const RS = x => T.res + x * RK;
+
   // ---------------------------------------------------------------- speech → mouth
   function speech(t) {
     let env;
@@ -495,29 +500,29 @@ const Shots = (() => {
   const FILES = [['fxmanifest.lua', '#a78bfa'], ['config.lua', '#fbbf24'], ['client.lua', '#60a5fa'], ['server.lua', '#ff8a3d'], ['README.md', '#34d399']];
   function shotResource(c, t) {
     const a = T.res, out = whip(t, T.conv);
-    if (t < a + .1 || out >= 1) return;
-    const fold = a + .62, drop = a + .9, touch = a + 1.08, inside = a + 1.3;
+    if (t < RS(.1) || out >= 1) return;
+    const fold = RS(.62), drop = RS(.9), touch = RS(1.08), inside = RS(1.3);
     c.save(); c.translate(0, -1100 * out);
     wordLine(c, [{ s: 'READY', t: Q.ready - .06 }, { s: 'RESOURCE', t: Q.resource - .06, fill: '#ff8a3d' }], W / 2, 250, t,
       { f: font(900, 112), track: -2 });
     // The server rises in under the folder, then swallows it through its slot.
-    const srvIn = tw(t, a + .58, a + .9, E.outExpo);
+    const srvIn = tw(t, RS(.58), RS(.9), E.outExpo);
     const SY = lerp(1300, 965, srvIn), slotY = SY - 115;
     drawServer(c, W / 2, SY, t, inside);
     const fx = W / 2;
     const fall = tw(t, drop, touch, E.inCubic), sink = tw(t, touch, inside, E.outCubic);
     const fy = t < drop ? 690 : t < touch ? lerp(690, slotY - 115, fall) : lerp(slotY - 115, slotY + 150, sink);
-    const folderIn = tw(t, a + .38, a + .62, E.outBack);
+    const folderIn = tw(t, RS(.38), RS(.62), E.outBack);
     c.save(); c.beginPath(); c.rect(0, -2000, W, slotY + 2000); c.clip();
     if (folderIn > 0) drawFolder(c, fx, fy, folderIn, 'back', t);
     FILES.forEach(([name, col], i) => {
       const sl = cardSlot(i);
-      const inQ = i === 3 ? 1 : tw(t, a + .06 + i * .04, a + .4 + i * .04, E.outExpo);
+      const inQ = i === 3 ? 1 : tw(t, RS(.06) + i * .04, RS(.4) + i * .04, E.outExpo);
       const from = [[-300, 200], [300, -400], [-400, -300], [0, 0], [400, 300]][i];
-      const into = tw(t, a + .48 + i * .03, fold - .02, E.inCubic);
+      const into = tw(t, RS(.48) + i * .03, fold - .02, E.inCubic);
       if (t > fold + .1) return;
       // server.lua is the code panel itself, shrinking into this slot: it fades in under it.
-      const fade = i === 3 ? tw(t, T.res + .14, T.res + .34) : clamp(inQ * 2);
+      const fade = i === 3 ? tw(t, RS(.14), RS(.34)) : clamp(inQ * 2);
       if (fade <= 0) return;
       let x = sl.x + from[0] * (1 - inQ), y = sl.y + from[1] * (1 - inQ);
       const sc = lerp(1, .42, into);
@@ -552,7 +557,7 @@ const Shots = (() => {
       const g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, '#c2410c'); g.addColorStop(1, '#7c2d12');
       c.fillStyle = g; c.fill();
     } else {
-      const lid = tw(t, T.res + .5, T.res + .66, E.outCubic);
+      const lid = tw(t, RS(.5), RS(.66), E.outCubic);
       c.save(); c.transform(1, 0, -.18 * (1 - lid), 1, 0, 0);
       rrect(c, -w / 2, -h / 2 + 40 + (1 - lid) * 36, w, h - 40 - (1 - lid) * 36, 16);
       const g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, '#ffa04d'); g.addColorStop(1, '#ea580c');
@@ -804,7 +809,7 @@ const Shots = (() => {
     // A slow push through the opener, then a gentle drift; defocus behind UI.
     const z = lerp(1.0, 1.1, tw(t, 0, T.compose, E.outCubic)) + .04 * tw(t, T.end, 15, E.outCubic);
     const x = t * 22 + 380 * whip(t, T.compose) + 320 * whip(t, T.cred) - 200 * tw(t, T.end - .2, T.end + .4, E.inOutCubic);
-    const y = 120 * tw(t, T.res + .9, T.res + 1.3, E.inOutCubic) * (1 - tw(t, T.conv + .2, T.conv + 1.4, E.inOutCubic));
+    const y = 120 * tw(t, RS(.9), RS(1.3), E.inOutCubic) * (1 - tw(t, T.conv + .2, T.conv + 1.4, E.inOutCubic));
     const focus = clamp(tw(t, T.compose - .1, T.compose + .3) - tw(t, T.end + .1, T.end + .6) * .3);
     const dim = .42 * focus;
     return { zoom: z, x, y, focus, dim };
@@ -877,7 +882,7 @@ const Shots = (() => {
       ...keys(), { t: T.code, k: 'zoom-hit' }, { t: T.code + .35, k: 'stream', d: T.check - T.code - .5 },
       ...FW.map(fw => ({ t: Q[fw.k] - .06, k: 'badge' })),
       { t: T.check + .02, k: 'scan' }, { t: T.check + .3, k: 'success' },
-      { t: T.res + .05, k: 'whoosh-soft' }, { t: T.res + .55, k: 'folder' }, { t: T.res + 1.08, k: 'thud' }, { t: T.res + 1.3, k: 'success-soft' },
+      { t: T.res + .05, k: 'whoosh-soft' }, { t: RS(.55), k: 'folder' }, { t: RS(1.08), k: 'thud' }, { t: RS(1.3), k: 'success-soft' },
       { t: T.conv - .04, k: 'whoosh' }, { t: Q.click + .02, k: 'click' }, { t: Q.click + .1, k: 'decode' },
       { t: T.cred - .12, k: 'whoosh' }, { t: T.cred + .1, k: 'coin' }, { t: Q.just - .06, k: 'slam-soft' },
       { t: T.end - .05, k: 'riser', d: Q.rpforge2 - T.end }, { t: Q.rpforge2 + .04, k: 'logo-hit' },
@@ -887,9 +892,9 @@ const Shots = (() => {
 
   // Register impacts / blur windows once the timeline is known.
   impact(Q.fivem, 10); impact(T.code, 6); FW.forEach(fw => impact(Q[fw.k] + .02, 4));
-  impact(T.check + .32, 6); impact(T.res + 1.08, 12, .3); impact(Q.click + .02, 5); impact(Q.just, 6); impact(Q.rpforge2 + .04, 12, .4);
+  impact(T.check + .32, 6); impact(RS(1.08), 12, .3); impact(Q.click + .02, 5); impact(Q.just, 6); impact(Q.rpforge2 + .04, 12, .4);
   BLUR.push([T.compose - .25, T.compose + .25, 12], [T.code - .32, T.code + .2, 12], [Q.fivem - .05, Q.fivem + .15, 6],
-    [T.res - .02, T.res + .45, 10], [T.res + .88, T.res + 1.3, 6], [T.conv - .25, T.conv + .25, 12], [T.cred - .25, T.cred + .25, 12], [T.cred + .25, T.cred + .7, 6],
+    [T.res - .02, T.res + .45, 10], [RS(.88), RS(1.3), 6], [T.conv - .25, T.conv + .25, 12], [T.cred - .25, T.cred + .25, 12], [T.cred + .25, T.cred + .7, 6],
     [T.end - .05, T.end + .45, 6], [Q.rpforge2 - .2, Q.rpforge2 + .3, 5], ...FW.map(fw => [Q[fw.k] - .08, Q[fw.k] + .2, 4]));
 
   return { init, draw, samples, post, sfx, Q, T };

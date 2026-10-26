@@ -166,6 +166,34 @@ def reverb(x, size=1.0, damp=.35, wet=.3):
     return dry * (1 - wet) + out * wet * 3
 
 
+def rms_db(x, mask=None):
+    x = x[mask] if mask is not None else x
+    return 20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-12)
+
+
+def gain_to(x, target_db, mask=None):
+    return x * 10 ** ((target_db - rms_db(x, mask)) / 20)
+
+
+def compress(x, thr_db=-24, ratio=3, win=.02):
+    """RMS compressor: evens out a take's loud and soft syllables."""
+    m = x.mean(1) if x.ndim == 2 else x
+    e = np.sqrt(np.convolve(m ** 2, np.ones(secs(win)) / secs(win), 'same')) + 1e-9
+    over = np.maximum(0, 20 * np.log10(e) - thr_db)
+    g = 10 ** (-over * (1 - 1 / ratio) / 20)
+    return x * (g[:, None] if x.ndim == 2 else g)
+
+
+def limit(x, ceiling=.89, release=.08):
+    """Peak limiter: the gain drops instantly to meet each peak and recovers smoothly."""
+    peak = np.abs(x).max(1) if x.ndim == 2 else np.abs(x)
+    need = np.minimum(1, ceiling / (peak + 1e-9))
+    a = math.exp(-1 / (release * SR))
+    g = lfilter([1 - a], [1, -a], need)
+    g = np.minimum(g, need)
+    return x * (g[:, None] if x.ndim == 2 else g)
+
+
 def pan(x, p):  # p in [-1, 1]
     return np.stack([x * math.cos((p + 1) * math.pi / 4), x * math.sin((p + 1) * math.pi / 4)], 1) * 1.414
 
@@ -435,15 +463,23 @@ def mix():
     vo = read_wav(vo_path)[:n] if os.path.exists(vo_path) else np.zeros((n, 2))
     vo = np.pad(vo, ((0, n - len(vo)), (0, 0)))
     if not os.path.exists(vo_path): print('no data/vo.mp3 — mixing music and effects only')
-    # The voice sits on top: duck the score by up to ~7 dB while it speaks.
+    # Levels are set by measurement, not fixed gains, so any take sits right:
+    # the voice compressed and brought to -17 dBFS RMS while it speaks, the
+    # score to -21 dBFS and ducked ~8 dB under the voice, the effects to
+    # -22 dBFS where they sound and ~4 dB under the voice — the voice ends up
+    # ~7 dB over score and effects together.
     env = np.abs(vo.mean(1)); env = np.convolve(env, np.ones(secs(.12)) / secs(.12), 'same')
     env = env / (env.max() + 1e-9)
-    music = music * (1 - .55 * np.clip(env * 2.5, 0, 1))[:, None]
-    vo = hp(vo, 80) * 1.0
-    bus = music * .9 + fx * .75 + vo * 1.25
-    # Gentle glue, fade the tail, soft-limit.
+    speaking = env > .1
+    duck = np.clip(env * 2.5, 0, 1)[:, None]
+    if speaking.any():
+        vo = gain_to(compress(hp(vo, 80), thr_db=-26, ratio=3), -17, speaking)
+    music = gain_to(music, -21) * (1 - .6 * duck)
+    fx = gain_to(fx, -22, np.abs(fx).mean(1) > 1e-3) * (1 - .35 * duck)
+    bus = music + fx + vo
+    # Fade the tail, then a soft limiter for the few peaks that stack up.
     fade = np.minimum(1, (dur - tt(n)) / .5)[:, None]
-    bus = np.tanh(bus * 1.1) * fade
+    bus = limit(bus * fade, ceiling=.89)
     raw = os.path.join(DATA, 'mix_raw.wav'); write_wav(raw, bus)
     # Two-pass EBU R128 to -14 LUFS (YouTube/X), true peak -1.5 dBTP.
     p = subprocess.run([FFMPEG, '-hide_banner', '-i', raw, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-'],
