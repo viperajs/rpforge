@@ -66,6 +66,40 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
+`scenes/gta6-ready.html` — 15 s, 60 fps, TikTok, **с глас и субтитри**.
+„GTA 6 hype is everywhere. Is your FiveM server ready for new players?…“
+Кука: „GTA 6 / HYPE / IS HERE“ се чете още от кадър 0 (HYPE и IS HERE чакат
+като незапалени неонови тръби и светват на думата си), под тях трепти
+server status панел. Панелът става героят на въпроса, редът „Police job —
+missing“ се превръща в prompt полето, кодът се стриймва, framework значките
+светват, VALIDATED, ресурсът се сгъва в папка, която пада в сървърен шкаф;
+панелът се връща зелен. Край: марката, RPForge, rpforge.co, X @RPForge1.
+
+## Глас и субтитри (`voice.py`)
+
+```bash
+tools/video/setup.sh --voice                                  # веднъж: локален TTS, ~350 MB
+python3 tools/video/voice.py tools/video/scenes/gta6-ready.vo.json
+node tools/video/frames.js tools/video/scenes/gta6-ready.html promo/shorts-v3/gta6-ready-short.mp4
+```
+
+- Гласът е **Kokoro-82M**, пуснат локално (ONNX, без платена услуга, без
+  ключ). Гласът по подразбиране е `af_heart` — най-високо оценения в модела;
+  смени го с `"voice"` в `.vo.json` (`am_michael`, `bm_george`…).
+- Репликите и кога започва всяка са в `<сцена>.vo.json`. `voice.py` пише
+  `bin/vo/<сцена>.wav` и `scenes/<сцена>.vo.js` (commit-нат) — кога се
+  чува всяка дума. Сцената чете тези времена за субтитрите и за големите
+  моменти, така че нова реплика мести и картината.
+- Времената са истински, не пропорция от броя букви: `setup.sh --voice`
+  изважда като изход продължителността на всяка фонема, която моделът така
+  или иначе изчислява (`/encoder/Gather` в графа) и иначе изхвърля.
+- `frames.js` смесва гласа над ефектите и музиката (sidechain — музиката
+  се снишава, докато се говори) и нормализира целия микс на −14 LUFS,
+  true peak −1.5 dB. `node frames.js <сцена> out.wav --audio` прави само
+  звука — за слушане и мерене без 15 минути кадри.
+- Музиката също е синтезирана в `sfx.js` (pad, bass, pluck + ритъма) — без
+  семпли, без copyright claim.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.
@@ -79,6 +113,8 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 ## Ограничения
 
-- **Без звук.** Клиповете излизат тихи, както и предишните. Слагай музика при
-  качване — библиотеката на YouTube избягва copyright claim-ове.
+- Сцените без `window.SFX` излизат тихи. Слагай музика при качване —
+  библиотеката на YouTube избягва copyright claim-ове.
+- Рендърът на 60 fps е бавен (~0.7 s на кадър — CSS филтрите, glitch-ът и
+  canvas градът): 15 s видео отнема ~10 минути.
 - `bin/ffmpeg` е в `.gitignore` (80 MB). Пускай `setup.sh` при нов контейнер.

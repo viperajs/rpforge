@@ -8,15 +8,19 @@
  * резултатът е еднакъв при всяко пускане и не зависи от бързината на машината.
  *
  * Ако сцената дефинира window.SFX, sfx.js синтезира звук от него и той влиза
- * в mp4-ката.
+ * в mp4-ката. Ако дефинира и window.VOICE (от voice.py), гласът се смесва
+ * отгоре: ефектите и музиката се снишават, докато се говори (sidechain), и
+ * целият микс се нормализира на −14 LUFS (нивото на TikTok/Reels/Shorts).
+ * window.MIX = {bed, ratio, threshold, release} настройва смесването.
  *
  * Употреба:
  *   node frames.js <сцена.html> <изход.mp4>          пълното видео
  *   node frames.js <сцена.html> <изход.png> --still 1.2   един кадър (за преглед)
  *   ... --no-audio                                    без звук
+ *   node frames.js <сцена.html> <изход.wav> --audio  само звука (за слушане/мерене)
  */
 const { chromium } = require('playwright');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { synth } = require('./sfx');
@@ -30,9 +34,10 @@ const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1] ?? ''; };
 const still = flag('--still');
 const noAudio = args.includes('--no-audio') && args.splice(args.indexOf('--no-audio'), 1);
+const audioOnly = args.includes('--audio') && args.splice(args.indexOf('--audio'), 1);
 const [scenePath, out] = args;
 if (!scenePath || !out) {
-  console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio]');
+  console.error('употреба: frames.js <сцена.html> <изход.mp4|png|wav> [--still <сек>] [--no-audio] [--audio]');
   process.exit(1);
 }
 if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirname}/setup.sh`); process.exit(1); }
@@ -70,9 +75,18 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
+  const voice = await page.evaluate(() => window.VOICE || null);
+  const mix = await page.evaluate(() => window.MIX || {});
+  if (audioOnly) {
+    if (!sfx) { console.error('сцената няма window.SFX'); process.exit(1); }
+    buildAudio(sfx, voice, mix, duration, scenePath, out);
+    await browser.close();
+    console.log(`звук: ${out}`);
+    return;
+  }
   if (sfx && !noAudio) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
-    fs.writeFileSync(wav, synth(sfx, duration));
+    buildAudio(sfx, voice, mix, duration, scenePath, wav);
     ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
   }
   ffArgs.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
@@ -94,3 +108,31 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   console.log(`\rготово: ${out}  ${scene.width}x${scene.height}  ${duration}s @ ${fps}fps  ` +
     `(${total} кадъра за ${((Date.now() - t0) / 1000).toFixed(0)}s, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB)`);
 })();
+
+// Ефектите (sfx.js) + гласът, ако има → out (.wav).
+function buildAudio(sfx, voice, mix, duration, scenePath, out) {
+  if (!voice) { fs.writeFileSync(out, synth(sfx, duration)); return; }
+  const vo = path.resolve(path.dirname(scenePath), voice.src);
+  if (!fs.existsSync(vo)) {
+    console.error(`няма го гласа ${vo} — пусни voice.py върху <сцена>.vo.json`); process.exit(1);
+  }
+  const bed = out + '.bed.wav';
+  fs.writeFileSync(bed, synth(sfx, duration));
+  // Гласът е моно 24 kHz; музиката под него се снишава, докато той звучи.
+  const graph = `[1:a]aresample=44100,pan=stereo|c0=c0|c1=c0,apad=whole_dur=${duration},asplit=2[vo][key];` +
+    `[0:a]volume=${mix.bed ?? 0.6}[b];` +
+    `[b][key]sidechaincompress=threshold=${mix.threshold ?? 0.02}:ratio=${mix.ratio ?? 4}:attack=8:release=${mix.release ?? 350}[duck];` +
+    `[duck][vo]amix=inputs=2:normalize=0:duration=first`;
+  const loud = 'loudnorm=I=-14:TP=-1.5:LRA=11';
+  // Два минавания: първото мери, второто прилага една линейна корекция
+  // (еднопроходният loudnorm „помпа“ на къс клип).
+  const ff = a => spawnSync(FF, ['-hide_banner', '-nostats', '-i', bed, '-i', vo, ...a], { encoding: 'utf8' });
+  const p1 = ff(['-filter_complex', `${graph},${loud}:print_format=json`, '-f', 'null', '-']);
+  const m = JSON.parse(p1.stderr.match(/\{[^{}]*"input_i"[^{}]*\}/)[0]);
+  const p2 = ff(['-y', '-loglevel', 'error', '-filter_complex',
+    `${graph},${loud}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}` +
+    `:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true,aresample=44100`,
+    '-t', String(duration), out]);
+  fs.unlinkSync(bed);
+  if (p2.status) { console.error(p2.stderr); process.exit(1); }
+}

@@ -5,7 +5,8 @@
  * значи без copyright claim-ове. Изходът е 16-bit стерео WAV.
  *
  * Сигнал: { t: <сек>, k: <вид> } — видовете са ключовете на VOICES по-долу,
- * плюс { k: 'beat', t, end, bpm } за ритъма отдолу.
+ * плюс { k: 'beat', t, end, bpm } за ритъма отдолу. По избор: v — сила
+ * (множител, 1 по подразбиране), p — панорама от -1 (ляво) до 1 (дясно).
  */
 const SR = 44100;
 
@@ -14,6 +15,8 @@ let seed = 1;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 * 2 - 1; };
 
 const env = (x, a, d) => (x < a ? x / a : Math.exp(-(x - a) / d));
+const TAU = 2 * Math.PI;
+const midi = n => 440 * 2 ** ((n - 69) / 12);
 
 // Всеки глас: (x = секунди от началото на сигнала, e = сигналът) → семпъл, или
 // null след края си. `len` е колко да се рендерира.
@@ -46,6 +49,37 @@ const VOICES = {
   kick: { len: .35, fn: x => { const ph = 2 * Math.PI * (48 * x + 110 * (1 - Math.exp(-x * 35)) / 35);
     return .5 * Math.sin(ph) * env(x, .001, .1); } },
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
+
+  // ---- Музика: { t, k, n: MIDI нота(и), d: секунди, g: сила } ----
+  // Пад: акорд от леко разстроени синуси с бавна атака — топъл, не крещи под гласа.
+  pad: { len: e => e.d + 1.2, fn: (x, e) => {
+    const a = Math.min(1, x / (e.a ?? .4)), r = x > e.d ? Math.exp(-(x - e.d) / .4) : 1;
+    let s = 0;
+    for (const n of e.n) { const f = midi(n);
+      s += Math.sin(TAU * f * x) + .55 * Math.sin(TAU * f * 1.0035 * x + 1.3) + .2 * Math.sin(TAU * 2 * f * x + .4) + .07 * Math.sin(TAU * 3 * f * .998 * x); }
+    return (e.g ?? .035) * s * a * r * (1 + .12 * Math.sin(TAU * .35 * x)); } },
+  // Бас: синус + малко втори хармоник, кратка атака.
+  bass: { len: e => e.d + .3, fn: (x, e) => { const f = midi(e.n);
+    const a = Math.min(1, x / .015), r = x > e.d ? Math.exp(-(x - e.d) / .08) : Math.exp(-x / (e.d * 2.5));
+    return (e.g ?? .22) * (Math.sin(TAU * f * x) + .3 * Math.sin(TAU * 2 * f * x)) * a * r; } },
+  // Щипната нота (pluck) за арпеджиото.
+  pluck: { len: .6, fn: (x, e) => { const f = midi(e.n);
+    return (e.g ?? .07) * (Math.sin(TAU * f * x) + .45 * Math.sin(TAU * 2 * f * x) + .2 * Math.sin(TAU * 3 * f * x)) * env(x, .003, .14); } },
+  // Дълбоко спадане: удар, който се разлива — за куката и края.
+  drop: { len: 2.4, fn: x => {
+    const ph = 2 * Math.PI * (30 * x + 140 * (1 - Math.exp(-x * 6)) / 6);
+    return .8 * Math.sin(ph) * env(x, .004, .8) + .3 * rnd() * env(x, .001, .06); } },
+  // Тихо „тик“ за всеки ред код.
+  tick: { len: .03, fn: (x, e) => (e.g ?? .08) * Math.sin(TAU * 3100 * x) * env(x, .0003, .005) },
+  // Метален удар: шасито на сървъра приема папката.
+  clunk: { len: .9, fn: x => [[180, .5, .12], [523, .22, .09], [1340, .12, .05], [2210, .07, .03]]
+    .reduce((s, [f, a, d]) => s + a * Math.sin(TAU * f * x) * env(x, .001, d), 0) + .3 * rnd() * env(x, .001, .02) },
+  // Сканиращ лъч: шум + тон, който се качва за e.d секунди.
+  scan: { len: e => e.d + .05, fn: (x, e) => { const p = Math.min(1, x / e.d);
+    return x > e.d ? null : (.12 * rnd() + .1 * Math.sin(TAU * (600 * x + 1800 * x * x / e.d))) * Math.sin(Math.PI * p); } },
+  // Искрица: високи тонове, които се разпиляват (логото, LED-овете).
+  sparkle: { len: 1.4, fn: x => [2093, 2637, 3136, 4186].reduce((s, f, i) =>
+    s + (x > i * .05 ? .06 * Math.sin(TAU * f * (x - i * .05)) * env(x - i * .05, .002, .25) : 0), 0) },
 };
 
 function synth(cues, duration) {
@@ -54,10 +88,11 @@ function synth(cues, duration) {
   const L = new Float32Array(n), R = new Float32Array(n);
   const add = (t, k, e, pan = 0) => {
     const v = VOICES[k]; if (!v) throw new Error('непознат звук: ' + k);
-    const s0 = Math.round(t * SR), len = Math.round(v.len * SR);
+    const vol = e.v ?? 1;
+    const s0 = Math.round(t * SR), len = Math.round((typeof v.len === 'function' ? v.len(e) : v.len) * SR);
     for (let i = 0; i < len && s0 + i < n; i++) {
       const y = v.fn(i / SR, e); if (y === null) break;
-      L[s0 + i] += y * (1 - pan); R[s0 + i] += y * (1 + pan);
+      L[s0 + i] += y * vol * (1 - pan); R[s0 + i] += y * vol * (1 + pan);
     }
   };
   for (const e of cues) {
@@ -66,8 +101,8 @@ function synth(cues, duration) {
       for (let t = e.t; t < e.end - .01; t += step) { add(t, 'kick', e); add(t + step / 2, 'hat', e, .3); }
       continue;
     }
-    // Клавишите леко наляво-надясно, за да не звучат като машина.
-    add(e.t, e.k, e, e.k === 'key' ? rnd() * .4 : 0);
+    // Клавишите леко наляво-надясно, за да не звучат като машина; e.p е изрично панорамиране.
+    add(e.t, e.k, e, e.p ?? (e.k === 'key' ? rnd() * .4 : 0));
   }
   // Мек лимитер (tanh), за да не клипне там, където сигналите се застъпват.
   const buf = Buffer.alloc(44 + n * 4);

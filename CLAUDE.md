@@ -118,7 +118,14 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `voice.py` (after `setup.sh --voice`) voices a
+  scene locally with Kokoro TTS — no paid service — from `<scene>.vo.json`, and
+  writes `<scene>.vo.js` with each word's real start/end (the ONNX model is
+  patched to output its phoneme durations), which the scene's burned-in
+  captions read; `frames.js` mixes the voice over the synthesized music with
+  sidechain ducking and normalises to −14 LUFS. `scenes/gta6-ready.html` is the
+  first voiced scene. Its rules: "GTA 6" only as plain type, no game imagery,
+  no prices, no ratings or user counts.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

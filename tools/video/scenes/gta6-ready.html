@@ -1,0 +1,787 @@
+<!doctype html>
+<!--
+  RP Forge — "GTA 6 hype: is your FiveM server ready?", 15 s, 1080x1920,
+  rendered frame by frame by ../frames.js (see promo.html for the contract:
+  every frame is a pure function of t, no CSS animations, no timers).
+
+  The voiceover comes from gta6-ready.vo.json through ../voice.py, which writes
+  gta6-ready.vo.js: when every word is heard. The captions and the big beats
+  (HYPE, READY?, the typing, VALIDATED, the drop, the wordmark) read those
+  times, so a re-voiced line moves the picture with it.
+
+  Timeline (seconds; VO in quotes):
+    0.00–2.30  HOOK     "GTA 6 hype is everywhere." — glitch headline,
+                        a server status panel flickers under it
+    2.30–4.80  ASK      "Is your FiveM server ready for new players?" — the
+                        panel takes the frame: queue rising, police job missing
+    4.80–8.45  BUILD    "Describe the script you need, and RPForge writes it."
+                        — the missing row becomes the prompt box, the prompt
+                        types, code streams, framework badges light up
+    8.45–10.65 SHIP     "Validated and ready to drop in." — scanner, VALIDATED,
+                        the resource folds into a folder that drops into a rack
+   10.65–12.15 READY    the status panel comes back green
+   12.15–15.00 END      "RPForge." — mark, wordmark, rpforge.co, X @RPForge1
+
+  Brand rules this scene keeps: "GTA 6" is plain white type only (no gradient,
+  no glow, no highlight in the captions); no game imagery or locations — the
+  city is procedural rectangles; no prices; no ratings or user counts.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#03040a}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.9}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.grad{background:linear-gradient(135deg,#fdba74 0%,#f97316 45%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+/* Neon tube: near-white core, orange halo. */
+.neon{color:#fff1e2;text-shadow:0 0 6px rgba(255,170,90,.95),0 0 22px rgba(255,120,30,.9),0 0 60px rgba(255,90,10,.75),0 0 120px rgba(255,80,0,.45)}
+.glass{background:linear-gradient(180deg,rgba(18,20,34,.86),rgba(10,11,20,.9));border:2px solid rgba(255,255,255,.09);
+  border-radius:34px;box-shadow:0 40px 120px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(14px)}
+
+#stage{position:absolute;inset:0;overflow:hidden}
+#city{position:absolute;left:0;top:0}
+#cam{position:absolute;inset:0;transform-origin:540px 900px}
+
+/* ---------- HOOK ---------- */
+.gl{position:relative;display:inline-block}
+.gl .r,.gl .c{position:absolute;left:0;top:0;mix-blend-mode:screen;pointer-events:none}
+.gl .r{color:#ff2448}.gl .c{color:#18e0ff}
+#g6{top:250px;font-size:330px;color:#fff;word-spacing:.1em}
+#hype{top:620px;font-size:220px}
+#ishere{top:820px;font-size:150px}
+
+/* ---------- STATUS PANEL (hook → ask → ready) ---------- */
+#panel{left:100px;top:0;width:880px;padding:34px 40px 30px;transform-origin:50% 0}
+.pHead{display:flex;align-items:center;gap:18px;margin-bottom:22px}
+.led{width:22px;height:22px;border-radius:50%;flex:none}
+.pTitle{font-family:Outfit;font-weight:800;font-size:34px;letter-spacing:.16em;color:#d4d4dc}
+.pState{margin-left:auto;font-family:Outfit;font-weight:800;font-size:28px;letter-spacing:.12em;padding:8px 20px;border-radius:999px}
+.row{display:flex;align-items:center;gap:22px;height:78px;border-top:2px solid rgba(255,255,255,.06);font-size:36px;padding:0 6px;border-radius:16px}
+.row .lab{color:#a1a1b5;font-weight:600;width:260px;flex:none}
+.row .val{margin-left:auto;font-family:Outfit;font-weight:800;font-size:34px;white-space:nowrap}
+.bar{flex:1;height:18px;border-radius:9px;background:rgba(255,255,255,.07);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#f59e0b,#f97316,#ef4444)}
+.red{color:#ff5a5f}.amber{color:#fbbf24}.green{color:#4ade80}
+#addChip{display:inline-block;margin-left:18px;padding:6px 18px;border-radius:999px;border:2px solid #f97316;color:#fdba74;font-size:28px}
+
+#ready{top:250px;font-size:210px}
+
+/* ---------- BUILD ---------- */
+#prompt{left:60px;right:60px;top:190px;padding:30px 36px 26px;transform-origin:50% 50%}
+.pLabel{display:flex;align-items:center;gap:12px;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.16em;color:#fb923c;text-transform:uppercase}
+#pText{font-size:52px;line-height:1.25;font-weight:500;min-height:66px;margin-top:14px;color:#f5f5fa}
+#pText .ph{color:#4a4a5c}
+.caret{display:inline-block;width:5px;height:56px;background:#ff8a3d;vertical-align:-10px;margin-left:4px;box-shadow:0 0 14px #ff7a1a}
+.pRow{display:flex;align-items:center;gap:16px;margin-top:20px}
+.chip{border:2px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);border-radius:16px;padding:10px 20px;font-size:26px;font-weight:600;color:#a1a1b5}
+#send{margin-left:auto;width:92px;height:92px;border-radius:26px;background:linear-gradient(135deg,#fb923c,#ef4444);display:flex;align-items:center;justify-content:center}
+#sendRing{border-radius:34px;border:6px solid #ff8a3d}
+
+#badges{left:0;right:0;top:470px;display:flex;justify-content:center;gap:20px}
+.badge{font-family:Outfit;font-weight:800;font-size:36px;padding:14px 30px;border-radius:999px;border:3px solid rgba(255,255,255,.12);color:#5d5d70;
+  display:flex;align-items:center;gap:12px;background:rgba(8,9,16,.7)}
+
+#code{left:60px;right:60px;top:575px;height:672px;overflow:hidden;padding:0}
+#cBar{height:66px;display:flex;align-items:center;gap:12px;padding:0 26px;border-bottom:2px solid rgba(255,255,255,.06);font-size:24px;color:#a1a1b5}
+#cBar i{width:15px;height:15px;border-radius:50%;display:block}
+#cStatus{margin-left:auto;display:flex;align-items:center;gap:10px;font-family:Outfit;font-weight:700;font-size:24px;letter-spacing:.06em}
+#cBody{position:absolute;left:0;right:0;top:66px;bottom:0;overflow:hidden}
+#cScroll{position:absolute;left:0;right:0;top:18px;display:flex}
+#cGut,#cTxt{font-family:"JetBrains Mono",monospace;font-size:22px;line-height:35px;white-space:pre}
+#cGut{width:58px;text-align:right;padding-right:18px;color:#3c3f52;flex:none}
+#cTxt{color:#d4d4dc}
+.k{color:#fb923c}.s{color:#86efac}.f{color:#7dd3fc}.c{color:#5b6478}.n{color:#fcd34d}
+#scan{left:0;right:0;height:130px;background:linear-gradient(180deg,transparent,rgba(74,222,128,.10) 70%,rgba(74,222,128,.55) 98%,#86efac 100%)}
+#stamp{left:0;right:0;top:250px;text-align:center}
+#stamp span{display:inline-flex;align-items:center;gap:20px;padding:22px 46px;border-radius:26px;border:6px solid #4ade80;background:rgba(5,24,12,.82);
+  font-family:Outfit;font-weight:900;font-size:76px;letter-spacing:.04em;color:#dcfce7;
+  text-shadow:0 0 18px rgba(74,222,128,.9);box-shadow:0 0 50px rgba(74,222,128,.55),inset 0 0 30px rgba(74,222,128,.25)}
+#checks{left:0;right:0;top:420px;display:flex;justify-content:center;gap:14px}
+.check{display:flex;align-items:center;gap:10px;padding:10px 20px;border-radius:999px;background:rgba(5,24,12,.86);border:2px solid rgba(74,222,128,.5);
+  color:#bbf7d0;font-size:26px;font-weight:600}
+
+/* ---------- SHIP ---------- */
+#folder{left:410px;top:0;width:260px;transform-origin:50% 50%}
+#folder .lbl{margin-top:12px;text-align:center;font-family:"JetBrains Mono";font-weight:600;font-size:32px;color:#fdba74;text-shadow:0 0 16px rgba(255,120,30,.6);white-space:nowrap;margin-left:-100px;margin-right:-100px}
+.fchip{padding:10px 18px;border-radius:14px;background:#141624;border:2px solid rgba(255,138,61,.45);font-family:"JetBrains Mono";font-size:24px;color:#fde7d3;white-space:nowrap;left:0;top:0}
+#rack{left:130px;width:820px;top:700px;padding:20px 26px;border-radius:26px;
+  background:linear-gradient(180deg,#141726,#0b0d17);border:2px solid rgba(255,255,255,.1);box-shadow:0 50px 140px rgba(0,0,0,.75),0 0 0 8px rgba(0,0,0,.35)}
+.rHead{height:56px;display:flex;align-items:center;gap:14px;font-family:Outfit;font-weight:800;font-size:24px;letter-spacing:.2em;color:#6b6f86}
+.unit{height:84px;margin-top:14px;border-radius:12px;display:flex;align-items:center;gap:18px;padding:0 22px;position:relative;
+  background:linear-gradient(180deg,#1d2133,#151827);border:2px solid rgba(255,255,255,.07)}
+.unit .vent{flex:1;height:30px;border-radius:6px;background:repeating-linear-gradient(90deg,rgba(0,0,0,.55) 0 6px,rgba(255,255,255,.04) 6px 12px)}
+.unit .screw{width:12px;height:12px;border-radius:50%;background:#2c3147;box-shadow:inset 0 0 0 3px #22263a}
+.unit .leds{display:flex;gap:9px}
+.unit .leds b{width:13px;height:13px;border-radius:50%;display:block}
+#slot{background:#06070d;border:3px dashed rgba(255,138,61,.55);box-shadow:inset 0 0 26px rgba(255,120,30,.18)}
+#slotEmpty{font-family:"JetBrains Mono";font-size:26px;color:#6b4a35}
+#slotFull{display:flex;align-items:center;gap:16px;font-family:"JetBrains Mono";font-weight:600;font-size:28px;color:#fde7d3}
+.spark{width:30px;height:5px;border-radius:2px;background:#ffd2a1;box-shadow:0 0 12px #ff8a3d,0 0 24px #ff6a00;left:0;top:0}
+
+/* ---------- END ---------- */
+#rays{width:2600px;height:2600px;left:-760px;top:-670px;border-radius:50%;
+  background:repeating-conic-gradient(from 0deg,rgba(255,122,26,.13) 0deg 4deg,transparent 4deg 15deg);
+  -webkit-mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.5) 22%,transparent 50%)}
+#endGlow{width:1400px;height:1100px;left:-160px;top:100px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,110,30,.32),rgba(255,80,20,.08) 55%,transparent)}
+#mark{width:500px;left:290px;top:430px}
+#word{top:735px;font-size:200px}
+#word .rp{color:#fff}
+#tag{top:965px;font-size:44px;font-weight:500;color:#b9bac8}
+#fws{top:1040px;font-size:28px;color:#7c7f95;letter-spacing:.08em}
+#cta{top:1120px}
+#cta span{display:inline-flex;align-items:center;gap:18px;background:linear-gradient(135deg,#fb923c,#ef4444);color:#fff;border-radius:28px;
+  padding:28px 58px;font-family:Outfit;font-weight:800;font-size:60px;letter-spacing:-.01em}
+#xh{top:1275px;font-family:Outfit;font-weight:700;font-size:48px;color:#e8e8f0;display:flex;justify-content:center;align-items:center;gap:18px}
+#disc{top:1480px;font-size:22px;color:#4c4d5c;letter-spacing:.02em}
+
+/* ---------- overlays ---------- */
+#scan2{inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 2px,transparent 2px 5px)}
+#grain{inset:0;mix-blend-mode:overlay;opacity:.09}
+#vig{inset:0;background:radial-gradient(85% 70% at 50% 45%,transparent 55%,rgba(0,0,0,.72) 100%)}
+#flash{inset:0}
+
+/* ---------- captions ---------- */
+#caps{left:90px;right:90px;top:1345px;text-align:center;font-family:Outfit;font-weight:800;font-size:76px;line-height:1.08;letter-spacing:-.01em}
+#caps span{display:inline-block;margin:0 .14em;
+  text-shadow:0 0 2px #000,0 3px 0 rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.95),0 0 40px rgba(0,0,0,.7)}
+#caps .now{color:#ffb070;text-shadow:0 0 2px #000,0 3px 0 rgba(0,0,0,.85),0 0 16px rgba(255,120,30,.95),0 0 40px rgba(255,90,10,.6)}
+</style>
+
+<svg width="0" height="0" style="position:absolute">
+  <!-- Band glitch: noise that only varies down the frame, quantised into
+       slabs, pushes rows sideways; red and cyan are then pulled apart. -->
+  <filter id="gl" x="-5%" y="-2%" width="110%" height="104%" color-interpolation-filters="sRGB">
+    <feTurbulence id="glT" type="fractalNoise" baseFrequency="0 0.06" numOctaves="1" seed="1" result="n"/>
+    <feComponentTransfer in="n" result="q">
+      <feFuncR type="discrete" tableValues="0.5 0.5 0.12 0.5 0.86 0.5 0.5 0.3 0.5 0.7"/>
+      <feFuncG type="linear" slope="0" intercept="0.5"/>
+    </feComponentTransfer>
+    <feDisplacementMap id="glD" in="SourceGraphic" in2="q" scale="0" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feColorMatrix in="d" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/>
+    <feOffset id="glR" in="r" dx="0" result="r2"/>
+    <feColorMatrix in="d" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" result="gb"/>
+    <feOffset id="glB" in="gb" dx="0" result="gb2"/>
+    <feBlend in="r2" in2="gb2" mode="screen"/>
+  </filter>
+</svg>
+
+<div id="stage">
+  <canvas id="city" width="1080" height="1920"></canvas>
+  <div id="cam">
+
+    <!-- HOOK -->
+    <div class="scene" id="hook">
+      <div class="abs center display" id="g6"></div>
+      <div class="abs center display" id="hype"></div>
+      <div class="abs center display" id="ishere"></div>
+    </div>
+
+    <!-- ASK -->
+    <div class="abs center display" id="ready">READY?</div>
+
+    <!-- STATUS PANEL -->
+    <div class="abs glass" id="panel">
+      <div class="pHead"><span class="led" id="pLed"></span><span class="pTitle">SERVER STATUS</span><span class="pState" id="pState"></span></div>
+      <div class="row" id="rQueue"><span class="lab">Player queue</span><div class="bar"><i id="qBar"></i></div><span class="val amber" id="qVal">▲ rising</span></div>
+      <div class="row" id="rPolice"><span class="lab">Police job</span><span class="val" id="polVal"></span></div>
+      <div class="row" id="rScripts"><span class="lab">Scripts</span><span class="val" id="scrVal"></span></div>
+    </div>
+
+    <!-- BUILD -->
+    <div class="scene" id="build">
+      <div class="abs glass" id="prompt">
+        <div class="pLabel"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fb923c"><path d="M12 2l2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7z"/></svg>New script</div>
+        <div id="pText"></div>
+        <div class="pRow">
+          <span class="chip">Generate</span><span class="chip">Standard</span>
+          <div id="send"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div>
+        </div>
+      </div>
+      <div class="abs" id="sendRing"></div>
+      <div class="abs" id="badges"></div>
+      <div class="abs glass" id="code">
+        <div id="cBar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i>
+          <span class="mono" style="margin-left:14px;color:#e4e4ec">server/main.lua</span><span id="cStatus"></span></div>
+        <div id="cBody"><div id="cScroll"><div id="cGut"></div><div id="cTxt"></div></div><div class="abs" id="scan"></div></div>
+        <div class="abs" id="stamp"><span><svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="#86efac" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>VALIDATED</span></div>
+        <div class="abs" id="checks"></div>
+      </div>
+    </div>
+
+    <!-- SHIP -->
+    <div class="scene" id="ship">
+      <div class="abs" id="rack">
+        <div class="rHead"><span class="led" style="width:14px;height:14px;background:#4ade80;box-shadow:0 0 10px #4ade80"></span>FIVEM SERVER</div>
+        <div id="units"></div>
+      </div>
+      <div id="files"></div>
+      <div class="abs" id="folder">
+        <svg width="260" height="210" viewBox="0 0 260 210">
+          <defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#ea580c"/></linearGradient></defs>
+          <path d="M14 30a14 14 0 0 1 14-14h66l22 22h116a14 14 0 0 1 14 14v130a14 14 0 0 1-14 14H28a14 14 0 0 1-14-14z" fill="#3a1a08" stroke="#fb923c" stroke-width="4"/>
+          <g id="fFront"><path d="M8 72a12 12 0 0 1 12-12h220a12 12 0 0 1 12 12l-10 112a14 14 0 0 1-14 12H32a14 14 0 0 1-14-12z" fill="url(#fg)"/>
+          <path d="M100 128l-18 0M178 128l-18 0" stroke="#7c2d12" stroke-width="0"/>
+          <text x="130" y="146" text-anchor="middle" font-family="JetBrains Mono" font-weight="600" font-size="44" fill="#431407">{ }</text></g>
+        </svg>
+        <div class="lbl">police_radar/</div>
+      </div>
+      <div id="sparks"></div>
+    </div>
+
+    <!-- END -->
+    <div class="scene" id="end">
+      <div class="abs" id="rays"></div>
+      <div class="abs" id="endGlow"></div>
+      <img class="abs" id="mark" src="../../../promo/logo/mark.png">
+      <div class="abs center display" id="word"><span class="rp">RP</span><span class="grad">Forge</span></div>
+      <div class="abs center" id="tag">AI scripts for your FiveM server</div>
+      <div class="abs center mono" id="fws">QBCore · ESX · Qbox · Standalone</div>
+      <div class="abs center" id="cta"><span>rpforge.co
+        <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+      <div class="abs center" id="xh"><svg width="44" height="44" viewBox="0 0 24 24" fill="#e8e8f0"><path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L2.8 2h6.4l4.4 5.9zm-1.1 18h1.7L7.3 3.9H5.5z"/></svg>@RPForge1</div>
+      <div class="abs center" id="disc">RPForge is not affiliated with Rockstar Games.</div>
+    </div>
+  </div>
+</div>
+
+<div class="abs" id="scan2"></div>
+<div class="abs" id="grain"></div>
+<div class="abs" id="vig"></div>
+<div class="abs" id="flash"></div>
+<div class="abs" id="caps"></div>
+
+<script src="lib.js"></script>
+<script src="gta6-ready.vo.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 15, fps: 60 };
+window.MIX = { bed: 0.55, ratio: 3, threshold: 0.025, release: 380 };   // VO ≈ 8 LU over the music while it speaks
+
+// ---------- voiceover clock ----------
+const VL = window.VOICE.lines;
+const ws = (l, i) => VL[l].words[i][1], we = (l, i) => VL[l].words[i][2];
+const T = {
+  hype: ws(0, 2), is: ws(0, 3),
+  ask: 2.30, ready: ws(1, 4), newp: ws(1, 6), morph: 4.78,
+  type0: ws(2, 0) + .03, type1: we(2, 4) - .26, send: we(2, 4) - .08,
+  badge0: ws(2, 6), code1: we(2, 8) + .12,
+  valid: ws(3, 0), drop: ws(3, 4), end: 12.15, word: ws(4, 0),
+};
+T.code0 = T.send + .14;
+T.scan = T.valid - .3;
+T.collapse = T.valid + .6;      // the build folds into a folder…
+T.readyBack = T.drop + .3;     // …which lands, and the panel comes back green
+
+// ---------- the night city (canvas, drawn fresh every frame) ----------
+const W = 1080, H = 1920;
+const cv = $('city'), g = cv.getContext('2d');
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const SKY = mk(W, H);
+{
+  const s = SKY.getContext('2d'), lg = s.createLinearGradient(0, 0, 0, H);
+  lg.addColorStop(0, '#020309'); lg.addColorStop(.45, '#070a19'); lg.addColorStop(.72, '#0d1024'); lg.addColorStop(1, '#07080f');
+  s.fillStyle = lg; s.fillRect(0, 0, W, H);
+  // City glow on the low clouds: brand orange in the middle, cool at the sides.
+  const rg = s.createRadialGradient(540, 1380, 40, 540, 1380, 900);
+  rg.addColorStop(0, 'rgba(255,110,40,.30)'); rg.addColorStop(.35, 'rgba(255,90,30,.10)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  s.fillStyle = rg; s.fillRect(0, 0, W, H);
+  const cg = s.createRadialGradient(80, 1150, 20, 80, 1150, 700);
+  cg.addColorStop(0, 'rgba(60,140,255,.16)'); cg.addColorStop(1, 'rgba(0,0,0,0)');
+  s.fillStyle = cg; s.fillRect(0, 0, W, H);
+}
+// One skyline layer: deterministic towers with lit windows, on a canvas wider
+// than the frame so the camera can drift across it.
+function skyline(seed, o) {
+  const c = mk(1500, H), s = c.getContext('2d'), tops = [];
+  let x = -40, i = 0;
+  while (x < 1500) {
+    const w = o.wMin + hash(seed + i * 3.17) * (o.wMax - o.wMin);
+    const h = o.hMin + Math.pow(hash(seed + i * 7.71), 1.5) * (o.hMax - o.hMin);
+    const top = o.base - h;
+    s.fillStyle = o.color; s.fillRect(x, top, w, H - top);
+    if (hash(seed + i * 1.37) > .55) { const cw = w * (.4 + .3 * hash(seed + i * 9.1)); s.fillRect(x + (w - cw) / 2, top - h * .07, cw, h * .07 + 2); }
+    if (hash(seed + i * 2.93) > .62) { const ah = 30 + 70 * hash(seed + i * 4.4); s.fillRect(x + w / 2 - 2, top - h * .07 - ah, 4, ah); tops.push([x + w / 2, top - h * .07 - ah, hash(seed + i * 5.5)]); }
+    for (let r = 0, wy = top + 16; wy < H; r++, wy += o.winH + o.gapY)
+      for (let col = 0, wx = x + 10; wx < x + w - 10 - o.winW; col++, wx += o.winW + o.gapX) {
+        const hv = hash(seed * 13 + i * 31.7 + r * 7.31 + col * 1.93);
+        if (hv > o.lit) continue;
+        const pal = o.pal[Math.floor(hash(hv * 91 + 3) * o.pal.length)];
+        s.fillStyle = `rgba(${pal},${o.alpha * (.45 + .55 * hash(hv * 17 + 1))})`;
+        s.fillRect(wx, wy, o.winW, o.winH);
+      }
+    // Now and then a vertical neon sign down a facade — no words, no brands.
+    if (o.signs && hash(seed + i * 6.6) > .8) {
+      const sy = top + 60 + hash(seed + i) * 200, col = hash(seed + i * 8.8) > .5 ? '255,122,26' : '56,189,248';
+      s.shadowColor = `rgb(${col})`; s.shadowBlur = 24; s.fillStyle = `rgba(${col},.85)`;
+      s.fillRect(x + 12, sy, 10, 150 + 120 * hash(seed + i * 2.2)); s.shadowBlur = 0;
+    }
+    x += w + 3 + hash(seed + i * 11.3) * 18; i++;
+  }
+  return { c, tops };
+}
+const WARM = ['255,190,120', '255,160,90', '255,214,170'], COOL = ['140,190,255', '190,215,255'];
+const FAR = skyline(11, { wMin: 46, wMax: 120, hMin: 260, hMax: 820, base: 1560, color: '#0b1024', winW: 4, winH: 6, gapX: 7, gapY: 9, lit: .2, alpha: .45, pal: [...COOL, ...WARM] });
+const MID = skyline(23, { wMin: 80, wMax: 170, hMin: 200, hMax: 700, base: 1700, color: '#080b1a', winW: 7, winH: 11, gapX: 9, gapY: 13, lit: .2, alpha: .6, pal: [...WARM, ...COOL], signs: true });
+const NEAR = skyline(37, { wMin: 150, wMax: 280, hMin: 280, hMax: 700, base: 1940, color: '#04050b', winW: 11, winH: 16, gapX: 12, gapY: 18, lit: .14, alpha: .7, pal: [...WARM, '255,138,61'], signs: true });
+// Light trails: traffic on an elevated road between the mid and near towers,
+// and on the street at the bottom. Tail lights go left, headlights right.
+const TRAILS = Array.from({ length: 34 }, (_, i) => {
+  const right = i % 2 === 0, street = i >= 20;
+  return { right, y: (street ? 1830 : 1585) + (right ? 10 : -6) + hash(i + 50) * 10, sp: (street ? 700 : 420) + hash(i + 60) * 500,
+    len: 120 + hash(i + 70) * 260, x0: hash(i + 80) * 2400, col: right ? (hash(i + 90) > .5 ? '255,236,205' : '170,210,255') : '255,60,40', street };
+});
+const RAIN = Array.from({ length: 150 }, (_, i) => ({ x: hash(i + .5) * 1400 - 160, y: hash(i + 300) * 2200, sp: 1700 + hash(i + 600) * 1100,
+  len: 36 + hash(i + 900) * 70, a: .05 + hash(i + 1200) * .12 }));
+
+function trails(t, street) {
+  g.lineCap = 'round';
+  for (const r of TRAILS) {
+    if (r.street !== street) continue;
+    const span = W + 600, d = ((r.x0 + t * r.sp) % span) - 300, x = r.right ? d : W - d;
+    const tail = r.right ? x - r.len : x + r.len;
+    const lg = g.createLinearGradient(tail, 0, x, 0);
+    lg.addColorStop(0, `rgba(${r.col},0)`); lg.addColorStop(1, `rgba(${r.col},${street ? .9 : .7})`);
+    g.strokeStyle = lg; g.lineWidth = street ? 5 : 3; g.shadowColor = `rgb(${r.col})`; g.shadowBlur = street ? 16 : 10;
+    g.beginPath(); g.moveTo(tail, r.y); g.lineTo(x, r.y); g.stroke();
+  }
+  g.shadowBlur = 0;
+}
+
+function drawCity(t, camX, police, dim) {
+  g.drawImage(SKY, 0, 0);
+  const lay = (L, f, y) => g.drawImage(L.c, -210 + camX * f, y);
+  lay(FAR, .25, 0);
+  // Haze between the layers sells the depth.
+  const hz = g.createLinearGradient(0, 1150, 0, 1700); hz.addColorStop(0, 'rgba(20,24,48,0)'); hz.addColorStop(1, 'rgba(20,24,48,.55)');
+  g.fillStyle = hz; g.fillRect(0, 1150, W, 550);
+  lay(MID, .55, 0);
+  trails(t, false);
+  lay(NEAR, 1, 0);
+  trails(t, true);
+  // Aircraft warning lights on the masts, blinking out of step.
+  for (const [ax, ay, ph] of [...FAR.tops.map(v => [...v, .25]), ...MID.tops.map(v => [...v, .55])].map(([x, y, p, f]) => [x - 210 + camX * f, y, p])) {
+    if (ax < -10 || ax > W + 10) continue;
+    const on = Math.sin((t + ph * 3) * 3.4) > .55;
+    if (!on) continue;
+    g.fillStyle = 'rgba(255,60,60,.95)'; g.shadowColor = '#ff3030'; g.shadowBlur = 14;
+    g.beginPath(); g.arc(ax, ay, 3.5, 0, 6.3); g.fill(); g.shadowBlur = 0;
+  }
+  // Rain.
+  g.strokeStyle = 'rgba(170,195,255,1)'; g.lineWidth = 1.6;
+  for (const r of RAIN) {
+    const y = ((r.y + t * r.sp) % 2200) - 150, x = r.x + (y + 150) * .16;
+    g.globalAlpha = r.a; g.beginPath(); g.moveTo(x, y); g.lineTo(x + r.len * .16, y + r.len); g.stroke();
+  }
+  g.globalAlpha = 1;
+  // Police light bar wash during the police job: slow red/blue swap, no strobe.
+  if (police > 0) {
+    const ph = .5 + .5 * Math.sin(t * Math.PI * 2 * 1.3);
+    for (const [x, col, k] of [[-80, '255,40,60', ph], [W + 80, '40,110,255', 1 - ph]]) {
+      const rg = g.createRadialGradient(x, 1450, 10, x, 1450, 900);
+      rg.addColorStop(0, `rgba(${col},${.42 * police * k})`); rg.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = rg; g.fillRect(0, 0, W, H);
+    }
+  }
+  if (dim > 0) { g.fillStyle = `rgba(2,3,8,${dim})`; g.fillRect(0, 0, W, H); }
+}
+
+// ---------- film grain tile ----------
+{
+  const c = mk(256, 256), s = c.getContext('2d'), im = s.createImageData(256, 256);
+  for (let i = 0; i < 256 * 256; i++) { const v = Math.floor(hash(i * .37 + 7) * 255); im.data.set([v, v, v, 255], i * 4); }
+  s.putImageData(im, 0, 0);
+  style($('grain'), { backgroundImage: `url(${c.toDataURL()})`, backgroundSize: '256px 256px' });
+}
+
+// ---------- HOOK text with RGB split layers ----------
+const glText = (id, html, cls = '') =>
+  ($(id).innerHTML = `<span class="gl"><span class="r">${html}</span><span class="c">${html}</span><span class="m ${cls}" style="position:relative">${html}</span></span>`);
+glText('g6', 'GTA 6');                 // plain white type — never styled like the game's logo
+glText('hype', 'HYPE', 'neon');
+glText('ishere', 'IS HERE', 'neon');
+
+// ---------- prompt / code ----------
+const PROMPT = 'police job with radar and fines';
+const FRAMEWORKS = ['QBCore', 'ESX', 'Qbox', 'Standalone'];
+$('badges').innerHTML = FRAMEWORKS.map((f, i) => `<div class="badge" id="b${i}"><span>${f}</span></div>`).join('');
+const CODE = [
+  ['c', '-- police_radar · server/main.lua'], ['', '\n'],
+  ['k', 'local'], ['', ' QBCore = exports['], ['s', "'qb-core'"], ['', ']:'], ['f', 'GetCoreObject'], ['', '()\n\n'],
+  ['f', 'RegisterNetEvent'], ['', '('], ['s', "'police_radar:server:fine'"], ['', ', '], ['k', 'function'], ['', '(id, amount)\n'],
+  ['', '    '], ['k', 'local'], ['', ' src, target = source, '], ['f', 'tonumber'], ['', '(id)\n'],
+  ['', '    '], ['k', 'local'], ['', ' cop = QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(src)\n'],
+  ['', '    '], ['k', 'local'], ['', ' driver = target '], ['k', 'and'], ['', ' QBCore.Functions.'], ['f', 'GetPlayer'], ['', '(target)\n'],
+  ['', '    '], ['k', 'if not'], ['', ' cop '], ['k', 'or not'], ['', ' driver '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    '], ['k', 'local'], ['', ' job = cop.PlayerData.job\n'],
+  ['', '    '], ['k', 'if'], ['', ' job.name ~= '], ['s', "'police'"], ['', ' '], ['k', 'or not'], ['', ' job.onduty '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    amount = math.'], ['f', 'floor'], ['', '('], ['f', 'tonumber'], ['', '(amount) '], ['k', 'or'], ['n', ' 0'], ['', ')\n'],
+  ['', '    '], ['k', 'if'], ['', ' amount < '], ['n', '1'], ['', ' '], ['k', 'or'], ['', ' amount > Config.'], ['n', 'MaxFine'], ['', ' '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    '], ['k', 'local'], ['', ' a = '], ['f', 'GetEntityCoords'], ['', '('], ['f', 'GetPlayerPed'], ['', '(src))\n'],
+  ['', '    '], ['k', 'local'], ['', ' b = '], ['f', 'GetEntityCoords'], ['', '('], ['f', 'GetPlayerPed'], ['', '(target))\n'],
+  ['', '    '], ['k', 'if'], ['', ' #(a - b) > Config.'], ['n', 'FineRange'], ['', ' '], ['k', 'then return end'], ['', '\n\n'],
+  ['', '    driver.Functions.'], ['f', 'RemoveMoney'], ['', '('], ['s', "'bank'"], ['', ', amount, '], ['s', "'speed-fine'"], ['', ')\n'],
+  ['', '    '], ['f', 'TriggerClientEvent'], ['', '('], ['s', "'QBCore:Notify'"], ['', ', target, '], ['s', "'Fined'"], ['', ', '], ['s', "'error'"], ['', ')\n'],
+  ['k', 'end'], ['', ')'],
+];
+const CODE_STR = CODE.map(([, s]) => s).join('');
+const CODE_LEN = CODE_STR.length, CODE_LINES = CODE_STR.split('\n').length;
+const LH = 35, VIS = 16;
+function codeHTML(n) {
+  let out = '', left = n;
+  for (const [cls, s] of CODE) {
+    if (left <= 0) break;
+    const part = esc(s.slice(0, left)); left -= s.length;
+    out += cls ? `<span class="${cls}">${part}</span>` : part;
+  }
+  return out;
+}
+const codeChars = t => Math.floor(CODE_LEN * prog(t, T.code0, T.code1));
+const lineStarts = [0]; for (let i = 0; i < CODE_LEN; i++) if (CODE_STR[i] === '\n') lineStarts.push(i + 1);
+const lineOfChar = n => { let l = 0; while (l + 1 < lineStarts.length && lineStarts[l + 1] <= n) l++; return l; };
+$('cGut').textContent = Array.from({ length: CODE_LINES }, (_, i) => i + 1).join('\n');
+
+// ---------- rack ----------
+const SLOT = 2, UNITS = 4;
+$('units').innerHTML = Array.from({ length: UNITS }, (_, i) => i === SLOT
+  ? `<div class="unit" id="slot"><span id="slotEmpty">resources/ — empty</span><span id="slotFull">
+       <svg width="44" height="36" viewBox="0 0 260 210"><path d="M8 30a14 14 0 0 1 14-14h66l22 22h128a14 14 0 0 1 14 14v130a14 14 0 0 1-14 14H22a14 14 0 0 1-14-14z" fill="#f97316"/></svg>
+       police_radar<span class="green" style="font-family:Outfit;font-weight:800;margin-left:10px">✓ staged</span></span>
+       <div class="leds" style="margin-left:auto">${'<b></b>'.repeat(4)}</div></div>`
+  : `<div class="unit"><span class="screw"></span><div class="vent"></div><div class="leds">${'<b></b>'.repeat(6)}</div><span class="screw"></span></div>`).join('');
+const RACK_TOP = 700, SLOT_CY = RACK_TOP + 20 + 56 + 14 + SLOT * 98 + 42;   // unit centre in cam space
+const FOLDER_CY = 430, FOLDER_H = 262;      // the folder's centre before it drops; svg + label
+const LEDS = [...document.querySelectorAll('.unit')].flatMap((u, n) => [...u.querySelectorAll('.leds b')].map(b => [b, n]));
+$('sparks').innerHTML = Array.from({ length: 34 }, (_, i) => `<div class="abs spark" id="sp${i}"></div>`).join('');
+const FILES = ['fxmanifest.lua', 'config.lua', 'client/main.lua', 'server/main.lua', 'README.md'];
+$('files').innerHTML = FILES.map((f, i) => `<div class="abs fchip" id="fc${i}">${f}</div>`).join('');
+$('checks').innerHTML = ['Lua compiles', 'Security scan', 'Manifest'].map((c, i) =>
+  `<div class="check" id="ck${i}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>${c}</div>`).join('');
+
+// ---------- captions: phrases of the VO, the word being said lit ----------
+const CHUNKS = [[0, 0, 2], [0, 3, 4], [1, 0, 2], [1, 3, 4], [1, 5, 7], [2, 0, 2], [2, 3, 4], [2, 5, 6], [2, 7, 8], [3, 0, 0], [3, 1, 2], [3, 3, 5]];
+// The last line, "RPForge.", is captioned by the end card's wordmark itself.
+const PLAIN = new Set(['GTA', '6']);      // "GTA 6" stays plain text, never highlighted
+function captions(t) {
+  let html = '', tr = '';
+  for (let c = 0; c < CHUNKS.length; c++) {
+    const [l, a, b] = CHUNKS[c], s = ws(l, a) - .06;
+    const next = CHUNKS[c + 1] ? ws(CHUNKS[c + 1][0], CHUNKS[c + 1][1]) - .06 : 99;
+    const e = Math.min(next, we(l, b) + .4);
+    if (t < s || t >= e) continue;
+    const p = prog(t, s, s + .14), out = prog(t, e - .1, e);
+    tr = `translateY(${(1 - easeOutCubic(p)) * 26 + out * -10}px) scale(${lerp(.9, 1, easeOutBack(p, 1.6))})`;
+    for (let i = a; i <= b; i++) {
+      const [w, w0, w1] = VL[l].words[i];
+      const said = t >= w0 - .03, now = said && t < w1 + .05 && !PLAIN.has(w);
+      const k = easeOutBack(prog(t, w0 - .03, w0 + .1), 2.2);
+      html += `<span class="${now ? 'now' : ''}" style="opacity:${said ? 1 : .38};transform:scale(${said ? lerp(.86, now ? 1.06 : 1, k) : .96})">${esc(w)}</span>`;
+    }
+    style($('caps'), { opacity: 1 - out });
+  }
+  $('caps').innerHTML = html;
+  style($('caps'), { transform: tr });
+}
+
+// ---------- glitch ----------
+const GLITCHES = [[0, .3, .5], [T.hype - .02, .16, .75], [T.is - .02, .14, .6], [2.14, .3, 1], [T.ready - .04, .1, .35],
+  [T.morph - .02, .24, .8], [T.end - .08, .3, 1]];
+function glitchAt(t) {
+  let v = 0;
+  for (const [a, d, s] of GLITCHES) if (t >= a && t < a + d) v = Math.max(v, s * (1 - (t - a) / d));
+  // The hook never quite settles: short random stutters while it plays.
+  if (t < 2.1 && hash(Math.floor(t * 14) + 3) > .8) v = Math.max(v, .3);
+  return v;
+}
+
+// ---------- sound (read by ../sfx.js) ----------
+const chord = (t, d, root, n, g = .032) => [{ t, k: 'pad', n, d, g }, { t, k: 'bass', n: root, d: Math.min(d, 1.4), g: .2 }];
+const arp = (t0, t1, n) => { const out = []; for (let t = t0, i = 0; t < t1 - .05; t += .3, i++) out.push({ t, k: 'pluck', n: n[i % n.length], g: .05, p: i % 2 ? .25 : -.25 }); return out; };
+const Am = [57, 60, 64], F = [53, 57, 60], C = [55, 60, 64], G = [55, 59, 62];
+window.SFX = [
+  // HOOK
+  { t: 0, k: 'drop' }, { t: 0, k: 'impact' }, { t: 0, k: 'glitch' }, { t: .1, k: 'glitch', p: .4 },
+  ...chord(0, 2.2, 33, [45, ...Am], .028),
+  { t: T.hype, k: 'impact' }, { t: T.hype, k: 'glitch', p: -.4 }, { t: T.is, k: 'stamp' }, { t: T.is, k: 'glitch', p: .4 },
+  ...[.45, .7, 1.6, 1.85].map(t => ({ t, k: 'glitch', v: .5, p: t > 1 ? -.5 : .5 })),
+  { t: 1.75, k: 'riser', d: .45 }, { t: 2.14, k: 'glitch' }, { t: 2.18, k: 'whoosh' }, { t: 2.3, k: 'thump' },
+  // ASK
+  ...chord(2.3, 1.25, 29, F), ...chord(3.55, 1.3, 31, G),
+  ...Array.from({ length: 8 }, (_, i) => ({ t: 2.3 + i * .3, k: 'tick', g: .06, p: i % 2 ? .3 : -.3 })),
+  { t: T.ready - .03, k: 'glitch', v: .6 }, { t: T.ready, k: 'thump' },
+  { t: T.newp, k: 'scan', d: .35, v: .7 }, { t: 4.42, k: 'pop' },
+  { t: T.morph, k: 'glitch' }, { t: T.morph + .02, k: 'whoosh' },
+  // BUILD — the beat comes in with the product
+  { k: 'beat', t: 5.0, end: 10.0, bpm: 100, v: .75 },
+  ...chord(5.0, .9, 33, Am), ...chord(5.9, .9, 29, F), ...chord(6.8, .9, 36, C), ...chord(7.7, .9, 31, G),
+  ...arp(5.0, 5.9, [69, 72, 76, 72]), ...arp(5.9, 6.8, [65, 69, 72, 69]), ...arp(6.8, 7.7, [67, 72, 76, 72]), ...arp(7.7, 8.6, [67, 71, 74, 71]),
+  ...Array.from({ length: PROMPT.length }, (_, i) => ({ t: T.type0 + (T.type1 - T.type0) * i / PROMPT.length, k: 'key' })).filter((_, i) => PROMPT[i] !== ' '),
+  { t: T.send, k: 'pop' },
+  ...FRAMEWORKS.map((_, i) => ({ t: T.badge0 + i * .2, k: 'blip', n: i + 2 })),
+  ...lineStarts.slice(1).map(c => ({ t: T.code0 + (T.code1 - T.code0) * c / CODE_LEN, k: 'tick', g: .05 })),
+  // SHIP
+  ...chord(8.6, .9, 33, Am), ...chord(9.5, .5, 29, F),
+  { t: T.scan, k: 'scan', d: .3 }, { t: T.valid, k: 'chime' }, { t: T.valid, k: 'stamp' },
+  ...[0, 1, 2].map(i => ({ t: T.valid + .2 + i * .1, k: 'blip', n: i + 4, v: .7 })),
+  { t: T.collapse, k: 'whoosh' }, ...FILES.map((_, i) => ({ t: T.collapse + .14 + i * .045 + .3, k: 'tick', g: .07 })),
+  { t: T.collapse + .05, k: 'riser', d: .4 }, { t: T.drop - .16, k: 'whoosh' },
+  { t: T.drop, k: 'drop' }, { t: T.drop, k: 'clunk' }, { t: T.drop, k: 'impact' }, { t: T.drop + .05, k: 'sparkle' },
+  ...Array.from({ length: UNITS }, (_, i) => ({ t: T.drop + .08 + i * .07, k: 'blip', n: 3 + i, v: .6 })),
+  // READY
+  ...chord(T.drop, 1.1, 36, [48, ...C]), ...chord(T.drop + 1.1, 1.05, 31, [43, ...G]),
+  ...arp(T.drop, T.drop + 2.1, [72, 76, 79, 76]),
+  { t: T.readyBack, k: 'whoosh', v: .6 }, { t: T.readyBack + .3, k: 'sparkle' },
+  { t: 11.75, k: 'riser', d: .4 },
+  // END
+  { t: T.end - .08, k: 'glitch' }, { t: T.end, k: 'hit' }, { t: T.end, k: 'drop' },
+  ...chord(T.end, 1.45, 33, [57, 59, 60, 64], .03), ...chord(T.end + 1.45, 1.4, 29, [53, 57, 60, 64], .03),
+  { t: T.word, k: 'sparkle' }, { t: 13.1, k: 'pop', v: .6 },
+];
+
+// ---------- particles ----------
+const SPARKS = Array.from({ length: 34 }, (_, i) => {
+  const side = i % 2 ? 1 : -1, a = (-.15 - hash(i + 3) * .9) * Math.PI;
+  return { x: 540 + side * (330 + hash(i + 9) * 70), vx: side * Math.abs(Math.cos(a)) * (300 + hash(i + 20) * 700), vy: Math.sin(a) * (500 + hash(i + 30) * 700), life: .35 + hash(i + 40) * .4 };
+});
+
+// =====================================================================
+window.render = function (t) {
+  // ---------------- camera ----------------
+  const kicks = [0, T.hype, T.is, T.drop, T.end].reduce((m, a) => Math.max(m, t >= a ? Math.exp(-(t - a) * 10) : 0), 0);
+  const amp = (t < 2.3 ? 5 : 1.2) + 34 * kicks;
+  const sx = noise(t * 26, 1) * amp, sy = noise(t * 26, 2) * amp;
+  let zoom = 1;
+  if (t < 2.3) zoom = 1.04 - .04 * easeOutCubic(prog(t, 0, .5)) + .03 * prog(t, .5, 2.3);
+  else if (t < T.morph) zoom = 1 + .05 * easeInOut(prog(t, 2.3, T.morph));
+  else if (t < T.end) zoom = 1 + .02 * Math.sin((t - T.morph) * .6);
+  else zoom = 1.06 - .06 * easeOutExpo(prog(t, T.end, T.end + .8));
+  style($('cam'), { transform: `translate(${sx}px,${sy}px) scale(${zoom})` });
+
+  const police = clamp(prog(t, 4.9, 5.4) - prog(t, 10.2, 10.9));
+  const dim = t < 2.3 ? .35 : t >= T.end ? .25 + .2 * (1 - prog(t, T.end, T.end + .6)) : .12;
+  drawCity(t, Math.sin(t * .35) * 70 + sx * .5, police, dim);
+
+  // ---------------- glitch + overlays ----------------
+  const gv = glitchAt(t), fr = Math.floor(t * 30);
+  if (gv > .01) {
+    $('glT').setAttribute('seed', fr % 97);
+    $('glT').setAttribute('baseFrequency', `0 ${(.02 + hash(fr) * .08).toFixed(3)}`);
+    $('glD').setAttribute('scale', (gv * (60 + 80 * hash(fr + 1))).toFixed(1));
+    $('glR').setAttribute('dx', (-gv * 22).toFixed(1));
+    $('glB').setAttribute('dx', (gv * 22).toFixed(1));
+    $('stage').style.filter = 'url(#gl)';
+  } else $('stage').style.filter = 'none';
+  style($('scan2'), { opacity: t < 2.3 ? .7 : .12 + gv * .6 });
+  style($('grain'), { backgroundPosition: `${Math.floor(hash(fr) * 256)}px ${Math.floor(hash(fr + 7) * 256)}px` });
+  const flashes = [[T.hype, '#ff7a1a', .22, 14], [T.is, '#ff7a1a', .16, 16], [T.valid, '#4ade80', .18, 10], [T.drop, '#ff9a4d', .13, 10], [T.end, '#ff7a1a', .3, 10]];
+  let fo = 0, fc = '#000';
+  for (const [a, c, s, k] of flashes) if (t >= a) { const v = s * Math.exp(-(t - a) * k); if (v > fo) { fo = v; fc = c; } }
+  style($('flash'), { background: fc, opacity: fo, mixBlendMode: 'screen' });
+  captions(t);
+
+  // ---------------- HOOK 0 – 2.42 ----------------
+  if (show($('hook'), t, 0, 2.42)) {
+    const out = easeInCubic(prog(t, 2.16, 2.42));
+    style($('hook'), { opacity: 1 - out, transform: `scale(${1 + out * .5})` });
+    const slam = (id, t0, from) => {
+      const el = $(id), p = prog(t, t0, t0 + .22), [r, c, m] = el.firstChild.children;
+      // Until its word is said, a line waits as an unlit neon tube, so the
+      // whole headline is readable from frame 0 and each word lights on cue.
+      const lit = t >= t0;
+      style(m, lit ? { color: '', textShadow: '', webkitTextStroke: '' } : { color: 'transparent', textShadow: 'none', webkitTextStroke: '3px rgba(255,150,80,.4)' });
+      const s = lit ? lerp(from, 1, easeOutBack(p, 1.3)) : 1;
+      const split = lit ? 18 * (1 - easeOutCubic(prog(t, t0, t0 + .4))) + 8 * Math.abs(noise(t * 30, 5 + t0)) * (t > 1.5 ? 1.6 : 1) : 0;
+      style(el, { opacity: 1, transform: `scale(${s})` });
+      style(r, { transform: `translateX(${-split}px)`, opacity: lit ? .8 : 0 }); style(c, { transform: `translateX(${split}px)`, opacity: lit ? .8 : 0 });
+    };
+    // Frame 0 is already mid-hit: no fade-in, the type is there and shaking.
+    slam('g6', -.06, 1.2); slam('hype', T.hype, 1.35); slam('ishere', T.is, 1.3);
+  }
+
+  // ---------------- STATUS PANEL ----------------
+  const panel = $('panel');
+  const isReady = t >= T.readyBack;
+  if (t < T.morph + .25 || (t >= T.readyBack - .05 && t < T.end + .12)) {
+    panel.style.display = 'block';
+    let y, sc, op = 1;
+    if (!isReady) {
+      const m = easeInOut(prog(t, 2.2, 2.75));
+      y = lerp(985, 610, m); sc = lerp(.9, 1.04, m);
+      // In the hook it flickers like a bad connection; it steadies once asked about.
+      const on = t < .12 ? 0 : t < 2.3 ? (hash(Math.floor(t * 24) + 11) > (t < .9 ? .45 : .14) ? 1 : .15) : 1;
+      op = on * (t < 2.3 ? .92 : 1);
+      const ex = easeInCubic(prog(t, T.morph - .02, T.morph + .14));
+      y -= ex * 140; sc *= 1 - ex * .15; op *= 1 - ex;
+    } else {
+      const e = easeOutCubic(prog(t, T.readyBack, T.readyBack + .4)), ex = easeInCubic(prog(t, T.end - .1, T.end + .12));
+      y = lerp(110, 190, e); sc = 1 + ex * .2; op = e * (1 - ex);
+    }
+    style(panel, { transform: `translateY(${y}px) scale(${sc})`, opacity: op,
+      boxShadow: isReady ? '0 0 70px rgba(74,222,128,.25),0 40px 120px rgba(0,0,0,.65)' : '' });
+    const blink = Math.floor(t * 4) % 2;
+    style($('pLed'), isReady ? { background: '#4ade80', boxShadow: '0 0 16px #4ade80' }
+      : { background: blink ? '#ff4d4f' : '#5a1c1d', boxShadow: blink ? '0 0 16px #ff4d4f' : 'none' });
+    $('pState').textContent = isReady ? 'READY' : 'NOT READY';
+    style($('pState'), isReady ? { color: '#052e16', background: '#4ade80' } : { color: '#ff8a8c', background: 'rgba(255,77,79,.14)' });
+    const q = isReady ? .96 : .25 + .45 * easeOutCubic(prog(t, .3, 2.3)) + .26 * easeOutBack(prog(t, T.newp, T.newp + .35), 1.5);
+    style($('qBar'), { width: `${q * 100}%` });
+    $('polVal').innerHTML = isReady ? '<span class="green">✓ police_radar</span>'
+      : `<span class="red">✗ missing</span>${t >= 4.42 ? '<span id="addChip">+ Add</span>' : ''}`;
+    $('scrVal').innerHTML = isReady ? '<span class="green">✓ validated</span>' : '<span class="red">✗ not ready</span>';
+    const hl = !isReady && t >= 4.42 ? .5 + .5 * Math.sin((t - 4.42) * 14) : 0;
+    style($('rPolice'), { background: hl ? `rgba(249,115,22,${.08 + .1 * hl})` : 'transparent', boxShadow: hl ? `inset 0 0 0 2px rgba(249,115,22,${.4 + .4 * hl})` : 'none' });
+    if ($('addChip')) style($('addChip'), { transform: `scale(${lerp(.4, 1, easeOutBack(prog(t, 4.42, 4.6), 2))})` });
+  } else panel.style.display = 'none';
+
+  // ---------------- READY? (neon sign turning on) ----------------
+  if (show($('ready'), t, 2.3, T.morph + .2)) {
+    const r = $('ready'), lit = t >= T.ready && (t > T.ready + .32 || hash(Math.floor(t * 40)) > .35);
+    const ex = easeInCubic(prog(t, T.morph - .06, T.morph + .1)), inn = easeOutCubic(prog(t, 2.3, 2.6));
+    r.className = 'abs center display' + (lit ? ' neon' : '');
+    style(r, { color: lit ? '' : 'transparent', webkitTextStroke: lit ? '0' : '3px rgba(255,140,60,.22)', opacity: inn * (1 - ex),
+      transform: `translateY(${(1 - inn) * -40 - ex * 80}px) scale(${1 + (t >= T.ready ? .06 * Math.exp(-(t - T.ready) * 8) : 0)})` });
+  }
+
+  // ---------------- BUILD 4.78 – collapse ----------------
+  if (show($('build'), t, T.morph, T.collapse + .5)) {
+    // The prompt box grows out of the panel's "Police job" row.
+    const m = easeOutCubic(prog(t, T.morph + .02, T.morph + .36));
+    const promptIn = clamp(m * 1.4);
+    style($('prompt'), { opacity: promptIn, transform: `translateY(${(1 - m) * 560}px) scale(${lerp(.55, 1, m)})` });
+    const n = Math.round(PROMPT.length * prog(t, T.type0, T.type1));
+    const caret = t < T.send && (t < T.type1 || Math.floor(t * 3.3) % 2 === 0);
+    $('pText').innerHTML = t < T.type0
+      ? `<span class="caret" style="margin:0 6px 0 0;opacity:${Math.floor(t * 3.3) % 2}"></span><span class="ph">Describe your script…</span>`
+      : esc(PROMPT.slice(0, n)) + (caret ? '<span class="caret"></span>' : '');
+    const pr = t < T.send ? 0 : t < T.send + .07 ? prog(t, T.send, T.send + .07) : 1 - easeOutBack(prog(t, T.send + .07, T.send + .4), 2.4);
+    const glow = t > T.type1 ? .5 + .5 * Math.sin((t - T.type1) * 16) : 0;
+    style($('send'), { transform: `scale(${1 - .14 * pr})`, boxShadow: `0 0 ${18 + glow * 40}px rgba(255,122,26,${.3 + glow * .5})` });
+    const rb = $('send').getBoundingClientRect(), rp = prog(t, T.send, T.send + .45);
+    style($('sendRing'), { left: rb.left - 8 + 'px', top: rb.top - 8 + 'px', width: rb.width + 16 + 'px', height: rb.height + 16 + 'px',
+      opacity: rp > 0 && rp < 1 ? 1 - rp : 0, transform: `scale(${1 + rp * 1.5})` });
+
+    // Framework badges: dark until the VO names RPForge, then light in turn;
+    // QBCore (this build's framework) stays selected.
+    const bIn = easeOutCubic(prog(t, T.morph + .2, T.morph + .5));
+    style($('badges'), { opacity: bIn, transform: `translateY(${(1 - bIn) * 30}px)` });
+    FRAMEWORKS.forEach((_, i) => {
+      const a = T.badge0 + i * .2, p = prog(t, a, a + .25), on = t >= a, sel = i === 0 && t >= T.badge0 + .95;
+      const flare = on ? Math.exp(-(t - a) * 6) : 0;
+      style($('b' + i), {
+        color: sel ? '#1c0a02' : on ? '#ffe2c8' : '#5d5d70',
+        background: sel ? 'linear-gradient(135deg,#fdba74,#f97316)' : 'rgba(8,9,16,.7)',
+        borderColor: on ? `rgba(255,138,61,${.65 + .35 * flare})` : 'rgba(255,255,255,.12)',
+        boxShadow: on ? `0 0 ${16 + 40 * flare}px rgba(255,122,26,${.35 + .5 * flare}),inset 0 0 18px rgba(255,122,26,${.15 + .3 * flare})` : 'none',
+        transform: `scale(${on ? lerp(1.25, 1, easeOutBack(p, 2)) : 1})`,
+      });
+      $('b' + i).innerHTML = (sel ? '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1c0a02" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : '') + `<span>${FRAMEWORKS[i]}</span>`;
+    });
+
+    // Code window: rises under the prompt, streams, scrolls with the cursor.
+    const ci = easeOutCubic(prog(t, T.morph + .25, T.morph + .65));
+    const nC = codeChars(t), line = lineOfChar(nC);
+    const lineLen = (lineStarts[line + 1] ?? CODE_LEN + 1) - lineStarts[line] - 1;
+    const frac = line + clamp((nC - lineStarts[line]) / Math.max(1, lineLen));
+    const scroll = Math.max(0, frac - (VIS - 3)) * LH;
+    style($('cScroll'), { transform: `translateY(${-scroll}px)` });
+    $('cTxt').innerHTML = codeHTML(nC) + (t >= T.code0 - .1 && t < T.code1 + .05 ? '<span class="caret" style="height:28px;width:12px;vertical-align:-6px"></span>' : '');
+    const st = t < T.code0 ? ['#6b6f86', 'waiting'] : t < T.code1 ? ['#fb923c', 'writing…'] : t < T.valid ? ['#fbbf24', 'checking…'] : ['#4ade80', 'validated'];
+    $('cStatus').innerHTML = `<span class="led" style="width:13px;height:13px;background:${st[0]};box-shadow:0 0 10px ${st[0]}"></span><span style="color:${st[0]}">${st[1]}</span>`;
+
+    // Scanner sweeps the code, then VALIDATED lands on the VO word.
+    const sp = prog(t, T.scan, T.valid);
+    style($('scan'), { display: sp > 0 && sp < 1 ? 'block' : 'none', top: `${lerp(-130, 604, easeInOut(sp))}px` });
+    const vp = prog(t, T.valid, T.valid + .22);
+    style($('stamp'), { opacity: t < T.valid ? 0 : clamp(vp * 3), transform: `scale(${lerp(1.7, 1, easeOutBack(vp, 1.6))}) rotate(${lerp(-10, -4, easeOutCubic(vp))}deg)` });
+    [0, 1, 2].forEach(i => { const a = T.valid + .2 + i * .1, p = prog(t, a, a + .18);
+      style($('ck' + i), { opacity: clamp(p * 2), transform: `translateY(${(1 - easeOutBack(p, 2)) * 24}px)` }); });
+    const greenWash = t >= T.valid ? Math.exp(-(t - T.valid) * 4) : 0;
+    style($('code'), { borderColor: t >= T.valid ? `rgba(74,222,128,${.35 + .5 * greenWash})` : '',
+      boxShadow: t >= T.valid ? `0 0 ${30 + 60 * greenWash}px rgba(74,222,128,${.2 + .4 * greenWash}),0 40px 120px rgba(0,0,0,.65)` : '' });
+
+    // Collapse: the code window shrinks into the spot where the folder appears;
+    // the prompt and badges clear out of its way.
+    const cp = easeInCubic(prog(t, T.collapse, T.collapse + .26));
+    style($('code'), { opacity: ci * (1 - cp * cp), transform: `translateY(${(1 - ci) * 120 - cp * (911 - FOLDER_CY)}px) scale(${1 - cp * .8})` });
+    const clr = easeInCubic(prog(t, T.collapse, T.collapse + .2));
+    for (const [id, o] of [['prompt', promptIn], ['badges', bIn]]) style($(id), { opacity: o * (1 - clr), filter: clr > 0 ? `blur(${clr * 10}px)` : 'none' });
+    $('prompt').style.transform += ` translateY(${-clr * 80}px)`;
+  }
+
+  // ---------------- SHIP: folder → rack ----------------
+  if (show($('ship'), t, T.collapse, T.end + .15)) {
+    const ex = easeInCubic(prog(t, T.end - .1, T.end + .15));
+    const ri = easeOutCubic(prog(t, T.collapse + .12, T.collapse + .5));
+    style($('rack'), { transform: `translateY(${(1 - ri) * 1300 + ex * 300}px) scale(${1 + ex * .15})`, opacity: 1 - ex });
+    const landed = t >= T.drop;
+    style($('slotEmpty'), { display: landed ? 'none' : 'inline' });
+    style($('slotFull'), { display: landed ? 'flex' : 'none', opacity: clamp(prog(t, T.drop, T.drop + .12) * 2) });
+    const slotGlow = landed ? Math.exp(-(t - T.drop) * 3) : .5 + .5 * Math.sin(t * 9);
+    style($('slot'), { borderStyle: landed ? 'solid' : 'dashed', borderColor: landed ? `rgba(74,222,128,${.5 + .5 * slotGlow})` : `rgba(255,138,61,${.4 + .4 * slotGlow})`,
+      background: landed ? '#0c1a12' : '#06070d', boxShadow: landed ? `0 0 ${20 + 50 * slotGlow}px rgba(74,222,128,${.3 + .5 * slotGlow})` : `inset 0 0 26px rgba(255,120,30,${.15 + .2 * slotGlow})` });
+    // LEDs: amber idle; on the drop they go green from the top down, then twinkle.
+    LEDS.forEach(([b, u], i) => {
+      const green = landed && t >= T.drop + .08 + u * .07;
+      const tw = hash(i * 3.3 + Math.floor(t * 7)) > .3;
+      const c = green ? (tw ? '#4ade80' : '#166534') : (tw && hash(i + Math.floor(t * 3)) > .5 ? '#f59e0b' : '#3b2a12');
+      style(b, { background: c, boxShadow: c === '#4ade80' || c === '#f59e0b' ? `0 0 10px ${c}` : 'none' });
+    });
+
+    // The folder: pops out of the collapsing code, files fly in, it drops.
+    const f = $('folder'), fo = easeOutBack(prog(t, T.collapse + .16, T.collapse + .36), 1.8);
+    let fy = FOLDER_CY - FOLDER_H / 2, fs = fo, fop = clamp(fo * 3);
+    const lift = easeOutCubic(prog(t, T.drop - .28, T.drop - .15));
+    const fall = easeInCubic(prog(t, T.drop - .15, T.drop));
+    fy += -36 * lift * (1 - fall) + fall * (SLOT_CY - FOLDER_CY);
+    fs *= lerp(1, .32, fall);
+    if (landed) fop = 0;
+    style(f, { display: t < T.collapse + .16 ? 'none' : 'block', opacity: fop, transform: `translateY(${fy}px) scale(${fs}) rotate(${lerp(0, -3, lift) * (1 - fall)}deg)` });
+    style(f.querySelector('.lbl'), { opacity: 1 - fall * 2 });
+    const open = clamp(prog(t, T.collapse + .26, T.collapse + .34) - prog(t, T.drop - .3, T.drop - .22));
+    $('fFront').setAttribute('transform', `translate(0 ${open * 34}) scale(1 ${1 - open * .14})`);
+    FILES.forEach((_, i) => {
+      // Each file bursts out of the shrinking window, then dives into the folder.
+      const a = T.collapse + .14 + i * .045, p = prog(t, a, a + .32);
+      const [bx, by] = [[-330, -60], [300, -110], [-260, 140], [330, 120], [0, 250]][i];
+      const out = easeOutCubic(clamp(p / .45)), dive = easeInCubic(clamp((p - .45) / .55));
+      const x = 440 + bx * out * (1 - dive), y = FOLDER_CY - 20 + by * out * (1 - dive);
+      style($('fc' + i), { display: p > 0 && p < 1 ? 'block' : 'none', opacity: 1 - dive * .6,
+        transform: `translate(${x}px,${y}px) scale(${lerp(.5, 1, out) * lerp(1, .2, dive)}) rotate(${(1 - dive) * (i % 2 ? 7 : -7)}deg)` });
+    });
+    // Sparks off the rack on impact.
+    SPARKS.forEach((s, i) => {
+      const dt = t - T.drop, el = $('sp' + i);
+      if (dt < 0 || dt > s.life) { el.style.display = 'none'; return; }
+      const x = s.x + s.vx * dt, y = SLOT_CY + s.vy * dt + 1400 * dt * dt;
+      const ang = Math.atan2(s.vy + 2800 * dt, s.vx) * 180 / Math.PI;
+      style(el, { display: 'block', opacity: 1 - dt / s.life, transform: `translate(${x}px,${y}px) rotate(${ang}deg)` });
+    });
+  }
+
+  // ---------------- END ----------------
+  if (show($('end'), t, T.end, 99)) {
+    const l = prog(t, T.end, T.end + .45);
+    // The mark powers on like a neon sign: two blinks, then steady with a slow breath.
+    const blinkOn = t > T.end + .3 || [0, .08, .16].some(o => t >= T.end + o && t < T.end + o + .05);
+    const breath = .5 + .5 * Math.sin((t - T.end) * 3.2);
+    style($('rays'), { opacity: easeOutCubic(prog(t, T.end + .2, T.end + 1)), transform: `rotate(${(t - T.end) * 6}deg)` });
+    style($('endGlow'), { opacity: (blinkOn ? 1 : .3) * (.8 + .2 * breath) });
+    style($('mark'), { opacity: blinkOn ? clamp(l * 2.5) : .15, transform: `scale(${lerp(.6, 1, easeOutBack(l, 1.5))})`,
+      filter: `drop-shadow(0 0 ${14 + 10 * breath}px rgba(255,130,40,.85)) drop-shadow(0 0 ${50 + 30 * breath}px rgba(255,90,10,.5))` });
+    // The wordmark is this line's caption: it lands on the spoken word.
+    const wp = prog(t, T.word - .04, T.word + .26), saying = t >= T.word && t < we(4, 0) + .1;
+    style($('word'), { opacity: clamp(wp * 3), transform: `scale(${lerp(1.5, 1, easeOutBack(wp, 1.4))})`, letterSpacing: `${lerp(.1, -.035, easeOutExpo(wp))}em`,
+      filter: `drop-shadow(0 0 ${saying ? 26 : 12}px rgba(255,120,30,${saying ? .7 : .35}))` });
+    [['tag', 13.0], ['fws', 13.12], ['cta', 13.25], ['xh', 13.42], ['disc', 13.6]].forEach(([id, a]) => {
+      const p = easeOutCubic(prog(t, a, a + .35));
+      style($(id), { opacity: p, transform: `translateY(${(1 - p) * 40}px)` });
+    });
+    const c = prog(t, 13.25, 13.6), pulse = t > 13.7 ? .5 + .5 * Math.sin((t - 13.7) * 5) : 0;
+    style($('cta').firstElementChild, { transform: `scale(${t < 13.25 ? .5 : lerp(.6, 1, easeOutBack(c, 2)) * (1 + pulse * .03)})`,
+      boxShadow: `0 0 ${30 + pulse * 50}px rgba(255,122,26,${.4 + pulse * .35})` });
+  }
+};
+</script>

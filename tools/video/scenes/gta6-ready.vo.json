@@ -1,0 +1,11 @@
+{
+  "voice": "af_heart",
+  "speed": 1.0,
+  "lines": [
+    {"at": 0.05, "text": "GTA 6 hype is everywhere."},
+    {"at": 2.35, "text": "Is your FiveM server ready for new players?"},
+    {"at": 5.0, "text": "Describe the script you need, and RPForge writes it."},
+    {"at": 8.55, "text": "Validated and ready to drop in."},
+    {"at": 12.25, "text": "RPForge."}
+  ]
+}
