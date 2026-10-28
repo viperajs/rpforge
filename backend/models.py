@@ -321,6 +321,11 @@ class Generation(Base):
     # added by _migrate_generation_images). They cost no extra credits; the
     # count sits next to token_usage so /admin/costs can price image builds.
     image_count = Column(Integer, default=0, nullable=False)
+    # Why a generation delivered nothing (2026-10-28, _migrate_generation_failure):
+    # "<category>: <text>" (main._failure_record), NULL on a delivered one and on
+    # rows from before. Until then the reason was only in the chat and the logs,
+    # and Admin → Generations showed "Failed" alone.
+    failure = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -576,6 +581,7 @@ def create_tables():
     _migrate_trial_credits(engine)
     _migrate_admin_audit(engine)
     _migrate_generation_images(engine)
+    _migrate_generation_failure(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
     _migrate_subscriptions(engine)
@@ -692,6 +698,20 @@ def _migrate_generation_images(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0"))
+
+
+def _migrate_generation_failure(target_engine):
+    """Additive migration (2026-10-28): `failure` on a pre-existing generations
+    table. Added only if absent, so safe to re-run; older rows read NULL."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    if "failure" in [c["name"] for c in inspector.get_columns("generations")]:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE generations ADD COLUMN failure TEXT"))
 
 
 def _migrate_admin_audit(target_engine):

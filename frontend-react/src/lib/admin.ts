@@ -203,6 +203,8 @@ export interface AdminGenerationRow {
   model: string | null;
   framework: string | null;
   status: 'ok' | 'failed';
+  /** Why a failed one delivered nothing ("<category>: <reason>"); null otherwise. */
+  failure: string | null;
   retried: boolean;
   credits_charged: number;
   api_cost_eur: number;

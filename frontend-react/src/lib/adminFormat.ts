@@ -94,3 +94,31 @@ export const GENERATION_KIND_FILTERS: { value: string; label: string }[] = [
 export function changesOwnBalance(targetId: number, meId: number | null | undefined): boolean {
   return meId !== null && meId !== undefined && targetId === meId;
 }
+
+const FAILURE_LABELS: Record<string, string> = {
+  truncated: 'Cut off',
+  incomplete: 'Incomplete',
+  refusal: 'Refused',
+  lua_compile: 'Lua error',
+  screenshot_names: 'Copied name',
+  validation: 'Validation',
+  fix_not_applied: 'Fix failed',
+  fix_no_change: 'Nothing to fix',
+  unusable: 'Unusable',
+  no_result: 'No result',
+  cancelled: 'Cancelled',
+};
+
+/** Admin → Generations: why a failed generation delivered nothing.
+ * `failure` is "<category>: <reason>" (main._failure_record), a crash's
+ * category "error:<ExceptionClass>"; null on delivered rows and on rows from
+ * before 2026-10-28, which never stored one. */
+export function failureParts(failure: string | null | undefined): { label: string; reason: string } | null {
+  if (!failure) return null;
+  const at = failure.indexOf(': ');
+  if (at < 0) return { label: 'Failed', reason: failure };
+  const category = failure.slice(0, at);
+  const reason = failure.slice(at + 2);
+  if (category.startsWith('error:')) return { label: `Crash (${category.slice(6)})`, reason };
+  return { label: FAILURE_LABELS[category] ?? category, reason };
+}

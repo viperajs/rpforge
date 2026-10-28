@@ -2020,6 +2020,9 @@ class PlanOutcomeTest(ChatEndpointBase):
         # It cost a real call, so it is one of the free plans.
         self.assertEqual(self._status()["used_this_hour"], 1)
         self.assertEqual(self.reload_user().credits, 5)
+        # Admin → Generations says why (generations.failure, 2026-10-28).
+        gen = self.db.query(Generation).filter_by(type=chat_store.PLAN_GENERATION_TYPE).one()
+        self.assertTrue(gen.failure.startswith("truncated: the plan got too long"), gen.failure)
 
     def test_a_revision_gets_room_for_the_plan_it_rewrites(self):
         long_plan = "Framework: QBCore. A drug lab with 3 stations.\n" + "- a station rule\n" * 900
@@ -2043,6 +2046,8 @@ class PlanOutcomeTest(ChatEndpointBase):
         self.assertEqual(ev[-1]["type"], "error")
         self.assertIn("declined", ev[-1]["message"])
         self.assertIsNone(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)))
+        gen = self.db.query(Generation).filter_by(type=chat_store.PLAN_GENERATION_TYPE).one()
+        self.assertTrue(gen.failure.startswith("refusal: "), gen.failure)
         r = self.send(action="build", model="standard")
         self.assertEqual(r.status_code, 400)                  # nothing to build from
         self.assertEqual(self.reload_user().credits, 5)
@@ -2074,6 +2079,8 @@ class PlanOutcomeTest(ChatEndpointBase):
                 note = thread[-1]["content"]
                 self.assertIn("cancelled", note)
                 self.assertIn("Plans are free", note)
+                gen = self.db.query(Generation).filter_by(type=chat_store.PLAN_GENERATION_TYPE).one()
+                self.assertEqual(gen.failure, "cancelled: the client left before the plan was written")
                 self.assertIn("counts toward today's free plans", note)   # the call was paid
                 self.assertEqual(self._status()["used_this_hour"], 1)
                 self.assertEqual(self.reload_user().credits, 5)

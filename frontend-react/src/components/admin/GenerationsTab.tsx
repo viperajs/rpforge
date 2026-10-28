@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
+import { eur, failureParts, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -14,6 +14,20 @@ export function Outcome({ status, retried }: { status: 'ok' | 'failed'; retried:
   if (status === 'failed') return <span className="status-pill is-bad"><Icon name="close" /> Failed</span>;
   if (retried) return <span className="status-pill is-warn"><Icon name="history" /> After retry</span>;
   return <span className="status-pill is-ok"><Icon name="check" /> First try</span>;
+}
+
+/** Why a failed generation delivered nothing, on a line of its own under its
+ * row (the table has no room for it in a column): the category, then the
+ * reason — its start when it is long, the whole of it on hover. */
+function FailureReason({ failure }: { failure: string | null }) {
+  const parts = failureParts(failure);
+  if (!parts) return null;
+  const short = parts.reason.length > 300 ? `${parts.reason.slice(0, 299)}…` : parts.reason;
+  return (
+    <div className="sub" style={{ overflowWrap: 'anywhere' }} title={parts.reason}>
+      <span className="cell-strong">Why it failed: {parts.label}</span> · {short}
+    </div>
+  );
 }
 
 /** Admin → Generations: the newest first, searchable by email, account id
@@ -76,14 +90,15 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                 <th>What</th>
                 <th>Tier</th>
                 <th>Framework</th>
-                <th><span>Outcome <Hint text="First try: delivered as written. After retry: the one automatic correction fixed it. Failed: nothing delivered, nothing charged." /></span></th>
+                <th><span>Outcome <Hint text="First try: delivered as written. After retry: the one automatic correction fixed it. Failed: nothing delivered, nothing charged — why is on the line under the row (rows from before 28 Oct 2026 have none)." /></span></th>
                 <th className="num"><span>Credits <Hint text="Credits charged. Failed runs and free plans are 0." /></span></th>
                 <th className="num"><span>API cost <Hint text="What Anthropic billed for this generation's calls, in euros." /></span></th>
               </tr>
             </thead>
             <tbody>
               {list.items.map((g) => (
-                <tr key={g.id}>
+                <Fragment key={g.id}>
+                <tr className={g.failure ? 'has-note' : undefined}>
                   <td className="whitespace-nowrap">{formatShortDate(g.created_at)}</td>
                   <td>
                     <button type="button" className="cell-link" onClick={() => setText(`user:${g.user_id}`)}
@@ -100,6 +115,13 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                   <td className="num">{g.credits_charged}</td>
                   <td className="num">{eur(g.api_cost_eur)}</td>
                 </tr>
+                {g.failure && (
+                  <tr className="row-note">
+                    <td />
+                    <td colSpan={7}><FailureReason failure={g.failure} /></td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
