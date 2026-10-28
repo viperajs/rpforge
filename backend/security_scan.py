@@ -1266,6 +1266,17 @@ class _Analysis:
             return self._origin_of(inner)
         return "other"
 
+    def _is_source_alias(self, value: Node) -> bool:
+        """`source`, a copy of it, or it as a number (`tonumber(source)`,
+        `math.floor(source)`: the Qbox profile asks for a number) — the caller's
+        id, as _origin_of reads it. Never a player object looked up by it."""
+        while value.kind == "Paren":
+            value = value.expr
+        if value.kind == "Name":
+            return value.name in self.source_aliases
+        return (value.kind == "Call" and final_name(value) in ("tonumber", "floor") and bool(value.args)
+                and self._is_source_alias(value.args[0]))
+
     def _assign(self, names: "list[str]", values: "list[Node]") -> None:
         for i, name in enumerate(names):
             value = values[i] if i < len(values) else (values[-1] if values and is_call(values[-1]) else None)
@@ -1273,7 +1284,7 @@ class _Analysis:
                 if name not in self.client_args:
                     self.tainted.discard(name)
                 continue
-            if value.kind == "Name" and value.name in self.source_aliases:
+            if self._is_source_alias(value):
                 self.source_aliases.add(name)
             if i == 0 and value.kind == "Call" and value.func.kind == "Name" \
                     and value.func.name in self.ctx.functions:
@@ -1611,7 +1622,7 @@ def _handler_findings(a: _Analysis, location_bound: bool, qb_inventory: bool = T
         elif cat == "remove_money" and is_tainted(amount) and "checked" not in flags(amount):
             if "bounded" in flags(amount) and _own_or_managed(s) and _moves_money(s, a.sinks, tainted):
                 pass   # deposit / withdrawal / transfer: the player picks how much of their own money moves
-            elif _purely_client(amount, tainted):
+            elif _purely_client(amount, tainted, s.get("defs")):
                 out.append(_finding("client-trusted-value", fname, s["line"],
                                     f"{h.label} charges a client-supplied price via {s['name']} — the "
                                     "client decides what it pays (0 or negative).", "critical"))
@@ -2002,15 +2013,34 @@ def _player_helper_param(fn: Node) -> Optional[int]:
     return found.pop() if len(found) == 1 else None
 
 
-def _purely_client(e: Node, tainted: "set[str]") -> bool:
+def _purely_client(e: Node, tainted: "set[str]", defs: "Optional[dict[str, Node]]" = None,
+                   depth: int = 0) -> bool:
     """True when every value in `e` is client data or a literal — no server
-    price/config takes part (`price`, `price * 1`), unlike `entry.price * count`."""
+    price/config takes part (`price`, `price * 1`), unlike `entry.price * count`.
+    A local is judged by its last assignment (`local total = entry.price *
+    count`, as _earned follows them): a tainted local only says that some
+    client value went into it. In an assignment a call's own name is not data
+    (`tonumber(price)` is the client's price), only its arguments are."""
     for n in walk(e):
         if n.kind == "Name" and n.name not in tainted:
+            return False
+        if n.kind == "Name" and defs and depth < 3 and n.name in defs \
+                and not _purely_client_value(defs[n.name], tainted, defs, depth + 1):
             return False
         if n.kind == "Index" and not (names_in(n.obj) & tainted):
             return False
     return True
+
+
+def _purely_client_value(e: Node, tainted: "set[str]", defs: "dict[str, Node]", depth: int) -> bool:
+    """_purely_client for a local's assigned value, where a call's callee
+    (`tonumber`, `math.floor`, `exports.qbx_core:GetPlayer`) is skipped and only
+    what is passed to it counts."""
+    if e.kind in ("Call", "Method"):
+        return all(_purely_client_value(a, tainted, defs, depth) for a in e.args)
+    if e.kind in ("BinOp", "UnOp", "Paren"):
+        return all(_purely_client_value(c, tainted, defs, depth) for c in lua_ast.iter_children(e))
+    return _purely_client(e, tainted, defs, depth)
 
 
 _REMOVAL_CATEGORIES = ("remove_item", "remove_money")
