@@ -117,6 +117,9 @@ _PCALL_ASSIGN_RE = re.compile(r"\s*local\s+(\w+(?:\s*,\s*\w+)+)\s*=\s*pcall\s*\(
 # is still that handler's payout.
 _FUNCTION_DEF_RE = re.compile(r"(?:local\s+)?function\s+[\w.:]+\s*\(")
 _PCALL_FUNCTION_RE = re.compile(r"pcall\s*\(\s*function\b")
+# An `if`/`elseif` whose condition may run over several lines, until `then`.
+_CONDITION_START_RE = re.compile(r"\s*(?:if|elseif)\b")
+_THEN_RE = re.compile(r"\bthen\b")
 _REMOVE_CALL_RE = re.compile(
     r"\b(?:Remove(?:Item|Money)|remove(?:InventoryItem|Money|AccountMoney))\s*\("
 )
@@ -474,9 +477,12 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     AddMoney/AddItem in the same handler, lets two racing requests both get
     paid. Returns ``[(remove_line, add_line), …]`` (1-indexed).
 
-    A removal counts as checked when the call sits inside an ``if`` on the
-    same line, or its result is captured (``local ok = …Remove…``) and that
-    variable appears in an ``if`` before the Add. A removal wrapped in
+    A removal counts as checked when the call sits inside an ``if`` or
+    ``elseif`` condition — on the same line or on a later line of a condition
+    that runs over several (``if player and offer`` / ``and …RemoveItem(…)
+    then``, as official qbx_drugs writes it) — or its result is captured
+    (``local ok = …Remove…``) and that variable appears in an ``if`` before the
+    Add. A removal wrapped in
     ``pcall`` — ``local ok, removed = pcall(function() return …Remove… end)``
     or ``local ok, removed = pcall(…Remove…, …)`` — is captured in the last
     variable (pcall's first result only says the call did not error).
@@ -492,8 +498,14 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     pending = None  # {"line": int, "var": Optional[str]} — unchecked removal
     balance_gated = False  # an `if` on a balance/count seen in this handler
     pcall_var = None  # result variable of an open `= pcall(function() ...`
+    in_condition = False  # inside an `if`/`elseif` condition that has no `then` yet
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
+        continues_condition = in_condition
+        if in_condition:
+            in_condition = not _THEN_RE.search(line)
+        elif _CONDITION_START_RE.match(line) and not _THEN_RE.search(line):
+            in_condition = True
 
         # A new handler — or a new top-level function: a removal in one helper
         # is never followed by an add in the next one.
@@ -522,8 +534,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
             pending = None
 
         if _REMOVE_CALL_RE.search(line):
-            if re.search(r"\bif\b[^\n]*(?:Remove|remove)", line):
-                pending = None  # inline 'if …Remove…(…) then' — checked
+            if continues_condition or re.search(r"\b(?:if|elseif)\b[^\n]*(?:Remove|remove)", line):
+                pending = None  # inline 'if …Remove…(…) then', or a later line of its condition — checked
             elif balance_gated and _UNCHECKABLE_REMOVE_RE.search(line):
                 pending = None  # ESX: returns nothing, gated on the balance read
             elif pcall_var and re.match(r"\s*return\b", line):

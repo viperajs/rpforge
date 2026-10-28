@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts } from '../src/lib/adminFormat.ts';
+import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -77,4 +77,25 @@ test("tierSubParts: the Tier cell's model, price and screenshots come as parts i
   assert.deepEqual(tierSubParts({ model: 'claude-sonnet-5-5', credits: 1, credits_label: '1–2 credits', images: 0 }),
     ['claude-sonnet-5-5', '1–2 credits']);
   assert.deepEqual(tierSubParts({ model: 'claude-opus-4-8', credits: 4 }), ['claude-opus-4-8', '4 credits']);
+});
+
+test('failureParts: a failed row names its category and keeps the reason', () => {
+  // generations.failure is "<category>: <reason>" (main._failure_record).
+  assert.deepEqual(failureParts('validation: the generated code failed validation — client.lua: use X.'),
+    { label: 'Validation', reason: 'the generated code failed validation — client.lua: use X.' });
+  assert.deepEqual(failureParts('cancelled: the client left before the plan was written'),
+    { label: 'Cancelled', reason: 'the client left before the plan was written' });
+  assert.deepEqual(failureParts('lua_compile: x'), { label: 'Lua error', reason: 'x' });
+});
+
+test('failureParts: a crash names its exception class', () => {
+  assert.deepEqual(failureParts('error:APIStatusError: Overloaded: try again'),
+    { label: 'Crash (APIStatusError)', reason: 'Overloaded: try again' });
+});
+
+test('failureParts: an unknown category reads as itself, rows from before say nothing', () => {
+  assert.deepEqual(failureParts('quota: over'), { label: 'quota', reason: 'over' });
+  assert.deepEqual(failureParts('no category here'), { label: 'Failed', reason: 'no category here' });
+  assert.equal(failureParts(null), null);
+  assert.equal(failureParts(''), null);
 });

@@ -158,6 +158,78 @@ RegisterNetEvent('shop:buy', function(item, count)
 end)""")
         self.assertEqual([r for r in rules(files) if r[1] in ("critical", "high")], [])
 
+    def test_server_price_times_count_in_a_local_is_clean(self):
+        # Every Qbox shop build on 2026-10-28 (Standard, Advanced, RPForge 2.0)
+        # wrote the total into a local first, and got a critical "client-
+        # supplied price" for it: a correction retry on every one.
+        for lookup in ("findItem(name)", "Config.Items[name]"):
+            with self.subTest(lookup=lookup):
+                files = resource(f"""local function findItem(name)
+    for i = 1, #Config.Items do
+        if Config.Items[i].name == name then return Config.Items[i] end
+    end
+end
+lib.callback.register('shop:buy', function(source, name, qty)
+    local src = source
+    if type(name) ~= 'string' or type(qty) ~= 'number' or qty % 1 ~= 0 or qty < 1 or qty > 10 then
+        return false
+    end
+    local item = {lookup}
+    if not item then return false end
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player then return false end
+    local total = item.price * qty
+    if (player.PlayerData.money.cash or 0) < total then return false end
+    if not exports.ox_inventory:CanCarryItem(src, item.name, qty) then return false end
+    if not exports.qbx_core:RemoveMoney(src, 'cash', total, 'shop') then return false end
+    exports.ox_inventory:AddItem(src, item.name, qty)
+    return true
+end)""")
+                self.assertEqual([r for r in rules(files, "Qbox") if r[1] in ("critical", "high")], [])
+
+    def test_source_as_a_number_is_still_the_caller(self):
+        # The Qbox profile says to pass source as a number, so Qbox builds
+        # write `local src = tonumber(source)`: the refund after a failed
+        # AddItem had read as free money (an RPForge 2.0 build, 2026-10-28).
+        for line in ("local src = tonumber(source)", "local src = math.floor(source)"):
+            with self.subTest(line=line):
+                files = resource(f"""lib.callback.register('shop:buy', function(source, name, qty)
+    {line}
+    if type(name) ~= 'string' or type(qty) ~= 'number' then return false end
+    qty = math.floor(qty)
+    if qty < 1 or qty > 10 then return false end
+    local item = Config.Items[name]
+    if not item then return false end
+    local player = exports.qbx_core:GetPlayer(src)
+    if not player then return false end
+    local price = item.price * qty
+    if (player.PlayerData.money.cash or 0) < price then return false end
+    local paid = exports.qbx_core:RemoveMoney(src, 'cash', price, 'shop')
+    if not paid then return false end
+    local added = exports.ox_inventory:AddItem(src, item.name, qty)
+    if not added then
+        exports.qbx_core:AddMoney(src, 'cash', price, 'shop-refund')
+        return false
+    end
+    return true
+end)""")
+                self.assertEqual([r for r in rules(files, "Qbox") if r[1] in ("critical", "high")], [])
+
+    def test_client_price_in_a_local_stays_critical(self):
+        for line in ("local total = tonumber(price)", "local total = price * 2",
+                     "local total = math.floor(tonumber(price) or 0)"):
+            with self.subTest(line=line):
+                files = resource(f"""RegisterNetEvent('shop:buy', function(item, price)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if not Player then return end
+    if not Config.Items[item] then return end
+    {line}
+    if not Player.Functions.RemoveMoney('cash', total) then return end
+    Player.Functions.AddItem(item, 1)
+end)""")
+                self.assertIn(("client-trusted-value", "critical"), rules(files))
+
     def test_selling_items_the_player_gave_up_is_clean(self):
         # Server-side price (an `and` lookup), bounded quantity, and the
         # removal's success checked before paying: a sale, not free money.

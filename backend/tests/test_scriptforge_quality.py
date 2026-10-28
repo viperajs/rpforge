@@ -191,6 +191,39 @@ class UncheckedRemoveThenAddTest(unittest.TestCase):
     def test_inline_if_check_passes(self):
         self.assertEqual(find_unchecked_remove_then_add(CHECKED_SELL_INLINE), [])
 
+    def test_removal_tested_in_a_multi_line_if_passes(self):
+        # Official qbx_drugs (server/cornerselling.lua) tests the removal on
+        # the condition's last line; it had read as unchecked, a validation
+        # error that fails a correct build after its one retry.
+        for first, last in (("if player and offer", "        and exports.ox_inventory:RemoveItem(src, item, qty) then"),
+                            ("if player", "        and (exports.ox_inventory:RemoveItem(src, item, qty)) then"),
+                            ("if not player then return", "    elseif exports.ox_inventory:RemoveItem(src, item, qty) then")):
+            with self.subTest(last=last):
+                lua = (
+                    "RegisterNetEvent('drugs:sell', function(item, qty)\n"
+                    "    local src = source\n"
+                    "    local player = exports.qbx_core:GetPlayer(src)\n"
+                    f"    {first}\n"
+                    f"{last}\n"
+                    "        player.Functions.AddMoney('cash', qty * 100, 'sold')\n"
+                    "    end\n"
+                    "end)\n"
+                )
+                self.assertEqual(find_unchecked_remove_then_add(lua), [])
+
+    def test_removal_after_a_multi_line_if_stays_flagged(self):
+        lua = (
+            "RegisterNetEvent('drugs:sell', function(item, qty)\n"
+            "    local src = source\n"
+            "    local player = exports.qbx_core:GetPlayer(src)\n"
+            "    if not player\n"
+            "        or qty < 1 then return end\n"
+            "    exports.ox_inventory:RemoveItem(src, item, qty)\n"
+            "    player.Functions.AddMoney('cash', qty * 100, 'sold')\n"
+            "end)\n"
+        )
+        self.assertEqual(len(find_unchecked_remove_then_add(lua)), 1)
+
     def test_remove_and_add_in_separate_handlers_pass(self):
         self.assertEqual(find_unchecked_remove_then_add(SEPARATE_HANDLERS), [])
 

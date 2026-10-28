@@ -872,5 +872,118 @@ class SpendRecordedTest(unittest.TestCase):
         self.assertIn("cache_write=10000", billed[0])
 
 
+class FailureRecordedTest(unittest.TestCase):
+    """generations.failure (2026-10-28): why a run delivered nothing, as
+    "<category>: <reason>". Admin → Generations had shown "Failed" alone for a
+    refused build, a crash and a closed tab, so nobody could tell why Qbox and
+    Standalone builds had failed."""
+
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="failure@test.io", password_hash="x", credits=5, generations_used=0,
+                    email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.user_id = user.id
+
+    def run_stream(self, events):
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            trial = main._reserve_credits(self.db, user, 1, tier="standard")
+            body = main._sse_response(events, self.db, self.user_id, "script", {}, 1,
+                                      fallback_model="claude-sonnet-5-5", trial=trial)
+            return [event async for event in body]
+        asyncio.run(scenario())
+        return self.db.query(Generation).one()
+
+    def failing(self, error):
+        async def events():
+            yield "chunk", "=== fxmanifest.lua ===\n"
+            yield "committed", None
+            raise error
+        return events()
+
+    def test_each_outcome_records_why(self):
+        incomplete = ai_generator.UnusableOutputError(
+            "the generated resource is incomplete — server.lua ends mid-construct (unbalanced braces). "
+            "A script that cannot run is not charged")
+        cases = {
+            "truncated": (ai_generator.UnusableOutputError(
+                "the model reached its output token limit before completing the resource. "
+                "No automatic retry was made"), "truncated: the model reached its output token limit"),
+            "incomplete": (incomplete, "incomplete: the generated resource is incomplete — server.lua"),
+            "lua": (ai_generator.UnusableOutputError(
+                "the generated code failed validation after the correction attempt — server.lua line 3: "
+                "Lua 5.4 compile error: 'end' expected"), "lua_compile: the generated code failed validation"),
+            "validation": (ai_generator.UnusableOutputError(
+                "the generated code failed validation after the correction attempt — client.lua: use X."),
+                "validation: the generated code failed validation"),
+            "refusal": (ai_generator.UnusableOutputError(
+                "the model declined to write this. Describe what you need differently and try again"),
+                "refusal: the model declined"),
+            "crash": (RuntimeError("overloaded"), "error:RuntimeError: overloaded"),
+        }
+        for name, (error, start) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                gen = self.run_stream(self.failing(error))
+                self.assertIsNone(gen.output)
+                self.assertTrue(gen.failure.startswith(start), gen.failure)
+
+    def test_a_category_the_error_names_wins(self):
+        error = ai_generator.UnusableOutputError("the fix could not be applied or still fails the checks — x")
+        error.category = "fix_not_applied"
+        self.assertEqual(self.run_stream(self.failing(error)).failure,
+                         "fix_not_applied: the fix could not be applied or still fails the checks — x")
+
+    def test_a_stream_with_no_result_says_so(self):
+        async def events():
+            yield "chunk", "x"
+        self.assertEqual(self.run_stream(events()).failure, "no_result: the stream ended without a result")
+
+    def test_a_delivered_run_records_none(self):
+        gen = self.run_stream(fake_stream_script_ok("a hud", "QBCore", model="claude-sonnet-5-5"))
+        self.assertIsNotNone(gen.output)
+        self.assertIsNone(gen.failure)
+
+    def test_a_long_reason_is_capped(self):
+        gen = self.run_stream(self.failing(ai_generator.UnusableOutputError("x" * 5000)))
+        self.assertEqual(len(gen.failure), main.FAILURE_MAX_CHARS)
+
+    def test_a_run_left_before_its_code_was_written_says_cancelled(self):
+        for how in ("send", "cancel"):
+            with self.subTest(how=how):
+                self.setUp()
+
+                async def scenario():
+                    pipeline = Pipeline(pause={"writing"})
+                    user = self.db.get(User, self.user_id)
+                    trial = main._reserve_credits(self.db, user, 1, tier="standard")
+                    body = main._sse_response(pipeline.events(), self.db, self.user_id, "script", {}, 1,
+                                              fallback_model=pipeline.model, trial=trial)
+                    await leave(body, lambda r: text_of(r) != "", how)
+                    pipeline.release()
+                    await settle()
+                asyncio.run(scenario())
+                gen = self.db.query(Generation).one()
+                self.assertTrue(gen.failure.startswith("cancelled: "), gen.failure)
+
+
+class FailureMigrationTest(unittest.TestCase):
+    def test_an_old_generations_table_gets_the_column(self):
+        from sqlalchemy import inspect, text
+        import models
+        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE generations (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, "
+                              "type VARCHAR NOT NULL, input_params TEXT NOT NULL, output TEXT)"))
+            conn.execute(text("INSERT INTO generations (user_id, type, input_params) VALUES (1, 'script', '{}')"))
+        models._migrate_generation_failure(engine)
+        models._migrate_generation_failure(engine)  # safe to re-run
+        self.assertIn("failure", [c["name"] for c in inspect(engine).get_columns("generations")])
+        with engine.connect() as conn:
+            self.assertIsNone(conn.execute(text("SELECT failure FROM generations")).scalar())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

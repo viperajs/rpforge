@@ -29,14 +29,15 @@ from script_validator import (
 )
 from readme_generator import build_readme_file, build_fix_notes, FIX_NOTES_NAME
 import admin_metrics
+import build_size
 import fix_edits
 import fix_input
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
 from model_tiers import (
-    model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model,
-    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES,
+    model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model, tier_for_model,
+    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -48,12 +49,16 @@ class UnusableOutputError(RuntimeError):
 
     Carries the `usage`/`model` of the (billable) call that produced the
     unusable output, so the admin cost view still sees the real Anthropic spend
-    even though the user was not charged a credit."""
+    even though the user was not charged a credit. `category` names the kind of
+    failure for generations.failure (main._failure_record); without one, the
+    words of the reason decide."""
 
-    def __init__(self, *args, usage: Optional[dict] = None, model: Optional[str] = None):
+    def __init__(self, *args, usage: Optional[dict] = None, model: Optional[str] = None,
+                 category: Optional[str] = None):
         super().__init__(*args)
         self.usage = usage
         self.model = model
+        self.category = category
 
 load_dotenv()
 
@@ -1408,25 +1413,42 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
     return reasons
 
 
+def too_big_to_write(model: str, update: bool = False) -> str:
+    """Why a build cut off at its output budget delivered nothing, and what to
+    do instead. A first build gets the plan step's advice; an update writes the
+    whole resource again, so a smaller change is what fits. A larger tier, when
+    there is one, writes more (build_size.larger_tier)."""
+    if update:
+        text = ("the script is too big to write again in one go — an update writes every file anew, and the "
+                "model reached its output limit before it finished. Ask for a smaller change")
+    else:
+        text = ("this script is too big to write in one go — the model reached its output limit before it "
+                "finished. Describe a smaller first version, then add the rest as changes")
+    larger = build_size.larger_tier(tier_for_model(model))
+    return f"{text}, or pick {TIERS[larger]['label']}, which writes more" if larger else text
+
+
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
                          resolved_framework: str, description: str, model: str, screenshot: bool = False,
-                         own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()) -> dict:
+                         own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
+                         update: bool = False) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
-    differs between them."""
+    differs between them. `update`: an "Update script" (stream_edit_script),
+    for what a cut-off one tells the user."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
                                         description=description, screenshot=screenshot, own_words=own_words,
                                         plan_edits=plan_edits)
     # Report the provider's known stop condition before missing-file symptoms.
-    # _complete_validated skips correction calls for truncated responses.
+    # _complete_validated skips correction calls for truncated responses. Until
+    # 2026-10-28 it said only that the limit was reached and that no retry was
+    # made — a client asking RPForge 2.0 for a 200-feature HUD learned nothing
+    # about what to do next.
     if checked["truncated"]:
-        raise UnusableOutputError(
-            "the model reached its output token limit before completing the resource. "
-            "No automatic retry was made",
-            usage=checked["usage"], model=model,
-        )
+        raise UnusableOutputError(too_big_to_write(model, update), usage=checked["usage"], model=model,
+                                  category="truncated")
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
             "the model did not return a usable resource (missing fxmanifest.lua "
@@ -1468,7 +1490,7 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
-                         plan_edits: "Sequence[tuple[str, str]]" = ()):
+                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -1483,7 +1505,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
         yield "committed", None
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
-                                      **extra)
+                                      update=update, **extra)
         yield "done", result
 
 
@@ -1580,7 +1602,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
-                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits):
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True):
         yield event
 
 

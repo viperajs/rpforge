@@ -532,6 +532,16 @@ class GenerationListTest(EndpointTestCase):
         self.assertEqual((b1["status"], b1["credits_charged"]), ("failed", 0))
         self.assertNotIn("output", a1)
 
+    def test_a_failed_row_says_why(self):
+        # Rows from before 2026-10-28 have no reason; a delivered row never has one.
+        failed = self._gen(self.bob, output=None, credits=0, params={"framework": "Qbox", "description": "Shop"})
+        failed.failure = "validation: the generated code failed validation after the correction attempt — x"
+        self.db.commit()
+        rows = {g["id"]: g for g in self.client.get("/admin/generations").json()["items"]}
+        self.assertEqual(rows[failed.id]["failure"], failed.failure)
+        self.assertIsNone(rows[self.b1.id]["failure"])
+        self.assertIsNone(rows[self.a1.id]["failure"])
+
     def test_planner_calls_have_no_tier(self):
         # The planner's Sonnet 4.6 maps to Standard for old builds; a plan or
         # a Prompt Builder call is not a Standard generation.
