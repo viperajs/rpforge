@@ -390,8 +390,10 @@ class StreamEditScriptTest(unittest.TestCase):
             yield "file_start", {"name": "client.lua", "index": 1, "total": None}
             yield "final", {"raw": "RAW", "truncated": False, "usage": {"output_tokens": 5}}
 
-        async def fake_finish(messages, raw, truncated, usage, resolved_framework, description, model):
+        async def fake_finish(messages, raw, truncated, usage, resolved_framework, description, model,
+                              update=False):
             captured["finish"] = (raw, truncated, resolved_framework, description, model)
+            captured["update"] = update
             return {"files": [{"name": "client.lua"}], "model": model}
 
         with mock.patch.object(ai_generator, "_claude_stream", fake_claude_stream), \
@@ -412,6 +414,7 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(events[-1][1]["model"], "claude-opus-4-8")
         self.assertEqual(captured["finish"][3], "Drug lab. Cooldown is 10 minutes.")
+        self.assertTrue(captured["update"])     # a cut-off update asks for a smaller change
 
     def test_edit_keeps_a_readme_rp_forge_did_not_generate(self):
         files = self.FILES[:2] + [{"name": "README.md", "language": "markdown",
@@ -433,6 +436,7 @@ class StreamEditScriptTest(unittest.TestCase):
         self.assertNotIn("Revised specification", captured["messages"][0]["content"])
         self.assertEqual([e[0] for e in events], ["chunk", "file_start", "committed", "done"])
         self.assertEqual(captured["finish"][3], "Drug lab with 3 stations")
+        self.assertFalse(captured["update"])
 
 
 def parse_sse(chunks) -> "list[dict]":
@@ -2210,6 +2214,110 @@ class FirstAnswerRetryTest(ChatEndpointBase):
                 self.assertEqual(ev[-1]["type"], "done")
                 self.assertEqual(self.reload_user().credits, credits - 1)
                 self.cid = self.create()["id"]   # the next build is a first build again
+
+
+
+def _many(n: int) -> str:
+    """A request for `n` separate things (build_size.requirement_units)."""
+    return "A HUD with these elements: " + ", ".join(f"gauge {i}" for i in range(1, n + 1)) + "."
+
+
+class BuildSizeTest(ChatEndpointBase):
+    """A Plan-off request too big for one generation on its tier is stopped
+    before any hold (2026-10-28, build_size): a 200-feature HUD spec had been
+    cut off at RPForge 2.0's output budget, uncharged, at about $2.5 of API
+    spend a try."""
+
+    def setUp(self):
+        super().setUp()
+        user = self.reload_user()
+        user.credits = 20
+        self.db.commit()
+
+    def test_a_request_too_big_for_its_tier_is_stopped_before_any_hold(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            r = self.send(action="build", text=_many(60), model="standard", expected_credits=1)
+        self.assertEqual(r.status_code, 409)
+        detail = r.json()["detail"]
+        self.assertEqual((detail["error"], detail["units"], detail["capacity"], detail["bigger_tier"]),
+                         ("too_large_to_build", 60, 45, "advanced"))
+        self.assertIn("about 60 separate things", detail["message"])
+        self.assertIn("one Standard generation can write (about 45)", detail["message"])
+        self.assertIn("Describe a smaller first version, then add the rest as changes, or pick Advanced",
+                      detail["message"])
+        self.assertTrue(detail["message"].endswith("Nothing was charged."))
+        self.assertEqual(fake_build_ok.calls, [])                    # no model call
+        self.assertEqual(self.reload_user().credits, 20)
+        self.assertEqual(self.db.query(Generation).count(), 0)
+        self.assertEqual(chat_store.messages_for(self.db, self.cid), [])   # the thread is untouched
+
+    def test_build_anyway_builds_it(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", text=_many(60), model="standard", expected_credits=1,
+                                       confirm_large=True))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(fake_build_ok.calls, [_many(60)])
+        self.assertEqual(self.reload_user().credits, 19)
+
+    def test_when_no_tier_fits_none_is_named(self):
+        r = self.send(action="build", text=_many(250), model="pro", expected_credits=8)
+        detail = r.json()["detail"]
+        self.assertEqual((r.status_code, detail["bigger_tier"]), (409, None))
+        self.assertNotIn("or pick", detail["message"])
+
+    def test_a_request_that_fits_is_not_stopped(self):
+        for text, tier, price in (("A /carry command for carrying a nearby player", "standard", 1),
+                                  (_many(60), "advanced", 4), (_many(180), "pro", 8)):
+            with self.subTest(tier=tier):
+                self.setUp()
+                with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+                    ev = self.events(self.send(action="build", text=text, model=tier, expected_credits=price))
+                self.assertEqual(ev[-1]["type"], "done")
+
+    def test_plans_are_not_measured(self):
+        # The planner's plans are bounded by its own budget, and their lines are
+        # one resource's details: a 4,106-character plan built in 6,000 tokens.
+        self.seed_plan(_many(300))
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok), \
+             mock.patch.object(main, "stream_edit_script", fake_edit_ok):
+            self.assertEqual(self.events(self.send(action="build", model="standard"))[-1]["type"], "done")
+            edited = self.events(self.send(action="build", model="standard", plan=_many(300) + " Edited."))
+        self.assertEqual(edited[-1]["type"], "done")
+        self.assertEqual(fake_edit_ok.calls[-1]["plan"], _many(300) + " Edited.")
+
+    def _seed_build(self, chars: int):
+        files = [{"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},
+                 {"name": "client.lua", "language": "lua", "content": "x" * chars}]
+        g = Generation(user_id=self.user_id, type="script", input_params="{}", credits_charged=1,
+                       output=json.dumps({**_script_result("claude-sonnet-5-5"), "files": files}))
+        self.db.add(g)
+        self.db.commit()
+        chat_store.add_message(self.db, self.cid, "user", "plan", "A big HUD")
+        chat_store.add_message(self.db, self.cid, "assistant", "build", "", generation_id=g.id)
+
+    def test_an_update_counts_the_resource_it_writes_again(self):
+        self._seed_build(63_000)     # ~21,000 tokens to write again: an update on Standard
+        change = "Add " + ", ".join(f"gauge {i}" for i in range(1, 16)) + "."
+        r = self.send(action="build", text=change, model="standard", expected_credits=1)
+        detail = r.json()["detail"]
+        self.assertEqual((r.status_code, detail["error"], detail["bigger_tier"]), (409, "too_large_to_build", "advanced"))
+        self.assertIn("with the whole script written again as every update does", detail["message"])
+        self.assertIn("Ask for a smaller change, or pick Advanced", detail["message"])
+        with mock.patch.object(main, "stream_edit_script", fake_edit_ok):
+            small = self.events(self.send(action="build", text="make the panel a bit wider", model="standard",
+                                          expected_credits=1))
+            big = self.events(self.send(action="build", text=change, model="pro", expected_credits=8))
+        self.assertEqual((small[-1]["type"], big[-1]["type"]), ("done", "done"))
+
+    def test_a_fresh_build_from_the_plan_counts_only_the_words(self):
+        # Too big to update on Standard: built fresh from the plan, this tier's
+        # own version of it — the old resource's size says nothing about that.
+        self._seed_build(120_000)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", text="make the panel a bit wider", model="standard",
+                                       expected_credits=1))
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertEqual(len(fake_build_ok.calls), 1)
 
 
 if __name__ == "__main__":

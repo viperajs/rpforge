@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import {
+  forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
@@ -68,13 +71,19 @@ interface Props {
   signedIn: boolean;
 }
 
+/** What the page can do with the composer: send what it holds, as its own
+ * send button would ("Build anyway" after a too_large_to_build warning). */
+export interface ComposerHandle {
+  submit: () => void;
+}
+
 let shotKeys = 0;
 
 /** Bottom input. Above it, the controls a message uses: framework, model and
  * the Plan switch — or, in Convert mode, From → To; in Fix mode the framework
  * (detected from the resource) and the model. The send button always says
  * what it costs before anything is sent. */
-export default function Composer(p: Props) {
+const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const { show } = useToast();
   const [code, setCode] = useState<string | null>(null);
   const [codeLabel, setCodeLabel] = useState('');
@@ -230,6 +239,8 @@ export default function Composer(p: Props) {
     setFixPaste('');
     setErrorText('');
   }
+
+  useImperativeHandle(ref, () => ({ submit: () => void submit() }));
 
   async function submit() {
     // A screenshot pasted since the last render is still being read.
@@ -735,4 +746,6 @@ export default function Composer(p: Props) {
       {p.paidLocked && <p className="chat-warning">A build is still running in this chat.</p>}
     </form>
   );
-}
+});
+
+export default Composer;

@@ -246,17 +246,52 @@ class EndpointChargingTest(unittest.TestCase):
                 "description": "delivery job", "framework": "QBCore", "model": "pro",
             })
         self.assertEqual(res.status_code, 200)
-        self.assertIn("output token limit", res.text)
+        # What to do next (2026-10-28): it had said only that the limit was hit.
+        self.assertIn("too big to write in one go", res.text)
+        self.assertIn("Describe a smaller first version, then add the rest as changes", res.text)
+        self.assertNotIn("which writes more", res.text)       # RPForge 2.0 writes the most
         self.assertNotIn("missing fxmanifest", res.text)
         self.assertNotIn('"done"', res.text)
         retry.assert_not_awaited()
         self.assertEqual(self._credits(), 10)
         gen = self.db.query(Generation).one()
         self.assertIsNone(gen.output)
+        self.assertTrue(gen.failure.startswith("truncated: this script is too big"), gen.failure)
         self.assertEqual(gen.credits_charged, 0)
         self.assertEqual(gen.model, "claude-opus-5-5")
         import json
         self.assertEqual(json.loads(gen.token_usage), usage)
+
+    def test_a_cut_off_build_or_update_says_what_fits(self):
+        async def cut_off(*args, **kwargs):
+            yield "final", {"raw": "", "truncated": True, "usage": {"output_tokens": 32768}}
+
+        async def drain(events):
+            with self.assertRaises(ai_generator.UnusableOutputError) as caught:
+                async for _ in events:
+                    pass
+            return caught.exception
+
+        def run(events):
+            # A loop of its own: asyncio.run would leave the thread without the
+            # current loop the get_event_loop() tests above rely on.
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(drain(events))
+            finally:
+                loop.close()
+
+        with mock.patch.object(ai_generator, "_claude_stream", cut_off):
+            build = run(ai_generator.stream_generate_script("a delivery job", "QBCore", model="claude-sonnet-5-5"))
+            update = run(ai_generator.stream_edit_script(
+                [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"}], "a delivery job", "QBCore",
+                model="claude-sonnet-5-5"))
+        self.assertEqual((build.category, update.category), ("truncated", "truncated"))
+        self.assertIn("Describe a smaller first version, then add the rest as changes, or pick Advanced, "
+                      "which writes more", str(build))
+        # An update writes every file again: a smaller change is what fits.
+        self.assertIn("an update writes every file anew", str(update))
+        self.assertIn("Ask for a smaller change, or pick Advanced", str(update))
 
     def test_empty_expand_prompt_no_charge(self):
         with mock.patch.object(main, "expand_script_prompt",

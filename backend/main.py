@@ -46,6 +46,7 @@ from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
     get_deploy_server, unique_resource_name, cached_companion_zip, PAIR_CODE_TTL_MINUTES,
 )
+import build_size
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
@@ -601,6 +602,8 @@ class ChatSendRequest(BaseModel):
     # plan/build: screenshots uploaded to /uploads/images to send with this
     # message (at most image_store.MAX_IMAGES_PER_MESSAGE; checked in the route).
     image_ids: Optional[List[int]] = Field(default=None, max_length=10)
+    # build: the user saw the too_large_to_build warning and builds anyway.
+    confirm_large: bool = False
 
     @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
     @classmethod
@@ -2541,6 +2544,30 @@ def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optiona
     return latest, []
 
 
+def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool) -> dict:
+    """The 409 a build too big for one generation gets, before any hold
+    (build_size.check_turn). The page offers "Build anyway" (confirm_large),
+    and the larger tier when one fits."""
+    label = TIERS[tier]["label"]
+    if update:
+        what = (f"This change, with the whole script written again as every update does, is probably more than "
+                f"one {label} generation can write.")
+        advice = "Ask for a smaller change"
+    else:
+        what = (f"This asks for about {size.units} separate things — more than one {label} generation can write "
+                f"(about {size.capacity}).")
+        advice = "Describe a smaller first version, then add the rest as changes"
+    if size.bigger_tier:
+        advice += f", or pick {TIERS[size.bigger_tier]['label']}"
+    return {
+        "error": "too_large_to_build",
+        "message": (f"{what} It would most likely be cut off before it finished, and nothing would be built. "
+                    f"{advice}. Nothing was charged."),
+        "units": size.units, "capacity": size.capacity, "needed_tokens": size.needed,
+        "budget_tokens": size.budget, "bigger_tier": size.bigger_tier,
+    }
+
+
 def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str):
     plan, record = _build_spec(db, msgs, req)
     if not plan:
@@ -2592,6 +2619,19 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         conv.id, tier, needed, allowed)
             prior = None
             rebuilt_from_plan = True
+    text = (req.text or "").strip()
+    if text and not (req.plan or "").strip() and not req.confirm_large:
+        # Only the user's own words of this turn are measured: a plan the
+        # planner wrote is bounded by its own budget (build_size). An update
+        # writes the current resource again on top of the change; a fresh
+        # build from the plan (asked for, or replacing an update too big to
+        # re-emit) writes this tier's own version of it, so only the words count.
+        existing = edit_budget(prior, model)[0] if prior else 0
+        size = build_size.check_turn(text, tier, existing)
+        if not size.fits:
+            logger.info("chat.build too_large conv=%s tier=%s units=%s needed=%s budget=%s",
+                        conv.id, tier, size.units, size.needed, size.budget)
+            raise HTTPException(status_code=409, detail=_too_large_detail(size, tier, update=bool(existing)))
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         trial = _reserve_credits(db, user, cost, tier=tier)

@@ -7,7 +7,7 @@ import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
-import Composer, { type ComposerMode, type FixTurn } from '../components/chat/Composer';
+import Composer, { type ComposerHandle, type ComposerMode, type FixTurn } from '../components/chat/Composer';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
 import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
@@ -22,6 +22,7 @@ import {
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
+import { sizeWarningFrom, sizeWarningShown, type SizeWarning } from '../lib/sizeWarning';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
@@ -87,6 +88,11 @@ export default function ScriptForge() {
   const activeIdRef = useRef<number | null>(null);
   // Synchronous double-submit guard for the moment before `streamKind` renders.
   const inFlight = useRef(false);
+  // A Plan-off message too big for one generation on its tier: why, right
+  // above the composer, with "Build anyway" (lib/sizeWarning).
+  const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
+  const composerRef = useRef<ComposerHandle>(null);
+  const confirmLarge = useRef(false);
   // The active plan as the user is editing it, if they changed it: a change
   // typed with Plan on revises it (lib/plan.ts planTurn).
   const planEdit = useRef<string | undefined>(undefined);
@@ -222,6 +228,7 @@ export default function ScriptForge() {
     }
     if (inFlight.current) return false;
     inFlight.current = true;
+    setSizeWarning(null);
     trackEvent('action', label);
     resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
@@ -274,7 +281,14 @@ export default function ScriptForge() {
     } catch (e) {
       refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
-      if (e instanceof ApiError && e.status === 402) {
+      // Too big for one generation on this tier: said above the composer, which
+      // has the message back, rather than in the thread.
+      const size = e instanceof ApiError && e.status === 409 && body.action === 'build'
+        ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
+      if (size) {
+        trackEvent('action', `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
+        setSizeWarning(size);
+      } else if (e instanceof ApiError && e.status === 402) {
         trackEvent('action', `${label}: showed credit packs`);
         // The server's verdict: `trial_standard_only` when the tier can't take the trial.
         setShortfall(shortfallFor(detail.required ?? opts.cost, detail.credits ?? credits ?? 0,
@@ -338,8 +352,19 @@ export default function ScriptForge() {
       return run({ ...planTurn(message, planEdit.current), ...images },
         { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
-    return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images },
-      { userMessage, cost: cost ?? 0, trialOk, label: `${hasBuild ? 'Update' : 'Build'} · ${tiers?.[tier]?.label ?? tier}${shots}` });
+    // "Build anyway" sends through the composer like its own button does.
+    const anyway = confirmLarge.current;
+    confirmLarge.current = false;
+    return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images,
+      ...(anyway ? { confirm_large: true } : {}) },
+      { userMessage, cost: cost ?? 0, trialOk,
+        label: `${hasBuild ? 'Update' : 'Build'}${anyway ? ' anyway' : ''} · ${tiers?.[tier]?.label ?? tier}${shots}` });
+  }
+
+  function buildAnyway() {
+    confirmLarge.current = true;
+    composerRef.current?.submit();
+    confirmLarge.current = false;  // the composer had nothing to send
   }
 
   function fix(turn: FixTurn): Promise<boolean> {
@@ -370,6 +395,19 @@ export default function ScriptForge() {
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
+  const biggerTier = sizeWarning?.biggerTier ?? null;
+  const sizeNote = sizeWarningShown(sizeWarning, { text, tier, mode, planOn }) ? (
+    <div className="notice notice-warn" role="status">
+      <Icon name="warning" />
+      <span>
+        {sizeWarning.message}{' '}
+        <button type="button" className="link" onClick={buildAnyway}>Build anyway</button>
+        {biggerTier && tiers?.[biggerTier] && (
+          <>{' · '}<button type="button" className="link" onClick={() => setTier(biggerTier as Tier)}>Use {tiers[biggerTier].label}</button></>
+        )}
+      </span>
+    </div>
+  ) : null;
   // Build ideas only in Generate mode, and cards only for the other modes.
   const emptyExtras = emptyState(mode);
   const creditNote = !token ? null : outOfCredits ? (
@@ -533,7 +571,9 @@ export default function ScriptForge() {
                 end of the thread or past the empty chat's cards it sat under
                 the fold, and only a grey button showed. */}
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
+            {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
             <Composer
+              ref={composerRef}
               key={composerKey}
               mode={mode}
               onMode={setMode}

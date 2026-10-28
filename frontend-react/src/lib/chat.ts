@@ -92,6 +92,8 @@ export interface SendBody {
   plan?: string;
   /** plan/build: screenshots uploaded to /uploads/images. */
   image_ids?: number[];
+  /** build: sent after a too_large_to_build warning — build it anyway. */
+  confirm_large?: boolean;
   /** fix: the resource's code files, its other files' names, the console
    * error and where the code came from. */
   files?: { name: string; content: string; encoding: string }[];
