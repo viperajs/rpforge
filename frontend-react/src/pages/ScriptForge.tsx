@@ -362,6 +362,10 @@ export default function ScriptForge() {
   }
 
   function buildAnyway() {
+    if (sizeWarning?.source === 'plan') {
+      generateFromPlan(undefined, true);
+      return;
+    }
     confirmLarge.current = true;
     composerRef.current?.submit();
     confirmLarge.current = false;  // the composer had nothing to send
@@ -381,10 +385,11 @@ export default function ScriptForge() {
       label: `Fix · ${tiers?.[turn.tier]?.label ?? turn.tier}`, fixSource: source });
   }
 
-  function generateFromPlan(editedPlan?: string) {
+  function generateFromPlan(editedPlan?: string, anyway = false) {
     if (cost === null) return;
-    void run({ action: 'build', expected_credits: cost, ...(editedPlan ? { plan: editedPlan } : {}) },
-      { cost, trialOk, label: `Build from plan · ${tiers?.[tier]?.label ?? tier}` });
+    void run({ action: 'build', expected_credits: cost, ...(editedPlan ? { plan: editedPlan } : {}),
+      ...(anyway ? { confirm_large: true } : {}) },
+      { cost, trialOk, label: `Build from plan${anyway ? ' anyway' : ''} · ${tiers?.[tier]?.label ?? tier}` });
   }
 
   function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {

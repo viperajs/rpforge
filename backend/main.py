@@ -2544,15 +2544,37 @@ def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optiona
     return latest, []
 
 
-def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool) -> dict:
+def _plan_words(msgs) -> Optional[str]:
+    """The user's words behind a Generate from the planner's plan: the one
+    request (an idea, or a change after a build) the planner turned into it.
+    The planner does not refuse a 230-feature spec — it wrote it an
+    8,321-character plan keeping nearly all of it (2026-10-28) — and a plan's
+    own lines are one resource's details (build_size), so its size is read from
+    what was asked. None after a revision (the advice is to ask the planner for
+    a smaller first version: the revised plan is the user's choice) and for a
+    plan the user wrote or edited."""
+    plan_at = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].kind == "plan"), None)
+    if plan_at is None or msgs[plan_at].role != "assistant":
+        return None
+    since = max((i for i, m in enumerate(msgs) if m.role == "assistant" and m.kind == "build"), default=-1) + 1
+    requests = chat_store.plan_requests(msgs[since:])
+    return requests[0] if len(requests) == 1 else None
+
+
+def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, from_plan: bool = False) -> dict:
     """The 409 a build too big for one generation gets, before any hold
     (build_size.check_turn). The page offers "Build anyway" (confirm_large),
-    and the larger tier when one fits."""
+    and the larger tier when one fits. `from_plan`: a Generate from the
+    planner's plan, measured by the idea it was written from."""
     label = TIERS[tier]["label"]
     if update:
         what = (f"This change, with the whole script written again as every update does, is probably more than "
                 f"one {label} generation can write.")
         advice = "Ask for a smaller change"
+    elif from_plan:
+        what = (f"Your idea asks for about {size.units} separate things — more than one {label} generation can "
+                f"write (about {size.capacity}).")
+        advice = "Ask the planner for a smaller first version (free), then add the rest as changes"
     else:
         what = (f"This asks for about {size.units} separate things — more than one {label} generation can write "
                 f"(about {size.capacity}).")
@@ -2619,19 +2641,22 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         conv.id, tier, needed, allowed)
             prior = None
             rebuilt_from_plan = True
+    # Only the user's own words are measured (build_size): the description or
+    # change of a Plan-off turn, or the idea a Generate's plan was written from.
+    # An update writes the current resource again on top of them; a fresh
+    # build from the plan (asked for, or replacing an update too big to
+    # re-emit) writes this tier's own version of it, so only the words count.
     text = (req.text or "").strip()
-    if text and not (req.plan or "").strip() and not req.confirm_large:
-        # Only the user's own words of this turn are measured: a plan the
-        # planner wrote is bounded by its own budget (build_size). An update
-        # writes the current resource again on top of the change; a fresh
-        # build from the plan (asked for, or replacing an update too big to
-        # re-emit) writes this tier's own version of it, so only the words count.
+    edited = (req.plan or "").strip()
+    words = None if edited else (text or _plan_words(msgs))
+    if words and not req.confirm_large:
         existing = edit_budget(prior, model)[0] if prior else 0
-        size = build_size.check_turn(text, tier, existing)
+        size = build_size.check_turn(words, tier, existing)
         if not size.fits:
-            logger.info("chat.build too_large conv=%s tier=%s units=%s needed=%s budget=%s",
-                        conv.id, tier, size.units, size.needed, size.budget)
-            raise HTTPException(status_code=409, detail=_too_large_detail(size, tier, update=bool(existing)))
+            logger.info("chat.build too_large conv=%s tier=%s units=%s needed=%s budget=%s plan=%s",
+                        conv.id, tier, size.units, size.needed, size.budget, not text)
+            raise HTTPException(status_code=409, detail=_too_large_detail(size, tier, update=bool(existing),
+                                                                          from_plan=not text))
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         trial = _reserve_credits(db, user, cost, tier=tier)

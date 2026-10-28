@@ -22,11 +22,12 @@ Hud's things at least 465 each, or they would have fit. Only a request that does
 before any credit is held or any model called, with "Build anyway" a click
 away (ChatSendRequest.confirm_large).
 
-Only the user's own words of the turn are counted — a Plan-off description or
-change. A plan the planner wrote is bounded by its own budget
-(ai_generator.plan_max_tokens: a plan too big to write is refused there, for
-free), and its lines are details of one resource, not separate features: a
-4,106-character plan for a two-item shop built in about 6,000 tokens. An update
+Only the user's own words are counted — a Plan-off description or change, or
+for a Generate from the planner's plan the request it was written from
+(main._plan_words). A plan's own lines are details of one resource, not
+separate features: a 4,106-character plan for a two-item shop counts 87 and
+built in about 6,000 tokens. And the planner does not refuse a spec like
+EMPIRE Hud: it wrote it an 8,321-character plan keeping nearly all of it. An update
 also writes the whole current resource again (ai_generator.edit_budget), so its
 re-emit estimate comes on top of the change; a fresh build from the plan (asked
 for, or replacing an update too big to re-emit) writes the tier's own version

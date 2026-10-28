@@ -2274,16 +2274,47 @@ class BuildSizeTest(ChatEndpointBase):
                     ev = self.events(self.send(action="build", text=text, model=tier, expected_credits=price))
                 self.assertEqual(ev[-1]["type"], "done")
 
-    def test_plans_are_not_measured(self):
-        # The planner's plans are bounded by its own budget, and their lines are
-        # one resource's details: a 4,106-character plan built in 6,000 tokens.
-        self.seed_plan(_many(300))
+    def test_a_plans_own_lines_are_not_measured(self):
+        # A plan's lines are one resource's details: a 4,106-character plan for
+        # a two-item shop counts 87 "things" and built in 6,000 tokens.
+        chat_store.add_message(self.db, self.cid, "user", "text", "A 24/7 shop that sells bread and water")
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", _many(300))
         with mock.patch.object(main, "stream_generate_script", fake_build_ok), \
              mock.patch.object(main, "stream_edit_script", fake_edit_ok):
             self.assertEqual(self.events(self.send(action="build", model="standard"))[-1]["type"], "done")
             edited = self.events(self.send(action="build", model="standard", plan=_many(300) + " Edited."))
         self.assertEqual(edited[-1]["type"], "done")
         self.assertEqual(fake_edit_ok.calls[-1]["plan"], _many(300) + " Edited.")
+
+    def test_generate_from_the_planners_plan_measures_the_idea_behind_it(self):
+        # The planner does not refuse a 230-feature spec: it wrote it an
+        # 8,321-character plan keeping nearly all of it (2026-10-28), and
+        # Generate would have spent RPForge 2.0's whole budget on it.
+        chat_store.add_message(self.db, self.cid, "user", "text", _many(250))
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", "Framework: QBCore. A big HUD.")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            r = self.send(action="build", model="pro", expected_credits=8)
+        self.assertEqual(fake_build_ok.calls, [])                    # no model call
+        detail = r.json()["detail"]
+        self.assertEqual((r.status_code, detail["error"], detail["units"]), (409, "too_large_to_build", 250))
+        self.assertIn("Your idea asks for about 250 separate things", detail["message"])
+        self.assertIn("Ask the planner for a smaller first version (free), then add the rest as changes",
+                      detail["message"])
+        self.assertEqual(self.reload_user().credits, 20)
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="pro", expected_credits=8, confirm_large=True))
+        self.assertEqual(ev[-1]["type"], "done")
+
+    def test_a_revised_plan_is_not_measured(self):
+        # "Ask the planner for a smaller first version" is the advice: the
+        # revised plan is the user's choice, however big the idea was.
+        chat_store.add_message(self.db, self.cid, "user", "text", _many(250))
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", "PLAN v1")
+        chat_store.add_message(self.db, self.cid, "user", "text", "Only the first ten gauges for now")
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", "PLAN v2")
+        with mock.patch.object(main, "stream_generate_script", fake_build_ok):
+            ev = self.events(self.send(action="build", model="standard", expected_credits=1))
+        self.assertEqual(ev[-1]["type"], "done")
 
     def _seed_build(self, chars: int):
         files = [{"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'"},

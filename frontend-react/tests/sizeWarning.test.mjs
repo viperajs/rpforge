@@ -12,7 +12,7 @@ const detail = {
 
 test('sizeWarningFrom: a too_large_to_build refusal becomes the warning, with the tier that fits', () => {
   assert.deepEqual(sizeWarningFrom(detail, '  A HUD with 60 gauges  ', 'standard'), {
-    message: detail.message, biggerTier: 'advanced', text: 'A HUD with 60 gauges', tier: 'standard',
+    message: detail.message, biggerTier: 'advanced', text: 'A HUD with 60 gauges', tier: 'standard', source: 'message',
   });
   assert.equal(sizeWarningFrom({ ...detail, bigger_tier: null }, 'x', 'pro').biggerTier, null);
 });
@@ -32,4 +32,15 @@ test('sizeWarningShown: only while the same words go out on the same tier as a P
   assert.equal(sizeWarningShown(w, { ...now, planOn: true }), false);
   assert.equal(sizeWarningShown(w, { ...now, mode: 'convert' }), false);
   assert.equal(sizeWarningShown(null, now), false);
+});
+
+test("sizeWarningShown: a plan card's Generate keeps its warning on the same tier, Plan on or off", () => {
+  // No text: the server measured the idea the planner's plan was written from.
+  const w = sizeWarningFrom(detail, '', 'pro');
+  assert.equal(w.source, 'plan');
+  const now = { text: '', tier: 'pro', mode: 'build', planOn: true };
+  assert.equal(sizeWarningShown(w, now), true);
+  assert.equal(sizeWarningShown(w, { ...now, planOn: false, text: 'something new' }), true);
+  assert.equal(sizeWarningShown(w, { ...now, tier: 'advanced' }), false);
+  assert.equal(sizeWarningShown(w, { ...now, mode: 'fix' }), false);
 });
