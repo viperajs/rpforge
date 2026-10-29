@@ -9,6 +9,7 @@ the end card, the score — is shared.
 |---|---|---|
 | `showreel` | What RPForge is: describe → it writes for QBCore/ESX/Qbox/Standalone → checks it → a ready resource; convert frameworks in one click; no subscription needed, just credits. | `promo/rpforge-showreel.mp4` |
 | `screenshot` | Screenshot → script: paste a screenshot of a UI, RPForge reads the layout, plans it with you for free, builds it as your own NUI, wired and checked; no logos copied, no extra credits. | `promo/rpforge-screenshot.mp4` |
+| `design` | Design mode: describe the app, use it like in the game, click anything and say what to change; every change is a new version, Undo is free. | `promo/rpforge-design.mp4` |
 
 Everything is code — no stock footage, no game assets, no samples, no library
 music. The only outside service is ElevenLabs for the voice.
@@ -19,7 +20,7 @@ music. The only outside service is ElevenLabs for the voice.
 tools/video/setup.sh                       # fonts (once per container)
 pip install numpy scipy                    # audio.py
 cd tools/video/showreel
-EP=screenshot                              # or showreel
+EP=design                                  # or showreel, screenshot
 
 ELEVENLABS_API_KEY=… python3 take.py --ep $EP     # the take → data/$EP/take.json (needs api.elevenlabs.io)
 python3 audio.py voice --ep $EP                   # → data/$EP/vo.mp3, vo.js (word timings)
@@ -100,5 +101,17 @@ check is real (`nui_contract.py`: every name the page posts has a
 `RegisterNUICallback`, focus is released); screenshots cost no extra credits.
 ZEPHYRMART is made up — it is the example brand those prompts use.
 
-Neither episode shows prices, ratings, user counts, GTA/Rockstar marks or
+**design:** the window is Design mode's own, from the owner's screen recording
+of 2026-10-29 — the panel with the design's description and its instructions
+("Use the page like in the game. To change something, switch to Edit (top
+left, or S), click it and say what to change in the box next to it. Enter
+sends it." and "Every change is a new version — Undo is free."), the Use page
+/ Edit switch, Undo, New design and Close, the grid canvas and the phone. The
+voice says only what that panel says. Its credit costs are left off the
+screen (no prices), and the "Checks passed" chip stands for the panel's
+"charged only if it passes the checks". The example app is a garage app, not
+the recording's casino: gambling imagery is restricted in ads on most
+platforms, even with fake money.
+
+No episode shows prices, ratings, user counts, GTA/Rockstar marks or
 claims about training a model.

@@ -341,6 +341,14 @@ def s_slash():
     return np.concatenate([s_whoosh(.18, 2500, 8000, .45), s_impact(.7, 200, 70, .7, .5) * .4])
 
 
+def s_rewind(dur=.45):
+    """Undo: a tape pulled backwards — a falling tone over a reversed swell."""
+    n = secs(dur); t = tt(n); p = t / dur
+    tone = np.sin(2 * np.pi * phase(1800 * (1 - p) ** 1.5 + 200)) * np.sin(np.pi * p) ** .5 * .12
+    swell = s_whoosh(dur, 500, 5000, .4)[::-1]
+    return tone + swell[:n]
+
+
 def s_logo():
     n = secs(3.2); t = tt(n)
     boom = np.tanh(np.sin(2 * np.pi * phase(90 * np.exp(-t * 9) + 34)) * expdec(n, 1.1) * 1.8) * .95
@@ -495,6 +503,7 @@ def place_sfx(events, dur):
         elif k == 'stamp': add(s_stamp(), t, .3, .8)
         elif k == 'zap': add(s_zap(), t, -.2, .9)
         elif k == 'slash': add(s_slash(), t, -.3, .8)
+        elif k == 'rewind': add(s_rewind(), t, .2, .9)
         else: print('no sound for cue', k)
     return out
 

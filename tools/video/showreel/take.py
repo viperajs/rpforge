@@ -3,7 +3,7 @@
 Records the narrator's take with ElevenLabs — the one step that needs the
 internet. Standard library only, so it runs on any machine with Python 3:
 
-    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot] [--voice <id>] [--speed 1.0]
+    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design] [--voice <id>] [--speed 1.0]
     (Windows PowerShell: $env:ELEVENLABS_API_KEY="sk_..."; python take.py --ep screenshot)
 
 It writes data/<ep>/take.json: ElevenLabs' answer as it came (the MP3 as base64 and
@@ -24,6 +24,9 @@ SCRIPTS = {
     'screenshot': ("Found a UI you like? Paste a screenshot. "
                    "RP Forge reads the layout, plans it with you for free, then builds it as your own N.U.I., wired up and checked. "
                    "No logos copied, no extra credits. RP Forge."),
+    'design': ("Want your UI just right? Open Design mode, describe the app, and use it like in the game. "
+               "Click anything, say what to change, and watch it update. "
+               "Every change is a new version, and Undo is free. RP Forge."),
 }
 SCRIPT = SCRIPTS['showreel']
 DEFAULT_VOICE = 'nPczCjzI2devNBz1zQrb'   # "Brian" — deep, calm, unhurried
