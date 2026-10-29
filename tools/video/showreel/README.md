@@ -9,7 +9,7 @@ the end card, the score — is shared.
 |---|---|---|
 | `showreel` | What RPForge is: describe → it writes for QBCore/ESX/Qbox/Standalone → checks it → a ready resource; convert frameworks in one click; no subscription needed, just credits. | `promo/rpforge-showreel.mp4` |
 | `screenshot` | Screenshot → script: paste a screenshot of a UI, RPForge reads the layout, plans it with you for free, builds it as your own NUI, wired and checked; no logos copied, no extra credits. | `promo/rpforge-screenshot.mp4` |
-| `design` | Design mode: describe the app, use it like in the game, click anything and say what to change; every change is a new version, Undo is free. | `promo/rpforge-design.mp4` |
+| `design` | Design mode on the owner's in-game casino design (LuckyBet, demo money): describe the app, use it like in the game, click anything and say what to change; every change is a new version, Undo is free. | `promo/rpforge-design.mp4` |
 
 Everything is code — no stock footage, no game assets, no samples, no library
 music. The only outside service is ElevenLabs for the voice.
@@ -109,9 +109,11 @@ sends it." and "Every change is a new version — Undo is free."), the Use page
 / Edit switch, Undo, New design and Close, the grid canvas and the phone. The
 voice says only what that panel says. Its credit costs are left off the
 screen (no prices), and the "Checks passed" chip stands for the panel's
-"charged only if it passes the checks". The example app is a garage app, not
-the recording's casino: gambling imagery is restricted in ads on most
-platforms, even with fake money.
+"charged only if it passes the checks". The app is the recording's own design
+too — LuckyBet, an in-game dice casino — with its "DEMO · FAKE MONEY" badge
+kept on screen: play money inside the game, nothing to buy. Check the ad
+rules of wherever it is posted; most platforms restrict gambling imagery,
+even simulated.
 
 No episode shows prices, ratings, user counts, GTA/Rockstar marks or
 claims about training a model.

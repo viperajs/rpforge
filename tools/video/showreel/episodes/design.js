@@ -9,15 +9,15 @@
  *
  *   OPEN      "Want your UI just right?"            narrator; a grey, unfinished phone app
  *   DESIGN    "Open Design mode, describe the app," the window; the description types; the app builds
- *   USE       "and use it like in the game."        Use page: a tap takes a car out
- *   EDIT      "Click anything, say what to change,"  Edit: click a button, "make the buttons orange"
- *   MORPH     "and watch it update."                the buttons turn orange; checks pass; v2
- *   VERSIONS  "Every change is a new version,"      a search bar is asked for and lands: v3
+ *   USE       "and use it like in the game."        Use page: Bet, the dice roll, the balance pays out
+ *   EDIT      "Click anything, say what to change,"  Edit: click the Bet button, "make the bet button gold"
+ *   MORPH     "and watch it update."                the button turns gold; checks pass; v2
+ *   VERSIONS  "Every change is a new version,"      a row of recent rolls is asked for and lands: v3
  *   UNDO      "and Undo is free."                   Undo: back to v2, v3 kept in the strip
  *   END       "RP Forge."                           the phone becomes the logo
  *
- * The example app is a garage app, not the recording's casino: gambling
- * imagery is restricted in ads on most platforms, even with fake money.
+ * The app is the recording's own design: LuckyBet, an in-game dice casino
+ * with its "DEMO · FAKE MONEY" badge — play money inside the game.
  */
 const Shots = (() => {
   // ---------------------------------------------------------------- timing
@@ -49,41 +49,33 @@ const Shots = (() => {
   function init({ mark }) { MARK = mark; PARTS = splitLogo(mark); }
 
   // ---------------------------------------------------------------- the phone app
-  // A garage app on a 390×780 base. st: build(k) 0..1 per element, accent
-  // 0 (blue) → 1 (orange), search 0..1 (the v3 search bar), out 0..1 (the
-  // pickup taken out), grey 0..1 (the unfinished draft of the opener),
+  // LuckyBet, the in-game dice casino from the owner's recording, on a
+  // 390×780 base. st: build(k) 0..1 per element, gold 0 (green) → 1 (the
+  // edited Bet button), hist 0..1 (the v3 row of recent rolls), roll (the
+  // shown result), bal (the shown balance), grey 0..1 (the opener's draft),
   // outline: [id, p] the Edit selection, hover: id.
   const PH = { w: 390, h: 780 };
-  const CARS = [['Sports coupe', 'RPF 042', '#f87171'], ['Pickup truck', 'TRK 551', '#60a5fa'], ['Muscle car', 'MSC 808', '#fbbf24']];
-  const BLUE = [59, 130, 246], ORANGE = [249, 115, 22];
+  // Kept just under the bloom threshold: the recording's brighter green and a
+  // pure gold threw a halo and streaks across the whole frame.
+  const GREEN = [30, 196, 108], GOLD = [214, 150, 8], GOLD_TOP = [232, 184, 60];
+  const HIST = [['73.41', 1], ['21.05', 0], ['88.12', 1], ['44.90', 0], ['61.37', 1]];
   function boxes(st) {
-    const so = 52 * (st.search || 0);
-    const b = { header: [18, 54, 354, 58], search: [18, 120, 354, 40], tabs: [18, 124 + so, 354, 40], footer: [18, 712, 354, 40] };
-    CARS.forEach((_, i) => { b['card' + i] = [18, 178 + so + i * 132, 354, 120]; b['btn' + i] = [254, 178 + so + i * 132 + 68, 104, 38]; });
-    return b;
+    const so = 46 * (st.hist || 0);
+    return { header: [18, 52, 354, 58], tabs: [18, 118, 354, 34], hist: [18, 162, 354, 36], result: [18, 162 + so, 354, 118],
+      slider: [18, 290 + so, 354, 34], stats: [18, 334 + so, 354, 58], toggle: [18, 402 + so, 354, 40], bet: [18, 452 + so, 354, 50],
+      footer: [18, 682, 354, 66] };
   }
-  function carIcon(c, x, y, col, kind) {
-    c.save(); c.translate(x, y); c.fillStyle = col;
-    c.beginPath();
-    if (kind === 1) { c.moveTo(-30, 10); c.lineTo(-30, -2); c.lineTo(-8, -2); c.lineTo(-4, -16); c.lineTo(12, -16); c.lineTo(16, -2); c.lineTo(30, -2); c.lineTo(30, 10); }
-    else { c.moveTo(-32, 10); c.lineTo(-32, 0); c.quadraticCurveTo(-26, -4, -16, -6); c.lineTo(-8, -15); c.quadraticCurveTo(4, -18, 14, -14);
-      c.lineTo(24, -5); c.quadraticCurveTo(32, -3, 32, 4); c.lineTo(32, 10); }
-    c.closePath(); c.fill();
-    c.fillStyle = '#0b1118';
-    for (const wx of [-18, 18]) { c.beginPath(); c.arc(wx, 10, 7.5, 0, TAU); c.fill(); }
-    c.fillStyle = 'rgba(255,255,255,.75)'; for (const wx of [-18, 18]) { c.beginPath(); c.arc(wx, 10, 3, 0, TAU); c.fill(); }
-    c.restore();
-  }
+  function money(v) { return '$' + Math.round(v).toLocaleString('en-US'); }
   function drawPhone(c, x, y, s, st = {}) {
     const P = k => clamp(st.build ? st.build(k) : 1);
-    const grey = st.grey || 0, acc = mix3(BLUE, ORANGE, clamp(st.accent || 0)).map(Math.round);
-    const accent = grey > .5 ? 'rgb(90,96,110)' : `rgb(${acc})`;
+    const grey = st.grey || 0;
+    const green = grey > .5 ? 'rgb(96,104,116)' : `rgb(${GREEN})`;
     const B = boxes(st);
     c.save(); c.translate(x, y); c.scale(s, s);
     // Frame.
     rrect(c, 0, 0, PH.w, PH.h, 54); c.fillStyle = '#05070a'; c.fill();
     c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.14)'; c.stroke();
-    rrect(c, 8, 8, PH.w - 16, PH.h - 16, 47); const sg = c.createLinearGradient(0, 0, 0, PH.h); sg.addColorStop(0, grey > .5 ? '#15171c' : '#0f1720'); sg.addColorStop(1, '#0a0f15');
+    rrect(c, 8, 8, PH.w - 16, PH.h - 16, 47); const sg = c.createLinearGradient(0, 0, 0, PH.h); sg.addColorStop(0, grey > .5 ? '#15171c' : '#111c22'); sg.addColorStop(1, '#0b1216');
     c.fillStyle = sg; c.fill();
     c.save(); rrect(c, 8, 8, PH.w - 16, PH.h - 16, 47); c.clip();
     rrect(c, 140, 18, 110, 28, 14); c.fillStyle = '#000'; c.fill();
@@ -91,55 +83,89 @@ const Shots = (() => {
     c.fillStyle = '#e8e8f0'; for (let i = 0; i < 4; i++) c.fillRect(318 + i * 5, 36 - i * 3, 3, 4 + i * 3); rrect(c, 342, 27, 24, 12, 3); c.fill();
     const pop = (k, fn) => { const p = P(k); if (p <= 0) return; const [bx, by, bw, bh] = B[k] || [0, 0, PH.w, PH.h];
       c.save(); c.globalAlpha *= clamp(p * 2); const sc = lerp(.92, 1, E.outBack(p)); c.translate(bx + bw / 2, by + bh / 2); c.scale(sc, sc); c.translate(-bx - bw / 2, -by - bh / 2); fn(bx, by, bw, bh); c.restore(); };
-    // Header.
+    const card = (bx, by, bw, bh, r = 14) => { rrect(c, bx, by, bw, bh, r); c.fillStyle = 'rgba(255,255,255,.045)'; c.fill(); };
+    // Header: logo, name, DEMO · FAKE MONEY, balance, close.
     pop('header', (bx, by) => {
-      rrect(c, bx + 4, by + 6, 46, 46, 13); const g = c.createLinearGradient(bx, by, bx + 46, by + 46);
-      g.addColorStop(0, grey > .5 ? '#5a606e' : `rgb(${acc})`); g.addColorStop(1, grey > .5 ? '#3a3f4a' : `rgb(${mix3(acc, [20, 20, 30], .45).map(Math.round)})`); c.fillStyle = g; c.fill();
-      carIcon(c, bx + 27, by + 30, '#fff', 0);
-      text(c, 'Garage', bx + 64, by + 30, { f: font(800, 24), fill: grey > .5 ? '#b0b4bd' : '#f4f4f8' });
-      text(c, '3 vehicles · nearest 240 m', bx + 64, by + 50, { f: font(500, 13, 'ui'), fill: 'rgba(255,255,255,.5)' });
-      c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2.5; c.lineCap = 'round'; c.beginPath(); c.moveTo(bx + 330, by + 20); c.lineTo(bx + 344, by + 34); c.moveTo(bx + 344, by + 20); c.lineTo(bx + 330, by + 34); c.stroke();
+      rrect(c, bx + 2, by + 6, 44, 44, 12); c.fillStyle = green; c.fill();
+      c.fillStyle = '#0b1216'; c.beginPath(); c.arc(bx + 24, by + 28, 10, 0, TAU); c.fill();
+      c.fillStyle = green; for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; c.beginPath(); c.arc(bx + 24 + Math.cos(a) * 6.5, by + 28 + Math.sin(a) * 6.5, 2, 0, TAU); c.fill(); }
+      text(c, 'LuckyBet', bx + 56, by + 26, { f: font(800, 22), fill: grey > .5 ? '#b0b4bd' : '#f4f4f8' });
+      rrect(c, bx + 56, by + 34, 136, 20, 6); c.fillStyle = grey > .5 ? '#5b6170' : '#f59e0b'; c.fill();
+      text(c, 'DEMO · FAKE MONEY', bx + 124, by + 49, { f: font(800, 11.5, 'ui'), fill: '#1a1205', align: 'center', track: 1 });
+      rrect(c, bx + 206, by + 16, 22, 18, 4); c.fillStyle = green; c.fill(); c.fillStyle = '#0b1216'; c.fillRect(bx + 218, by + 22, 7, 6);
+      text(c, 'BALANCE', bx + 236, by + 20, { f: font(700, 11, 'ui'), fill: 'rgba(255,255,255,.5)', track: 1 });
+      const pay = st.payFlash || 0;
+      text(c, money(st.bal ?? 10000), bx + 236, by + 42, { f: font(800, 19, 'ui'), fill: pay > 0 ? `rgb(${mix3([244, 244, 248], GREEN, pay).map(Math.round)})` : '#f4f4f8' });
+      c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2.5; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(bx + 334, by + 21); c.lineTo(bx + 346, by + 33); c.moveTo(bx + 346, by + 21); c.lineTo(bx + 334, by + 33); c.stroke();
     });
-    // Search bar (v3).
-    const se = clamp(st.search || 0);
-    if (se > 0) { const [bx, by, bw, bh] = B.search; c.save(); c.globalAlpha *= se; c.beginPath(); c.rect(bx - 4, by - 4, bw + 8, (bh + 8) * se); c.clip();
-      rrect(c, bx, by, bw, bh, 12); c.fillStyle = 'rgba(255,255,255,.06)'; c.fill(); c.strokeStyle = `rgba(${acc},.45)`; c.lineWidth = 1.5; c.stroke();
-      c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2.5; c.beginPath(); c.arc(bx + 22, by + 19, 7, 0, TAU); c.moveTo(bx + 27, by + 24); c.lineTo(bx + 32, by + 29); c.stroke();
-      text(c, 'Search plates…', bx + 42, by + 26, { f: font(500, 15, 'ui'), fill: 'rgba(255,255,255,.4)' }); c.restore(); }
-    // Tabs.
+    // Game tabs.
     pop('tabs', (bx, by) => {
-      let tx = bx; ['Cars', 'Bikes', 'Boats'].forEach((l, i) => { c.font = font(700, 15, 'ui'); const w = c.measureText(l).width + 34;
-        rrect(c, tx, by + 4, w, 32, 16); c.fillStyle = i === 0 ? accent : 'rgba(255,255,255,.06)'; c.fill();
-        text(c, l, tx + 17, by + 25, { f: font(700, 15, 'ui'), fill: i === 0 ? '#fff' : 'rgba(255,255,255,.6)' }); tx += w + 8; });
+      let tx = bx; ['Dice', 'Crash', 'Mines', 'Plinko', 'Limbo', 'Blackjack'].forEach((l, i) => { c.font = font(700, 14, 'ui'); const w = c.measureText(l).width + 28;
+        rrect(c, tx, by + 2, w, 30, 15); c.fillStyle = i === 0 ? green : 'rgba(255,255,255,.06)'; c.fill();
+        text(c, l, tx + 14, by + 22, { f: font(700, 14, 'ui'), fill: i === 0 ? '#06140c' : 'rgba(255,255,255,.6)' }); tx += w + 7; });
     });
-    // Cards.
-    CARS.forEach(([name, plate, col], i) => pop('card' + i, (bx, by, bw, bh) => {
-      rrect(c, bx, by, bw, bh, 18); c.fillStyle = 'rgba(255,255,255,.045)'; c.fill(); c.strokeStyle = 'rgba(255,255,255,.08)'; c.lineWidth = 1.5; c.stroke();
-      rrect(c, bx + 14, by + 16, 84, 60, 14); c.fillStyle = grey > .5 ? 'rgba(120,125,135,.15)' : `rgba(${hex(col)},.14)`; c.fill();
-      carIcon(c, bx + 56, by + 50, grey > .5 ? '#6b7280' : col, i === 1 ? 1 : 0);
-      text(c, name, bx + 112, by + 38, { f: font(700, 18, 'ui'), fill: grey > .5 ? '#9ca3af' : '#f0f0f5' });
-      rrect(c, bx + 112, by + 50, 82, 24, 6); c.fillStyle = '#f5f1e0'; c.fill();
-      text(c, plate, bx + 153, by + 68, { f: font(700, 14, 'mono'), fill: '#1b2230', align: 'center' });
-      const out = i === 1 ? clamp(st.out || 0) : 0;
-      const pillCol = out > .5 ? [251, 191, 36] : [52, 211, 153];
-      rrect(c, bx + 112, by + 84, 74, 22, 11); c.fillStyle = `rgba(${pillCol},.16)`; c.fill();
-      c.fillStyle = `rgb(${pillCol})`; c.beginPath(); c.arc(bx + 124, by + 95, 4, 0, TAU); c.fill();
-      text(c, out > .5 ? 'Out' : 'Stored', bx + 133, by + 100, { f: font(700, 13, 'ui'), fill: `rgb(${pillCol})` });
-      // The action button.
-      const [kx, ky, kw, kh] = B['btn' + i];
-      const sweep = st.sweep ? st.sweep(i) : 0;
-      rrect(c, kx, ky, kw, kh, 12); c.fillStyle = out > .5 ? 'rgba(255,255,255,.08)' : accent; c.fill();
-      if (sweep > 0 && sweep < 1) { c.save(); rrect(c, kx, ky, kw, kh, 12); c.clip(); c.globalCompositeOperation = 'lighter';
-        const sx = lerp(kx - 40, kx + kw + 40, sweep), g = c.createLinearGradient(sx - 30, 0, sx + 30, 0);
-        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,230,200,.8)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-        c.fillStyle = g; c.fillRect(kx, ky, kw, kh); c.restore(); }
-      text(c, out > .5 ? 'On its way' : 'Take out', kx + kw / 2, ky + 25, { f: font(700, 15, 'ui'), fill: out > .5 ? 'rgba(255,255,255,.6)' : '#fff', align: 'center' });
-    }));
+    // v3: a row of recent rolls.
+    const hi = clamp(st.hist || 0);
+    if (hi > 0) { const [bx, by, bw, bh] = B.hist; c.save(); c.globalAlpha *= hi; c.beginPath(); c.rect(bx - 4, by - 4, bw + 8, (bh + 8) * hi); c.clip();
+      text(c, 'LAST', bx + 2, by + 23, { f: font(700, 11, 'ui'), fill: 'rgba(255,255,255,.45)', track: 1 });
+      HIST.forEach(([v, win], i) => { const hx = bx + 40 + i * 63; rrect(c, hx, by + 4, 58, 28, 8);
+        c.fillStyle = win ? 'rgba(34,224,122,.16)' : 'rgba(239,68,68,.16)'; c.fill();
+        text(c, v, hx + 29, by + 23, { f: font(700, 13, 'mono'), fill: win ? `rgb(${GREEN})` : '#f87171', align: 'center' }); });
+      c.restore(); }
+    // Roll result.
+    pop('result', (bx, by, bw, bh) => {
+      card(bx, by, bw, bh, 16);
+      text(c, 'ROLL RESULT', bx + bw / 2, by + 32, { f: font(700, 13, 'ui'), fill: 'rgba(255,255,255,.55)', align: 'center', track: 2 });
+      const won = st.won || 0;
+      text(c, (st.roll ?? 50).toFixed(2), bx + bw / 2, by + 92, { f: font(800, 56), fill: won > 0 ? `rgb(${mix3([244, 244, 248], GREEN, won).map(Math.round)})` : '#f4f4f8', align: 'center' });
+    });
+    // Result bar (red under the target, green over it) and the target slider.
+    pop('slider', (bx, by, bw) => {
+      const tgt = .5, m = clamp((st.roll ?? 50) / 100);
+      rrect(c, bx, by + 6, bw * tgt, 8, 4); c.fillStyle = grey > .5 ? '#4b5260' : '#ef4444'; c.fill();
+      rrect(c, bx + bw * tgt, by + 6, bw * (1 - tgt), 8, 4); c.fillStyle = green; c.fill();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(bx + bw * m, by + 10, 10, 0, TAU); c.fill();
+      rrect(c, bx + 4, by + 26, bw - 8, 4, 2); c.fillStyle = 'rgba(255,255,255,.1)'; c.fill();
+      rrect(c, bx + 4, by + 26, (bw - 8) * tgt, 4, 2); c.fillStyle = green; c.fill();
+      c.fillStyle = green; c.beginPath(); c.arc(bx + 4 + (bw - 8) * tgt, by + 28, 6, 0, TAU); c.fill();
+    });
+    pop('stats', (bx, by) => {
+      [['TARGET', '50.00'], ['PAYOUT', '1.98×'], ['WIN CHANCE', '49.99%']].forEach(([l, v], i) => { const sx = bx + i * 120;
+        card(sx, by, 114, 58, 12); text(c, l, sx + 12, by + 22, { f: font(700, 11, 'ui'), fill: 'rgba(255,255,255,.5)', track: 1 });
+        text(c, v, sx + 12, by + 46, { f: font(800, 17, 'ui'), fill: '#f4f4f8' }); });
+    });
+    pop('toggle', (bx, by, bw, bh) => {
+      card(bx, by, bw, bh, 12); rrect(c, bx + bw / 2 + 2, by + 4, bw / 2 - 6, bh - 8, 9); c.fillStyle = 'rgba(255,255,255,.1)'; c.fill();
+      text(c, 'Roll under', bx + bw / 4, by + 26, { f: font(600, 15, 'ui'), fill: 'rgba(255,255,255,.55)', align: 'center' });
+      text(c, 'Roll over', bx + bw * .75, by + 26, { f: font(700, 15, 'ui'), fill: '#fff', align: 'center' });
+    });
+    // The Bet button: green, or gold after the first edit.
+    pop('bet', (bx, by, bw, bh) => {
+      const gd = clamp(st.gold || 0), press = st.press || 0;
+      c.save(); c.translate(bx + bw / 2, by + bh / 2); c.scale(1 - press * .05, 1 - press * .05); c.translate(-bx - bw / 2, -by - bh / 2);
+      rrect(c, bx, by, bw, bh, 14);
+      if (grey > .5) c.fillStyle = 'rgb(96,104,116)';
+      else { const g = c.createLinearGradient(bx, by, bx, by + bh); const top = mix3(GREEN, GOLD_TOP, gd), bot = mix3(GREEN, GOLD, gd);
+        g.addColorStop(0, `rgb(${top.map(Math.round)})`); g.addColorStop(1, `rgb(${bot.map(Math.round)})`); c.fillStyle = g; }
+      c.fill();
+      const sweep = st.sweep || 0;
+      if (sweep > 0 && sweep < 1) { c.save(); rrect(c, bx, by, bw, bh, 14); c.clip(); c.globalCompositeOperation = 'lighter';
+        const sx = lerp(bx - 60, bx + bw + 60, sweep), g = c.createLinearGradient(sx - 50, 0, sx + 50, 0);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,240,200,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.fillStyle = g; c.fillRect(bx, by, bw, bh); c.restore(); }
+      text(c, 'Bet $100 · Roll over', bx + bw / 2, by + 32, { f: font(800, 18, 'ui'), fill: '#08140d', align: 'center' });
+      c.restore();
+    });
     pop('footer', (bx, by) => {
-      c.fillStyle = 'rgba(255,255,255,.06)'; c.fillRect(bx, by - 6, 354, 1.5);
-      text(c, 'Tap a vehicle to see where it is', bx + 177, by + 24, { f: font(500, 14, 'ui'), fill: 'rgba(255,255,255,.4)', align: 'center' });
+      c.fillStyle = 'rgba(255,255,255,.06)'; c.fillRect(0, by - 8, PH.w, 1.5);
+      text(c, 'BET AMOUNT', bx, by + 12, { f: font(700, 12, 'ui'), fill: 'rgba(255,255,255,.5)', track: 1 });
+      card(bx, by + 22, 210, 38, 10); text(c, '$', bx + 12, by + 47, { f: font(800, 16, 'ui'), fill: green });
+      text(c, '100', bx + 26, by + 47, { f: font(800, 16, 'ui'), fill: '#f4f4f8' });
+      ['½', '2×', 'Max'].forEach((l, i) => { const kx = bx + 220 + i * 46; card(kx, by + 22, 40, 38, 10);
+        text(c, l, kx + 20, by + 47, { f: font(700, 14, 'ui'), fill: '#f4f4f8', align: 'center' }); });
     });
-    c.fillStyle = 'rgba(255,255,255,.35)'; rrect(c, 140, PH.h - 26, 110, 5, 3); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.35)'; rrect(c, 140, PH.h - 22, 110, 5, 3); c.fill();
     c.restore();
     // Edit-mode hover and selection outlines (dashed, like a design tool).
     if (st.hover && B[st.hover]) { const [bx, by, bw, bh] = B[st.hover]; c.save(); c.setLineDash([6, 5]); c.strokeStyle = 'rgba(167,139,250,.9)'; c.lineWidth = 2 / s * .9; rrect(c, bx - 4, by - 4, bw + 8, bh + 8, 10); c.stroke(); c.restore(); }
@@ -157,10 +183,10 @@ const Shots = (() => {
   const CANVAS = { x: WIN.x + SIDE, y: WIN.y + BAR, w: WIN.w - SIDE, h: WIN.h - BAR };
   const R_WIN = { x: CANVAS.x + CANVAS.w / 2 - PH.w * .86 / 2, y: CANVAS.y + 30, s: .86 };
   const R_OPEN = { x: 1490, y: 250, s: .8 };
-  const DESC = 'A garage app for my server’s phone: my cars, where they are, take one out.';
+  const DESC = 'Create an in-game casino app for a FiveM roleplay server.';
   function described(t) { return Math.floor(DESC.length * clamp(prog(t, Q.describe - .05, Q.app_end + .1))); }
   function designBuild(t) {
-    const order = ['header', 'tabs', 'card0', 'card1', 'card2', 'footer'];
+    const order = ['header', 'tabs', 'result', 'slider', 'stats', 'toggle', 'bet', 'footer'];
     return k => { const i = order.indexOf(k); if (i < 0) return 1; const a = Q.app_end - .1, b = T.use + .1; const ti = lerp(a, b, i / order.length); return tw(t, ti, ti + .28); };
   }
   function phoneRect(t) {
@@ -232,21 +258,28 @@ const Shots = (() => {
     if (line) out.push(line); return out; }
 
   // ---------------------------------------------------------------- the phone's state over time
-  const EDIT1 = 'make the buttons orange', EDIT2 = 'add a search bar';
+  const EDIT1 = 'make the bet button gold', EDIT2 = 'show my last rolls above it';
+  // Use page: Bet is pressed, the dice spin for half a second and land on a win.
+  const betAt = () => Q.game - .3;
   function phoneState(t) {
     const st = {};
     st.grey = 1 - tw(t, T.design - .1, T.design + .2);
     // In the window, the design builds; in the opener it is the grey draft.
     if (t > T.design - .05) st.build = designBuild(t);
-    st.out = tw(t, Q.game - .25, Q.game - .05);
-    st.accent = tw(t, T.morph + .08, T.morph + .45, E.inOutCubic);
-    st.sweep = i => prog(t, T.morph + .1 + i * .07, T.morph + .5 + i * .07);
-    st.search = tw(t, T.versions + .95, T.versions + 1.25, E.outBack) * (1 - tw(t, T.undo + .15, T.undo + .45, E.inOutCubic));
+    const b0 = betAt(), spin = prog(t, b0 + .04, b0 + .55);
+    st.press = tw(t, b0 - .05, b0) * (1 - tw(t, b0 + .03, b0 + .18));
+    st.roll = spin <= 0 ? 50 : spin >= 1 ? 73.41 : 100 * hash(Math.floor(t * 30) * 1.37);
+    st.won = spin >= 1 ? 1 - tw(t, b0 + .55, b0 + 1.3) * .6 : 0;
+    st.bal = 10000 + 98 * tw(t, b0 + .58, b0 + .9, E.outCubic);
+    st.payFlash = tw(t, b0 + .55, b0 + .6) * (1 - tw(t, b0 + .9, b0 + 1.4));
+    st.gold = tw(t, T.morph + .08, T.morph + .45, E.inOutCubic);
+    st.sweep = prog(t, T.morph + .1, T.morph + .55);
+    st.hist = tw(t, T.versions + .95, T.versions + 1.25, E.outBack) * (1 - tw(t, T.undo + .15, T.undo + .45, E.inOutCubic));
     if (mode(t) > .5) {
       const sel1 = tw(t, Q.anything - .05, Q.anything + .25), sel2 = tw(t, T.versions + .2, T.versions + .45);
-      if (t < T.morph + .5) st.outline = ['btn0', sel1];
-      else if (t > T.versions + .15 && t < T.versions + 1.2) st.outline = ['header', sel2];
-      if (t > T.edit && t < Q.anything - .05) st.hover = 'card0';
+      if (t < T.morph + .5) st.outline = ['bet', sel1];
+      else if (t > T.versions + .15 && t < T.versions + 1.2) st.outline = ['result', sel2];
+      if (t > T.edit && t < Q.anything - .05) st.hover = 'stats';
     }
     return st;
   }
@@ -323,7 +356,7 @@ const Shots = (() => {
       c.save(); c.globalAlpha *= clamp(q); c.translate(x + 38, sy + 62); c.scale(lerp(.5, 1, clamp(q)), lerp(.5, 1, clamp(q))); c.translate(-38, -62);
       rrect(c, 0, 0, 76, 124, 12); c.fillStyle = cur ? 'rgba(167,139,250,.18)' : 'rgba(255,255,255,.04)'; c.fill();
       c.strokeStyle = cur ? '#a78bfa' : 'rgba(255,255,255,.12)'; c.lineWidth = cur ? 2.5 : 1.5; c.stroke();
-      drawPhone(c, 14, 8, .124, { accent: i >= 1 ? 1 : 0, search: i === 2 ? 1 : 0 });
+      drawPhone(c, 14, 8, .124, { gold: i >= 1 ? 1 : 0, hist: i === 2 ? 1 : 0 });
       text(c, 'v' + (i + 1), 38, 118, { f: font(800, 13, 'ui'), fill: cur ? '#ede9fe' : 'rgba(255,255,255,.5)', align: 'center' });
       c.restore();
       if (i > 0) ring(c, t, born, x + 38, sy + 62, { r0: 20, r1: 90, dur: .4, col: '167,139,250', w: 3 });
@@ -356,9 +389,9 @@ const Shots = (() => {
     // Waypoints: [time, [x, y], press]
     const tbUndo = [CANVAS.x + 18 + 246 + 46, WIN.y + 32];
     const pts = [
-      [T.use, centre('card1').map((v, i) => v + (i ? 160 : 260))], [Q.game - .3, centre('btn1')],
-      [T.edit + .05, centre('card0')], [Q.anything - .12, centre('btn0')],
-      [T.versions + .05, centre('btn0').map((v, i) => v + (i ? -40 : 30))], [T.versions + .22, centre('header')],
+      [T.use, centre('bet').map((v, i) => v + (i ? 200 : 240))], [betAt() - .05, centre('bet')],
+      [T.edit + .05, centre('stats')], [Q.anything - .12, centre('bet')],
+      [T.versions + .05, centre('bet').map((v, i) => v + (i ? -40 : 30))], [T.versions + .22, centre('result')],
       [T.undo - .25, tbUndo], [T.undo + .02, tbUndo], [T.end - .05, tbUndo.map((v, i) => v + (i ? 300 : 120))],
     ];
     if (t < pts[0][0] - .2 || t > T.end) return;
@@ -366,7 +399,7 @@ const Shots = (() => {
     for (let i = 0; i < pts.length - 1; i++) { const [ta, pa] = pts[i], [tb, pb] = pts[i + 1];
       if (t >= ta && t <= tb) { const u = E.inOutCubic(prog(t, ta, tb)); p = [lerp(pa[0], pb[0], u), lerp(pa[1], pb[1], u)]; break; }
       if (t > tb) p = pb; }
-    const clicks = [Q.game - .25, Q.anything - .08, T.versions + .24, T.undo + .04];
+    const clicks = [betAt(), Q.anything - .08, T.versions + .24, T.undo + .04];
     let press = 0; for (const ck of clicks) press = Math.max(press, tw(t, ck - .05, ck) * (1 - tw(t, ck + .03, ck + .18)));
     const a = tw(t, pts[0][0] - .2, pts[0][0] + .1) * (1 - tw(t, T.undo + .3, T.undo + .55));
     cursor(c, p[0], p[1], press, a);
@@ -441,8 +474,8 @@ const Shots = (() => {
     shotWords(c, t);
     thePhone(c, t);
     const r = phoneRect(t);
-    editBox(c, t, r, 'btn0', EDIT1, Q.anything + .1, Q.change_end - .05, T.morph);
-    editBox(c, t, r, 'header', EDIT2, T.versions + .3, T.versions + .8, T.versions + .9);
+    editBox(c, t, r, 'bet', EDIT1, Q.anything + .1, Q.change_end - .05, T.morph);
+    editBox(c, t, r, 'result', EDIT2, T.versions + .3, T.versions + .8, T.versions + .9);
     editStatus(c, t, r, T.morph, 'Checks passed · v2');
     editStatus(c, t, r, T.versions + .9, 'Checks passed · v3');
     // Undo: a rewind streak across the phone.
@@ -462,8 +495,8 @@ const Shots = (() => {
     return [
       { t: 0, k: 'open' }, { t: Q.ui - .1, k: 'swipe' }, { t: Q.right - .05, k: 'pop' },
       { t: T.design - .2, k: 'whoosh' }, ...keyClicks(described, Q.describe - .05, Q.app_end + .15),
-      ...['header', 'tabs', 'card0', 'card1', 'card2', 'footer'].map((k, i) => ({ t: lerp(Q.app_end - .1, T.use + .1, i / 6) + .05, k: 'badge' })),
-      { t: Q.game - .25, k: 'click' }, { t: Q.game - .2, k: 'pop' },
+      ...['header', 'tabs', 'result', 'slider', 'stats', 'toggle', 'bet', 'footer'].map((k, i) => ({ t: lerp(Q.app_end - .1, T.use + .1, i / 8) + .05, k: i % 2 ? 'key' : 'badge', n: i })),
+      { t: betAt(), k: 'click' }, { t: betAt() + .05, k: 'decode' }, { t: betAt() + .56, k: 'coin' },
       { t: T.edit, k: 'key', n: 1 }, { t: Q.anything - .08, k: 'click' },
       ...keyClicks(t => Math.floor(EDIT1.length * clamp(prog(t, Q.anything + .2, Q.change_end - .05))), Q.anything + .2, Q.change_end),
       { t: T.morph, k: 'click' }, { t: T.morph + .1, k: 'zap' }, { t: T.morph + .35, k: 'success-soft' },
