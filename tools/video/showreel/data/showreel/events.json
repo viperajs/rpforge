@@ -258,6 +258,11 @@
    "k": "logo-hit"
   }
  ],
+ "music": {
+  "drums": 3.26,
+  "hit": 14.09,
+  "pulse": 1.55
+ },
  "Q": {
   "running": 0.28,
   "running_end": 0.62,

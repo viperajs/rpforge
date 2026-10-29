@@ -1,9 +1,10 @@
 <!doctype html>
 <!--
-  RPForge showreel — 1920x1080, 60 fps, 15 s. Rendered frame by frame by
-  render.js: window.render(t) draws the frame for time t and nothing animates
-  on its own (no CSS animation, no timers), so every run gives the same video.
-  The voice-over's word timings (data/vo.js, written by audio.py) drive the cuts.
+  RPForge motion-graphics episodes — 1920x1080, 60 fps, 15 s. Rendered frame
+  by frame by render.js: window.render(t) draws the frame for time t and
+  nothing animates on its own (no CSS animation, no timers), so every run
+  gives the same video. ?ep=<name> picks the episode (episodes/<name>.js);
+  its voice-over word timings (data/<name>/vo.js, from audio.py) drive the cuts.
 -->
 <meta charset="utf-8">
 <link rel="stylesheet" href="../bin/fonts/local.css">
@@ -13,6 +14,11 @@
 <script src="post.js"></script>
 <script src="city.js"></script>
 <script src="character.js"></script>
-<script src="data/vo.js"></script>
-<script src="shots.js"></script>
+<script src="kit.js"></script>
+<script>
+  // Parser-blocking on purpose: the episode must be defined before main.js runs.
+  const EP = new URLSearchParams(location.search).get('ep') || 'showreel';
+  if (!/^[a-z]+$/.test(EP)) throw new Error('bad episode name: ' + EP);
+  document.write(`<script src="data/${EP}/vo.js"><\/script><script src="episodes/${EP}.js"><\/script>`);
+</script>
 <script src="main.js"></script>

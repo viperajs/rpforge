@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Renders the showreel scene (index.html) frame by frame.
+ * Renders an episode (index.html?ep=<name>, episodes/<name>.js) frame by frame.
+ * Every command takes --ep <name> (default: showreel).
  *
  *   node render.js --still 3.2 [--still 7 ...] [--out dir]   preview PNGs
  *   node render.js --contact 0.5 [--out dir]                  one PNG every 0.5 s
- *   node render.js --video out.mp4 [--workers 4] [--audio mix.wav] [--from s --to s]
- *   node render.js --events data/events.json                 the cue sheet for audio.py
+ *   node render.js --video out.mp4 [--workers 4] [--audio data/<ep>/mix.wav] [--from s --to s]
+ *   node render.js --events                                   the cue sheet for audio.py → data/<ep>/events.json
  *
  * The scene is served over a throwaway local HTTP server (WebGL refuses to
  * read images from file:// pages). Each worker is its own Chromium — WebGL
@@ -25,6 +26,10 @@ const ROOT = path.resolve(__dirname, '../../..');
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args[i + 1]; };
 const all = n => args.flatMap((a, i) => (a === n ? [args[i + 1]] : []));
+const EP = opt('--ep', 'showreel');
+if (!/^[a-z]+$/.test(EP) || !fs.existsSync(path.join(__dirname, 'episodes', EP + '.js'))) {
+  console.error(`no episode "${EP}" — see episodes/`); process.exit(1);
+}
 const FF = fs.existsSync('/usr/bin/ffmpeg') ? '/usr/bin/ffmpeg' : path.join(__dirname, '..', 'bin', 'ffmpeg');
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
@@ -50,7 +55,7 @@ async function openScene(port) {
     // data/vo.js is optional (no voice-over yet → estimated timings), so its 404 is expected.
     if ((m.type() === 'error' || m.type() === 'warning') && !/404/.test(m.text())) console.error('scene:', m.text()); });
   page.on('requestfailed', () => {});
-  await page.goto(`http://127.0.0.1:${port}/tools/video/showreel/index.html`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${port}/tools/video/showreel/index.html?ep=${EP}`, { waitUntil: 'load' });
   await page.evaluate(() => window.READY);
   const scene = await page.evaluate(() => window.SCENE);
   return { browser, page, scene };
@@ -130,14 +135,17 @@ async function video(port, out) {
     else if (opt('--contact', null)) {
       const step = Number(opt('--contact')); const ts = []; for (let t = 0; t < 15; t += step) ts.push(+t.toFixed(3));
       await still(port, ts, outDir);
-    } else if (opt('--events', null)) {
-      // The cue sheet for audio.py: every sound event on the picture's clock.
+    } else if (args.includes('--events')) {
+      // The cue sheet for audio.py: every sound event on the picture's clock,
+      // and where the score's drums come in and its final hit lands.
       const { browser, page, scene } = await openScene(port);
-      const ev = await page.evaluate(() => ({ events: window.SFX_EVENTS, Q: Shots.Q, T: Shots.T, vo: !!window.VO }));
+      const ev = await page.evaluate(() => ({ events: window.SFX_EVENTS, music: Shots.music, Q: Shots.Q, T: Shots.T, vo: !!window.VO }));
       await browser.close();
-      fs.writeFileSync(opt('--events'), JSON.stringify({ ...ev, duration: scene.duration }, null, 1));
-      console.log(`events: ${opt('--events')} (${ev.events.length} cues, voice-over timings: ${ev.vo ? 'real' : 'estimated'})`);
+      const out = path.join(__dirname, 'data', EP, 'events.json');
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, JSON.stringify({ ...ev, duration: scene.duration }, null, 1));
+      console.log(`events: ${path.relative(process.cwd(), out)} (${ev.events.length} cues, voice-over timings: ${ev.vo ? 'real' : 'estimated'})`);
     } else if (opt('--video', null)) await video(port, opt('--video'));
-    else console.error('usage: render.js --still <t> | --contact <step> | --video <out.mp4>');
+    else console.error('usage: render.js [--ep <name>] --still <t> | --contact <step> | --video <out.mp4> | --events');
   } finally { srv.close(); }
 })();

@@ -2,22 +2,24 @@
 """
 The showreel's soundtrack.
 
-  python3 take.py [--voice <id>] [--speed 1.0]
+  Every command takes --ep <name> (default showreel); files live in data/<ep>/.
+
+  python3 take.py [--ep <name>] [--voice <id>] [--speed 1.0]
       The take itself: ElevenLabs text-to-speech *with timestamps* →
-      data/take.json. Needs ELEVENLABS_API_KEY (never in a file here) and the
+      data/<ep>/take.json. Needs ELEVENLABS_API_KEY (never in a file here) and the
       internet; standard library only, so it can run on any machine.
 
   python3 audio.py voice
-      data/take.json → data/vo.mp3 plus data/vo.js, which carries every word's
+      data/<ep>/take.json → vo.mp3 plus vo.js, which carries every word's
       and every letter's timing and the loudness envelope. The picture cuts on
       those words and the narrator's LED mask talks with that envelope, so
       re-render after a new take.
 
   python3 audio.py mix
       Score + sound design, all synthesised below (no samples, no library
-      music, nothing to clear), plus data/vo.mp3 if it exists, mixed to
-      -14 LUFS → data/mix.wav. The cue sheet is data/events.json, written by
-      `node render.js --events data/events.json`, so every hit lands on its frame.
+      music, nothing to clear), plus vo.mp3 if it exists, mixed to
+      -14 LUFS → data/<ep>/mix.wav. The cue sheet is data/<ep>/events.json,
+      written by `node render.js --ep <name> --events`, so every hit lands on its frame.
 
 Needs numpy and scipy.
 """
@@ -27,10 +29,12 @@ from scipy.signal import butter, sosfilt, lfilter
 
 SR = 48000
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, 'data')
+EP = sys.argv[sys.argv.index('--ep') + 1] if '--ep' in sys.argv else 'showreel'
+DATA = os.path.join(HERE, 'data', EP)
 FFMPEG = '/usr/bin/ffmpeg' if os.path.exists('/usr/bin/ffmpeg') else os.path.join(HERE, '..', 'bin', 'ffmpeg')
 
-from take import SCRIPT
+from take import SCRIPTS
+SCRIPT = SCRIPTS.get(EP, '')
 VO_START = .26          # first word starts here
 VO_LAST_END = 14.45     # the last word must be over by here (the logo needs a beat)
 
@@ -70,7 +74,7 @@ def words_from_alignment(al, offset):
 
 def voice():
     path = os.path.join(DATA, 'take.json')
-    if not os.path.exists(path): raise SystemExit('no data/take.json — record one with take.py first')
+    if not os.path.exists(path): raise SystemExit(f'no data/{EP}/take.json — record one with take.py --ep {EP} first')
     res = json.load(open(path))
     voice_id = res.get('_request', {}).get('voice', '?')
     if res.get('_request', {}).get('text', SCRIPT) != SCRIPT: print('note: the take reads an older script than take.py has now')
@@ -109,7 +113,7 @@ def voice():
         f.write('// Written by audio.py from the ElevenLabs take — word timings drive the cuts.\n')
         f.write('window.VO = ' + json.dumps(vo, separators=(',', ':')) + ';\n')
     os.remove(raw)
-    print(f"voice: {len(words)} words, {words[0]['s']:.2f}s → {words[-1]['e']:.2f}s → data/vo.mp3, data/vo.js")
+    print(f"voice: {len(words)} words, {words[0]['s']:.2f}s → {words[-1]['e']:.2f}s → data/{EP}/vo.mp3, data/{EP}/vo.js")
 
 
 # ------------------------------------------------------------------ dsp
@@ -303,6 +307,40 @@ def s_open():
     return np.tanh(boom * 1.3) + shimmer
 
 
+def s_shutter():
+    """Camera shutter: two mechanical clicks a beat apart and a breath of air."""
+    n = secs(.32); out = np.zeros(n)
+    for at, g in ((0, 1), (.075, .7)):
+        a = secs(at); m = secs(.03)
+        out[a:a + m] += (bp(noise(m), 1800, 9000) * expdec(m, .004) + np.sin(2 * np.pi * 3400 * tt(m)) * expdec(m, .003) * .4) * g
+    out += lp(noise(n), 3000) * np.sin(np.pi * np.clip(tt(n) / .32, 0, 1)) * .05
+    return out * .6
+
+
+def s_pop():
+    n = secs(.3); t = tt(n)
+    return (np.sin(2 * np.pi * phase(260 + 900 * np.exp(-t * 30))) * expdec(n, .05) * .5 + hp(noise(n), 3000) * expdec(n, .006) * .3)
+
+
+def s_stamp():
+    n = secs(.6); t = tt(n)
+    body = np.tanh(np.sin(2 * np.pi * phase(70 + 80 * np.exp(-t * 40))) * expdec(n, .09) * 2) * .7
+    return body + lp(noise(n), 2500) * expdec(n, .025) * .6
+
+
+def s_zap(dur=.45):
+    """A signal running down a wire: a rising tone with a buzz, then a tick."""
+    n = secs(dur); t = tt(n); p = t / dur
+    tone = np.sin(2 * np.pi * phase(500 + 1500 * p ** 1.3)) * (.6 + .4 * np.sign(np.sin(2 * np.pi * 60 * t))) * np.sin(np.pi * p) ** .6
+    tick = np.zeros(n); m = secs(.03); tick[-m:] = np.sin(2 * np.pi * 2600 * tt(m)) * expdec(m, .006)
+    return tone * .1 + tick * .3
+
+
+def s_slash():
+    """A blade through the logo: a fast whoosh into a short hit."""
+    return np.concatenate([s_whoosh(.18, 2500, 8000, .45), s_impact(.7, 200, 70, .7, .5) * .4])
+
+
 def s_logo():
     n = secs(3.2); t = tt(n)
     boom = np.tanh(np.sin(2 * np.pi * phase(90 * np.exp(-t * 9) + 34)) * expdec(n, 1.1) * 1.8) * .95
@@ -311,12 +349,14 @@ def s_logo():
 
 
 # ------------------------------------------------------------------ score
-def score(Q, T, dur):
-    """A minor, half-time. The drums come in on the cut to the code and the
-    bar lines are stretched so the sixth bar ends exactly on the logo hit."""
+def score(music, dur):
+    """A minor, half-time. The drums come in where the episode says
+    (music.drums) and the bar lines are stretched so the sixth bar ends exactly
+    on the logo hit (music.hit); a muted pulse builds from music.pulse."""
     n = secs(dur); L = np.zeros((n, 2))
-    hit = Q['rpforge2'] + .04
-    start = T['code']
+    hit = music['hit']
+    start = music['drums']
+    pulse = music.get('pulse', start - 1.5)
     beat = (hit - start) / 24; step = beat / 4
     chords = [(57, 60, 64), (53, 57, 60), (48, 52, 55), (55, 59, 62), (57, 60, 64), (55, 59, 62)]  # Am F C G Am G
     roots = [45, 41, 48, 43, 45, 43]
@@ -350,8 +390,8 @@ def score(Q, T, dur):
     # Intro pulse: muted 8th plucks on A, opening up towards the cut.
     k = 0; tb = start - 8 * step * 2
     while tb < start - 1e-6:
-        if tb > Q['describe'] - .3:
-            m = secs(.18); p = (tb - (Q['describe'] - .3)) / max(.1, start - Q['describe'] + .3)
+        if tb > pulse:
+            m = secs(.18); p = (tb - pulse) / max(.1, start - pulse)
             x = lp(saw(np.full(m, note(45))) * expdec(m, .07), 400 + 2600 * p ** 1.5) * (.08 + .1 * p)
             add(x, tb, -.2 if k % 2 else .2)
         tb += step * 2; k += 1
@@ -441,7 +481,7 @@ def place_sfx(events, dur):
         elif k == 'zoom-hit': add(s_impact(1.0, 140, 45, .9, .7), t, 0, .6)
         elif k == 'stream': add(s_stream(e['d']), t, 0, 1)
         elif k == 'badge': add(s_badge(badge), t, -.1 + .1 * badge, .8); badge += 1
-        elif k == 'scan': add(s_scan(), t, 0)
+        elif k == 'scan': add(s_scan(e.get('d', .5)), t, 0)
         elif k == 'success': add(reverb(s_chime(), 1.0, wet=.35), t, 0, .9)
         elif k == 'success-soft': add(reverb(s_chime((81, 88), .06, 1.2, .22), 1.0, wet=.35), t)
         elif k == 'folder': add(s_flap(), t)
@@ -450,6 +490,11 @@ def place_sfx(events, dur):
         elif k == 'coin': add(reverb(s_coin(), .9, wet=.3), t, -.2)
         elif k == 'slam-soft': add(s_impact(1.0, 140, 45, .8, .4), t, 0, .5)
         elif k == 'logo-hit': add(s_logo(), t, 0, .85)
+        elif k == 'shutter': add(s_shutter(), t, .25)
+        elif k == 'pop': add(s_pop(), t, -.3, .8)
+        elif k == 'stamp': add(s_stamp(), t, .3, .8)
+        elif k == 'zap': add(s_zap(), t, -.2, .9)
+        elif k == 'slash': add(s_slash(), t, -.3, .8)
         else: print('no sound for cue', k)
     return out
 
@@ -457,12 +502,12 @@ def place_sfx(events, dur):
 def mix():
     ev = json.load(open(os.path.join(DATA, 'events.json')))
     dur = ev['duration']; n = secs(dur)
-    music = score(ev['Q'], ev['T'], dur)
+    music = score(ev['music'], dur)
     fx = place_sfx(ev['events'], dur)
     vo_path = os.path.join(DATA, 'vo.mp3')
     vo = read_wav(vo_path)[:n] if os.path.exists(vo_path) else np.zeros((n, 2))
     vo = np.pad(vo, ((0, n - len(vo)), (0, 0)))
-    if not os.path.exists(vo_path): print('no data/vo.mp3 — mixing music and effects only')
+    if not os.path.exists(vo_path): print(f'no data/{EP}/vo.mp3 — mixing music and effects only')
     # Levels are set by measurement, not fixed gains, so any take sits right:
     # the voice compressed and brought to -17 dBFS RMS while it speaks, the
     # score to -21 dBFS and ducked ~8 dB under the voice, the effects to
@@ -489,7 +534,7 @@ def mix():
        f"measured_LRA={st['input_lra']}:measured_thresh={st['input_thresh']}:offset={st['target_offset']}:linear=true",
        '-ar', str(SR), '-c:a', 'pcm_s24le', os.path.join(DATA, 'mix.wav'))
     os.remove(raw)
-    print(f"mix: data/mix.wav  ({dur}s, input {st['input_i']} LUFS → -14)")
+    print(f"mix: data/{EP}/mix.wav  ({dur}s, input {st['input_i']} LUFS → -14)")
 
 
 if __name__ == '__main__':
