@@ -3,7 +3,7 @@
 Records the narrator's take with ElevenLabs — the one step that needs the
 internet. Standard library only, so it runs on any machine with Python 3:
 
-    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino] [--voice <id>] [--speed 1.0]
+    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino|casinoclip] [--voice <id>] [--speed 1.0]
     (Windows PowerShell: $env:ELEVENLABS_API_KEY="sk_..."; python take.py --ep screenshot)
 
 It writes data/<ep>/take.json: ElevenLabs' answer as it came (the MP3 as base64 and
@@ -31,6 +31,7 @@ SCRIPTS = {
                "Choose over or under, set your bet, and roll. "
                "Target, payout and win chance, always on screen. Fake money only. Built with RP Forge."),
 }
+SCRIPTS['casinoclip'] = SCRIPTS['casino']    # the same showcase, cut from the owner's own footage
 SCRIPT = SCRIPTS['showreel']
 DEFAULT_VOICE = 'nPczCjzI2devNBz1zQrb'   # "Brian" — deep, calm, unhurried
 

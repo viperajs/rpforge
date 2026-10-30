@@ -10,6 +10,13 @@
  *   STATS  "Target, payout and win chance, always on screen."  the three stat cards come out one per word, then go back
  *   FAKE   "Fake money only."                                  the DEMO · FAKE MONEY badge, stamped
  *   END    "Built with RP Forge."                              the phone becomes the logo, BUILT WITH over it
+ *
+ * Two cuts of the same script and timing. episodes/casino.js: the app drawn
+ * (luckybet.js) and played — 2× to $200, a roll, the payout. The clip cut
+ * (episodes/casinoclip.js sets window.CUT = 'clip'): the owner's own footage
+ * of it — assets/luckybet-dice.png, the median of their recording's frames
+ * (the app doesn't move in it; the median drops the cursor) — and only what
+ * that shows: callouts on the real controls, no bet and no roll.
  */
 const Shots = (() => {
   // ---------------------------------------------------------------- timing
@@ -40,11 +47,20 @@ const Shots = (() => {
   };
   const HIT = Q.rpforge + .04;
 
+  const CLIP = window.CUT === 'clip';
+  const REAL = CLIP ? Object.assign(new Image(), { src: 'assets/luckybet-dice.png' }) : null;
   let MARK, PARTS = [];
-  function init({ mark }) { MARK = mark; PARTS = splitLogo(mark); }
+  async function init({ mark }) { MARK = mark; PARTS = splitLogo(mark); if (REAL) await REAL.decode(); }
 
   const { PH } = LuckyBet;
   const GREEN_TXT = '#34d399';
+  // Where each cut's parts sit on the 390×780 phone. The recording is 4/3 of
+  // those units (K), measured off its frame.
+  const K = 4 / 3;
+  const B = CLIP
+    ? { stats: i => [[27.5, 330.5, 107, 49.5], [141.5, 330.5, 107, 49.5], [256, 330.5, 106.5, 49.5]][i], statsRow: [21.5, 324.5, 347, 61.5],
+      badge: [67, 75.5, 141.5, 17], over: [197, 394, 163, 28], under: [30, 394, 165, 28], amount: [27, 712.5, 336, 32.5], bet: [27.5, 434, 335, 42] }
+    : { stats: i => [18 + i * 120, 334, 114, 58], statsRow: [12, 328, 366, 70], badge: [74, 86, 136, 20], over: [196, 404, 172, 36], under: [21, 404, 172, 36] };
 
   // ---------------------------------------------------------------- the phone's pose
   // {cx, cy}: its centre on screen, s: scale, th/ky: turned and tilted back
@@ -92,6 +108,25 @@ const Shots = (() => {
   }
 
   // ---------------------------------------------------------------- the phone
+  // The recording's phone in phone units: a part taken out leaves the
+  // screen's colour (its own column at x 11, stretched across), and in pieces
+  // each band of the frame is lifted by shift(L) on a glass plate.
+  const BANDS = { 4: [48, 146], 3: [154, 322], 2: [326, 480], 1: [680, 750] };
+  function realPhone(c, x, y, s, st, shift) {
+    c.save(); c.translate(x, y); c.scale(s, s); c.imageSmoothingQuality = 'high';
+    c.drawImage(REAL, 0, 0, PH.w, PH.h);
+    const erase = (bx, by, bw, bh) => c.drawImage(REAL, 11 * K, (by - 2) * K, 1, (bh + 4) * K, bx - 2, by - 2, bw + 4, bh + 4);
+    (st.statHide || []).forEach((h, i) => h && erase(...B.stats(i)));
+    if (st.noBadge) erase(...B.badge);
+    if (shift) {
+      for (const L of [4, 3, 2, 1]) erase(9, BANDS[L][0], 372, BANDS[L][1] - BANDS[L][0]);
+      for (const L of [1, 2, 3, 4]) { const [y0, y1] = BANDS[L], [dx, dy, pl] = shift(L);
+        c.save(); c.translate(dx, dy);
+        if (pl > 0) { rrect(c, 4, y0 - 5, 382, y1 - y0 + 10, 14); c.fillStyle = `rgba(13,22,28,${.94 * pl})`; c.fill(); c.strokeStyle = `rgba(52,211,153,${.6 * pl})`; c.lineWidth = 2; c.stroke(); }
+        c.drawImage(REAL, 9 * K, y0 * K, 372 * K, (y1 - y0) * K, 9, y0, 372, y1 - y0); c.restore(); }
+    }
+    c.restore();
+  }
   function thePhone(c, t, p) {
     if (t < T.hero - .3 || t > T.end + .45) return;
     const st = phoneState(t);
@@ -115,7 +150,8 @@ const Shots = (() => {
         c.save(); c.translate(k * Math.sin(p.th), k * Math.cos(p.th)); rrect(c, -w / 2, -h / 2, w, h, 54 * p.s);
         c.fillStyle = `rgb(${18 + i},${22 + i},${28 + i})`; c.fill(); c.restore(); }
     }
-    LuckyBet.draw(c, -w / 2, -h / 2, p.s, st);
+    if (CLIP) realPhone(c, -w / 2, -h / 2, p.s, st, lifted && (L => { const k = -lift(t, L) / p.ky; return [k * Math.sin(p.th) / p.s, k * Math.cos(p.th) / p.s, clamp(lift(t, L) / GAP * 1.4)]; }));
+    else LuckyBet.draw(c, -w / 2, -h / 2, p.s, st);
     c.restore();
     // A sheen across the glass as it turns to face us.
     const sw = prog(t, Q.server + .05, Q.server + .75);
@@ -133,6 +169,26 @@ const Shots = (() => {
     const [x, y] = at(r, lerp(18 + 177 + 1, 18 + 3, side), 404);
     c.save(); c.globalAlpha *= a; rrect(c, x, y, 172 * r.s, 36 * r.s, 10 * r.s);
     c.fillStyle = 'rgba(52,211,153,.1)'; c.fill(); c.strokeStyle = GREEN_TXT; c.lineWidth = 3; c.stroke(); c.restore();
+  }
+  // The clip cut: one box glides over the real controls as the voice names
+  // them — Roll over, Roll under, the bet amount (½, 2×, Max), Bet — and a
+  // light runs across Bet on "roll". Nothing is pressed: the recording isn't.
+  function clipHi(c, t, r) {
+    const keys = [[Q.over - .12, B.over], [Q.under - .14, B.under], [Q.set - .12, B.amount], [Q.and - .1, B.bet]];
+    const a = tw(t, Q.over - .12, Q.over + .05) * (1 - tw(t, T.stats - .15, T.stats + .1));
+    if (a <= 0) return;
+    let box = keys[0][1];
+    for (let i = 0; i < keys.length - 1; i++) { const [ta, ba] = keys[i], [tb, bb] = keys[i + 1];
+      const u = tw(t, tb, tb + .24, E.inOutCubic); if (u > 0) box = ba.map((v, j) => lerp(v, bb[j], u)); }
+    const [x, y] = at(r, box[0] - 3, box[1] - 3);
+    c.save(); c.globalAlpha *= a; rrect(c, x, y, (box[2] + 6) * r.s, (box[3] + 6) * r.s, 11 * r.s);
+    c.fillStyle = 'rgba(52,211,153,.1)'; c.fill(); c.strokeStyle = GREEN_TXT; c.lineWidth = 3; c.stroke(); c.restore();
+    const sw = prog(t, Q.roll - .05, Q.roll + .5);
+    if (sw > 0 && sw < 1) { const [bx, by] = at(r, ...B.bet), bw = B.bet[2] * r.s, bh = B.bet[3] * r.s;
+      c.save(); rrect(c, bx, by, bw, bh, 14 * r.s); c.clip(); c.globalCompositeOperation = 'lighter';
+      const gx = lerp(bx - 80, bx + bw + 80, E.inOutCubic(sw)), g = c.createLinearGradient(gx - 60, 0, gx + 60, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(230,255,240,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(bx, by, bw, bh); c.restore(); }
   }
   // The win: a ring on the result, +$196 rising off the balance.
   function payout(c, t, r) {
@@ -165,46 +221,57 @@ const Shots = (() => {
 
   // Target, payout, win chance: each card comes out on its word, at 2.4×,
   // and all three go back on "always on screen".
-  const BIG = 2.4, ROW = { x: 852, y: 470, gap: 57 };
+  // The recording's cards are 4/3 px a unit, so the clip cut shows them at 2×
+  // (1.5× its pixels), not 2.4×.
+  const BIG = CLIP ? 2 : 2.4, ROW = CLIP ? { x: 947, y: 490, gap: 52 } : { x: 852, y: 470, gap: 57 };
+  function statCard(c, i) {
+    if (!CLIP) return LuckyBet.statCard(c, i, 0, 0);
+    const [sx, sy, sw, sh] = B.stats(i); c.imageSmoothingQuality = 'high';
+    c.drawImage(REAL, sx * K, sy * K, sw * K, sh * K, 0, 0, sw, sh);
+  }
   function cards(c, t, r) {
     for (let i = 0; i < 3; i++) {
       const a = cardOut(i), b = cardBack(i);
       if (t < a || t > b + CARD_FLY) continue;
       const go = tw(t, a, a + CARD_FLY, E.inOutCubic), back = tw(t, b, b + CARD_FLY, E.inOutCubic);
       const u = go * (1 - back), arc = Math.sin(Math.PI * (back > 0 ? back : go));
-      const [px, py] = at(r, 18 + i * 120, 334), bx = ROW.x + i * (114 * BIG + ROW.gap), by = ROW.y;
+      const [, , cw, ch] = B.stats(i), [px, py] = at(r, B.stats(i)[0], B.stats(i)[1]), bx = ROW.x + i * (cw * BIG + ROW.gap), by = ROW.y;
       const sc = lerp(r.s, BIG, u);
       c.save(); c.translate(lerp(px, bx, u), lerp(py, by, u) - 80 * arc); c.rotate(.07 * arc * (back > 0 ? -1 : 1)); c.scale(sc, sc);
-      rrect(c, -7, -7, 128, 72, 16); c.fillStyle = `rgba(13,22,28,${.94 * u})`; c.fill();
+      rrect(c, -7, -7, cw + 14, ch + 14, 16); c.fillStyle = `rgba(13,22,28,${.94 * u})`; c.fill();
       c.strokeStyle = `rgba(52,211,153,${.6 * u})`; c.lineWidth = 2 / sc * 1.6; c.stroke();
-      LuckyBet.statCard(c, i, 0, 0);
+      statCard(c, i);
       c.restore();
-      ring(c, t, a + CARD_FLY - .04, bx + 57 * BIG, by + 29 * BIG, { r0: 60, r1: 220, dur: .45, col: '52,211,153', w: 4 });
+      ring(c, t, a + CARD_FLY - .04, bx + cw / 2 * BIG, by + ch / 2 * BIG, { r0: 60, r1: 220, dur: .45, col: '52,211,153', w: 4 });
     }
     // Back in place: the row lights up once.
     const k = tw(t, cardBack(2) + CARD_FLY - .06, cardBack(2) + CARD_FLY + .06) * (1 - tw(t, Q.screen + .5, Q.screen + .9));
-    if (k > 0) { const [x, y] = at(r, 12, 328); c.save(); c.globalAlpha *= k; c.strokeStyle = GREEN_TXT; c.lineWidth = 3;
-      rrect(c, x, y, 366 * r.s, 70 * r.s, 14 * r.s); c.stroke(); c.restore(); }
+    if (k > 0) { const [rx, ry, rw, rh] = B.statsRow, [x, y] = at(r, rx, ry); c.save(); c.globalAlpha *= k; c.strokeStyle = GREEN_TXT; c.lineWidth = 3;
+      rrect(c, x, y, rw * r.s, rh * r.s, 14 * r.s); c.stroke(); c.restore(); }
   }
   // DEMO · FAKE MONEY: the badge comes out of the header and stamps down on "money".
-  const BADGE_BIG = 4.2;
+  // The recording's badge is shown at 3×, 2.25× its pixels.
+  const BADGE_BIG = CLIP ? 3 : 4.2;
   function badgeShot(c, t, r) {
     if (t < BADGE_OUT || t > BADGE_BACK + BADGE_FLY) return;
     const go = prog(t, BADGE_OUT, Q.money), back = tw(t, BADGE_BACK, BADGE_BACK + BADGE_FLY, E.inOutCubic);
     const u = E.inOutCubic(go) * (1 - back);
     const sc = lerp(r.s, BADGE_BIG, E.outBack(go, 2.2) * (1 - back));
-    const [px, py] = at(r, 74, 86), cx = 1290, cy = 500;
-    const x = lerp(px + 68 * r.s, cx, u), y = lerp(py + 10 * r.s, cy, u) - 120 * Math.sin(Math.PI * (back > 0 ? back : go));
+    const [bx, by, bw, bh] = B.badge, [px, py] = at(r, bx, by), cx = 1290, cy = 500;
+    const x = lerp(px + bw / 2 * r.s, cx, u), y = lerp(py + bh / 2 * r.s, cy, u) - 120 * Math.sin(Math.PI * (back > 0 ? back : go));
     { c.save(); c.globalCompositeOperation = 'lighter'; const g = c.createRadialGradient(x, y, 20, x, y, 520 * u);
       g.addColorStop(0, `rgba(245,158,11,${.07 * u})`); g.addColorStop(1, 'rgba(245,158,11,0)'); c.fillStyle = g; c.fillRect(x - 600, y - 600, 1200, 1200); c.restore(); }
     c.save(); c.translate(x, y); c.rotate(-.05 * u); c.scale(sc, sc);
-    LuckyBet.badge(c, -68, -10, 0, `rgb(${mix3([245, 158, 11], [176, 104, 4], u).map(Math.round)})`);
+    if (!CLIP) LuckyBet.badge(c, -68, -10, 0, `rgb(${mix3([245, 158, 11], [176, 104, 4], u).map(Math.round)})`);
+    else { c.imageSmoothingQuality = 'high'; c.drawImage(REAL, bx * K, by * K, bw * K, bh * K, -bw / 2, -bh / 2, bw, bh);
+      // Darkened out of the phone, as the drawn one is: a big bright amber blooms across the frame.
+      c.save(); rrect(c, -bw / 2, -bh / 2, bw, bh, 6); c.clip(); c.fillStyle = `rgba(0,0,0,${.25 * u})`; c.fillRect(-bw / 2, -bh / 2, bw, bh); c.restore(); }
     // A glint after the stamp.
     const gl = prog(t, Q.money + .12, Q.money + .7);
-    if (gl > 0 && gl < 1) { c.save(); rrect(c, -68, -10, 136, 20, 6); c.clip(); c.globalCompositeOperation = 'lighter';
-      const gx = lerp(-110, 110, gl), g = c.createLinearGradient(gx - 18, 0, gx + 18, 0);
+    if (gl > 0 && gl < 1) { c.save(); rrect(c, -bw / 2, -bh / 2, bw, bh, 6); c.clip(); c.globalCompositeOperation = 'lighter';
+      const gx = lerp(-bw / 2 - 42, bw / 2 + 42, gl), g = c.createLinearGradient(gx - 18, 0, gx + 18, 0);
       g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,248,230,.32)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = g; c.fillRect(-68, -10, 136, 20); c.restore(); }
+      c.fillStyle = g; c.fillRect(-bw / 2, -bh / 2, bw, bh); c.restore(); }
     c.restore();
     ring(c, t, Q.money, cx, cy, { r0: 120, r1: 520, dur: .55, col: '245,158,11', w: 7 });
   }
@@ -288,9 +355,9 @@ const Shots = (() => {
     lockup(c, t);
     const p = pose(t), r = rectOf(p);
     thePhone(c, t, p);
-    if (t > T.play && t < T.end) { toggleHi(c, t, r); payout(c, t, r); cards(c, t, r); }
+    if (t > T.play && t < T.end) { if (CLIP) clipHi(c, t, r); else { toggleHi(c, t, r); payout(c, t, r); } cards(c, t, r); }
     badgeShot(c, t, r);
-    pointer(c, t, r);
+    if (!CLIP) pointer(c, t, r);
     shotEnd(c, t);
     bubble(c, t, sp, T.hero + .02, T.end - .12);
     City.bokeh(c, t, lerp(.7, .35, cam.focus), cam.x);
@@ -304,14 +371,15 @@ const Shots = (() => {
       { t: 0, k: 'open' }, { t: Q.this - .05, k: 'swipe' }, { t: Q.lucky - .1, k: 'pop' }, { t: Q.bet - .04, k: 'slam-soft' },
       { t: T.hero - .2, k: 'whoosh' }, ...[1, 2, 3, 4].map(L => ({ t: landAt(L) + .3, k: 'badge' })), { t: Q.server - .1, k: 'whoosh-soft' },
       { t: Q.over - .08, k: 'key', n: 1 }, { t: Q.under - .1, k: 'key', n: 2 },
-      { t: Q.bet2 - .05, k: 'click' }, { t: Q.bet2 - .03, k: 'key', n: 3 },
-      { t: BET_AT, k: 'click' }, { t: BET_AT + .05, k: 'decode' }, { t: LAND, k: 'coin' },
+      ...(CLIP ? [{ t: Q.set - .08, k: 'key', n: 3 }, { t: Q.and - .06, k: 'key', n: 4 }, { t: Q.roll - .05, k: 'swipe' }]
+        : [{ t: Q.bet2 - .05, k: 'click' }, { t: Q.bet2 - .03, k: 'key', n: 3 },
+          { t: BET_AT, k: 'click' }, { t: BET_AT + .05, k: 'decode' }, { t: LAND, k: 'coin' }]),
       ...[0, 1, 2].map(i => ({ t: cardOut(i) + CARD_FLY - .04, k: 'pop' })), { t: Q.always - .05, k: 'swipe' }, { t: cardBack(2) + CARD_FLY - .04, k: 'slam-soft' },
       { t: BADGE_OUT, k: 'whoosh-soft' }, { t: Q.money, k: 'stamp' },
       { t: T.end - .05, k: 'riser', d: Q.rpforge - T.end }, { t: HIT, k: 'logo-hit' },
     ];
   }
-  IM.add(Q.lucky, 4); IM.add(Q.bet, 5); [1, 2, 3, 4].forEach(L => IM.add(landAt(L) + .3, 1.5)); IM.add(LAND, 5);
+  IM.add(Q.lucky, 4); IM.add(Q.bet, 5); [1, 2, 3, 4].forEach(L => IM.add(landAt(L) + .3, 1.5)); IM.add(CLIP ? Q.roll : LAND, CLIP ? 3 : 5);
   IM.add(cardBack(2) + CARD_FLY, 3); IM.add(Q.money, 7); IM.add(HIT, 12, .4);
   const samples = makeSamples([[T.hero - .25, T.hero + .3, 12], [T.hero + .3, Q.five + .4, 4], [Q.server - .15, T.play + .25, 6],
     [Q.over - .25, Q.over + .25, 4], [Q.and - .25, Q.roll + .1, 4], [cardOut(0), cardOut(2) + CARD_FLY, 6], [cardBack(0), cardBack(2) + CARD_FLY, 6],

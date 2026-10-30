@@ -17,7 +17,7 @@ window.READY = (async () => {
   Post.init(document.getElementById('out'), W, H);
   City.init();
   Character.setMark(mark);
-  Shots.init({ mark });
+  await Shots.init({ mark });             // an episode may load its own images
 })();
 
 window.render = t => {
