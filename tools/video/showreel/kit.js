@@ -277,13 +277,15 @@ function eyeOpen(c, t) {
 
 // The lockup: the mark grows from `from` ({x, y, w}: where it starts, centre
 // and width) over whatever `under` draws, its three pieces slam together on `hit`, then the wordmark,
-// rpforge.co, the X handle and the tagline.
-function endCard(c, t, { start, hit, from, mark, parts, under = null }) {
+// rpforge.co, the X handle and the tagline. `kicker` ({s, at}) is a line over the mark.
+function endCard(c, t, { start, hit, from, mark, parts, under = null, kicker = null }) {
   if (t < start - .02) return;
   { const g = c.createRadialGradient(W / 2, 540, 80, W / 2, 540, 900);
     g.addColorStop(0, `rgba(5,5,10,${.8 * tw(t, start - .02, start + .4)})`); g.addColorStop(1, 'rgba(5,5,10,0)');
     c.fillStyle = g; c.fillRect(0, 0, W, H); }
   if (under) under();                    // whatever the mark grows out of
+  if (kicker) { const k = tw(t, kicker.at, kicker.at + .45, E.outExpo);
+    if (k > 0) text(c, kicker.s, W / 2, 200 + (1 - k) * 16, { f: font(800, 30), fill: '#ececf2', track: 14, align: 'center', alpha: k }); }
   const grow = tw(t, start + .22, hit + .05, E.outExpo);
   if (grow > 0 && parts.length) {
     const mw = lerp(from.w, 520, grow), sc = mw / mark.width;

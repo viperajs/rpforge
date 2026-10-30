@@ -74,11 +74,12 @@ function riseText(c, s, x, y, t, t0, { f, fill = '#fff', track = 0, stagger = .0
   c.fillStyle = fill; c.textBaseline = 'alphabetic';
   const base = c.globalAlpha;            // fades set by the caller still apply
   for (let i = 0; i < s.length; i++) {
-    // measureText already includes letterSpacing in Chromium.
-    const ch = s[i]; const w = c.measureText(ch).width;
+    // Each glyph where the whole word puts it — kerned, so a word drawn a
+    // letter at a time is as wide as measureText says (and as wordLine lays
+    // it out). measureText already includes letterSpacing in Chromium.
+    const ch = s[i], gx = cx + (i ? c.measureText(s.slice(0, i)).width : 0);
     const p = tw(t, t0 + i * stagger, t0 + i * stagger + dur, ease);
-    if (p > 0) { c.globalAlpha = base * clamp(p * 1.6); c.fillText(ch, cx, y + (1 - p) * capH * rise); }
-    cx += w;
+    if (p > 0) { c.globalAlpha = base * clamp(p * 1.6); c.fillText(ch, gx, y + (1 - p) * capH * rise); }
   }
   c.restore(); return total;
 }

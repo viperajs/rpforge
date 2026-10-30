@@ -10,6 +10,7 @@ the end card, the score — is shared.
 | `showreel` | What RPForge is: describe → it writes for QBCore/ESX/Qbox/Standalone → checks it → a ready resource; convert frameworks in one click; no subscription needed, just credits. | `promo/rpforge-showreel.mp4` |
 | `screenshot` | Screenshot → script: paste a screenshot of a UI, RPForge reads the layout, plans it with you for free, builds it as your own NUI, wired and checked; no logos copied, no extra credits. | `promo/rpforge-screenshot.mp4` |
 | `design` | Design mode on the owner's in-game casino design (LuckyBet, demo money): describe the app, use it like in the game, click anything and say what to change; every change is a new version, Undo is free. | `promo/rpforge-design.mp4` |
+| `casino` | A showcase of a script built with RPForge — the owner's LuckyBet dice casino: an in-game casino app; over or under, set the bet, roll; target, payout and win chance always on screen; fake money only. | `promo/rpforge-casino.mp4` |
 
 Everything is code — no stock footage, no game assets, no samples, no library
 music. The only outside service is ElevenLabs for the voice.
@@ -20,7 +21,7 @@ music. The only outside service is ElevenLabs for the voice.
 tools/video/setup.sh                       # fonts (once per container)
 pip install numpy scipy                    # audio.py
 cd tools/video/showreel
-EP=design                                  # or showreel, screenshot
+EP=design                                  # or showreel, screenshot, casino
 
 ELEVENLABS_API_KEY=… python3 take.py --ep $EP     # the take → data/$EP/take.json (needs api.elevenlabs.io)
 python3 audio.py voice --ep $EP                   # → data/$EP/vo.mp3, vo.js (word timings)
@@ -61,6 +62,7 @@ new take re-run `voice`, `--events`, `mix` and the video. Without
 | `kit.js` | Shared by every episode: cue matching, the narrator's mouth, panels/chips/code/cursor/sparks, shake, the narrator's picture-in-picture, the opening, the end card, post settings. |
 | `city.js` | The night city: baked sky/skyline plates (sharp + blurred), generic neon signs, freeway light trails, rain, bokeh. |
 | `character.js` | The narrator. The LED mouth follows the voice's loudness and the letter being spoken. |
+| `luckybet.js` | The owner's LuckyBet app (the Dice screen from their recording), drawn on a phone — shared by `design` and `casino`. |
 | `episodes/*.js` | The edits: shots keyed to the voice-over, camera, motion-blur windows, the SFX cue list. |
 | `post.js` | WebGL2: motion-blur accumulation in linear light, dual-Kawase bloom, an anamorphic streak, chromatic aberration, glitch, grain. |
 | `main.js` | Per frame: N sub-frames of the 2D scene → accumulate → post. |
@@ -114,6 +116,17 @@ too — LuckyBet, an in-game dice casino — with its "DEMO · FAKE MONEY" badge
 kept on screen: play money inside the game, nothing to buy. Check the ad
 rules of wherever it is posted; most platforms restrict gambling imagery,
 even simulated.
+
+**casino:** "built with RPForge" is the owner's own statement about the
+script; the screen is the Dice screen from the same recording (`luckybet.js`,
+shared with `design`) and nothing more — the other games are only the tab
+names the recording has. The voice says what that screen shows: Roll over /
+Roll under (the box names both; Roll over stays picked, so target, payout and
+win chance stay 50.00, 1.98× and 49.99%), the bet amount (the 2× key doubles
+it to $200, as its label says), Bet, and the three stats; the roll lands on
+73.41, over the target, and pays what 1.98× pays on $200 (+$196). "Fake money
+only" is the app's own "DEMO · FAKE MONEY" badge. The same ad-rule advice as
+`design` applies.
 
 No episode shows prices, ratings, user counts, GTA/Rockstar marks or
 claims about training a model.
