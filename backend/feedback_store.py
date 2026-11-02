@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import chat_store
+import ui_versions
 from model_tiers import TIERS, tier_for_model
 from models import Generation, GenerationFeedback, ProductSurvey, Purchase, User
 
@@ -74,10 +75,11 @@ def new_survey_token() -> "tuple[str, str]":
 
 def _usable(query):
     """Narrow a Generation query to results the user actually received: a
-    failed generation never stores its output, and free chat plans are not
-    scripts."""
+    failed generation never stores its output, and free chat plans and the
+    UI Preview's edit records (ui_versions) are not scripts."""
     return query.filter(Generation.output.isnot(None),
-                        Generation.type != chat_store.PLAN_GENERATION_TYPE)
+                        Generation.type != chat_store.PLAN_GENERATION_TYPE,
+                        Generation.type.notin_(ui_versions.UI_GENERATION_TYPES))
 
 
 def rateable_generation(db: Session, user_id: int, generation_id: int) -> Optional[Generation]:

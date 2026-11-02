@@ -2442,3 +2442,61 @@ def _scripts_known(pages: "js_ast.Pages") -> bool:
         if any(s.vendored and js_ast.library_globals(s.name) is None for s in p.scripts):
             return False
     return True
+
+
+def contract(files: "list[dict]", lua_files: list, manifest=None,
+             pages: "Optional[js_ast.Pages]" = None) -> Optional[dict]:
+    """What the client Lua and the NUI page agree on — the UI Preview's
+    redesign keeps it (2026-10-26):
+
+      sent       {key: [values]}: the literal dispatch values every
+                 SendNUIMessage sends (type/action/...)
+      callbacks  [names] registered with RegisterNUICallback (or the JS
+                 runtime's), None when one is computed
+      posted     [names] the page posts to, None when the analysis can't
+                 see every post
+      handled    {key: [values]} the page's message listener has a
+                 non-empty branch for, None when it can't be read
+
+    None when the resource has no ui_page. Unreadable parts are None, never
+    a guess — a check that meets None stays silent, like the rules above."""
+    if manifest is None or not manifest.has_ui_page:
+        return None
+    lua = LuaSide(lua_files)
+    client_js = _ClientJs(files, manifest)
+    sent: "dict[str, set[str]]" = {}
+    for m in lua.messages:
+        for key, values in m.dispatch().items():
+            sent.setdefault(key, set()).update(values)
+    callbacks = None if (lua.dynamic_callbacks or client_js.dynamic) else set(lua.callbacks) | client_js.callbacks
+    posted: "Optional[set[str]]" = None
+    handled: "Optional[dict[str, set[str]]]" = None
+    if js_ast.available():
+        pages = pages if pages is not None else js_ast.Pages(files, manifest)
+        own = list({id(s): s for p in pages.pages for s in p.own}.values())
+        handlers = [h for p in pages.pages for h in p.handlers]
+        readable = [h for h in handlers if not h.parse_error]
+        directives = _Directives(pages)
+        if (own or readable) and not any(s.parse_error for s in own):
+            js = JsSide(own + readable)
+            unread = len(readable) < len(handlers) or bool(directives.calls & (_POST_CALLEES | js.helper_names))
+            if not unread and not js.dynamic_posts and pages.ui_page is not None and _scripts_known(pages):
+                posted = set(js.posts) | set(js.posts_literal) | js.posts_unknown
+            listens = js.listeners and not js.unresolved_listener and not directives.listens
+            if listens and len(readable) == len(handlers) and not js.opaque \
+                    and not any(s.dynamic or s.catch_all for s in js.sites):
+                handled = {}
+                for s in js.sites:
+                    for value, flags in s.values.items():
+                        if any(flags):
+                            handled.setdefault(s.key, set()).add(value)
+
+    def listed(d):
+        return None if d is None else {k: sorted(v) for k, v in sorted(d.items())}
+
+    return {
+        "sent": listed(sent),
+        "callbacks": None if callbacks is None else sorted(callbacks),
+        "posted": None if posted is None else sorted(posted),
+        "handled": listed(handled),
+    }

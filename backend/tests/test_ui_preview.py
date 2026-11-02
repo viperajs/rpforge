@@ -1,0 +1,1100 @@
+"""UI Preview (2026-10-26): what the preview reads from a resource
+(nui_preview), the element edit and new-design pipelines
+(ai_generator.stream_ui_edit / stream_ui_redesign), the versions
+(ui_versions) and the endpoints that charge for them
+(/generations/{id}/ui, /ui/edit, /ui/redesign, /ui/undo).
+
+The Anthropic client is faked — nothing here calls the API.
+
+Run directly:  python3 tests/test_ui_preview.py
+"""
+import asyncio
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import inspect as sa_inspect
+
+import admin_metrics
+import ai_generator
+import main
+import model_tiers
+import nui_preview
+import rate_limit
+import ui_versions
+from admin_session import trust_admin_session
+from auth import get_current_user
+from models import ChatMessage, Conversation, Generation, GenerationVersion, User, get_db
+from pricing import COST_FLOOR_PER_CREDIT
+from test_fix_chat import FakeClient, make_session, parse_sse, response
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui" / "corner-shop"
+_LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
+
+
+def _read(name):
+    return (FIXTURE / name).read_text()
+
+
+CLIENT, HTML, CSS, JS = _read("client.lua"), _read("html/index.html"), _read("html/style.css"), _read("html/script.js")
+
+
+def resource():
+    """A QBCore shop with a NUI page: the Lua opens it with action 'open'
+    (Config.Title, Config.Items and a run-time cash value) and closes it with
+    'close'; the page posts 'buy' and 'close'."""
+    return [{"name": name, "language": _LANGUAGES[name.rsplit(".", 1)[-1]], "content": _read(name)}
+            for name in ("fxmanifest.lua", "config.lua", "client.lua", "html/index.html", "html/style.css",
+                         "html/script.js")]
+
+
+CLOSE_BUTTON = {"selector": "#app > button.btn.close-btn", "tag": "button", "id": None,
+                "classes": ["btn", "close-btn"], "text": "Close",
+                "html": '<button class="btn close-btn">Close</button>', "file": "html/index.html"}
+
+GOOD_EDIT = """WHAT I CHANGED
+- html/style.css: the close button is red.
+
+=== html/style.css ===
+<<<<<<< SEARCH
+.close-btn { background: #000; color: #fff; }
+=======
+.close-btn { background: #c0392b; color: #fff; }
+>>>>>>> REPLACE
+"""
+TITLE = {"selector": "#app > h1.title", "tag": "h1", "id": None, "classes": ["title"], "text": "Corner Shop",
+         "html": '<h1 class="title">Corner Shop</h1>', "file": "html/index.html"}
+# Two pins in one answer: the close button and the title.
+TWO_PIN_EDIT = """WHAT I CHANGED
+- html/style.css: the title is bigger and the close button is red.
+
+=== html/style.css ===
+<<<<<<< SEARCH
+.title { font-size: 2vh; }
+=======
+.title { font-size: 3vh; }
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+.close-btn { background: #000; color: #fff; }
+=======
+.close-btn { background: #c0392b; color: #fff; }
+>>>>>>> REPLACE
+"""
+NO_MATCH_EDIT = GOOD_EDIT.replace(".close-btn { background: #000; color: #fff; }\n=======",
+                                  ".close-btn { background: #fff; }\n=======")
+NEW_FILE_EDIT = """WHAT I CHANGED
+- html/red.css: a new stylesheet.
+
+=== html/red.css ===
+.close-btn { background: red; }
+"""
+# Drops the page's handler for the 'open' message the Lua sends.
+UNWIRED_EDIT = """WHAT I CHANGED
+- html/script.js: simpler message handling.
+
+=== html/script.js ===
+<<<<<<< SEARCH
+    if (data.action === 'open') {
+        document.querySelector('.title').textContent = data.title;
+        renderItems(data.items);
+        document.getElementById('app').classList.remove('hidden');
+    } else if (data.action === 'close') {
+=======
+    if (data.action === 'close') {
+>>>>>>> REPLACE
+"""
+
+NEW_CSS = """body { margin: 0; font-family: 'Rajdhani', 'Bahnschrift', sans-serif; }
+.hidden { display: none; }
+.shop { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40vw;
+        background: #0b0f1a; border: 1px solid #00e5ff; color: #e6f7ff; }
+.title { font-size: 3vh; letter-spacing: .2vh; text-transform: uppercase; }
+.items { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1vh; }
+.item { padding: 1.5vh; background: #111a2b; cursor: pointer; }
+.btn { padding: 1vh 2vh; border: 0; }
+.close-btn { background: #00e5ff; color: #0b0f1a; }
+"""
+
+
+def redesign_answer(js=JS, css=NEW_CSS, html=HTML, extra=""):
+    return (f"=== html/index.html ===\n{html}\n=== html/style.css ===\n{css}\n=== html/script.js ===\n{js}\n"
+            + extra)
+
+
+GOOD_REDESIGN = redesign_answer()
+# The items can no longer be bought: 'buy' is never posted.
+NO_BUY_JS = JS.replace("        row.addEventListener('click', () => buy(item.name));\n", "").replace(
+    "function buy(name) {\n    fetch(`https://${GetParentResourceName()}/buy`, { method: 'POST', body: "
+    "JSON.stringify({ item: name }) });\n}\n\n", "")
+NO_BUY_REDESIGN = redesign_answer(js=NO_BUY_JS)
+WRONG_CALLBACK_REDESIGN = redesign_answer(js=JS.replace("/close`", "/exit`"))
+MISSING_FILE_REDESIGN = f"=== html/index.html ===\n{HTML}\n=== html/style.css ===\n{NEW_CSS}\n"
+LUA_REDESIGN = GOOD_REDESIGN + "\n=== client.lua ===\nprint('hi')\n"
+
+
+async def _collect(gen):
+    return [event async for event in gen]
+
+
+def run_job(client, gen):
+    with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
+        return asyncio.run(_collect(gen))
+
+
+def edit(client, element=CLOSE_BUTTON, instruction="make it red", files=None):
+    return run_job(client, ai_generator.stream_ui_edit(files or resource(), element, instruction, "QBCore",
+                                                       title="Corner Shop"))
+
+
+def redesign(client, note="", files=None):
+    return run_job(client, ai_generator.stream_ui_redesign(files or resource(), note, "QBCore", title="Corner Shop"))
+
+
+# ─── What the preview reads ───────────────────────────────────────────────────
+
+def with_client_lua(code):
+    return [{**f, "content": code} if f["name"] == "client.lua" else f for f in resource()]
+
+
+class NuiPreviewTest(unittest.TestCase):
+    def test_tables_built_from_tables_stay_small(self):
+        # A few lines of Lua once took 20 s and 2 GB here, on a 512 MB server.
+        lines = ["a0 = {" + ",".join(["1"] * 50) + "}"]
+        lines += [f"a{i} = {{" + ",".join([f"a{i - 1}"] * 50) + "}" for i in range(1, 7)]
+        lines.append("SendNUIMessage({ action = 'open', big = a6 })")
+        files = with_client_lua("\n".join(lines))
+        env = nui_preview.config_env(nui_preview.lua_files(files))
+        self.assertLess(len(json.dumps(env)), 2 * nui_preview.MAX_ENV_BYTES)
+        self.assertEqual([e["value"] for e in nui_preview.events(files)], ["open"])
+
+    def test_a_string_doubled_over_and_over_stays_small(self):
+        lines = ['s0 = "' + "x" * 100 + '"'] + [f"s{i} = s{i - 1} .. s{i - 1}" for i in range(1, 40)]
+        env = nui_preview.config_env(nui_preview.lua_files(with_client_lua("\n".join(lines))))
+        self.assertLess(len(json.dumps(env)), 2 * nui_preview.MAX_ENV_BYTES)
+
+    def test_a_table_nested_past_what_json_reads_is_left_out(self):
+        lines = ["a0 = { 1 }"] + [f"a{i} = {{ a{i - 1} }}" for i in range(1, 3000)]
+        lines.append("SendNUIMessage({ action = 'open', deep = a2999 })")
+        self.assertEqual([e["value"] for e in nui_preview.events(with_client_lua("\n".join(lines)))], ["open"])
+
+    def test_the_page_and_its_files(self):
+        files = resource()
+        self.assertEqual(nui_preview.page_name(files), "html/index.html")
+        self.assertEqual(nui_preview.nui_files(files), ["html/index.html", "html/script.js", "html/style.css"])
+
+    def test_a_js_client_script_is_not_part_of_the_page(self):
+        files = resource() + [{"name": "html/client.js", "content": "RegisterNuiCallback('x', () => {})"}]
+        files[0] = {**files[0], "content": files[0]["content"].replace("client_script 'client.lua'",
+                                                            "client_scripts { 'client.lua', 'html/client.js' }")}
+        self.assertNotIn("html/client.js", nui_preview.nui_files(files))
+
+    def test_page_references(self):
+        self.assertEqual(nui_preview.local_path("style.css", "html"), "html/style.css")
+        self.assertEqual(nui_preview.local_path("./js/app.js?v=2", "html"), "html/js/app.js")
+        self.assertEqual(nui_preview.local_path("nui://corner_shop/html/a.js", "html/x"), "html/a.js")
+        self.assertEqual(nui_preview.local_path("https://cfx-nui-corner_shop/html/a.css", ""), "html/a.css")
+        self.assertEqual(nui_preview.local_path("/html/a.css", "html"), "html/a.css")
+        self.assertIsNone(nui_preview.local_path("https://code.jquery.com/jquery.min.js", "html"))
+        self.assertIsNone(nui_preview.local_path("//fonts.googleapis.com/css", "html"))
+        self.assertIsNone(nui_preview.local_path("../../secret.lua", "html"))
+        self.assertIsNone(nui_preview.local_path("data:text/css,a", "html"))
+
+    def test_no_page_without_html(self):
+        files = [f for f in resource() if not f["name"].endswith(".html")]
+        self.assertIsNone(nui_preview.page_name(files))
+        self.assertEqual(nui_preview.nui_files(files), [])
+
+    def test_events_carry_literal_and_config_fields(self):
+        events = nui_preview.events(resource())
+        self.assertEqual([(e["key"], e["value"]) for e in events], [("action", "close"), ("action", "open")])
+        close, open_ = events
+        self.assertFalse(close["opens"])
+        self.assertTrue(open_["opens"])
+        self.assertEqual(open_["payload"]["title"], "Corner Shop")                     # Config.Title
+        self.assertEqual(open_["payload"]["items"][0], {"name": "water", "label": "Water", "price": 5})
+        # cash comes from a function call at run time: a sample value, said so
+        self.assertEqual(open_["sample"], ["cash"])
+        self.assertEqual(open_["payload"]["cash"], 1000)
+        self.assertEqual((open_["file"], open_["line"]), ("client.lua", 12))
+
+    def test_a_sample_follows_how_the_page_reads_the_field(self):
+        self.assertEqual(nui_preview.sample_value("rows", "data.rows.forEach(r => r)"), [])
+        self.assertEqual(nui_preview.sample_value("thing", "for (const t of data.thing) {}"), [])
+        self.assertEqual(nui_preview.sample_value("thing", "x = data.thing.toFixed(2)"), 1000)
+        self.assertEqual(nui_preview.sample_value("health", ""), 75)
+        self.assertIs(nui_preview.sample_value("visible", ""), True)
+        self.assertEqual(nui_preview.sample_value("label", ""), "Sample")
+
+    def test_an_open_field_marks_the_event_that_shows_the_ui(self):
+        files = resource()
+        files[2] = {**files[2], "content": "RegisterCommand('a', function()\n"
+                    "  SendNUIMessage({ type = 'ui', status = true })\nend)\n"}
+        (event,) = nui_preview.events(files)
+        self.assertEqual((event["key"], event["value"], event["opens"]), ("type", "ui", True))
+
+    def test_relevant_files_for_an_element_edit(self):
+        sent = [f["name"] for f in nui_preview.relevant_files(resource(), CLOSE_BUTTON)]
+        self.assertEqual(sent, ["html/index.html", "html/style.css", "html/script.js"])
+        title = {"selector": "h1.title", "tag": "h1", "classes": ["title"], "file": "html/index.html"}
+        self.assertEqual([f["name"] for f in nui_preview.relevant_files(resource(), title)],
+                         ["html/index.html", "html/script.js", "html/style.css"])
+        # a stylesheet that doesn't name the element stays home — unless it is the page's only one
+        lonely = {"selector": "div.nothing", "tag": "div", "classes": ["nothing"], "file": "html/index.html"}
+        self.assertEqual([f["name"] for f in nui_preview.relevant_files(resource(), lonely)],
+                         ["html/index.html", "html/style.css"])
+        # never the Lua
+        self.assertFalse(any(f["name"].endswith(".lua") for f in nui_preview.relevant_files(resource(), CLOSE_BUTTON)))
+
+    def test_relevant_files_for_several_pins(self):
+        row = {"selector": "div.items > div.item:nth-of-type(1)", "tag": "div", "classes": ["item"], "file": None}
+        names = [f["name"] for f in nui_preview.relevant_files(resource(), [CLOSE_BUTTON, row])]
+        self.assertEqual(names[0], "html/index.html")
+        self.assertEqual(sorted(names), ["html/index.html", "html/script.js", "html/style.css"])
+        self.assertEqual(len(names), len(set(names)))                       # every file once
+
+    def test_an_element_a_script_built_brings_the_script(self):
+        row = {"selector": "div.items > div.item:nth-of-type(1)", "tag": "div", "classes": ["item"], "file": None}
+        names = [f["name"] for f in nui_preview.relevant_files(resource(), row)]
+        self.assertIn("html/script.js", names)
+
+    def test_too_large_is_refused(self):
+        files = resource()
+        files[3] = {**files[3], "content": HTML + "<!--" + "x" * 70_000 + "-->"}
+        with self.assertRaises(nui_preview.TooLarge):
+            nui_preview.relevant_files(files, CLOSE_BUTTON)
+
+    def test_lua_excerpts_and_contract(self):
+        text = nui_preview.lua_excerpts(resource())
+        self.assertIn("--- client.lua ---", text)
+        self.assertIn("SendNUIMessage({ action = 'open'", text)
+        self.assertIn("RegisterNUICallback('buy'", text)
+        self.assertNotIn("config.lua", text)
+        self.assertEqual(nui_preview.contract(resource()), {
+            "sent": {"action": ["close", "open"]}, "callbacks": ["buy", "close"], "posted": ["buy", "close"],
+            "handled": {"action": ["close", "open"]}})
+
+
+# ─── Prices and the cost floor ────────────────────────────────────────────────
+
+class UiCostTest(unittest.TestCase):
+    def test_the_prices(self):
+        # The owner's prices (2026-10-27): no free edits, an edit 1 credit, a new design 2.
+        self.assertEqual(model_tiers.UI_EDIT_FREE_PER_GENERATION, 0)
+        self.assertEqual(model_tiers.UI_EDIT_CREDITS, 1)
+        self.assertEqual(model_tiers.UI_REDESIGN_CREDITS, 2)
+        self.assertEqual([model_tiers.ui_job_credits(j) for j in ("edit", "redesign", "restyle")], [1, 2, 2])
+        self.assertEqual(model_tiers.ui_model(), model_tiers.TIERS["standard"]["model"])
+
+    def test_the_worst_first_call_stays_under_the_floor(self):
+        limit = COST_FLOOR_PER_CREDIT / admin_metrics.USD_TO_EUR
+        for job in ("edit", "redesign", "restyle"):
+            self.assertLessEqual(model_tiers.ui_first_call_worst_usd(job), limit, job)
+
+    def test_the_system_prompts_fit_their_budget(self):
+        self.assertLessEqual(len(ai_generator.ui_edit_system_text().encode()), model_tiers.UI_EDIT_SYSTEM_MAX_BYTES)
+        self.assertLessEqual(len(ai_generator.ui_redesign_system_text().encode()),
+                             model_tiers.UI_REDESIGN_SYSTEM_MAX_BYTES)
+        self.assertLessEqual(len(ai_generator.ui_restyle_system_text().encode()),
+                             model_tiers.UI_RESTYLE_SYSTEM_MAX_BYTES)
+
+    def test_the_retry_guard_skips_what_the_credit_cannot_pay_for(self):
+        limit = COST_FLOOR_PER_CREDIT / admin_metrics.USD_TO_EUR
+        small = {"input_tokens": 9000, "output_tokens": 900}
+        self.assertIsNotNone(model_tiers.ui_retry_max_tokens("edit", limit, 0.03, small))
+        huge = {"input_tokens": 120_000, "output_tokens": 900}
+        self.assertIsNone(model_tiers.ui_retry_max_tokens("edit", limit, 0.25, huge))
+        used_most = {"input_tokens": 9000, "output_tokens": 9000}
+        self.assertIsNone(model_tiers.ui_retry_max_tokens("edit", limit, 0.1, used_most))
+
+
+# ─── The element edit pipeline ────────────────────────────────────────────────
+
+class UiEditGeneratorTest(unittest.TestCase):
+    def test_an_edit_is_applied_to_the_files_it_was_sent(self):
+        client = FakeClient(response(GOOD_EDIT))
+        events = edit(client)
+        self.assertEqual([k for k, _ in events], ["committed", "done"])
+        result = events[-1][1]
+        self.assertEqual(result["kind"], "ui_edit")
+        self.assertEqual(result["changed"], ["html/style.css"])
+        files = {f["name"]: f["content"] for f in result["files"]}
+        self.assertIn(".close-btn { background: #c0392b; color: #fff; }", files["html/style.css"])
+        original = {f["name"]: f["content"] for f in resource()}
+        for name in ("client.lua", "config.lua", "fxmanifest.lua", "html/index.html", "html/script.js"):
+            self.assertEqual(files[name], original[name], name)
+        (diff,) = result["changes"]
+        self.assertIn("-.close-btn { background: #000; color: #fff; }", diff["diff"])
+        self.assertIn("+.close-btn { background: #c0392b; color: #fff; }", diff["diff"])
+        self.assertEqual(result["summary"], ["html/style.css: the close button is red."])
+
+        call = client.calls[0]
+        self.assertEqual(call["model"], "claude-sonnet-5-5")
+        self.assertEqual(call["max_tokens"], model_tiers.UI_EDIT_MAX_TOKENS)
+        self.assertEqual(call["output_config"], {"effort": "low"})
+        self.assertEqual(call["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertIn("SEARCH", call["system"][0]["text"])
+        message = call["messages"][0]["content"]
+        # Only the files that make the element — never the Lua, the config or the manifest.
+        self.assertIn("=== html/index.html ===", message)
+        self.assertIn("=== html/style.css ===", message)
+        self.assertNotIn("=== client.lua ===", message)
+        self.assertNotIn("=== config.lua ===", message)
+        self.assertNotIn("fx_version", message)
+        self.assertIn("- selector: #app > button.btn.close-btn", message)
+        self.assertIn("make it red", message)
+
+    def test_several_pins_are_one_call(self):
+        """Design mode sends every pin as one edit: one request naming each
+        element with its own words, one answer, one result."""
+        client = FakeClient(response(TWO_PIN_EDIT))
+        pins = [{"element": TITLE, "instruction": "make it bigger"},
+                {"element": CLOSE_BUTTON, "instruction": "make it red"}]
+        events = run_job(client, ai_generator.stream_ui_edit(resource(), pins, "keep the font", "QBCore",
+                                                             title="Corner Shop"))
+        self.assertEqual([k for k, _ in events], ["committed", "done"])
+        self.assertEqual(len(client.calls), 1)
+        message = client.calls[0]["messages"][0]["content"]
+        self.assertIn("The owner pinned 2 elements", message)
+        self.assertIn("Element 1:\n- selector: #app > h1.title", message)
+        self.assertIn("What to change about element 1:\n<<<\nmake it bigger\n>>>", message)
+        self.assertIn("Element 2:\n- selector: #app > button.btn.close-btn", message)
+        self.assertIn("What to change about element 2:\n<<<\nmake it red\n>>>", message)
+        self.assertIn("The owner's instruction for all of them:\n<<<\nkeep the font\n>>>", message)
+        self.assertEqual(message.count("=== html/style.css ==="), 1)        # each file sent once
+        css = {f["name"]: f["content"] for f in events[-1][1]["files"]}["html/style.css"]
+        self.assertIn(".title { font-size: 3vh; }", css)
+        self.assertIn(".close-btn { background: #c0392b; color: #fff; }", css)
+
+    def test_a_pin_without_words_takes_the_instruction_for_all(self):
+        message = ai_generator.build_ui_edit_message(
+            resource()[3:4], [{"element": TITLE, "instruction": ""}, {"element": CLOSE_BUTTON, "instruction": "red"}],
+            "bigger")
+        self.assertIn("What to change about element 1:\n<<<\n(the instruction for all of them below)\n>>>", message)
+        # One element: the same request as the UI Preview's single pick.
+        one = ai_generator.build_ui_edit_message(resource()[3:4], [{"element": CLOSE_BUTTON, "instruction": ""}],
+                                                 "make it red")
+        self.assertEqual(one, ai_generator.build_ui_edit_message(resource()[3:4], CLOSE_BUTTON, "make it red"))
+
+    def test_no_match_is_retried_once(self):
+        client = FakeClient(response(NO_MATCH_EDIT), response(GOOD_EDIT, output_tokens=700))
+        result = edit(client)[-1][1]
+        self.assertEqual(len(client.calls), 2)
+        retry = client.calls[1]
+        self.assertEqual(retry["messages"][1]["content"], NO_MATCH_EDIT)
+        self.assertIn("SEARCH block 1 for html/style.css doesn't match the file", retry["messages"][2]["content"])
+        self.assertTrue(result["verification"]["retried"])
+        self.assertEqual(result["usage"]["output_tokens"], 1600)
+
+    def test_no_match_after_the_retry_is_never_delivered(self):
+        client = FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            edit(client)
+        self.assertIn("doesn't match the file", str(ctx.exception))
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(ctx.exception.usage["output_tokens"], 1800)
+
+    def test_a_new_file_is_refused(self):
+        client = FakeClient(response(NEW_FILE_EDIT), response(NEW_FILE_EDIT))
+        with self.assertRaises(ai_generator.UnusableOutputError):
+            edit(client)
+        self.assertIn("Don't create files", client.calls[1]["messages"][2]["content"])
+
+    def test_an_edit_that_unwires_a_message_rides_the_retry(self):
+        client = FakeClient(response(UNWIRED_EDIT), response(GOOD_EDIT))
+        result = edit(client)[-1][1]
+        correction = client.calls[1]["messages"][2]["content"]
+        self.assertIn("nui-message-unhandled", correction)
+        self.assertEqual(result["changed"], ["html/style.css"])
+
+    def test_nothing_changed_is_never_delivered(self):
+        same = GOOD_EDIT.replace("#c0392b", "#000")
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            edit(FakeClient(response(same), response(same)))
+        self.assertIn("changed nothing", str(ctx.exception))
+
+    def test_truncated_is_never_delivered_or_retried(self):
+        client = FakeClient(response(GOOD_EDIT[:60], stop_reason="max_tokens", output_tokens=12288))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            edit(client)
+        self.assertIn("output limit", str(ctx.exception))
+        self.assertEqual(len(client.calls), 1)
+
+
+# ─── The new design pipeline ──────────────────────────────────────────────────
+
+class UiRedesignGeneratorTest(unittest.TestCase):
+    def test_a_section_banner_in_a_file_stays_in_the_file(self):
+        raw = ("=== html/style.css ===\n/* === Buttons === */\n.a { color: red; }\n/* ===== Panels ===== */\n"
+               ".b { color: blue; }\n\n=== html/script.js ===\n// === State ===\nlet open = false;\n"
+               "-- === v1.2 ===\nopen = true;\n")
+        blocks = {b["name"]: b["content"] for b in ai_generator._full_file_blocks(raw)}
+        self.assertEqual(sorted(blocks), ["html/script.js", "html/style.css"])
+        self.assertIn(".a { color: red; }", blocks["html/style.css"])
+        self.assertIn("/* === Buttons === */", blocks["html/style.css"])
+        self.assertIn(".b { color: blue; }", blocks["html/style.css"])
+        self.assertIn("// === State ===", blocks["html/script.js"])
+        self.assertIn("open = true;", blocks["html/script.js"])
+
+    def test_a_file_the_model_added_still_opens_a_block(self):
+        blocks = ai_generator._full_file_blocks("=== html/style.css ===\n.a {}\n=== html/extra.js ===\nlet a;\n")
+        self.assertEqual([b["name"] for b in blocks], ["html/style.css", "html/extra.js"])
+
+    def test_a_callback_the_old_page_already_posted_is_no_new_problem(self):
+        # Findings never block delivery, so such a page can exist. Keeping the
+        # post broke "nothing new", dropping it broke "keep that control":
+        # every new design of it failed after two paid calls.
+        old = {"sent": {}, "handled": {}, "posted": ["close", "save"], "callbacks": ["close"]}
+        self.assertEqual(ai_generator._contract_problems(old, dict(old)), [])
+
+    def test_a_new_post_the_lua_does_not_register_is_still_refused(self):
+        old = {"sent": {}, "handled": {}, "posted": ["close", "save"], "callbacks": ["close"]}
+        new = {**old, "posted": ["close", "save", "buy"]}
+        problems = ai_generator._contract_problems(old, new)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("'buy'", problems[0])
+
+    def test_a_redesign_rewrites_the_page_and_keeps_the_lua(self):
+        client = FakeClient(response(GOOD_REDESIGN, output_tokens=6000))
+        result = redesign(client, note="neon")[-1][1]
+        self.assertEqual(result["kind"], "ui_redesign")
+        self.assertEqual(result["changed"], ["html/style.css"])
+        files = {f["name"]: f["content"] for f in result["files"]}
+        original = {f["name"]: f["content"] for f in resource()}
+        for name in ("client.lua", "config.lua", "fxmanifest.lua"):
+            self.assertEqual(files[name], original[name])
+        self.assertIn("#00e5ff", files["html/style.css"])
+        call = client.calls[0]
+        self.assertEqual(call["max_tokens"], model_tiers.UI_REDESIGN_MAX_TOKENS)
+        self.assertIn("NEON ESPORTS", call["system"][0]["text"])                     # the NUI design module
+        message = call["messages"][0]["content"]
+        self.assertIn("The Lua sends action: 'close', 'open'", message)
+        self.assertIn("Callbacks the Lua registers: 'buy', 'close'", message)
+        self.assertIn("Callbacks the page posts to today: 'buy', 'close'", message)
+        self.assertIn("RegisterNUICallback('buy'", message)                         # the Lua's NUI lines
+        self.assertIn("neon", message)
+        self.assertNotIn("=== client.lua ===", message)
+
+    def test_a_redesign_that_drops_a_callback_is_retried(self):
+        client = FakeClient(response(NO_BUY_REDESIGN), response(GOOD_REDESIGN))
+        result = redesign(client)[-1][1]
+        correction = client.calls[1]["messages"][2]["content"]
+        self.assertIn("never posts to the NUI callback 'buy'", correction)
+        self.assertIn("function buy", {f["name"]: f["content"] for f in result["files"]}["html/script.js"])
+
+    def test_a_redesign_that_keeps_dropping_it_is_never_delivered(self):
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            redesign(FakeClient(response(NO_BUY_REDESIGN), response(NO_BUY_REDESIGN)))
+        self.assertIn("'buy'", str(ctx.exception))
+
+    def test_a_callback_the_lua_does_not_register_is_refused(self):
+        client = FakeClient(response(WRONG_CALLBACK_REDESIGN), response(GOOD_REDESIGN))
+        redesign(client)
+        correction = client.calls[1]["messages"][2]["content"]
+        self.assertIn("posts to 'exit', which the Lua doesn't register", correction)
+        self.assertIn("never posts to the NUI callback 'close'", correction)
+
+    def test_an_unhandled_action_is_refused(self):
+        js = JS.replace("data.action === 'open'", "data.action === 'show'")
+        client = FakeClient(response(redesign_answer(js=js)), response(GOOD_REDESIGN))
+        redesign(client)
+        self.assertIn("no longer handles action 'open'", client.calls[1]["messages"][2]["content"])
+
+    def test_every_file_and_only_those(self):
+        client = FakeClient(response(MISSING_FILE_REDESIGN), response(LUA_REDESIGN), response(GOOD_REDESIGN))
+        with self.assertRaises(ai_generator.UnusableOutputError) as ctx:
+            redesign(client)
+        self.assertIn("left out html/script.js", client.calls[1]["messages"][2]["content"])
+        self.assertIn("client.lua is not one of the NUI files", str(ctx.exception))
+        self.assertEqual(len(client.calls), 2)
+
+
+# ─── Endpoints, credits and versions ──────────────────────────────────────────
+
+class UiEndpointBase(unittest.TestCase):
+    # The free-edit mechanism's tests run with the prices they were written
+    # for — 2 free edits, a 1-credit new design; production has had none free
+    # and 2 credits since 2026-10-27 (UiPricesTest), the mechanism kept for a
+    # later offer.
+    LEGACY_PRICES = False
+
+    def setUp(self):
+        if self.LEGACY_PRICES:
+            patchers = [mock.patch.object(ui_versions, "UI_EDIT_FREE_PER_GENERATION", 2),
+                        mock.patch.object(ui_versions, "UI_REDESIGN_CREDITS", 1)]
+            patchers += [mock.patch.dict(model_tiers._UI_JOBS[job], {"credits": 1}) for job in ("redesign", "restyle")]
+            for patcher in patchers:
+                patcher.start()
+                self.addCleanup(patcher.stop)
+        self.db = make_session()
+        user = User(email="ui@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        other = User(email="other@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        self.db.add_all([user, other])
+        self.db.commit()
+        self.user_id, self.other_id = user.id, other.id
+        self.as_user = self.user_id
+
+        def override_db():
+            try:
+                yield self.db
+            finally:
+                pass
+
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.db.get(User, self.as_user)
+        trust_admin_session(main)
+        self.client = TestClient(main.app)
+        rate_limit.generate_user_limiter.reset()
+        rate_limit.generate_ip_limiter.reset()
+        rate_limit.api_limiter.reset()
+        main._UI_JOBS.clear()
+        self.gen_id = self.build(self.user_id)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        main.app.dependency_overrides.pop(main.admin_session, None)
+
+    def build(self, user_id, files=None, gen_type="script"):
+        gen = Generation(user_id=user_id, type=gen_type, input_params=json.dumps({"framework": "QBCore"}),
+                         output=json.dumps({"title": "Corner Shop", "framework": "QBCore",
+                                            "files": files or resource()}),
+                         model="claude-sonnet-5-5", credits_charged=1)
+        self.db.add(gen)
+        self.db.commit()
+        conv = Conversation(user_id=user_id, title="Corner Shop")
+        self.db.add(conv)
+        self.db.commit()
+        self.db.add(ChatMessage(conversation_id=conv.id, role="assistant", kind="build", generation_id=gen.id))
+        self.db.commit()
+        self.conv_id = conv.id
+        return gen.id
+
+    def user(self):
+        self.db.expire_all()
+        return self.db.get(User, self.user_id)
+
+    def gen(self):
+        self.db.expire_all()
+        return self.db.get(Generation, self.gen_id)
+
+    def post(self, path, body, client=None):
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client or FakeClient()):
+            return self.client.post(f"/generations/{self.gen_id}/ui/{path}", json=body)
+
+    def edit(self, client, base_version=1, expected=0, instruction="make it red"):
+        return self.post("edit", {"instruction": instruction, "element": CLOSE_BUTTON, "base_version": base_version,
+                                  "expected_credits": expected}, client)
+
+    def info(self):
+        r = self.client.get(f"/generations/{self.gen_id}/ui")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def billing_rows(self):
+        self.db.expire_all()
+        return (self.db.query(Generation).filter(Generation.type.in_(ui_versions.UI_GENERATION_TYPES))
+                .order_by(Generation.id).all())
+
+
+class UiEndpointTest(UiEndpointBase):
+    LEGACY_PRICES = True
+
+    def test_info(self):
+        info = self.info()
+        self.assertEqual(info["version"], 1)
+        self.assertEqual(info["free_edits_left"], 2)
+        self.assertEqual(info["edit_credits"], 0)
+        self.assertEqual(info["redesign_credits"], 1)
+        self.assertFalse(info["can_undo"])
+        self.assertEqual(info["page"], "html/index.html")
+        self.assertEqual(info["resource_name"], "corner-shop")
+        self.assertEqual([e["value"] for e in info["events"]], ["close", "open"])
+        self.assertEqual([v["kind"] for v in info["versions"]], ["original"])
+
+    def test_a_free_edit_makes_a_version_and_charges_nothing(self):
+        r = self.edit(FakeClient(response(GOOD_EDIT)))
+        self.assertEqual(r.status_code, 200, r.text)
+        events = parse_sse(r.text)
+        self.assertEqual([e["type"] for e in events], ["committed", "done"])
+        done = events[-1]
+        self.assertEqual((done["credits_charged"], done["version"]), (0, 2))
+        self.assertEqual(done["ui"]["free_edits_left"], 1)
+        self.assertNotIn("files", done["result"])                     # the billing record keeps no second copy
+        self.assertIn("#c0392b", {f["name"]: f["content"] for f in done["files"]}["html/style.css"])
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.gen().ui_version, 2)
+        (billing,) = self.billing_rows()
+        self.assertEqual((billing.type, billing.credits_charged, billing.model), ("ui_edit", 0, "claude-sonnet-5-5"))
+        self.assertEqual(json.loads(billing.token_usage)["output_tokens"], 900)
+        params = json.loads(billing.input_params)
+        self.assertEqual((params["generation_id"], params["free"], params["selector"]),
+                         (self.gen_id, True, CLOSE_BUTTON["selector"]))
+        row = self.db.query(GenerationVersion).one()
+        self.assertEqual((row.version, row.base_version, row.kind, row.billing_generation_id, row.free),
+                         (2, 1, "ui_edit", billing.id, True))
+        # The build's own record is never rewritten.
+        self.assertEqual(json.loads(self.gen().output)["files"], resource())
+
+    def test_the_thread_and_history_show_the_new_version(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        thread = self.client.get(f"/chat/conversations/{self.conv_id}").json()
+        (message,) = thread["messages"]
+        self.assertEqual(message["ui_version"], 2)
+        self.assertIn("#c0392b", {f["name"]: f["content"] for f in message["files"]}["html/style.css"])
+        history = self.client.get("/user/generations").json()
+        self.assertEqual([h["id"] for h in history], [self.gen_id])           # the edit record isn't listed
+        self.assertIn("#c0392b", {f["name"]: f["content"] for f in history[0]["output"]["files"]}["html/style.css"])
+        title, files = main._deployable_files(self.gen(), self.db)
+        self.assertIn("#c0392b", {f["name"]: f["content"] for f in files}["html/style.css"])
+        import chat_store
+        msgs = chat_store.messages_for(self.db, self.conv_id)
+        latest = {f["name"]: f["content"] for f in chat_store.latest_files(self.db, msgs)}
+        self.assertIn("#c0392b", latest["html/style.css"])           # what "Update script" edits
+
+    def test_two_free_edits_then_one_credit_each(self):
+        self.assertEqual(self.edit(FakeClient(response(GOOD_EDIT)), 1, 0).status_code, 200)
+        second = GOOD_EDIT.replace("#000", "#c0392b").replace("#c0392b; color: #fff; }\n>>>", "#8e44ad; color: #fff; }\n>>>")
+        self.assertEqual(parse_sse(self.edit(FakeClient(response(second)), 2, 0).text)[-1]["credits_charged"], 0)
+        self.assertEqual(self.info()["edit_credits"], 1)
+        # The page still thinks it's free: refused before anything is taken.
+        third = second.replace("#c0392b", "#8e44ad").replace("#8e44ad; color: #fff; }\n>>>", "#27ae60; color: #fff; }\n>>>")
+        r = self.edit(FakeClient(response(third)), 3, 0)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "price_changed")
+        self.assertEqual(self.user().credits, 5)
+        done = parse_sse(self.edit(FakeClient(response(third)), 3, 1).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]), ("done", 1, 4))
+        self.assertEqual(self.user().credits, 4)
+        self.assertEqual([r.credits_charged for r in self.billing_rows()], [0, 0, 1])
+
+    def test_a_failed_edit_charges_nothing_and_keeps_the_free_edit(self):
+        r = self.edit(FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT)))
+        self.assertEqual(r.status_code, 200)
+        error = parse_sse(r.text)[-1]
+        self.assertEqual(error["type"], "error")
+        self.assertIn("No credit was charged", error["message"])
+        self.assertEqual(self.gen().ui_version, None)
+        self.assertEqual(self.gen().ui_free_edits_used, 0)
+        self.assertEqual(self.info()["free_edits_left"], 2)
+        (billing,) = self.billing_rows()
+        self.assertIsNone(billing.output)
+        self.assertEqual(billing.credits_charged, 0)
+        self.assertEqual(json.loads(billing.token_usage)["output_tokens"], 1800)   # both calls' spend recorded
+        self.assertEqual(self.db.query(GenerationVersion).count(), 0)
+        self.assertNotIn(self.gen_id, main._UI_JOBS)
+
+    def test_a_failed_paid_edit_is_refunded(self):
+        g = self.gen()
+        g.ui_free_edits_used = 2
+        self.db.commit()
+        r = self.edit(FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT)), expected=1)
+        self.assertEqual(parse_sse(r.text)[-1]["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.gen().ui_free_edits_used, 2)
+
+    def test_a_paid_edit_with_no_credits_is_refused(self):
+        g, u = self.gen(), self.user()
+        g.ui_free_edits_used, u.credits = 2, 0
+        self.db.commit()
+        r = self.edit(FakeClient(response(GOOD_EDIT)), expected=1)
+        self.assertEqual(r.status_code, 402)
+        self.assertNotIn(self.gen_id, main._UI_JOBS)
+
+    def test_undo_restores_the_previous_version_for_free(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        r = self.client.post(f"/generations/{self.gen_id}/ui/undo", json={"version": 2})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["version"], 1)
+        self.assertEqual(body["files"], resource())
+        self.assertFalse(body["ui"]["can_undo"])
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.gen().ui_version, 1)
+        thread = self.client.get(f"/chat/conversations/{self.conv_id}").json()
+        self.assertEqual(thread["messages"][0]["files"], resource())
+        # The undone version stays in the history; the next edit starts from version 1 again.
+        self.assertEqual([v["version"] for v in body["ui"]["versions"]], [1, 2])
+        done = parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), base_version=1).text)[-1]
+        self.assertEqual(done["version"], 3)
+        self.assertEqual(self.db.query(GenerationVersion).filter_by(version=3).one().base_version, 1)
+        # A stale undo is refused.
+        r = self.client.post(f"/generations/{self.gen_id}/ui/undo", json={"version": 2})
+        self.assertEqual(r.status_code, 409)
+
+    def pins(self, pins, base_version=1, expected=0, instruction="", client=None):
+        return self.post("edit", {"pins": pins, "instruction": instruction, "base_version": base_version,
+                                  "expected_credits": expected}, client)
+
+    def test_several_pins_are_one_edit_and_one_charge(self):
+        """Design mode: every pin goes in one request — one model call, one
+        version, one billing row and one credit (or one free edit)."""
+        pins = [{"element": TITLE, "instruction": "make it bigger"},
+                {"element": CLOSE_BUTTON, "instruction": "make it red"}]
+        client = FakeClient(response(TWO_PIN_EDIT))
+        done = parse_sse(self.pins(pins, client=client).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]), ("done", 0, 2), done)
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(done["ui"]["free_edits_left"], 1)                  # one free edit, not two
+        # The free edits used up, the next pins cost one credit in all.
+        self.gen().ui_free_edits_used = 2
+        self.db.commit()
+        third = TWO_PIN_EDIT.replace("2vh", "3vh", 1).replace("3vh; }\n>>>", "4vh; }\n>>>", 1).replace(
+            "#000; color: #fff; }\n=======\n.close-btn { background: #c0392b",
+            "#c0392b; color: #fff; }\n=======\n.close-btn { background: #27ae60")
+        client = FakeClient(response(third))
+        done = parse_sse(self.pins(pins, base_version=2, expected=1, client=client).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]), ("done", 1, 3), done)
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(self.user().credits, 4)
+        self.assertEqual([r.credits_charged for r in self.billing_rows()], [0, 1])
+        self.assertEqual(self.db.query(GenerationVersion).count(), 2)
+        row = self.db.query(GenerationVersion).filter_by(version=3).one()
+        self.assertEqual(row.selector, "#app > h1.title, #app > button.btn.close-btn")
+        self.assertEqual(row.instruction, "1. make it bigger\n2. make it red")
+        css = {f["name"]: f["content"] for f in done["files"]}["html/style.css"]
+        self.assertIn(".title { font-size: 4vh; }", css)
+        self.assertIn(".close-btn { background: #27ae60; color: #fff; }", css)
+
+    def test_pins_are_validated_before_anything_is_taken(self):
+        pin = {"element": CLOSE_BUTTON, "instruction": "make it red"}
+        bad = [
+            {"pins": [pin], "element": CLOSE_BUTTON, "instruction": "x" * 5},       # both shapes
+            {"pins": [], "instruction": "make it red"},                             # nothing picked
+            {"pins": [pin, {"element": TITLE, "instruction": ""}]},                 # pin 2 says nothing
+            {"pins": [pin] * 6},                                                     # past UI_EDIT_MAX_PINS
+            {"pins": [{"element": CLOSE_BUTTON, "instruction": "x" * 2000}] * 2, "instruction": "y" * 10},
+        ]
+        for body in bad:
+            r = self.post("edit", {**body, "base_version": 1, "expected_credits": 0})
+            self.assertEqual(r.status_code, 422, body.keys())
+        self.assertEqual(self.info()["free_edits_left"], 2)
+        self.assertEqual(self.billing_rows(), [])
+        # A pin without words is fine when the instruction is for all of them.
+        ok = self.pins([pin, {"element": TITLE, "instruction": ""}], instruction="bigger",
+                       client=FakeClient(response(TWO_PIN_EDIT)))
+        self.assertEqual(parse_sse(ok.text)[-1]["type"], "done")
+
+    def test_restore_shows_any_version_for_free(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        second = GOOD_EDIT.replace("#000", "#c0392b").replace("#c0392b; color: #fff; }\n>>>", "#8e44ad; color: #fff; }\n>>>")
+        self.edit(FakeClient(response(second)), base_version=2)
+        restore = lambda version, to: self.client.post(f"/generations/{self.gen_id}/ui/restore",
+                                                       json={"version": version, "to": to})
+        r = restore(3, 1)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["version"], r.json()["files"]), (1, resource()))
+        r = restore(1, 3)
+        self.assertEqual(r.json()["version"], 3)
+        self.assertIn("#8e44ad", {f["name"]: f["content"] for f in r.json()["files"]}["html/style.css"])
+        self.assertEqual([v["version"] for v in r.json()["ui"]["versions"]], [1, 2, 3])
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(restore(1, 2).status_code, 409)                    # not the version shown
+        self.assertEqual(restore(3, 9).status_code, 409)                    # no such version
+        self.assertEqual(restore(3, 3).status_code, 409)
+        self.assertEqual(self.gen().ui_version, 3)
+        main._UI_JOBS.add(self.gen_id)
+        self.assertEqual(restore(3, 1).json()["detail"]["error"], "busy")
+        main._UI_JOBS.clear()
+        self.as_user = self.other_id
+        self.assertEqual(restore(3, 1).status_code, 404)
+
+    def test_a_stale_base_version_is_refused_before_anything_is_taken(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        r = self.edit(FakeClient(response(GOOD_EDIT)), base_version=1)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "version_changed")
+        self.assertEqual(r.json()["detail"]["version"], 2)
+        self.assertEqual(self.info()["free_edits_left"], 1)
+
+    def test_a_version_that_moved_during_the_edit_fails_uncharged(self):
+        """Another tab's edit landed while this one ran: the compare-and-swap
+        refuses it, and nothing is charged or kept."""
+        real = ui_versions.save_version
+
+        def moved(db, gen, base_version, *args, **kwargs):
+            db.query(Generation).filter(Generation.id == gen.id).update({Generation.ui_version: 7})
+            db.commit()
+            return real(db, gen, base_version, *args, **kwargs)
+
+        with mock.patch.object(ui_versions, "save_version", moved):
+            r = self.edit(FakeClient(response(GOOD_EDIT)))
+        error = parse_sse(r.text)[-1]
+        self.assertEqual(error["type"], "error")
+        self.assertIn("changed while the edit ran", error["message"])
+        self.assertEqual(self.gen().ui_free_edits_used, 0)
+        self.assertEqual(self.db.query(GenerationVersion).count(), 0)
+
+    def test_one_job_at_a_time(self):
+        main._UI_JOBS.add(self.gen_id)
+        r = self.edit(FakeClient(response(GOOD_EDIT)))
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["detail"]["error"], "busy")
+        self.assertEqual(self.info()["free_edits_left"], 2)
+
+    def test_a_redesign_costs_one_credit_and_keeps_the_lua(self):
+        r = self.post("redesign", {"note": "neon", "base_version": 1, "expected_credits": 1},
+                      FakeClient(response(GOOD_REDESIGN)))
+        done = parse_sse(r.text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]), ("done", 1, 2), done)
+        self.assertEqual(self.user().credits, 4)
+        files = {f["name"]: f["content"] for f in done["files"]}
+        self.assertEqual(files["client.lua"], CLIENT)
+        self.assertEqual(self.info()["free_edits_left"], 2)             # a redesign never uses a free edit
+        (billing,) = self.billing_rows()
+        self.assertEqual((billing.type, billing.credits_charged), ("ui_redesign", 1))
+
+    def test_a_failed_redesign_is_refunded(self):
+        r = self.post("redesign", {"base_version": 1, "expected_credits": 1},
+                      FakeClient(response(NO_BUY_REDESIGN), response(NO_BUY_REDESIGN)))
+        self.assertEqual(parse_sse(r.text)[-1]["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+        self.assertIsNone(self.gen().ui_version)
+
+    def test_only_the_owner_and_only_a_ui(self):
+        self.as_user = self.other_id
+        self.assertEqual(self.client.get(f"/generations/{self.gen_id}/ui").status_code, 404)
+        self.assertEqual(self.edit(FakeClient(response(GOOD_EDIT))).status_code, 404)
+        self.assertEqual(self.client.post(f"/generations/{self.gen_id}/ui/undo", json={"version": 2}).status_code,
+                         404)
+        self.as_user = self.user_id
+        no_ui = self.build(self.user_id, files=[f for f in resource() if not f["name"].startswith("html/")])
+        self.assertEqual(self.client.get(f"/generations/{no_ui}/ui").status_code, 404)
+        fix = self.build(self.user_id, gen_type="fix")
+        self.assertEqual(self.client.get(f"/generations/{fix}/ui").status_code, 404)
+
+    def test_the_element_is_validated(self):
+        bad = {**CLOSE_BUTTON, "tag": "<script>"}
+        r = self.post("edit", {"instruction": "make it red", "element": bad, "base_version": 1, "expected_credits": 0})
+        self.assertEqual(r.status_code, 422)
+        long_html = {**CLOSE_BUTTON, "html": "x" * 5000}
+        r = self.post("edit", {"instruction": "make it red", "element": long_html, "base_version": 1})
+        self.assertEqual(r.status_code, 422)
+
+    def test_admin_costs_show_ui_rows(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        self.post("redesign", {"base_version": 2, "expected_credits": 1}, FakeClient(response(GOOD_REDESIGN)))
+        u = self.user()
+        u.is_admin = True
+        self.db.commit()
+        rows = {r["tier"]: r for r in self.client.get("/admin/costs").json()["tiers"]}
+        self.assertEqual(rows["ui_edit:standard"]["label"], "UI edits · Standard")
+        self.assertEqual(rows["ui_edit:standard"]["output_tokens"], 900)
+        self.assertEqual(rows["ui_redesign:standard"]["credits_charged"], 1)
+        self.assertGreater(rows["ui_redesign:standard"]["usd_cost"], 0)
+
+    def test_deleting_the_user_deletes_the_versions(self):
+        self.edit(FakeClient(response(GOOD_EDIT)))
+        ui_versions.delete_for_user(self.db, self.user_id)
+        self.db.commit()
+        self.assertEqual(self.db.query(GenerationVersion).count(), 0)
+
+
+class UiAdminStatsTest(UiEndpointBase):
+    def test_a_ui_edit_is_no_generation_in_the_stats(self):
+        self.db.get(User, self.user_id).is_admin = True
+        self.db.commit()
+        before = self.client.get("/admin/stats").json()["total_generations"]
+        self.db.add_all([Generation(user_id=self.user_id, type="script", input_params="{}", output="{}"),
+                         Generation(user_id=self.user_id, type="ui_edit", input_params="{}", output="{}"),
+                         Generation(user_id=self.user_id, type="ui_redesign", input_params="{}", output=None)])
+        self.db.commit()
+        body = self.client.get("/admin/stats").json()
+        self.assertEqual((body["total_generations"] - before, body["failed_generations"]), (1, 0))
+        self.assertEqual(body["type_breakdown"]["ui_edit"], 1)
+
+
+class UiPricesTest(UiEndpointBase):
+    """The prices as they are: no free element edits, 1 credit each, a new
+    design 2 — every one charged only when it is delivered."""
+
+    def test_info_says_what_each_costs(self):
+        info = self.info()
+        self.assertEqual((info["free_edits_left"], info["edit_credits"], info["redesign_credits"]), (0, 1, 2))
+
+    def test_an_edit_costs_one_credit(self):
+        r = self.edit(FakeClient(response(GOOD_EDIT)), expected=0)          # a page that still shows "free"
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "price_changed"))
+        self.assertEqual(self.user().credits, 5)
+        done = parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), expected=1).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"]), ("done", 1), done)
+        self.assertEqual(self.user().credits, 4)
+        self.assertEqual(self.gen().ui_free_edits_used, 0)
+
+    def test_a_failed_edit_is_refunded(self):
+        done = parse_sse(self.edit(FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT)), expected=1).text)[-1]
+        self.assertEqual(done["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+
+    def test_a_new_design_costs_two_credits(self):
+        r = self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 1},
+                      FakeClient(response(GOOD_REDESIGN)))
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "price_changed"))
+        done = parse_sse(self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 2},
+                                   FakeClient(response(GOOD_REDESIGN))).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"]), ("done", 2), done)
+        self.assertEqual(self.user().credits, 3)
+
+    def test_a_new_design_with_one_credit_left_is_refused(self):
+        u = self.user()
+        u.credits = 1
+        self.db.commit()
+        r = self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 2},
+                      FakeClient(response(GOOD_REDESIGN)))
+        self.assertEqual(r.status_code, 402)
+        self.assertEqual(self.user().credits, 1)
+
+
+RESTYLE = """WHAT I CHANGED
+- html/style.css: a dark cyan look.
+
+=== html/style.css ===
+<<<<<<< SEARCH
+.shop { position: absolute; right: 4vw; top: 20vh; width: 24vw; background: #111; color: #eee; }
+=======
+.shop { position: absolute; right: 4vw; top: 20vh; width: 24vw; background: #0b0f1a; color: #e6f7ff; border: 1px solid #00e5ff; }
+>>>>>>> REPLACE
+"""
+# Posts to 'exit' instead of 'close': the Lua waits for 'close' and registers no 'exit'.
+RESTYLE_EXIT = RESTYLE + """
+=== html/script.js ===
+<<<<<<< SEARCH
+    fetch(`https://${GetParentResourceName()}/close`, { method: 'POST', body: '{}' });
+=======
+    fetch(`https://${GetParentResourceName()}/exit`, { method: 'POST', body: '{}' });
+>>>>>>> REPLACE
+"""
+
+
+def big_ui(pad_bytes):
+    """The shop with its script padded past the redesign's cap by comment
+    lines (short ones: a line over 3000 characters reads as a minified bundle,
+    which the contract reader skips)."""
+    pad = "".join(f"// {'x' * 76}\n" for _ in range(pad_bytes // 80 + 1))
+    return [{**f, "content": f["content"] + "\n" + pad} if f["name"] == "html/script.js" else f
+            for f in resource()]
+
+
+class UiRestyleTest(UiEndpointBase):
+    """A UI past UI_REDESIGN_MAX_CODE_BYTES (a phone's 90 KB) gets its new
+    design as a restyle — SEARCH/REPLACE edits — at the same one credit; it
+    used to be refused outright."""
+
+    def setUp(self):
+        super().setUp()
+        self.gen_id = self.build(self.user_id, files=big_ui(45_000))
+
+    def test_the_page_is_told_how_new_design_works(self):
+        self.assertEqual(self.info()["redesign"], "restyle")
+        self.gen_id = self.build(self.user_id)
+        self.assertEqual(self.info()["redesign"], "redesign")
+        self.gen_id = self.build(self.user_id, files=big_ui(model_tiers.UI_RESTYLE_MAX_CODE_BYTES))
+        self.assertIsNone(self.info()["redesign"])
+
+    def test_a_big_ui_is_restyled_with_edits_for_one_credit(self):
+        client = FakeClient(response(RESTYLE))
+        r = self.post("redesign", {"note": "dark and cyan", "base_version": 1, "expected_credits": 2}, client)
+        done = parse_sse(r.text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]), ("done", 2, 2), done)
+        self.assertEqual(self.user().credits, 3)
+        call = client.calls[0]
+        self.assertTrue(call["system"][0]["text"].startswith("You restyle the NUI page"))
+        self.assertEqual(call["max_tokens"], model_tiers.UI_RESTYLE_MAX_TOKENS)
+        message = call["messages"][0]["content"]
+        for name in ("html/index.html", "html/style.css", "html/script.js"):
+            self.assertIn(f"=== {name} ===", message)
+        self.assertNotIn("=== client.lua ===", message)
+        self.assertIn("dark and cyan", message)
+        files = {f["name"]: f["content"] for f in done["files"]}
+        self.assertIn("border: 1px solid #00e5ff", files["html/style.css"])
+        self.assertEqual(files["html/script.js"], big_ui(45_000)[5]["content"])        # untouched
+        self.assertEqual(files["client.lua"], CLIENT)
+        (billing,) = self.billing_rows()
+        self.assertEqual((billing.type, billing.credits_charged), ("ui_redesign", 2))
+        self.assertEqual(json.loads(billing.input_params)["mode"], "restyle")
+        self.assertEqual(self.db.query(GenerationVersion).one().kind, "ui_redesign")
+
+    def test_a_restyle_that_breaks_the_contract_is_retried(self):
+        client = FakeClient(response(RESTYLE_EXIT), response(RESTYLE))
+        done = parse_sse(self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 2}, client).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        correction = client.calls[1]["messages"][2]["content"]
+        self.assertIn("never posts to the NUI callback 'close'", correction)
+        self.assertIn("posts to 'exit', which the Lua doesn't register", correction)
+
+    def test_a_restyle_that_keeps_breaking_it_is_never_charged(self):
+        client = FakeClient(response(RESTYLE_EXIT), response(RESTYLE_EXIT))
+        error = parse_sse(self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 2}, client).text)[-1]
+        self.assertEqual(error["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.db.query(GenerationVersion).count(), 0)
+
+    def test_past_the_restyle_cap_is_refused_before_anything_is_taken(self):
+        self.gen_id = self.build(self.user_id, files=big_ui(model_tiers.UI_RESTYLE_MAX_CODE_BYTES))
+        r = self.post("redesign", {"note": "", "base_version": 1, "expected_credits": 2})
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"]["error"], "too_large")
+        self.assertIn("element by element", r.json()["detail"]["message"])
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.billing_rows(), [])
+
+
+class UiVersionsLoadTest(unittest.TestCase):
+    """A chat or history page reads one version of each script; the history
+    lists every version's numbers. Neither parses every version's whole files."""
+
+    def setUp(self):
+        self.db = make_session()
+        user = User(email="v@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        self.db.add(user)
+        self.db.commit()
+        self.gen = Generation(user_id=user.id, type="script", input_params="{}", output=json.dumps({"files": resource()}))
+        self.db.add(self.gen)
+        self.db.commit()
+        for version in range(2, 6):
+            ui_versions.save_version(self.db, self.gen, version - 1, ui_versions.EDIT_TYPE, resource(), [
+                {"name": "html/style.css", "diff": "x"}])
+        gen_id = self.gen.id
+        self.db.expunge_all()
+        self.gen = self.db.get(Generation, gen_id)
+
+    def loaded(self):
+        return [o for o in self.db.identity_map.values() if isinstance(o, GenerationVersion)]
+
+    def test_a_page_of_scripts_loads_only_the_version_each_shows(self):
+        rows = ui_versions.current_rows(self.db, [self.gen])
+        self.assertEqual(rows[self.gen.id].version, 5)
+        self.assertEqual([r.version for r in self.loaded()], [5])
+
+    def test_the_history_never_loads_every_versions_files(self):
+        info = ui_versions.info(self.db, self.gen)
+        self.assertEqual([v["version"] for v in info["versions"]], [1, 2, 3, 4, 5])
+        self.assertEqual(info["changes"], [{"name": "html/style.css", "diff": "x"}])
+        for row in self.loaded():
+            self.assertIn("files", sa_inspect(row).unloaded)
+
+
+class UiOverviewTest(unittest.TestCase):
+    def test_ui_jobs_are_never_builds(self):
+        from datetime import datetime
+        now = datetime(2026, 10, 26, 12)
+        usage = {"input_tokens": 9000, "output_tokens": 900}
+        facts = [admin_metrics.GenFact(1, now, 1, "script", "claude-sonnet-5-5", usage, 1, False, False, "QBCore", 1),
+                 admin_metrics.GenFact(2, now, 1, "ui_edit", "claude-sonnet-5-5", usage, 0, False, False, "QBCore", None),
+                 admin_metrics.GenFact(3, now, 1, "ui_redesign", "claude-sonnet-5-5", usage, 1, True, False, None, None)]
+        out = admin_metrics.overview([], facts, [], now)
+        self.assertEqual(out["reliability"]["attempts"], 1)
+        self.assertEqual(out["periods"][0]["generations"], 1)
+        rows = {r["tier"]: r for r in out["tiers"]}
+        self.assertEqual(rows["ui_edit:standard"]["generations"], 1)
+        self.assertEqual(rows["ui_redesign:standard"]["failed"], 1)
+        self.assertIn("ui", {c["key"] for c in out["cost_split"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

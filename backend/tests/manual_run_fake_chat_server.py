@@ -30,8 +30,21 @@ prompt, the edits, the checks, the retry, the charge — on ModelStandIn, which
 adds a comment under the first line of the first code file it can comment
 (a resource that still doesn't compile is refused, as a real fix would be).
 FAKE_FIX=none answers with a diagnosis and no edit: the "nothing to change"
-refusal, refunded. The stand-in answers nothing but a fix and is this
-process's only client: the real key in backend/.env is never used.
+refusal, refunded. The stand-in answers nothing but a fix and the UI
+Preview's jobs, and is this process's only client: the real key in
+backend/.env is never used.
+
+UI Preview: FAKE_VARIANT=nui builds a shop with a NUI page (the fixture in
+tests/fixtures/ui/corner-shop), so the files card gets its "Open Design mode"
+button. An element edit runs the real pipeline (only the elements' files sent,
+the SEARCH/REPLACE applied, the checks, the retry, the charge) on
+ModelStandIn, which outlines every pinned element in green in the page's
+stylesheet; a new
+design appends a stand-in theme to every stylesheet (a big UI's restyle: to
+the first one, as an edit). FAKE_UI=fail answers an
+edit with a SEARCH that matches nothing: retried once, then refused uncharged.
+FAKE_UI_SECONDS stretches a job's model call and FAKE_CHECK_SECONDS the checks
+after it, either side of the commit point.
 
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
@@ -138,6 +151,7 @@ async def fake_plan_target_fallback(idea, framework, previous_plan=None, revisio
 
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
 CHECK_SECONDS = float(os.getenv("FAKE_CHECK_SECONDS", "0"))
+UI_SECONDS = float(os.getenv("FAKE_UI_SECONDS", "0"))
 
 if os.getenv("FAKE_VARIANT") == "insecure":
     FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
@@ -145,6 +159,11 @@ if os.getenv("FAKE_VARIANT") == "insecure":
                 "    local Player = QBCore.Functions.GetPlayer(source)\n"
                 "    Player.Functions.AddMoney('cash', amount, 'lab')\n"
                 "end)\n")
+elif os.getenv("FAKE_VARIANT") == "nui":
+    _SHOP = os.path.join(os.path.dirname(__file__), "fixtures", "ui", "corner-shop")
+    FILES[:] = [(name, open(os.path.join(_SHOP, name)).read())
+                for name in ("fxmanifest.lua", "config.lua", "client.lua", "html/index.html", "html/style.css",
+                             "html/script.js")]
 elif os.getenv("FAKE_VARIANT") == "transfer":
     # A correct give-cash resource in shapes the verifier once got wrong: a
     # call-form manifest (esx_core's style), CfxLua `?[` safe indexing, and a
@@ -172,6 +191,9 @@ elif os.getenv("FAKE_VARIANT") == "transfer":
                 "end)\n")
 
 
+_LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
+
+
 async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
     words = sum(len(c.split(" ")) for _, c in FILES)
     delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
@@ -185,7 +207,7 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=()):
             yield "chunk", chunk
     yield "committed", None  # the code is written; the checks finish even if the client leaves
     await asyncio.sleep(CHECK_SECONDS)
-    files = [{"name": n, "language": "lua", "content": c} for n, c in FILES]
+    files = [{"name": n, "language": _LANGUAGES.get(n.rsplit(".", 1)[-1], "lua"), "content": c} for n, c in FILES]
     copied = ai_generator.copied_screenshot_names(files, SCREENSHOT_NAMES, own_words, plan_edits) if images else []
     if copied:
         raise ai_generator.UnusableOutputError(ai_generator.failed_validation(copied),
@@ -246,18 +268,94 @@ def _fix_answer(request: str) -> str:
     return wrong
 
 
+def _ui_edit_answer(request: str) -> str:
+    """Outline every picked element in green: rules after the last line of the
+    first stylesheet the request carries (else a <style> before </head>)."""
+    head = request.split("The files you may edit", 1)[0]
+    # One section per pinned element ("Element 1:" …), or the whole head for one.
+    sections = re.split(r"^Element \d+:$", head, flags=re.MULTILINE)[1:] or [head]
+    rules, picked = [], []
+    for section in sections:
+        def field(name):
+            m = re.search(rf"^- {name}: (.+)$", section, re.MULTILINE)
+            return m.group(1).strip() if m else ""
+        selector = (f".{field('classes').split()[0]}" if field("classes") else f"#{field('id')}" if field("id")
+                    else field("tag") or "body")
+        blocks = re.findall(r"<<<\n(.*?)\n>>>", section, re.DOTALL)   # its HTML, then what to change
+        wish = re.sub(r"[^\w .,!?'-]", " ", blocks[1] if len(blocks) > 1 else "")[:80].strip()
+        rules.append(f"{selector} {{ outline: 3px solid #22c55e; background: #14532d; }} /* RP Forge stand-in: {wish} */")
+        picked.append(selector)
+    rule = "\n".join(rules)
+    what = ", ".join(picked)
+    if os.getenv("FAKE_UI") == "fail":
+        return f"WHAT I CHANGED\n- nothing that matches\n\n=== html/style.css ===\n<<<<<<< SEARCH\n.no-such-rule {{}}\n=======\n{rule}\n>>>>>>> REPLACE\n"
+    code = request.split("The files you may edit", 1)[-1]
+    headers = list(_FILE_HEADER_RE.finditer(code))
+    for i, h in enumerate(headers):
+        name, end = h.group(1), (headers[i + 1].start() if i + 1 < len(headers) else len(code))
+        lines = [line for line in code[h.end() + 1:end].split("\n") if line.strip()]
+        if name.endswith(".css") and lines:
+            return (f"WHAT I CHANGED\n- {name}: outlined {what} (stand-in model).\n\n=== {name} ===\n"
+                    f"<<<<<<< SEARCH\n{lines[-1]}\n=======\n{lines[-1]}\n{rule}\n>>>>>>> REPLACE\n")
+    page = headers[0].group(1) if headers else "html/index.html"
+    return (f"WHAT I CHANGED\n- {page}: outlined {what} (stand-in model).\n\n=== {page} ===\n"
+            f"<<<<<<< SEARCH\n</head>\n=======\n<style>{rule}</style>\n</head>\n>>>>>>> REPLACE\n")
+
+
+_STAND_IN_THEME = """
+/* RP Forge stand-in redesign (no model was called) */
+body { font-family: 'Bahnschrift', 'Segoe UI', sans-serif; filter: hue-rotate(160deg) saturate(1.5); }
+* { border-radius: 0 !important; }
+"""
+
+
+def _ui_redesign_answer(request: str) -> str:
+    code = request.split("The NUI files to rewrite", 1)[-1]
+    headers = list(_FILE_HEADER_RE.finditer(code))
+    blocks = []
+    for i, h in enumerate(headers):
+        name, end = h.group(1), (headers[i + 1].start() if i + 1 < len(headers) else len(code))
+        content = code[h.end() + 1:end].rstrip("\n") + "\n"
+        blocks.append(f"=== {name} ===\n{content}{_STAND_IN_THEME if name.endswith('.css') else ''}")
+    return "\n".join(blocks)
+
+
+def _ui_restyle_answer(request: str) -> str:
+    """A big UI's new design: the stand-in theme after the last line of the
+    first stylesheet, as a SEARCH/REPLACE edit."""
+    code = request.split("The NUI files you may edit", 1)[-1]
+    headers = list(_FILE_HEADER_RE.finditer(code))
+    for i, h in enumerate(headers):
+        name, end = h.group(1), (headers[i + 1].start() if i + 1 < len(headers) else len(code))
+        lines = [line for line in code[h.end() + 1:end].split("\n") if line.strip()]
+        if name.endswith(".css") and lines:
+            return (f"WHAT I CHANGED\n- {name}: a stand-in theme (no model was called).\n\n=== {name} ===\n"
+                    f"<<<<<<< SEARCH\n{lines[-1]}\n=======\n{lines[-1]}\n{_STAND_IN_THEME.strip()}\n>>>>>>> REPLACE\n")
+    return "WHAT I CHANGED\n- nothing: the page has no stylesheet\n"
+
+
+_ANSWERS = {
+    "# RP Forge script fixer": _fix_answer,
+    "You edit the NUI page of a FiveM resource": _ui_edit_answer,
+    "You redesign the NUI page of a FiveM resource": _ui_redesign_answer,
+    "You restyle the NUI page of a FiveM resource": _ui_restyle_answer,
+}
+
+
 class ModelStandIn:
-    """The Anthropic client as the fixer uses it. It answers a fix request and
-    nothing else, so no other call in this process can reach a model."""
+    """The Anthropic client as the fixer and the UI Preview use it. It answers
+    a fix request, an element edit and a new design, and nothing else, so no
+    other call in this process can reach a model."""
 
     def __init__(self):
         class Messages:
             def stream(self, **kwargs):
                 system = "".join(block["text"] for block in kwargs.get("system") or [])
-                if not system.startswith("# RP Forge script fixer"):
-                    raise RuntimeError("only Fix my script has a model stand-in on this server")
+                answer_for = next((fn for start, fn in _ANSWERS.items() if system.startswith(start)), None)
+                if answer_for is None:
+                    raise RuntimeError("only Fix my script and the UI Preview have a model stand-in on this server")
                 request = kwargs["messages"][0]["content"]
-                answer = _fix_answer(request)
+                answer = answer_for(request)
                 return FakeMessageStream(answer.splitlines(keepends=True),
                                          usage={"input_tokens": (len(system) + len(request)) // 4,
                                                 "output_tokens": len(answer) // 3})
@@ -283,9 +381,38 @@ async def fake_fix(files, error_text, note, framework, *, model, tier, credits, 
         yield event
 
 
+async def _timed_ui_job(events):
+    """FAKE_UI_SECONDS stretches a UI job's model call (leaving then cancels
+    it), FAKE_CHECK_SECONDS the checks after it (leaving no longer does)."""
+    ai_generator.model_stand_in.set(ModelStandIn())
+    await asyncio.sleep(UI_SECONDS)
+    async for event in events:
+        yield event
+        if event[0] == "committed":
+            await asyncio.sleep(CHECK_SECONDS)
+
+
+async def fake_ui_edit(files, targets, instruction, framework, *, title=""):
+    async for event in _timed_ui_job(ai_generator.stream_ui_edit(files, targets, instruction, framework, title=title)):
+        yield event
+
+
+async def fake_ui_redesign(files, note, framework, *, title=""):
+    async for event in _timed_ui_job(ai_generator.stream_ui_redesign(files, note, framework, title=title)):
+        yield event
+
+
+async def fake_ui_restyle(files, note, framework, *, title=""):
+    async for event in _timed_ui_job(ai_generator.stream_ui_restyle(files, note, framework, title=title)):
+        yield event
+
+
 def fakes():
     """main's model streams → their stand-ins (what __main__ installs)."""
     return {
+        "stream_ui_edit": fake_ui_edit,
+        "stream_ui_redesign": fake_ui_redesign,
+        "stream_ui_restyle": fake_ui_restyle,
         "stream_expand_script_prompt": (fake_plan_target_fallback if os.getenv("FAKE_VARIANT") == "target_fallback"
                                         else fake_plan),
         "stream_generate_script": fake_build,
@@ -321,7 +448,7 @@ if __name__ == "__main__":
     for name, stand_in in fakes().items():
         setattr(main, name, stand_in)
     # The real key in backend/.env is never used: every Claude call this server
-    # makes goes to the stand-in, which refuses all but a fix.
+    # makes goes to the stand-in, which refuses all but a fix and the UI Preview's jobs.
     ai_generator._anthropic_client = ModelStandIn()
     print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
     uvicorn.run(main.app, host="127.0.0.1", port=port)

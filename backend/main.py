@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, Up
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import case, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ logging.basicConfig(level=logging.INFO)
 from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
-    GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage,
+    GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
     SessionLocal, get_db, create_tables,
 )
 import admin_metrics
@@ -36,6 +36,8 @@ import feedback_store
 import fix_input
 import image_store
 import image_upload
+import nui_preview
+import ui_versions
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
     create_email_token, verify_email_token,
@@ -51,7 +53,7 @@ from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
-    stream_fix_script,
+    stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle,
     classify_description, build_optimized_prompt, generate_from_prompt,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
@@ -83,7 +85,8 @@ import email_sender
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, FIX_ERROR_MAX_CHARS,
-    FIX_NOTE_MAX_CHARS,
+    FIX_NOTE_MAX_CHARS, UI_TIER, UI_INSTRUCTION_MAX_CHARS, ui_job_credits, ui_model,
+    UI_EDIT_MAX_PINS, UI_EDIT_INSTRUCTIONS_MAX_CHARS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -1591,12 +1594,28 @@ class _Relay:
             self._never_started()
 
 
+# An SSE comment while a paid stream has nothing to send: a proxy in front of
+# the API (Cloudflare's limit is 100 s) ends a response silent for too long,
+# and a UI job's model call, a correction retry or a Sonnet thinking send no
+# event for minutes. Before the commit point that drop cancelled the run.
+_SSE_KEEP_ALIVE = ": keep-alive\n\n"
+_SSE_KEEP_ALIVE_SECONDS = 20.0
+
+
+async def _keep_alive(queue: asyncio.Queue):
+    while True:
+        await asyncio.sleep(_SSE_KEEP_ALIVE_SECONDS)
+        queue.put_nowait(_SSE_KEEP_ALIVE)
+
+
 async def _relay_events(pipeline, queue: asyncio.Queue, committed, gen_type: str):
     """Run `pipeline` in a task of its own and relay what it puts in `queue`
-    (_sse_response)."""
+    (_sse_response), with a keep-alive comment while it is silent."""
     task = asyncio.create_task(pipeline())
     _STREAM_TASKS.add(task)
     task.add_done_callback(_STREAM_TASKS.discard)
+    ticking = asyncio.create_task(_keep_alive(queue))
+    task.add_done_callback(lambda _: ticking.cancel())
     try:
         while (item := await queue.get()) is not None:
             if isinstance(item, BaseException):
@@ -1608,6 +1627,7 @@ async def _relay_events(pipeline, queue: asyncio.Queue, committed, gen_type: str
         # Starlette cancelled it mid-send): only a run still before its commit
         # point is cancelled. Nothing here may await — Starlette's cancel scope
         # would cancel that again.
+        ticking.cancel()
         if not committed():
             task.cancel()
         elif not task.done():
@@ -2121,13 +2141,15 @@ async def chat_get(conversation_id: int, current_user: User = Depends(get_curren
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     msgs = chat_store.messages_for(db, conv.id)
     gens = chat_store.generations_for(db, msgs, current_user.id)
+    # The files each shows now (UI Preview versions), in one query.
+    versions = ui_versions.current_rows(db, gens.values())
     # The caller's own rating of each build/convert, in one query.
     ratings = feedback_store.feedback_for(db, current_user.id, gens.keys())
     # The screenshots sent with the user's messages (metadata only).
     images = image_store.by_message(db, [m.id for m in msgs if m.role == "user"])
     messages = []
     for m in msgs:
-        d = chat_store.serialize_message(db, m, current_user.id, gens)
+        d = chat_store.serialize_message(db, m, current_user.id, gens, versions)
         if "files" in d:
             d["feedback"] = ratings.get(m.generation_id)
         if m.id in images:
@@ -2952,14 +2974,18 @@ async def get_generations(
     else:
         # Free chat_plan messages (one Generation row per planner turn) aren't
         # "generations" to the user — they'd flood the Dashboard history.
-        # Only included when explicitly asked for via type=chat_plan.
-        q = q.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE)
+        # Only included when explicitly asked for via type=chat_plan. Nor are
+        # the UI Preview's edit records: an edit is a version of its script.
+        q = q.filter(Generation.type != chat_store.PLAN_GENERATION_TYPE,
+                     Generation.type.notin_(ui_versions.UI_GENERATION_TYPES))
     gens = q.order_by(Generation.created_at.desc()).offset(max(0, offset)).limit(limit).all()
+    # The files each shows now (UI Preview versions), in one query.
+    versions = ui_versions.current_rows(db, gens)
     # The caller's own rating of each, in one query (the history's detail view shows it).
     ratings = feedback_store.feedback_for(db, current_user.id, [g.id for g in gens])
     out = []
     for g in gens:
-        output = json.loads(g.output) if g.output else None
+        output = ui_versions.current_output(db, g, versions)
         item = {
             "id": g.id,
             "type": g.type,
@@ -2999,6 +3025,323 @@ async def model_tiers():
     }
 
 
+# ─── UI Preview (2026-10-26) ──────────────────────────────────────────────────
+#
+# A generated resource with a NUI page gets a UI Preview: the page runs in a
+# sandboxed frame in the browser (frontend lib/nuiPreview.ts), the events the
+# Lua sends come from GET /generations/{id}/ui, and the owner can pick an
+# element and have it changed (POST .../ui/edit) or ask for a new design
+# (POST .../ui/redesign). Each delivered change is a new version of the
+# generation (ui_versions); Undo (POST .../ui/undo) goes back one, free. An
+# element edit costs UI_EDIT_CREDITS (none of a generation's first
+# UI_EDIT_FREE_PER_GENERATION, 0 today), a new design UI_REDESIGN_CREDITS. Both
+# are paid streams (_sse_response): held first, charged only when delivered,
+# the commit point the end of the first model call.
+
+# Generations with an element edit or a redesign running (one at a time per
+# generation; the version compare-and-swap is what keeps two from both landing).
+_UI_JOBS: "set[int]" = set()
+
+
+class UiElementIn(BaseModel):
+    """The element picked in the preview, as the page's picker read it."""
+    selector: str = Field(min_length=1, max_length=500)
+    tag: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z][A-Za-z0-9-]*$")
+    id: Optional[str] = Field(default=None, max_length=64)
+    classes: List[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=20)
+    text: str = Field(default="", max_length=300)
+    html: str = Field(default="", max_length=2100)
+    # The page file it is written in; None when a script built it.
+    file: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("selector", "text", "html", "file", "id")
+    @classmethod
+    def _strip_nul(cls, v):
+        return v.replace("\x00", "") if isinstance(v, str) else v
+
+
+class UiPinIn(BaseModel):
+    """A pin of Design mode: a picked element and what to change about it
+    (empty: the edit's instruction for all of them says)."""
+    element: UiElementIn
+    instruction: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+
+    @field_validator("instruction")
+    @classmethod
+    def _strip_nul(cls, v):
+        return v.replace("\x00", "")
+
+
+class UiEditRequest(BaseModel):
+    """One element edit: one `element` and its `instruction`, or Design mode's
+    `pins` (each with its own words; `instruction` then for all of them) —
+    every pin in one model call, one version and one price."""
+    instruction: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+    element: Optional[UiElementIn] = None
+    pins: List[UiPinIn] = Field(default_factory=list, max_length=UI_EDIT_MAX_PINS)
+    base_version: int = Field(ge=1)
+    # The price the button showed (0 for a free edit).
+    expected_credits: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("instruction")
+    @classmethod
+    def _strip_nul(cls, v):
+        return v.replace("\x00", "")
+
+    @model_validator(mode="after")
+    def _something_to_change(self):
+        if (self.element is None) == (not self.pins):
+            raise ValueError("send one element or the pins")
+        general = len(self.instruction.strip()) >= 3
+        for i, pin in enumerate(self.targets_in(), 1):
+            if len(pin.instruction.strip()) < 3 and not general:
+                raise ValueError(f"say what to change about element {i}")
+        if len(self.instruction) + sum(len(p.instruction) for p in self.pins) > UI_EDIT_INSTRUCTIONS_MAX_CHARS:
+            raise ValueError(f"at most {UI_EDIT_INSTRUCTIONS_MAX_CHARS} characters of instructions in all")
+        return self
+
+    def targets_in(self) -> "list[UiPinIn]":
+        return self.pins or [UiPinIn(element=self.element)]
+
+    def targets(self) -> "list[dict]":
+        """ai_generator.ui_edit_targets' shape: [{"element", "instruction"}]."""
+        return [{"element": p.element.model_dump(), "instruction": p.instruction.strip()} for p in self.targets_in()]
+
+
+class UiRedesignRequest(BaseModel):
+    note: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+    base_version: int = Field(ge=1)
+    expected_credits: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("note")
+    @classmethod
+    def _strip_nul(cls, v):
+        return v.replace("\x00", "")
+
+
+class UiUndoRequest(BaseModel):
+    version: int = Field(ge=2)              # the version on screen, which Undo leaves
+
+
+class UiRestoreRequest(BaseModel):
+    version: int = Field(ge=1)              # the version on screen
+    to: int = Field(ge=1)                   # the version to show instead
+
+
+def _ui_refused(status: int, error: str, message: str, **extra):
+    raise HTTPException(status_code=status, detail={"error": error, "message": message, **extra})
+
+
+def _ui_generation(db: Session, user: User, generation_id: int) -> "tuple[Generation, dict]":
+    """The caller's own generation with a NUI page, and its output as the
+    version on screen shows it — else 404, the same for every reason."""
+    gen = db.get(Generation, generation_id)
+    out = ui_versions.current_output(db, gen) if gen is not None and gen.user_id == user.id else None
+    if not ui_versions.editable(gen, out):
+        raise HTTPException(status_code=404, detail="No UI to preview for this generation")
+    return gen, out
+
+
+def _ui_framework(gen: Generation, out: dict) -> str:
+    params = _json_dict(gen.input_params)
+    return (out.get("to_framework") or out.get("framework") or params.get("to_framework")
+            or params.get("framework") or "QBCore")
+
+
+@app.get("/generations/{generation_id}/ui", tags=["generate"])
+async def ui_preview_info(generation_id: int, files: bool = False, current_user: User = Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    """What the UI Preview needs beyond the files: the events the Lua sends
+    (nui_preview.events), the page, the folder name GetParentResourceName()
+    returns, the versions and what the next edit and a new design cost.
+    `files=true` adds the version on screen's files and checks (a page whose
+    copy went stale — another tab changed the script — asks for them)."""
+    gen, out = _ui_generation(db, current_user, generation_id)
+    shown = out["files"]
+    events = await asyncio.to_thread(nui_preview.events, shown)
+    body = {
+        **ui_versions.info(db, gen),
+        "events": events,
+        "page": nui_preview.page_name(shown),
+        "resource_name": resource_name(out.get("title") or "", shown),
+        "busy": gen.id in _UI_JOBS,
+        # How New design works on this UI: 'redesign', 'restyle' or None (too large).
+        "redesign": ui_redesign_job(_nui_bytes(shown)),
+    }
+    if files:
+        body["files"], body["verification"] = shown, out.get("verification")
+    return body
+
+
+def _nui_bytes(files: "list[dict]") -> int:
+    names = set(nui_preview.nui_files(files))
+    return sum(len((f.get("content") or "").encode("utf-8")) for f in files if f["name"] in names)
+
+
+def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, base_version: int,
+               expected: Optional[int], run, instruction: str, selector: Optional[str] = None,
+               params: Optional[dict] = None):
+    """Take the price (a free edit, else a hold) and run `run` — a
+    stream_ui_edit / stream_ui_redesign generator — as a paid stream. Every
+    refusal comes before anything is taken."""
+    if gen.id in _UI_JOBS:
+        _ui_refused(409, "busy", "An edit of this UI is still running. Wait for it to finish.")
+    current = ui_versions.version_of(gen)
+    if current != base_version:
+        _ui_refused(409, "version_changed", "This script changed since the page loaded it (another tab?). "
+                    "Nothing was charged — the page shows the newest version now.", version=current)
+    kind = ui_versions.EDIT_TYPE if job == "edit" else ui_versions.REDESIGN_TYPE
+    free = job == "edit" and ui_versions.take_free_edit(db, gen.id)
+    cost = 0 if free else ui_job_credits(job)
+    if expected is not None and expected != cost:
+        if free:
+            ui_versions.give_back_free_edit(db, gen.id)
+        _ui_refused(409, "price_changed", f"This now costs {cost} credit{'s' if cost != 1 else ''}. "
+                    "Nothing was charged.", credits=cost)
+    hold = _reserve_credits(db, user, cost, tier=UI_TIER) if cost else False
+    _UI_JOBS.add(gen.id)
+
+    run_db = _stream_session(db)
+    gen_id, framework = gen.id, _ui_framework(gen, out)
+    state = {"delivered": False, "released": False, "version_id": None, "version": None, "files": None}
+
+    def release():
+        """The run ended: the generation is free for the next job, and a free
+        edit that wasn't delivered is free again. Once, however it ended."""
+        if state["released"]:
+            return
+        state["released"] = True
+        _UI_JOBS.discard(gen_id)
+        if free and not state["delivered"]:
+            try:
+                ui_versions.give_back_free_edit(run_db, gen_id)
+            except Exception:
+                logger.exception("ui %s: giving back a free edit failed (generation %s)", job, gen_id)
+                run_db.rollback()
+
+    async def events():
+        try:
+            async for step, payload in run:
+                if step == "done":
+                    parent = run_db.get(Generation, gen_id)
+                    row = ui_versions.save_version(
+                        run_db, parent, base_version, kind, payload["files"], payload["changes"], instruction,
+                        selector, payload.get("verification"), cost, free)
+                    if row is None:
+                        raise UnusableOutputError("this script changed while the edit ran (another tab?)",
+                                                  usage=payload.get("usage"), model=payload.get("model"))
+                    state.update(delivered=True, version_id=row.id, version=row.version, files=payload["files"])
+                    # The billing record keeps the diffs and the checks, never a second copy of the files.
+                    payload = {**{k: v for k, v in payload.items() if k != "files"},
+                               "generation_id": gen_id, "version": row.version}
+                yield step, payload
+        finally:
+            release()
+
+    def on_finish(billing, error):
+        if billing is None or not state["delivered"]:
+            return {}
+        ui_versions.link_billing(run_db, state["version_id"], billing.id)
+        parent = run_db.get(Generation, gen_id)
+        run_db.refresh(parent)
+        return {"ui": ui_versions.info(run_db, parent), "files": state["files"], "version": state["version"]}
+
+    input_params = {"generation_id": gen_id, "base_version": base_version, "instruction": instruction,
+                    "selector": selector, "framework": framework, "free": free, **(params or {})}
+    return _SSEResponse(_sse_response(events(), run_db, user.id, kind, input_params, cost,
+                                      fallback_model=ui_model(), on_finish=on_finish, on_abort=release, trial=hold))
+
+
+@app.post("/generations/{generation_id}/ui/edit", tags=["generate"])
+async def ui_edit_element(generation_id: int, req: UiEditRequest, current_user: User = Depends(require_verified),
+                          db: Session = Depends(get_db)):
+    """Change the picked element — or every pin of Design mode, in one call
+    and at one price (SSE, like a chat build). Only the files that make them
+    go to the model (nui_preview.relevant_files); the answer is SEARCH/REPLACE
+    edits, checked and retried once (ai_generator.stream_ui_edit).
+    UI_EDIT_CREDITS, charged only when the new version is delivered."""
+    gen, out = _ui_generation(db, current_user, generation_id)
+    targets = req.targets()
+    try:
+        nui_preview.relevant_files(out["files"], [t["element"] for t in targets])
+    except nui_preview.TooLarge as e:
+        _ui_refused(413, "too_large", f"{e}. Nothing was charged.")
+    run = stream_ui_edit(out["files"], targets, req.instruction, _ui_framework(gen, out), title=out.get("title") or "")
+    return _ui_stream(db, current_user, gen, out, "edit", req.base_version, req.expected_credits, run,
+                      _pins_instruction(targets, req.instruction),
+                      ", ".join(t["element"]["selector"] for t in targets))
+
+
+def _pins_instruction(targets: "list[dict]", general: str) -> str:
+    """What the version history shows as an edit's instruction: the words of a
+    single element, or each pin's numbered, then the ones for all of them."""
+    general = general.strip()
+    if len(targets) == 1:
+        return "\n".join(w for w in (targets[0]["instruction"], general) if w)
+    lines = [f"{i}. {t['instruction'] or '(see below)'}" for i, t in enumerate(targets, 1)]
+    return "\n".join(lines + ([f"All: {general}"] if general else []))
+
+
+@app.post("/generations/{generation_id}/ui/redesign", tags=["generate"])
+async def ui_redesign(generation_id: int, req: UiRedesignRequest, current_user: User = Depends(require_verified),
+                      db: Session = Depends(get_db)):
+    """A new look for the whole NUI page (SSE), the Lua untouched and the
+    page's messages and callbacks kept: up to UI_REDESIGN_MAX_CODE_BYTES every
+    NUI file is written out again (ai_generator.stream_ui_redesign); a bigger
+    UI, up to UI_RESTYLE_MAX_CODE_BYTES, is restyled with SEARCH/REPLACE edits
+    (stream_ui_restyle). UI_REDESIGN_CREDITS either way, charged only when
+    delivered."""
+    gen, out = _ui_generation(db, current_user, generation_id)
+    files = out["files"]
+    size = _nui_bytes(files)
+    job = ui_redesign_job(size)
+    if job is None:
+        _ui_refused(413, "too_large", f"This UI is {size // 1000 + 1} KB of code — a new design can work on at most "
+                    f"{UI_RESTYLE_MAX_CODE_BYTES // 1000} KB. Change it element by element instead. "
+                    "Nothing was charged.")
+    stream = stream_ui_redesign if job == "redesign" else stream_ui_restyle
+    run = stream(files, req.note, _ui_framework(gen, out), title=out.get("title") or "")
+    return _ui_stream(db, current_user, gen, out, "redesign", req.base_version, req.expected_credits, run,
+                      req.note, params={"mode": job})
+
+
+@app.post("/generations/{generation_id}/ui/undo", tags=["generate"])
+async def ui_undo(generation_id: int, req: UiUndoRequest, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    """Go back to the version the one on screen was made from. Free; the
+    undone version stays in the history."""
+    gen, _out = _ui_generation(db, current_user, generation_id)
+    if gen.id in _UI_JOBS:
+        _ui_refused(409, "busy", "An edit of this UI is still running. Wait for it to finish.")
+    if ui_versions.undo(db, gen, req.version) is None:
+        db.refresh(gen)
+        _ui_refused(409, "version_changed", "This script changed since the page loaded it (another tab?).",
+                    version=ui_versions.version_of(gen))
+    return _ui_shown(db, gen)
+
+
+def _ui_shown(db: Session, gen: Generation) -> dict:
+    db.refresh(gen)
+    out = ui_versions.current_output(db, gen)
+    return {"version": ui_versions.version_of(gen), "files": out["files"], "verification": out.get("verification"),
+            "ui": ui_versions.info(db, gen)}
+
+
+@app.post("/generations/{generation_id}/ui/restore", tags=["generate"])
+async def ui_restore(generation_id: int, req: UiRestoreRequest, current_user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    """Show any version of the script again (Design mode's version list).
+    Free; nothing is deleted, and the next edit starts from the version shown."""
+    gen, _out = _ui_generation(db, current_user, generation_id)
+    if gen.id in _UI_JOBS:
+        _ui_refused(409, "busy", "An edit of this UI is still running. Wait for it to finish.")
+    if ui_versions.restore(db, gen, req.version, req.to) is None:
+        db.refresh(gen)
+        _ui_refused(409, "version_changed", "This script changed since the page loaded it (another tab?), or that "
+                    "version doesn't exist.", version=ui_versions.version_of(gen))
+    return _ui_shown(db, gen)
+
+
 # ─── Deploy to Server ──────────────────────────────────────────────────────
 #
 # Two separate credentials, never mixed: the web UI (pair/queue/list/revoke) is
@@ -3008,15 +3351,15 @@ async def model_tiers():
 # OWN server by its OWN user. Deploying is FREE — the generation was already paid
 # for; nothing here reads or writes credits.
 
-def _deployable_files(gen: Generation) -> "Optional[tuple[str, list[dict]]]":
+def _deployable_files(gen: Generation, db: Session) -> "Optional[tuple[str, list[dict]]]":
     """Extract (title, [{name, content}]) from a generation, or None if it has no
     deployable files. Only ScriptForge generations carry files; the whitelist of
-    what may be written to disk is enforced by the companion, not here."""
+    what may be written to disk is enforced by the companion, not here. The
+    files are the version the UI Preview shows now."""
     if gen is None or not gen.output:
         return None
-    try:
-        out = json.loads(gen.output)
-    except (TypeError, ValueError):
+    out = ui_versions.current_output(db, gen)
+    if out is None:
         return None
     raw_files = out.get("files") or []
     files = [
@@ -3057,7 +3400,7 @@ def _taken_slugs(db: Session, server_id: str, exclude_deployment_id: int, exclud
     taken = set()
     for other in others:
         gen = db.query(Generation).filter(Generation.id == other.generation_id).first()
-        payload = _deployable_files(gen) if gen else None
+        payload = _deployable_files(gen, db) if gen else None
         if payload:
             taken.add(resource_name(*payload))
     return taken
@@ -3214,7 +3557,7 @@ async def deploy_queue(
     )
     if gen is None:
         raise HTTPException(status_code=404, detail="Generation not found")
-    if _deployable_files(gen) is None:
+    if _deployable_files(gen, db) is None:
         raise HTTPException(status_code=400, detail="This generation has no deployable files")
 
     # Collapse a double-click: reuse an in-flight deployment for the same target.
@@ -3294,7 +3637,7 @@ async def deploy_pending(
     out = []
     for d in deps:
         gen = db.query(Generation).filter(Generation.id == d.generation_id).first()
-        payload = _deployable_files(gen) if gen else None
+        payload = _deployable_files(gen, db) if gen else None
         if payload is None:
             continue
         title, files = payload
@@ -3323,7 +3666,7 @@ async def deploy_files(
         raise HTTPException(status_code=404, detail="Deployment not found")
 
     gen = db.query(Generation).filter(Generation.id == dep.generation_id).first()
-    payload = _deployable_files(gen) if gen else None
+    payload = _deployable_files(gen, db) if gen else None
     if payload is None:
         raise HTTPException(status_code=410, detail="Generation is no longer deployable")
     title, files = payload
@@ -4796,9 +5139,11 @@ async def admin_stats(
 
     total_users = db.query(func.count(User.id)).scalar() or 0
     # Free chat plan messages are not generations — one row per planner turn
-    # would swamp these counts. They still show in type_breakdown (chat_plan).
+    # would swamp these counts — nor are the UI Preview's edit records. They
+    # still show in type_breakdown.
     gens = db.query(func.count(Generation.id)).filter(
-        Generation.type != chat_store.PLAN_GENERATION_TYPE)
+        Generation.type != chat_store.PLAN_GENERATION_TYPE,
+        Generation.type.notin_(ui_versions.UI_GENERATION_TYPES))
     total_gens = gens.scalar() or 0
     today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     today_gens = gens.filter(Generation.created_at >= today).scalar() or 0
@@ -5081,7 +5426,8 @@ def _user_id_query(needle: str) -> Optional[int]:
     return None
 
 
-_GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix"}
+_GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix",
+                     "ui_edit": "UI edit", "ui_redesign": "UI redesign"}
 
 
 def _generation_title(gen_type: str, params: dict) -> str:
@@ -5090,6 +5436,9 @@ def _generation_title(gen_type: str, params: dict) -> str:
         return f"Convert {src} → {dst}" if src and dst else "Convert"
     if gen_type == "fix":
         return f"Fix: {params.get('source_name') or 'pasted code'}"
+    if gen_type in ui_versions.UI_GENERATION_TYPES:
+        what = "New design" if gen_type == ui_versions.REDESIGN_TYPE else "UI edit"
+        return f"{what} of #{params.get('generation_id')}"
     text = params.get("description") or params.get("text") or params.get("idea") or ""
     if not text and isinstance(params.get("messages"), list) and params["messages"]:
         text = (params["messages"][-1] or {}).get("content", "")
@@ -5474,6 +5823,7 @@ async def admin_delete_user(
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployPairCode).filter(DeployPairCode.user_id == user_id).delete(synchronize_session=False)
     db.query(DeployServer).filter(DeployServer.user_id == user_id).delete(synchronize_session=False)
+    ui_versions.delete_for_user(db, user_id)
     db.query(Generation).filter(Generation.user_id == user_id).delete()
     visit_ids = [r.id for r in db.query(SiteSession.id).filter(SiteSession.user_id == user_id).all()]
     if visit_ids:

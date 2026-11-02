@@ -326,7 +326,42 @@ class Generation(Base):
     # rows from before. Until then the reason was only in the chat and the logs,
     # and Admin → Generations showed "Failed" alone.
     failure = Column(Text, nullable=True)
+    # UI Preview (2026-10-26): the version shown (NULL = the output itself,
+    # version 1) and how many of the free element edits are used.
+    ui_version = Column(Integer, nullable=True)
+    ui_free_edits_used = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class GenerationVersion(Base):
+    """A later version of a generation's files, made in the UI Preview
+    (2026-10-26): an element edit or a new NUI design. The generation's own
+    output is version 1 and is never rewritten (it is the build's billing
+    record); `generations.ui_version` names the version shown (NULL = 1), and
+    every reader of the resource's files goes through ui_versions.current_files.
+    `files` is the whole file set after the change; `base_version` the version
+    it was made from, which Undo goes back to. `billing_generation_id` is the
+    ui_edit / ui_redesign generation row that recorded its model, tokens and
+    credits. Brand-new table — created by create_all."""
+    __tablename__ = "generation_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    generation_id = Column(Integer, nullable=False, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    version = Column(Integer, nullable=False)
+    base_version = Column(Integer, nullable=False)
+    kind = Column(String, nullable=False)            # ui_edit | ui_redesign
+    files = Column(Text, nullable=False)             # JSON [{name, language, content}]
+    changes = Column(Text, nullable=True)            # JSON [{name, status, diff, added, removed}]
+    instruction = Column(Text, nullable=True)
+    selector = Column(Text, nullable=True)           # the picked element (element edits)
+    verification = Column(Text, nullable=True)       # JSON report of the files after the change
+    credits_charged = Column(Integer, default=0, nullable=False)
+    free = Column(Boolean, default=False, nullable=False)
+    billing_generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (Index("uq_generation_versions_version", "generation_id", "version", unique=True),)
 
 
 class UploadedImage(Base):
@@ -586,6 +621,25 @@ def create_tables():
     _migrate_resend_contacts(engine)
     _migrate_subscriptions(engine)
     _migrate_lifecycle_emails(engine)
+    _migrate_generation_versions(engine)
+
+
+def _migrate_generation_versions(target_engine):
+    """Additive migration for the UI Preview (2026-10-26): `ui_version` and
+    `ui_free_edits_used` on a pre-existing generations table. Each added only
+    if absent, so safe to re-run; older rows read NULL (version 1, never
+    edited) and 0 free edits used."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("generations")]
+    with target_engine.begin() as conn:
+        if "ui_version" not in columns:
+            conn.execute(text("ALTER TABLE generations ADD COLUMN ui_version INTEGER"))
+        if "ui_free_edits_used" not in columns:
+            conn.execute(text("ALTER TABLE generations ADD COLUMN ui_free_edits_used INTEGER NOT NULL DEFAULT 0"))
 
 
 def _migrate_subscriptions(target_engine):

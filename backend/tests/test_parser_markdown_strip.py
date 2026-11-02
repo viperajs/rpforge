@@ -143,6 +143,31 @@ class StripMarkdownMarkersTest(unittest.TestCase):
         )
         self.assertEqual(cleaned, "fx_version 'cerulean'\ngame 'gta5'")
 
+    def test_js_strict_equality_lines_are_code_not_headers(self):
+        """A JS line with two strict comparisons — '=== x.mode ===' — is code.
+        It was read as a leaked '=== name.ext ===' header and deleted, so a
+        generated phone (2026-10-26) lost the `if (...) {` lines that open
+        blocks and its app.js no longer parsed: the UI was dead on arrival."""
+        code = (
+            "function done(c) {\n"
+            "    if (tok === callEndToken && state.open && !state.call && state.mode === 'call') {\n"
+            "        goHome();\n"
+            "    }\n"
+            "    if (state.open && state.app === 'messages' && state.chat === number) { loadChat(); }\n"
+            "    else if (state.app === 'contacts' && state.sub === 'list') { renderContacts(); }\n"
+            "}"
+        )
+        self.assertEqual(_strip_markdown_markers(code), code)
+        files = _parse_script_files("// === html/app.js ===\n" + code + "\n")
+        self.assertEqual(files[0]["content"], code)
+
+    def test_every_form_of_a_leaked_header_is_still_stripped(self):
+        for leak in ("=== leaked.lua ===", "-- === client.lua ===", "// === html/app.js ===",
+                     "/* === html/style.css === */", "<!-- === html/index.html === -->",
+                     "**=== config.lua ===**", "### === server/main.lua ===", "  === README.md ===  "):
+            with self.subTest(leak=leak):
+                self.assertEqual(_strip_markdown_markers(f"a = 1\n{leak}\nb = 2\n"), "a = 1\nb = 2")
+
     def test_lua_section_comment_preserved(self):
         """Lua section comments like '-- === Database Setup ===' must NOT be stripped."""
         content = (
@@ -260,6 +285,25 @@ class StripMarkdownMarkersTest(unittest.TestCase):
             )
         finally:
             os.unlink(path)
+
+
+class LeakedHeaderTest(unittest.TestCase):
+    """A '=== name.ext ===' header left in a file body is removed whatever
+    dresses it up; a code line with two strict comparisons is code."""
+
+    def test_a_dressed_up_header_is_removed(self):
+        for line in ("=== client.lua ===", "-- === client.lua ===", "// === app.js ===", "/* === a.css === */",
+                     "<!-- === index.html === -->", "**=== client.lua ===**", "### === client.lua ===",
+                     "`=== client.lua ===`", "```=== client.lua ===```", "File: === client.lua ===",
+                     "file name: === client.lua ===", "1. === client.lua ===", "2) === client.lua ===",
+                     "- === client.lua ===", "* === client.lua ==="):
+            self.assertEqual(_strip_markdown_markers(f"local a = 1\n{line}\nlocal b = 2\n").strip(),
+                             "local a = 1\nlocal b = 2", line)
+
+    def test_a_line_of_comparisons_is_code(self):
+        for line in ("if (a === b.mode === c) {", "x.y === z.w === true && go();", "const ok = a === s.mode === b;",
+                     "case 1: return a === b.c === d;"):
+            self.assertIn(line, _strip_markdown_markers(f"let a;\n{line}\nlet b;\n"), line)
 
 
 class GeneratedCodeGuardrailsTest(unittest.TestCase):

@@ -1,0 +1,7 @@
+body { margin: 0; font-family: 'Segoe UI', sans-serif; }
+.hidden { display: none; }
+.shop { position: absolute; right: 4vw; top: 20vh; width: 24vw; background: #111; color: #eee; }
+.title { font-size: 2vh; }
+.item { padding: 1vh; cursor: pointer; }
+.btn { padding: 1vh 2vh; border: 0; }
+.close-btn { background: #000; color: #fff; }
