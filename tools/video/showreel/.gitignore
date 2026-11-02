@@ -5,3 +5,7 @@ data/*/vo_raw.mp3
 data/*/vo_tmp.wav
 data/*/vo_fast.wav
 preview/
+
+# The owner's recordings and the frames cut from them (footage.py) — not ours to commit.
+footage/src/
+footage/frames/

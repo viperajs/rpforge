@@ -3,7 +3,7 @@
 Records the narrator's take with ElevenLabs — the one step that needs the
 internet. Standard library only, so it runs on any machine with Python 3:
 
-    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino|casinoclip] [--voice <id>] [--speed 1.0]
+    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino|casinoclip|casinolong|casinoshort] [--voice <id>] [--speed 1.0]
     (Windows PowerShell: $env:ELEVENLABS_API_KEY="sk_..."; python take.py --ep screenshot)
 
 It writes data/<ep>/take.json: ElevenLabs' answer as it came (the MP3 as base64 and
@@ -32,6 +32,23 @@ SCRIPTS = {
                "Target, payout and win chance, always on screen. Fake money only. Built with RP Forge."),
 }
 SCRIPTS['casinoclip'] = SCRIPTS['casino']    # the same showcase, cut from the owner's own footage
+# The owner's in-game footage of LuckyBet on their QBCore server (2026-11-02):
+# a long cut (16:9) and a short (9:16). Every claim is in the footage — see README.md.
+SCRIPTS['casinolong'] = (
+    "This is Lucky Bet: a full casino running on a real Five M server. And RP Forge built it. "
+    "You describe it, and RP Forge writes the whole resource for QB Core, nine files, checked before you get them. "
+    "Then Design mode: open the UI, play it, and click anything to change it. "
+    "In the game, it opens right from the phone. Move money in from your bank, and you're playing. "
+    "Dice. Mines. Plinko. Blackjack. Roulette. Hi-Lo. The wheel. "
+    "Every win and every loss lands in your balance. Your server, your casino, in-game cash only. "
+    "What will you build? Built with RP Forge.")
+SCRIPTS['casinoshort'] = (
+    "This casino runs on a real Five M server, and RP Forge built it. "
+    "It opens from the phone. Move money in from your bank, then play. "
+    "Dice. Mines. Plinko. Blackjack. Roulette. Hi-Lo. The wheel. "
+    "In-game cash only. You describe it, RP Forge writes it. What will you build? Built with RP Forge.")
+# Seconds per episode where it isn't the usual 15.
+LENGTHS = {'casinolong': 43, 'casinoshort': 24}
 SCRIPT = SCRIPTS['showreel']
 DEFAULT_VOICE = 'nPczCjzI2devNBz1zQrb'   # "Brian" — deep, calm, unhurried
 

@@ -239,11 +239,11 @@ function makePost(impacts, glitchCuts) {
 
 // ---------------------------------------------------------------- narrator after the opener
 // A round picture-in-picture with a ring that moves with the voice.
-function bubble(c, t, sp, inAt, outAt) {
+function bubble(c, t, sp, inAt, outAt, { x: X = 170, y: Y = 920 } = {}) {
   const inP = tw(t, inAt, inAt + .43, E.outBack);
   const out = tw(t, outAt, outAt + .22, E.inCubic);
   if (inP <= 0 || out >= 1) return;
-  const R = 112, X = 170, Y = 920, s = inP * (1 - out);
+  const R = 112, s = inP * (1 - out);
   c.save(); c.translate(X, Y); c.scale(s, s);
   c.save(); c.globalCompositeOperation = 'lighter';
   for (let i = 0; i < 64; i++) {
@@ -278,11 +278,15 @@ function eyeOpen(c, t) {
 // The lockup: the mark grows from `from` ({x, y, w}: where it starts, centre
 // and width) over whatever `under` draws, its three pieces slam together on `hit`, then the wordmark,
 // rpforge.co, the X handle and the tagline. `kicker` ({s, at}) is a line over the mark.
-function endCard(c, t, { start, hit, from, mark, parts, under = null, kicker = null }) {
-  if (t < start - .02) return;
+// `dy` moves the whole lockup down (a 9:16 frame centres it); `from` is in the moved space.
+function endCard(c, t, o) {
+  if (t < o.start - .02) return;
+  c.save(); c.translate(0, o.dy || 0); endCardBody(c, t, o); c.restore();
+}
+function endCardBody(c, t, { start, hit, from, mark, parts, under = null, kicker = null, dy = 0 }) {
   { const g = c.createRadialGradient(W / 2, 540, 80, W / 2, 540, 900);
     g.addColorStop(0, `rgba(5,5,10,${.8 * tw(t, start - .02, start + .4)})`); g.addColorStop(1, 'rgba(5,5,10,0)');
-    c.fillStyle = g; c.fillRect(0, 0, W, H); }
+    c.fillStyle = g; c.fillRect(0, -dy, W, H); }
   if (under) under();                    // whatever the mark grows out of
   if (kicker) { const k = tw(t, kicker.at, kicker.at + .45, E.outExpo);
     if (k > 0) text(c, kicker.s, W / 2, 200 + (1 - k) * 16, { f: font(800, 30), fill: '#ececf2', track: 14, align: 'center', alpha: k }); }

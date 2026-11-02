@@ -58,6 +58,7 @@ async function openScene(port) {
   await page.goto(`http://127.0.0.1:${port}/tools/video/showreel/index.html?ep=${EP}`, { waitUntil: 'load' });
   await page.evaluate(() => window.READY);
   const scene = await page.evaluate(() => window.SCENE);
+  await page.setViewportSize({ width: scene.width, height: scene.height });   // a 9:16 episode is 1080×1920
   return { browser, page, scene };
 }
 
@@ -83,7 +84,7 @@ async function worker(port, from, to, fps, seg, id) {
     '-c:v', 'copy', seg], { stdio: ['pipe', 'inherit', 'inherit'] });
   const done = new Promise((res, rej) => ff.on('close', c => (c ? rej(new Error('ffmpeg ' + c)) : res())));
   for (let i = from; i < to; i++) {
-    const url = await page.evaluate(t => { window.render(t); return document.getElementById('out').toDataURL('image/jpeg', .96); }, i / fps);
+    const url = await page.evaluate(async t => { await window.render(t); return document.getElementById('out').toDataURL('image/jpeg', .96); }, i / fps);
     const buf = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
     if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
     progress[id] = i - from + 1;
@@ -133,7 +134,8 @@ async function video(port, out) {
     const outDir = opt('--out', path.join(__dirname, 'preview'));
     if (all('--still').length) await still(port, all('--still').map(Number), outDir);
     else if (opt('--contact', null)) {
-      const step = Number(opt('--contact')); const ts = []; for (let t = 0; t < 15; t += step) ts.push(+t.toFixed(3));
+      const probe = await openScene(port); const { duration } = probe.scene; await probe.browser.close();
+      const step = Number(opt('--contact')); const ts = []; for (let t = 0; t < duration; t += step) ts.push(+t.toFixed(3));
       await still(port, ts, outDir);
     } else if (args.includes('--events')) {
       // The cue sheet for audio.py: every sound event on the picture's clock,

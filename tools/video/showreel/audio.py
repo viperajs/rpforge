@@ -33,10 +33,11 @@ EP = sys.argv[sys.argv.index('--ep') + 1] if '--ep' in sys.argv else 'showreel'
 DATA = os.path.join(HERE, 'data', EP)
 FFMPEG = '/usr/bin/ffmpeg' if os.path.exists('/usr/bin/ffmpeg') else os.path.join(HERE, '..', 'bin', 'ffmpeg')
 
-from take import SCRIPTS
+from take import SCRIPTS, LENGTHS
 SCRIPT = SCRIPTS.get(EP, '')
-VO_START = .26          # first word starts here
-VO_LAST_END = 14.45     # the last word must be over by here (the logo needs a beat)
+LENGTH = LENGTHS.get(EP, 15)    # seconds
+VO_START = .26                  # first word starts here
+VO_LAST_END = LENGTH - .55      # the last word must be over by here (the logo needs a beat)
 
 
 # ------------------------------------------------------------------ io
@@ -98,7 +99,7 @@ def voice():
         first /= tempo
     lead = int(round((VO_START - first) * SR))
     x = np.concatenate([np.zeros((lead, 2)), x]) if lead >= 0 else x[-lead:]
-    n = int(15 * SR); x = np.pad(x, ((0, max(0, n - len(x))), (0, 0)))[:n]
+    n = int(LENGTH * SR); x = np.pad(x, ((0, max(0, n - len(x))), (0, 0)))[:n]
     # Kept as a small MP3 next to vo.js so the video can be rebuilt without a new take.
     tmp = os.path.join(DATA, 'vo_tmp.wav'); write_wav(tmp, x)
     ff('-i', tmp, '-c:a', 'libmp3lame', '-b:a', '256k', os.path.join(DATA, 'vo.mp3')); os.remove(tmp)
@@ -359,13 +360,15 @@ def s_logo():
 # ------------------------------------------------------------------ score
 def score(music, dur):
     """A minor, half-time. The drums come in where the episode says
-    (music.drums) and the bar lines are stretched so the sixth bar ends exactly
-    on the logo hit (music.hit); a muted pulse builds from music.pulse."""
+    (music.drums) and the bar lines are stretched so the last bar (the sixth,
+    or music.bars for a longer episode — the chords go round again) ends
+    exactly on the logo hit (music.hit); a muted pulse builds from music.pulse."""
     n = secs(dur); L = np.zeros((n, 2))
     hit = music['hit']
     start = music['drums']
     pulse = music.get('pulse', start - 1.5)
-    beat = (hit - start) / 24; step = beat / 4
+    bars = music.get('bars', 6)
+    beat = (hit - start) / (bars * 4); step = beat / 4
     chords = [(57, 60, 64), (53, 57, 60), (48, 52, 55), (55, 59, 62), (57, 60, 64), (55, 59, 62)]  # Am F C G Am G
     roots = [45, 41, 48, 43, 45, 43]
 
@@ -391,9 +394,9 @@ def score(music, dur):
         e = np.minimum(1, tt_ / .35) * np.minimum(1, (b - a - tt_) / .25 + .0)
         return lp(x, cutoff) * e * gain
     add(reverb(pad_seg((57, 64, 69, 72), .3, start + .05, 900, .045), 1.2, wet=.35), .3)
-    for i, ch in enumerate(chords):
-        a = start + i * 4 * beat
-        add(reverb(pad_seg(tuple(k + 12 for k in ch), a, a + 4 * beat + .1, 1400 + 250 * i, .04), 1.0, wet=.3), a)
+    for i in range(bars):
+        a = start + i * 4 * beat; ch = chords[i % 6]
+        add(reverb(pad_seg(tuple(k + 12 for k in ch), a, a + 4 * beat + .1, 1400 + 250 * (i % 6), .04), 1.0, wet=.3), a)
 
     # Intro pulse: muted 8th plucks on A, opening up towards the cut.
     k = 0; tb = start - 8 * step * 2
@@ -421,30 +424,30 @@ def score(music, dur):
         f = note(root - 12) * (1 + .5 * np.exp(-tk * 40))
         return np.tanh(np.sin(2 * np.pi * phase(f)) * 1.6) * np.minimum(1, (length - tk) / .05) * expdec(m, length * .9) * .42
 
-    for bar in range(6):
-        b0 = start + bar * 4 * beat
+    for bar in range(bars):
+        b0 = start + bar * 4 * beat; cyc = bar % 6
         for s in range(16):
             ts = b0 + s * step
             if ts >= hit - beat * .98: break           # the stop before the logo
             if s in (0, 6, 10): add(kick(), ts, 0, 1.0)
             if s == 8: add(snare(), ts, .05, 1.0)
             if s % 2 == 0: add(hat(), ts, .35, .9 if s % 4 else 1.0)
-            elif bar in (3, 5) and s >= 12: add(hat(), ts, .35, .6)   # rolls
+            elif cyc in (3, 5) and s >= 12: add(hat(), ts, .35, .6)   # rolls
             if s == 14 and bar % 2 == 1: add(hat(True), ts, -.3)
         # 808 on the root, cut where the next kick lands.
         for s, ln in ((0, 6), (6, 4), (10, 6)):
             ts = b0 + s * step
             if ts >= hit - beat * .98: break
-            add(eight08(roots[bar], min(ln * step, hit - beat - ts)), ts, 0, 1.0)
+            add(eight08(roots[cyc], min(ln * step, hit - beat - ts)), ts, 0, 1.0)
         # Arp from the third bar: 16ths over the chord tones, ping-ponged.
         if bar >= 2:
-            ch = chords[bar]
+            ch = chords[cyc]
             for s in range(16):
                 ts = b0 + s * step
                 if ts >= hit - beat * .98: break
                 k = ch[[0, 1, 2, 1][s % 4]] + 24 + (12 if s % 8 >= 6 else 0)
                 m = secs(step * 1.6)
-                x = lp(sq(np.full(m, note(k)), .3) * expdec(m, .06), 2600 + 300 * bar) * .045
+                x = lp(sq(np.full(m, note(k)), .3) * expdec(m, .06), 2600 + 300 * cyc) * .045
                 add(x, ts, -.45 if s % 2 else .45)
 
     # The logo: chord stab with a long tail, and the pad rings out.
@@ -458,7 +461,7 @@ def score(music, dur):
 
     # Sidechain: everything ducks a little under each kick and the snare.
     duck = np.ones(n)
-    for bar in range(6):
+    for bar in range(bars):
         for s in (0, 6, 8, 10):
             ts = start + bar * 4 * beat + s * step
             if ts >= hit - beat: continue

@@ -1,4 +1,4 @@
-# RPForge motion-graphics episodes (15 s, 1920×1080, 60 fps)
+# RPForge motion-graphics episodes (15 s, 1920×1080, 60 fps — and two longer cuts)
 
 Short spots in one style: a hooded narrator in an LED mask, a rainy neon city,
 the product happening around him. Each episode is one script and one file in
@@ -12,10 +12,13 @@ the end card, the score — is shared.
 | `design` | Design mode on the owner's in-game casino design (LuckyBet, demo money): describe the app, use it like in the game, click anything and say what to change; every change is a new version, Undo is free. | `promo/rpforge-design.mp4` |
 | `casino` | A showcase of a script built with RPForge — the owner's LuckyBet dice casino: an in-game casino app; over or under, set the bet, roll; target, payout and win chance always on screen; fake money only. | `promo/rpforge-casino.mp4` |
 | `casinoclip` | The same showcase (same script, its own take) cut from the owner's own footage of the app instead of the drawn one. | `promo/rpforge-casinoclip.mp4` |
+| `casinolong` | **43 s, 16:9.** LuckyBet on the owner's real QBCore server: the chat it was built in (the request, QBCore, 9 files, the checks), Design mode, the phone, a deposit from the bank, seven games, wins and losses in the balance, in-game cash only. | `promo/rpforge-casinolong.mp4` |
+| `casinoshort` | **24 s, 9:16** (TikTok, Reels, Shorts). The same story at a short's pace: captions on top, the phone big, the narrator's last line full frame. | `promo/rpforge-casinoshort.mp4` |
 
 Everything is code — no stock footage, no game assets, no samples, no library
-music — except the owner's own footage in `casinoclip` (`assets/`). The only
-outside service is ElevenLabs for the voice.
+music — except the owner's own footage: `casinoclip` (`assets/`) and
+`casinolong` / `casinoshort` (`footage/`, below). The only outside service is
+ElevenLabs for the voice.
 
 ## Build
 
@@ -31,6 +34,12 @@ node render.js --ep $EP --events                  # the cue sheet, from the pict
 python3 audio.py mix --ep $EP                     # → data/$EP/mix.wav, -14 LUFS
 node render.js --ep $EP --video ../../../promo/rpforge-$EP.mp4 --audio data/$EP/mix.wav
 ```
+
+`casinolong` and `casinoshort` draw the owner's recordings. Put them in
+`footage/src/` under the names `footage/clips.js` gives (they stay out of git),
+then cut the clips into frames once: `python3 footage.py` (~150 MB of JPEGs in
+`footage/frames/`, also out of git). A frame the render needs and can't find
+stops it with that instruction.
 
 Preview stills while working: `node render.js --ep $EP --still 3.2 --still 7.5 --out /tmp/x`
 (each prints its render time), or `--contact 0.5` for one every half second.
@@ -55,6 +64,14 @@ new take re-run `voice`, `--events`, `mix` and the video. Without
    existing episode; `kit.js` has the rest.
 3. Any new sound cue gets a voice in `audio.py`'s `place_sfx`.
 
+Longer than 15 s: the length in `take.py`'s `LENGTHS`, `duration` in the
+episode's `Shots`, and `music.bars` (the score keeps its tempo and goes round
+its chords again). 9:16: `setFormat(1080, 1920)` at the top of the episode
+file; the city is drawn in its own 1920×1080 space, so draw it scaled to cover
+the frame, and pass `dy` to `endCard` and a position to `bubble`. Footage: the
+clip in `footage/clips.js`, `Shots.prepare(t)` awaiting `Footage.need` for every
+clip frame the frame draws, `Footage.draw` / `Footage.phone` to draw them.
+
 ## How it is built
 
 | File | What it does |
@@ -65,6 +82,7 @@ new take re-run `voice`, `--events`, `mix` and the video. Without
 | `city.js` | The night city: baked sky/skyline plates (sharp + blurred), generic neon signs, freeway light trails, rain, bokeh. |
 | `character.js` | The narrator. The LED mouth follows the voice's loudness and the letter being spoken. |
 | `luckybet.js` | The owner's LuckyBet app (the Dice screen from their recording), drawn on a phone — shared by `design` and `casino`. |
+| `footage/clips.js`, `footage.py`, `footage.js` | The owner's recordings for `casinolong` / `casinoshort`: the clip list (source, times, crop), the cutter (exact frame counts at 30 fps, `ffmpeg`), and the page's loader — frame-accurate, awaited before each frame is drawn. |
 | `assets/luckybet-dice.png` | The real app for `casinoclip`: the phone cropped from the owner's recording of 2026-10-29, the median of its frames (the app doesn't move in it, so the median is the clean frame without the cursor), corners rounded. `episodes/casinoclip.js` only sets `window.CUT = 'clip'` and loads `casino.js`. |
 | `episodes/*.js` | The edits: shots keyed to the voice-over, camera, motion-blur windows, the SFX cue list. |
 | `post.js` | WebGL2: motion-blur accumulation in linear light, dual-Kawase bloom, an anamorphic streak, chromatic aberration, glitch, grain. |
@@ -138,5 +156,24 @@ under, the bet amount (½, 2×, Max) and Bet as each is said, a light across
 Bet on "roll" — with no press, no roll and no payout, since the recording has
 none. The stat cards and the badge that fly out are crops of the recording.
 
-No episode shows prices, ratings, user counts, GTA/Rockstar marks or
-claims about training a model.
+**casinolong / casinoshort:** the owner's own recordings of 2026-11-02 —
+LuckyBet running in game on their QBCore server (the HUD reads "MY QBCORE
+SERVER"), and the ScriptForge chat and Design mode it was built in. "RP Forge
+built it" is the owner's statement, and the chat shows the build: the request
+("Create an in-game casino app for a FiveM roleplay server…"), QBCORE, 9 files,
+the tabs, and the README's verification table ("RP Forge checked this resource
+automatically before delivery") for "checked before you get them". "Opens from
+the phone": the QBCore phone, then LuckyBet. "Move money in from your bank":
+two deposits in the wallet, and the game's own HUD taking −$2,000 from the bank.
+The seven games named are the seven played, each shown with its real result —
+wins (Dice, Mines, Hi-Lo, Wheel) and losses (Blackjack, Roulette, a Mines mine).
+"In-game cash only": the in-game build has no "DEMO · FAKE MONEY" badge because
+it uses the game's money — in-game currency, nothing real; Design mode's
+preview still shows the badge. Edit's box is shown open and empty, its cost
+line covered (no prices). The chat's sidebar, its composer (credit costs), the
+admin page and the recording bar are cropped out. These two use real GTA V
+gameplay from the owner's server: check the platform's rules, and Rockstar's,
+before running them as paid ads (organic posts of gameplay are the norm).
+
+No episode shows prices, ratings, user counts, or claims about training a
+model; only `casinolong` / `casinoshort` show game footage (the owner's own).

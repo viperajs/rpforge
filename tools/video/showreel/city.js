@@ -7,6 +7,8 @@
  * pre-blurred copy of each layer), so a frame only moves and crossfades them.
  */
 const City = (() => {
+  // The city lives in its own 1920×1080 space; a 9:16 episode scales it to cover the frame.
+  const W = 1920, H = 1080;
   const L = {};
   const SIGNS = [];
   const CARS = [];

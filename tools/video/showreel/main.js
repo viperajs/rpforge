@@ -2,7 +2,7 @@
  * Frame loop: draw the 2D scene once per motion-blur sub-frame, accumulate
  * the sub-frames in WebGL, then run the post chain once.
  */
-window.SCENE = { width: W, height: H, fps: 60, duration: 15 };
+window.SCENE = { width: W, height: H, fps: 60, duration: Shots.duration || 15 };
 
 const SC = canvas(W, H);
 const sc = SC.getContext('2d', { alpha: false });
@@ -14,14 +14,16 @@ window.READY = (async () => {
   const missing = faces.filter(f => !document.fonts.check(f));
   if (missing.length) console.warn('fonts missing: ' + missing.join(', ') + ' — run tools/video/setup.sh');
   const mark = new Image(); mark.src = '../../../promo/logo/mark.png'; await mark.decode();
-  Post.init(document.getElementById('out'), W, H);
+  const out = document.getElementById('out'); out.width = W; out.height = H;
+  Post.init(out, W, H);
   City.init();
   Character.setMark(mark);
   await Shots.init({ mark });             // an episode may load its own images
 })();
 
-window.render = t => {
+window.render = async t => {
   const K = Shots.samples(t);
+  if (Shots.prepare) await Shots.prepare(t);   // an episode's footage frames for this frame
   const shutter = .5 / SCENE.fps;           // 180° shutter
   Post.begin();
   for (let i = 0; i < K; i++) {

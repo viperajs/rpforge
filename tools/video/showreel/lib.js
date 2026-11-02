@@ -3,7 +3,9 @@
  * its arguments: no Math.random, no timers — a frame depends on t alone, so
  * the renderer can split the frames across workers and get the same video.
  */
-const W = 1920, H = 1080;
+// The frame. A 9:16 episode calls setFormat(1080, 1920) when it loads.
+let W = 1920, H = 1080;
+function setFormat(w, h) { W = w; H = h; }
 const TAU = Math.PI * 2;
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
