@@ -140,6 +140,7 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
           resourceName={m.resource_name}
           verification={m.verification}
           feedback={m.feedback}
+          uiVersion={m.ui_version}
         />
       </div>
     </div>

@@ -55,7 +55,9 @@ export function buildCsp({ apiOrigin, inlineScripts }: { apiOrigin: string; inli
       'https://accounts.google.com/gsi/',
       'https://va.vercel-scripts.com',
     ],
-    'frame-src': ['https://accounts.google.com/gsi/'],
+    // 'self': the UI Preview's frame (public/nui-preview.html), which carries
+    // its own policy — a generated NUI page never runs under this one.
+    'frame-src': ["'self'", 'https://accounts.google.com/gsi/'],
     'worker-src': ["'self'", 'blob:'],
     'object-src': ["'none'"],
     'base-uri': ["'self'"],

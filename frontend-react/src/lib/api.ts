@@ -128,12 +128,14 @@ export interface SSEEvent {
  * returned before the stream ever opens) is surfaced as an ApiError exactly
  * like apiFetch, not as a stream event. `onOpen` runs once the server has
  * answered 200 — it has the request then, even if the connection breaks
- * before the first event (a network error, not an ApiError). */
-export async function* streamSSE(path: string, body: any, onOpen?: () => void): AsyncGenerator<SSEEvent> {
+ * before the first event (a network error, not an ApiError). `signal` leaves
+ * the stream: the server sees the client go, and the read rejects (AbortError). */
+export async function* streamSSE(path: string, body: any, onOpen?: () => void, signal?: AbortSignal): AsyncGenerator<SSEEvent> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!res.ok) {

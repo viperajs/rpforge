@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The UI Preview's frame (lib/nuiPreview.ts). A generated NUI page runs here,
+     never in the site's own document: the page embeds this file with
+     sandbox="allow-scripts" (no allow-same-origin, so its origin is opaque and
+     the site's storage, cookies and session are out of reach), and this policy
+     — not the site's, which only runs scripts by hash — governs what the page
+     may do: run its own inline code and styles, nothing from the network.
+     vercel.json sends the same policy as a header, with frame-ancestors. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="robots" content="noindex">
+<title>UI preview</title>
+</head>
+<body>
+<script>
+  // Waits for the assembled page from the parent, then writes it into this same
+  // document (so this policy stays in force). Only the parent may render.
+  (function () {
+    var parentWin = window.parent;
+    if (parentWin === window) return;
+    window.addEventListener('message', function (event) {
+      if (event.source !== parentWin) return;
+      var data = event.data;
+      if (!data || data.rpforge !== 'render' || typeof data.html !== 'string') return;
+      document.open();
+      document.write(data.html);
+      document.close();
+    });
+    parentWin.postMessage({ rpforge: 'ready' }, '*');
+  })();
+</script>
+</body>
+</html>

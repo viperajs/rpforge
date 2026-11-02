@@ -12,6 +12,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: () => null }, configurable: true, writable: true,
 });
 const { ApiError, streamSSE } = await import('../src/lib/api.ts');
+const { readUiJob } = await import('../src/lib/uiEdit.ts');
 
 function broken(after) {
   // A 200 event stream that sends `after` and then loses its connection.
@@ -89,4 +90,52 @@ test('a request the schema refused says why without echoing it', async (t) => {
   assert.equal(opened, false);
   assert.equal(error.message, 'The request was refused: String should have at most 16000 characters (plan).');
   assert.ok(!error.message.includes('drying rack'));
+});
+
+test('a signal reaches the request, and leaving ends the stream', async () => {
+  const real = globalThis.fetch;
+  let seen = null;
+  const leave = new AbortController();
+  globalThis.fetch = async (_url, init) => {
+    seen = init.signal;
+    const body = new ReadableStream({
+      start(controller) {
+        init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
+        controller.enqueue(new TextEncoder().encode('data: {"type":"chunk","text":"a"}\n\n'));
+      },
+    });
+    return new Response(body, { status: 200 });
+  };
+  try {
+    const stream = streamSSE('/x', {}, undefined, leave.signal);
+    assert.equal((await stream.next()).value.type, 'chunk');
+    assert.equal(seen, leave.signal);
+    leave.abort();
+    await assert.rejects(stream.next(), { name: 'AbortError' });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a UI job left on purpose is cancelled, not a lost connection', async () => {
+  async function* left() {
+    yield { type: 'chunk', text: 'a' };
+    throw new DOMException('left', 'AbortError');
+  }
+  const outcome = await readUiJob(left());
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.cancelled, true);
+  assert.ok(!outcome.lost);
+});
+
+test('a keep-alive comment is no event', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(': keep-alive\n\ndata: {"type":"done"}\n\n', { status: 200 });
+  try {
+    const seen = [];
+    for await (const evt of streamSSE('/x', {})) seen.push(evt.type);
+    assert.deepEqual(seen, ['done']);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
