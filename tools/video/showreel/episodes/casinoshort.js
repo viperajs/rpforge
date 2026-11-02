@@ -206,7 +206,7 @@ const Shots = (() => {
     if (t > T.cash - .3 && t < T.you + .3) L.push(['g_wide', 2.4 + (t - T.cash)], ['p_lobbyend', 3.0 + (t - T.cash) * .8]);
     return L;
   }
-  const prepare = t => Footage.need([...uses(t - 1 / 240), ...uses(t + 1 / 240)]);
+  const prepare = times => Footage.need(times.flatMap(uses));
   function draw(c, t) {
     const sp = speech(t);
     const [sx, sy] = IM.shake(t);

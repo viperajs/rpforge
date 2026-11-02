@@ -325,7 +325,7 @@ const Shots = (() => {
     if (t > T.yours - .3 && t < T.end + .3) L.push(['g_wide', 1.2 + (t - T.yours) * 1.0]);
     return L;
   }
-  const prepare = t => Footage.need([...uses(t - 1 / 240), ...uses(t + 1 / 240)]);
+  const prepare = times => Footage.need(times.flatMap(uses));
   function draw(c, t) {
     const sp = speech(t);
     const [sx, sy] = IM.shake(t);

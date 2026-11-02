@@ -69,8 +69,8 @@ episode's `Shots`, and `music.bars` (the score keeps its tempo and goes round
 its chords again). 9:16: `setFormat(1080, 1920)` at the top of the episode
 file; the city is drawn in its own 1920×1080 space, so draw it scaled to cover
 the frame, and pass `dy` to `endCard` and a position to `bubble`. Footage: the
-clip in `footage/clips.js`, `Shots.prepare(t)` awaiting `Footage.need` for every
-clip frame the frame draws, `Footage.draw` / `Footage.phone` to draw them.
+clip in `footage/clips.js`, `Shots.prepare(times)` awaiting `Footage.need` for every
+clip frame its motion-blur sub-frames (`times`) draw, `Footage.draw` / `Footage.phone` to draw them.
 
 ## How it is built
 

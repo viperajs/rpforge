@@ -1,7 +1,8 @@
 /**
  * The owner's footage (footage/clips.js, cut into frames by footage.py), frame
- * accurate: before drawing a frame an episode says which clip frames it needs
- * (Footage.need, awaited by main.js through Shots.prepare), then draws them
+ * accurate: before drawing a frame an episode says which clip frames its
+ * motion-blur sub-frames need (Shots.prepare(times) → Footage.need, awaited by
+ * main.js), then draws them
  * with Footage.draw. A frame that isn't there fails the render and says what
  * to run. Episodes without footage never touch any of this.
  */

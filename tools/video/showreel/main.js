@@ -23,11 +23,11 @@ window.READY = (async () => {
 
 window.render = async t => {
   const K = Shots.samples(t);
-  if (Shots.prepare) await Shots.prepare(t);   // an episode's footage frames for this frame
   const shutter = .5 / SCENE.fps;           // 180° shutter
+  const times = Array.from({ length: K }, (_, i) => (K === 1 ? t : t - shutter / 2 + shutter * (i + .5) / K));
+  if (Shots.prepare) await Shots.prepare(times);   // an episode's footage frames for exactly these sub-frames
   Post.begin();
-  for (let i = 0; i < K; i++) {
-    const ts = K === 1 ? t : t - shutter / 2 + shutter * (i + .5) / K;
+  for (const ts of times) {
     sc.reset();
     Shots.draw(sc, ts);
     Post.add(SC, 1 / K);
