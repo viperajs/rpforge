@@ -17,6 +17,7 @@ from bg_translate import to_english
 from models import ChatMessage, Conversation, Generation
 from resource_name import resource_name
 from script_preprocess import changed_framework, detect_framework
+import ui_versions
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_LEN = 60
@@ -283,7 +284,8 @@ def latest_files(db: Session, msgs) -> "Optional[list[dict]]":
     written for a different resource."""
     for m in reversed(msgs):
         if m.role == "assistant" and m.kind == "build" and m.generation_id:
-            out = _output(_generation(db, m.generation_id))
+            # The version the UI Preview shows now (an element edit or a new design).
+            out = ui_versions.current_output(db, _generation(db, m.generation_id))
             if out and out.get("files"):
                 return out["files"]
     return None
@@ -295,9 +297,12 @@ def _iso(dt: Optional[datetime]) -> Optional[str]:
 
 
 def serialize_message(db: Session, m: ChatMessage, user_id: int,
-                      generations: "Optional[dict[int, Generation]]" = None) -> dict:
-    """`generations` is generations_for()'s prefetch; without it the one
-    generation is loaded on its own. Either way it is only shown to its owner."""
+                      generations: "Optional[dict[int, Generation]]" = None,
+                      versions: "Optional[dict]" = None) -> dict:
+    """`generations` is generations_for()'s prefetch (and `versions`
+    ui_versions.current_rows()' for them); without it the one generation is
+    loaded on its own. Either way it is only shown to its owner. Its files are
+    the version the UI Preview shows now; `ui_version` says which."""
     kind, content = m.kind, m.content or ""
     if kind == PENDING_KIND and _is_stale(m):
         kind, content = "error", STALE_PENDING_TEXT
@@ -321,9 +326,10 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
         gen = _generation(db, m.generation_id)
         if gen is not None and gen.user_id != user_id:
             gen = None
-    out = _output(gen)
+    out = ui_versions.current_output(db, gen, versions)
     if out is not None:
         d["files"] = out.get("files") or []
+        d["ui_version"] = out.get("ui_version") or 1
         d["title"] = out.get("title")
         d["framework"] = out.get("to_framework") or out.get("framework")
         d["resource_name"] = resource_name(out.get("title") or "", d["files"])

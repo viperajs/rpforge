@@ -353,10 +353,130 @@ def fix_retry_max_tokens(name: Optional[str], limit_usd: float, spent_usd: float
     the input price (the first request again, the first answer, the correction
     turn) plus every token it may write — must keep the real spend so far under
     `limit_usd` (fix_cost_limit_usd). The smaller of the two wins."""
+    return _guarded_retry_tokens(fix_max_tokens(name), tier_model(name), limit_usd, spent_usd, first_usage)
+
+
+# ─── UI Preview edits (2026-10-26) ────────────────────────────────────────────
+#
+# The UI Preview tab lets the owner pick an element of a generated NUI page and
+# ask for a change (an element edit), or ask for a whole new look (a
+# redesign). Both run on Standard's model and effort. An element edit answers
+# with SEARCH/REPLACE edits of the files it was sent (fix_edits), so its output
+# is small; a redesign answers with every NUI file in full. Each has its own
+# output budget, shared with its one correction retry like a fix's, and its
+# input is capped where the request is built — so the worst FIRST call of each
+# (the biggest input the caps allow, a cold cache, the whole budget) stays under
+# COST_FLOOR_PER_CREDIT for one credit (tests/test_ui_preview.py). Prices
+# (the owner's, 2026-10-27, for a good margin at the €0.30 floor): an element
+# edit 1 credit (typical cost ~€0.04, worst first call ~€0.20), a new design 2
+# (typical ~€0.15, worst ~€0.28). No free edits; the free-edit mechanism stays
+# for a later offer (UI_EDIT_FREE_PER_GENERATION > 0).
+UI_TIER = "standard"
+UI_EDIT_FREE_PER_GENERATION = 0      # the first element edits of a generation that cost nothing
+UI_EDIT_CREDITS = 1                  # every element edit after those
+UI_REDESIGN_CREDITS = 2              # a new design (a redesign or a restyle), always
+UI_EDIT_MAX_TOKENS = 12288
+UI_REDESIGN_MAX_TOKENS = 24000
+# What an element edit sends: the page, the stylesheets and scripts that name
+# the element (nui_preview.relevant_files). A bigger set is refused before any hold.
+UI_EDIT_MAX_CODE_BYTES = 60_000
+# The NUI files a redesign rewrites in full, and the client Lua lines it is
+# shown so the new page keeps the old one's messages and callbacks.
+UI_REDESIGN_MAX_CODE_BYTES = 40_000
+UI_REDESIGN_LUA_BYTES = 12_000
+# A new design of a bigger UI (a phone's 90 KB) is a restyle: the model
+# changes the look with SEARCH/REPLACE edits across the NUI files instead of
+# writing them out again, so the output stays small at the same price.
+UI_RESTYLE_MAX_TOKENS = 16_000
+UI_RESTYLE_MAX_CODE_BYTES = 100_000
+UI_INSTRUCTION_MAX_CHARS = 2000
+# The picked element as the request carries it: selector, text and outerHTML.
+UI_ELEMENT_MAX_BYTES = 4_500
+# Design mode (2026-10-26) sends every pinned element as ONE edit, each pin
+# with its own words: at most this many pins, and at most this many
+# characters of instructions in all (the pins' and the one for all of them).
+UI_EDIT_MAX_PINS = 5
+UI_EDIT_INSTRUCTIONS_MAX_CHARS = 4000
+# The request's own wording, file headers and the contract summary.
+UI_REQUEST_OVERHEAD_BYTES = 6_000
+# The system prompts' ceilings (scriptforge_ui_edit.md; scriptforge_ui_redesign.md
+# plus nui_design.md); test_ui_preview checks both.
+UI_EDIT_SYSTEM_MAX_BYTES = 8_000
+UI_REDESIGN_SYSTEM_MAX_BYTES = 16_000
+UI_RESTYLE_SYSTEM_MAX_BYTES = 16_000
+
+_UI_JOBS = {
+    "edit": {"max_tokens": UI_EDIT_MAX_TOKENS, "credits": UI_EDIT_CREDITS,
+             "code_bytes": UI_EDIT_MAX_CODE_BYTES + UI_EDIT_MAX_PINS * UI_ELEMENT_MAX_BYTES,
+             "instruction_chars": UI_EDIT_INSTRUCTIONS_MAX_CHARS,
+             "system_bytes": UI_EDIT_SYSTEM_MAX_BYTES},
+    "redesign": {"max_tokens": UI_REDESIGN_MAX_TOKENS, "credits": UI_REDESIGN_CREDITS,
+                 "code_bytes": UI_REDESIGN_MAX_CODE_BYTES + UI_REDESIGN_LUA_BYTES,
+                 "instruction_chars": UI_INSTRUCTION_MAX_CHARS,
+                 "system_bytes": UI_REDESIGN_SYSTEM_MAX_BYTES},
+    "restyle": {"max_tokens": UI_RESTYLE_MAX_TOKENS, "credits": UI_REDESIGN_CREDITS,
+                "code_bytes": UI_RESTYLE_MAX_CODE_BYTES,
+                "instruction_chars": UI_INSTRUCTION_MAX_CHARS,
+                "system_bytes": UI_RESTYLE_SYSTEM_MAX_BYTES},
+}
+
+
+def ui_model() -> str:
+    return tier_model(UI_TIER)
+
+
+def ui_max_tokens(job: str) -> int:
+    """The output budget of an element edit ('edit') or a redesign ('redesign'),
+    shared with its correction retry."""
+    return _UI_JOBS[job]["max_tokens"]
+
+
+def ui_redesign_job(nui_bytes: int) -> Optional[str]:
+    """How a new design of a UI with `nui_bytes` of NUI code is made: 'redesign'
+    (every file written out again), 'restyle' (SEARCH/REPLACE edits — a bigger
+    UI) or None (too large for either: change it element by element)."""
+    if nui_bytes <= UI_REDESIGN_MAX_CODE_BYTES:
+        return "redesign"
+    return "restyle" if nui_bytes <= UI_RESTYLE_MAX_CODE_BYTES else None
+
+
+def ui_job_credits(job: str) -> int:
+    """What one paid element edit or redesign costs (a free edit costs 0)."""
+    return _UI_JOBS[job]["credits"]
+
+
+def ui_first_call_worst_usd(job: str) -> float:
+    """The most a UI job's first call can cost: its system prompt written to a
+    cold cache, the biggest request its caps allow at the input price (code at
+    FIX_BYTES_PER_TOKEN, the instruction at 2 bytes a character: Cyrillic) and
+    the whole output budget."""
+    cfg = _UI_JOBS[job]
+    price = PRICING[ui_model()]
+    system = ceil(cfg["system_bytes"] / FIX_BYTES_PER_TOKEN)
+    request = ceil((cfg["code_bytes"] + 2 * cfg["instruction_chars"] + UI_REQUEST_OVERHEAD_BYTES)
+                   / FIX_BYTES_PER_TOKEN)
+    return (system * price["cache_write"] + request * price["input"]
+            + cfg["max_tokens"] * price["output"]) / 1_000_000.0
+
+
+def ui_retry_max_tokens(job: str, limit_usd: float, spent_usd: float,
+                        first_usage: Optional[dict]) -> Optional[int]:
+    """max_tokens for a UI job's correction retry, or None to skip it — the same
+    rule as fix_retry_max_tokens, on the job's own budget."""
+    return _guarded_retry_tokens(ui_max_tokens(job), ui_model(), limit_usd, spent_usd, first_usage)
+
+
+def _guarded_retry_tokens(budget: int, model: str, limit_usd: float, spent_usd: float,
+                          first_usage: Optional[dict]) -> Optional[int]:
+    """A correction retry's max_tokens, or None to skip it. Budget: what the
+    first call left of `budget`, and only when that is at least what the first
+    call wrote (it answers again in full). Cost: the retry's worst case — its
+    whole input at the input price (the first request again, the first answer,
+    the correction turn) plus every token it may write — must keep the real
+    spend so far under `limit_usd`. The smaller of the two wins."""
     usage = first_usage or {}
-    budget = fix_max_tokens(name)
     used = usage.get("output_tokens") or budget // 2
-    price = PRICING[tier_model(name)]
+    price = PRICING[model]
     retry_input = (usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
                    + usage.get("cache_creation_input_tokens", 0) + used + FIX_RETRY_PROMPT_TOKENS)
     room_usd = limit_usd - spent_usd - retry_input * price["input"] / 1_000_000.0

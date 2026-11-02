@@ -53,6 +53,8 @@ export interface ChatMessage {
   credits_charged?: number;
   /** build/convert: the automated checks (absent on older generations). */
   verification?: VerificationReport;
+  /** Messages with files: the UI Preview version they are (1 = as generated). */
+  ui_version?: number;
   /** Messages with files: the user's own rating of that resource, null if
    * not rated yet. */
   feedback?: GenerationFeedback | null;

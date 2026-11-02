@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import Counter
 import os
 import importlib.util
 from functools import lru_cache
@@ -32,12 +33,14 @@ import admin_metrics
 import build_size
 import fix_edits
 import fix_input
+import nui_preview
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
 from model_tiers import (
     model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model, tier_for_model,
     fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
+    ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -726,14 +729,12 @@ def _strip_markdown_markers(content: str) -> str:
 
     All four kinds are stripped anywhere they appear so the UI viewer renders
     pure code. Lua section comments without a file extension (e.g.
-    '-- === Database Setup ===') are preserved.
+    '-- === Database Setup ===') are preserved. A header line is nothing but
+    the header (in a comment or markdown at most): a JS line with two strict
+    comparisons ('a === b && s.mode === c') is code, and deleting it once left
+    a generated phone's app.js unable to parse.
     """
-    content = re.sub(
-        rf'^[^\n]*==={_HWS}[^\s=][^\n=]*\.[a-z]{{2,5}}{_HWS}===[^\n]*$\n?',
-        '',
-        content,
-        flags=re.MULTILINE,
-    )
+    content = _LEAKED_HEADER_RE.sub('', content)
     content = re.sub(r'^---\s*$\n?', '', content, flags=re.MULTILINE)
     content = re.sub(r'^```[a-zA-Z]*\s*$\n?', '', content, flags=re.MULTILINE)
     # Markdown blockquote prose ('> Note: add this to client.lua') is never
@@ -763,6 +764,16 @@ _HWS = r"[ \t]*"
 _DELIM_PREFIX = rf"(?:--|<!--|/\*|//)?{_HWS}"
 _HEADER_NAME = r"[^\s=](?:[^\n=]*[^\s=])?"
 _HEADER = rf"^{_DELIM_PREFIX}==={_HWS}({_HEADER_NAME}){_HWS}==="
+
+# A '=== name.ext ===' header leaked into a file body: the whole line, with at
+# most a comment, markdown or label around it ('// ', '/* */', '<!-- -->', '**',
+# '### ', backticks, a list marker, 'File: ') — never a code line that merely
+# contains '=== x.mode ==='.
+_LEAKED_HEADER_RE = re.compile(
+    rf"^{_HWS}(?:--|<!--|/\*|//|\*\*|`+|#{{1,6}}|[-*]|\d{{1,3}}[.)]|[A-Za-z][A-Za-z ]{{0,30}}:)?"
+    rf"{_HWS}==={_HWS}[^\s=]+\.[a-z]{{2,5}}{_HWS}==={_HWS}(?:-->|\*/|\*\*|`+)?{_HWS}$\n?",
+    re.MULTILINE,
+)
 
 _FILE_BLOCK_RE = re.compile(
     rf"{_HEADER}[^\n]*\n(.*?)"
@@ -2187,6 +2198,471 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
     result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
                                other_files, error_text, source_name, system, name_prefix)
     yield "done", result
+
+
+# ─── UI Preview: element edits and new designs (2026-10-26) ───────────────────
+#
+# The owner picks an element in the UI Preview and says what to change (an
+# element edit), or asks for a new look (a redesign). Both run on Standard
+# (model_tiers.UI_TIER). An element edit sends only the files that make the
+# element (nui_preview.relevant_files) and gets SEARCH/REPLACE edits back,
+# applied by fix_edits exactly like a fix; a redesign sends the NUI files, the
+# client Lua's NUI lines and the contract between them, and gets every NUI file
+# back in full. Checked: every edit applies, something changed, validator
+# errors the change introduced, verify_pipeline on the whole resource
+# (boot=False) — new compile errors block, new critical/high findings in the
+# changed files or of the NUI wiring stage ride the retry — and, for a
+# redesign, the contract (nui_contract.contract): every message value the old
+# page handled, every callback it posted, nothing new posted the Lua doesn't
+# register. ONE correction retry, cost-guarded like a fix's; not delivered
+# (UnusableOutputError, never charged) when it still fails.
+
+_UI_EDIT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_ui_edit.md"
+_UI_REDESIGN_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_ui_redesign.md"
+_UI_RESTYLE_PROMPT_PATH = Path(__file__).resolve().parent.parent / "ai" / "prompts" / "scriptforge_ui_restyle.md"
+
+
+def _prompt_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").rstrip() + "\n"
+    except FileNotFoundError:
+        raise RuntimeError(f"UI prompt missing at {path}.")
+
+
+@lru_cache(maxsize=1)
+def ui_edit_system_text() -> str:
+    return _prompt_file(_UI_EDIT_PROMPT_PATH)
+
+
+@lru_cache(maxsize=1)
+def ui_redesign_system_text() -> str:
+    """The redesign rules, then the NUI design module the builds use."""
+    return _prompt_file(_UI_REDESIGN_PROMPT_PATH) + "\n" + nui_design_prompt().rstrip() + "\n"
+
+
+@lru_cache(maxsize=1)
+def ui_restyle_system_text() -> str:
+    """The restyle rules (SEARCH/REPLACE edits), then the NUI design module."""
+    return _prompt_file(_UI_RESTYLE_PROMPT_PATH) + "\n" + nui_design_prompt().rstrip() + "\n"
+
+
+def _cached_system(text: str) -> "list[dict]":
+    return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
+
+
+def _ui_language(name: str) -> str:
+    return _FIX_LANGUAGES.get(fix_input._ext(name), "lua")
+
+
+def ui_edit_targets(targets) -> "list[dict]":
+    """An element edit's targets as [{"element", "instruction"}]: one picked
+    element (a dict with a selector) is one target whose words are the edit's
+    own instruction; Design mode sends its pins as such a list."""
+    if isinstance(targets, dict):
+        return [{"element": targets, "instruction": ""}]
+    return [{"element": t["element"], "instruction": (t.get("instruction") or "").strip()} for t in targets]
+
+
+def _element_lines(element: dict) -> "list[str]":
+    where = element.get("file")
+    made = (f"It is written in {where}." if where else
+            "A script built it at run time — it is not in the HTML as written; change the code that builds it.")
+    parts = [f"- selector: {element.get('selector') or '?'}",
+             f"- tag: {element.get('tag') or '?'}"]
+    if element.get("id"):
+        parts.append(f"- id: {element['id']}")
+    if element.get("classes"):
+        parts.append(f"- classes: {' '.join(element['classes'])}")
+    if (element.get("text") or "").strip():
+        parts.append(f"- its text: {element['text'].strip()}")
+    return parts + [f"- {made}", "", "Its HTML as the page rendered it (it may be cut):", "<<<",
+                    (element.get("html") or "").strip(), ">>>", ""]
+
+
+def _english(text: str) -> str:
+    return to_english(text.strip())["text"].strip() if (text or "").strip() else ""
+
+
+def build_ui_edit_message(files: "list[dict]", targets, instruction: str) -> str:
+    """The element edit request: the picked element(s), the owner's words (in
+    English), then the files that make them. `targets` is one element or
+    ui_edit_targets' list (Design mode's pins: each with its own words, and
+    `instruction` for all of them). `files` are LF text — what the SEARCH
+    lines must match."""
+    targets = ui_edit_targets(targets)
+    general = _english(instruction)
+    if len(targets) == 1:
+        words = "\n".join(w for w in (_english(targets[0]["instruction"]), general) if w)
+        parts = ["The element the owner picked in the preview:", *_element_lines(targets[0]["element"]),
+                 "The owner's instruction:", "<<<", words, ">>>", ""]
+    else:
+        parts = [f"The owner pinned {len(targets)} elements in the preview and says what to change about each. "
+                 "Make every one of these changes in this one answer.", ""]
+        for i, target in enumerate(targets, 1):
+            own = _english(target["instruction"])
+            parts += [f"Element {i}:", *_element_lines(target["element"]),
+                      f"What to change about element {i}:", "<<<",
+                      own or "(the instruction for all of them below)", ">>>", ""]
+        if general:
+            parts += ["The owner's instruction for all of them:", "<<<", general, ">>>", ""]
+    parts += [f"The files you may edit ({len(files)}):", ""]
+    parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
+    return "\n".join(parts)
+
+
+def _contract_lines(contract: Optional[dict]) -> "list[str]":
+    if not contract:
+        return ["(no NUI contract could be read)"]
+    out = []
+    for key, values in (contract.get("sent") or {}).items():
+        out.append(f"- The Lua sends {key}: {', '.join(repr(v) for v in values)}")
+    if contract.get("callbacks") is not None:
+        out.append(f"- Callbacks the Lua registers: {', '.join(repr(c) for c in contract['callbacks']) or 'none'}")
+    if contract.get("posted") is not None:
+        out.append(f"- Callbacks the page posts to today: {', '.join(repr(c) for c in contract['posted']) or 'none'}")
+    return out or ["(the Lua sends the page nothing it dispatches on)"]
+
+
+def build_ui_redesign_message(files: "list[dict]", lua_excerpts: str, contract: Optional[dict], note: str) -> str:
+    parts = ["The contract the new page keeps:", *_contract_lines(contract), "",
+             "The client Lua's NUI lines (for the fields each message carries — not editable):", "<<<",
+             lua_excerpts or "(none)", ">>>", ""]
+    note = to_english((note or "").strip())["text"].strip()
+    if note:
+        parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
+    parts += [f"The NUI files to rewrite, every one in full under the same path ({len(files)}):", ""]
+    parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
+    return "\n".join(parts)
+
+
+def build_ui_restyle_message(files: "list[dict]", contract: Optional[dict], note: str) -> str:
+    """A restyle request: the contract, the owner's note (in English), then
+    every NUI file — LF text, what the SEARCH lines must match."""
+    parts = ["The contract the restyled page keeps:", *_contract_lines(contract), ""]
+    note = _english(note)
+    if note:
+        parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
+    parts += [f"The NUI files you may edit ({len(files)}):", ""]
+    parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
+    return "\n".join(parts)
+
+
+# A redesign's file header names a file. A section banner in its CSS or JS
+# ('/* === Buttons === */') is part of that file: read as a header it took the
+# real file's name away, and a good design spent its one retry on it.
+_FULL_FILE_NAME = r"[^\s=]+\.[A-Za-z][A-Za-z0-9]{0,4}"
+_FULL_FILE_BLOCK_RE = re.compile(
+    rf"^{_DELIM_PREFIX}==={_HWS}({_FULL_FILE_NAME}){_HWS}===[^\n]*\n(.*?)"
+    rf"(?=^{_DELIM_PREFIX}==={_HWS}{_FULL_FILE_NAME}{_HWS}===|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _full_file_blocks(raw: str) -> "list[dict]":
+    """`=== name.ext ===` blocks as whole files (a redesign's answer), without
+    the build parser's README/INSTALLATION handling."""
+    out, seen = [], {}
+    for name, content in _FULL_FILE_BLOCK_RE.findall(raw or ""):
+        name = name.strip()
+        cleaned = _strip_markdown_markers(content)
+        if not cleaned.strip():
+            continue
+        if name.lower() in seen:
+            seen[name.lower()]["content"] += "\n" + cleaned
+            continue
+        entry = {"name": name, "content": cleaned.rstrip("\n") + "\n"}
+        seen[name.lower()] = entry
+        out.append(entry)
+    return out
+
+
+def _new_ui_findings(before: Optional[dict], after: Optional[dict], changed: "set[str]") -> "list[dict]":
+    """Critical/high findings the change introduced: in the files it changed,
+    or of the NUI wiring stage wherever they point (an unhandled message is
+    reported on the Lua that sends it)."""
+    def key(f):
+        return (f.get("rule"), f.get("file"), fix_edits._key(f.get("message", "")))
+
+    left = Counter(key(f) for f in (before or {}).get("findings", []))
+    out = []
+    for f in (after or {}).get("findings", []):
+        if f.get("blocking") or f.get("severity") not in ("critical", "high"):
+            continue
+        if f.get("file") not in changed and f.get("stage") != "nui":
+            continue
+        k = key(f)
+        if left[k]:
+            left[k] -= 1
+        else:
+            out.append(f)
+    return out
+
+
+def _contract_problems(before: Optional[dict], after: Optional[dict]) -> "list[str]":
+    """What a redesign broke of the old page's contract with the Lua."""
+    if not before or not after:
+        return []
+    problems = []
+    sent = before.get("sent") or {}
+    old_handled, new_handled = before.get("handled"), after.get("handled")
+    if old_handled is not None and new_handled is not None:
+        for key, values in sent.items():
+            for v in values:
+                if v in (old_handled.get(key) or []) and v not in (new_handled.get(key) or []):
+                    problems.append(f"The new page no longer handles {key} '{v}', which the Lua sends — handle "
+                                    f"it as the old page did.")
+    old_posted, new_posted = before.get("posted"), after.get("posted")
+    if old_posted is not None and new_posted is not None:
+        for name in old_posted:
+            if name not in new_posted:
+                problems.append(f"The new page never posts to the NUI callback '{name}', which the old page did "
+                                "(the Lua waits for it) — keep that control.")
+    callbacks = after.get("callbacks")
+    if callbacks is not None and new_posted is not None:
+        for name in new_posted:
+            # One the old page already posted was never the redesign's doing, and it has to stay (above).
+            if name not in callbacks and name not in (old_posted or []):
+                problems.append(f"The new page posts to '{name}', which the Lua doesn't register — post only to "
+                                f"{', '.join(repr(c) for c in callbacks) or 'no callback'}.")
+    return problems
+
+
+class _UiAttempt:
+    """One answer of a UI job, applied and checked."""
+
+    def __init__(self, raw: str, truncated: bool, files: "list[dict]", changed: "list[str]",
+                 apply_errors: "list[str]", validation: "list[str]", blocking: "list[str]", report: dict,
+                 findings: "list[dict]", summary: "list[str]", diffs: "list[dict]"):
+        self.raw, self.truncated, self.files, self.changed = raw, truncated, files, changed
+        self.apply_errors, self.validation, self.blocking = apply_errors, validation, blocking
+        self.report, self.findings, self.summary, self.diffs = report, findings, summary, diffs
+
+    @property
+    def problems(self) -> "list[str]":
+        return self.apply_errors + self.validation + self.blocking
+
+    def score(self) -> tuple:
+        broken = self.truncated or not self.changed or bool(self.problems)
+        sev = [f.get("severity") for f in self.findings]
+        return (int(broken), len(self.problems), sev.count("critical"), sev.count("high"))
+
+
+async def _check_ui_change(raw: str, truncated: bool, files: "list[dict]", new_files: "dict[str, str]",
+                           apply_errors: "list[str]", framework: str, original_report: dict, title: str,
+                           summary: "list[str]", extra_problems=None) -> _UiAttempt:
+    """`new_files` maps a changed file's name to its new LF content."""
+    lf = _lf_files(files)
+    changed = [f["name"] for f in lf if f["name"] in new_files and new_files[f["name"]] != f["content"]]
+    after = [{**f, "content": new_files[f["name"]]} if f["name"] in changed else f for f in lf]
+    all_names = [f["name"] for f in files]
+    validation = _fix_validation(lf, after, set(changed), framework, all_names)
+    report = await verify_pipeline.verify(after, framework, validation, title=title, boot=False)
+    blocking = fix_edits.new_errors(verify_pipeline.blocking_errors(original_report),
+                                    verify_pipeline.blocking_errors(report))
+    findings = _new_ui_findings(original_report, report, set(changed))
+    if extra_problems is not None:
+        apply_errors = apply_errors + extra_problems(after)
+    applied = fix_edits.AppliedFix(files=after, changed=changed)
+    diffs = fix_edits.unified_diffs(lf, applied)
+    # Untouched files exactly as they were; a changed one keeps its own BOM and line endings.
+    out_files = [{**f, "content": fix_edits.restore_file(f.get("content") or "", new_files[f["name"]]),
+                  "language": f.get("language") or _ui_language(f["name"])} if f["name"] in changed else f
+                 for f in files]
+    return _UiAttempt(raw, truncated, out_files, changed, apply_errors, validation, blocking, report, findings,
+                      summary, diffs)
+
+
+def _ui_correction(attempt: _UiAttempt, again: str) -> str:
+    parts = []
+    if attempt.problems:
+        parts.append("Your answer can't be used as it is:\n" + "\n".join(f"- {p}" for p in attempt.problems))
+    if not attempt.changed and not attempt.problems:
+        parts.append("Your answer changed nothing in the files.")
+    if attempt.findings:
+        lines = []
+        for f in attempt.findings[:verify_pipeline.MAX_RETRY_FINDINGS]:
+            where = f.get("file") or "resource"
+            if f.get("line"):
+                where += f" line {f['line']}"
+            lines.append(f"[{f['severity']}] {where} ({f['rule']}): {f.get('message')} Fix: {f.get('fix')}")
+        parts.append("An automated check found these NEW problems in what you changed (fix them too; change "
+                     "nothing else):\n" + "\n".join(f"- {line}" for line in lines))
+    parts.append(again)
+    return "\n\n".join(parts)
+
+
+async def _run_ui_job(job: str, messages: list, system: "list[dict]", judge, again: str, what: str):
+    """The model call, the commit point, the checks and the one guarded retry
+    shared by element edits and redesigns. Yields ('committed', None) once the
+    first answer is in, then ('done', (attempt, first attempt or None, usage))."""
+    model = ui_model()
+    raw, truncated, usage = await _claude_complete(messages, model=model, max_tokens=ui_max_tokens(job),
+                                                   system=system)
+    yield "committed", None
+    total_usage = dict(usage or {})
+    attempt = await judge(raw, truncated)
+    first = None
+    if (attempt.problems or attempt.findings or not attempt.changed) and not truncated:
+        limit = fix_cost_limit_usd(ui_job_credits(job), admin_metrics.USD_TO_EUR)
+        budget = ui_retry_max_tokens(job, limit, usage_cost_usd(model, total_usage), usage)
+        reasons = attempt.problems or [f["rule"] for f in attempt.findings] or ["nothing changed"]
+        if budget is None:
+            logger.warning("%s needs correction but the retry would not fit the budget or the cost floor: %s",
+                           what, reasons)
+        else:
+            logger.warning("%s needs correction (retrying once, max_tokens=%s): %s", what, budget, reasons)
+            retry_messages = messages + [{"role": "assistant", "content": raw},
+                                         {"role": "user", "content": _ui_correction(attempt, again)}]
+            try:
+                retry_raw, retry_truncated, retry_usage = await _claude_complete(
+                    retry_messages, model=model, max_tokens=budget, system=system)
+            except Exception:
+                logger.exception("%s correction retry failed; judging the first answer alone", what)
+            else:
+                _add_usage(total_usage, retry_usage)
+                second = await judge(retry_raw, retry_truncated)
+                first = attempt
+                if second.score() <= attempt.score():
+                    attempt = second
+    if attempt.truncated:
+        raise UnusableOutputError(f"the model reached its output limit before the {what} was complete",
+                                  usage=total_usage, model=model)
+    if attempt.problems:
+        raise UnusableOutputError(f"the {what} could not be applied or broke the checks — "
+                                  + "; ".join(attempt.problems[:6]), usage=total_usage, model=model)
+    if not attempt.changed:
+        raise UnusableOutputError("the AI changed nothing in the files", usage=total_usage, model=model)
+    yield "done", (attempt, first, total_usage)
+
+
+def _ui_result(kind: str, attempt: _UiAttempt, first: Optional[_UiAttempt], usage: dict) -> dict:
+    return {
+        "kind": kind,
+        "files": attempt.files,
+        "changes": attempt.diffs,
+        "changed": attempt.changed,
+        "summary": attempt.summary,
+        "verification": verify_pipeline.finalize(attempt.report, retried=first is not None,
+                                                 first=first.report if first is not None else None),
+        "raw": attempt.raw,
+        "truncated": False,
+        "model": ui_model(),
+        "usage": usage,
+    }
+
+
+async def stream_ui_edit(files: "list[dict]", targets, instruction: str, framework: str, *,
+                         title: str = ""):
+    """An element edit for SSE: ('committed', None) once the model's first
+    answer is in, then ('done', result) — result["files"] is the whole
+    resource after the edit, result["changes"] a diff per changed file.
+    `files` are the version the owner sees; `targets` one picked element or
+    Design mode's pins (ui_edit_targets) — every pin in the one edit. Raises
+    nui_preview.TooLarge before any call when the elements' files are too big
+    (callers check that before the hold), UnusableOutputError when the edit
+    can't be delivered."""
+    targets = ui_edit_targets(targets)
+    sent = _lf_files(nui_preview.relevant_files(files, [t["element"] for t in targets]))
+    sent_names = {f["name"] for f in sent}
+    messages = [{"role": "user", "content": build_ui_edit_message(sent, targets, instruction)}]
+    original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
+
+    async def judge(raw, truncated):
+        parsed = fix_edits.parse_fix_response(raw)
+        applied = fix_edits.apply_fix(sent, parsed, [f["name"] for f in files if f["name"] not in sent_names])
+        errors = parsed.errors + applied.errors
+        if applied.added:
+            errors.append(f"Don't create files ({', '.join(applied.added)}) — edit only the files you were given.")
+        new = {f["name"]: f["content"] for f in applied.files if f["name"] in applied.changed}
+        return await _check_ui_change(raw, truncated, files, new, errors, framework, original_report, title,
+                                      parsed.changed)
+
+    again = ("Answer again from the beginning, against the ORIGINAL files in my first message: the WHAT I CHANGED "
+             "list and every SEARCH/REPLACE block — the ones that were fine too. Nothing else.")
+    async for kind, payload in _run_ui_job("edit", messages, _cached_system(ui_edit_system_text()), judge, again,
+                                           "edit"):
+        if kind == "done":
+            payload = _ui_result("ui_edit", *payload)
+        yield kind, payload
+
+
+async def stream_ui_redesign(files: "list[dict]", note: str, framework: str, *, title: str = ""):
+    """A new NUI design for SSE, like stream_ui_edit: every NUI file comes
+    back in full, under the same names; the Lua and the manifest never
+    change, and the page keeps its contract with the Lua."""
+    names = nui_preview.nui_files(files)
+    by_name = {f["name"]: f for f in _lf_files(files)}
+    nui = [by_name[n] for n in names]
+    before = nui_preview.contract(files)
+    messages = [{"role": "user", "content": build_ui_redesign_message(nui, nui_preview.lua_excerpts(files),
+                                                                      before, note)}]
+    original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
+    wanted = {n.lower(): n for n in names}
+
+    async def judge(raw, truncated):
+        blocks = _full_file_blocks(raw)
+        errors, new = [], {}
+        for b in blocks:
+            name = wanted.get(b["name"].strip().lstrip("./").lower())
+            if name is None:
+                errors.append(f"{b['name']} is not one of the NUI files — answer with exactly these files: "
+                              f"{', '.join(names)}.")
+                continue
+            new[name] = b["content"]
+        missing = [n for n in names if n not in new]
+        if missing and not truncated:
+            errors.append(f"Your answer left out {', '.join(missing)} — give every NUI file in full.")
+
+        def contract_problems(after):
+            return _contract_problems(before, nui_preview.contract(after))
+
+        return await _check_ui_change(raw, truncated, files, new, errors, framework, original_report, title,
+                                      [], contract_problems)
+
+    again = ("Answer again with every NUI file in full, under the same paths, '=== path ===' blocks only — "
+             "with all of the above fixed.")
+    async for kind, payload in _run_ui_job("redesign", messages, _cached_system(ui_redesign_system_text()), judge,
+                                           again, "redesign"):
+        if kind == "done":
+            payload = _ui_result("ui_redesign", *payload)
+        yield kind, payload
+
+
+async def stream_ui_restyle(files: "list[dict]", note: str, framework: str, *, title: str = ""):
+    """A new look for a UI too big to write out again (past
+    UI_REDESIGN_MAX_CODE_BYTES), for SSE like stream_ui_redesign: the model
+    changes the NUI files with SEARCH/REPLACE edits — colours, fonts, shapes,
+    icons — and the checks are an element edit's plus the redesign's contract
+    (every message handled, every callback posted, nothing new posted). The
+    result is a new design (kind ui_redesign) at the redesign's price."""
+    names = nui_preview.nui_files(files)
+    by_name = {f["name"]: f for f in _lf_files(files)}
+    sent = [by_name[n] for n in names]
+    before = nui_preview.contract(files)
+    messages = [{"role": "user", "content": build_ui_restyle_message(sent, before, note)}]
+    original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
+
+    async def judge(raw, truncated):
+        parsed = fix_edits.parse_fix_response(raw)
+        applied = fix_edits.apply_fix(sent, parsed, [f["name"] for f in files if f["name"] not in names])
+        errors = parsed.errors + applied.errors
+        if applied.added:
+            errors.append(f"Don't create files ({', '.join(applied.added)}) — edit only the files you were given.")
+        new = {f["name"]: f["content"] for f in applied.files if f["name"] in applied.changed}
+
+        def contract_problems(after):
+            return _contract_problems(before, nui_preview.contract(after))
+
+        return await _check_ui_change(raw, truncated, files, new, errors, framework, original_report, title,
+                                      parsed.changed, contract_problems)
+
+    again = ("Answer again from the beginning, against the ORIGINAL files in my first message: the WHAT I CHANGED "
+             "list and every SEARCH/REPLACE block — the ones that were fine too — with all of the above fixed.")
+    async for kind, payload in _run_ui_job("restyle", messages, _cached_system(ui_restyle_system_text()), judge,
+                                           again, "new design"):
+        if kind == "done":
+            payload = _ui_result("ui_redesign", *payload)
+        yield kind, payload
 
 
 async def chat_script(messages: list, framework: str, features: str = "",

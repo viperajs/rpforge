@@ -12,6 +12,7 @@ import PairedServers from '../components/PairedServers';
 import SubscriptionCard from '../components/SubscriptionCard';
 import AccountEmails from '../components/AccountEmails';
 import FilesCard from '../components/chat/FilesCard';
+import type { UiView } from '../components/chat/DesignMode';
 import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
 import { fetchAllPages } from '../lib/history';
@@ -102,6 +103,12 @@ export default function Dashboard() {
   // saved there must land in the list for a reopen to show it.
   function feedbackSaved(id: number, fb: GenerationFeedback) {
     setHistory((h) => h && h.map((g) => (g.id === id ? { ...g, feedback: fb } : g)));
+  }
+
+  // Reopening the script shows (and downloads) the version Design mode left.
+  function designChanged(id: number, view: UiView) {
+    setHistory((h) => h && h.map((g) => (g.id === id && g.output
+      ? { ...g, output: { ...g.output, files: view.files, ui_version: view.version, verification: view.verification } } : g)));
   }
 
   if (!token) {
@@ -245,7 +252,7 @@ export default function Dashboard() {
         )}
       </section>
 
-      <DetailModal gen={detail} onClose={() => setDetail(null)} onFeedbackSaved={feedbackSaved} />
+      <DetailModal gen={detail} onClose={() => setDetail(null)} onFeedbackSaved={feedbackSaved} onDesignChanged={designChanged} />
     </div>
   );
 }
@@ -301,10 +308,11 @@ function generationText(result: any): string {
   return text;
 }
 
-function DetailModal({ gen, onClose, onFeedbackSaved }: {
+function DetailModal({ gen, onClose, onFeedbackSaved, onDesignChanged }: {
   gen: Generation | null;
   onClose: () => void;
   onFeedbackSaved: (id: number, fb: GenerationFeedback) => void;
+  onDesignChanged: (id: number, view: UiView) => void;
 }) {
   useEffect(() => {
     if (!gen) return;
@@ -359,6 +367,8 @@ function DetailModal({ gen, onClose, onFeedbackSaved }: {
             verification={result.verification}
             feedback={gen.feedback}
             onFeedbackSaved={(fb) => onFeedbackSaved(gen.id, fb)}
+            uiVersion={typeof result.ui_version === 'number' ? result.ui_version : 1}
+            onDesignChanged={(view) => onDesignChanged(gen.id, view)}
           />
         )}
 

@@ -7,12 +7,14 @@ import Icon from '../Icon';
 import DeployButton from '../DeployButton';
 import VerificationPanel from './VerificationPanel';
 import FeedbackBar from './FeedbackBar';
+import DesignMode, { type UiView } from './DesignMode';
 import { useToast } from '../../lib/toast';
 import { copyToClipboard, fwClass, safeFilename, saveBlob } from '../../lib/format';
 import { DISCORD_URL } from '../../lib/scriptforge';
 import type { ChatFile } from '../../lib/chat';
 import type { VerificationReport } from '../../lib/verification';
 import type { GenerationFeedback } from '../../lib/feedback';
+import { hasUi } from '../../lib/nuiPreview';
 
 hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
@@ -21,10 +23,13 @@ const isReadme = (f: ChatFile) => f.name.toLowerCase() === 'readme.md';
 
 /** A built or converted resource: the automated checks, file tabs (README
  * first), highlighted code, copy/download, the whole-resource zip, Deploy to
- * Server, the generation ID for bug reports, and the "did it work?" rating.
- * Used by ScriptForge, the Converter and the Account history. */
+ * Server, Design mode when it has a NUI page, the generation ID for bug
+ * reports, and the "did it work?" rating. Used by ScriptForge, the Converter
+ * and the Account history. Its files are the version Design mode shows; an
+ * edit, a new design, an undo or another version there changes them here
+ * (and the server reads that version for Deploy and the next update). */
 export default function FilesCard({
-  files, title, generationId, framework, resourceName, verification, feedback, onFeedbackSaved,
+  files, title, generationId, framework, resourceName, verification, feedback, onFeedbackSaved, uiVersion, onDesignChanged,
 }: {
   files: ChatFile[];
   title: string;
@@ -37,11 +42,22 @@ export default function FilesCard({
   /** The user's saved rating — only seeds the rating bar when it mounts. */
   feedback?: GenerationFeedback | null;
   onFeedbackSaved?: (fb: GenerationFeedback) => void;
+  /** The Design mode version these files are (1 = as generated). */
+  uiVersion?: number;
+  /** Design mode changed the files: a parent keeping its own copy updates it. */
+  onDesignChanged?: (view: UiView) => void;
 }) {
   const { show } = useToast();
+  // What the server sent, until Design mode changes it; a newer copy from the
+  // server (a reloaded thread) wins again.
+  const [view, setView] = useState<UiView>({ files, version: uiVersion ?? 1, verification });
+  useEffect(() => { setView({ files, version: uiVersion ?? 1, verification }); }, [files, uiVersion, verification]);
+  const shown = view.files;
   // README first: it is where install steps and the check results live.
-  const ordered = [...files.filter(isReadme), ...files.filter((f) => !isReadme(f))];
+  const ordered = [...shown.filter(isReadme), ...shown.filter((f) => !isReadme(f))];
+  const withUi = hasUi(shown);
   const [active, setActive] = useState(0);
+  const [designing, setDesigning] = useState(false);
   const file = ordered[Math.min(active, ordered.length - 1)];
 
   if (!file) return null;
@@ -59,7 +75,7 @@ export default function FilesCard({
     const folder = resourceName || safeFilename(title || 'rpforge_script');
     const zip = new JSZip();
     const dir = zip.folder(folder)!;
-    files.forEach((f) => dir.file(f.name, f.content));
+    shown.forEach((f) => dir.file(f.name, f.content));
     saveBlob(`${folder}.zip`, await zip.generateAsync({ type: 'blob' }));
   }
 
@@ -72,7 +88,8 @@ export default function FilesCard({
             {framework && <span className={`fw-badge ${fwClass(framework)}`}>{framework}</span>}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
-            <span>{files.length} {files.length === 1 ? 'file' : 'files'}</span>
+            <span>{shown.length} {shown.length === 1 ? 'file' : 'files'}</span>
+            {view.version > 1 && <span>Design version {view.version}</span>}
             {resourceName && <span className="mono">resources/{resourceName}</span>}
             {generationId !== null && (
               <button
@@ -94,7 +111,7 @@ export default function FilesCard({
         </div>
       </div>
 
-      {verification?.stages?.length ? <VerificationPanel report={verification} /> : null}
+      {view.verification?.stages?.length ? <VerificationPanel report={view.verification} /> : null}
 
       <div className="result-tabs" role="tablist" aria-label="Files">
         {ordered.map((f, i) => (
@@ -115,6 +132,29 @@ export default function FilesCard({
         onCopy={() => copy(file.content, 'Copied')}
         onDownload={() => saveBlob(file.name, new Blob([file.content], { type: 'text/plain' }))}
       />
+
+      {withUi && (
+        <div className="design-entry">
+          <button type="button" className="btn-primary btn-lg design-entry-btn" onClick={() => setDesigning(true)}>
+            <Icon name="brush" /> Open Design mode
+          </button>
+          <p className="design-entry-note">
+            See this script's UI full screen and change it by clicking on it.
+            {view.version > 1 ? ` Showing version ${view.version}.` : ''}
+          </p>
+        </div>
+      )}
+      {withUi && designing && (
+        <DesignMode
+          generationId={generationId}
+          files={shown}
+          version={view.version}
+          resourceName={resourceName}
+          title={title}
+          onApplied={(next) => { setView(next); onDesignChanged?.(next); }}
+          onClose={() => setDesigning(false)}
+        />
+      )}
 
       {generationId !== null && (
         <p className="result-bug">

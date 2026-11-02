@@ -28,7 +28,8 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from model_tiers import FIX_TIERS, PRICING, TIERS, fix_brackets, tier_for_model, usage_cost_usd
+from model_tiers import (FIX_TIERS, PRICING, TIERS, UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets,
+                         tier_for_model, ui_max_tokens, usage_cost_usd)
 from pricing import COST_FLOOR_PER_CREDIT, STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
 
 HEARTBEAT_INTERVAL = 30
@@ -322,23 +323,31 @@ FIX_TYPE = "fix"
 # planner call on the planner's Sonnet 4.6, which LEGACY_MODEL_TIERS maps to
 # Standard for old builds — never a build of any tier.
 PROMPT_TYPE = "script_prompt"
+# The UI Preview's element edits and new designs (2026-10-26, ui_versions):
+# changes to a script already built, never builds of their own.
+UI_EDIT_TYPE = "ui_edit"
+UI_REDESIGN_TYPE = "ui_redesign"
+UI_TYPES = (UI_EDIT_TYPE, UI_REDESIGN_TYPE)
 
 
 def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan") -> str:
     """Which cost row a generation belongs to: 'plan' (free planner calls),
-    'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'screenshot' (a
-    build or update sent with screenshots) or 'build' (everything else:
-    builds, updates, converts)."""
+    'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'ui_edit' /
+    'ui_redesign' (the UI Preview), 'screenshot' (a build or update sent with
+    screenshots) or 'build' (everything else: builds, updates, converts)."""
     if gen_type == plan_type:
         return "plan"
     if gen_type == PROMPT_TYPE:
         return "prompt"
     if gen_type == FIX_TYPE:
         return "fix"
+    if gen_type in UI_TYPES:
+        return gen_type
     return "screenshot" if (image_count or 0) > 0 else "build"
 
 
-_KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds", "prompt": "Prompt Builder (legacy)"}
+_KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds", "prompt": "Prompt Builder (legacy)",
+                UI_EDIT_TYPE: "UI edits", UI_REDESIGN_TYPE: "UI redesigns"}
 
 
 class PurchaseFact(NamedTuple):
@@ -364,6 +373,10 @@ COST_ALERTS = {
 # judged per credit it was charged, at the cost floor, on every tier. Screenshot
 # builds cost the same credits as other builds and use their tier's alert.
 FIX_COST_ALERT = {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"}
+# UI Preview rows: judged per credit at the cost floor too — a free element
+# edit as if it were charged one credit (the generation it edits pays for it).
+UI_COST_ALERT = {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"}
+_UI_JOBS = {UI_EDIT_TYPE: ("edit", [0, UI_EDIT_CREDITS]), UI_REDESIGN_TYPE: ("redesign", [UI_REDESIGN_CREDITS])}
 
 FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
 _FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
@@ -392,6 +405,13 @@ def fix_output_ceiling_usd(tier: str) -> float:
     its retry) at the model's output price. No plan call precedes a fix."""
     price = PRICING.get(TIERS[tier]["model"], {}).get("output", 0.0)
     return FIX_TIERS[tier]["max_tokens"] * price / 1_000_000
+
+
+def ui_output_ceiling_usd(gen_type: str) -> float:
+    """The most one UI Preview job can cost in output tokens: its budget
+    (shared with its retry) at the UI model's output price."""
+    job = _UI_JOBS[gen_type][0]
+    return ui_max_tokens(job) * PRICING.get(TIERS["standard"]["model"], {}).get("output", 0.0) / 1_000_000
 
 
 def _round(value: Optional[float], places: int = 4) -> Optional[float]:
@@ -465,7 +485,8 @@ def _credits_label(credits: "List[int]") -> str:
 def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
                plan_type: str, usd_to_eur: float, plan_ceiling_usd: float) -> List[dict]:
     """Every tier's builds (always listed), then — only when there are any —
-    its fixes and its screenshot builds, each on a row of their own."""
+    its fixes, its screenshot builds and the UI Preview's edits and new
+    designs, each on a row of their own."""
     kinds = {g.id: generation_kind(g.type, g.image_count, plan_type) for g in window}
     rows = []
     for key, cfg in TIERS.items():
@@ -473,7 +494,7 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
         rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], cfg["credits"],
                               _credits_label([cfg["credits"]]), runs, cost, attributed, COST_ALERTS.get(key),
                               output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
-    for kind in ("fix", "screenshot"):
+    for kind in ("fix", "screenshot", *UI_TYPES):
         for key, cfg in TIERS.items():
             runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
             if not runs:
@@ -482,6 +503,10 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
                 prices = [b["credits"] for b in fix_brackets(key)] or [cfg["credits"]]
                 alert = FIX_COST_ALERT
                 ceiling = fix_output_ceiling_usd(key) if key in FIX_TIERS else None
+            elif kind in UI_TYPES:
+                prices = _UI_JOBS[kind][1]
+                alert = UI_COST_ALERT
+                ceiling = ui_output_ceiling_usd(kind)
             else:
                 prices = [cfg["credits"]]
                 alert = COST_ALERTS.get(key)
@@ -592,7 +617,8 @@ def overview(
     gens = list(generations)
     users = list(users)
     cost = {g.id: usage_cost_usd(g.model, g.usage) * usd_to_eur for g in gens}
-    real = lambda g: g.type not in (plan_type, PROMPT_TYPE)  # noqa: E731 — a generation, not a planner call
+    # A generation — not a planner call, nor a UI Preview change to one.
+    real = lambda g: g.type not in (plan_type, PROMPT_TYPE, *UI_TYPES)  # noqa: E731
 
     periods = []
     for key, label, since in _periods(now)[:3]:
@@ -684,6 +710,8 @@ def overview(
             key = "plans"
         elif g.type == PROMPT_TYPE:
             key = "prompts"
+        elif g.type in UI_TYPES:
+            key = "ui"
         elif g.failed:
             key = "failed"
         else:
@@ -691,6 +719,7 @@ def overview(
         sources[key] = sources.get(key, 0.0) + cost[g.id]
     source_labels = {**{k: cfg["label"] for k, cfg in TIERS.items()},
                      "failed": "Failed runs", "plans": "Free plans", "prompts": "Prompt Builder",
+                     "ui": "UI Preview edits",
                      "other": "Other models"}
     spent = sum(sources.values())
     cost_split = [{"key": k, "label": source_labels.get(k, k), "cost_eur": _round(v),

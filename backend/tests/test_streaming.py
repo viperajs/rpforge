@@ -755,6 +755,41 @@ class CommitMarkerTest(unittest.TestCase):
                                  ["chunk", "file_start", "chunk", "committed", "checks"])
 
 
+class KeepAliveTest(unittest.TestCase):
+    """A proxy ends a response that stays silent too long. A run with nothing
+    to send yet keeps the connection open with SSE comments, which the page's
+    reader skips, and they stop with the run."""
+
+    def relay(self, events, seconds=0.01):
+        db = mock.Mock()
+
+        async def run():
+            got = []
+            with mock.patch.object(main, "_SSE_KEEP_ALIVE_SECONDS", seconds), \
+                 mock.patch.object(main, "_save_generation", return_value=mock.Mock(id=1, model="m", credits_charged=1)):
+                async for item in main._sse_response(events, db, 1, "ui_edit", {}, 1):
+                    got.append(item)
+            await asyncio.sleep(seconds * 3)
+            return got, [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+        return asyncio.run(run())
+
+    def test_a_silent_run_keeps_the_connection_open_and_the_ticking_stops_with_it(self):
+        async def silent():
+            await asyncio.sleep(0.05)
+            yield "committed", None
+            yield "done", {"files": []}
+
+        got, left = self.relay(silent())
+        self.assertIn(main._SSE_KEEP_ALIVE, got)
+        self.assertEqual(left, [])
+        self.assertIn('"type": "done"', got[-1])
+
+    def test_a_keep_alive_is_a_comment_no_reader_takes_for_an_event(self):
+        self.assertTrue(main._SSE_KEEP_ALIVE.startswith(":"))
+        self.assertTrue(main._SSE_KEEP_ALIVE.endswith("\n\n"))
+
+
 # /admin/costs and /admin/profit price generations.token_usage. A run that
 # failed or lost its client used to record none of what its Claude calls had
 # cost: no result, an unexpected error, a call cut short, a client gone before
