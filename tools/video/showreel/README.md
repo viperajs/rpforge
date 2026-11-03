@@ -16,6 +16,7 @@ the end card, the score — is shared.
 | `casinoshort` | **24 s, 9:16** (TikTok, Reels, Shorts). The same story at a short's pace: captions on top, the phone big, the narrator's last line full frame. | `promo/rpforge-casinoshort.mp4` |
 | `tiktok` | **25 s, 9:16**, for TikTok, which took `casinoshort` down: the same footage as a build story — a phone app on a real server, built in RPForge (request, 9 files, checked), Design mode, opening from the phone, "in-game currency only, no real money". | `promo/rpforge-tiktok.mp4` |
 | `cover` / `coverwide` | **Stills**, 9:16 and 16:9: the `tiktok` cut's cover, to pin or post where the video isn't. "This phone app runs on a real FiveM server — RPForge built it": the player with the QBCore phone and the app's icon on its home screen, the files card's checks and file tabs (never its request line), the narrator, the brand and rpforge.co, the "no real money" label. The 9:16 keeps the headline, the game and the checks inside the middle 3:4 a TikTok profile grid shows. | `node render.js --ep cover --still 1 --out <dir>` (and `coverwide`) |
+| `appcover` / `appcoverwide` | **Stills**, 9:16 and 16:9: the script itself — LuckyBet's screens as they ran on the owner's QBCore server (lobby, dice, mines, blackjack, roulette, wheel; frames without a "YOU WON" pop-up), "an in-game phone app for QBCore", built with RPForge, the "no real money" label. These show the games, so they are not the TikTok cover. | `node render.js --ep appcover --still 1 --out <dir>` (and `appcoverwide`) |
 
 Everything is code — no stock footage, no game assets, no samples, no library
 music — except the owner's own footage: `casinoclip` (`assets/`) and
@@ -194,4 +195,4 @@ moment the QBCore phone shows its home screen, the app's icon boxed; the files
 card shows its checks and file tabs, not the request line above them.
 
 No episode shows prices, ratings, user counts, or claims about training a
-model; only `casinolong`, `casinoshort`, `tiktok` and the covers show game footage (the owner's own).
+model; only `casinolong`, `casinoshort`, `tiktok`, the covers and the app stills show game footage (the owner's own).
