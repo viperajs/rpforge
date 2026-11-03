@@ -14,10 +14,11 @@ the end card, the score — is shared.
 | `casinoclip` | The same showcase (same script, its own take) cut from the owner's own footage of the app instead of the drawn one. | `promo/rpforge-casinoclip.mp4` |
 | `casinolong` | **43 s, 16:9.** LuckyBet on the owner's real QBCore server: the chat it was built in (the request, QBCore, 9 files, the checks), Design mode, the phone, a deposit from the bank, seven games, wins and losses in the balance, in-game cash only. | `promo/rpforge-casinolong.mp4` |
 | `casinoshort` | **24 s, 9:16** (TikTok, Reels, Shorts). The same story at a short's pace: captions on top, the phone big, the narrator's last line full frame. | `promo/rpforge-casinoshort.mp4` |
+| `tiktok` | **25 s, 9:16**, for TikTok, which took `casinoshort` down: the same footage as a build story — a phone app on a real server, built in RPForge (request, 9 files, checked), Design mode, opening from the phone, "in-game currency only, no real money". | `promo/rpforge-tiktok.mp4` |
 
 Everything is code — no stock footage, no game assets, no samples, no library
 music — except the owner's own footage: `casinoclip` (`assets/`) and
-`casinolong` / `casinoshort` (`footage/`, below). The only outside service is
+`casinolong` / `casinoshort` / `tiktok` (`footage/`, below). The only outside service is
 ElevenLabs for the voice.
 
 ## Build
@@ -35,7 +36,7 @@ python3 audio.py mix --ep $EP                     # → data/$EP/mix.wav, -14 LU
 node render.js --ep $EP --video ../../../promo/rpforge-$EP.mp4 --audio data/$EP/mix.wav
 ```
 
-`casinolong` and `casinoshort` draw the owner's recordings. Put them in
+`casinolong`, `casinoshort` and `tiktok` draw the owner's recordings. Put them in
 `footage/src/` under the names `footage/clips.js` gives (they stay out of git),
 then cut the clips into frames once: `python3 footage.py` (~150 MB of JPEGs in
 `footage/frames/`, also out of git). A frame the render needs and can't find
@@ -175,5 +176,16 @@ admin page and the recording bar are cropped out. These two use real GTA V
 gameplay from the owner's server: check the platform's rules, and Rockstar's,
 before running them as paid ads (organic posts of gameplay are the norm).
 
+**tiktok:** TikTok removed `casinoshort`, most likely under its gambling
+rules. This cut keeps the footage and drops what reads as gambling: the words
+casino, bet and win (voice and captions), the payouts and "YOU WON" pop-ups,
+the table games and the deposits. It says "in-game currency only, no real
+money" and carries a "GTA V ROLEPLAY · IN-GAME CURRENCY · NO REAL MONEY" label
+on every frame; it starts on the game (no black opening frame) and keeps text
+and the narrator inside TikTok's safe area. Its claims are the long cut's,
+fewer of them. Post it with TikTok's content disclosure set to "Your brand".
+Nothing guarantees a platform's review; this removes what the first one was
+most likely flagged for.
+
 No episode shows prices, ratings, user counts, or claims about training a
-model; only `casinolong` / `casinoshort` show game footage (the owner's own).
+model; only `casinolong`, `casinoshort` and `tiktok` show game footage (the owner's own).

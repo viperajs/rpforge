@@ -1,0 +1,161 @@
+{
+ "events": [
+  {
+   "t": 0,
+   "k": "open"
+  },
+  {
+   "t": 0.46,
+   "k": "pop"
+  },
+  {
+   "t": 2.78,
+   "k": "whoosh"
+  },
+  {
+   "t": 10.865,
+   "k": "whoosh"
+  },
+  {
+   "t": 14.395000000000001,
+   "k": "whoosh"
+  },
+  {
+   "t": 16.990000000000002,
+   "k": "whoosh"
+  },
+  {
+   "t": 19.845,
+   "k": "whoosh"
+  },
+  {
+   "t": 3.2,
+   "k": "slam-soft"
+  },
+  {
+   "t": 5.1,
+   "k": "badge"
+  },
+  {
+   "t": 8.45,
+   "k": "badge"
+  },
+  {
+   "t": 9.445,
+   "k": "success-soft"
+  },
+  {
+   "t": 11.865,
+   "k": "badge"
+  },
+  {
+   "t": 12.815,
+   "k": "click"
+  },
+  {
+   "t": 13.69,
+   "k": "zap"
+  },
+  {
+   "t": 16.415,
+   "k": "pop"
+  },
+  {
+   "t": 19.415,
+   "k": "stamp"
+  },
+  {
+   "t": 20.939999999999998,
+   "k": "riser",
+   "d": 0.8899999999999991
+  },
+  {
+   "t": 21.83,
+   "k": "logo-hit"
+  }
+ ],
+ "music": {
+  "drums": 0.55,
+  "hit": 21.83,
+  "pulse": 0,
+  "bars": 12
+ },
+ "Q": {
+  "this": 0.26,
+  "this_end": 0.435,
+  "phone": 0.51,
+  "phone_end": 0.785,
+  "app": 0.86,
+  "app_end": 1.06,
+  "runs": 1.135,
+  "runs_end": 1.435,
+  "real": 1.71,
+  "real_end": 1.985,
+  "server": 2.66,
+  "server_end": 2.985,
+  "and": 3.1,
+  "and_end": 3.175,
+  "rp": 3.25,
+  "rp_end": 3.65,
+  "built": 4.125,
+  "built_end": 4.375,
+  "it": 4.425,
+  "it_end": 4.825,
+  "you": 4.975,
+  "you_end": 5.05,
+  "describe": 5.1,
+  "describe_end": 5.6,
+  "writes": 6.75,
+  "writes_end": 7,
+  "resource": 7.45,
+  "resource_end": 8.3,
+  "nine": 8.45,
+  "nine_end": 8.75,
+  "checked": 9.445,
+  "checked_end": 9.77,
+  "then": 11.215,
+  "then_end": 11.39,
+  "open": 11.465,
+  "open_end": 11.815,
+  "design": 11.865,
+  "design_end": 12.315,
+  "click": 12.815,
+  "click_end": 13.015,
+  "change": 13.69,
+  "change_end": 14.115,
+  "in": 14.715,
+  "in_end": 14.815,
+  "opens": 15.415,
+  "opens_end": 15.79,
+  "phone2": 16.465,
+  "phone2_end": 17.165,
+  "ingame": 17.34,
+  "ingame_end": 17.765,
+  "currency": 17.84,
+  "currency_end": 18.34,
+  "no": 18.89,
+  "no_end": 19.065,
+  "real2": 19.14,
+  "real2_end": 19.415,
+  "money": 19.465,
+  "money_end": 20.015,
+  "what": 20.165,
+  "what_end": 20.265,
+  "build": 20.565,
+  "build_end": 21.115,
+  "built2": 21.29,
+  "built2_end": 21.54,
+  "rp3": 21.79,
+  "rp3_end": 22.19,
+  "end": 22.7563
+ },
+ "T": {
+  "built": 2.98,
+  "design": 11.065,
+  "game": 14.595,
+  "cash": 17.19,
+  "end": 20.044999999999998
+ },
+ "vo": true,
+ "duration": 25
+}

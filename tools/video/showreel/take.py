@@ -3,7 +3,7 @@
 Records the narrator's take with ElevenLabs — the one step that needs the
 internet. Standard library only, so it runs on any machine with Python 3:
 
-    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino|casinoclip|casinolong|casinoshort] [--voice <id>] [--speed 1.0]
+    ELEVENLABS_API_KEY=sk_... python3 take.py [--ep showreel|screenshot|design|casino|casinoclip|casinolong|casinoshort|tiktok] [--voice <id>] [--speed 1.0]
     (Windows PowerShell: $env:ELEVENLABS_API_KEY="sk_..."; python take.py --ep screenshot)
 
 It writes data/<ep>/take.json: ElevenLabs' answer as it came (the MP3 as base64 and
@@ -47,8 +47,17 @@ SCRIPTS['casinoshort'] = (
     "It opens from the phone. Move money in from your bank, then play. "
     "Dice. Mines. Plinko. Blackjack. Roulette. Hi-Lo. The wheel. "
     "In-game cash only. You describe it, RP Forge writes it. What will you build? Built with RP Forge.")
+# The short again for TikTok, which took the first one down: the same footage
+# told as a build story — no casino, bet or win in the words or on screen, no
+# payouts, no table games, the currency said out loud. See README.md.
+SCRIPTS['tiktok'] = (
+    "This phone app runs on a real Five M server, and RP Forge built it. "
+    "You describe it, RP Forge writes the whole resource: nine files, checked before you get them. "
+    "Then open Design mode, click anything, and change it. "
+    "In the game, it opens right from the phone. In-game currency only, no real money. "
+    "What will you build? Built with RP Forge.")
 # Seconds per episode where it isn't the usual 15.
-LENGTHS = {'casinolong': 43, 'casinoshort': 24}
+LENGTHS = {'casinolong': 43, 'casinoshort': 24, 'tiktok': 25}
 SCRIPT = SCRIPTS['showreel']
 DEFAULT_VOICE = 'nPczCjzI2devNBz1zQrb'   # "Brian" — deep, calm, unhurried
 
