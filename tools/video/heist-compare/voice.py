@@ -8,6 +8,9 @@ re-encoded). The video itself renders silent, so music can go under this.
     KOKORO_DIR=<dir> python3 voice.py [--cut long|short] <mp4> …       # a stand-in voice (Kokoro, open source) without a key
 
 --cut long (default) is the 50 s Landscape/Vertical; --cut short the 30 s Short.
+TAKES_DIR=<dir> uses takes already recorded (e.g. downloaded from an ElevenLabs
+flow) named <cut>-01.mp3, <cut>-02.mp3 … by line; a line without one is synthesised.
+A take up to 15% too long for its slot is sped up to fit (pitch kept).
 Writes out/vo-<cut>.wav and <name>-voice.mp4 next to each input. A line that would
 run into the next one stops it, with how much is too long: shorten that line.
 Every line says only what the screen says (CLAIMS.md).
@@ -78,6 +81,16 @@ def kokoro(text, kdir, tmp, speed):
     return decode(path)
 
 
+def fit(x, seconds):
+    """x sped up (pitch kept) to last at most `seconds`, when that takes no more than 15%."""
+    have = len(x) / SR
+    if have <= seconds or have > seconds * 1.15: return x
+    raw = (np.clip(x, -1, 1) * 32767).astype('<i2').tobytes()
+    out = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', '-',
+                          '-af', f'atempo={have / seconds:.4f}', '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'], input=raw, capture_output=True, check=True).stdout
+    return np.frombuffer(out, '<f4')
+
+
 def trim(x, floor=.004):
     loud = np.nonzero(np.abs(x) > floor)[0]
     return x[max(0, loud[0] - 480):loud[-1] + 2400] if len(loud) else x
@@ -91,10 +104,17 @@ def main():
     LENGTH, el_speed, ko_speed, LINES = CUTS[cut]
     videos = args
     key, kdir = os.environ.get('ELEVENLABS_API_KEY'), os.environ.get('KOKORO_DIR')
-    if not key and not kdir: raise SystemExit('set ELEVENLABS_API_KEY (the narrator) or KOKORO_DIR (stand-in)')
+    if not key and not kdir and not os.environ.get('TAKES_DIR'): raise SystemExit('set TAKES_DIR, ELEVENLABS_API_KEY (the narrator) or KOKORO_DIR (stand-in)')
     track = np.zeros(int(SR * LENGTH), np.float32)
     with tempfile.TemporaryDirectory() as tmp:
-        clips = [trim(elevenlabs(t, key, tmp, el_speed) if key else kokoro(t, kdir, tmp, ko_speed)) for _, t in LINES]
+        takes = os.environ.get('TAKES_DIR')
+        def take(i, t):
+            f = takes and os.path.join(takes, f'{cut}-{i + 1:02d}.mp3')
+            if f and os.path.exists(f): return decode(f)
+            if not key and not kdir: raise SystemExit(f'no take {f} and no ELEVENLABS_API_KEY or KOKORO_DIR to make one')
+            return elevenlabs(t, key, tmp, el_speed) if key else kokoro(t, kdir, tmp, ko_speed)
+        clips = [trim(take(i, t)) for i, (_, t) in enumerate(LINES)]
+        clips = [fit(x, (LINES[i + 1][0] - .1 if i + 1 < len(LINES) else LENGTH - .3) - at) for i, ((at, _), x) in enumerate(zip(LINES, clips))]
         bad = []
         for i, ((at, text), x) in enumerate(zip(LINES, clips)):
             end = at + len(x) / SR
