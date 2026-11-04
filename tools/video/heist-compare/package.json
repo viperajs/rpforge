@@ -1,0 +1,22 @@
+{
+  "name": "rpforge-heist-compare",
+  "private": true,
+  "description": "RPForge AI vs another AI generator on the same heist prompt: a 50 s comparison video (16:9 and 9:16), Remotion.",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render Landscape out/rpforge-heist-compare-16x9.mp4 && remotion render Vertical out/rpforge-heist-compare-9x16.mp4"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.2.8",
+    "@fontsource/jetbrains-mono": "5.2.8",
+    "@fontsource/montserrat": "5.2.8",
+    "@remotion/cli": "4.0.540",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.540"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "typescript": "5.9.3"
+  }
+}

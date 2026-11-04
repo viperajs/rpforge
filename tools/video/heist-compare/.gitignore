@@ -1,0 +1,4 @@
+# The captured NUI footage (both generators' UIs) and renders stay local.
+public/footage/
+footage/
+out/
