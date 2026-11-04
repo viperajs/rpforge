@@ -4,18 +4,20 @@ import { C, F } from '../theme';
 import { BUGS } from '../data';
 import { Code } from '../Code';
 import { Footage, Rect } from '../Footage';
-import { THEIRS } from '../timeline';
+import { THEIRS as THEIRS_LONG } from '../timeline';
+
+type Beats = typeof THEIRS_LONG;
 import { Backdrop, CutFlash, Mark, Pill, Rise, clamp, useIn } from '../ui';
 
 // Their panel sits at x 660–1260, y 302–778 of the page.
 const CROP_WIDE: Rect = [500, 250, 920, 517];
 const CROP_TALL: Rect = [630, 280, 660, 514];
 
-const BugCard: React.FC<{ i: number; vertical: boolean }> = ({ i, vertical }) => {
+const BugCard: React.FC<{ i: number; vertical: boolean; bugDur: number }> = ({ i, vertical, bugDur }) => {
   const frame = useCurrentFrame();
   const bug = BUGS[i];
   const k = useIn(0, 16, 190);
-  const out = interpolate(frame, [THEIRS.bugDur - 7, THEIRS.bugDur], [0, 1], clamp);
+  const out = interpolate(frame, [bugDur - 7, bugDur], [0, 1], clamp);
   const last = i === BUGS.length - 1;
   return (
     <div style={{ opacity: Math.min(1, k * 1.5) * (last ? 1 : 1 - out), transform: `translateY(${(1 - k) * 40 - (last ? 0 : out * 20)}px)`,
@@ -37,7 +39,7 @@ const BugCard: React.FC<{ i: number; vertical: boolean }> = ({ i, vertical }) =>
 };
 
 // The three titles collect under the frozen footage (16:9 only).
-const Tally: React.FC = () => {
+const Tally: React.FC<{ THEIRS: Beats }> = ({ THEIRS }) => {
   const frame = useCurrentFrame();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -55,10 +57,11 @@ const Tally: React.FC = () => {
   );
 };
 
-export const Theirs: React.FC<{ vertical: boolean }> = ({ vertical }) => {
+// quick (the short): already frozen on the frame the hook ended on (their clip at 6.6 s), no "It looks fine…".
+export const Theirs: React.FC<{ vertical: boolean; THEIRS?: Beats; quick?: boolean }> = ({ vertical, THEIRS = THEIRS_LONG, quick = false }) => {
   const frame = useCurrentFrame();
-  const shrink = interpolate(frame, [THEIRS.freeze, THEIRS.freeze + 14], [0, 1], { ...clamp, easing: (t) => 1 - Math.pow(1 - t, 3) });
-  const looks = interpolate(frame, [36, 48], [0, 1], clamp) * (1 - interpolate(frame, [THEIRS.freeze - 4, THEIRS.freeze + 4], [0, 1], clamp));
+  const shrink = quick ? 1 : interpolate(frame, [THEIRS.freeze, THEIRS.freeze + 14], [0, 1], { ...clamp, easing: (t) => 1 - Math.pow(1 - t, 3) });
+  const looks = quick ? 0 : interpolate(frame, [36, 48], [0, 1], clamp) * (1 - interpolate(frame, [THEIRS.freeze - 4, THEIRS.freeze + 4], [0, 1], clamp));
   const until = interpolate(frame, [THEIRS.freeze + 6, THEIRS.freeze + 16], [0, 1], clamp);
   const lerp = (a: number, b: number) => a + (b - a) * shrink;
   const footW = vertical ? 960 : 1440;
@@ -73,7 +76,7 @@ export const Theirs: React.FC<{ vertical: boolean }> = ({ vertical }) => {
         <Rise delay={2}><Pill text="Another AI generator" color={C.red} size={vertical ? 32 : 28} /></Rise>
       </div>
       <div style={{ position: 'absolute', left: box.x, top: box.y, transform: `scale(${box.s})`, transformOrigin: '0 0' }}>
-        <Footage clip="theirs" crop={vertical ? CROP_TALL : CROP_WIDE} w={footW} trim={0.3} rate={1.3} freezeAt={THEIRS.freeze}
+        <Footage clip="theirs" crop={vertical ? CROP_TALL : CROP_WIDE} w={footW} trim={quick ? 6.6 : 0.3} rate={1.3} freezeAt={THEIRS.freeze}
           border={frame >= THEIRS.freeze ? `${C.red}aa` : C.line} radius={vertical ? 22 : 18} />
         {frame >= THEIRS.freeze ? (
           <div style={{ position: 'absolute', top: 24, right: 24, fontFamily: F.display, fontWeight: 900, fontSize: vertical ? 40 : 46, letterSpacing: 4,
@@ -86,17 +89,17 @@ export const Theirs: React.FC<{ vertical: boolean }> = ({ vertical }) => {
       </div>
       {vertical ? (
         <div style={{ position: 'absolute', left: 440, right: 60, top: 330, opacity: until,
-          fontFamily: F.display, fontWeight: 800, fontSize: 48, lineHeight: 1.15, color: C.text }}>…until you<br />read the code.</div>
+          fontFamily: F.display, fontWeight: 800, fontSize: 48, lineHeight: 1.15, color: C.text }}>{quick ? <>Score 100+?<br />Rejected.</> : <>…until you<br />read the code.</>}</div>
       ) : (
         <div style={{ position: 'absolute', left: 80, top: 175 + 809 * 0.5 + 34, width: 720, opacity: until }}>
           <div style={{ fontFamily: F.display, fontWeight: 800, fontSize: 40, color: C.text, marginBottom: 30 }}>…until you read the code.</div>
-          <Tally />
+          <Tally THEIRS={THEIRS} />
         </div>
       )}
       {BUGS.map((_, i) => (
         <Sequence key={i} from={THEIRS.bug0 + i * THEIRS.bugDur} durationInFrames={i === BUGS.length - 1 ? undefined : THEIRS.bugDur} layout="none">
           <div style={{ position: 'absolute', left: vertical ? 60 : 850, top: vertical ? 590 : 150, width: vertical ? 960 : 1000 }}>
-            <BugCard i={i} vertical={vertical} />
+            <BugCard i={i} vertical={vertical} bugDur={THEIRS.bugDur} />
           </div>
         </Sequence>
       ))}

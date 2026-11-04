@@ -33,6 +33,7 @@ npx remotion render src/index.ts Vertical  out/rpforge-heist-compare-9x16.mp4
 node stills.mjs out Vertical 360 1000     # single frames to check a layout
 # 4. Narration: one line per beat, muxed in (the picture is copied) → out/*-voice.mp4 + out/vo.wav
 ELEVENLABS_API_KEY=… python3 voice.py out/rpforge-heist-compare-16x9.mp4 out/rpforge-heist-compare-9x16.mp4
+ELEVENLABS_API_KEY=… python3 voice.py --cut short out/rpforge-heist-compare-short.mp4
 #    (no key: KOKORO_DIR=<dir with kokoro-v1.0.onnx + voices-v1.0.bin> gives a stand-in voice)
 ```
 

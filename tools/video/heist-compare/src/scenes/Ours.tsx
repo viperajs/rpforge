@@ -3,7 +3,7 @@ import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion';
 import { C, F } from '../theme';
 import { LABELS, STAGES } from '../data';
 import { Footage, Rect } from '../Footage';
-import { OURS } from '../timeline';
+import { OURS as OURS_LONG, Cut } from '../timeline';
 import { Backdrop, CutFlash, Pill, Rise } from '../ui';
 
 // Our mini-game panel sits at x 760–1160, y 390–690 of the page; the board at x 385–1535, y 385–695, its stage bar at y 30–90.
@@ -32,7 +32,7 @@ const Tracker: React.FC<{ current: number; vertical: boolean }> = ({ current, ve
   </div>
 );
 
-export const Ours: React.FC<{ vertical: boolean }> = ({ vertical }) => {
+export const Ours: React.FC<{ vertical: boolean; OURS?: readonly Cut[] }> = ({ vertical, OURS = OURS_LONG }) => {
   const frame = useCurrentFrame();
   const cut = [...OURS].reverse().find((c) => frame >= c.from) || OURS[0];
   // One label per run of cuts that share it.

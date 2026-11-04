@@ -8,7 +8,7 @@ const Value: React.FC<{ v: Cell; ours: boolean; size: number }> = ({ v, ours, si
   ? <Mark ok={v} size={size} />
   : <span style={{ fontFamily: F.display, fontWeight: 900, fontSize: size * 0.95, lineHeight: 1, color: ours ? C.cyan : C.red }}>{v}</span>;
 
-export const Table: React.FC<{ vertical: boolean }> = ({ vertical }) => {
+export const Table: React.FC<{ vertical: boolean; fast?: boolean }> = ({ vertical, fast = false }) => {
   const w = vertical ? 960 : 1460, labelW = vertical ? 470 : 700, colW = (w - labelW) / 2, rowH = vertical ? 168 : 132, icon = vertical ? 92 : 80;
   const head = (text: string, col: string) => (
     <div style={{ width: colW, textAlign: 'center', fontFamily: F.display, fontWeight: 800, fontSize: vertical ? 30 : 32, lineHeight: 1.15, color: col,
@@ -31,7 +31,7 @@ export const Table: React.FC<{ vertical: boolean }> = ({ vertical }) => {
             </div>
           </Rise>
           {TABLE.map(([label, theirs, ours], i) => (
-            <Rise key={i} delay={10 + i * 12} dist={30}>
+            <Rise key={i} delay={fast ? 6 + i * 7 : 10 + i * 12} dist={30}>
               <div style={{ display: 'flex', alignItems: 'center', height: rowH, borderBottom: `2px solid ${C.line}` }}>
                 <div style={{ width: labelW, fontFamily: F.ui, fontWeight: 700, fontSize: vertical ? 44 : 46, lineHeight: 1.15, color: C.text, paddingRight: 20 }}>{label}</div>
                 <div style={{ width: colW, display: 'grid', placeItems: 'center' }}><Value v={theirs} ours={false} size={icon} /></div>

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
 The narration: one line per beat, each starting at its beat's time, laid on
-a 50 s track and muxed into the rendered MP4s (the picture is copied, not
+the cut's track and muxed into the rendered MP4s (the picture is copied, not
 re-encoded). The video itself renders silent, so music can go under this.
 
-    ELEVENLABS_API_KEY=… python3 voice.py out/*.mp4    # the narrator (ElevenLabs "Brian", as the showreel)
-    KOKORO_DIR=<dir> python3 voice.py out/*.mp4        # a stand-in voice (Kokoro, open source) without a key
+    ELEVENLABS_API_KEY=… python3 voice.py [--cut long|short] <mp4> …   # the narrator (ElevenLabs "Brian", as the showreel)
+    KOKORO_DIR=<dir> python3 voice.py [--cut long|short] <mp4> …       # a stand-in voice (Kokoro, open source) without a key
 
-Writes out/vo.wav and <name>-voice.mp4 next to each input. A line that would
+--cut long (default) is the 50 s Landscape/Vertical; --cut short the 30 s Short.
+Writes out/vo-<cut>.wav and <name>-voice.mp4 next to each input. A line that would
 run into the next one stops it, with how much is too long: shorten that line.
 Every line says only what the screen says (CLAIMS.md).
 """
@@ -15,7 +16,7 @@ import json, os, subprocess, sys, tempfile, urllib.request
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SR, LENGTH = 48000, 50.0
+SR = 48000
 FFMPEG = os.environ.get('FFMPEG') or next((p for p in ('/usr/bin/ffmpeg', os.path.join(HERE, '..', 'bin', 'ffmpeg')) if os.path.exists(p)), 'ffmpeg')
 
 # (start s, line). Beats: hook 0–4, theirs 4–20 (frozen at 9, bugs at 9.5 / 13 / 16.5), ours 20–40, table 40–46, end 46–50.
@@ -34,6 +35,21 @@ LINES = [
     (46.4, 'RP Forge AI. Scripts that actually run.'),
 ]
 
+# The short, read faster. Beats: hook 0–3, bugs 3 / 6 / 9, ours 12–22.5 (keypad and payout 17.6, board 20.2), table 22.5, end 26.5–30.
+SHORT_LINES = [
+    (0.15, "Same prompt. One of these heists can't be won."),
+    (3.05, 'Over forty? Rejected. You need a hundred.'),
+    (6.1, 'Click Start Heist: it throws an error.'),
+    (9.05, 'Spam the payout: five hundred dollars a call.'),
+    (12.15, 'RP Forge: four stages, every result checked on the server.'),
+    (17.65, 'The server counts the payout, not the client.'),
+    (20.3, 'Checked automatically before delivery.'),
+    (22.65, 'Same prompt. Only one can be won.'),
+    (26.6, 'RP Forge AI. Scripts that actually run.'),
+]
+# cut: (length s, ElevenLabs speed, Kokoro speed, lines)
+CUTS = {'long': (50.0, 1.05, 1.08, LINES), 'short': (30.0, 1.12, 1.18, SHORT_LINES)}
+
 
 def decode(path):
     raw = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
@@ -41,9 +57,9 @@ def decode(path):
     return np.frombuffer(raw, '<f4')
 
 
-def elevenlabs(text, key, tmp):
+def elevenlabs(text, key, tmp, speed):
     body = {'text': text, 'model_id': 'eleven_multilingual_v2',
-            'voice_settings': {'stability': .55, 'similarity_boost': .8, 'style': .15, 'use_speaker_boost': True, 'speed': 1.05}}
+            'voice_settings': {'stability': .55, 'similarity_boost': .8, 'style': .15, 'use_speaker_boost': True, 'speed': speed}}
     req = urllib.request.Request('https://api.elevenlabs.io/v1/text-to-speech/nPczCjzI2devNBz1zQrb?output_format=mp3_44100_128',
                                  data=json.dumps(body).encode(), headers={'xi-api-key': key, 'content-type': 'application/json'})
     path = os.path.join(tmp, f'{abs(hash(text))}.mp3')
@@ -51,11 +67,11 @@ def elevenlabs(text, key, tmp):
     return decode(path)
 
 
-def kokoro(text, kdir, tmp):
+def kokoro(text, kdir, tmp, speed):
     from kokoro_onnx import Kokoro
     global _K
     if '_K' not in globals(): _K = Kokoro(os.path.join(kdir, 'kokoro-v1.0.onnx'), os.path.join(kdir, 'voices-v1.0.bin'))
-    audio, sr = _K.create(text.replace('…', '.'), voice='am_michael', speed=1.08, lang='en-us')
+    audio, sr = _K.create(text.replace('…', '.'), voice='am_michael', speed=speed, lang='en-us')
     path = os.path.join(tmp, f'{abs(hash(text))}.wav')
     pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()
     subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', str(sr), '-ac', '1', '-i', '-', path], input=pcm, check=True)
@@ -68,12 +84,17 @@ def trim(x, floor=.004):
 
 
 def main():
-    videos = sys.argv[1:]
+    args = sys.argv[1:]
+    cut = 'long'
+    if args[:1] == ['--cut']: cut, args = args[1], args[2:]
+    if cut not in CUTS: raise SystemExit(f'--cut is one of {", ".join(CUTS)}')
+    LENGTH, el_speed, ko_speed, LINES = CUTS[cut]
+    videos = args
     key, kdir = os.environ.get('ELEVENLABS_API_KEY'), os.environ.get('KOKORO_DIR')
     if not key and not kdir: raise SystemExit('set ELEVENLABS_API_KEY (the narrator) or KOKORO_DIR (stand-in)')
     track = np.zeros(int(SR * LENGTH), np.float32)
     with tempfile.TemporaryDirectory() as tmp:
-        clips = [trim(elevenlabs(t, key, tmp) if key else kokoro(t, kdir, tmp)) for _, t in LINES]
+        clips = [trim(elevenlabs(t, key, tmp, el_speed) if key else kokoro(t, kdir, tmp, ko_speed)) for _, t in LINES]
         bad = []
         for i, ((at, text), x) in enumerate(zip(LINES, clips)):
             end = at + len(x) / SR
@@ -87,7 +108,7 @@ def main():
         pcm = (np.clip(track, -1, 1) * 32767).astype('<i2').tobytes()
         subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', '-', raw], input=pcm, check=True)
         # Speech at -16 LUFS: loud enough on a phone, with headroom for the music under it.
-        vo = os.path.join(out, 'vo.wav')
+        vo = os.path.join(out, f'vo-{cut}.wav')
         subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-i', raw, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11',
                         '-ar', str(SR), '-ac', '2', vo], check=True)
     for v in videos:
