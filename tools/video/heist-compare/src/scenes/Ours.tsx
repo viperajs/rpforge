@@ -76,8 +76,9 @@ export const Ours: React.FC<{ vertical: boolean }> = ({ vertical }) => {
             textAlign: vertical ? 'center' : 'left' }}>
             <Rise delay={3} dist={30}>
               <div style={{ width: 90, height: 8, borderRadius: 4, background: C.cyan, margin: vertical ? '0 auto 26px' : '0 0 26px', boxShadow: `0 0 24px ${C.cyan}` }} />
-              <div style={{ fontFamily: F.display, fontWeight: 900, fontSize: vertical ? 76 : 66, lineHeight: 1.05, letterSpacing: -1, color: C.text, whiteSpace: 'pre-line' }}>
-                {LABELS[r.key]}
+              {/* Each line whole: "client-trusted" must not break at its hyphen. */}
+              <div style={{ fontFamily: F.display, fontWeight: 900, fontSize: vertical ? 76 : 54, lineHeight: 1.08, letterSpacing: -1, color: C.text }}>
+                {LABELS[r.key].split('\n').map((line, i) => <div key={i} style={{ whiteSpace: 'nowrap' }}>{line}</div>)}
               </div>
             </Rise>
           </div>
