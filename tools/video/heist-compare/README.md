@@ -1,6 +1,6 @@
 # Heist comparison video (Remotion)
 
-A 50 s video, 16:9 and 9:16, both 30 fps H.264, with no audio (music is added afterwards).
+A 50 s video, 16:9 and 9:16, both 30 fps H.264. It renders silent; `voice.py` adds the narration, and music goes under it afterwards.
 The same prompt, "generate a heist mini game with an NUI scoreboard", was given to RPForge AI
 and to another AI generator. The other generator is never named and its logo and URL never
 appear. Its code is shown only as short snippets around each bug.
@@ -31,7 +31,13 @@ npx remotion studio
 npx remotion render src/index.ts Landscape out/rpforge-heist-compare-16x9.mp4
 npx remotion render src/index.ts Vertical  out/rpforge-heist-compare-9x16.mp4
 node stills.mjs out Vertical 360 1000     # single frames to check a layout
+# 4. Narration: one line per beat, muxed in (the picture is copied) → out/*-voice.mp4 + out/vo.wav
+ELEVENLABS_API_KEY=… python3 voice.py out/rpforge-heist-compare-16x9.mp4 out/rpforge-heist-compare-9x16.mp4
+#    (no key: KOKORO_DIR=<dir with kokoro-v1.0.onnx + voices-v1.0.bin> gives a stand-in voice)
 ```
+
+The lines and their start times are in `voice.py`. Each says only what the screen shows.
+The script stops if a line would run into the next one.
 
 Set `REMOTION_BROWSER` (stills) or `--browser-executable` (render) to use a Chrome Headless
 Shell already on the machine. The footage and the renders stay out of git: they contain the
