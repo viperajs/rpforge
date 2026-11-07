@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Synthesises the voice lines with Kokoro (open model, runs locally) and lays
-them on the music's hits -> audio/vo_dry.wav + audio/vo_lines.json.
+them on the music's hits -> <out dir>/vo_dry.wav + <out dir>/vo_lines.json.
+
+The lines file holds the text, the voice, and "starts": where each line begins,
+cut to that cut's music (tts/lines.json → audio/, tts/lines-30.json → audio-30/).
 
 Only needed to change the words. Setup (once, ~350 MB, not committed):
   python3 -m venv /tmp/kvenv && /tmp/kvenv/bin/pip install kokoro-onnx soundfile
   curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
   curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
-Usage: /tmp/kvenv/bin/python tts/voice.py <dir with the two model files>
+Usage: /tmp/kvenv/bin/python tts/voice.py <dir with the two model files> <lines.json> <out dir>
 
-To use another voice (an ElevenLabs take, a recording), replace audio/vo_dry.wav
-with a 24 kHz mono WAV whose lines start at STARTS, keep vo_lines.json's words,
+To use another voice (an ElevenLabs take, a recording), replace <out dir>/vo_dry.wav
+with a 24 kHz mono WAV whose lines start at "starts", keep vo_lines.json's words,
 and rerun ../build.sh.
 """
 import json
@@ -20,12 +23,7 @@ import numpy as np
 import soundfile as sf
 from kokoro_onnx import Kokoro
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-AUDIO = os.path.join(HERE, '..', 'audio')
 SR = 24000
-DUR = 15.0
-# Where each line starts — cut to music.mp3: drop 5.10, hit 8.30, drop 8.90, drop 12.40, last hit 13.70.
-STARTS = [0.22, 1.28, 2.42, 5.10, 5.84, 6.52, 7.40, 8.30, 8.90, 9.98, 11.60, 12.46]
 
 
 def tighten(x, maxgap, keep):
@@ -66,12 +64,13 @@ def words_of(text, x, t0):
 
 
 def main():
-    models = sys.argv[1]
+    models, lines_path, out = sys.argv[1:4]
     k = Kokoro(os.path.join(models, 'kokoro-v1.0.onnx'), os.path.join(models, 'voices-v1.0.bin'))
-    spec = json.load(open(os.path.join(HERE, 'lines.json')))
-    buf = np.zeros(int(DUR * SR))
+    spec = json.load(open(lines_path))
+    buf = np.zeros(int(spec['duration'] * SR))
     info = []
-    for i, (line, t0) in enumerate(zip(spec['lines'], STARTS)):
+    assert len(spec['starts']) == len(spec['lines']), 'one start per line'
+    for i, (line, t0) in enumerate(zip(spec['lines'], spec['starts'])):
         x, sr = k.create(line['text'], voice=spec['voice'], speed=line.get('speed', spec['speed']), lang='en-us')
         assert sr == SR
         a = np.abs(x)
@@ -84,9 +83,10 @@ def main():
         print(f'{t0:6.2f}-{info[-1]["t1"]:6.2f}  {line["text"]}')
     for a, b in zip(info, info[1:]):
         if a['t1'] > b['t0']:
-            sys.exit(f'lines overlap: "{a["text"]}" ends after "{b["text"]}" starts — speed it up or move STARTS')
-    sf.write(os.path.join(AUDIO, 'vo_dry.wav'), buf / np.abs(buf).max() * .89, SR)
-    json.dump(info, open(os.path.join(AUDIO, 'vo_lines.json'), 'w'), indent=1)
+            sys.exit(f'lines overlap: "{a["text"]}" ends after "{b["text"]}" starts — speed it up or move its start')
+    os.makedirs(out, exist_ok=True)
+    sf.write(os.path.join(out, 'vo_dry.wav'), buf / np.abs(buf).max() * .89, SR)
+    json.dump(info, open(os.path.join(out, 'vo_lines.json'), 'w'), indent=1)
 
 
 if __name__ == '__main__':

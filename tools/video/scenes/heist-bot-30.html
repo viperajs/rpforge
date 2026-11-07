@@ -1,0 +1,631 @@
+<!doctype html>
+<!--
+  RP Forge — "the heist planner", 30 s cut — 1920x1080 @ 60 fps, rendered frame
+  by frame by ../frames.js. Same robot as heist-bot.html (heist-robot.js), but
+  this cut shows the heist actually working: every stage plays in the real
+  recordings (promo/footage/heist/) until the game itself closes it, and the
+  ✓ lands on that frame. No mock-ups: nothing here is drawn to look like the
+  product or the game.
+
+  Honesty rules this cut keeps:
+    - footage that is sped up says so (▶▶ 1.6×); a skipped stretch says so (⏭ +13 s)
+    - the ✓ is placed on the frame where the game closes the stage, not on a guess
+    - on-screen rules are the mini-games' own instruction text
+
+  Cut to the music (heist-bot/audio-30/music.mp3, 127.7 BPM): phrases at 7.49,
+  15.01, 22.52, 30.04 and half-phrases at 11.25, 18.77, 26.28.
+    0.00–2.60  hook       vault iris onto the footage   "This vault heist? RP Forge wrote it."
+    2.60–5.20  server     the QBCore HUD                "Here it is, running on a QBCore server."
+    5.20–7.49  list       the four stages               "Four stages. Watch."
+    7.49–22.52 stages     lockpick, thermite, cash, drop-off — each ✓ on the real close
+    22.52–26.28 payday    "Handed off 3 bag(s) for $13500", cash HUD +$13,500
+    26.28–28.16 cards     heists / jobs / HUDs → QBCore / ESX / Qbox
+    28.16–30.90 end       logo, rpforge.co, final hit 30.04
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+#cam{position:absolute;inset:0;transform-origin:960px 540px}
+.layer{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.88;text-transform:uppercase}
+.grad{background:linear-gradient(120deg,#fed7aa 0%,#fb923c 28%,#f97316 55%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.money{background:linear-gradient(120deg,#ecfccb 0%,#a3e635 35%,#4ade80 70%,#22c55e 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.outline{-webkit-text-stroke:3px #f97316;color:transparent}
+.w{display:inline-block;overflow:hidden;vertical-align:top;padding:.04em .02em .02em;margin:-.04em -.02em -.02em}
+.wi{display:inline-block;will-change:transform}
+.kick{font-family:Outfit;font-weight:800;letter-spacing:.24em;text-transform:uppercase}
+
+/* background */
+#bg{background:radial-gradient(1200px 800px at 30% 45%,#15101a 0%,#0a0a10 55%,#07070b 100%)}
+#bgImg{width:1920px;height:1080px;filter:blur(26px) brightness(.32) saturate(1.3);transform:scale(1.15)}
+#grid{background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);
+  background-size:80px 80px;-webkit-mask-image:radial-gradient(55% 60% at 35% 50%,#000 0%,transparent 100%)}
+#glow{width:1600px;height:1600px;left:-300px;top:-260px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.17) 0%,rgba(239,68,68,.06) 35%,transparent 62%)}
+
+/* footage */
+#foot{overflow:hidden}
+#fimg{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+#footShade{background:linear-gradient(90deg,rgba(7,7,11,.9) 0%,rgba(7,7,11,.6) 30%,rgba(7,7,11,0) 52%),
+  linear-gradient(0deg,rgba(7,7,11,.55) 0%,rgba(7,7,11,0) 28%)}
+#vault{left:0;top:0}
+
+/* tags */
+.tag{display:flex;align-items:center;gap:12px;font-family:Outfit;font-weight:800;font-size:22px;letter-spacing:.2em;color:#f0f0f5;
+  background:rgba(7,7,11,.62);border:2px solid rgba(255,255,255,.12);border-radius:999px;padding:10px 20px;white-space:nowrap}
+.tag i{width:12px;height:12px;border-radius:50%;background:#ef4444;display:block;box-shadow:0 0 12px #ef4444}
+#realTag{right:60px;top:44px}
+#speed{right:60px;top:104px;color:#fdba74;border-color:rgba(249,115,22,.4)}
+#jump{left:50%;top:44px;transform:translateX(-50%);color:#fdba74;border-color:rgba(249,115,22,.45)}
+
+/* list of stages (5.2–7.49) */
+#listHead{left:120px;top:150px;font-size:150px}
+#list{left:120px;top:360px;width:900px}
+.lrow{display:flex;align-items:center;gap:30px;height:118px;border-bottom:2px solid rgba(255,255,255,.07)}
+.lrow .n{font-family:"JetBrains Mono";font-weight:600;font-size:28px;color:#71717a;width:56px}
+.lrow .t{font-family:Outfit;font-weight:900;font-size:76px;letter-spacing:-.03em;text-transform:uppercase}
+.lrow .ck{margin-left:auto;width:62px;height:62px;border-radius:50%;border:4px solid rgba(255,255,255,.18)}
+#watch{left:1340px;top:196px;font-size:30px;padding:12px 24px;color:#0a0a0f;background:linear-gradient(135deg,#fdba74,#f97316);border:0}
+
+/* stages */
+#bars{left:120px;top:84px;display:flex;gap:10px}
+#bars i{display:block;width:150px;height:10px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden;position:relative}
+#bars i b{position:absolute;inset:0;background:linear-gradient(90deg,#22c55e,#a3e635);transform-origin:0 50%;display:block}
+#barsLbl{left:120px;top:44px;font-size:22px;color:#a1a1aa}
+#stage{left:110px;top:250px;width:640px}
+#stageNum{font-size:260px;line-height:.8}
+#stageName{font-size:118px;margin-top:-4px;white-space:nowrap}
+#stageSub{font-size:26px;color:#fdba74;margin-top:14px}
+#rule{margin-top:34px;font-size:30px;line-height:1.35;color:#d4d4d8;font-weight:500;padding-left:22px;border-left:4px solid #f97316;max-width:560px}
+#rule small{display:block;font-family:Outfit;font-weight:800;font-size:18px;letter-spacing:.22em;color:#71717a;margin-bottom:6px}
+#okStamp{left:110px;top:840px;display:flex;align-items:center;gap:18px;padding:16px 34px 16px 22px;border-radius:22px;
+  background:rgba(34,197,94,.14);border:4px solid #22c55e;color:#4ade80;font-family:Outfit;font-weight:900;font-size:62px;letter-spacing:.02em;
+  box-shadow:0 0 50px rgba(34,197,94,.35);transform-origin:0 50%}
+#okStamp svg{flex:none}
+
+/* payday */
+#payday{left:70px;top:620px;font-size:270px;transform-origin:0 100%}
+#paydayEcho{left:70px;top:620px;font-size:270px;transform-origin:0 100%}
+#haul{left:110px;top:430px}
+#haul .a{font-size:130px}
+#haul .b{font-size:210px}
+#haulSub{left:116px;top:860px;font-size:24px;color:#a1a1aa}
+
+/* cards */
+.tcard{width:380px;height:470px;top:300px;perspective:1600px}
+.tin{position:absolute;inset:0;transform-style:preserve-3d}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:36px;
+  background:linear-gradient(180deg,#13131b 0%,#0c0c12 100%);border:2px solid rgba(255,255,255,.09);box-shadow:0 40px 100px rgba(0,0,0,.6);overflow:hidden}
+.face:before{content:"";position:absolute;left:0;right:0;top:0;height:6px;background:linear-gradient(90deg,#f97316,#ef4444)}
+.face .idx{position:absolute;left:34px;top:34px;font-family:"JetBrains Mono";font-weight:600;font-size:22px;color:#71717a}
+.face svg{position:absolute;left:90px;top:80px}
+.face .lbl{position:absolute;left:0;right:0;bottom:46px;text-align:center;font-family:Outfit;font-weight:900;font-size:66px;letter-spacing:-.02em}
+.back{transform:rotateY(180deg)}
+.back img{position:absolute;left:80px;top:70px;width:220px;height:220px;border-radius:36px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+
+/* end */
+#endLock{left:0;top:330px;width:1480px;display:flex;flex-direction:column;align-items:center}
+#endRow{display:flex;align-items:center;gap:40px}
+#endMark{height:150px}
+#endWord{font-size:176px;letter-spacing:-.045em;line-height:1}
+#endUrl{margin-top:44px;display:inline-flex;align-items:center;gap:20px;padding:22px 52px;border-radius:999px;background:linear-gradient(135deg,#f97316,#ef4444);
+  font-family:Outfit;font-weight:800;font-size:62px;color:#fff;box-shadow:0 20px 70px rgba(249,115,22,.45)}
+#endTag{margin-top:40px;font-size:34px;color:#a1a1aa;font-weight:500;letter-spacing:.01em}
+#endTag b{color:#f0f0f5;font-weight:700}
+#shine{left:0;top:0;width:260px;height:1080px;background:linear-gradient(100deg,transparent 0%,rgba(255,255,255,.0) 30%,rgba(255,255,255,.35) 50%,rgba(255,255,255,0) 70%,transparent 100%);mix-blend-mode:overlay}
+
+/* overlays */
+#fx{left:0;top:0}
+#flash{inset:0;background:radial-gradient(70% 70% at 50% 50%,rgba(255,237,213,.95) 0%,rgba(251,146,60,.55) 45%,rgba(249,115,22,0) 80%);mix-blend-mode:screen;pointer-events:none}
+#vig{inset:0;background:radial-gradient(120% 95% at 50% 50%,transparent 55%,rgba(0,0,0,.6) 100%);pointer-events:none}
+#grain{inset:-200px;opacity:.07;mix-blend-mode:overlay;pointer-events:none}
+#slices{inset:0;pointer-events:none}
+</style>
+
+<div id="cam">
+  <div class="layer" id="bg"></div>
+  <img class="abs" id="bgImg" alt="">
+  <div class="layer" id="grid"></div>
+  <div class="abs" id="glow"></div>
+
+  <div class="layer" id="foot"><img id="fimg" alt=""></div>
+  <div class="layer" id="footShade"></div>
+  <svg class="abs" id="vault" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+  <canvas class="abs" id="fx" width="1920" height="1080"></canvas>
+
+  <!-- tags -->
+  <div class="abs tag" id="realTag"><i></i>REAL IN-GAME FOOTAGE · QBCORE</div>
+  <div class="abs tag" id="speed"></div>
+  <div class="abs tag" id="jump"></div>
+
+  <!-- hook + server -->
+  <div class="abs display" id="tA" style="left:120px;top:290px"></div>
+  <div class="abs display" id="tA2" style="left:120px;top:290px"></div>
+  <div class="abs display" id="tS" style="left:120px;top:330px"></div>
+
+  <!-- list -->
+  <div class="abs display" id="listHead"></div>
+  <div class="abs tag" id="watch">▶ WATCH</div>
+  <div class="abs" id="list"></div>
+
+  <!-- stages -->
+  <div class="abs kick" id="barsLbl">VAULT HEIST · <span id="barsN">0</span>/4 CLEARED</div>
+  <div class="abs" id="bars"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></div>
+  <div class="abs" id="stage">
+    <div class="display outline" id="stageNum">01</div>
+    <div class="display" id="stageName"></div>
+    <div class="kick" id="stageSub"></div>
+    <div id="rule"><small>THE GAME SAYS</small><span id="ruleT"></span></div>
+  </div>
+  <div class="abs" id="okStamp"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path id="okTick" d="M4 12.5l5 5L20 6.5"/></svg>CLEARED</div>
+
+  <!-- payday -->
+  <div class="abs display outline" id="paydayEcho">PAYDAY</div>
+  <div class="abs display money" id="payday">PAYDAY</div>
+  <div class="abs display" id="haul"></div>
+  <div class="abs kick" id="haulSub">FROM THE GAME'S OWN NOTIFICATION</div>
+
+  <!-- cards -->
+  <div class="abs tcard" id="card0" style="left:120px"><div class="tin">
+    <div class="face"><span class="idx">01</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#fb923c" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+        <circle class="dr" r="78"/><circle class="dr" r="56"/><circle class="dr" r="16"/>
+        <path class="dr" d="M0 -16V-48M14 8L41 24M-14 8L-41 24"/>
+        <path class="dr" d="M-78 -30h-14M-78 30h-14M78 -30h14M78 30h14"/></svg>
+      <div class="lbl">HEISTS</div></div>
+    <div class="face back"><img src="../../../frontend-react/public/frameworks/qbcore.png" alt=""><div class="lbl">QBCORE</div></div>
+  </div></div>
+  <div class="abs tcard" id="card1" style="left:540px"><div class="tin">
+    <div class="face"><span class="idx">02</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#fb923c" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+        <rect class="dr" x="-82" y="-44" width="164" height="112" rx="18"/><path class="dr" d="M-30 -44v-18a12 12 0 0 1 12-12h36a12 12 0 0 1 12 12v18"/>
+        <path class="dr" d="M-82 2h164"/><rect class="dr" x="-14" y="-8" width="28" height="22" rx="5"/></svg>
+      <div class="lbl">JOBS</div></div>
+    <div class="face back"><img src="../../../frontend-react/public/frameworks/esx.png" alt=""><div class="lbl">ESX</div></div>
+  </div></div>
+  <div class="abs tcard" id="card2" style="left:960px"><div class="tin">
+    <div class="face"><span class="idx">03</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#fb923c" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+        <path class="dr" d="M-70 50A86 86 0 1 1 70 50"/><path class="dr" d="M-54 -2l-12 -6M0 -58v-13M54 -2l12 -6M-38 -42l-9 -9M38 -42l9 -9"/>
+        <path class="dr" id="needle" d="M0 20L38 -26"/><circle class="dr" cy="20" r="10"/></svg>
+      <div class="lbl">HUDS</div></div>
+    <div class="face back"><img src="../../../frontend-react/public/frameworks/qbox.png" alt=""><div class="lbl">QBOX</div></div>
+  </div></div>
+
+  <!-- end -->
+  <div class="abs" id="endLock">
+    <div id="endRow"><img id="endMark" src="../../../promo/logo/mark.png" alt=""><div class="display" id="endWord">RP <span class="grad">FORGE</span></div></div>
+    <div id="endUrl">rpforge.co</div>
+    <div id="endTag">FiveM scripts from a description · <b>QBCore · ESX · Qbox</b></div>
+  </div>
+  <div class="abs" id="shine"></div>
+</div>
+<canvas class="abs" id="slices" width="1920" height="1080"></canvas>
+<div class="abs" id="vig"></div>
+<div class="abs" id="grain"></div>
+<div class="abs" id="flash"></div>
+
+<script src="lib.js"></script>
+<script src="heist-bot-30-data.js"></script>
+<script src="heist-robot.js"></script>
+<script>
+window.SCENE = { width: 1920, height: 1080, duration: 30.9, fps: 60 };
+const D = window.DATA;
+const W = 1920, H = 1080;
+const { kf, impulse, win } = Robot;
+const vis = (el, on, o = 1) => { el.style.display = on ? '' : 'none'; if (on) el.style.opacity = o; };
+const WT = (l, w) => D.lines[l].words[w].t0;
+
+// ---------- the cut, on the music's grid ----------
+const P = { S1: 7.49, S2: 11.25, S3: 15.01, S4: 18.77, PAY: 22.52, HUD: 23.92, OUT: 26.28, END: 28.16, HIT: 30.04 };
+// Each stage: footage segments [from, to) with the source second they start at and the playback rate.
+// ok = the output time of the frame where the game closes the mini-game (checked frame by frame).
+const STAGES = [
+  { t: P.S1, end: P.S2, ok: 11.05, name: 'Lockpick', sub: 'Stage 1 · Entrance', rule: 'Click or space as the needle crosses the gate',
+    segs: [{ a: P.S1, b: 9.55, clip: 'c2', s0: 1.5, rate: 1.6 }, { a: 9.55, b: P.S2, clip: 'c2', s0: 18.35, rate: 1, skip: '+13 s' }], fy: 540 },
+  { t: P.S2, end: P.S3, ok: 14.75, name: 'Thermite', sub: 'Stage 2 · Vault door', rule: 'Space inside the band. Misses heat the torch',
+    segs: [{ a: P.S2, b: P.S3, clip: 'c2', s0: 23.95, rate: 1.07 }], fy: 540 },
+  { t: P.S3, end: P.S4, ok: 18.26, name: 'Bag the cash', sub: 'Stage 3 · Cash tray', rule: 'Click or drag every stack into the bag before time runs out',
+    segs: [{ a: P.S3, b: 18.26, clip: 'c3', s0: 4.2, rate: 2.4 }, { a: 18.26, b: P.S4, clip: 'c3', s0: 12.0, rate: 1 }], fy: 855 },
+  { t: P.S4, end: P.PAY, ok: 22.21, name: 'Drop-off', sub: 'Stage 4 · Fence keypad', rule: 'Memorise the code, then type it',
+    segs: [{ a: P.S4, b: 22.21, clip: 'c4', s0: 8.45, rate: 1.6 }, { a: 22.21, b: P.PAY, clip: 'c4', s0: 13.95, rate: 1 }], fy: 540 },
+];
+
+// ---------- helpers ----------
+function headline(el, rows) {
+  el.innerHTML = rows.map(r => `<div style="font-size:${r.size}px;white-space:nowrap">` +
+    r.words.map(w => `<span class="w"><span class="wi ${w.cls || ''}">${w.text}</span></span>`).join(' ') + '</div>').join('');
+  el._ws = [...el.querySelectorAll('.wi')];
+  el._times = rows.flatMap(r => r.words.map(w => w.t));
+}
+function revealWords(el, t, out = Infinity) {
+  el._ws.forEach((w, i) => {
+    const p = easeOutExpo(prog(t, el._times[i], el._times[i] + .32));
+    const q = easeInCubic(prog(t, out, out + .16));
+    w.style.transform = `translateY(${(1 - p) * 105 - q * 110}%) rotate(${(1 - p) * 6}deg)`;
+    w.style.opacity = p > 0 ? 1 : 0;
+  });
+}
+
+// ---------- footage ----------
+const fimg = $('fimg');
+const RANGES = { c1: [360, 540], c2: [0, 210, 528, 618, 708, 852], c3: [114, 390], c4: [234, 486, 756, 822] };
+function frameUrl(clip, src) {
+  const n = Math.round(src * 30), r = RANGES[clip];
+  let best = null;
+  for (let i = 0; i < r.length; i += 2) {
+    const c = Math.min(r[i + 1] - 1, Math.max(r[i], n));
+    if (best === null || Math.abs(c - n) < Math.abs(best - n)) best = c;
+  }
+  return `../bin/heist-frames/${clip}/${String(best).padStart(6, '0')}.jpg`;
+}
+// Show source point (fx,fy) at screen point (tx,ty), zoom z — never letting the frame's edge show.
+function footage(clip, src, z, fx, fy, tx, ty) {
+  const url = frameUrl(clip, src);
+  if (fimg.dataset.u !== url) { fimg.dataset.u = url; fimg.src = url; }
+  let ox = tx - fx * z, oy = ty - fy * z;
+  ox = Math.min(0, Math.max(W - W * z, ox)); oy = Math.min(0, Math.max(H - H * z, oy));
+  fimg.style.transform = `translate(${ox}px,${oy}px) scale(${z})`;
+}
+
+// ---------- vault-door iris (hook) ----------
+const vault = $('vault');
+vault.innerHTML = '<defs><radialGradient id="vd" cx=".5" cy=".5" r=".5"><stop offset=".0" stop-color="#3a3a46"/><stop offset=".55" stop-color="#25252e"/><stop offset="1" stop-color="#0e0e14"/></radialGradient></defs>' +
+  '<path id="vring" fill="url(#vd)" fill-rule="evenodd"/><g id="vgrooves" fill="none"></g><g id="vbolts"></g>' +
+  '<circle id="vedge" fill="none" stroke="#f97316" stroke-width="6"/><circle id="vedge2" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="2"/>';
+function drawVault(t) {
+  const open = easeInOut(prog(t, .1, .62));
+  const r = lerp(0, 1250, open), R = r + lerp(900, 260, open);
+  const cx = 960, cy = 540, rot = t * 140 + open * 260;
+  $('vring').setAttribute('d', `M${cx - R},${cy}a${R},${R} 0 1,0 ${2 * R},0a${R},${R} 0 1,0 ${-2 * R},0Z` +
+    (r > 0.5 ? `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z` : ''));
+  const e = $('vedge'); e.setAttribute('cx', cx); e.setAttribute('cy', cy); e.setAttribute('r', Math.max(0, r)); e.style.opacity = r > 2 ? 1 : 0;
+  const e2 = $('vedge2'); e2.setAttribute('cx', cx); e2.setAttribute('cy', cy); e2.setAttribute('r', r + 70);
+  let b = '';
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + rot * Math.PI / 180, rr = r + 38, x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    b += `<rect x="${x - 16}" y="${y - 9}" width="32" height="18" rx="5" fill="#3a3a46" transform="rotate(${a * 180 / Math.PI} ${x} ${y})"/>`;
+  }
+  if (r < 40) {
+    const ha = rot * 2.2 * Math.PI / 180;
+    for (let k = 0; k < 3; k++) { const a = ha + k * Math.PI * 2 / 3;
+      b += `<line x1="${cx}" y1="${cy}" x2="${cx + Math.cos(a) * 120}" y2="${cy + Math.sin(a) * 120}" stroke="#4a4a58" stroke-width="22" stroke-linecap="round"/>`; }
+    b += `<circle cx="${cx}" cy="${cy}" r="44" fill="#f97316"/><circle cx="${cx}" cy="${cy}" r="18" fill="#0a0a0f"/>`;
+  }
+  $('vbolts').innerHTML = b;
+  $('vgrooves').innerHTML = [[r + 16, '#0b0b10', 30], [r + 120, 'rgba(255,255,255,.07)', 3], [r + 190, 'rgba(0,0,0,.35)', 10], [r + 290, 'rgba(255,255,255,.05)', 3], [r + 420, 'rgba(0,0,0,.3)', 14]]
+    .map(([rr, c, w]) => `<circle cx="${cx}" cy="${cy}" r="${rr}" stroke="${c}" stroke-width="${w}"/>`).join('');
+  vault.style.opacity = 1 - prog(t, .62, .8);
+}
+
+// ---------- text ----------
+headline($('tA'), [
+  { size: 120, words: [{ text: 'This', t: WT(0, 0) }] },
+  { size: 196, words: [{ text: 'Vault', cls: 'grad', t: WT(0, 1) }] },
+  { size: 196, words: [{ text: 'Heist?', cls: 'grad', t: WT(0, 2) }] }]);
+headline($('tA2'), [
+  { size: 196, words: [{ text: 'RP', cls: 'grad', t: WT(0, 3) }, { text: 'Forge', cls: 'grad', t: WT(0, 5) }] },
+  { size: 150, words: [{ text: 'wrote', t: WT(0, 6) }, { text: 'it.', t: WT(0, 7) }] }]);
+headline($('tS'), [
+  { size: 96, words: [{ text: 'Running', t: WT(1, 3) }, { text: 'on', t: WT(1, 4) }, { text: 'a', t: WT(1, 5) }] },
+  { size: 168, words: [{ text: 'QBCore', cls: 'grad', t: WT(1, 6) }] },
+  { size: 168, words: [{ text: 'server.', cls: 'grad', t: WT(1, 7) }] }]);
+headline($('listHead'), [{ size: 150, words: [{ text: 'Four', t: WT(2, 0) }, { text: 'stages.', cls: 'grad', t: WT(2, 1) }] }]);
+const LIST_T = [5.30, 5.77, 6.24, 6.71];
+$('list').innerHTML = STAGES.map((s, i) => `<div class="lrow"><span class="n">0${i + 1}</span><span class="t">${s.name}</span><span class="ck"></span></div>`).join('');
+const lrows = [...document.querySelectorAll('.lrow')];
+headline($('haul'), [
+  { size: 130, words: [{ text: '3', t: P.HUD + .03 }, { text: 'bags', t: P.HUD + .12 }] },
+  { size: 210, words: [{ text: '$13,500', cls: 'money', t: WT(8, 4) }] }]);
+
+// ---------- grain ----------
+(function () {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), im = g.createImageData(256, 256);
+  for (let i = 0; i < 256 * 256; i++) { const v = Math.floor(hash(i * .713) * 255); im.data.set([v, v, v, 255], i * 4); }
+  g.putImageData(im, 0, 0);
+  $('grain').style.backgroundImage = `url(${c.toDataURL()})`;
+})();
+
+// ---------- the robot ----------
+Robot.mount($('cam'));
+const PIP = [1745, 1060, .46, 0, 300];
+const BOT = [
+  [0.00, [1530, 1900, 1.15, 8, 1400]], [0.12, [1530, 1900, 1.15, 8, 1400]],
+  [0.55, [1530, 1140, 1.15, 0, 1400], easeOutBack], [2.50, [1530, 1140, 1.15, 0, 1400]],
+  [2.80, [1580, 1150, 1.06, 0, 1400], easeOutCubic], [5.05, [1580, 1150, 1.06, 0, 1400]],
+  [5.35, [1560, 1150, 1.04, 0, 1400], easeOutCubic], [7.30, [1560, 1150, 1.04, 0, 1400]],
+  [7.55, PIP, easeOutExpo], [22.42, PIP],
+  [22.62, [1360, 1180, .92, -4, 1400], easeOutBack], [23.84, [1360, 1180, .92, -4, 1400]],
+  [24.10, [1440, 1180, .9, 0, 1400], easeOutCubic], [26.18, [1440, 1180, .9, 0, 1400]],
+  [26.42, [1560, 1150, 1.02, 0, 1400], easeOutCubic], [28.04, [1560, 1150, 1.02, 0, 1400]],
+  [28.32, [1480, 1150, 1.08, 0, 1400], easeOutBack], [31, [1480, 1150, 1.08, 0, 1400]],
+];
+const OKS = STAGES.map(s => s.ok);
+function eyes(t) {
+  if (t < 7.49) return ['open', 'open'];
+  const i = STAGES.findLastIndex(s => t >= s.t);
+  if (t < P.PAY) {
+    if (t >= STAGES[i].ok) return ['happy', 'happy'];
+    return [['lock', 'flame', 'dollar', 'hash'][i], ['lock', 'flame', 'dollar', 'hash'][i]];
+  }
+  if (t < P.OUT) return ['dollar', 'dollar'];
+  if (t < 27.95) return ['open', 'open'];
+  if (t < 28.3) return ['open', 'happy'];   // wink
+  if (t < P.HIT) return ['happy', 'happy'];
+  if (t < 30.5) return ['star', 'star'];
+  return ['happy', 'happy'];
+}
+const renderBot = t => Robot.render(t, {
+  keys: BOT, eyes, mouth: D.mouth, bright: D.bright, fps: D.fps,
+  look: t => kf(t, [[0, [0, 0]], [0.4, [-9, 2]], [2.5, [-9, 2]], [2.7, [6, -7]], [5.0, [6, -7]], [5.3, [-10, 1]], [7.3, [-10, 1]], [7.5, [0, 0]],
+    [26.3, [0, 0]], [26.5, [-10, 2]], [27.9, [-10, 2]], [28.1, [0, 0]], [31, [0, 0]]]),
+  arms: t => {
+    const L = kf(t, [[0, 18], [0.3, 18], [0.55, 96, easeOutBack], [2.4, 96], [2.65, 22], [5.2, 22], [5.45, 84, easeOutBack], [7.3, 84], [7.5, 18],
+      [22.5, 18], [22.66, 160, easeOutBack], [23.84, 160], [24.05, 30], [26.3, 30], [26.5, 70, easeOutBack], [28.0, 70], [28.25, 18], [31, 18]]);
+    const R = kf(t, [[0, -18], [3.7, -18], [3.95, -150, easeOutBack], [5.0, -150], [5.25, -18], [22.5, -18], [22.66, -160, easeOutBack], [23.84, -160],
+      [24.05, -18], [29.8, -18], [30.04, -128, easeOutBack], [31, -128]]);
+    const cheer = win(t, 22.66, 23.84) ? Math.sin((t - 22.66) * 30) * 10 : 0, idle = Math.sin(t * 2.4) * 3;
+    return { L: L + idle + cheer, R: R - idle - cheer };
+  },
+  tilt: [[0, 0], [0.5, -7], [2.4, -7], [2.7, 5], [5.0, 5], [5.3, -4], [7.3, -4], [7.5, 0], [22.6, 8], [23.8, 0], [27.9, -8], [28.3, 0], [30.08, 7, easeOutBack], [31, 5]],
+  blinks: [1.6, 3.3, 6.0, 25.2, 27.2, 30.6], pops: [0.55, 22.62, 28.32], antPops: [.55, 22.62, 28.32, ...OKS], antHit: P.HIT,
+  swaps: [P.S1, P.S2, P.S3, P.S4, ...OKS, P.PAY, P.OUT, 27.95, P.HIT, 30.5],
+  finger: t => win(t, .5, 2.45) || win(t, 5.4, 7.3) || win(t, 26.45, 28.0), thumbFrom: 29.95,
+});
+
+// ---------- particles ----------
+const fx = $('fx').getContext('2d'), slices = $('slices').getContext('2d');
+function bills(t) {
+  if (!win(t, P.PAY, P.HUD)) return;
+  for (let i = 0; i < 46; i++) {
+    const age = t - P.PAY - hash(i * 1.3) * .08; if (age < 0) continue;
+    const a = Math.PI + hash(i * 3.1) * Math.PI * 1.1 - .05, sp = 500 + hash(i * 5.7) * 1100;
+    const x = 640 + Math.cos(a) * sp * age * Math.exp(-age * 1.2) * 1.3, y = 560 + Math.sin(a) * sp * age * Math.exp(-age * 1.2) + 900 * age * age;
+    const r = (hash(i * 9.1) - .5) * 8 + age * (hash(i) * 14 - 7), flip = Math.cos(age * (6 + hash(i * 2) * 8));
+    fx.save(); fx.translate(x, y); fx.rotate(r); fx.scale(1, flip); fx.globalAlpha = 1 - prog(t, P.HUD - .2, P.HUD);
+    fx.fillStyle = '#16a34a'; fx.fillRect(-46, -22, 92, 44); fx.fillStyle = '#4ade80'; fx.fillRect(-40, -16, 80, 32);
+    fx.fillStyle = '#14532d'; fx.font = '900 26px Outfit'; fx.textAlign = 'center'; fx.textBaseline = 'middle'; fx.fillText('$', 0, 1);
+    fx.restore();
+  }
+}
+function sparks(t, t0, dur, x0, y0) {
+  // a short spray when a stage starts and when it clears — never over the mini-game the whole time
+  if (!win(t, t0, t0 + dur + .45)) return;
+  fx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 60; i++) {
+    const born = t0 + hash(i * 7.3 + t0) * dur, age = t - born;
+    if (age < 0 || age > .45) continue;
+    const a = -Math.PI / 2 + (hash(i * 2.9 + t0) - .5) * 2.6, sp = 700 + hash(i * 4.1) * 1300;
+    const x = x0 + (hash(i * 8.8) - .5) * 280 + Math.cos(a) * sp * age, y = y0 + Math.sin(a) * sp * age + 2200 * age * age;
+    const vx = Math.cos(a) * sp, vy = Math.sin(a) * sp + 4400 * age, life = 1 - age / .45;
+    fx.strokeStyle = `rgba(255,${180 + 60 * life | 0},${80 * life | 0},${life})`; fx.lineWidth = 3 + 2 * life;
+    fx.beginPath(); fx.moveTo(x, y); fx.lineTo(x - vx * .016, y - vy * .016); fx.stroke();
+  }
+  fx.globalCompositeOperation = 'source-over';
+}
+function confetti(t, t0) {
+  // green bits off the ✓ stamp
+  if (!win(t, t0, t0 + .7)) return;
+  const age = t - t0;
+  for (let i = 0; i < 26; i++) {
+    const a = -Math.PI * (.1 + hash(i * 3.3 + t0) * .8), sp = 400 + hash(i * 1.7) * 700;
+    const x = 300 + Math.cos(a) * sp * age, y = 880 + Math.sin(a) * sp * age + 1400 * age * age;
+    fx.save(); fx.translate(x, y); fx.rotate(age * (8 + hash(i) * 10));
+    fx.globalAlpha = 1 - age / .7; fx.fillStyle = i % 2 ? '#4ade80' : '#a3e635'; fx.fillRect(-7, -3, 14, 6); fx.restore();
+  }
+}
+function burst(t) {
+  if (!win(t, P.END, 31)) return;
+  const age = t - P.END;
+  fx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 40; i++) {
+    const al = Math.max(0, 1 - age / .5); if (al <= 0) break;
+    const a = (i / 40) * Math.PI * 2 + hash(i) * .2, r0 = 120 + age * 2600, r1 = r0 + 140 + hash(i * 3) * 160;
+    fx.strokeStyle = `rgba(251,146,60,${al * .8})`; fx.lineWidth = 4;
+    fx.beginPath(); fx.moveTo(740 + Math.cos(a) * r0, 470 + Math.sin(a) * r0); fx.lineTo(740 + Math.cos(a) * r1, 470 + Math.sin(a) * r1); fx.stroke();
+  }
+  for (let i = 0; i < 70; i++) {
+    const x = (hash(i * 4.4) * 1920 + t * (20 + hash(i) * 40)) % 1920;
+    const y = 1080 - ((hash(i * 6.6) * 1080 + age * (60 + hash(i * 2) * 140)) % 1180);
+    fx.fillStyle = `rgba(251,146,60,${(.25 + .5 * hash(i * 5)) * prog(t, P.END, P.END + .5)})`;
+    fx.beginPath(); fx.arc(x, y, 1.5 + hash(i * 9) * 3, 0, Math.PI * 2); fx.fill();
+  }
+  fx.globalCompositeOperation = 'source-over';
+}
+const GLITCH = [[2.52, .12], [5.12, .1], [9.55, .12], [26.2, .12]];
+function glitch(t) {
+  slices.clearRect(0, 0, W, H);
+  let g = 0; for (const [a, d] of GLITCH) if (win(t, a, a + d)) g = 1 - (t - a) / d;
+  if (g <= 0) return;
+  const f = Math.floor(t * 60);
+  for (let i = 0; i < 9; i++) {
+    const y = hash(f * 13 + i) * H, h = 8 + hash(f * 7 + i) * 70, dx = (hash(f * 3 + i) - .5) * 160 * g;
+    slices.fillStyle = i % 3 === 0 ? `rgba(239,68,68,${.35 * g})` : i % 3 === 1 ? `rgba(34,211,238,${.25 * g})` : `rgba(255,255,255,${.12 * g})`;
+    slices.fillRect(dx + (i % 2) * 200, y, W * (.4 + hash(i * f) * .6), h);
+  }
+}
+
+// ---------- camera ----------
+const HITS = [[0.62, .5], [P.S1, 1], [11.05, .4], [P.S2, .5], [14.75, .4], [P.S3, .8], [18.26, .4], [P.S4, .5], [22.21, .4], [P.PAY, 1], [P.HUD, .4], [P.OUT, .6], [P.END, .9], [P.HIT, .8]];
+const FLASH = [[P.S1, .55], [P.S2, .3], [P.S3, .45], [P.S4, .3], [P.PAY, .5], [P.END, .55], [P.HIT, .35]];
+
+window.render = function (t) {
+  let sh = 0; for (const [a, k] of HITS) sh += impulse(t, a, 10) * k;
+  let pulse = 0; for (const k of D.kicks) pulse += impulse(t, k, 12);
+  const camZ = 1 + sh * .02 + pulse * .006;
+  $('cam').style.transform = `translate(${noise(t * 40, 1) * 22 * sh}px,${noise(t * 40, 2) * 22 * sh}px) rotate(${noise(t * 30, 3) * .8 * sh}deg) scale(${camZ})`;
+
+  // ----- footage -----
+  let footOn = t < P.OUT, blur = 0, shade = 1, rate = 1, skip = null;
+  if (t < 2.6) {
+    footage('c1', 13.0 + t, kf(t, [[0, 1.0], [2.6, 1.1, easeOutCubic]]), 960, 540, 960, 540);
+    blur = 18 * prog(t, 2.48, 2.6);
+  } else if (t < 5.2) {
+    // the QBCore HUD: push in on it as the line says "QBCore server"
+    const z = kf(t, [[2.6, 1.0], [3.75, 1.0], [4.35, 1.5, easeInOut], [5.2, 1.56]]);
+    footage('c1', Math.min(17.95, 15.6 + (t - 2.6) * .92), z, 1740, 150, 1560, 300);
+    blur = 16 * Math.exp(-(t - 2.6) * 20) + 20 * prog(t, 5.06, 5.2);
+    shade = .85;
+  } else if (t < P.S1) {
+    footage('c2', (t - 5.2) * .6, 1.04, 960, 540, 960, 540);
+    blur = 18; shade = 1;
+  } else if (t < P.PAY) {
+    const s = STAGES.findLast(s => t >= s.t), g = s.segs.findLast(g => t >= g.a), lt = t - g.a;
+    // the cash shot is wider: the bag's money meter must stay clear of the robot's bubble
+    const z = (g.clip === 'c3' ? 1.2 : 1.62) * (1 + .45 * Math.exp(-lt * 14)) + (t - s.t) * .025;
+    footage(g.clip, g.s0 + lt * g.rate, z, 960, s.fy, g.clip === 'c3' ? 1250 : 1270, 560);
+    blur = 14 * Math.exp(-lt * 22);
+    rate = g.rate; if (g.skip && lt < .9) skip = g.skip;
+  } else if (t < P.HUD) {
+    const lt = t - P.PAY;
+    footage('c4', 14.45 + lt, 2.3 * (1 + .4 * Math.exp(-lt * 12)), 1790, 545, 1500, 520);
+    blur = 14 * Math.exp(-lt * 22); shade = .55;
+  } else if (t < P.OUT) {
+    const lt = t - P.HUD;
+    footage('c4', Math.min(26.9, 25.72 + lt), 2.2 * (1 + .4 * Math.exp(-lt * 12)) + lt * .04, 1740, 170, 1560, 380);
+    blur = 14 * Math.exp(-lt * 22) + 26 * prog(t, P.OUT - .12, P.OUT); shade = .55;
+  }
+  vis($('foot'), footOn); vis($('footShade'), footOn, shade);
+  fimg.style.filter = `brightness(1.28) contrast(1.12) saturate(1.2) blur(${blur.toFixed(1)}px)`;
+  vis(vault, t < .8); if (t < .8) drawVault(t);
+  const bgOn = !footOn;
+  vis($('bgImg'), bgOn, .9);
+  if (bgOn) { const u = '../bin/heist-frames/c4/000790.jpg'; if ($('bgImg').dataset.u !== u) { $('bgImg').dataset.u = u; $('bgImg').src = u; } }
+  $('glow').style.transform = `translate(${Math.sin(t * .6) * 60}px,${Math.cos(t * .5) * 40}px)`;
+
+  // ----- tags: real footage, its speed, skipped time -----
+  vis($('realTag'), win(t, 2.6, P.OUT) && !win(t, 5.2, P.S1));
+  // over the QBCore HUD shot the tag moves out of the HUD's corner
+  Object.assign($('realTag').style, t < 5.2 ? { left: '120px', right: 'auto', top: '980px' } : { left: 'auto', right: '60px', top: '44px' });
+  vis($('speed'), win(t, P.S1, P.PAY) && Math.abs(rate - 1) > .01);
+  $('speed').textContent = `▶▶ ${rate.toFixed(rate % 1 ? 1 : 0)}× SPEED`;
+  vis($('jump'), !!skip); if (skip) $('jump').textContent = `⏭ ${skip} LATER`;
+
+  // ----- hook -----
+  vis($('tA'), t < 1.4); if (t < 1.4) revealWords($('tA'), t, 1.12);
+  vis($('tA2'), win(t, 1.1, 2.7)); if (win(t, 1.1, 2.7)) revealWords($('tA2'), t, 2.5);
+  vis($('tS'), win(t, 3.0, 5.3)); if (win(t, 3.0, 5.3)) revealWords($('tS'), t, 5.06);
+
+  // ----- the list of stages -----
+  const lOn = win(t, 5.15, P.S1 + .05);
+  for (const id of ['listHead', 'list', 'watch']) vis($(id), lOn);
+  if (lOn) {
+    const zoom = easeInCubic(prog(t, 7.22, P.S1));
+    revealWords($('listHead'), t, 7.2);
+    lrows.forEach((r, i) => {
+      const p = easeOutExpo(prog(t, LIST_T[i], LIST_T[i] + .3));
+      r.style.opacity = p; r.style.transform = `translateX(${(1 - p) * -80}px)`;
+    });
+    $('list').style.transform = `scale(${1 + zoom * .6})`; $('list').style.transformOrigin = '0 0';
+    $('list').style.filter = `blur(${zoom * 16}px)`; $('list').style.opacity = 1 - zoom;
+    const w = easeOutBack(prog(t, WT(2, 2), WT(2, 2) + .3), 2.2);
+    $('watch').style.transform = `scale(${Math.min(1.2, w) * (1 + .05 * Math.sin(t * 14))})`;
+    $('watch').style.opacity = Math.min(1, w) * (1 - zoom);
+  }
+
+  // ----- stages -----
+  const sOn = win(t, P.S1, P.PAY);
+  for (const id of ['stage', 'bars', 'barsLbl']) vis($(id), sOn);
+  let cleared = 0; for (const s of STAGES) if (t >= s.ok) cleared++;
+  vis($('okStamp'), false);
+  if (sOn) {
+    const i = STAGES.findLastIndex(s => t >= s.t), s = STAGES[i], lt = t - s.t;
+    $('stageNum').textContent = '0' + (i + 1);
+    if ($('stageName')._i !== i) {
+      $('stageName')._i = i;
+      $('stageName').innerHTML = `<span class="w"><span class="wi grad">${s.name}</span></span>`;
+      $('stageSub').textContent = s.sub; $('ruleT').textContent = `“${s.rule}”`;
+      $('stageName').style.fontSize = s.name.length > 9 ? '100px' : '118px';
+    }
+    const p = easeOutExpo(prog(lt, 0, .3));
+    $('stageNum').style.transform = `translateX(${(1 - p) * -60}px) scale(${lerp(1.25, 1, p)})`; $('stageNum').style.opacity = p;
+    $('stageName').querySelector('.wi').style.transform = `translateY(${(1 - p) * 105}%)`;
+    $('stageSub').style.opacity = prog(lt, .08, .2);
+    const rp = easeOutCubic(prog(lt, .25, .55));
+    $('rule').style.opacity = rp; $('rule').style.transform = `translateY(${(1 - rp) * 20}px)`;
+    $('barsN').textContent = cleared;
+    document.querySelectorAll('#bars b').forEach((b, k) => {
+      b.style.transform = `scaleX(${easeOutCubic(prog(t, STAGES[k].ok, STAGES[k].ok + .3))})`;
+    });
+    // ✓ CLEARED on the frame the game closes the stage
+    if (t >= s.ok) {
+      const q = prog(t, s.ok, s.ok + .32);
+      vis($('okStamp'), true);
+      $('okStamp').style.transform = `rotate(-5deg) scale(${lerp(2, 1, Math.min(1, easeOutBack(q, 2.4)))})`;
+      $('okStamp').style.opacity = Math.min(1, q * 4);
+      $('okTick').style.strokeDasharray = 30; $('okTick').style.strokeDashoffset = 30 * (1 - easeOutCubic(prog(t, s.ok + .05, s.ok + .25)));
+    }
+  }
+
+  // ----- payday -----
+  const eOn = win(t, P.PAY, P.HUD + .14);
+  vis($('payday'), eOn); vis($('paydayEcho'), eOn);
+  if (eOn) {
+    const p = easeOutBack(prog(t, P.PAY, P.PAY + .2), 2.4), out = easeInCubic(prog(t, P.HUD - .12, P.HUD + .14));
+    $('payday').style.transform = `rotate(-7deg) scale(${lerp(2.2, 1, Math.min(1, p)) * (1 + out * .3)})`;
+    $('payday').style.opacity = Math.min(1, prog(t, P.PAY, P.PAY + .06) * 3) * (1 - out);
+    const e = prog(t, P.PAY + .08, P.PAY + .6);
+    $('paydayEcho').style.transform = `rotate(-7deg) scale(${1 + e * .35})`; $('paydayEcho').style.opacity = (1 - e) * .8 * (t > P.PAY + .08 ? 1 : 0);
+  }
+  const hOn = win(t, P.HUD, P.OUT);
+  vis($('haul'), hOn); vis($('haulSub'), hOn, prog(t, 24.6, 24.9));
+  if (hOn) revealWords($('haul'), t, P.OUT - .16);
+
+  // ----- cards -----
+  const cardsOn = win(t, P.OUT - .02, P.END + .2);
+  const wordT = [WT(9, 0), WT(9, 1), WT(9, 2)], flipT = [27.30, 27.50, 27.70];
+  for (let i = 0; i < 3; i++) {
+    const c = $('card' + i); vis(c, cardsOn);
+    if (!cardsOn) continue;
+    const p = prog(t, wordT[i] - .04, wordT[i] + .36);
+    const flip = easeOutBack(prog(t, flipT[i] - .03, flipT[i] + .34), 1.6) * 180;
+    const fold = easeInOut(prog(t, P.END - .14, P.END + .2));
+    c.style.transform = `translate(${(610 - (120 + i * 420)) * fold}px,${fold * 120}px) scale(${lerp(1.7, 1, easeOutExpo(p)) * (1 - fold * .7)}) rotate(${(1 - easeOutExpo(p)) * (i - 1) * 8}deg)`;
+    c.style.opacity = Math.min(1, p * 4) * (1 - fold);
+    c.style.filter = `blur(${(1 - easeOutExpo(p)) * 12 + fold * 12}px)`;
+    c.querySelector('.tin').style.transform = `rotateY(${flip}deg)`;
+    c.querySelectorAll('.dr').forEach(d => { d.style.strokeDasharray = 800; d.style.strokeDashoffset = 800 * (1 - easeOutCubic(prog(t, wordT[i] + .05, wordT[i] + .5))); });
+  }
+  if (cardsOn) $('needle').setAttribute('transform', `rotate(${-70 + 120 * easeOutBack(prog(t, wordT[2] + .1, wordT[2] + .6))} 0 20)`);
+
+  // ----- end card -----
+  const iOn = t >= P.END;
+  vis($('endLock'), iOn); vis($('shine'), win(t, P.HIT - .08, P.HIT + .6));
+  if (iOn) {
+    const p = easeOutBack(prog(t, P.END, P.END + .35), 1.7);
+    $('endMark').style.transform = `scale(${lerp(.2, 1, Math.min(1.1, p))}) rotate(${(1 - Math.min(1, p)) * -40}deg)`;
+    $('endMark').style.opacity = prog(t, P.END, P.END + .1);
+    const wp = easeOutExpo(prog(t, P.END + .05, P.END + .45));
+    $('endWord').style.transform = `translateX(${(1 - wp) * 80}px)`; $('endWord').style.opacity = wp;
+    $('endWord').style.letterSpacing = `${lerp(.05, -.045, wp)}em`;
+    const ut = WT(10, 6) - .05, up = easeOutBack(prog(t, ut, ut + .35), 2);
+    $('endUrl').style.transform = `translateY(${(1 - Math.min(1, up)) * 60}px) scale(${lerp(.6, 1, up) * (1 + impulse(t, P.HIT, 9) * .08)})`;
+    $('endUrl').style.opacity = Math.min(1, prog(t, ut, ut + .1) * 2);
+    $('endTag').style.opacity = prog(t, 29.5, 29.85); $('endTag').style.transform = `translateY(${(1 - easeOutCubic(prog(t, 29.5, 29.85))) * 20}px)`;
+    $('endLock').style.transform = `translateY(${-(t - P.END) * 5}px) scale(${1 + (t - P.END) * .01})`;
+    $('shine').style.transform = `translateX(${lerp(-300, 1600, easeInOut(prog(t, P.HIT - .08, P.HIT + .6)))}px) skewX(-18deg)`;
+  }
+
+  // ----- particles, glitch -----
+  fx.clearRect(0, 0, W, H);
+  sparks(t, P.S2, .35, 1270, 560); sparks(t, 14.75, .2, 1270, 560);
+  for (const ok of OKS) confetti(t, ok);
+  bills(t); burst(t); glitch(t);
+
+  renderBot(t);
+
+  let fl = 0; for (const [a, k] of FLASH) fl += impulse(t, a, 26) * k;
+  $('flash').style.opacity = Math.min(.95, fl);
+  const f = Math.floor(t * 30);
+  $('grain').style.transform = `translate(${(hash(f) - .5) * 200}px,${(hash(f + 99) - .5) * 200}px)`;
+
+  const imgs = [fimg, $('bgImg')].filter(i => i.style.display !== 'none' && i.src);
+  return Promise.all([Robot.ready, ...imgs.map(i => i.decode().catch(() => {}))]);
+};
+render(0);
+</script>

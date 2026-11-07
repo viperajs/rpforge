@@ -1,0 +1,64 @@
+{
+ "voice": "am_fenrir",
+ "speed": 1.08,
+ "lines": [
+  {
+   "text": "This vault heist? R P Forge wrote it.",
+   "speed": 1.05
+  },
+  {
+   "text": "Here it is, running on a QBCore server.",
+   "speed": 1.08
+  },
+  {
+   "text": "Four stages. Watch.",
+   "speed": 1.0
+  },
+  {
+   "text": "Stage one: pick the lock. Hit each pin on the gate.",
+   "speed": 1.1
+  },
+  {
+   "text": "Stage two: thermite. Every miss heats the torch.",
+   "speed": 1.1
+  },
+  {
+   "text": "Stage three: bag the cash before time runs out.",
+   "speed": 1.1
+  },
+  {
+   "text": "Stage four: memorise the fence's code, then punch it in.",
+   "speed": 1.1
+  },
+  {
+   "text": "Payday!",
+   "speed": 1.0
+  },
+  {
+   "text": "Three bags handed off. Thirteen and a half grand.",
+   "speed": 1.08
+  },
+  {
+   "text": "Heists, jobs, huds.",
+   "speed": 1.2
+  },
+  {
+   "text": "Describe yours at R P Forge dot co.",
+   "speed": 1.08
+  }
+ ],
+ "starts": [
+  0.25,
+  2.7,
+  5.3,
+  7.52,
+  11.28,
+  15.04,
+  18.8,
+  22.52,
+  23.35,
+  26.3,
+  27.55
+ ],
+ "duration": 30.9
+}
