@@ -139,7 +139,7 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
 
 /* ---------- overlays ---------- */
 #fx{left:0;top:0}
-#flash{inset:0;background:#fff7ed;mix-blend-mode:screen;pointer-events:none}
+#flash{inset:0;background:radial-gradient(70% 70% at 50% 50%,rgba(255,237,213,.95) 0%,rgba(251,146,60,.55) 45%,rgba(249,115,22,0) 80%);mix-blend-mode:screen;pointer-events:none}
 #vig{inset:0;background:radial-gradient(120% 95% at 50% 50%,transparent 55%,rgba(0,0,0,.6) 100%);pointer-events:none}
 #grain{inset:-200px;opacity:.07;mix-blend-mode:overlay;pointer-events:none}
 #slices{inset:0;pointer-events:none}
@@ -699,7 +699,7 @@ function renderBot(t) {
 function bills(t) {
   // payday: bills burst out of the HUD panel and flutter down
   const t0 = 8.30;
-  if (!win(t, t0, 9.6)) return;
+  if (!win(t, t0, 9.02)) return;
   for (let i = 0; i < 46; i++) {
     const a = Math.PI + hash(i * 3.1) * Math.PI * 1.1 - .05, sp = 500 + hash(i * 5.7) * 1100;
     const age = t - t0 - hash(i * 1.3) * .08; if (age < 0) continue;
@@ -709,7 +709,7 @@ function bills(t) {
     const r = (hash(i * 9.1) - .5) * 8 + age * (hash(i) * 14 - 7);
     const flip = Math.cos(age * (6 + hash(i * 2) * 8));
     fx.save(); fx.translate(x, y); fx.rotate(r); fx.scale(1, flip);
-    fx.globalAlpha = 1 - prog(t, 9.2, 9.6);
+    fx.globalAlpha = 1 - prog(t, 8.86, 9.02);
     fx.fillStyle = '#16a34a'; fx.fillRect(-46, -22, 92, 44);
     fx.fillStyle = '#4ade80'; fx.fillRect(-40, -16, 80, 32);
     fx.fillStyle = '#14532d'; fx.font = '900 26px Outfit'; fx.textAlign = 'center'; fx.textBaseline = 'middle'; fx.fillText('$', 0, 1);
@@ -771,7 +771,7 @@ function glitch(t) {
 
 // ---------- camera ----------
 const HITS = [[0.62, .5], [5.10, 1], [5.84, .55], [6.52, .55], [6.80, .35], [7.00, .35], [7.40, .55], [8.30, 1], [8.90, .7], [10.20, .3], [12.40, 1], [13.0, .3], [13.70, .8]];
-const FLASH = [[5.10, .9], [5.84, .45], [6.52, .45], [7.40, .45], [8.30, .8], [12.40, .9], [13.70, .5]];
+const FLASH = [[5.10, .55], [5.84, .3], [6.52, .3], [7.40, .3], [8.30, .45], [12.40, .55], [13.70, .35]];
 
 window.render = function (t) {
   T = t;
@@ -974,7 +974,7 @@ window.render = function (t) {
   renderBot(t);
 
   // ----- overlays -----
-  let fl = 0; for (const [a, k] of FLASH) fl += impulse(t, a, 18) * k;
+  let fl = 0; for (const [a, k] of FLASH) fl += impulse(t, a, 26) * k;
   $('flash').style.opacity = Math.min(.95, fl + (1 - prog(t, 0, .12)) * 0);
   const f = Math.floor(t * 30);
   $('grain').style.transform = `translate(${(hash(f) - .5) * 200}px,${(hash(f + 99) - .5) * 200}px)`;
