@@ -66,6 +66,34 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`.
 
+## Обирът с робота (`scenes/heist-bot.html`, `heist-bot/`)
+
+15 s, 1920x1080 @ 60 fps → `promo/rpforge-heist-bot.mp4`. Робот-обирджия
+(шапка, маска на очите, екран вместо лице) разказва над истинските записи от
+сървъра (`promo/footage/heist/`) как RP Forge е написал обира: шперц → термит →
+парите в чантата → предаване → касата скача на $18,500. Устата му следва гласа:
+`data.py` мери силата и „яркостта“ на гласа за всеки кадър.
+
+```bash
+tools/video/heist-bot/build.sh        # кадри от записите, данни, звук, mp4
+```
+
+| Файл | Какво е |
+|---|---|
+| `heist-bot/audio/music.mp3` | ElevenLabs Music v2.5, 15 s; монтажът е по ударите му (5.10, 8.30, 8.90, 12.40, 13.70) |
+| `heist-bot/audio/sfx_*.mp3` | ElevenLabs Sound Effects: ключалка, термит, каса |
+| `heist-bot/audio/vo_dry.wav` | гласът, Kokoro `am_fenrir` (локален модел); всяка реплика ляга на удар (`tts/voice.py`) |
+| `heist-bot/audio/vo_lines.json` | репликите и думите с времената им; надписите тръгват от тях |
+
+**Гласът не е ElevenLabs.** На 2026-11-07 ElevenLabs отказа говора за акаунта
+(„Free Tier access has been disabled… unusual activity“); музиката и звуците
+минаха. Смяна на гласа: нов `vo_dry.wav` (24 kHz моно) с репликите в същите
+моменти (`STARTS` в `tts/voice.py`), после `build.sh`. Нов текст: `tts/lines.json`
+и `tts/voice.py` (как се инсталира Kokoro пише в началото му).
+
+Рендерът минава с `--jpeg`: при 1920x1080 PNG кодирането на screenshot-а е
+~850 ms на кадър, JPEG q95 ~100 ms — 900 кадъра за ~3 минути вместо ~15.
+
 ## Как е устроено
 
 - `card.js` рендерира картите като PNG през **Chromium**, не през ffmpeg.

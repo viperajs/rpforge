@@ -1,0 +1,54 @@
+{
+ "voice": "am_fenrir",
+ "speed": 1.08,
+ "lines": [
+  {
+   "text": "This vault heist?",
+   "speed": 1.05
+  },
+  {
+   "text": "I didn't code it.",
+   "speed": 1.05
+  },
+  {
+   "text": "I described it... and R P Forge built it.",
+   "speed": 1.08
+  },
+  {
+   "text": "Lockpick!",
+   "speed": 1.1
+  },
+  {
+   "text": "Thermite!",
+   "speed": 1.1
+  },
+  {
+   "text": "Bag the cash!",
+   "speed": 1.1
+  },
+  {
+   "text": "Drop off.",
+   "speed": 1.1
+  },
+  {
+   "text": "Payday!",
+   "speed": 1.0
+  },
+  {
+   "text": "Heists, jobs, huds.",
+   "speed": 1.2
+  },
+  {
+   "text": "QBCore, E S X, Qbox.",
+   "speed": 1.3
+  },
+  {
+   "text": "Just describe it.",
+   "speed": 1.1
+  },
+  {
+   "text": "R P Forge dot co.",
+   "speed": 1.05
+  }
+ ]
+}

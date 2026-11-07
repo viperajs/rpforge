@@ -14,6 +14,12 @@
  *   node frames.js <сцена.html> <изход.mp4>          пълното видео
  *   node frames.js <сцена.html> <изход.png> --still 1.2   един кадър (за преглед)
  *   ... --no-audio                                    без звук
+ *   ... --audio <файл>                                готов звук (напр. смесен с глас)
+ *                                                     вместо синтезирания от window.SFX
+ *   ... --jpeg                                        кадрите като JPEG q95, не PNG: при
+ *                                                     1920x1080 PNG кодирането е ~850 ms
+ *                                                     на кадър, JPEG ~100 ms; разлика в
+ *                                                     H.264 4:2:0 изхода не се вижда
  */
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -29,7 +35,9 @@ const FF = path.join(__dirname, 'bin', 'ffmpeg');
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1] ?? ''; };
 const still = flag('--still');
+const audioFile = flag('--audio');
 const noAudio = args.includes('--no-audio') && args.splice(args.indexOf('--no-audio'), 1);
+const jpeg = args.includes('--jpeg') && args.splice(args.indexOf('--jpeg'), 1);
 const [scenePath, out] = args;
 if (!scenePath || !out) {
   console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio]');
@@ -67,10 +75,12 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   const { fps, duration } = scene;
   const total = Math.round(duration * fps);
   const ffArgs = ['-y', '-hide_banner', '-loglevel', 'error',
-    '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
+    '-f', 'image2pipe', '-framerate', String(fps), ...(jpeg ? ['-c:v', 'mjpeg'] : []), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
-  if (sfx && !noAudio) {
+  if (audioFile && !noAudio) {
+    ffArgs.push('-i', audioFile, '-c:a', 'aac', '-b:a', '256k');
+  } else if (sfx && !noAudio) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
     fs.writeFileSync(wav, synth(sfx, duration));
     ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
@@ -83,7 +93,7 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   const t0 = Date.now();
   for (let i = 0; i < total; i++) {
     await page.evaluate(t => window.render(t), i / fps);
-    const buf = await page.screenshot({ type: 'png' });
+    const buf = await page.screenshot(jpeg ? { type: 'jpeg', quality: 95 } : { type: 'png' });
     if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
     if (i % fps === 0) process.stdout.write(`\r${i}/${total} кадъра`);
   }
