@@ -11,7 +11,7 @@
   Timeline (s) — cut to the music's hits (drop 5.10, hit 8.30, drop 8.90,
   drop 12.40, last hit 13.70) and to the voice lines:
     0.00–1.25  A  vault-door iris opens on the footage   "This vault heist?"
-    1.25–2.35  B  a wall of Lua, struck out              "I didn't code it."
+    1.25–2.35  B  a wall of Lua, struck out line by line "I didn't code it."
     2.35–5.10  C  the ScriptForge composer, files build  "I described it… and RP Forge built it."
     5.10–8.30  D  four stages, punched into the footage  "Lockpick! Thermite! Bag the cash! Drop off."
     8.30–8.90  E  the cash HUD ticks to $18,500          "Payday!"
@@ -58,7 +58,8 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
 #codeBody{position:absolute;left:120px;top:0;font-size:25px;line-height:1.62;white-space:pre;color:#4a4a58;opacity:.75}
 #codeShade{left:0;top:280px;width:1100px;height:520px;background:radial-gradient(50% 50% at 40% 50%,rgba(7,7,11,.92) 0%,rgba(7,7,11,.6) 55%,transparent 100%)}
 #codeBody .k{color:#9d4b2a}#codeBody .s{color:#4f6b2a}#codeBody .f{color:#3c5d8f}#codeBody .c{color:#34343f}
-#strike{height:26px;border-radius:13px;background:linear-gradient(90deg,#ef4444,#f97316);transform-origin:0 50%;box-shadow:0 0 40px rgba(239,68,68,.7)}
+/* the hand-written Lua gets struck out line by line — never the headline */
+.cs{position:absolute;height:4px;border-radius:2px;background:#ef4444;transform-origin:0 50%;box-shadow:0 0 12px rgba(239,68,68,.8)}
 
 /* ---------- C / H: composer + files ---------- */
 .card{background:linear-gradient(180deg,#121219 0%,#0c0c12 100%);border:2px solid rgba(255,255,255,.08);border-radius:34px;box-shadow:0 40px 120px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.05)}
@@ -222,7 +223,6 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
   <!-- headlines -->
   <div class="abs display" id="tA" style="left:120px;top:300px"></div>
   <div class="abs display" id="tB" style="left:120px;top:340px"></div>
-  <div class="abs" id="strike"></div>
   <div class="abs display" id="tC" style="left:132px;top:120px;font-size:84px"></div>
   <div class="abs display" id="hHead"></div>
 
@@ -500,6 +500,7 @@ RegisterNUICallback('minigameResult', function(data, cb)
     end
     cb('ok')
 end)`;
+const CODE_LH = 25 * 1.62, codeY = t => -(t - 1.22) * 520 - 40;
 (function buildCode() {
   const hl = l => esc(l)
     .replace(/(--.*)$/, '<span class="c">$1</span>')
@@ -507,7 +508,11 @@ end)`;
     .replace(/\b(local|function|end|if|then|return|while|do|true|false|not|and)\b/g, '<span class="k">$1</span>')
     .replace(/\b([A-Z][A-Za-z0-9]+)(?=\()/g, '<span class="f">$1</span>');
   const lines = LUA.split('\n');
-  $('codeBody').innerHTML = [...lines, ...lines].map(hl).join('\n');
+  const all = [...lines, ...lines];
+  $('codeBody').innerHTML = all.map(hl).join('\n') + all.map((l, i) => {
+    const ind = l.length - l.trimStart().length, len = l.trimEnd().length - ind;
+    return len > 0 ? `<i class="cs" data-i="${i}" style="left:${ind}ch;width:${len}ch;top:${i * CODE_LH + CODE_LH / 2 - 2}px"></i>` : '';
+  }).join('');
 })();
 
 // ---------- C: composer + files ----------
@@ -821,16 +826,17 @@ window.render = function (t) {
   const bOn = win(t, 1.22, 2.5);
   vis($('codeWall'), bOn, 1 - prog(t, 2.32, 2.5));
   if (bOn) {
-    $('codeBody').style.transform = `translateY(${-(t - 1.22) * 520 - 40}px)`;
+    $('codeBody').style.transform = `translateY(${codeY(t)}px)`;
+    $('codeBody').style.opacity = .75 - .35 * prog(t, 2.05, 2.3);
+    // struck top to bottom as they sit on screen when the word "code" lands
+    document.querySelectorAll('.cs').forEach(c => {
+      const sy = +c.dataset.i * CODE_LH + codeY(1.96);
+      const a = 1.96 + clamp(sy / 1080) * .24;
+      c.style.transform = `scaleX(${easeOutCubic(prog(t, a, a + .12))})`;
+    });
     $('codeWall').style.filter = `blur(${prog(t, 2.32, 2.5) * 16}px)`;
   }
   vis($('tB'), win(t, 1.22, 2.5)); if (win(t, 1.22, 2.5)) revealWords($('tB'), t, 2.3);
-  const sOn = win(t, 1.95, 2.46);
-  vis($('strike'), sOn);
-  if (sOn) {
-    const p = easeOutExpo(prog(t, 1.98, 2.16));
-    style($('strike'), { left: '110px', top: '640px', width: '760px', transform: `rotate(-4deg) scaleX(${p})`, opacity: 1 - prog(t, 2.3, 2.46) });
-  }
 
   // ----- C: composer, files -----
   const cOn = win(t, 2.32, 5.25);
