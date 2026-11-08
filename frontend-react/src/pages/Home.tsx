@@ -253,9 +253,9 @@ export default function Home() {
                     {pack ? formatPrice(pack.amount_cents, pack.currency) : '—'}
                   </div>
                   <div className="mt-1 text-sm text-subtle">
-                    {pack ? `${pack.credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.credits), pack.currency)} per credit` : ' '}
+                    {pack ? `${pack.total_credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.total_credits), pack.currency)} per credit` : ' '}
                   </div>
-                  {pack && catalog && <div className="mt-1 text-sm text-subtle">{generationsText(pack.credits, catalog.tiers)}</div>}
+                  {pack && catalog && <div className="mt-1 text-sm text-subtle">{generationsText(pack.total_credits, catalog.tiers)}</div>}
                 </Link>
               );
             })}

@@ -9,11 +9,17 @@ const PLAN = () => ({
   min_credits: 20, max_credits: 40, step: 10, carry_over_pct: 50, currency: 'eur',
   options: [20, 30, 40].map((c) => ({ credits: c, amount_cents: c * 35, cents_per_credit: 35 })),
 });
+const BLACK_FRIDAY = {
+  status: 'off', active: false, starts_at: '2026-11-26T22:00:00Z', ends_at: '2026-11-30T22:00:00Z',
+  bonus: { starter: 2, builder: 10 },
+};
 const valid = () => ({
   ...Object.fromEntries(['starter', 'builder'].map(key => [key, {
-    credits: 10, amount_cents: 500, regular_cents: 500, launch_cents: null, discount_pct: null, currency: 'EUR', label: key,
+    credits: 10, bonus_credits: 0, total_credits: 10, promo: null,
+    amount_cents: 500, regular_cents: 500, launch_cents: null, discount_pct: null, currency: 'EUR', label: key,
   }])),
   promo: { ...PROMO },
+  black_friday: structuredClone(BLACK_FRIDAY),
   subscription: PLAN(),
   tiers: { standard: { label: 'Standard', credits: 1 }, advanced: { label: 'Advanced', credits: 4 }, pro: { label: 'RPForge 2.0', credits: 8 } },
 });
@@ -23,7 +29,7 @@ const valid = () => ({
 function catalogAt(promoActive) {
   const data = valid();
   data.starter = {
-    credits: 10, regular_cents: 499, currency: 'eur', label: 'Starter — 10 credits',
+    credits: 10, bonus_credits: 0, total_credits: 10, promo: null, regular_cents: 499, currency: 'eur', label: 'Starter — 10 credits',
     amount_cents: promoActive ? 349 : 499,
     launch_cents: promoActive ? 349 : null,
     discount_pct: promoActive ? 30 : null,
@@ -116,6 +122,13 @@ test('any price the API quotes differently replaces the build-time catalog', () 
     label: (c) => { c.builder.label = 'Builder — 60 credits'; },
     promo: (c) => { c.promo.active = true; },
     deadline: (c) => { c.promo.ends_at = '2026-12-01T00:00:00Z'; },
+    blackFriday: (c) => {
+      c.black_friday.status = 'live'; c.black_friday.active = true;
+      c.starter.bonus_credits = 2; c.starter.total_credits = 12; c.starter.promo = 'black_friday_2026';
+      c.builder.bonus_credits = 10; c.builder.total_credits = 60; c.builder.promo = 'black_friday_2026';
+    },
+    blackFridayScheduled: (c) => { c.black_friday.status = 'scheduled'; },
+    blackFridayWindow: (c) => { c.black_friday.ends_at = '2026-12-02T00:00:00Z'; },
   };
   for (const [what, change] of Object.entries(changes)) {
     const fresh = apiAnswer(END + 1000);

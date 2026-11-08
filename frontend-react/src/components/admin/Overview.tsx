@@ -62,6 +62,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
           </div>
         </div>
         <Cards p={p} fx={data.usd_to_eur} />
+        <BlackFriday bf={data.black_friday} />
       </section>
 
       <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
@@ -90,6 +91,46 @@ function Kpi({ label, hint, value, sub }: { label: string; hint: string; value: 
       <div className="kpi-label">{label} <Hint text={hint} /></div>
       <div className="kpi-value">{value}</div>
       <div className="kpi-sub">{sub}</div>
+    </div>
+  );
+}
+
+const BF_STATUS: Record<OverviewData['black_friday']['status'], { label: string; pill: string }> = {
+  off: { label: 'Off', pill: '' },
+  scheduled: { label: 'Scheduled', pill: 'is-warn' },
+  live: { label: 'Live', pill: 'is-ok' },
+  ended: { label: 'Ended', pill: '' },
+};
+
+const sofia = (iso: string) => new Date(iso).toLocaleString('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Sofia',
+});
+
+/** The Black Friday promo: bonus credits on the packs, same prices. Status
+ * on the server's clock; counts over all time, paid checkouts only. */
+function BlackFriday({ bf }: { bf: OverviewData['black_friday'] }) {
+  const status = BF_STATUS[bf.status];
+  const bonus = Object.entries(bf.bonus).map(([pack, n]) => `${pack} +${n}`).join(', ');
+  return (
+    <div className="panel mt-3" aria-labelledby="bf-title">
+      <div className="panel-head">
+        <h3 id="bf-title" className="panel-title">
+          Black Friday
+          <Hint text={`Bonus credits on the one-time packs at the same prices (${bonus}). Off until BLACK_FRIDAY_ENABLED is set on the server; then scheduled before the window, live in it, ended after. Purchases and bonus credits count every paid checkout made under the promo, all time — a checkout opened in the window and paid after it counts too.`} />
+        </h3>
+        <span className={`status-pill ${status.pill}`}>{status.label}</span>
+      </div>
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-3 p-4">
+        <Kpi label="Window" value={`${sofia(bf.starts_at)} – ${sofia(bf.ends_at)}`}
+             hint="The promo's window in Bulgarian time (Europe/Sofia), as the server has it. The end is the first moment without the bonus."
+             sub={bf.enabled ? 'Flag on' : 'Flag off (BLACK_FRIDAY_ENABLED)'} />
+        <Kpi label="Black Friday purchases" value={num(bf.purchases)}
+             hint="Paid pack checkouts made while the promo was live, all time. Pending or unpaid checkouts are not counted."
+             sub="Paid packs with a bonus" />
+        <Kpi label="Bonus credits granted" value={num(bf.bonus_credits)}
+             hint="Black Friday bonus credits granted on those purchases, all time. The new-buyer bonus is not in this number."
+             sub={bonus} />
+      </div>
     </div>
   );
 }
