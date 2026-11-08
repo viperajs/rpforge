@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator, model_validator
-from sqlalchemy import case, or_, text
+from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
 logger = logging.getLogger("rpforge")
@@ -622,6 +622,9 @@ class PurchaseRequest(BaseModel):
     refund_policy_version: str = Field(default="", max_length=40)
     amount: int = Field(default=0, ge=0)
     credits: int = Field(default=0, ge=0)
+    # The pack promo's bonus the page showed (0 when none): a page opened
+    # before a promo started or after it ended sends the wrong one → 409.
+    bonus_credits: int = Field(default=0, ge=0)
     currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
@@ -3753,6 +3756,8 @@ async def purchase_status(
         "granted": purchase.granted_at is not None,
         "credits": purchase.credits_purchased,
         "bonus_credits": purchase.bonus_credits or 0,
+        "promo": purchase.promo,
+        "promo_bonus_credits": purchase.promo_bonus_credits or 0,
     }
 
 
@@ -3789,13 +3794,21 @@ async def credits_purchase(
     # The server decides launch vs regular. A page loaded before the deadline and
     # submitted after it sends the stale launch amount and gets a 409 here.
     amount = current_price_cents(req.pack)
-    if req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]:
+    # The pack promo (Black Friday bonus credits) is decided here too, on the
+    # server's clock: the page sends the bonus it showed and a stale one is
+    # the same 409 as a stale price.
+    bonus = pricing.pack_bonus_credits(req.pack)
+    promo = pricing.pack_promo_id(req.pack)
+    if (req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]
+            or req.bonus_credits != bonus):
         raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
     # Purchase.amount is the locked price: the checkout session charges it and
     # the webhook verifies against it, even if the promo ends before payment.
+    # promo / promo_bonus_credits lock the bonus the same way.
     purchase = Purchase(
         id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
         credits_purchased=pack["credits"], amount=amount, currency=CURRENCY,
+        promo=promo, promo_bonus_credits=bonus,
         terms_accepted=True, terms_version=TERMS_VERSION,
         refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
         accepted_at=datetime.utcnow(),
@@ -3806,6 +3819,7 @@ async def credits_purchase(
         session = await create_credit_checkout(
             pack=req.pack, amount_cents=amount, user_email=current_user.email, user_id=current_user.id,
             success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
+            bonus_credits=bonus, promo=promo,
         )
         # Only attach the session: a fast webhook may already have fulfilled it.
         purchase.stripe_session_id = session["id"]
@@ -3883,10 +3897,15 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     try:
         user_id = int(meta.get("user_id", ""))
         credits = int(meta.get("credits", ""))
+        # The pack promo's bonus, as the checkout wrote it (0 / absent before
+        # Black Friday): what the buyer was shown, granted whatever the promo's
+        # state is when the payment lands.
+        promo_bonus = int(meta.get("bonus_credits") or 0)
     except (TypeError, ValueError):
         return False
-    if credits <= 0:
+    if credits <= 0 or promo_bonus < 0:
         return False
+    promo = meta.get("promo") or None
 
     user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
@@ -3903,6 +3922,8 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     if purchase:
         if (purchase.user_id != user_id or purchase.pack != meta.get("pack")
                 or purchase.credits_purchased != credits
+                or (purchase.promo_bonus_credits or 0) != promo_bonus
+                or (purchase.promo or None) != promo
                 or purchase.stripe_session_id not in (None, session_id)):
             raise RuntimeError("Checkout metadata does not match purchase")
         expected_amounts, expected_currency = (purchase.amount,), purchase.currency
@@ -3921,6 +3942,7 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         purchase = Purchase(
             id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
             credits_purchased=credits, amount=session_obj["amount_total"], currency=expected_currency,
+            promo=promo, promo_bonus_credits=promo_bonus,
         )
         db.add(purchase)
     purchase.stripe_session_id = session_id
@@ -3944,7 +3966,9 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         if not claimed:
             db.rollback()
             return False
-        bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
+        # Both bonuses are ordinary pack credits (they never expire): the
+        # new-buyer one (launch_bonuses, unchanged) and the pack promo's.
+        bonus = _maybe_launch_bonus(db, user, event_id, purchase.id) + promo_bonus
         purchase.bonus_credits = bonus
         purchase.credits_granted = credits + bonus
         db.query(User).filter_by(id=user_id).update(
@@ -5411,12 +5435,29 @@ async def admin_overview(
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     since = min(today - timedelta(days=days - 1), now - timedelta(days=30))
     users = db.query(User.created_at, User.is_admin).filter(User.created_at >= since).all()
-    return admin_metrics.overview(
+    out = admin_metrics.overview(
         _paid_purchase_facts(db, since), _generation_facts(db, since),
         [(u.created_at, bool(u.is_admin)) for u in users], now, days=days,
         plan_type=chat_store.PLAN_GENERATION_TYPE,
         plan_ceiling_usd=usage_cost_usd(PLAN_MODEL, {"output_tokens": PLAN_MAX_TOKENS}),
     )
+    out["black_friday"] = _black_friday_summary(db)
+    return out
+
+
+def _black_friday_summary(db: Session) -> dict:
+    """The Black Friday block of the admin overview: the promo's state on the
+    server's clock (off / scheduled / live / ended, pricing.black_friday_status)
+    and, over all time, the paid packs bought under it and the bonus credits
+    they granted."""
+    paid, bonus = db.query(func.count(Purchase.id), func.coalesce(func.sum(Purchase.promo_bonus_credits), 0)).filter(
+        Purchase.promo == pricing.BLACK_FRIDAY_PROMO_ID, Purchase.payment_status == "paid").one()
+    return {
+        **pricing.black_friday_catalog(datetime.now(timezone.utc)),
+        "enabled": pricing.black_friday_enabled(),
+        "purchases": int(paid or 0),
+        "bonus_credits": int(bonus or 0),
+    }
 
 
 def _user_id_query(needle: str) -> Optional[int]:
@@ -5560,6 +5601,8 @@ async def admin_payments(
             "pack_label": _pack_label(p.pack, p.credits_purchased),
             "credits_purchased": p.credits_purchased,
             "bonus_credits": p.bonus_credits or 0,
+            "promo": p.promo,
+            "promo_bonus_credits": p.promo_bonus_credits or 0,
             "credits_granted": p.credits_granted or 0,
             "amount_eur": round((paid_cents or 0) / 100, 2),
             "currency": (p.paid_currency or p.currency or "").upper(),

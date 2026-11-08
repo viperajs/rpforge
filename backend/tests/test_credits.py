@@ -386,7 +386,8 @@ class LaunchBonusTest(unittest.TestCase):
             client = TestClient(main.app)
             res = client.get("/credits/purchase-status", params={"session_id": "cs_evt_st"})
             self.assertEqual(res.status_code, 200, res.text)
-            self.assertEqual(res.json(), {"granted": True, "credits": 10, "bonus_credits": 3})
+            self.assertEqual(res.json(), {"granted": True, "credits": 10, "bonus_credits": 3,
+                                      "promo": None, "promo_bonus_credits": 0})
             current["user"] = other                     # someone else's session id
             res = client.get("/credits/purchase-status", params={"session_id": "cs_evt_st"})
             self.assertEqual(res.status_code, 404)

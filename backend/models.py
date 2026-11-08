@@ -113,8 +113,16 @@ class Purchase(Base):
     purchased_at = Column(DateTime, nullable=True)  # successful Stripe event time
     granted_at = Column(DateTime, nullable=True)
     credits_granted = Column(Integer, default=0, nullable=False)  # includes bonus
-    bonus_credits = Column(Integer, default=0, nullable=False)
+    bonus_credits = Column(Integer, default=0, nullable=False)     # every bonus: new-buyer + promo
     payment_status = Column(String, default="pending", nullable=False)
+    # A pack promo decided when the checkout was created (pricing.pack_promo_id,
+    # e.g. "black_friday_2026") and the bonus credits it promised — part of
+    # bonus_credits once granted. Written before Stripe is contacted, so a
+    # checkout opened in the window and paid after it still gets what it
+    # showed (the webhook reads the same figures back from the session's
+    # metadata and checks them against this row). Added by _migrate_pack_promos.
+    promo = Column(String, nullable=True)
+    promo_bonus_credits = Column(Integer, default=0, nullable=False)
     # A paid subscription invoice is a Purchase too (pack "subscription"), so
     # revenue, profit and the Payments list need nothing new. Unique: an
     # invoice grants once whatever events refer to it (_migrate_subscriptions).
@@ -621,6 +629,7 @@ def create_tables():
     _migrate_resend_contacts(engine)
     _migrate_subscriptions(engine)
     _migrate_lifecycle_emails(engine)
+    _migrate_pack_promos(engine)
     _migrate_generation_versions(engine)
 
 
@@ -752,6 +761,22 @@ def _migrate_generation_images(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0"))
+
+
+def _migrate_pack_promos(target_engine):
+    """Additive migration (2026-11-08) for the Black Friday bonus:
+    purchases.promo and purchases.promo_bonus_credits, only if absent."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "purchases" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("purchases")]
+    with target_engine.begin() as conn:
+        if "promo" not in columns:
+            conn.execute(text("ALTER TABLE purchases ADD COLUMN promo VARCHAR"))
+        if "promo_bonus_credits" not in columns:
+            conn.execute(text("ALTER TABLE purchases ADD COLUMN promo_bonus_credits INTEGER NOT NULL DEFAULT 0"))
 
 
 def _migrate_generation_failure(target_engine):

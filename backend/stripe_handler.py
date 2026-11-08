@@ -36,7 +36,14 @@ async def create_credit_checkout(
     success_url: str,
     cancel_url: str,
     purchase_id: str,
+    bonus_credits: int = 0,
+    promo: Optional[str] = None,
 ) -> dict:
+    """`bonus_credits` / `promo`: the pack promo the server decided for this
+    checkout (pricing.pack_bonus_credits, Black Friday), written into the
+    session's metadata so the webhook grants base + bonus from what the buyer
+    was shown — also when the promo has ended by the time the payment lands.
+    `credits` stays the pack's own count (older webhooks' field)."""
     p = CREDIT_PACKS.get(pack)
     if not p:
         raise ValueError(f"Unknown credit pack: '{pack}'")
@@ -44,7 +51,12 @@ async def create_credit_checkout(
     metadata = {
         "user_id": str(user_id), "pack": pack, "credits": str(p["credits"]),
         "purchase_id": purchase_id,
+        "base_credits": str(p["credits"]), "bonus_credits": str(int(bonus_credits or 0)),
+        "promo": promo or "",
     }
+    name = f"RPForge {p['label']}"
+    if bonus_credits:
+        name += f" + {int(bonus_credits)} bonus credits"
     session = stripe.checkout.Session.create(
         payment_method_types=["card"],
         line_items=[{
@@ -52,7 +64,7 @@ async def create_credit_checkout(
                 "currency": CURRENCY,
                 "unit_amount": amount_cents,
                 "product_data": {
-                    "name": f"RPForge {p['label']}",
+                    "name": name,
                     "description": "Prepaid virtual credits for AI generation within RPForge only. "
                                    "No expiry or cash value; cannot be withdrawn or exchanged for money.",
                 },
