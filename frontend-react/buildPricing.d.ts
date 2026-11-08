@@ -52,6 +52,9 @@ export type BuildCatalog = Record<string, BuildPack> & {
         starts_at: string;
         ends_at: string;
         bonus: Record<string, number>;
+        rollover_months: 0;
+        rollover_pct: number;
+        usual_rollover_pct: number;
     };
     subscription: BuildPlan;
     tiers: BuildTiers;
@@ -80,6 +83,7 @@ export interface PricingSource {
         startsAt: string;
         endsAt: string;
         bonus: Record<string, number>;
+        rolloverPct: number;
     };
 }
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it

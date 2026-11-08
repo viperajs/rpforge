@@ -53,8 +53,11 @@ function parseBlackFriday(src, packKeys) {
     const startsAt = /^_DEFAULT_BLACK_FRIDAY_START\s*=\s*"([^"]+)"/m.exec(src)?.[1];
     const endsAt = /^_DEFAULT_BLACK_FRIDAY_END\s*=\s*"([^"]+)"/m.exec(src)?.[1];
     const bonusLine = /^BLACK_FRIDAY_BONUS\s*:\s*dict\s*=\s*\{([^}]*)\}/m.exec(src)?.[1];
+    const rolloverPct = Number(/^BLACK_FRIDAY_ROLLOVER_PCT\s*=\s*(\d+)/m.exec(src)?.[1]);
     if (!startsAt || !endsAt || bonusLine === undefined)
         throw new Error('buildPricing: pricing.py has no Black Friday window or bonus');
+    if (!Number.isSafeInteger(rolloverPct) || rolloverPct <= 0)
+        throw new Error('buildPricing: pricing.py has no BLACK_FRIDAY_ROLLOVER_PCT');
     for (const raw of [startsAt, endsAt]) {
         if (Number.isNaN(Date.parse(raw)))
             throw new Error(`buildPricing: not a date: ${raw}`);
@@ -68,7 +71,7 @@ function parseBlackFriday(src, packKeys) {
         if (!Number.isSafeInteger(bonus[key]))
             throw new Error(`buildPricing: BLACK_FRIDAY_BONUS has no "${key}"`);
     }
-    return { startsAt, endsAt, bonus };
+    return { startsAt, endsAt, bonus, rolloverPct };
 }
 /** pricing.py's SUBSCRIPTION_PLAN: the slider's grid and the rate brackets. */
 function parsePlan(src) {
@@ -162,6 +165,7 @@ export function buildCatalog(source, now, promoEnd, tiers) {
         status: 'off', active: false,
         starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
         bonus: { ...source.blackFriday.bonus },
+        rollover_months: 0, rollover_pct: source.blackFriday.rolloverPct, usual_rollover_pct: source.plan.carry_over_pct,
     };
     return out;
 }
