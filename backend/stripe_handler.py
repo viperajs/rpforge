@@ -141,12 +141,17 @@ def _recurring_price(amount_cents: int) -> dict:
 
 
 def create_subscription_checkout(customer_id: str, credits: int, amount_cents: int, user_id: int,
-                                 sub_ref: str, success_url: str, cancel_url: str) -> dict:
+                                 sub_ref: str, success_url: str, cancel_url: str,
+                                 promo: Optional[str] = None, full_rollover_months: int = 0) -> dict:
     """A Checkout Session in subscription mode at the server's price. The
     subscription's metadata (user_id, sub_ref, credits) is copied onto every
     invoice it makes, which is how the webhook knows whose credits an invoice
-    pays for and how many."""
+    pays for and how many. `promo` / `full_rollover_months`: the Black Friday
+    rollover perk the server decided for this plan (pricing.subscription_perk_months),
+    written into the subscription's metadata as a record; our row applies it."""
     metadata = {"user_id": str(user_id), "sub_ref": sub_ref, "credits": str(credits)}
+    if promo:
+        metadata.update({"promo": promo, "full_rollover_months": str(int(full_rollover_months or 0))})
     session = stripe.checkout.Session.create(
         mode="subscription",
         payment_method_types=["card"],

@@ -13,7 +13,9 @@ back to main._refund_credits, which returns each part to its own column.
 
 At each paid renewal the unused part of this period's grant carries over once,
 at most SUBSCRIPTION_PLAN["carry_over_pct"] of the plan that granted it; the
-old carry and the rest expire (main._grant_subscription_credits).
+old carry and the rest expire (main._grant_subscription_credits). A Black
+Friday subscription (pricing.BLACK_FRIDAY_ROLLOVER_*) carries at 100% for
+its first renewals instead — `pct` on carry_cap / carry_over; still once.
 
 Pure — no I/O — so the tests call it directly; main.py does the SQL.
 """
@@ -75,9 +77,12 @@ def split_hold(cost: int, carry: int, fresh: int, paid: int) -> Optional[SubHold
     return SubHold(take_carry, take_fresh, take_paid)
 
 
-def carry_cap(plan_credits: Optional[int]) -> int:
-    """The most a renewal carries over from a period whose plan was `plan_credits`."""
-    return max(plan_credits or 0, 0) * SUBSCRIPTION_PLAN["carry_over_pct"] // 100
+def carry_cap(plan_credits: Optional[int], pct: Optional[int] = None) -> int:
+    """The most a renewal carries over from a period whose plan was
+    `plan_credits`: `pct` of it (the plan's usual carry_over_pct unless a perk
+    says otherwise)."""
+    pct = SUBSCRIPTION_PLAN["carry_over_pct"] if pct is None else pct
+    return max(plan_credits or 0, 0) * max(pct, 0) // 100
 
 
 def contiguous(prev_expires_at: Optional[datetime], period_start: datetime) -> bool:
@@ -86,11 +91,23 @@ def contiguous(prev_expires_at: Optional[datetime], period_start: datetime) -> b
 
 
 def carry_over(unused_fresh: Optional[int], plan_credits: Optional[int],
-               prev_expires_at: Optional[datetime], period_start: datetime) -> int:
+               prev_expires_at: Optional[datetime], period_start: datetime,
+               pct: Optional[int] = None) -> int:
     """What a renewal starting at `period_start` carries into the new period:
     the unused part of the previous period's own grant (never its carry — that
-    carried once already), capped at carry_cap of the plan that granted it, and
-    nothing at all when the previous grant isn't the period right before."""
+    carried once already), capped at carry_cap of the plan that granted it at
+    `pct`, and nothing at all when the previous grant isn't the period right
+    before."""
     if not contiguous(prev_expires_at, period_start):
         return 0
-    return max(0, min(unused_fresh or 0, carry_cap(plan_credits)))
+    return max(0, min(unused_fresh or 0, carry_cap(plan_credits, pct)))
+
+
+def rollover_pct(full_rollover_months_left: Optional[int], cancelled: bool = False) -> int:
+    """The carry-over percentage a subscription's next renewal applies: the
+    Black Friday perk's 100% while the subscription has perk renewals left and
+    is not cancelling, else the plan's usual one."""
+    from pricing import BLACK_FRIDAY_ROLLOVER_PCT
+    if (full_rollover_months_left or 0) > 0 and not cancelled:
+        return BLACK_FRIDAY_ROLLOVER_PCT
+    return SUBSCRIPTION_PLAN["carry_over_pct"]

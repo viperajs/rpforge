@@ -93,9 +93,18 @@ LAUNCH_PROMO_ENDS_AT: datetime = _parse_iso(os.getenv("LAUNCH_PROMO_ENDS_AT") or
 # owner turns it on after checking the costs — and never while the launch
 # prices are on (promo_active): a bonus on a discounted pack would take
 # Starter under COST_FLOOR_PER_CREDIT. The bonus credits are ordinary pack
-# credits: they never expire. The subscription has no Black Friday.
+# credits: they never expire. The monthly plan's rates and credits are
+# untouched; its Black Friday perk is a rollover one: a NEW subscription
+# started in the window carries its unused credits over at 100% of the plan
+# instead of SUBSCRIPTION_PLAN["carry_over_pct"] (50%) for its first
+# BLACK_FRIDAY_ROLLOVER_MONTHS renewals — still once (a carried credit never
+# carries again), ended by a cancellation, kept through a size change, one
+# per customer (main.subscription_checkout decides and records it, the
+# invoice webhook applies it: subscriptions.full_rollover_months_left).
 BLACK_FRIDAY_PROMO_ID = "black_friday_2026"
 BLACK_FRIDAY_BONUS: dict = {"starter": 2, "builder": 10}
+BLACK_FRIDAY_ROLLOVER_MONTHS = 3
+BLACK_FRIDAY_ROLLOVER_PCT = 100
 _DEFAULT_BLACK_FRIDAY_START = "2026-11-27T00:00:00+02:00"
 _DEFAULT_BLACK_FRIDAY_END = "2026-12-01T00:00:00+02:00"
 SOFIA = ZoneInfo("Europe/Sofia")
@@ -129,6 +138,13 @@ def black_friday_active(now: Optional[datetime] = None) -> bool:
     return black_friday_status(now) == "live" and not promo_active(now)
 
 
+def subscription_perk_months(now: Optional[datetime] = None) -> int:
+    """The renewals a subscription started at `now` carries over at
+    BLACK_FRIDAY_ROLLOVER_PCT: BLACK_FRIDAY_ROLLOVER_MONTHS while the promo is
+    live (it creates no credits, so the launch prices don't bar it), else 0."""
+    return BLACK_FRIDAY_ROLLOVER_MONTHS if black_friday_status(now) == "live" else 0
+
+
 def pack_bonus_credits(pack_key: str, now: Optional[datetime] = None) -> int:
     """The bonus credits a pack bought at `now` brings — 0 outside the promo."""
     if not black_friday_active(now):
@@ -149,6 +165,11 @@ def black_friday_catalog(now: Optional[datetime] = None) -> dict:
         "starts_at": BLACK_FRIDAY_STARTS_AT.isoformat().replace("+00:00", "Z"),
         "ends_at": BLACK_FRIDAY_ENDS_AT.isoformat().replace("+00:00", "Z"),
         "bonus": dict(BLACK_FRIDAY_BONUS),
+        # The monthly plan's perk: how many renewals a plan started now carries
+        # over at rollover_pct (0 outside the promo), against the usual pct.
+        "rollover_months": subscription_perk_months(now),
+        "rollover_pct": BLACK_FRIDAY_ROLLOVER_PCT,
+        "usual_rollover_pct": SUBSCRIPTION_PLAN["carry_over_pct"],
     }
 
 

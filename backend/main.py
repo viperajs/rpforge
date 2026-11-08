@@ -4091,6 +4091,9 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
     fresh = (user.sub_credits or 0) if live else 0
     carry = (user.sub_carry_credits or 0) if live else 0
     renewing = bool(row and row.status in _LIVE and not row.cancel_at_period_end)
+    # The next renewal's carry-over rule: the Black Friday perk's 100% while
+    # the plan has perk renewals left, else the plan's usual half.
+    carry_pct = subscriptions.rollover_pct(row.full_rollover_months_left if row else 0, cancelled=not renewing)
     credits = {
         "this_month": fresh,
         "carried": carry,
@@ -4098,7 +4101,8 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
         "expires_at": _iso(user.sub_expires_at) if live else None,
         "plan_credits": plan_credits if live else None,
         # What renewing would carry over at most, from this month's grant.
-        "carry_cap": subscriptions.carry_cap(plan_credits) if (live and renewing) else 0,
+        "carry_cap": subscriptions.carry_cap(plan_credits, carry_pct) if (live and renewing) else 0,
+        "carry_pct": carry_pct,
     }
     if row is None:
         return {"subscription": None, "credits": credits}
@@ -4118,6 +4122,10 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
                                          and plan_credits != row.credits_per_month),
             "payment_failed": failed,
             "invoice_url": row.invoice_url if failed else None,
+            # The Black Friday rollover perk: the promo it came with and the
+            # renewals still carrying over at 100% (0 = the usual rule).
+            "promo": row.promo,
+            "full_rollover_months_left": row.full_rollover_months_left or 0,
         },
         "credits": credits,
     }
@@ -4175,10 +4183,21 @@ async def subscription_checkout(
         old.status = "expired"
         old.updated_at = datetime.utcnow()
     now = datetime.utcnow()
+    # The Black Friday rollover perk, decided here on the server's clock: a
+    # new plan started while the promo is live carries unused credits over at
+    # 100% for its first renewals — once per customer (never for one who had
+    # a perk plan before), recorded on the row and in Stripe's metadata.
+    perk_months = pricing.subscription_perk_months()
+    if perk_months and db.query(Subscription.id).filter(
+            Subscription.user_id == current_user.id, Subscription.promo == pricing.BLACK_FRIDAY_PROMO_ID,
+            Subscription.status.notin_(("pending", "expired"))).first():
+        perk_months = 0
+    promo = pricing.BLACK_FRIDAY_PROMO_ID if perk_months else None
     row = Subscription(
         id=secrets.token_hex(16), user_id=current_user.id, status="pending",
         credits_per_month=req.credits, amount_cents=price, currency=CURRENCY,
         allowed_plans=json.dumps([[req.credits, price]]),
+        promo=promo, full_rollover_months_left=perk_months,
         terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
         consent_text=SUBSCRIPTION_CONSENT_TEXT, accepted_at=now, created_at=now, updated_at=now,
     )
@@ -4192,7 +4211,7 @@ async def subscription_checkout(
                 {User.stripe_customer_id: customer}, synchronize_session=False)
         session = await run_in_threadpool(
             stripe_handler.create_subscription_checkout, customer, req.credits, price, current_user.id,
-            row.id, req.success_url, req.cancel_url)
+            row.id, req.success_url, req.cancel_url, promo, perk_months)
         row.stripe_checkout_session_id = session["id"]
         row.stripe_customer_id = customer
         db.commit()
@@ -4268,9 +4287,10 @@ async def _set_cancel(db: Session, user: User, cancel: bool) -> dict:
         except Exception:
             logger.exception("stripe cancel_at_period_end=%s failed for %s", cancel, row.id)
             raise HTTPException(status_code=502, detail="Couldn't reach the payment provider. Nothing changed — try again.")
-        db.query(Subscription).filter(Subscription.id == row.id).update(
-            {Subscription.cancel_at_period_end: cancel, Subscription.updated_at: datetime.utcnow()},
-            synchronize_session=False)
+        values = {Subscription.cancel_at_period_end: cancel, Subscription.updated_at: datetime.utcnow()}
+        if cancel:
+            values[Subscription.full_rollover_months_left] = 0   # a cancellation ends the Black Friday perk for good
+        db.query(Subscription).filter(Subscription.id == row.id).update(values, synchronize_session=False)
         db.commit()
     return _subscription_view(db, user, db.get(Subscription, row.id))
 
@@ -4367,17 +4387,20 @@ def _seen(db: Session, event_id: Optional[str]) -> bool:
 
 
 def _grant_subscription_credits(db: Session, user_id: int, credits: int,
-                                period_start: datetime, period_end: datetime) -> None:
+                                period_start: datetime, period_end: datetime,
+                                carry_pct: Optional[int] = None) -> None:
     """One paid month into the bucket, in one UPDATE: the unused part of the
-    month before carries over once — at most half the plan that granted it, and
-    only when that month ended where this one starts — and the old carry and the
-    rest of it expire. sub_credits is read by the UPDATE itself, so a hold taken
-    meanwhile is counted; sub_expires_at guards the write against another grant
-    (the plan for it was made from the read before). Not committed here."""
+    month before carries over once — at most `carry_pct` (the plan's usual
+    half; a Black Friday plan's 100% while its perk lasts) of the plan that
+    granted it, and only when that month ended where this one starts — and the
+    old carry and the rest of it expire. sub_credits is read by the UPDATE
+    itself, so a hold taken meanwhile is counted; sub_expires_at guards the
+    write against another grant (the plan for it was made from the read
+    before). Not committed here."""
     for _attempt in range(8):
         before = (db.query(User.sub_plan_credits, User.sub_expires_at)
                   .filter(User.id == user_id).one())
-        cap = (subscriptions.carry_cap(before.sub_plan_credits)
+        cap = (subscriptions.carry_cap(before.sub_plan_credits, carry_pct)
                if subscriptions.contiguous(before.sub_expires_at, period_start) else 0)
         carry = case((User.sub_credits < cap, User.sub_credits), else_=cap) if cap > 0 else 0
         same = (User.sub_expires_at.is_(None) if before.sub_expires_at is None
@@ -4479,7 +4502,15 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
         db.add(purchase)
         db.flush()  # the invoice's unique row: a second delivery stops here
         if grants:
-            _grant_subscription_credits(db, user_id, credits, period_start, period_end)
+            # The Black Friday perk: a renewal carries unused credits over at
+            # 100% while the plan has perk renewals left and isn't cancelling;
+            # each such renewal uses one up. A first invoice carries nothing new.
+            perk = (reason == "subscription_cycle" and (row.full_rollover_months_left or 0) > 0
+                    and not row.cancel_at_period_end and row.status != "canceled")
+            pct = subscriptions.rollover_pct(row.full_rollover_months_left, cancelled=not perk) if perk else None
+            _grant_subscription_credits(db, user_id, credits, period_start, period_end, carry_pct=pct)
+            if perk:
+                row.full_rollover_months_left = (row.full_rollover_months_left or 0) - 1
             bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
             if bonus:
                 db.query(User).filter(User.id == user_id).update(
@@ -4565,6 +4596,8 @@ def _apply_subscription_update(db: Session, event: dict) -> bool:
     if row.status != "canceled":   # a cancelled duplicate stays cancelled
         row.status = status
     row.cancel_at_period_end = bool(sub.get("cancel_at_period_end") or sub.get("cancel_at"))
+    if row.cancel_at_period_end or status == "canceled":
+        row.full_rollover_months_left = 0        # a cancellation (also from Stripe's side) ends the perk
     start, end = _subscription_period(sub)
     if end:
         row.current_period_start, row.current_period_end = start, end
@@ -5452,11 +5485,17 @@ def _black_friday_summary(db: Session) -> dict:
     they granted."""
     paid, bonus = db.query(func.count(Purchase.id), func.coalesce(func.sum(Purchase.promo_bonus_credits), 0)).filter(
         Purchase.promo == pricing.BLACK_FRIDAY_PROMO_ID, Purchase.payment_status == "paid").one()
+    # Plans started under the promo and paid at least once (their perk applies
+    # to the renewals that follow).
+    subs = db.query(func.count(Subscription.id)).filter(
+        Subscription.promo == pricing.BLACK_FRIDAY_PROMO_ID, Subscription.first_paid_at.isnot(None)).scalar()
     return {
         **pricing.black_friday_catalog(datetime.now(timezone.utc)),
         "enabled": pricing.black_friday_enabled(),
         "purchases": int(paid or 0),
         "bonus_credits": int(bonus or 0),
+        "subscriptions": int(subs or 0),
+        "rollover_months_total": pricing.BLACK_FRIDAY_ROLLOVER_MONTHS,
     }
 
 
