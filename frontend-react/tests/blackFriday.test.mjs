@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { parseCatalog, samePrices, settleCatalog, starterOffer } from '../src/lib/catalog.ts';
 import { buildCatalog, parsePricingPy, parseTiersPy } from '../buildPricing.ts';
 import {
-  BLACK_FRIDAY_NAME, blackFridayOn, bonusLine, countdownLine, countdownText, creditsBreakdown, secondsLeft, serverTime,
+  BLACK_FRIDAY_NAME, blackFridayOn, bonusLine, countdownLine, countdownText, creditsBreakdown, lastDayShort, secondsLeft,
+  serverTime, subscriptionPerkLine, subscriptionPerkOn,
 } from '../src/lib/blackFriday.ts';
+import { carryLine } from '../src/lib/subscription.ts';
 
 const PRICING_PY = readFileSync(new URL('../../backend/pricing.py', import.meta.url), 'utf8');
 const SOURCE = parsePricingPy(PRICING_PY);
@@ -22,6 +24,7 @@ function apiAnswer(when, live) {
   if (live) {
     c.black_friday.status = 'live';
     c.black_friday.active = true;
+    c.black_friday.rollover_months = 3;
     for (const [key, bonus] of Object.entries(SOURCE.blackFriday.bonus)) {
       c[key].bonus_credits = bonus;
       c[key].total_credits = c[key].credits + bonus;
@@ -46,6 +49,8 @@ test('the build-time catalog never quotes a bonus: only the server knows the fla
   const built = parseCatalog(buildCatalog(SOURCE, new Date(DURING), undefined, TIERS));
   assert.equal(built.black_friday.status, 'off');
   assert.equal(built.black_friday.active, false);
+  assert.deepEqual([built.black_friday.rollover_months, built.black_friday.rollover_pct, built.black_friday.usual_rollover_pct], [0, 100, 50]);
+  assert.equal(subscriptionPerkOn(built.black_friday), false);
   assert.equal(built.black_friday.starts_at, '2026-11-26T22:00:00Z');
   assert.equal(built.black_friday.ends_at, '2026-11-30T22:00:00Z');
   for (const key of ['starter', 'builder']) {
@@ -128,6 +133,42 @@ test('the countdown runs on the server clock, the same for every visitor', () =>
   assert.equal(secondsLeft(end, Date.parse(end) + 5000), 0, 'never negative');
   assert.equal(secondsLeft(end, Date.parse(end) - 1500), 1, 'whole seconds, rounded down');
   assert.equal(BLACK_FRIDAY_NAME, 'Black Friday');
+});
+
+test('the monthly plan: one perk line while live, the plan itself unchanged', () => {
+  const live = apiAnswer(DURING, true);
+  assert.equal(subscriptionPerkOn(live.black_friday), true);
+  assert.equal(subscriptionPerkLine(live.black_friday, 'Europe/Sofia'),
+    'Black Friday: subscribe by 30.11 and unused credits roll over 100% for your first 3 months (normally 50%).');
+  assert.equal(lastDayShort(live.black_friday.ends_at, 'Europe/Sofia'), '30.11');
+  assert.equal(lastDayShort(live.black_friday.ends_at, 'America/New_York'), '30.11');
+  assert.equal(lastDayShort('2026-11-30T22:00:00Z', 'Asia/Tokyo'), '01.12', "the visitor's own calendar");
+  const off = apiAnswer(DURING, false);
+  assert.equal(subscriptionPerkOn(off.black_friday), false);
+  assert.deepEqual(live.subscription, off.subscription, 'the same grid either way');
+  assert.deepEqual(live.subscription.options.map((o) => o.cents_per_credit).filter((v, i, a) => a.indexOf(v) === i), [35, 32, 31, 30]);
+  // A "live" promo with no perk months shows no line; perk months while not live are refused.
+  assert.equal(subscriptionPerkOn({ active: true, rollover_months: 0 }), false);
+  const bad = structuredClone(off);
+  bad.black_friday.rollover_months = 3;
+  assert.throws(() => parseCatalog(bad));
+  // The page renders it in the monthly card and the plan's review box only.
+  assert.match(PRICING_TSX, /perkLine && <p className="mt-4 text-sm font-semibold text-accent">\{perkLine\}<\/p>/);
+  assert.match(PRICING_TSX, /\{perkLine\} Carried credits still carry over only once, and cancelling ends the perk\./);
+});
+
+test("the Account card says what a perk plan's renewal carries", () => {
+  const sub = { status: 'active', cancel_at_period_end: false, full_rollover_months_left: 2, promo: 'black_friday_2026' };
+  const credits = { this_month: 60, carried: 5, total: 65, expires_at: '2026-12-27T10:00:00', plan_credits: 100, carry_cap: 100, carry_pct: 100 };
+  assert.equal(carryLine({ subscription: sub, credits }),
+    'When it renews, every unused credit from this month carries over for one more month — your Black Friday perk, 2 renewals left. Carried credits don’t carry again.');
+  assert.match(carryLine({ subscription: { ...sub, full_rollover_months_left: 1 }, credits }), /1 renewal left/);
+  // The usual rule once the perk is spent or on any other plan.
+  assert.equal(carryLine({ subscription: { ...sub, full_rollover_months_left: 0 }, credits: { ...credits, carry_cap: 50, carry_pct: 50 } }),
+    'When it renews, up to 50 unused credits from this month carry over for one more month; the rest expire.');
+  assert.equal(carryLine({ subscription: { status: 'active', cancel_at_period_end: false }, credits: { ...credits, carry_cap: 50 } }),
+    'When it renews, up to 50 unused credits from this month carry over for one more month; the rest expire.');
+  assert.equal(carryLine({ subscription: { ...sub, cancel_at_period_end: true }, credits }), null);
 });
 
 test('the Pricing page shows no strikethrough, no "was" price and no fake urgency', () => {

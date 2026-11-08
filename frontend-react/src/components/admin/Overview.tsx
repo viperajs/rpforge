@@ -120,7 +120,7 @@ function BlackFriday({ bf }: { bf: OverviewData['black_friday'] }) {
         </h3>
         <span className={`status-pill ${status.pill}`}>{status.label}</span>
       </div>
-      <div className="grid gap-3 grid-cols-1 xs:grid-cols-3 p-4">
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 p-4">
         <Kpi label="Window" value={`${sofia(bf.starts_at)} – ${sofia(bf.ends_at)}`}
              hint="The promo's window in Bulgarian time (Europe/Sofia), as the server has it. The end is the first moment without the bonus."
              sub={bf.enabled ? 'Flag on' : 'Flag off (BLACK_FRIDAY_ENABLED)'} />
@@ -130,6 +130,9 @@ function BlackFriday({ bf }: { bf: OverviewData['black_friday'] }) {
         <Kpi label="Bonus credits granted" value={num(bf.bonus_credits)}
              hint="Black Friday bonus credits granted on those purchases, all time. The new-buyer bonus is not in this number."
              sub={bonus} />
+        <Kpi label="Black Friday plans" value={num(bf.subscriptions)}
+             hint={`Monthly plans started while the promo was live and paid at least once, all time. Each carries unused credits over at ${bf.rollover_pct}% instead of ${bf.usual_rollover_pct}% for its first renewals; cancelling ends that.`}
+             sub={`${bf.rollover_pct}% rollover, first ${bf.rollover_months_total} renewals`} />
       </div>
     </div>
   );

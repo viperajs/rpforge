@@ -15,7 +15,9 @@ import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
 import { promoLastDay, promoLastDayShort, SALE_NAME } from '../lib/halloween';
-import { blackFridayOn, bonusLine, countdownLine, creditsBreakdown, secondsLeft, serverTime } from '../lib/blackFriday';
+import {
+  blackFridayOn, bonusLine, countdownLine, creditsBreakdown, secondsLeft, serverTime, subscriptionPerkLine, subscriptionPerkOn,
+} from '../lib/blackFriday';
 import {
   formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
   type PackKey, type Catalog, type PromoStatus,
@@ -187,6 +189,8 @@ export default function Pricing() {
     return () => window.clearInterval(id);
   }, [bfOn]);
   const bfSeconds = bfOn && serverPromo ? secondsLeft(catalog.black_friday.ends_at, serverTime(serverPromo.server_now, receivedAt, now)) : 0;
+  // The monthly plan's perk line: only while the server says a plan started now gets it.
+  const perkLine = !!serverPromo && subscriptionPerkOn(catalog.black_friday) ? subscriptionPerkLine(catalog.black_friday) : null;
 
   function select(next: Selection) {
     setSelected(next);
@@ -357,6 +361,7 @@ export default function Pricing() {
                 <div className="mt-5 flex-1">
                   <PlanSlider id="plan-credits" plan={plan} tiers={catalog.tiers} value={planCredits}
                     onChange={(c) => { setPlanCredits(c); if (selected?.kind === 'plan') setSelected({ kind: 'plan', credits: c }); }} />
+                  {perkLine && <p className="mt-4 text-sm font-semibold text-accent">{perkLine}</p>}
                   <ul className="mt-4 flex flex-col gap-2 text-sm text-muted">
                     <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
                       <span>Unused credits carry over once, up to {plan.carry_over_pct}% of the plan; the rest expire at the end of the month</span></li>
@@ -417,6 +422,11 @@ export default function Pricing() {
                   A month’s credits expire at the end of that month. When the plan renews, up to {Math.floor(selectedPlan.credits * plan.carry_over_pct / 100)} unused
                   credits carry over for one more month. Cancel in your account at any time: the plan and its credits last until the month you paid for ends.
                 </p>
+                {perkLine && (
+                  <p className="text-sm font-semibold text-accent">
+                    {perkLine} Carried credits still carry over only once, and cancelling ends the perk.
+                  </p>
+                )}
                 <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
               </div>
             )}

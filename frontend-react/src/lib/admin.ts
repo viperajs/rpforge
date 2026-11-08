@@ -196,8 +196,15 @@ export interface Overview {
     starts_at: string;
     ends_at: string;
     bonus: Record<string, number>;
+    rollover_months: number;
+    rollover_pct: number;
+    usual_rollover_pct: number;
     purchases: number;
     bonus_credits: number;
+    /** Monthly plans started under the promo and paid at least once. */
+    subscriptions: number;
+    /** The perk's length as configured (rollover_months is 0 outside the window). */
+    rollover_months_total: number;
   };
 }
 

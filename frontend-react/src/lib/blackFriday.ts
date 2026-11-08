@@ -18,6 +18,28 @@ export const blackFridayOn = (bf: Pick<BlackFridayStatus, 'active'>, packs: Pick
 export const bonusLine = (pack: Pick<CatalogPack, 'bonus_credits'>): string | null =>
   pack.bonus_credits > 0 ? `includes +${pack.bonus_credits} ${BLACK_FRIDAY_NAME} bonus` : null;
 
+/** Whether the monthly plan's perk shows: the promo live and a plan started
+ * now getting perk renewals. */
+export const subscriptionPerkOn = (bf: Pick<BlackFridayStatus, 'active' | 'rollover_months'>): boolean =>
+  bf.active && bf.rollover_months > 0;
+
+/** "30.11" — the promo's last day as the visitor's calendar has it (`ends_at`
+ * is the first moment after the sale, so one millisecond earlier is its own
+ * last day in every time zone; `timeZone` only for tests). */
+export const lastDayShort = (endsAt: string, timeZone?: string): string => {
+  const d = new Date(Date.parse(endsAt) - 1);
+  const parts = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', timeZone }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('day')}.${get('month')}`;
+};
+
+/** "Black Friday: subscribe by 30.11 and unused credits roll over 100% for
+ * your first 3 months (normally 50%)." — the monthly card's one line. */
+export const subscriptionPerkLine = (bf: BlackFridayStatus, timeZone?: string): string =>
+  `${BLACK_FRIDAY_NAME}: subscribe by ${lastDayShort(bf.ends_at, timeZone)} and unused credits roll over `
+  + `${bf.rollover_pct}% for your first ${bf.rollover_months} month${bf.rollover_months === 1 ? '' : 's'} `
+  + `(normally ${bf.usual_rollover_pct}%).`;
+
 /** "10 + 2 Black Friday bonus" — how the review box splits the credits. */
 export const creditsBreakdown = (pack: Pick<CatalogPack, 'credits' | 'bonus_credits'>): string =>
   pack.bonus_credits > 0 ? `${pack.credits} + ${pack.bonus_credits} ${BLACK_FRIDAY_NAME} bonus` : `${pack.credits}`;

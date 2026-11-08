@@ -36,6 +36,12 @@ export interface BlackFridayStatus {
   starts_at: string;
   ends_at: string;
   bonus: Record<string, number>;
+  /** The monthly plan's perk: a plan started now carries unused credits over
+   *  at `rollover_pct` for its first `rollover_months` renewals (0 outside the
+   *  promo) instead of the plan's `usual_rollover_pct`. */
+  rollover_months: number;
+  rollover_pct: number;
+  usual_rollover_pct: number;
 }
 
 /** One size of the monthly plan, priced by the server (backend/pricing.py
@@ -109,7 +115,9 @@ export function parseCatalog(value: unknown): Catalog {
     || Number.isNaN(Date.parse(bf.starts_at)) || Number.isNaN(Date.parse(bf.ends_at))
     || (bf.active && bf.status !== 'live')
     || !bf.bonus || typeof bf.bonus !== 'object'
-    || !Object.values(bf.bonus).every((n) => Number.isSafeInteger(n) && n >= 0)) {
+    || !Object.values(bf.bonus).every((n) => Number.isSafeInteger(n) && n >= 0)
+    || ![bf.rollover_months, bf.rollover_pct, bf.usual_rollover_pct].every((n) => Number.isSafeInteger(n) && n >= 0)
+    || (bf.rollover_months > 0 && !bf.active)) {
     throw new Error('Invalid credit catalog');
   }
   // A bonus is only ever quoted while the promo is live.
@@ -165,6 +173,8 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && a.black_friday.active === b.black_friday.active
     && Date.parse(a.black_friday.starts_at) === Date.parse(b.black_friday.starts_at)
     && Date.parse(a.black_friday.ends_at) === Date.parse(b.black_friday.ends_at)
+    && a.black_friday.rollover_months === b.black_friday.rollover_months
+    && a.black_friday.rollover_pct === b.black_friday.rollover_pct
     && samePlan(a.subscription, b.subscription)
     && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);

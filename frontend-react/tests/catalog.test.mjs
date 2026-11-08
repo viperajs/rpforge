@@ -11,7 +11,7 @@ const PLAN = () => ({
 });
 const BLACK_FRIDAY = {
   status: 'off', active: false, starts_at: '2026-11-26T22:00:00Z', ends_at: '2026-11-30T22:00:00Z',
-  bonus: { starter: 2, builder: 10 },
+  bonus: { starter: 2, builder: 10 }, rollover_months: 0, rollover_pct: 100, usual_rollover_pct: 50,
 };
 const valid = () => ({
   ...Object.fromEntries(['starter', 'builder'].map(key => [key, {
@@ -128,6 +128,7 @@ test('any price the API quotes differently replaces the build-time catalog', () 
       c.builder.bonus_credits = 10; c.builder.total_credits = 60; c.builder.promo = 'black_friday_2026';
     },
     blackFridayScheduled: (c) => { c.black_friday.status = 'scheduled'; },
+    blackFridayPerk: (c) => { c.black_friday.status = 'live'; c.black_friday.active = true; c.black_friday.rollover_months = 3; },
     blackFridayWindow: (c) => { c.black_friday.ends_at = '2026-12-02T00:00:00Z'; },
   };
   for (const [what, change] of Object.entries(changes)) {
