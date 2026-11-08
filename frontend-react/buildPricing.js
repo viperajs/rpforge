@@ -46,7 +46,29 @@ export function parsePricingPy(src) {
         throw new Error('buildPricing: CREDIT_PACKS is empty');
     if (Number.isNaN(Date.parse(defaultPromoEnd)))
         throw new Error(`buildPricing: _DEFAULT_PROMO_END is not a date: ${defaultPromoEnd}`);
-    return { currency, packs, defaultPromoEnd, plan: parsePlan(src) };
+    return { currency, packs, defaultPromoEnd, plan: parsePlan(src), blackFriday: parseBlackFriday(src, Object.keys(packs)) };
+}
+/** pricing.py's _DEFAULT_BLACK_FRIDAY_START / _END and BLACK_FRIDAY_BONUS. */
+function parseBlackFriday(src, packKeys) {
+    const startsAt = /^_DEFAULT_BLACK_FRIDAY_START\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+    const endsAt = /^_DEFAULT_BLACK_FRIDAY_END\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+    const bonusLine = /^BLACK_FRIDAY_BONUS\s*:\s*dict\s*=\s*\{([^}]*)\}/m.exec(src)?.[1];
+    if (!startsAt || !endsAt || bonusLine === undefined)
+        throw new Error('buildPricing: pricing.py has no Black Friday window or bonus');
+    for (const raw of [startsAt, endsAt]) {
+        if (Number.isNaN(Date.parse(raw)))
+            throw new Error(`buildPricing: not a date: ${raw}`);
+    }
+    if (Date.parse(startsAt) >= Date.parse(endsAt))
+        throw new Error('buildPricing: the Black Friday window ends before it starts');
+    const bonus = {};
+    for (const m of bonusLine.matchAll(/"(\w+)"\s*:\s*(\d+)/g))
+        bonus[m[1]] = Number(m[2]);
+    for (const key of packKeys) {
+        if (!Number.isSafeInteger(bonus[key]))
+            throw new Error(`buildPricing: BLACK_FRIDAY_BONUS has no "${key}"`);
+    }
+    return { startsAt, endsAt, bonus };
 }
 /** pricing.py's SUBSCRIPTION_PLAN: the slider's grid and the rate brackets. */
 function parsePlan(src) {
@@ -115,6 +137,9 @@ export function buildCatalog(source, now, promoEnd, tiers) {
     for (const [key, p] of Object.entries(source.packs)) {
         out[key] = {
             credits: p.credits,
+            bonus_credits: 0,
+            total_credits: p.credits,
+            promo: null,
             amount_cents: active ? p.launch_cents : p.regular_cents,
             regular_cents: p.regular_cents,
             launch_cents: active ? p.launch_cents : null,
@@ -133,6 +158,11 @@ export function buildCatalog(source, now, promoEnd, tiers) {
     };
     out.tiers = tiers;
     out.promo = { active, ends_at: endsAt, server_now: now.toISOString() };
+    out.black_friday = {
+        status: 'off', active: false,
+        starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
+        bonus: { ...source.blackFriday.bonus },
+    };
     return out;
 }
 /** The catalog from ../backend/pricing.py at `now`. Throws when the file is
