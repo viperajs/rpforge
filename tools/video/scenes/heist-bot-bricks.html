@@ -1,0 +1,580 @@
+<!doctype html>
+<!--
+  RP Forge — "the heist planner", brick cut — 1920x1080 @ 60 fps, 30.9 s.
+  The 30 s cut (heist-bot-30.html) rebuilt in toy bricks: same voice, music,
+  timing and footage; the robot is brick-built (heist-robot.js, skin 'bricks'),
+  headlines are brick mosaics laid tile by tile (bricks.js), the intro is a wall
+  of bricks blown open, shots change behind a wall that builds and falls, and
+  every ✓ is a green brick that drops onto the plate. Generic toy bricks — no
+  brand's logo, name or figure.
+
+  The gameplay is NOT restyled: it is the real recording, so the stages, the
+  mini-games' text and the payout stay readable and true. The same honesty
+  rules as the 30 s cut: sped-up footage says so, skipped time says so, every
+  ✓ lands on the frame the game closes the stage.
+
+  Bricks and the robot move on 15 / 12 frames a second, like stop-motion; the
+  footage and the camera stay at 60.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#1b1c22}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+#cam{position:absolute;inset:0;transform-origin:960px 540px}
+.layer{position:absolute;inset:0}
+canvas.abs{left:0;top:0}
+
+/* the baseplate the graphic shots are built on */
+#bg{background-color:#24252c;background-size:44px 44px}
+#bgShade{background:radial-gradient(70% 70% at 40% 45%,rgba(0,0,0,0) 0%,rgba(0,0,0,.55) 100%)}
+
+/* footage */
+#foot{overflow:hidden}
+#fimg{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+#footShade{background:linear-gradient(90deg,rgba(18,18,22,.86) 0%,rgba(18,18,22,.55) 30%,rgba(18,18,22,0) 52%),
+  linear-gradient(0deg,rgba(18,18,22,.5) 0%,rgba(18,18,22,0) 28%)}
+
+/* a brick seen from the front: plastic body, studs on top (::before) */
+.brick{position:absolute;border-radius:9px;--p:64px;
+  background:linear-gradient(180deg,var(--l) 0%,var(--c) 16%,var(--c) 68%,var(--d) 100%);border:3px solid var(--e);
+  box-shadow:inset 0 5px 0 rgba(255,255,255,.38),inset 0 -7px 0 rgba(0,0,0,.24),inset 4px 0 0 rgba(255,255,255,.12),0 18px 34px rgba(0,0,0,.5)}
+.brick::before{content:"";position:absolute;left:-3px;right:-3px;top:-23px;height:22px;
+  background:linear-gradient(180deg,rgba(255,255,255,.5) 0 3px,transparent 3px),linear-gradient(90deg,var(--l),var(--c) 45%,var(--d));
+  background-size:100% 100%,var(--p) 100%;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0 17%,#000 17% 83%,transparent 83%);-webkit-mask-size:var(--p) 100%;border-radius:6px 6px 0 0}
+.tilep{position:absolute;border-radius:8px;background:linear-gradient(180deg,var(--l) 0%,var(--c) 14%,var(--c) 75%,var(--d) 100%);border:3px solid var(--e);
+  box-shadow:inset 0 4px 0 rgba(255,255,255,.4),inset 0 -5px 0 rgba(0,0,0,.2),0 10px 22px rgba(0,0,0,.45)}
+.or{--l:#fdba74;--c:#f97316;--d:#c2410c;--e:#7c2d12}
+.rd{--l:#fca5a5;--c:#ef4444;--d:#b91c1c;--e:#7f1d1d}
+.ye{--l:#fef08a;--c:#facc15;--d:#ca8a04;--e:#854d0e}
+.gr{--l:#bbf7d0;--c:#22c55e;--d:#15803d;--e:#14532d}
+.wh{--l:#ffffff;--c:#f1f2f4;--d:#c9ccd3;--e:#8b909b}
+.dk{--l:#5b5e6b;--c:#3a3c45;--d:#25262d;--e:#111216}
+.bl{--l:#3a3b44;--c:#1d1e24;--d:#101014;--e:#000}
+.print{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:.02em;text-transform:uppercase}
+
+/* tags: printed tiles */
+.tag{display:flex;align-items:center;gap:12px;padding:10px 20px;font-size:22px;letter-spacing:.16em;white-space:nowrap;color:#18181b}
+.tag i{width:14px;height:14px;border-radius:50%;background:#ef4444;display:block;box-shadow:inset 0 2px 0 rgba(255,255,255,.5)}
+#realTag{right:60px;top:40px}
+#speed{right:60px;top:104px}
+#jump{left:50%;top:40px;transform:translateX(-50%)}
+
+/* list */
+#list{left:120px;top:400px;width:860px}
+.lrow{position:relative;height:96px;margin-bottom:34px;display:flex;align-items:center;gap:26px;padding:0 30px}
+.lrow .n{font-family:"JetBrains Mono";font-weight:600;font-size:26px;opacity:.7}
+.lrow .t{font-size:58px}
+.lrow .ck{margin-left:auto;width:54px;height:54px;border-radius:50%;background:rgba(0,0,0,.25);box-shadow:inset 0 4px 8px rgba(0,0,0,.45)}
+#watch{left:1020px;top:404px;font-size:30px;padding:12px 26px}
+
+/* stages */
+#plateLbl{left:120px;top:36px;font-size:20px;padding:6px 14px;letter-spacing:.18em;color:#e4e4e7}
+#plate{left:120px;top:150px;width:480px;height:34px;--p:60px}
+.pb{position:absolute;top:102px;width:104px;height:48px;--p:52px}
+#rule{left:110px;top:664px;width:600px;padding:20px 24px;color:#18181b}
+#rule small{display:block;font-family:Outfit;font-weight:900;font-size:17px;letter-spacing:.22em;color:#71717a;margin-bottom:6px}
+#rule span{font-size:28px;line-height:1.3;font-weight:600}
+#stageSub{left:112px;top:600px;font-size:24px;letter-spacing:.24em;color:#fdba74;font-family:Outfit;font-weight:800}
+#okStamp{left:110px;top:866px;height:100px;padding:0 34px 0 26px;display:flex;align-items:center;gap:16px;color:#fff;font-size:58px;--p:66px;transform-origin:50% 100%;
+  text-shadow:0 3px 0 rgba(0,0,0,.25)}
+
+/* payday */
+#haulSub{left:112px;top:880px;font-size:18px;padding:6px 14px;letter-spacing:.2em;color:#18181b}
+
+/* cards */
+.tcard{width:380px;height:470px;top:320px;perspective:1600px}
+.tin{position:absolute;inset:0;transform-style:preserve-3d}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.face .body{position:absolute;inset:0}
+.face svg{position:absolute;left:90px;top:70px}
+.face .lbl{position:absolute;left:0;right:0;bottom:44px;text-align:center;font-size:64px;color:#fff;text-shadow:0 4px 0 rgba(0,0,0,.25)}
+.face .idx{position:absolute;left:30px;top:24px;font-family:"JetBrains Mono";font-weight:600;font-size:22px;color:rgba(0,0,0,.45)}
+.back{transform:rotateY(180deg)}
+.back img{position:absolute;left:80px;top:60px;width:220px;height:220px;border-radius:24px;box-shadow:0 10px 0 rgba(0,0,0,.18)}
+.back .lbl{color:#18181b;text-shadow:none}
+
+/* end */
+#endMarkTile{top:384px;width:250px;height:150px;display:flex;align-items:center;justify-content:center}
+#endMarkTile img{height:96px}
+#endUrl{top:600px;height:116px;padding:0 60px;display:flex;align-items:center;font-size:64px;color:#fff;--p:72px;text-shadow:0 4px 0 rgba(0,0,0,.22);letter-spacing:.01em;text-transform:none}
+#endTag{top:770px;padding:12px 26px;font-size:28px;font-weight:600;color:#e4e4e7;font-family:Inter;letter-spacing:0;text-transform:none}
+#endTag b{color:#fff}
+
+/* robot ring when it shrinks into the corner: a round orange plate */
+#cam #pipRing{border-radius:50%;border:12px solid #f97316;box-shadow:inset 0 0 0 3px #7c2d12,0 0 0 3px #7c2d12,inset 0 6px 0 rgba(255,255,255,.35),0 14px 30px rgba(0,0,0,.5)}
+#cam #pipDisc{border-radius:50%;background:radial-gradient(circle at 50% 35%,#3a3c45 0%,#1d1e24 75%)}
+
+/* overlays */
+#flash{inset:0;background:radial-gradient(70% 70% at 50% 50%,rgba(255,247,237,.9) 0%,rgba(253,186,116,.45) 45%,rgba(249,115,22,0) 80%);mix-blend-mode:screen;pointer-events:none}
+#vig{inset:0;background:radial-gradient(120% 95% at 50% 50%,transparent 55%,rgba(0,0,0,.55) 100%);pointer-events:none}
+#grain{inset:-200px;opacity:.06;mix-blend-mode:overlay;pointer-events:none}
+</style>
+
+<div id="cam">
+  <div class="layer" id="bg"></div>
+  <div class="layer" id="bgShade"></div>
+  <div class="layer" id="foot"><img id="fimg" alt=""></div>
+  <div class="layer" id="footShade"></div>
+
+  <!-- tags -->
+  <div class="tilep wh print tag" id="realTag"><i></i>REAL IN-GAME FOOTAGE · QBCORE</div>
+  <div class="tilep ye print tag" id="speed"></div>
+  <div class="tilep ye print tag" id="jump"></div>
+
+  <!-- list -->
+  <div class="tilep ye print tag" id="watch">▶ WATCH</div>
+  <div class="abs" id="list"></div>
+
+  <!-- stage overlay -->
+  <div class="tilep bl print" id="plateLbl">VAULT HEIST · <span id="plateN">0</span>/4 CLEARED</div>
+  <div class="brick dk" id="plate"></div>
+  <div class="brick gr pb" id="pb0"></div><div class="brick gr pb" id="pb1"></div><div class="brick gr pb" id="pb2"></div><div class="brick gr pb" id="pb3"></div>
+  <div class="abs" id="stageSub"></div>
+  <div class="tilep wh" id="rule"><small>THE GAME SAYS</small><span id="ruleT"></span></div>
+  <div class="brick gr print" id="okStamp"><svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>CLEARED</div>
+
+  <!-- payday -->
+  <div class="tilep wh print" id="haulSub">FROM THE GAME'S OWN NOTIFICATION</div>
+
+  <!-- cards: orange bricks that flip to white ones with the framework logos -->
+  <div class="abs tcard" id="card0" style="left:120px"><div class="tin">
+    <div class="face"><div class="brick or body"></div><span class="idx">01</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+        <circle class="dr" r="78"/><circle class="dr" r="56"/><circle class="dr" r="16"/>
+        <path class="dr" d="M0 -16V-48M14 8L41 24M-14 8L-41 24"/><path class="dr" d="M-78 -30h-14M-78 30h-14M78 -30h14M78 30h14"/></svg>
+      <div class="lbl print">HEISTS</div></div>
+    <div class="face back"><div class="brick wh body"></div><img src="../../../frontend-react/public/frameworks/qbcore.png" alt=""><div class="lbl print">QBCORE</div></div>
+  </div></div>
+  <div class="abs tcard" id="card1" style="left:540px"><div class="tin">
+    <div class="face"><div class="brick rd body"></div><span class="idx">02</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+        <rect class="dr" x="-82" y="-44" width="164" height="112" rx="14"/><path class="dr" d="M-30 -44v-18a12 12 0 0 1 12-12h36a12 12 0 0 1 12 12v18"/>
+        <path class="dr" d="M-82 2h164"/><rect class="dr" x="-14" y="-8" width="28" height="22" rx="5"/></svg>
+      <div class="lbl print">JOBS</div></div>
+    <div class="face back"><div class="brick wh body"></div><img src="../../../frontend-react/public/frameworks/esx.png" alt=""><div class="lbl print">ESX</div></div>
+  </div></div>
+  <div class="abs tcard" id="card2" style="left:960px"><div class="tin">
+    <div class="face"><div class="brick ye body"></div><span class="idx">03</span>
+      <svg width="200" height="200" viewBox="-100 -100 200 200" fill="none" stroke="#18181b" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+        <path class="dr" d="M-70 50A86 86 0 1 1 70 50"/><path class="dr" d="M-54 -2l-12 -6M0 -58v-13M54 -2l12 -6M-38 -42l-9 -9M38 -42l9 -9"/>
+        <path class="dr" id="needle" d="M0 20L38 -26"/><circle class="dr" cy="20" r="10"/></svg>
+      <div class="lbl print" style="color:#18181b;text-shadow:none">HUDS</div></div>
+    <div class="face back"><div class="brick wh body"></div><img src="../../../frontend-react/public/frameworks/qbox.png" alt=""><div class="lbl print">QBOX</div></div>
+  </div></div>
+
+  <!-- end -->
+  <div class="tilep bl" id="endMarkTile"><img src="../../../promo/logo/mark.png" alt=""></div>
+  <div class="brick or print" id="endUrl">rpforge.co</div>
+  <div class="tilep dk" id="endTag">FiveM scripts from a description · <b>QBCore · ESX · Qbox</b></div>
+
+  <canvas class="abs" id="mos" width="1920" height="1080"></canvas>
+</div>
+<canvas class="abs" id="wall" width="1920" height="1080"></canvas>
+<div class="abs" id="vig"></div>
+<div class="abs" id="grain"></div>
+<div class="abs" id="flash"></div>
+
+<script src="lib.js"></script>
+<script src="heist-bot-30-data.js"></script>
+<script src="heist-robot.js"></script>
+<script src="bricks.js"></script>
+<script>
+window.SCENE = { width: 1920, height: 1080, duration: 30.9, fps: 60 };
+const D = window.DATA;
+const W = 1920, H = 1080;
+const { kf, impulse, win } = Robot;
+const vis = (el, on, o = 1) => { el.style.display = on ? '' : 'none'; if (on) el.style.opacity = o; };
+const WT = (l, w) => D.lines[l].words[w].t0;
+const step = (t, fps) => Math.floor(t * fps + 1e-6) / fps;   // stop-motion time
+
+// ---------- the cut: identical to heist-bot-30.html ----------
+const P = { S1: 7.49, S2: 11.25, S3: 15.01, S4: 18.77, PAY: 22.52, HUD: 23.92, OUT: 26.28, END: 28.16, HIT: 30.04 };
+const STAGES = [
+  { t: P.S1, end: P.S2, ok: 11.05, name: 'Lockpick', sub: 'Stage 1 · Entrance', rule: 'Click or space as the needle crosses the gate',
+    segs: [{ a: P.S1, b: 9.55, clip: 'c2', s0: 1.5, rate: 1.6 }, { a: 9.55, b: P.S2, clip: 'c2', s0: 18.35, rate: 1, skip: '+13 s' }], fy: 540 },
+  { t: P.S2, end: P.S3, ok: 14.75, name: 'Thermite', sub: 'Stage 2 · Vault door', rule: 'Space inside the band. Misses heat the torch',
+    segs: [{ a: P.S2, b: P.S3, clip: 'c2', s0: 23.95, rate: 1.07 }], fy: 540 },
+  { t: P.S3, end: P.S4, ok: 18.26, name: 'Bag the cash', sub: 'Stage 3 · Cash tray', rule: 'Click or drag every stack into the bag before time runs out',
+    segs: [{ a: P.S3, b: 18.26, clip: 'c3', s0: 4.2, rate: 2.4 }, { a: 18.26, b: P.S4, clip: 'c3', s0: 12.0, rate: 1 }], fy: 855 },
+  { t: P.S4, end: P.PAY, ok: 22.21, name: 'Drop-off', sub: 'Stage 4 · Fence keypad', rule: 'Memorise the code, then type it',
+    segs: [{ a: P.S4, b: 22.21, clip: 'c4', s0: 8.45, rate: 1.6 }, { a: 22.21, b: P.PAY, clip: 'c4', s0: 13.95, rate: 1 }], fy: 540 },
+];
+const OKS = STAGES.map(s => s.ok);
+const WIPES = [5.2, P.OUT];   // a wall builds over the shot, the next shot is behind it when it falls
+
+// ---------- footage ----------
+const fimg = $('fimg');
+const RANGES = { c1: [360, 540], c2: [0, 210, 528, 618, 708, 852], c3: [114, 390], c4: [234, 486, 756, 822] };
+function frameUrl(clip, src) {
+  const n = Math.round(src * 30), r = RANGES[clip];
+  let best = null;
+  for (let i = 0; i < r.length; i += 2) {
+    const c = Math.min(r[i + 1] - 1, Math.max(r[i], n));
+    if (best === null || Math.abs(c - n) < Math.abs(best - n)) best = c;
+  }
+  return `../bin/heist-frames/${clip}/${String(best).padStart(6, '0')}.jpg`;
+}
+function footage(clip, src, z, fx, fy, tx, ty) {
+  const url = frameUrl(clip, src);
+  if (fimg.dataset.u !== url) { fimg.dataset.u = url; fimg.src = url; }
+  let ox = tx - fx * z, oy = ty - fy * z;
+  ox = Math.min(0, Math.max(W - W * z, ox)); oy = Math.min(0, Math.max(H - H * z, oy));
+  fimg.style.transform = `translate(${ox}px,${oy}px) scale(${z})`;
+}
+
+// ---------- static pieces ----------
+$('bg').style.backgroundImage = `url(${Bricks.baseplate('#2b2c34', 44)})`;
+const LIST_T = [5.30, 5.77, 6.24, 6.71], LIST_C = ['or', 'rd', 'ye', 'gr'];
+$('list').innerHTML = STAGES.map((s, i) => `<div class="lrow brick ${LIST_C[i]} print"><span class="n">0${i + 1}</span><span class="t">${s.name}</span><span class="ck"></span></div>`).join('');
+const lrows = [...document.querySelectorAll('.lrow')];
+(function () {   // film grain
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), im = g.createImageData(256, 256);
+  for (let i = 0; i < 256 * 256; i++) { const v = Math.floor(hash(i * .713) * 255); im.data.set([v, v, v, 255], i * 4); }
+  g.putImageData(im, 0, 0); $('grain').style.backgroundImage = `url(${c.toDataURL()})`;
+})();
+
+// ---------- headlines: brick mosaics ----------
+// [text, palette, tiles tall, tile px, x, y, build at, knock down at]
+const HEADS = [
+  ['THIS', 'white', 12, 10, 120, 230, WT(0, 0), 1.12], ['VAULT', 'grad', 14, 12, 120, 380, WT(0, 1), 1.12], ['HEIST?', 'grad', 14, 12, 120, 570, WT(0, 2), 1.12],
+  ['RP FORGE', 'grad', 14, 12, 120, 330, WT(0, 3), 2.48], ['WROTE IT.', 'white', 12, 10, 120, 530, WT(0, 6), 2.48],
+  ['RUNNING ON A', 'white', 12, 7, 120, 290, WT(1, 3), 5.0], ['QBCORE', 'grad', 14, 11, 120, 400, WT(1, 6), 5.0], ['SERVER.', 'grad', 14, 11, 120, 580, WT(1, 7), 5.0],
+  ['FOUR', 'white', 14, 10, 120, 150, WT(2, 0), 7.2], ['STAGES.', 'grad', 14, 10, 'after', 150, WT(2, 1), 7.2],
+  ['PAYDAY!', 'money', 14, 13, 80, 600, P.PAY, P.HUD - .1, -7],
+  ['3 BAGS', 'white', 12, 9, 110, 400, P.HUD + .03, P.OUT - .2], ['$13,500', 'money', 14, 14, 110, 560, WT(8, 4), P.OUT - .2],
+];
+function drawHeads(ctx, t, tb) {
+  let prevEnd = 0;
+  for (const [text, pal, rows, s, xx, y, tin, tout, rot] of HEADS) {
+    const m = Bricks.mosaic(text, rows), x = xx === 'after' ? prevEnd + s * 4 : xx;
+    prevEnd = x + m.cols * s;
+    if (t < tin || t > tout + .8) continue;
+    ctx.save();
+    if (rot) { ctx.translate(x, y + rows * s); ctx.rotate(rot * Math.PI / 180); ctx.translate(-x, -y - rows * s); }
+    Bricks.drawMosaic(ctx, m, { x, y, s, pal, t: tb, in: tin, out: tout, span: text.length > 6 ? .3 : .2 });
+    ctx.restore();
+  }
+}
+function drawStageText(ctx, t, tb) {
+  if (!win(t, P.S1, P.PAY)) return;
+  const i = STAGES.findLastIndex(s => t >= s.t), s = STAGES[i];
+  const num = Bricks.mosaic('0' + (i + 1), 14);
+  Bricks.drawMosaic(ctx, num, { x: 110, y: 226, s: 16, pal: 'grad', t: tb, in: s.t, out: s.end - .14, span: .12 });
+  const name = Bricks.mosaic(s.name.toUpperCase(), 12), ns = Math.min(10, Math.floor(620 / name.cols));
+  Bricks.drawMosaic(ctx, name, { x: 110, y: 474, s: ns, pal: 'white', t: tb, in: s.t + .06, out: s.end - .14, span: .22 });
+}
+const END_X = 700;   // the end card's centre, clear of the robot
+function drawEndWord(ctx, t, tb) {
+  if (t < P.END) return null;
+  const a = Bricks.mosaic('RP', 14), b = Bricks.mosaic('FORGE', 14), s = 9, gap = 30, markW = 250;
+  const total = markW + gap + a.cols * s + gap * .8 + b.cols * s, x0 = END_X - total / 2;
+  Bricks.drawMosaic(ctx, a, { x: x0 + markW + gap, y: 400, s, pal: 'white', t: tb, in: P.END + .05, span: .1 });
+  Bricks.drawMosaic(ctx, b, { x: x0 + markW + gap + a.cols * s + gap * .8, y: 400, s, pal: 'grad', t: tb, in: P.END + .12, span: .22 });
+  return x0;
+}
+
+// ---------- walls of bricks ----------
+const BW = 160, BH = 56;
+function wallBricks() {   // running bond over the frame, bottom row first
+  const out = [];
+  const rows = Math.ceil(H / BH) + 1;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * BW / 2;
+    for (let x = -off; x < W; x += BW) {
+      const h = Bricks.hash(r * 31.7 + x * .13);
+      const col = h < .1 ? '#f97316' : h < .14 ? '#ef4444' : Bricks.PAL.dark[Math.floor(Bricks.hash(r + x) * 4)];
+      out.push({ x, y: H - (r + 1) * BH, r, col, h });
+    }
+  }
+  return out;
+}
+const WALL = wallBricks();
+function drawBrick(ctx, b, dx, dy, rot, sc, a) {
+  const spr = Bricks.brick(b.col, BW, BH, 4), sh = spr.height - BH;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.translate(b.x + BW / 2 + dx, b.y + BH / 2 + dy); ctx.rotate(rot); ctx.scale(sc, sc);
+  ctx.drawImage(spr, -BW / 2, -BH / 2 - sh); ctx.restore();
+}
+function drawIntroWall(ctx, t) {
+  // the vault wall is blown open from the middle, bricks flying at the camera
+  if (t > 1.2) return;
+  const cx = 960, cy = 560;
+  for (const b of WALL.slice().reverse()) {
+    const bx = b.x + BW / 2, by = b.y + BH / 2, d = Math.hypot(bx - cx, by - cy);
+    const go = .12 + d / 1300 * .32, age = t - go;
+    if (age <= 0) {
+      const sh = d < 260 && t > .02 ? (Bricks.hash(Math.floor(t * 30) + b.x) - .5) * 6 : 0;
+      drawBrick(ctx, b, sh, 0, 0, 1, 1); continue;
+    }
+    if (age > .75) continue;
+    const ux = (bx - cx) / (d || 1), uy = (by - cy) / (d || 1), v = 1300 + b.h * 900;
+    drawBrick(ctx, b, ux * v * age, uy * v * age + 1400 * age * age, (b.h - .5) * 9 * age, 1 + age * 1.8, 1 - Math.max(0, (age - .45) / .3));
+  }
+}
+function drawWipe(ctx, t, t0) {
+  // builds bottom to top over 0.24 s, stands, then every brick falls
+  if (!win(t, t0 - .26, t0 + .6)) return;
+  const rows = Math.ceil(H / BH) + 1;
+  for (const b of WALL) {
+    const at = t0 - .24 + (b.r / rows) * .2 + b.h * .02;
+    if (t < at) continue;
+    const pin = Math.min(1, (t - at) / .08);
+    let dy = -(1 - Bricks.drop(pin)) * 90, dx = 0, rot = 0, a = 1;
+    const fall = t - (t0 + .02 + b.h * .12 + (1 - b.r / rows) * .05);
+    if (fall > 0) { dy += 2600 * fall * fall; dx = (b.h - .5) * 500 * fall; rot = (b.h - .5) * 6 * fall; a = 1 - Math.max(0, (fall - .35) / .15); }
+    if (a > 0) drawBrick(ctx, b, dx, dy, rot, 1, a);
+  }
+}
+
+// ---------- particles: bricks, not sparks ----------
+function burstTiles(ctx, t, t0, n, x0, y0, cols, spread, speed, size) {
+  if (!win(t, t0, t0 + .9)) return;
+  for (let i = 0; i < n; i++) {
+    const age = t - t0 - Bricks.hash(i * 1.3 + t0) * .06; if (age < 0) continue;
+    const a = -Math.PI / 2 + (Bricks.hash(i * 3.1 + t0) - .5) * spread, sp = speed * (.5 + Bricks.hash(i * 5.7 + t0));
+    const x = x0 + Math.cos(a) * sp * age, y = y0 + Math.sin(a) * sp * age + 2200 * age * age;
+    ctx.save(); ctx.translate(x, y); ctx.rotate((Bricks.hash(i * 9.1) - .5) * 14 * age); ctx.globalAlpha = 1 - Math.max(0, (age - .6) / .3);
+    ctx.drawImage(Bricks.tile(cols[i % cols.length], size), -size / 2, -size / 2, size, size); ctx.restore();
+  }
+}
+function cashBricks(ctx, t) {
+  // payday: green 1x2 "cash" bricks and gold studs burst from behind PAYDAY!
+  if (!win(t, P.PAY, P.HUD)) return;
+  for (let i = 0; i < 40; i++) {
+    const age = t - P.PAY - Bricks.hash(i * 1.3) * .08; if (age < 0) continue;
+    const a = Math.PI + Bricks.hash(i * 3.1) * Math.PI * 1.1 - .05, sp = 500 + Bricks.hash(i * 5.7) * 1100;
+    const x = 640 + Math.cos(a) * sp * age * Math.exp(-age * 1.2) * 1.3, y = 560 + Math.sin(a) * sp * age * Math.exp(-age * 1.2) + 900 * age * age;
+    ctx.save(); ctx.translate(x, y); ctx.rotate((Bricks.hash(i * 9.1) - .5) * 8 + age * (Bricks.hash(i) * 14 - 7));
+    ctx.globalAlpha = 1 - prog(t, P.HUD - .2, P.HUD);
+    if (i % 3) { const spr = Bricks.brick('#22c55e', 84, 34, 2); ctx.drawImage(spr, -42, -17 - (spr.height - 34));
+      ctx.fillStyle = '#14532d'; ctx.font = '900 24px Outfit'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('$', 0, 1); }
+    else ctx.drawImage(Bricks.tile('#facc15', 34), -17, -17, 34, 34);
+    ctx.restore();
+  }
+}
+function dust(ctx, t, t0, x0, y0, w) {
+  if (!win(t, t0, t0 + .45)) return;
+  const age = t - t0;
+  for (let i = 0; i < 14; i++) {
+    const side = i % 2 ? 1 : -1, x = x0 + (side > 0 ? w : 0) + side * age * (120 + Bricks.hash(i) * 160), y = y0 - age * (30 + Bricks.hash(i * 3) * 60);
+    ctx.fillStyle = `rgba(200,200,210,${.35 * (1 - age / .45)})`;
+    ctx.beginPath(); ctx.arc(x, y, 8 + age * 60 * Bricks.hash(i * 7), 0, Math.PI * 2); ctx.fill();
+  }
+}
+function embers(ctx, t) {
+  if (t < P.END) return;
+  for (let i = 0; i < 46; i++) {
+    const x = (Bricks.hash(i * 4.4) * 1920 + t * (20 + Bricks.hash(i) * 40)) % 1920;
+    const y = 1080 - ((Bricks.hash(i * 6.6) * 1080 + (t - P.END) * (60 + Bricks.hash(i * 2) * 140)) % 1180);
+    ctx.globalAlpha = (.3 + .5 * Bricks.hash(i * 5)) * prog(t, P.END, P.END + .5);
+    const s = 10 + Math.floor(Bricks.hash(i * 9) * 3) * 4;
+    ctx.drawImage(Bricks.tile(i % 3 ? '#f97316' : '#facc15', s), x, y, s, s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- the robot, brick-built ----------
+Robot.mount($('cam'), 'bricks');
+const PIP = [1745, 1060, .46, 0, 300];
+const BOT = [
+  [0.00, [1530, 1900, 1.15, 8, 1400]], [0.12, [1530, 1900, 1.15, 8, 1400]],
+  [0.55, [1530, 1140, 1.15, 0, 1400], easeOutBack], [2.50, [1530, 1140, 1.15, 0, 1400]],
+  [2.80, [1580, 1150, 1.06, 0, 1400], easeOutCubic], [5.05, [1580, 1150, 1.06, 0, 1400]],
+  [5.35, [1560, 1150, 1.04, 0, 1400], easeOutCubic], [7.30, [1560, 1150, 1.04, 0, 1400]],
+  [7.55, PIP, easeOutExpo], [22.42, PIP],
+  [22.62, [1360, 1180, .92, -4, 1400], easeOutBack], [23.84, [1360, 1180, .92, -4, 1400]],
+  [24.10, [1440, 1180, .9, 0, 1400], easeOutCubic], [26.18, [1440, 1180, .9, 0, 1400]],
+  [26.42, [1560, 1150, 1.02, 0, 1400], easeOutCubic], [28.04, [1560, 1150, 1.02, 0, 1400]],
+  [28.32, [1560, 1150, 1.08, 0, 1400], easeOutBack], [31, [1560, 1150, 1.08, 0, 1400]],
+];
+function eyes(t) {
+  if (t < 7.49) return ['open', 'open'];
+  const i = STAGES.findLastIndex(s => t >= s.t);
+  if (t < P.PAY) {
+    if (t >= STAGES[i].ok) return ['happy', 'happy'];
+    return [['lock', 'flame', 'dollar', 'hash'][i], ['lock', 'flame', 'dollar', 'hash'][i]];
+  }
+  if (t < P.OUT) return ['dollar', 'dollar'];
+  if (t < 27.95) return ['open', 'open'];
+  if (t < 28.3) return ['open', 'happy'];
+  if (t < P.HIT) return ['happy', 'happy'];
+  if (t < 30.5) return ['star', 'star'];
+  return ['happy', 'happy'];
+}
+const renderBot = t => Robot.render(t, {
+  keys: BOT, eyes, mouth: D.mouth, bright: D.bright, fps: D.fps,
+  look: t => kf(t, [[0, [0, 0]], [0.4, [-9, 2]], [2.5, [-9, 2]], [2.7, [6, -7]], [5.0, [6, -7]], [5.3, [-10, 1]], [7.3, [-10, 1]], [7.5, [0, 0]],
+    [26.3, [0, 0]], [26.5, [-10, 2]], [27.9, [-10, 2]], [28.1, [0, 0]], [31, [0, 0]]]),
+  arms: t => {
+    const L = kf(t, [[0, 18], [0.3, 18], [0.55, 96, easeOutBack], [2.4, 96], [2.65, 22], [5.2, 22], [5.45, 84, easeOutBack], [7.3, 84], [7.5, 18],
+      [22.5, 18], [22.66, 160, easeOutBack], [23.84, 160], [24.05, 30], [26.3, 30], [26.5, 70, easeOutBack], [28.0, 70], [28.25, 18], [31, 18]]);
+    const R = kf(t, [[0, -18], [3.7, -18], [3.95, -150, easeOutBack], [5.0, -150], [5.25, -18], [22.5, -18], [22.66, -160, easeOutBack], [23.84, -160],
+      [24.05, -18], [29.8, -18], [30.04, -128, easeOutBack], [31, -128]]);
+    const cheer = win(t, 22.66, 23.84) ? Math.sin((t - 22.66) * 30) * 10 : 0, idle = Math.sin(t * 2.4) * 3;
+    return { L: L + idle + cheer, R: R - idle - cheer };
+  },
+  tilt: [[0, 0], [0.5, -7], [2.4, -7], [2.7, 5], [5.0, 5], [5.3, -4], [7.3, -4], [7.5, 0], [22.6, 8], [23.8, 0], [27.9, -8], [28.3, 0], [30.08, 7, easeOutBack], [31, 5]],
+  blinks: [1.6, 3.3, 6.0, 25.2, 27.2, 30.6], pops: [0.55, 22.62, 28.32], antPops: [.55, 22.62, 28.32, ...OKS], antHit: P.HIT,
+  swaps: [P.S1, P.S2, P.S3, P.S4, ...OKS, P.PAY, P.OUT, 27.95, P.HIT, 30.5],
+  finger: t => win(t, .5, 2.45) || win(t, 5.4, 7.3) || win(t, 26.45, 28.0), thumbFrom: 29.95,
+});
+
+// ---------- camera ----------
+const HITS = [[0.14, .8], [P.S1, 1], [11.05, .4], [P.S2, .5], [14.75, .4], [P.S3, .8], [18.26, .4], [P.S4, .5], [22.21, .4], [P.PAY, 1], [P.HUD, .4], [P.OUT, .6], [P.END, .9], [P.HIT, .8],
+  ...OKS.map(o => [o + .12, .35]), [5.2, .5], [P.OUT + .02, .3]];
+const FLASH = [[P.S1, .45], [P.S2, .25], [P.S3, .35], [P.S4, .25], [P.PAY, .4], [P.END, .45], [P.HIT, .3]];
+const mos = $('mos').getContext('2d'), wall = $('wall').getContext('2d');
+
+window.render = function (t) {
+  const tb = step(t, 15);   // bricks move like stop-motion
+  let sh = 0; for (const [a, k] of HITS) sh += impulse(t, a, 10) * k;
+  let pulse = 0; for (const k of D.kicks) pulse += impulse(t, k, 12);
+  const camZ = 1 + sh * .02 + pulse * .006;
+  $('cam').style.transform = `translate(${noise(t * 40, 1) * 22 * sh}px,${noise(t * 40, 2) * 22 * sh}px) rotate(${noise(t * 30, 3) * .8 * sh}deg) scale(${camZ})`;
+
+  // ----- footage (same as the 30 s cut) -----
+  let footOn = t < 5.2 || win(t, P.S1, P.OUT), blur = 0, shade = 1, rate = 1, skip = null;
+  if (t < 2.6) {
+    footage('c1', 13.0 + t, kf(t, [[0, 1.0], [2.6, 1.1, easeOutCubic]]), 960, 540, 960, 540);
+  } else if (t < 5.2) {
+    const z = kf(t, [[2.6, 1.0], [3.75, 1.0], [4.35, 1.5, easeInOut], [5.2, 1.56]]);
+    footage('c1', Math.min(17.95, 15.6 + (t - 2.6) * .92), z, 1740, 150, 1560, 300);
+    shade = .85;
+  } else if (win(t, P.S1, P.PAY)) {
+    const s = STAGES.findLast(s => t >= s.t), g = s.segs.findLast(g => t >= g.a), lt = t - g.a;
+    const z = (g.clip === 'c3' ? 1.2 : 1.62) * (1 + .45 * Math.exp(-lt * 14)) + (t - s.t) * .025;
+    footage(g.clip, g.s0 + lt * g.rate, z, 960, s.fy, g.clip === 'c3' ? 1250 : 1270, 560);
+    blur = 14 * Math.exp(-lt * 22);
+    rate = g.rate; if (g.skip && lt < .9) skip = g.skip;
+  } else if (win(t, P.PAY, P.HUD)) {
+    const lt = t - P.PAY;
+    footage('c4', 14.45 + lt, 2.3 * (1 + .4 * Math.exp(-lt * 12)), 1790, 545, 1500, 520);
+    blur = 14 * Math.exp(-lt * 22); shade = .55;
+  } else if (win(t, P.HUD, P.OUT)) {
+    const lt = t - P.HUD;
+    footage('c4', Math.min(26.9, 25.72 + lt), 2.2 * (1 + .4 * Math.exp(-lt * 12)) + lt * .04, 1740, 170, 1560, 380);
+    blur = 14 * Math.exp(-lt * 22); shade = .55;
+  }
+  vis($('foot'), footOn); vis($('footShade'), footOn, shade);
+  fimg.style.filter = `brightness(1.28) contrast(1.12) saturate(1.2) blur(${blur.toFixed(1)}px)`;
+
+  // ----- tags -----
+  vis($('realTag'), win(t, 2.6, P.OUT) && !win(t, 5.2, P.S1));
+  Object.assign($('realTag').style, t < 5.2 ? { left: '120px', right: 'auto', top: '976px' } : { left: 'auto', right: '60px', top: '40px' });
+  vis($('speed'), win(t, P.S1, P.PAY) && Math.abs(rate - 1) > .01);
+  $('speed').textContent = `▶▶ ${rate.toFixed(rate % 1 ? 1 : 0)}× SPEED`;
+  vis($('jump'), !!skip); if (skip) $('jump').textContent = `⏭ ${skip} LATER`;
+
+  // ----- list: four bricks, one per stage -----
+  const lOn = win(t, 5.2, P.S1 + .05);
+  vis($('list'), lOn); vis($('watch'), lOn);
+  if (lOn) {
+    const zoom = easeInCubic(prog(t, 7.22, P.S1));
+    lrows.forEach((r, i) => {
+      const p = Bricks.drop(prog(tb, LIST_T[i], LIST_T[i] + .16));
+      r.style.opacity = tb >= LIST_T[i] ? 1 : 0; r.style.transform = `translateY(${(1 - p) * -260}px)`;
+    });
+    $('list').style.transform = `scale(${1 + zoom * .6})`; $('list').style.transformOrigin = '0 0';
+    $('list').style.filter = `blur(${zoom * 16}px)`; $('list').style.opacity = 1 - zoom;
+    const w = Bricks.drop(prog(tb, WT(2, 2), WT(2, 2) + .16));
+    $('watch').style.transform = `translateY(${(1 - w) * -200}px)`; $('watch').style.opacity = (tb >= WT(2, 2) ? 1 : 0) * (1 - zoom);
+  }
+
+  // ----- stages -----
+  const sOn = win(t, P.S1, P.PAY);
+  for (const id of ['plate', 'plateLbl', 'stageSub', 'rule']) vis($(id), sOn);
+  vis($('okStamp'), false);
+  let cleared = 0;
+  for (let k = 0; k < 4; k++) {
+    const pb = $('pb' + k), land = OKS[k] + .22;
+    const on = sOn && tb >= OKS[k] + .06;
+    vis(pb, on);
+    if (on) {
+      const p = Bricks.drop(prog(tb, OKS[k] + .06, land));
+      pb.style.left = 120 + 8 + k * 118 + 'px'; pb.style.transform = `translateY(${(1 - p) * -320}px)`;
+      cleared++;
+    }
+  }
+  if (sOn) {
+    const i = STAGES.findLastIndex(s => t >= s.t), s = STAGES[i], lt = t - s.t;
+    $('plateN').textContent = OKS.filter(o => t >= o).length;
+    if ($('rule')._i !== i) { $('rule')._i = i; $('ruleT').textContent = `“${s.rule}”`; $('stageSub').textContent = s.sub.toUpperCase(); }
+    const rp = Bricks.drop(prog(tb, s.t + .2, s.t + .36));
+    $('rule').style.transform = `translateY(${(1 - rp) * -420}px)`; $('rule').style.opacity = tb >= s.t + .2 ? 1 : 0;
+    $('stageSub').style.opacity = prog(t, s.t + .1, s.t + .2);
+    if (t >= s.ok) {
+      vis($('okStamp'), true);
+      const q = prog(tb, s.ok, s.ok + .14), land = Bricks.drop(q);
+      const squash = impulse(t, s.ok + .14, 18) * .12;
+      $('okStamp').style.transform = `translateY(${(1 - land) * -700}px) scale(${1 + squash},${1 - squash})`;
+    }
+  }
+
+  // ----- payday -----
+  vis($('haulSub'), win(t, P.HUD, P.OUT), prog(t, 24.6, 24.9));
+
+  // ----- cards -----
+  const cardsOn = win(t, P.OUT, P.END + .2);
+  const wordT = [WT(9, 0), WT(9, 1), WT(9, 2)], flipT = [27.30, 27.50, 27.70];
+  for (let i = 0; i < 3; i++) {
+    const c = $('card' + i); vis(c, cardsOn && tb >= wordT[i]);
+    if (!cardsOn) continue;
+    const p = Bricks.drop(prog(tb, wordT[i], wordT[i] + .16));
+    const flip = easeOutBack(prog(t, flipT[i] - .03, flipT[i] + .34), 1.6) * 180;
+    const fold = easeInOut(prog(t, P.END - .14, P.END + .2));
+    c.style.transform = `translate(${(610 - (120 + i * 420)) * fold}px,${(1 - p) * -700 + fold * 120}px) scale(${1 - fold * .7})`;
+    c.style.opacity = 1 - fold;
+    c.querySelector('.tin').style.transform = `rotateY(${flip}deg)`;
+    c.querySelectorAll('.dr').forEach(d => { d.style.strokeDasharray = 800; d.style.strokeDashoffset = 800 * (1 - easeOutCubic(prog(t, wordT[i] + .1, wordT[i] + .5))); });
+  }
+  if (cardsOn) $('needle').setAttribute('transform', `rotate(${-70 + 120 * easeOutBack(prog(t, wordT[2] + .1, wordT[2] + .6))} 0 20)`);
+
+  // ----- canvas: headlines, particles -----
+  mos.clearRect(0, 0, W, H);
+  cashBricks(mos, tb);   // behind PAYDAY!, not over it
+  drawHeads(mos, t, tb); drawStageText(mos, t, tb);
+  const x0 = drawEndWord(mos, t, tb);
+  burstTiles(mos, tb, P.S2, 26, 1270, 600, ['#f97316', '#facc15', '#ef4444'], 2.4, 1300, 16);
+  burstTiles(mos, tb, 14.75, 26, 1270, 600, ['#f97316', '#facc15', '#ef4444'], 2.4, 1300, 16);
+  for (const ok of OKS) { burstTiles(mos, tb, ok + .14, 22, 290, 906, ['#4ade80', '#a3e635', '#22c55e'], 2.2, 900, 14); dust(mos, t, ok + .14, 110, 966, 380); }
+  for (const w of [WT(9, 0), WT(9, 1), WT(9, 2)]) dust(mos, t, w + .16, 120 + [WT(9, 0), WT(9, 1), WT(9, 2)].indexOf(w) * 420, 790, 380);
+  embers(mos, t);
+
+  // ----- end card -----
+  const iOn = t >= P.END;
+  for (const id of ['endMarkTile', 'endUrl', 'endTag']) vis($(id), iOn);
+  if (iOn) {
+    const mp = Bricks.drop(prog(tb, P.END, P.END + .16));
+    Object.assign($('endMarkTile').style, { left: x0 + 'px', transform: `translateY(${(1 - mp) * -500}px)` });
+    const ut = WT(10, 6) - .05, up = Bricks.drop(prog(tb, ut, ut + .16));
+    $('endUrl').style.opacity = tb >= ut ? 1 : 0;
+    $('endUrl').style.left = END_X - $('endUrl').offsetWidth / 2 + 'px';
+    const squash = impulse(t, ut + .16, 18) * .1 + impulse(t, P.HIT, 9) * .06;
+    $('endUrl').style.transform = `translateY(${(1 - up) * -600}px) scale(${1 + squash},${1 - squash})`;
+    $('endTag').style.left = END_X - $('endTag').offsetWidth / 2 + 'px';
+    const tp = Bricks.drop(prog(tb, 29.5, 29.66));
+    $('endTag').style.opacity = tb >= 29.5 ? 1 : 0; $('endTag').style.transform = `translateY(${(1 - tp) * -300}px)`;
+  }
+
+  // ----- the walls -----
+  wall.clearRect(0, 0, W, H);
+  drawIntroWall(wall, tb);
+  for (const w of WIPES) drawWipe(wall, tb, w);
+
+  renderBot(step(t, 12));
+
+  let fl = 0; for (const [a, k] of FLASH) fl += impulse(t, a, 26) * k;
+  $('flash').style.opacity = Math.min(.9, fl);
+  const f = Math.floor(t * 15);
+  $('grain').style.transform = `translate(${(hash(f) - .5) * 200}px,${(hash(f + 99) - .5) * 200}px)`;
+
+  const imgs = [fimg].filter(i => i.style.display !== 'none' && i.src);
+  return Promise.all([Robot.ready, ...imgs.map(i => i.decode().catch(() => {}))]);
+};
+render(0);
+</script>

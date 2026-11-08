@@ -3,8 +3,9 @@
 
 Usage: mix.py <audio dir> <out.wav>
 
-<audio dir> holds music.mp3, vo_dry.wav and mix.json:
+<audio dir> holds mix.json (and by default music.mp3 and vo_dry.wav):
   duration      seconds of the cut
+  music, voice  other files to use, relative to the audio dir (a restyled cut reuses another's)
   music_volume  music level before ducking
   synth         cues for ../sfx.js (whoosh, pop, riser...) — same synthesiser as the other scenes
   samples       [{file, at, vol, trim?, fade?}] — files relative to the audio dir
@@ -37,12 +38,12 @@ def main():
     dur = cfg['duration']
     with tempfile.TemporaryDirectory() as tmp:
         vo = os.path.join(tmp, 'vo.wav')
-        ff('-i', os.path.join(adir, 'vo_dry.wav'), '-af', VOICE_FX, '-ac', '2', vo)
+        ff('-i', os.path.join(adir, cfg.get('voice', 'vo_dry.wav')), '-af', VOICE_FX, '-ac', '2', vo)
         synth = os.path.join(tmp, 'synth.wav')
         subprocess.run(['node', '-e', f'''
 const {{ synth }} = require({json.dumps(os.path.join(HERE, '..', 'sfx.js'))});
 require('fs').writeFileSync({json.dumps(synth)}, synth({json.dumps(cfg['synth'])}, {dur}));'''], check=True)
-        inputs = ['-i', os.path.join(adir, 'music.mp3'), '-i', vo, '-i', synth]
+        inputs = ['-i', os.path.join(adir, cfg.get('music', 'music.mp3')), '-i', vo, '-i', synth]
         graph = [f"[0:a]aresample=48000,volume={cfg['music_volume']}[mus]",
                  '[1:a]asplit=2[vo][vosc]',
                  '[mus][vosc]sidechaincompress=threshold=0.05:ratio=3:attack=10:release=300:makeup=1[duck]',

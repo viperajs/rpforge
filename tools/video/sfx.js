@@ -46,6 +46,13 @@ const VOICES = {
   kick: { len: .35, fn: x => { const ph = 2 * Math.PI * (48 * x + 110 * (1 - Math.exp(-x * 35)) / 35);
     return .5 * Math.sin(ph) * env(x, .001, .1); } },
   hat: { len: .06, fn: x => .09 * rnd() * env(x, .0005, .012) },
+  // Пластмасово тракване на тухличка, която пасва на мястото си: две бързи щраквания.
+  snap: { len: .09, fn: x => { const c = (u, f) => (u < 0 ? 0 : (Math.sin(2 * Math.PI * f * u) * .7 + rnd() * .3) * env(u, .0003, .006));
+    return .42 * c(x, 3100) + .3 * c(x - .022, 2300); } },
+  // Купчина тухлички, които се сипят: много къси щраквания в различна височина, заглъхват.
+  clatter: { len: .7, fn: (x, e) => { const step = .016, k = Math.floor(x / step), u = x - k * step;
+    const h = Math.abs(Math.sin(k * 12.9898 + (e.seed || 0)) * 43758.5453) % 1;
+    return (h > .35 ? .32 * Math.sin(2 * Math.PI * (1500 + 2400 * h) * u) * env(u, .0003, .004) : 0) * Math.exp(-x / (e.d || .3)); } },
 };
 
 function synth(cues, duration) {
