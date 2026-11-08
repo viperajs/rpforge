@@ -22,8 +22,12 @@ import pricing
 from pricing import BLACK_FRIDAY_BONUS, COST_FLOOR_PER_CREDIT, CREDIT_PACKS
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 from models import Base, Purchase, StripeEvent, get_db
+import lifecycle_emails
+import subscriptions
+from models import Subscription
 from admin_session import trust_admin_session
 from test_credits import checkout_event, make_session, make_user
+from test_subscriptions import ApiBase, apply, invoice_event, make_row, subscription_event
 
 SOFIA = ZoneInfo("Europe/Sofia")
 PACKS = ("starter", "builder")
@@ -104,13 +108,15 @@ class WindowTest(unittest.TestCase):
                               live["builder"]["amount_cents"]), (50, 10, 60, 1999))
             self.assertEqual(live["black_friday"], {
                 "status": "live", "active": True, "starts_at": "2026-11-26T22:00:00Z",
-                "ends_at": "2026-11-30T22:00:00Z", "bonus": {"starter": 2, "builder": 10}})
+                "ends_at": "2026-11-30T22:00:00Z", "bonus": {"starter": 2, "builder": 10},
+                "rollover_months": 3, "rollover_pct": 100, "usual_rollover_pct": 50})
             self.assertFalse(live["promo"]["active"])                              # the launch prices are over
             before = pricing.catalog(self.START - timedelta(hours=1))
             after = pricing.catalog(self.END)
             for cat, status in ((before, "scheduled"), (after, "ended")):
                 self.assertEqual(cat["black_friday"]["status"], status)
                 self.assertFalse(cat["black_friday"]["active"])
+                self.assertEqual(cat["black_friday"]["rollover_months"], 0)
                 for pack in PACKS:
                     self.assertEqual(cat[pack]["bonus_credits"], 0)
                     self.assertEqual(cat[pack]["total_credits"], CREDIT_PACKS[pack]["credits"])
@@ -384,6 +390,7 @@ class AdminBlockTest(unittest.TestCase):
         self.assertEqual((block["purchases"], block["bonus_credits"]), (2, 12))
         self.assertEqual((block["starts_at"], block["ends_at"]), ("2026-11-26T22:00:00Z", "2026-11-30T22:00:00Z"))
         self.assertEqual(block["bonus"], {"starter": 2, "builder": 10})
+        self.assertEqual((block["subscriptions"], block["rollover_months_total"], block["rollover_pct"]), (0, 3, 100))
         now = datetime.now(timezone.utc)
         for start, end, status in ((timedelta(days=1), timedelta(days=4), "scheduled"),
                                    (-timedelta(days=1), timedelta(days=2), "live"),
@@ -396,6 +403,193 @@ class AdminBlockTest(unittest.TestCase):
         self.assertEqual(sorted(p["promo_bonus_credits"] for p in bf), [2, 10])
 
 
+class SubscriptionPerkTest(ApiBase):
+    """The monthly plan's Black Friday perk: a new plan started in the window
+    carries unused credits over at 100% of the plan for its first three
+    renewals instead of 50% — still once, ended by a cancellation, kept
+    through a size change, one per customer. Rates and credits unchanged."""
+
+    PLAN, AMOUNT = 100, pricing.subscription_price_cents(100)
+
+    def setUp(self):
+        super().setUp()
+        self._env = patch.dict(os.environ, ON)
+        self._env.start()
+        self._window(start=-timedelta(hours=1), end=timedelta(days=2))
+
+    def tearDown(self):
+        self._window_patch.stop()
+        self._env.stop()
+        super().tearDown()
+
+    def _window(self, start, end):
+        if hasattr(self, "_window_patch"):
+            self._window_patch.stop()
+        now = datetime.now(timezone.utc)
+        self._window_patch = patch.multiple(pricing, BLACK_FRIDAY_STARTS_AT=now + start, BLACK_FRIDAY_ENDS_AT=now + end)
+        self._window_patch.start()
+
+    def _start(self, credits=PLAN):
+        """Open the checkout and pay the first invoice: the plan's first month."""
+        r = self.checkout(credits)
+        self.assertEqual(r.status_code, 200, r.text)
+        row = self.db.query(Subscription).filter_by(user_id=self.user.id, status="pending").one()
+        self.start = datetime.utcnow().replace(microsecond=0)
+        self.end = self.start + timedelta(days=30)
+        self.n = 0
+        self.assertTrue(apply(self.db, invoice_event(self.user.id, row.id, credits, pricing.subscription_price_cents(credits),
+                                                    self.start, self.end, event_id="evt_first", invoice_id="in_first")))
+        self.db.refresh(row)
+        self.db.refresh(self.user)
+        return row
+
+    def _renew(self, row, unused, credits=None):
+        """Spend down to `unused` of this month's grant, then pay the renewal."""
+        credits = credits or row.credits_per_month
+        self.db.query(models.User).filter_by(id=self.user.id).update({models.User.sub_credits: unused})
+        self.db.commit()
+        self.n += 1
+        self.start, self.end = self.end, self.end + timedelta(days=30)
+        self.assertTrue(apply(self.db, invoice_event(self.user.id, row.id, credits, pricing.subscription_price_cents(credits),
+                                                    self.start, self.end, reason="subscription_cycle",
+                                                    event_id=f"evt_r{self.n}", invoice_id=f"in_r{self.n}")))
+        self.db.refresh(row)
+        self.db.refresh(self.user)
+        return self.user.sub_carry_credits, self.user.sub_credits, row.full_rollover_months_left
+
+    def test_a_new_plan_in_the_window_gets_the_perk_and_stripe_is_told(self):
+        r = self.checkout(100)
+        self.assertEqual(r.status_code, 200, r.text)
+        row = self.db.query(Subscription).filter_by(user_id=self.user.id).one()
+        self.assertEqual((row.promo, row.full_rollover_months_left), ("black_friday_2026", 3))
+        self.assertEqual(self.stripe.perks[-1], (row.id, "black_friday_2026", 3))
+        self.assertEqual((row.credits_per_month, row.amount_cents), (100, 3200))      # the plan itself is unchanged
+
+    def test_no_perk_outside_the_window_or_with_the_flag_off(self):
+        for env, window in ((ON, (-timedelta(days=9), -timedelta(days=5))), (ON, (timedelta(days=1), timedelta(days=5))),
+                            (OFF, (-timedelta(hours=1), timedelta(days=2)))):
+            with self.subTest(env=env, window=window), patch.dict(os.environ, env):
+                self._window(*window)
+                self.assertEqual(self.checkout(100).status_code, 200)
+                row = self.db.query(Subscription).filter_by(user_id=self.user.id, status="pending").one()
+                self.assertEqual((row.promo, row.full_rollover_months_left), (None, 0))
+                self.assertEqual(self.stripe.perks[-1], (row.id, None, 0))
+                row.status = "expired"
+                self.db.commit()
+
+    def test_one_perk_per_customer_and_existing_subscribers_get_none(self):
+        # A customer who had a Black Friday plan before (ended) gets no second perk…
+        make_row(self.db, self.user, 100, status="canceled", id="old_bf", sub_id="sub_old",
+                 promo="black_friday_2026", full_rollover_months_left=0)
+        self.assertEqual(self.checkout(100).status_code, 200)
+        row = self.db.query(Subscription).filter_by(user_id=self.user.id, status="pending").one()
+        self.assertEqual((row.promo, row.full_rollover_months_left), (None, 0))
+        # …while a checkout that was never paid doesn't count as one.
+        self.db.query(Subscription).delete()
+        self.db.commit()
+        make_row(self.db, self.user, 100, status="expired", id="never_paid", promo="black_friday_2026", full_rollover_months_left=3)
+        self.assertEqual(self.checkout(100).status_code, 200)
+        row = self.db.query(Subscription).filter_by(user_id=self.user.id, status="pending").one()
+        self.assertEqual((row.promo, row.full_rollover_months_left), ("black_friday_2026", 3))
+        # An existing subscriber can't open a second plan at all (so no perk).
+        row.status, row.stripe_subscription_id = "active", "sub_live"
+        self.db.commit()
+        self.assertEqual(self.checkout(100).status_code, 409)
+
+    def test_full_rollover_for_three_renewals_then_half_and_never_twice(self):
+        row = self._start()
+        self.assertEqual((self.user.sub_credits, self.user.sub_carry_credits, row.full_rollover_months_left), (100, 0, 3))
+        self.assertEqual(self._renew(row, unused=80), (80, 100, 2))       # 100%: all 80 carry (the usual cap is 50)
+        self.assertEqual(self._renew(row, unused=100), (100, 100, 1))     # the 80 carried once and expire; this month's 100 carry
+        self.assertEqual(self._renew(row, unused=70), (70, 100, 0))       # the third and last perk renewal
+        self.assertEqual(self._renew(row, unused=80), (50, 100, 0))       # back to the plan's half
+        self.assertEqual(self._renew(row, unused=30), (30, 100, 0))
+        self.assertEqual(self.db.query(Purchase).filter_by(pack="subscription").count(), 6)
+        self.assertEqual(row.promo, "black_friday_2026")
+
+    def test_a_renewal_delivered_twice_uses_one_perk_month(self):
+        row = self._start()
+        self.db.query(models.User).filter_by(id=self.user.id).update({models.User.sub_credits: 80})
+        self.db.commit()
+        event = invoice_event(self.user.id, row.id, 100, self.AMOUNT, self.end, self.end + timedelta(days=30),
+                              reason="subscription_cycle", event_id="evt_dup", invoice_id="in_dup")
+        self.assertTrue(apply(self.db, event))
+        self.assertFalse(apply(self.db, event))                                 # Stripe's retry
+        self.db.refresh(row)
+        self.db.refresh(self.user)
+        self.assertEqual((self.user.sub_carry_credits, self.user.sub_credits, row.full_rollover_months_left), (80, 100, 2))
+
+    def test_cancelling_ends_the_perk_for_good(self):
+        row = self._start()
+        r = self.client.post("/subscription/cancel")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["subscription"]["full_rollover_months_left"], 0)
+        self.assertEqual(r.json()["credits"]["carry_cap"], 0)                     # nothing renews
+        r = self.client.post("/subscription/resume")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["subscription"]["full_rollover_months_left"], 0)
+        self.assertEqual((r.json()["credits"]["carry_pct"], r.json()["credits"]["carry_cap"]), (50, 50))
+        self.db.refresh(row)
+        self.assertEqual(self._renew(row, unused=80), (50, 100, 0))              # the usual rule from here on
+
+    def test_a_cancellation_from_stripes_side_ends_it_too(self):
+        row = self._start()
+        event = subscription_event(row.id, 100, self.AMOUNT, self.start, self.end, cancel_at_period_end=True,
+                                   event_id="evt_cancel", user_id=self.user.id)
+        self.assertTrue(apply(self.db, event))
+        self.db.refresh(row)
+        self.assertEqual((row.cancel_at_period_end, row.full_rollover_months_left), (True, 0))
+
+    def test_changing_the_size_keeps_the_perk(self):
+        row = self._start()
+        r = self.client.post("/subscription/change", json={"credits": 200, "amount": 6200, "currency": "eur"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["subscription"]["full_rollover_months_left"], 3)
+        self.db.refresh(row)
+        self.assertEqual((row.credits_per_month, row.promo, row.full_rollover_months_left), (200, "black_friday_2026", 3))
+        # The renewal at the new size carries 100% of the plan that granted the month (100).
+        self.assertEqual(self._renew(row, unused=80, credits=200), (80, 200, 2))
+
+    def test_the_account_page_sees_it(self):
+        self._start()
+        v = self.client.get("/subscription").json()
+        self.assertEqual((v["subscription"]["promo"], v["subscription"]["full_rollover_months_left"]), ("black_friday_2026", 3))
+        self.assertEqual((v["credits"]["carry_pct"], v["credits"]["carry_cap"], v["credits"]["plan_credits"]), (100, 100, 100))
+
+    def test_the_email_says_everything_carries_over(self):
+        when = datetime(2026, 12, 27, 12)
+        base = dict(pack=0, sub_fresh=80, sub_carry=0, sub_plan=100, sub_expires_at=when, trial=0,
+                    trial_expires_at=None, renews=True)
+        perk = lifecycle_emails._plan_text(lifecycle_emails.Account(**base, carry_pct=100), "27 December")
+        self.assertIn("all 80 carry over", perk)
+        self.assertNotIn("half", perk)
+        usual = lifecycle_emails._plan_text(lifecycle_emails.Account(**base, carry_pct=50), "27 December")
+        self.assertIn("50 carry over", usual)
+        self.assertIn("at most half of your 100-credit plan", usual)
+        self.assertEqual(subscriptions.rollover_pct(3), 100)
+        self.assertEqual(subscriptions.rollover_pct(3, cancelled=True), 50)
+        self.assertEqual(subscriptions.rollover_pct(0), 50)
+        self.assertEqual(subscriptions.carry_cap(100, 100), 100)
+        self.assertEqual(subscriptions.carry_cap(100), 50)
+
+    def test_the_admin_block_counts_paid_perk_plans(self):
+        make_row(self.db, make_user(self.db, email="other@test.io"), 50, status="pending", id="unpaid",
+                 promo="black_friday_2026", full_rollover_months_left=3)
+        self.assertEqual(main._black_friday_summary(self.db)["subscriptions"], 0)
+        self._start()
+        self.assertEqual(main._black_friday_summary(self.db)["subscriptions"], 1)
+
+    def test_subscription_prices_and_credits_are_unchanged(self):
+        self.assertEqual(pricing.SUBSCRIPTION_PLAN, {"min_credits": 20, "max_credits": 500, "step": 10,
+                                                     "rates": ((20, 35), (50, 32), (150, 31), (300, 30)), "carry_over_pct": 50})
+        with patch.dict(os.environ, ON):
+            live = pricing.catalog(WindowTest.DURING)["subscription"]
+        self.assertEqual(live, pricing.subscription_catalog())
+        self.assertEqual(self.checkout(100).status_code, 200)
+        self.assertEqual(self.stripe.calls[-1][1:], (self.user.stripe_customer_id or "cus_new", 100, 3200, self.user.id,
+                                                      self.db.query(Subscription).filter_by(status="pending").one().id))
+
+
 class MigrationTest(unittest.TestCase):
     def test_adds_the_columns_once(self):
         engine = create_engine("sqlite://")
@@ -403,6 +597,8 @@ class MigrationTest(unittest.TestCase):
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE purchases DROP COLUMN promo"))
             conn.execute(text("ALTER TABLE purchases DROP COLUMN promo_bonus_credits"))
+            conn.execute(text("ALTER TABLE subscriptions DROP COLUMN promo"))
+            conn.execute(text("ALTER TABLE subscriptions DROP COLUMN full_rollover_months_left"))
             conn.execute(text("INSERT INTO purchases (id, user_id, pack, credits_purchased, amount, currency, created_at, "
                               "credits_granted, bonus_credits, payment_status) VALUES ('p1', 1, 'starter', 10, 499, 'eur', "
                               "CURRENT_TIMESTAMP, 10, 0, 'paid')"))
@@ -411,6 +607,8 @@ class MigrationTest(unittest.TestCase):
         models._migrate_pack_promos(engine)                                           # a rerun changes nothing
         columns = {c["name"] for c in inspect(engine).get_columns("purchases")}
         self.assertTrue({"promo", "promo_bonus_credits"} <= columns)
+        sub_columns = {c["name"] for c in inspect(engine).get_columns("subscriptions")}
+        self.assertTrue({"promo", "full_rollover_months_left"} <= sub_columns)
         with engine.connect() as conn:
             self.assertEqual(conn.execute(text("SELECT promo, promo_bonus_credits FROM purchases")).one(), (None, 0))
 
