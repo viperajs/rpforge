@@ -74,6 +74,19 @@ AI_SERVER = os.getenv("AI_SERVER_URL", "http://localhost:8001")
 _client = httpx.AsyncClient(timeout=300.0)   # 300s — local inference can be slow, especially for scripts
 
 
+def local_model_configured() -> bool:
+    """Whether this deployment has a local inference server for the creative
+    generators (lore, mission, NPC, business and the lore prompt builder): an
+    AI_SERVER_URL in the environment, or a development run, where the default
+    http://localhost:8001 is the one `python ai/serve.py` starts. A production
+    deployment that sets none has no such server — Render runs only this API —
+    and main refuses those endpoints up front (main._require_local_model)
+    instead of holding a credit for a call that can only fail."""
+    if (os.getenv("AI_SERVER_URL") or "").strip():
+        return True
+    return os.getenv("RPFORGE_ENV", "development").strip().lower() == "development"
+
+
 async def _post(endpoint: str, payload: dict) -> dict:
     """POST to the local AI server and return the JSON result."""
     url = f"{AI_SERVER}{endpoint}"

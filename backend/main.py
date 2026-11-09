@@ -59,7 +59,7 @@ from ai_generator import (
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
     stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle,
-    classify_description, build_optimized_prompt, generate_from_prompt,
+    classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
 from zip_extract import extract_zip, extract_zip_files, serialize_files_as_blocks, ZipExtractionError
@@ -1827,6 +1827,23 @@ class _SSEResponse(StreamingResponse):
 # endpoints stay functional because existing history items reference them and
 # external callers may still use them — do not remove without an API
 # deprecation cycle.
+#
+# They all run on the self-hosted model (ai_generator._post → AI_SERVER_URL).
+# A deployment without one refuses them before anything is held:
+# _require_local_model, first in each.
+
+def _require_local_model() -> None:
+    """503 when this deployment has no local inference server
+    (ai_generator.local_model_configured). Until 2026-11-10 production took a
+    credit hold, failed to connect to localhost:8001, answered 500 and gave
+    the hold back — on every call, each leaving a failed generation row."""
+    if not local_model_configured():
+        raise HTTPException(status_code=503, detail={
+            "error": "local_model_unavailable",
+            "message": ("The lore, mission, NPC and business generators are not available on this server. "
+                        "Nothing was charged."),
+        })
+
 
 @app.post("/generate/lore", tags=["generate"])
 async def gen_lore(
@@ -1834,6 +1851,7 @@ async def gen_lore(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
+    _require_local_model()
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
@@ -1855,6 +1873,7 @@ async def gen_mission(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
+    _require_local_model()
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
@@ -1876,6 +1895,7 @@ async def gen_npc(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
+    _require_local_model()
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
@@ -1897,6 +1917,7 @@ async def gen_business(
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
 ):
+    _require_local_model()
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
@@ -2047,6 +2068,7 @@ async def gen_classify(
 ):
     """Classify a free-text description. Does NOT count toward the user's generation
     limit — this is called on every debounced keystroke."""
+    _require_local_model()
     try:
         return await classify_description(req.description)
     except Exception:
@@ -2061,6 +2083,7 @@ async def gen_build_prompt(
 ):
     """Fill the matching template with the supplied context. Pure string templating —
     no model call, no usage cost."""
+    _require_local_model()
     try:
         return await build_optimized_prompt(req.description, req.content_type, req.context or {})
     except Exception:
@@ -2075,6 +2098,7 @@ async def gen_from_prompt(
     db: Session = Depends(get_db),
 ):
     """Final generation step of the prompt-builder flow. Counts toward the limit."""
+    _require_local_model()
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     try:
