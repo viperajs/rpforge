@@ -429,14 +429,29 @@ async def security_headers(request: Request, call_next):
 # CORS goes on last, so it wraps every middleware above: a preflight is answered
 # before any limit counts it, and a 429 still carries the Access-Control headers
 # the browser needs to read it.
+def _cors_allowed_headers(client_ip_header: Optional[str]) -> "list[str]":
+    """The request headers a browser page may send us cross-origin.
+    X-Admin-Session is the admin panel's 2FA session (see _require_admin).
+    The header named by CLIENT_IP_HEADER joins them so Admin → Security can
+    test it: the page sends one request with a made-up address in it and
+    shows whether the server believed it (security.client_ip trusts that
+    header for every per-IP limit, which is only right while the proxy in
+    front of us overwrites it). Letting our own pages send it changes nothing
+    for anyone else — a client that is not a browser sends what it likes."""
+    allowed = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"]
+    name = (client_ip_header or "").strip().lower()
+    if re.fullmatch(r"[a-z0-9-]+", name):
+        allowed.append(name)
+    return allowed
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
     allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    # X-Admin-Session: the admin panel's 2FA session (see _require_admin).
-    allow_headers=["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"],
+    allow_headers=_cors_allowed_headers(os.getenv("CLIENT_IP_HEADER")),
 )
 
 

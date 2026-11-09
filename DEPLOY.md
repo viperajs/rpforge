@@ -99,7 +99,11 @@ the 2026-10 security release:
 - `CLIENT_IP_HEADER=cf-connecting-ip` — the visitor's real IP from Cloudflare,
   for every per-IP limit and the audit log. After deploying, open Admin →
   Security → **Connection check**: "Your IP as the server sees it" must be your
-  own IP.
+  own IP. The panel also tests the header itself: it sends one request with a
+  made-up address in it and must answer in green ("Checked: … a visitor cannot
+  set it"). A red notice there means requests reach the backend without the
+  proxy that sets the header, and every per-IP limit can be bypassed — fix the
+  routing before relying on them.
 - The backend now needs Python 3.10+ (`PYTHON_VERSION` 3.12.8 already is).
 
 Then open `/admin`: confirm your password, scan the QR code with an
