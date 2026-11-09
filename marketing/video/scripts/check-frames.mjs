@@ -46,10 +46,28 @@ function emptyBands(name) {
   return { 'bottom 24 px': '1920:24:0:1056', 'left 24 px': '24:1080:0:0', 'right 24 px': '24:1080:1896:0' };
 }
 
-function speechStarts(file) {
-  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-i', file, '-af', 'silencedetect=noise=-38dB:d=0.12', '-f', 'null', '-'], { encoding: 'utf8' });
-  const ends = [...r.stderr.matchAll(/silence_end: ([\d.]+)/g)].map((m) => parseFloat(m[1]));
-  return [0, ...ends];
+/** Where a line's voice starts in the rendered audio, by cross-correlating
+ * the line's own WAV (its first 0.6 s) against the render around the scene
+ * start. Independent of pauses and of the whoosh under the cut, unlike a
+ * silence detector, which needs a gap to measure. Returns seconds. */
+function pcm(file, start, length, extra = []) {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-v', 'error', ...(start !== null ? ['-ss', String(start)] : []), '-i', file, '-t', String(length), ...extra, '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'], { maxBuffer: 1 << 26 });
+  return new Float32Array(r.stdout.buffer, r.stdout.byteOffset, Math.floor(r.stdout.length / 4));
+}
+function voiceOnset(renderFile, t0, lineWav) {
+  const BEFORE = 0.25, WINDOW = 1.1, TEMPLATE = 0.6, SR = 8000;
+  const hay = pcm(renderFile, Math.max(0, t0 - BEFORE), WINDOW);
+  const needle = pcm(lineWav, null, TEMPLATE);
+  const n = needle.length;
+  let nn = 0; for (let i = 0; i < n; i++) nn += needle[i] * needle[i];
+  let best = -Infinity, bestLag = 0;
+  for (let lag = 0; lag + n <= hay.length; lag++) {
+    let dot = 0, hh = 1e-9;
+    for (let i = 0; i < n; i++) { const h = hay[lag + i]; dot += h * needle[i]; hh += h * h; }
+    const score = dot / Math.sqrt(hh * nn);
+    if (score > best) { best = score; bestLag = lag; }
+  }
+  return { onset: Math.max(0, t0 - BEFORE) + bestLag / SR, score: best };
 }
 
 let ok = true;
@@ -78,16 +96,15 @@ for (const { name, timing: timingPath } of TARGETS) {
     if (!good) ok = false;
     console.log(`  ${band}: peak luma per frame ${peaks.join(' ')} (limit ${EMPTY_MAX_LUMA}) ${good ? 'empty' : 'SOMETHING THERE'}`);
   }
-  // Scene start vs first sound after it.
-  const starts = speechStarts(file);
+  // Scene start vs where its line's voice actually begins in the render.
   for (const s of timeline.scenes) {
     const t0 = s.from / timeline.fps;
     if (placeholder.has(s.id)) { console.log(`  scene ${s.id}: ${t0.toFixed(2)} s  (silence placeholder — no VO to align)`); continue; }
-    const onset = starts.find((x) => x >= t0 - 0.05);
-    const delta = onset === undefined ? NaN : onset - t0;
-    const good = Math.abs(delta) <= 0.1;
+    const { onset, score } = voiceOnset(file, t0, join(root, 'public', s.file));
+    const delta = onset - t0;
+    const good = Math.abs(delta) <= 0.1 && score > 0.5;
     if (!good) ok = false;
-    console.log(`  scene ${s.id}: starts ${t0.toFixed(2)} s, VO at ${onset?.toFixed(2)} s, Δ ${delta.toFixed(3)} s ${good ? 'ok' : 'OFF'}`);
+    console.log(`  scene ${s.id}: starts ${t0.toFixed(2)} s, VO at ${onset.toFixed(3)} s, Δ ${delta >= 0 ? '+' : ''}${delta.toFixed(3)} s (match ${score.toFixed(2)}) ${good ? 'ok' : 'OFF'}`);
   }
 }
 console.log(ok ? '\nall checks passed' : '\nsome checks failed');

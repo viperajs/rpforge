@@ -32,8 +32,10 @@ CHROME_PATH=/path/to/chrome npm run render   # CHROME_PATH optional
 npm run check                  # frames, sizes, scene-vs-voice alignment
 ```
 
-`npm run studio` opens the Remotion Studio for the two compositions,
-`Checker-9x16` and `Checker-16x9`.
+`npm run studio` opens the Remotion Studio for the four compositions:
+`Checker-9x16` and `Checker-16x9` (the 30–35 s cut) and `Showreel-9x16` and
+`Showreel-16x9` (a 15 s cut with its own five-line narration in
+`src/script.mjs`, audio from `npm run vo:showreel`).
 
 ## How the pieces fit
 
@@ -56,7 +58,8 @@ npm run check                  # frames, sizes, scene-vs-voice alignment
 - `scripts/check-frames.mjs` — ffprobe, 8 frames per video into `out/frames/`,
   the peak luma of every frame's unsafe bands (9:16: top 220 px and bottom
   420 px must hold no text; 16:9: nothing at the frame's edges), and each scene
-  start against the first sound after it (within 0.1 s).
+  start against where its line's voice begins in the render, found by
+  cross-correlating the line's WAV with the rendered audio (within 0.1 s).
 - `scripts/check-copy.mjs` — the honesty audit: the script lines equal the
   brief word for word, every other string a scene renders is on its allowed
   list, and no ruled-out word (AI, 100%, Black Friday, user counts, vendors)
