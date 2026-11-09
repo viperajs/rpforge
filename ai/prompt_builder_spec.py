@@ -358,6 +358,38 @@ def classify_requests(requests: "list[str]", floor: Optional[str] = None) -> Opt
 # Each template is what the model must produce for that type, and — just as
 # importantly — what it must not mention.
 
+# A job with a workplace (police, mechanic, a taxi company) is ECONOMIC when
+# money or owned things move and JOB-GATED when only access is; both
+# templates end with the same block (WORKPLACE_RULES) — until 2026-11-09
+# the planner invented which parts a workplace has and how each is guarded.
+WORKPLACE_HEADING = "JOBS WITH A WORKPLACE"
+WORKPLACE_RULES = """
+
+JOBS WITH A WORKPLACE (police, EMS, mechanic, a taxi company...: a duty
+terminal, boss menu, society account, storage, garage, outfits or job shop)
+also state, for the parts the idea asks for, in up to 120 extra words:
+- each location in config.lua and ONE server-side check every handler reuses:
+  the caller stands within a set distance of a point of that type belonging
+  to THEIR job; duty changes only there, and a duty the server does not know
+  is off;
+- grade permissions as a config.lua matrix (Config.Permissions[job][grade] =
+  {'hire', 'withdraw', 'storage', ...}; the boss grade has all), checked
+  server-side before every privileged action; hire, fire and promote act only
+  on a member of the caller's job, never the caller, holding a grade below the
+  caller's, to a grade not above the caller's; grades come from the
+  framework's own job table;
+- society money through the framework's society account, balance read first,
+  and a ledger table (who, what, amount, reason, time) written for every
+  movement and every hire/fire/promote, shown in the boss menu;
+- storage as a stash registered to the job (ox_inventory groups = {[job] =
+  minGrade}; qb-inventory opened by the server after the job and distance
+  check), lockers owned by the player's identifier;
+- the garage as a table (job, plate unique, model, stored/out, mods, fuel):
+  spawning claims the row with UPDATE ... WHERE state = 'stored' before the
+  server creates the vehicle, mods come from the row, parking accepts only an
+  'out' plate near the player;
+- the shop's catalogue in config.lua; the client sends names and counts."""
+
 _TEMPLATES: "dict[str, str]" = {
     DISPLAY_ONLY: """RESOURCE TYPE: DISPLAY-ONLY (HUD, speedometer, fuel gauge, notification UI, cosmetic overlay).
 
@@ -457,7 +489,7 @@ runs...) also state, in up to 100 extra words:
   any, so a missed SQL import cannot block the job;
 - with a UI: an on-screen tracker (next action, next stop and its distance,
   per-stop progress, money earned so far; timers only on timed runs) and an
-  end-of-shift summary with the breakdown.""",
+  end-of-shift summary with the breakdown.""" + WORKPLACE_RULES,
 
     JOB_GATED: """RESOURCE TYPE: JOB-GATED (police, EMS, mechanic or other job tool).
 
@@ -492,7 +524,7 @@ Access itself is the thing being protected. The prompt you write MUST state:
   NUI, never as HTML.
 
 Only include an "Items involved" section if the tool genuinely gives or takes
-inventory items. Only require money handling if money genuinely moves.""",
+inventory items. Only require money handling if money genuinely moves.""" + WORKPLACE_RULES,
 
     UTILITY: """RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool, phone, character selection).
 

@@ -23,6 +23,14 @@ them was copied into ScriptForge's prompts or its output.
 `backend/tools/framework_corpus.py clone <dir>` fetches the corpus at the
 pinned commits; `... scan <dir>` runs the verification pipeline over it.
 
+One more row is not open source: `viperajs/-sky-systems-` (2026-11-09), the
+owner's rebuilt copy of the Sky Systems job pack (`sky_base`, `sky_jobs_base`,
+`sky_mechanicjob`, ~115 000 lines, Tebex escrow originals). It is in the TSV so
+`clone`/`scan` run the verifier over a large working job base too, and it was
+read for architecture only — what a job with a workplace consists of and what is
+validated where (`docs/sky-systems-study.md`). Nothing from it is quoted in the
+fact sheets, the prompts or the fixtures.
+
 ## The fact sheets
 
 One per framework, every rule with the exact call form, return value and
@@ -38,6 +46,15 @@ was machine-checked against its line (0 mismatches).
 Each sheet ends with the anti-patterns found in the official code itself
 (client-chosen prices in qb-pawnshop/qb-drugs, qbx_policejob's client-chosen
 vehicle spawn, esx_status trusting the client) — never copy those.
+
+The Sky Systems job base adds anti-patterns of its own (`docs/sky-systems-study.md`
+§1): grade restriction lists applied only to grades that hold the permission
+(a grade without it gets everything), boss-menu and duty actions with no
+server-side location check, duty that fails open, a garage that persists the
+client's vehicle props and re-applies them, an unauthenticated read of any
+plate's stored mods, and the customer choosing which company's account is paid.
+Two rules came out of it: `job-management-without-rank-check` and
+`stash-without-access-control`.
 
 ## What the source contradicted
 

@@ -1,0 +1,6 @@
+{
+  "rule": "stash-without-access-control",
+  "framework": "Qbox",
+  "severity": "low",
+  "note": "A police armory stash registered with no owner and no groups."
+}

@@ -582,6 +582,17 @@ class ProductSurvey(Base):
     improve = Column(Text, nullable=True)              # ≤ 1000 chars, NULL when empty
 
 
+class CheckerStat(Base):
+    """Aggregate counters for the free Script Checker (2026-11-09): `checks`,
+    `checks:<paste|zip>`, `rule:<id>` (checks in which the rule fired) and
+    `cta:<fix|convert|generate>`. The only thing the checker writes — never
+    code, file names or IPs. Brand-new table — created by create_all."""
+    __tablename__ = "checker_stats"
+
+    key = Column(String, primary_key=True)
+    count = Column(Integer, nullable=False, default=0)
+
+
 class UserEmail(Base):
     """One automatic account email sent to a user (lifecycle_emails.py,
     2026-10-25). The unique (user_id, kind, key) makes each one once-only: the

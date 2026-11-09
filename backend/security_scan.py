@@ -291,6 +291,44 @@ RULES: "dict[str, dict]" = {
         "source_url": _CFX_SECURE_EVENTS,
         "also": [],
     },
+    "job-management-without-rank-check": {
+        "severity": "high",
+        "stage": "security",
+        "title": "Job hire/fire/promote checks the caller's job but not their rank",
+        "detect": (
+            "A client-reachable handler sets another player's job or grade (SetJob, setJob, "
+            "AddPlayerToJob, RemovePlayerFromJob) after checking only that the caller holds a "
+            "job (job name, on duty), with no boss flag, no admin permission and no comparison "
+            "of the target's grade with the caller's — any member can fire or promote the chief, "
+            "or raise a colleague above themselves."
+        ),
+        "fix_hint": (
+            "Before changing a member: require the boss flag or a management permission, and "
+            "compare grades — the target holds a lower grade than the caller and the new grade "
+            "is not above the caller's (qb-management: `if not Player.PlayerData.job.isboss`; "
+            "esx_society: the caller's grade_name is 'boss')."
+        ),
+        "source_url": "https://github.com/qbcore-framework/qb-management/blob/main/server/sv_boss.lua",
+        "also": ["https://github.com/esx-framework/esx_core/blob/main/%5Baddons%5D/esx_society/server/main.lua",
+                 "https://docs.qbox.re/resources/core/exports/server#addplayertojob"],
+    },
+    "stash-without-access-control": {
+        "severity": "low",
+        "stage": "security",
+        "title": "Inventory stash registered with neither an owner nor groups",
+        "detect": (
+            "exports.ox_inventory:RegisterStash is called without an owner (nil or false) and "
+            "without groups, so every player who learns its name can open it. Fine for a public "
+            "drop point; a job's or a player's stash needs one or the other."
+        ),
+        "fix_hint": (
+            "Pass owner = true (one stash per player) or the player's identifier, or groups = "
+            "{ [job] = minGrade } for a job stash, so ox_inventory refuses everyone else; a "
+            "public stash can stay as it is."
+        ),
+        "source_url": "https://overextended.dev/ox_inventory/Functions/Server#registerstash",
+        "also": [],
+    },
     "command-no-permission": {
         "severity": "high",
         "stage": "security",
@@ -584,6 +622,7 @@ _DIRECTIVE_RE = re.compile(
 )
 _QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
 _NAME_DIRECTIVE_RE = re.compile(r"^\s*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_PROVIDE_RE = re.compile(r"^\s*provides?\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def _find(files: "list[dict]", name: str) -> Optional[dict]:
@@ -605,10 +644,12 @@ class Manifest:
         self.ui_page: Optional[str] = None
         m = _NAME_DIRECTIVE_RE.search(self.content)
         self.name: Optional[str] = m.group(1) if m else None
+        # `provide 'qb-core'`: other names this resource answers to (qbx_core's qb bridge).
+        self.provides: "list[str]" = _PROVIDE_RE.findall(self.content)
         for m in _DIRECTIVE_RE.finditer(self.content):
             directive = m.group(1)
             values = _QUOTED.findall(m.group(2))
-            line = self.content.count("\n", 0, m.start()) + 1
+            line = self.content.count("\n", 0, m.start(1)) + 1
             if directive in _ROLE_DIRECTIVES:
                 role = _ROLE_DIRECTIVES[directive]
                 for v in values:
@@ -724,6 +765,7 @@ _SINKS = {
     "addInventoryItem": ("add_item", 0, 1), "removeInventoryItem": ("remove_item", 0, 1),
     "addWeapon": ("give_weapon", 0, 1), "GiveWeaponToPed": ("give_weapon", 1, 2),
     "SetJob": ("set_job", 0, 1), "setJob": ("set_job", 0, 1),
+    "AddPlayerToJob": ("set_job", 0, 1), "RemovePlayerFromJob": ("set_job", 0, 1),
 }
 # Exports whose FIRST argument is the player/inventory the call acts on.
 _PLAYER_TARGET_EXPORTS = {"qbx_core", "ox_inventory", "qb-inventory", "qs-inventory",
@@ -948,7 +990,8 @@ class _Analysis:
         self.removal_vars: "dict[str, set[str]]" = {}
         self.defs: "dict[str, Node]" = {}   # last value assigned to each local
         self.guards = dict(bindings["guards"]) if bindings else \
-            {"distance": None, "state": None, "permission": None, "role": None, "item": None}
+            {"distance": None, "state": None, "permission": None, "role": None, "item": None,
+             "rank": None}
         self.sinks: "list[dict]" = []
         self.order = bindings["order"] if bindings else 0
         self.uses_source = False
@@ -1196,6 +1239,8 @@ class _Analysis:
                 for key in self.lookups[n.name]:
                     self.validated.setdefault(key, set()).add("checked")
         idx = self.order
+        if _rank_check(cond):
+            self._guard("rank", idx)
         for n in walk(cond):
             if is_call(n):
                 cname = call_name(n) or ""
@@ -1663,6 +1708,23 @@ def _handler_findings(a: _Analysis, location_bound: bool, qb_inventory: bool = T
                                 f"{h.label} calls {s['name']} on a player picked by a client-supplied id, "
                                 "and never checks the caller's permission.", "critical"))
 
+    # job management: a job check alone is not a rank check
+    if h.kind in ("net", "callback") and not admin_command:
+        for s in a.sinks:
+            g = s["guards"]
+            if s["category"] != "set_job" or s["target_origin"] == "source":
+                continue
+            if g["permission"] is not None or g["rank"] is not None:
+                continue
+            if g["role"] is None and s["target_origin"] == "client":
+                continue   # net-event-client-chosen-player already says there is no check at all
+            out.append(_finding("job-management-without-rank-check", fname, s["line"],
+                                f"{h.label} changes another player's job via {s['name']} after checking "
+                                "only the caller's job — never that the caller is the boss or holds a "
+                                "higher grade than the target, so any member can fire or promote the "
+                                "chief or raise a colleague above themselves.", "high"))
+            break
+
     if a.sinks and not any(s["target_origin"] == "source" for s in a.sinks) and h.kind != "command":
         privileged = [s for s in a.sinks if s["category"] in _PRIVILEGED]
         if privileged and not a.uses_source and not (a.source_aliases - {"source"}) \
@@ -1802,6 +1864,52 @@ def _moves_money(s: dict, sinks: "list[dict]", tainted: "set[str]") -> bool:
 
 
 _COMPARISONS = ("==", "~=", "<", ">", "<=", ">=")
+
+_BOSS_WORD = re.compile(r"(?:^|[^a-z])(?:is_?boss|boss)(?:$|[^a-z])", re.I)
+_GRADE_WORD = re.compile(r"grade|rank", re.I)
+# A grade compared with a configured minimum is a role gate, not a rank check.
+_GRADE_CONSTANT = re.compile(r"config|min|max|required|needed|allowed", re.I)
+
+
+def _node_words(e: Node) -> "list[str]":
+    """Every identifier, field name and string literal under e."""
+    out: "list[str]" = []
+    for n in walk(e):
+        if n.kind == "Function":
+            continue
+        if n.kind == "Name":
+            out.append(n.name)
+        elif n.kind == "Method":
+            out.append(n.name)
+        elif n.kind == "String" and isinstance(n.value, str):
+            out.append(n.value)
+        elif n.kind == "Index" and n.key is not None and n.key.kind == "String":
+            out.append(n.key.value)
+    return out
+
+
+def _mentions_grade(e: Node) -> bool:
+    words = _node_words(e)
+    return any(_GRADE_WORD.search(w) for w in words) and not any(_GRADE_CONSTANT.search(w) for w in words)
+
+
+def _rank_check(cond: Node) -> bool:
+    """The condition reads a boss flag (job.isboss, grade_name == 'boss',
+    IsGradeBoss) or compares one player's grade with another's — what
+    authorises changing a colleague's job, where a job-name check alone
+    lets any member fire or promote the chief."""
+    for n in walk(cond):
+        if n.kind == "Function":
+            continue
+        if n.kind in ("Name", "Method") and _BOSS_WORD.search(n.name):
+            return True
+        if n.kind == "String" and isinstance(n.value, str) and _BOSS_WORD.search(n.value):
+            return True
+        if n.kind == "Index" and n.key is not None and n.key.kind == "String" and _BOSS_WORD.search(n.key.value):
+            return True
+        if n.kind == "BinOp" and n.op in _COMPARISONS and _mentions_grade(n.left) and _mentions_grade(n.right):
+            return True
+    return False
 
 
 def _is_predicate(e: Node) -> bool:
@@ -2713,8 +2821,35 @@ def _framework_signals(lua_files: "list[LuaFile]") -> "dict[str, int]":
     return seen
 
 
+def _assigned_globals(lua_files: "list[LuaFile]") -> "set[str]":
+    """Names any file assigns as globals (`lib = …`, `_ENV.lib = …`): ox_lib
+    defines `lib` itself, so inside it `lib` needs no @ox_lib/init.lua."""
+    names: "set[str]" = set()
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for n in walk(f.ast):
+            if n.kind != "Assign":
+                continue
+            for t in n.targets:
+                if t.kind == "Name":
+                    names.add(t.name)
+                elif (t.kind == "Index" and t.obj.kind == "Name" and t.obj.name == "_ENV"
+                      and t.key.kind == "String"):
+                    names.add(t.key.value)
+    return names
+
+
+def own_names(manifest: Optional[Manifest], resource_name: Optional[str]) -> "frozenset[str]":
+    """The names a resource's own exports are reached by: its folder name, its
+    manifest `name` and what it `provide`s (es_extended's imports.lua calls
+    exports['es_extended']; qbx_core provides 'qb-core')."""
+    names = [resource_name] + ([manifest.name, *manifest.provides] if manifest else [])
+    return frozenset(n.lower() for n in names if n)
+
+
 def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest: Optional[Manifest],
-                       framework: Optional[str]) -> "list[dict]":
+                       framework: Optional[str], own: "frozenset[str]" = frozenset()) -> "list[dict]":
     out: "list[dict]" = []
     if manifest is not None:
         for value, line in manifest.games:
@@ -2757,6 +2892,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
         has_lib = manifest.has_import("@ox_lib/init.lua")
         has_mysql = any(imp.lower() == "@oxmysql/lib/mysql.lua" and role in ("server", "shared")
                         for imp, role in manifest.imports)
+        defined = _assigned_globals(lua_files)
         for f in lua_files:
             if f.ast is None:
                 continue
@@ -2769,10 +2905,10 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                     if n.obj.name == "MySQL" and mysql_line is None and "MySQL" not in local_names \
                             and f.server_side:
                         mysql_line = n.line
-            if lib_line and not has_lib:
+            if lib_line and not has_lib and "lib" not in defined:
                 out.append(_finding("manifest-missing-import", f.name, lib_line,
                                     "`lib` (ox_lib) is used but '@ox_lib/init.lua' is not loaded in the manifest."))
-            if mysql_line and not has_mysql:
+            if mysql_line and not has_mysql and "MySQL" not in defined:
                 out.append(_finding("manifest-missing-import", f.name, mysql_line,
                                     "`MySQL` is used but '@oxmysql/lib/MySQL.lua' is not in server_scripts."))
 
@@ -2789,7 +2925,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                     continue
                 res = _export_resource(n)
                 if (not res or res.lower() in declared or res.lower() in builtin
-                        or res.lower() in optional or res in reported):
+                        or res.lower() in optional or res.lower() in own or res in reported):
                     continue
                 if manifest.imports_resource(res):
                     continue
@@ -3241,7 +3377,9 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         nui = {"status": "skipped", "note": "not analysed (internal analyser error)", "findings": []}
     findings.extend(nui.pop("findings"))
     findings.extend(_webhook_findings(files, roles))
-    findings.extend(_manifest_findings(files, lua_files, manifest, framework))
+    findings.extend(_stash_findings(lua_files))
+    findings.extend(_manifest_findings(files, lua_files, manifest, framework,
+                                       own_names(manifest, resource_name)))
     try:
         findings.extend(_funcref_findings(lua_files))
     except Exception:
@@ -3265,6 +3403,52 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         "handlers": len(handlers),
         "nui": nui,
     }
+
+
+def manifest_findings(files: "list[dict]", resource_name: Optional[str] = None) -> "list[dict]":
+    """The manifest-stage rules alone — game value, wrong core exports, library
+    globals without their import, exports of undeclared dependencies — with the
+    framework unknown, so the framework-mismatch branch never runs. For the
+    public Script Checker, which keeps its own framework rule. `resource_name`
+    is the folder's name, one of the names its own exports are reached by."""
+    files = [f for f in (files or []) if (f.get("name") or "").lower() != "readme.md"]
+    manifest_file = _find(files, "fxmanifest.lua")
+    manifest = Manifest(manifest_file["content"]) if manifest_file else None
+    lua_files: "list[LuaFile]" = []
+    for f in files:
+        name = f.get("name") or ""
+        if not name.lower().endswith(".lua") or name.lower() == "fxmanifest.lua":
+            continue
+        role = (manifest.role_of(name) if manifest else None) or _guess_role(name)
+        lua_files.append(LuaFile(name, f.get("content") or "", role))
+    return sort_findings(_dedupe(_manifest_findings(files, lua_files, manifest, None,
+                                                    own_names(manifest, resource_name))))
+
+
+def _stash_findings(lua_files: "list[LuaFile]") -> "list[dict]":
+    """RegisterStash(name, label, slots, weight, owner, groups) with owner nil
+    or false and no groups: ox_inventory lets every player open it."""
+    out: "list[dict]" = []
+    for f in lua_files:
+        if f.ast is None or not f.server_side:
+            continue
+        for n in walk(f.ast):
+            if n.kind != "Method" or n.name != "RegisterStash" or _export_resource(n) != "ox_inventory":
+                continue
+            args = list(n.args)
+            owner = args[4] if len(args) > 4 else None
+            groups = args[5] if len(args) > 5 else None
+            if owner is not None and owner.kind not in ("Nil", "False"):
+                continue
+            if groups is not None and groups.kind != "Nil":
+                continue
+            label = string_value(args[0]) if args else None
+            out.append(_finding("stash-without-access-control", f.name, n.line,
+                                f"RegisterStash {label!r} has neither an owner nor groups — every player "
+                                "who learns its name can open it. Pass owner (true or the identifier) or "
+                                "groups = { [job] = minGrade } unless it is meant to be public.",
+                                "low"))
+    return out
 
 
 def _nui_wiring(files: "list[dict]", lua_files: "list[LuaFile]", manifest: Optional[Manifest],

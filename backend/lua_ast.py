@@ -3,6 +3,7 @@
 FiveM runs Lua 5.4 with a few "CfxLua" extensions that stock Lua tooling
 rejects: backtick hash literals (`WEAPON_PISTOL`), compound assignment
 (x += 1, also -= *= /= ^= <<= >>= &= |=), safe navigation (a?.b, a?[k]),
+// and /* */ comments,
 `local a, b in t` unpacking, set constructors ({ .a }) and C-style comments.
 The grammar here accepts all of them, so the security rules can analyse the
 code FiveM actually runs.
@@ -253,6 +254,25 @@ def tokenize(src: str, keep_comments: bool = False) -> "list[Token]":
             tokens.append(Token("hash" if c == "`" else "str", "".join(out), tok_line, col, i, j))
             i = j
             continue
+
+        # -- CfxLua C-style line comment. `//` is also Lua's floor division,
+        # which needs a left operand on the same line: a `//` that starts its
+        # line is a comment, and so is one with no operand before it (after
+        # `=`, `(`, `,`, an operator or a keyword). Official resources use
+        # `(a - b) // c` as division and never `//` as a trailing comment.
+        if c == "/" and src.startswith("//", i):
+            prev = next((t for t in reversed(tokens) if t.type != "comment"), None)
+            operand_end = prev is not None and prev.line == line and (
+                prev.type in ("name", "num", "str", "hash")
+                or (prev.type == "op" and prev.value in (")", "]", "}", "..."))
+                or (prev.type == "kw" and prev.value in ("true", "false", "nil")))
+            if not operand_end:
+                end = src.find("\n", i)
+                end = n if end == -1 else end
+                if keep_comments:
+                    tokens.append(Token("comment", src[i:end], tok_line, col, start, end))
+                i = end
+                continue
 
         # -- operators
         three = src[i:i + 3]
@@ -945,7 +965,7 @@ def to_lua54(src: str) -> str:
     last = 0
     for t in tokens:
         if t.type == "comment":
-            if t.value.startswith("/*"):
+            if t.value.startswith(("/*", "//")):   # C-style comments: blanked, newlines kept
                 out.append(src[last:t.start])
                 out.append(re.sub(r"[^\n]", " ", t.value))
                 last = t.end
