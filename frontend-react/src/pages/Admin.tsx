@@ -12,12 +12,13 @@ import SecurityTab from '../components/admin/SecurityTab';
 import UsersTab from '../components/admin/UsersTab';
 import VisitorsTab from '../components/admin/VisitorsTab';
 import LeadsTab from '../components/admin/LeadsTab';
+import CheckerTab from '../components/admin/CheckerTab';
 import { ApiError } from '../lib/api';
 import { adminFetch } from '../lib/admin';
 import type { TwoFactorStatus } from '../lib/admin';
 import { useAuth } from '../lib/auth';
 
-type Tab = 'overview' | 'generations' | 'payments' | 'users' | 'visitors' | 'leads' | 'feedback' | 'security';
+type Tab = 'overview' | 'generations' | 'payments' | 'users' | 'visitors' | 'leads' | 'checker' | 'feedback' | 'security';
 
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Overview', icon: 'target' },
@@ -26,6 +27,7 @@ const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'users', label: 'Users', icon: 'user' },
   { key: 'visitors', label: 'Visitors', icon: 'history' },
   { key: 'leads', label: 'Leads', icon: 'inbox' },
+  { key: 'checker', label: 'Checker', icon: 'check' },
   { key: 'feedback', label: 'Feedback', icon: 'thumbUp' },
   { key: 'security', label: 'Security', icon: 'shield' },
 ];
@@ -123,6 +125,7 @@ export default function Admin() {
             {tab === 'users' && <UsersTab meId={user.id} />}
             {tab === 'visitors' && <VisitorsTab />}
             {tab === 'leads' && <LeadsTab />}
+            {tab === 'checker' && <CheckerTab />}
             {tab === 'feedback' && <div className="mt-6"><AdminFeedback /></div>}
             {tab === 'security' && <SecurityTab meId={user.id} onLock={lock} onReset={() => void loadStatus()} />}
           </div>
