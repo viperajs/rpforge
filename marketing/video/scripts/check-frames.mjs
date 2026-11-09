@@ -13,9 +13,12 @@ const out = join(root, 'out');
 const frames = join(out, 'frames');
 mkdirSync(frames, { recursive: true });
 
-const timeline = JSON.parse(readFileSync(join(out, 'timeline.json'), 'utf8'));
-const timing = JSON.parse(readFileSync(join(root, 'public', 'audio', 'timing.json'), 'utf8'));
-const placeholder = new Set(timing.lines.filter((l) => l.origin.startsWith('MISSING')).map((l) => l.id));
+const TARGETS = [
+  { name: 'script-checker-promo-9x16', timing: 'public/audio/timing.json' },
+  { name: 'script-checker-promo-16x9', timing: 'public/audio/timing.json' },
+  { name: 'script-checker-showreel-9x16', timing: 'public/audio/showreel/timing.json' },
+  { name: 'script-checker-showreel-16x9', timing: 'public/audio/showreel/timing.json' },
+];
 
 function probe(file) {
   const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file], { encoding: 'utf8' }));
@@ -50,9 +53,12 @@ function speechStarts(file) {
 }
 
 let ok = true;
-for (const name of ['script-checker-promo-9x16', 'script-checker-promo-16x9']) {
+for (const { name, timing: timingPath } of TARGETS) {
   const file = join(out, `${name}.mp4`);
-  if (!existsSync(file)) { console.log(`${name}: not rendered`); ok = false; continue; }
+  if (!existsSync(file)) { console.log(`\n${name}: not rendered`); if (name.includes('promo')) ok = false; continue; }
+  const timeline = JSON.parse(readFileSync(join(out, `${name}.timeline.json`), 'utf8'));
+  const timing = JSON.parse(readFileSync(join(root, timingPath), 'utf8'));
+  const placeholder = new Set(timing.lines.filter((l) => l.origin.startsWith('MISSING')).map((l) => l.id));
   const p = probe(file);
   const mb = statSync(file).size / 1e6;
   console.log(`\n${name}.mp4  ${p.duration.toFixed(2)} s  ${mb.toFixed(1)} MB  ${p.video}  ${p.audio}${mb > 50 ? '  OVER 50 MB' : ''}`);

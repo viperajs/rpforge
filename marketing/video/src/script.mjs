@@ -24,3 +24,21 @@ export const TTS_TEXT = {
   6: 'And job scripts from R-P Forge are now built to check rank on the server, keep a ledger for society money, and lock the job stash.',
   7: 'Free script checker. R-P Forge dot co.',
 };
+
+// The 15-second showreel cut: the narrator on what the checker does and how
+// to use it. Same honesty rules: every line is a fact about the tool.
+export const SHOWREEL_SCRIPT = [
+  { id: 1, text: "Your FiveM script won't start?" },
+  { id: 2, text: 'Drop it into the free RPForge Script Checker.' },
+  { id: 3, text: 'It reads the manifest and the Lua, and points at the line.' },
+  { id: 4, text: 'QBCore, ESX, Qbox or standalone. No account, nothing stored.' },
+  { id: 5, text: 'rpforge.co. Free.' },
+];
+
+export const SHOWREEL_TTS = {
+  1: "Your FiveM script won't start?",
+  2: 'Drop it into the free R-P Forge Script Checker.',
+  3: 'It reads the manifest and the Lua, and points at the line.',
+  4: 'Q-B Core, E-S-X, Q-box or standalone. No account, nothing stored.',
+  5: 'R-P Forge dot co. Free.',
+};

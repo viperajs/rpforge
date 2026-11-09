@@ -20,7 +20,7 @@ const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf
 const browserExecutable = process.env.CHROME_PATH || null;
 const chromiumOptions = { gl: 'angle', headless: true };
 
-for (const f of ['public/audio/timing.json', 'public/shots/meta.json', 'src/generated/snippet.json']) {
+for (const f of ['public/shots/meta.json', 'src/generated/snippet.json']) {
   if (!existsSync(join(root, f))) {
     console.error(`${f} is missing — run npm run vo / npm run shots / node scripts/highlight.mjs first.`);
     process.exit(1);
@@ -31,16 +31,19 @@ console.log('bundling…');
 execFileSync('node', [join(root, 'scripts', 'highlight.mjs')], { stdio: 'inherit' });
 const serveUrl = await bundle({ entryPoint: join(root, 'src', 'index.ts'), publicDir: join(root, 'public') });
 
-const timing = JSON.parse(readFileSync(join(root, 'public', 'audio', 'timing.json'), 'utf8'));
-const { scenes, durationInFrames } = buildTimeline(timing, FPS);
-writeFileSync(join(out, 'timeline.json'), JSON.stringify({ fps: FPS, durationInFrames, scenes }, null, 2));
+export const TARGETS = [
+  { id: 'Checker-9x16', name: 'script-checker-promo-9x16', timing: 'public/audio/timing.json' },
+  { id: 'Checker-16x9', name: 'script-checker-promo-16x9', timing: 'public/audio/timing.json' },
+  { id: 'Showreel-9x16', name: 'script-checker-showreel-9x16', timing: 'public/audio/showreel/timing.json' },
+  { id: 'Showreel-16x9', name: 'script-checker-showreel-16x9', timing: 'public/audio/showreel/timing.json' },
+];
+const wanted = TARGETS.filter((t) => (!only || t.id.includes(only)) && existsSync(join(root, t.timing)));
+if (!wanted.length) { console.error('nothing to render: run npm run vo (and npm run vo -- --set showreel) first'); process.exit(1); }
 
-const TARGETS = [
-  { id: 'Checker-9x16', name: 'script-checker-promo-9x16' },
-  { id: 'Checker-16x9', name: 'script-checker-promo-16x9' },
-].filter((t) => !only || t.id.endsWith(only));
-
-for (const t of TARGETS) {
+for (const t of wanted) {
+  const timing = JSON.parse(readFileSync(join(root, t.timing), 'utf8'));
+  const { scenes, durationInFrames } = buildTimeline(timing, FPS);
+  writeFileSync(join(out, `${t.name}.timeline.json`), JSON.stringify({ fps: FPS, durationInFrames, scenes }, null, 2));
   const composition = await selectComposition({ serveUrl, id: t.id, browserExecutable, chromiumOptions });
   const outputLocation = join(out, `${t.name}.mp4`);
   console.log(`rendering ${t.id}: ${composition.width}x${composition.height}, ${composition.durationInFrames} frames`);

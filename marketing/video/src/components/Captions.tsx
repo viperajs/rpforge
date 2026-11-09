@@ -7,7 +7,7 @@ import { C, F } from '../theme';
 /** Burned-in kinetic captions: the script line in 2–4 word chunks, the word
  * being spoken in the accent colour. Word timing is estimated from character
  * length within the line's audio. */
-export const Captions: React.FC<{ text: string; seconds: number; format: Format }> = ({ text, seconds, format }) => {
+export const Captions: React.FC<{ text: string; seconds: number; format: Format; hero?: boolean }> = ({ text, seconds, format, hero = false }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const L = LAYOUT[format];
@@ -19,19 +19,21 @@ export const Captions: React.FC<{ text: string; seconds: number; format: Format 
   const chunk = chunks[idx];
   const chunkStart = Math.round(chunk.from * fps);
   const enter = spring({ frame: frame - chunkStart, fps, config: { damping: 16, stiffness: 190, mass: 0.7 }, durationInFrames: 8 });
-  const scale = interpolate(enter, [0, 1], [0.9, 1]);
+  const scale = interpolate(enter, [0, 1], [hero ? 1.5 : 0.9, 1]);
   const opacity = interpolate(enter, [0, 1], [0, 1]);
+  const size = hero ? L.caption.size * 1.55 : L.caption.size;
+  const cy = hero ? L.height * 0.5 : L.caption.cy;
 
   return (
     <div style={{
-      position: 'absolute', left: 0, right: 0, top: L.caption.cy - L.caption.size * 1.3,
+      position: 'absolute', left: 0, right: 0, top: cy - size * 1.3,
       display: 'flex', justifyContent: 'center', pointerEvents: 'none',
     }}>
       <div style={{
-        maxWidth: L.caption.maxWidth, display: 'flex', flexWrap: 'wrap', justifyContent: 'center',
-        columnGap: L.caption.size * 0.3, rowGap: L.caption.size * 0.08,
-        transform: `scale(${scale})`, opacity, transformOrigin: '50% 50%',
-        fontFamily: F.display, fontWeight: 800, fontSize: L.caption.size, lineHeight: 1.12, letterSpacing: '-0.012em',
+        maxWidth: hero ? L.width * 0.9 : L.caption.maxWidth, display: 'flex', flexWrap: 'wrap', justifyContent: 'center',
+        columnGap: size * 0.3, rowGap: size * 0.08,
+        transform: `scale(${scale}) rotate(${hero ? (1 - enter) * -3 : 0}deg)`, opacity, transformOrigin: '50% 50%',
+        fontFamily: F.display, fontWeight: hero ? 900 : 800, fontSize: size, lineHeight: 1.08, letterSpacing: hero ? '-0.03em' : '-0.012em',
         textAlign: 'center', padding: '0 60px',
       }}>
         {chunk.words.map((w, i) => {

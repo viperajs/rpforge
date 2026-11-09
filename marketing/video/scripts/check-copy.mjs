@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCRIPT } from '../src/script.mjs';
+import { SCRIPT, SHOWREEL_SCRIPT } from '../src/script.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -28,7 +28,23 @@ const ALLOWED_LABELS = {
   'Jobs.tsx': ['rank checked on the server', 'society ledger', 'job stash locked', 'server/jobs.lua', 'QBCore'],
   'EndCard.tsx': ['RP Forge', 'rpforge.co/fivem-script-checker', 'Free. No signup.'],
   'Video.tsx': ['Run `npm run shots` and `npm run vo` first.'],
+  // The showreel cut.
+  'Showreel.tsx': ['Run `npm run shots` and `npm run vo -- --set showreel` first.'],
+  'Slam.tsx': [],
+  'Drop.tsx': [],
+  'Scan.tsx': [],
+  'Burst.tsx': [],
+  'Stamp.tsx': ['RP Forge', 'rpforge.co/fivem-script-checker', 'Free. No signup.'],
 };
+
+// The showreel narration: facts about the tool only.
+const SHOWREEL_ALLOWED = [
+  "Your FiveM script won't start?",
+  'Drop it into the free RPForge Script Checker.',
+  'It reads the manifest and the Lua, and points at the line.',
+  'QBCore, ESX, Qbox or standalone. No account, nothing stored.',
+  'rpforge.co. Free.',
+];
 
 // Words the brief rules out anywhere in the video or its code snippet.
 const FORBIDDEN = [/\bAI\b/, /100\s?%/, /black friday/i, /testimonial/i, /\busers?\b/i, /tebex/i, /\bpaid\b/i, /vendor/i, /\d[\d,.]*\s*(k|m)?\s*(servers|developers|downloads|customers)/i];
@@ -38,14 +54,21 @@ const fail = (m) => { ok = false; console.log(`FAIL ${m}`); };
 
 SCRIPT.forEach((l, i) => { if (l.text !== BRIEF[i]) fail(`script line ${l.id} differs from the brief: ${l.text}`); });
 if (SCRIPT.length !== BRIEF.length) fail('script has a different number of lines than the brief');
+SHOWREEL_SCRIPT.forEach((l, i) => { if (l.text !== SHOWREEL_ALLOWED[i]) fail(`showreel line ${l.id} is not the reviewed text: ${l.text}`); });
 
 // JSX text: anything between > and < that is not whitespace or an expression.
 const scenes = join(root, 'src', 'scenes');
-for (const file of readdirSync(scenes).concat(['../Video.tsx'])) {
-  const src = readFileSync(join(scenes, file), 'utf8');
-  const name = file.replace('../', '');
-  // `>=` and `=>` are operators, not tag ends; a run with a semicolon is code.
-  const jsx = src.replace(/>=|=>/g, '  ');
+const showreel = join(root, 'src', 'showreel');
+const sceneFiles = [
+  ...readdirSync(scenes).map((f) => join(scenes, f)),
+  join(root, 'src', 'Video.tsx'),
+  ...readdirSync(showreel).map((f) => join(showreel, f)),
+];
+for (const path of sceneFiles) {
+  const src = readFileSync(path, 'utf8');
+  const name = path.split('/').pop();
+  // `>=`, `=>` and spaced `>`/`<` are operators, not tag ends; a run with a semicolon is code.
+  const jsx = src.replace(/>=|=>| > | < /g, '  ');
   const texts = [...jsx.matchAll(/>([^<>{};]*[A-Za-z][^<>{};]*)</g)].map((m) => m[1]).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
   for (const t of texts) {
     const allowed = (ALLOWED_LABELS[name] ?? []).some((a) => a.replace(/\s+/g, ' ').trim() === t);
@@ -55,7 +78,7 @@ for (const file of readdirSync(scenes).concat(['../Video.tsx'])) {
 
 // Forbidden words anywhere a viewer could read: scenes, the script, the snippet.
 const readable = [
-  ...readdirSync(scenes).map((f) => join(scenes, f)),
+  ...sceneFiles,
   join(root, 'src', 'script.mjs'),
   join(root, 'scripts', 'highlight.mjs'),
 ];

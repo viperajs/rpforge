@@ -18,19 +18,26 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCRIPT, TTS_TEXT, VOICE_ID } from '../src/script.mjs';
+import { SCRIPT, TTS_TEXT, SHOWREEL_SCRIPT, SHOWREEL_TTS, VOICE_ID } from '../src/script.mjs';
 import { GAP } from '../src/timeline.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const assets = join(root, 'assets');
-const vo = join(assets, 'vo');
-const out = join(root, 'public', 'audio');
+// `--set showreel` builds the 15-second cut's audio from assets/vo/showreel
+// into public/audio/showreel; the default is the main 30–35 s video.
+const SET = process.argv.includes('--set') ? process.argv[process.argv.indexOf('--set') + 1] : 'main';
+const showreel = SET === 'showreel';
+const vo = join(assets, 'vo', ...(showreel ? ['showreel'] : []));
+const out = join(root, 'public', 'audio', ...(showreel ? ['showreel'] : []));
+const audioPrefix = showreel ? 'audio/showreel' : 'audio';
+const LINES = showreel ? SHOWREEL_SCRIPT : SCRIPT;
+const TTS = showreel ? SHOWREEL_TTS : TTS_TEXT;
 mkdirSync(vo, { recursive: true });
 mkdirSync(out, { recursive: true });
 
 const includeScene6 = !process.argv.includes('--no-scene-6');
-const lines = SCRIPT.filter((l) => includeScene6 || l.id !== 6);
+const lines = LINES.filter((l) => showreel || includeScene6 || l.id !== 6);
 
 function ffmpeg(args) {
   const r = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-y', ...args], { encoding: 'utf8' });
@@ -82,7 +89,7 @@ function trimSilence(src, dst) {
 
 /** The whole video should land in 30–35 s. When the spoken lines run long,
  * every line is sped up by the same small factor (never more than 1.12×). */
-const TARGET_SECONDS = 33.8;
+const TARGET_SECONDS = showreel ? 14.6 : 33.8;
 const MAX_TEMPO = 1.2;
 
 /** Split one recording into N lines at the N-1 longest pauses. */
@@ -164,7 +171,7 @@ async function main() {
       if (key) {
         console.log(`generating line ${l.id} with ElevenLabs…`);
         try {
-          const model = await elevenLabs(TTS_TEXT[l.id], key, clip);
+          const model = await elevenLabs(TTS[l.id], key, clip);
           sources[l.id] = { file: clip, origin: `ElevenLabs API (${model})` };
           continue;
         } catch (e) {
@@ -194,7 +201,7 @@ async function main() {
     const dst = join(out, `line${l.id}.wav`);
     if (s.file) normalize(trimmed[l.id], dst, tempo);
     else ffmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', String(estimate(l.text) / tempo), dst]);
-    timing.lines.push({ id: l.id, text: l.text, file: `audio/line${l.id}.wav`, seconds: +duration(dst).toFixed(3), origin: s.origin });
+    timing.lines.push({ id: l.id, text: l.text, file: `${audioPrefix}/line${l.id}.wav`, seconds: +duration(dst).toFixed(3), origin: s.origin });
   }
   makeSfx();
   writeFileSync(join(out, 'timing.json'), JSON.stringify(timing, null, 2));

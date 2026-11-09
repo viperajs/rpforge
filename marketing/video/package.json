@@ -8,6 +8,7 @@
     "render": "node scripts/render.mjs",
     "shots": "node scripts/screenshots.mjs",
     "vo": "node scripts/voiceover.mjs",
+    "vo:showreel": "node scripts/voiceover.mjs --set showreel",
     "check": "node scripts/check-copy.mjs && node scripts/check-frames.mjs"
   },
   "dependencies": {
