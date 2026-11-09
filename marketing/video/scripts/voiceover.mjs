@@ -185,6 +185,8 @@ async function main() {
           console.warn(`  line ${l.id}: ${e.message}`);
         }
       }
+      // A clip from an earlier run beats silence when a fresh API take failed.
+      if (existsSync(clip)) { sources[l.id] = { file: clip, origin: 'assets/vo clip' }; continue; }
       sources[l.id] = { file: null, origin: 'MISSING — silence placeholder' };
     }
     timing.source = key ? 'per-line clips, missing ones from the ElevenLabs API' : 'per-line clips in assets/vo (no API key)';
