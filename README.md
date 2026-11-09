@@ -34,7 +34,7 @@ serves the creative generators only.
 - **Creative generators** — gang lore, missions, NPCs, business profiles.
 
 **Billing:** prepaid credit packs — €4.99 / 10 and €19.99 / 50 (€3.49 / €15.99 while
-the launch promo runs) — or a monthly plan of 20–500 credits at €0.35–€0.30 a credit,
+the launch promo runs) — or a monthly plan of 20–500 credits at €0.35–€0.31 a credit,
 priced only in `backend/pricing.py`. Pack credits never expire; monthly-plan credits
 expire at the end of their month (half the plan carries over once). New accounts get
 `SIGNUP_FREE_CREDITS = 1` free credit once their email is verified (never at signup),

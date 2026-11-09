@@ -42,7 +42,7 @@ test('pricing.py: the window is 27–30 November in Sofia and the bonus is +2 / 
   // The prices in pricing.py are the ones from before.
   assert.deepEqual(Object.fromEntries(Object.entries(SOURCE.packs).map(([k, p]) => [k, [p.credits, p.regular_cents, p.launch_cents]])),
     { starter: [10, 499, 349], builder: [50, 1999, 1599] });
-  assert.deepEqual(SOURCE.plan.rates, [[20, 35], [50, 32], [150, 31], [300, 30]]);
+  assert.deepEqual(SOURCE.plan.rates, [[20, 35], [50, 32], [150, 31]]);
 });
 
 test('the build-time catalog never quotes a bonus: only the server knows the flag', () => {
@@ -146,7 +146,7 @@ test('the monthly plan: one perk line while live, the plan itself unchanged', ()
   const off = apiAnswer(DURING, false);
   assert.equal(subscriptionPerkOn(off.black_friday), false);
   assert.deepEqual(live.subscription, off.subscription, 'the same grid either way');
-  assert.deepEqual(live.subscription.options.map((o) => o.cents_per_credit).filter((v, i, a) => a.indexOf(v) === i), [35, 32, 31, 30]);
+  assert.deepEqual(live.subscription.options.map((o) => o.cents_per_credit).filter((v, i, a) => a.indexOf(v) === i), [35, 32, 31]);
   // A "live" promo with no perk months shows no line; perk months while not live are refused.
   assert.equal(subscriptionPerkOn({ active: true, rollover_months: 0 }), false);
   const bad = structuredClone(off);

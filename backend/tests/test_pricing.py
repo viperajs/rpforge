@@ -88,10 +88,12 @@ class PacksOnSaleTest(unittest.TestCase):
 
 class SubscriptionPriceTest(unittest.TestCase):
     """The monthly plan: 20..500 credits in steps of 10, priced by the credits a
-    month — ≤49 €0.35, 50–149 €0.32, 150–299 €0.31, 300+ €0.30 per credit."""
+    month — ≤49 €0.35, 50–149 €0.32, 150 and up €0.31 per credit. (A fourth
+    step, 300+ at €0.30, netted €0.295 after Stripe's fee and was dropped on
+    2026-11-09.)"""
 
     def test_rate_brackets(self):
-        expected = {20: 35, 40: 35, 50: 32, 140: 32, 150: 31, 290: 31, 300: 30, 500: 30}
+        expected = {20: 35, 40: 35, 50: 32, 140: 32, 150: 31, 290: 31, 300: 31, 500: 31}
         for credits, cents in expected.items():
             with self.subTest(credits=credits):
                 self.assertEqual(pricing.subscription_rate_cents(credits), cents)
@@ -100,7 +102,7 @@ class SubscriptionPriceTest(unittest.TestCase):
     def test_known_prices(self):
         self.assertEqual(pricing.subscription_price_cents(20), 700)       # €7.00
         self.assertEqual(pricing.subscription_price_cents(100), 3200)     # €32.00
-        self.assertEqual(pricing.subscription_price_cents(500), 15000)    # €150.00
+        self.assertEqual(pricing.subscription_price_cents(500), 15500)    # €155.00
 
     def test_off_the_grid_is_refused(self):
         for credits in (0, 10, 19, 25, 49, 501, 510, -20, 20.0, "20", None, True):
@@ -109,12 +111,21 @@ class SubscriptionPriceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pricing.subscription_price_cents(credits)
 
-    def test_no_rate_below_the_cost_floor(self):
-        for _start, cents in pricing.SUBSCRIPTION_PLAN["rates"]:
-            self.assertGreaterEqual(cents / 100, COST_FLOOR_PER_CREDIT)
+    def test_every_plan_nets_the_cost_floor_after_stripe(self):
+        """Judged like the packs: by what a credit brings in after Stripe's
+        1.4% + €0.25, not by the list price. Until 2026-11-09 this compared
+        the gross rate, and the 300+ step passed at €0.30 while netting €0.295."""
         for option in pricing.subscription_options():
-            self.assertGreaterEqual(option["amount_cents"] / option["credits"] / 100, COST_FLOOR_PER_CREDIT,
-                                    option)
+            net = pricing.net_per_credit_eur(option["amount_cents"], option["credits"])
+            self.assertGreaterEqual(net, COST_FLOOR_PER_CREDIT,
+                                    f"{option['credits']} credits a month net €{net:.4f} a credit")
+
+    def test_the_thinnest_plans_are_the_ones_expected(self):
+        net = {o["credits"]: pricing.net_per_credit_eur(o["amount_cents"], o["credits"])
+               for o in pricing.subscription_options()}
+        self.assertAlmostEqual(net[150], 0.3040, places=4)   # the first size of the lowest rate
+        self.assertAlmostEqual(net[500], 0.3052, places=4)
+        self.assertEqual(min(net, key=net.get), 150)
 
     def test_bigger_plans_never_cost_more_per_credit(self):
         rates = [o["cents_per_credit"] for o in pricing.subscription_options()]

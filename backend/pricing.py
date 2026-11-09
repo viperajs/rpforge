@@ -49,15 +49,18 @@ RETIRED_PACK_LABELS = {"studio": "Studio — 150 credits"}
 
 # The monthly subscription: credits a month on a slider (min..max in steps),
 # billed every month until cancelled. `rates` are cents per credit from that
-# many credits a month on: ≤49 €0.35, 50–149 €0.32, 150–299 €0.31, 300+ €0.30.
-# None may go below COST_FLOOR_PER_CREDIT (tests/test_pricing.py). Unused
+# many credits a month on: ≤49 €0.35, 50–149 €0.32, 150 and up €0.31. Every
+# size must net COST_FLOOR_PER_CREDIT after Stripe's fee, like the packs
+# (tests/test_pricing.py): a 300+ step at €0.30 netted €0.295 and was dropped
+# on 2026-11-09. A plan sold before that keeps its price — the webhook checks
+# an invoice against the subscription's own `allowed_plans`. Unused
 # credits of a month carry over once, at most `carry_over_pct` of the plan
 # (subscriptions.carry_over); the rest expires at the end of the month.
 SUBSCRIPTION_PLAN: dict = {
     "min_credits": 20,
     "max_credits": 500,
     "step": 10,
-    "rates": ((20, 35), (50, 32), (150, 31), (300, 30)),
+    "rates": ((20, 35), (50, 32), (150, 31)),
     "carry_over_pct": 50,
 }
 
