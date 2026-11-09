@@ -36,7 +36,14 @@ async def create_credit_checkout(
     success_url: str,
     cancel_url: str,
     purchase_id: str,
+    bonus_credits: int = 0,
+    promo: Optional[str] = None,
 ) -> dict:
+    """`bonus_credits` / `promo`: the pack promo the server decided for this
+    checkout (pricing.pack_bonus_credits, Black Friday), written into the
+    session's metadata so the webhook grants base + bonus from what the buyer
+    was shown — also when the promo has ended by the time the payment lands.
+    `credits` stays the pack's own count (older webhooks' field)."""
     p = CREDIT_PACKS.get(pack)
     if not p:
         raise ValueError(f"Unknown credit pack: '{pack}'")
@@ -44,7 +51,12 @@ async def create_credit_checkout(
     metadata = {
         "user_id": str(user_id), "pack": pack, "credits": str(p["credits"]),
         "purchase_id": purchase_id,
+        "base_credits": str(p["credits"]), "bonus_credits": str(int(bonus_credits or 0)),
+        "promo": promo or "",
     }
+    name = f"RPForge {p['label']}"
+    if bonus_credits:
+        name += f" + {int(bonus_credits)} bonus credits"
     session = stripe.checkout.Session.create(
         payment_method_types=["card"],
         line_items=[{
@@ -52,7 +64,7 @@ async def create_credit_checkout(
                 "currency": CURRENCY,
                 "unit_amount": amount_cents,
                 "product_data": {
-                    "name": f"RPForge {p['label']}",
+                    "name": name,
                     "description": "Prepaid virtual credits for AI generation within RPForge only. "
                                    "No expiry or cash value; cannot be withdrawn or exchanged for money.",
                 },
@@ -129,12 +141,17 @@ def _recurring_price(amount_cents: int) -> dict:
 
 
 def create_subscription_checkout(customer_id: str, credits: int, amount_cents: int, user_id: int,
-                                 sub_ref: str, success_url: str, cancel_url: str) -> dict:
+                                 sub_ref: str, success_url: str, cancel_url: str,
+                                 promo: Optional[str] = None, full_rollover_months: int = 0) -> dict:
     """A Checkout Session in subscription mode at the server's price. The
     subscription's metadata (user_id, sub_ref, credits) is copied onto every
     invoice it makes, which is how the webhook knows whose credits an invoice
-    pays for and how many."""
+    pays for and how many. `promo` / `full_rollover_months`: the Black Friday
+    rollover perk the server decided for this plan (pricing.subscription_perk_months),
+    written into the subscription's metadata as a record; our row applies it."""
     metadata = {"user_id": str(user_id), "sub_ref": sub_ref, "credits": str(credits)}
+    if promo:
+        metadata.update({"promo": promo, "full_rollover_months": str(int(full_rollover_months or 0))})
     session = stripe.checkout.Session.create(
         mode="subscription",
         payment_method_types=["card"],

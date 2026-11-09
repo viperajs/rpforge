@@ -16,6 +16,9 @@ import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
 import { promoLastDay, promoLastDayShort, SALE_NAME } from '../lib/halloween';
 import {
+  blackFridayOn, bonusLine, countdownLine, creditsBreakdown, secondsLeft, serverTime, subscriptionPerkLine, subscriptionPerkOn,
+} from '../lib/blackFriday';
+import {
   formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
   type PackKey, type Catalog, type PromoStatus,
 } from '../lib/catalog';
@@ -66,6 +69,10 @@ export default function Pricing() {
   // and the server refuses a stale one with a 409 regardless.
   const [catalog, setCatalog] = useState<Catalog>(BUILD_CATALOG);
   const [serverPromo, setServerPromo] = useState<PromoStatus | null>(null);
+  // The page's clock when the server's last answer arrived: the Black Friday
+  // countdown runs on the server's time from there (lib/blackFriday.ts).
+  const [receivedAt, setReceivedAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const [catalogError, setCatalogError] = useState(false);
   const [busy, setBusy] = useState(false);
   // The signed-in account's monthly plan, if it has one: no second checkout.
@@ -148,24 +155,42 @@ export default function Pricing() {
       const fresh = parseCatalog(data);
       setCatalog((shown) => settleCatalog(shown, fresh));
       setServerPromo(fresh.promo);
+      setReceivedAt(Date.now());
       setCatalogError(false);
     })
       .catch(() => setCatalogError(true));
   }, []);
   useEffect(loadCatalog, [loadCatalog]);
 
-  // When launch pricing ends while the page is open, the server has switched
-  // to regular prices: re-read them rather than guessing client-side. No
-  // countdown is shown — just the date. Timed on the server's own clock from
-  // its last answer, never the build's.
+  // When a promo starts or ends while the page is open — the launch prices
+  // ending, Black Friday starting or ending — the server has switched: re-read
+  // the catalog at that moment rather than guessing client-side. Timed on the
+  // server's own clock from its last answer, never the build's.
   useEffect(() => {
-    if (!serverPromo?.active) return;
+    if (!serverPromo) return;
     const skew = Date.parse(serverPromo.server_now) - Date.now();
-    const left = Date.parse(serverPromo.ends_at) - (Date.now() + skew);
-    if (left <= 0 || left > 2_147_000_000) return;
-    const id = window.setTimeout(loadCatalog, left + 1000);
+    const bf = catalog.black_friday;
+    const boundaries = [
+      serverPromo.active ? Date.parse(serverPromo.ends_at) : NaN,
+      bf.status === 'scheduled' ? Date.parse(bf.starts_at) : NaN,
+      bf.status === 'live' ? Date.parse(bf.ends_at) : NaN,
+    ].map((at) => at - (Date.now() + skew)).filter((left) => left > 0 && left <= 2_147_000_000);
+    if (!boundaries.length) return;
+    const id = window.setTimeout(loadCatalog, Math.min(...boundaries) + 1000);
     return () => window.clearTimeout(id);
-  }, [serverPromo, loadCatalog]);
+  }, [serverPromo, catalog.black_friday, loadCatalog]);
+
+  // The Black Friday countdown: once a second while the promo is live.
+  const bfOn = !!serverPromo && blackFridayOn(catalog.black_friday, PACK_KEYS.map((key) => catalog[key]));
+  useEffect(() => {
+    if (!bfOn) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [bfOn]);
+  const bfSeconds = bfOn && serverPromo ? secondsLeft(catalog.black_friday.ends_at, serverTime(serverPromo.server_now, receivedAt, now)) : 0;
+  // The monthly plan's perk line: only while the server says a plan started now gets it.
+  const perkLine = !!serverPromo && subscriptionPerkOn(catalog.black_friday) ? subscriptionPerkLine(catalog.black_friday) : null;
 
   function select(next: Selection) {
     setSelected(next);
@@ -199,6 +224,7 @@ export default function Pricing() {
             refund_policy_version: REFUND_POLICY_VERSION,
             amount: catalog[pack].amount_cents,
             credits: catalog[pack].credits,
+            bonus_credits: catalog[pack].bonus_credits,
             currency: catalog[pack].currency,
             success_url: `${window.location.origin}/pricing?success=1&session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${window.location.origin}/pricing`,
@@ -220,10 +246,11 @@ export default function Pricing() {
   const money = (amount: number, currency: string) => new Intl.NumberFormat('en', {
     style: 'currency', currency, currencyDisplay: 'code',
   }).format(amount / 100);
-  // Volume saving vs Starter at whatever prices currently apply.
+  // Volume saving vs Starter at whatever prices currently apply, over every
+  // credit a pack brings (its Black Friday bonus included).
   const cheaperThanStarter = (key: PackKey) => {
     if (key === 'starter') return 0;
-    const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].credits;
+    const per = (k: PackKey) => catalog[k].amount_cents / catalog[k].total_credits;
     return Math.round((1 - per(key) / per('starter')) * 100);
   };
   // The sale's last day, not the first day of the regular prices (lib/halloween.ts).
@@ -265,6 +292,11 @@ export default function Pricing() {
               {halloween && <Pumpkin size={16} className="mr-1" />}{SALE_NAME} prices for packs until {promoEnds}
             </span>
           )}
+          {bfOn && (
+            <span className="badge badge-amber !text-xs !normal-case !tracking-normal !py-1.5 !px-3 tabular-nums" role="timer" aria-live="off">
+              {countdownLine(bfSeconds)}
+            </span>
+          )}
         </div>
       </div>
       </section>
@@ -291,11 +323,12 @@ export default function Pricing() {
                 {pack.launch_cents != null && (
                   <div className="mt-1 text-sm text-subtle">{SALE_NAME} price · {formatPrice(pack.regular_cents, pack.currency)} after {promoEndsShort}</div>
                 )}
+                {bonusLine(pack) && <div className="mt-1 text-sm font-semibold text-accent">{bonusLine(pack)}</div>}
                 <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
                   <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
-                    <span><strong className="text-ink">{pack.credits} credits</strong> · {formatPrice(pack.amount_cents / pack.credits, pack.currency)} per credit</span></li>
+                    <span><strong className="text-ink">{pack.total_credits} credits</strong> · {formatPrice(pack.amount_cents / pack.total_credits, pack.currency)} per credit</span></li>
                   <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
-                    <span>{generationsText(pack.credits, catalog.tiers)}</span></li>
+                    <span>{generationsText(pack.total_credits, catalog.tiers)}</span></li>
                   <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Never expire</span></li>
                   {cheaper > 0 && (
                     <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>{cheaper}% cheaper per credit than Starter</span></li>
@@ -328,6 +361,7 @@ export default function Pricing() {
                 <div className="mt-5 flex-1">
                   <PlanSlider id="plan-credits" plan={plan} tiers={catalog.tiers} value={planCredits}
                     onChange={(c) => { setPlanCredits(c); if (selected?.kind === 'plan') setSelected({ kind: 'plan', credits: c }); }} />
+                  {perkLine && <p className="mt-4 text-sm font-semibold text-accent">{perkLine}</p>}
                   <ul className="mt-4 flex flex-col gap-2 text-sm text-muted">
                     <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
                       <span>Unused credits carry over once, up to {plan.carry_over_pct}% of the plan; the rest expire at the end of the month</span></li>
@@ -371,7 +405,10 @@ export default function Pricing() {
             {selectedPack && (
               <div aria-live="polite" className="mt-3 space-y-1 text-muted">
                 <p className="font-semibold text-ink">{selectedPack.label}</p>
-                <p>{selectedPack.credits} RPForge Credits for AI generation within RPForge. They never expire.</p>
+                <p>
+                  {selectedPack.total_credits} RPForge Credits{selectedPack.bonus_credits > 0 && ` (${creditsBreakdown(selectedPack)})`} for
+                  AI generation within RPForge. They never expire.
+                </p>
                 <p className="text-lg font-semibold text-accent">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
                 <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
               </div>
@@ -385,6 +422,11 @@ export default function Pricing() {
                   A month’s credits expire at the end of that month. When the plan renews, up to {Math.floor(selectedPlan.credits * plan.carry_over_pct / 100)} unused
                   credits carry over for one more month. Cancel in your account at any time: the plan and its credits last until the month you paid for ends.
                 </p>
+                {perkLine && (
+                  <p className="text-sm font-semibold text-accent">
+                    {perkLine} Carried credits still carry over only once, and cancelling ends the perk.
+                  </p>
+                )}
                 <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
               </div>
             )}

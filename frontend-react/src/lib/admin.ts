@@ -186,6 +186,26 @@ export interface Overview {
     unattributed: number;
     unattributed_cost_eur: number | null;
   };
+  /** The Black Friday promo (backend pricing.py BLACK_FRIDAY_*): its state on
+   *  the server's clock and, over all time, the paid packs bought under it
+   *  and the bonus credits they granted. */
+  black_friday: {
+    status: 'off' | 'scheduled' | 'live' | 'ended';
+    active: boolean;
+    enabled: boolean;
+    starts_at: string;
+    ends_at: string;
+    bonus: Record<string, number>;
+    rollover_months: number;
+    rollover_pct: number;
+    usual_rollover_pct: number;
+    purchases: number;
+    bonus_credits: number;
+    /** Monthly plans started under the promo and paid at least once. */
+    subscriptions: number;
+    /** The perk's length as configured (rollover_months is 0 outside the window). */
+    rollover_months_total: number;
+  };
 }
 
 // ─── Lists ───────────────────────────────────────────────────────────────────

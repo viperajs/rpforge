@@ -27,6 +27,9 @@ export interface BuildTiers {
 }
 export interface BuildPack {
     credits: number;
+    bonus_credits: number;
+    total_credits: number;
+    promo: string | null;
     amount_cents: number;
     regular_cents: number;
     launch_cents: number | null;
@@ -39,6 +42,19 @@ export type BuildCatalog = Record<string, BuildPack> & {
         active: boolean;
         ends_at: string;
         server_now: string;
+    };
+    /** Never live at build time: only the server knows whether
+     *  BLACK_FRIDAY_ENABLED is set, so the prerendered page quotes no bonus and
+     *  GET /credits/packs switches it on in the browser (settleCatalog). */
+    black_friday: {
+        status: 'off';
+        active: false;
+        starts_at: string;
+        ends_at: string;
+        bonus: Record<string, number>;
+        rollover_months: 0;
+        rollover_pct: number;
+        usual_rollover_pct: number;
     };
     subscription: BuildPlan;
     tiers: BuildTiers;
@@ -61,6 +77,14 @@ export interface PricingSource {
     }>;
     defaultPromoEnd: string;
     plan: PlanSource;
+    /** pricing.py's Black Friday window (_DEFAULT_BLACK_FRIDAY_START / _END) and
+     *  BLACK_FRIDAY_BONUS, for the catalog's black_friday block. */
+    blackFriday: {
+        startsAt: string;
+        endsAt: string;
+        bonus: Record<string, number>;
+        rolloverPct: number;
+    };
 }
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
  * can't read is an error: a build must never ship prices it guessed. */

@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session
 import feedback_store
 import leads
 from models import Generation, Lead, ProductSurvey, Purchase, SiteSession, Subscription, User, UserEmail
-from subscriptions import LIVE_STATUSES, bucket_live, carry_over
+from subscriptions import LIVE_STATUSES, bucket_live, carry_over, rollover_pct
 
 logger = logging.getLogger("rpforge")
 
@@ -281,6 +281,7 @@ class Account:
     trial: int
     trial_expires_at: Optional[datetime]
     renews: bool                         # a plan that is active and not cancelling
+    carry_pct: int = 50                  # the next renewal's carry-over rule (a Black Friday plan's 100% while its perk lasts)
 
     @property
     def balance(self) -> int:
@@ -290,9 +291,10 @@ class Account:
 def account(db: Session, user: User, now: datetime) -> Account:
     sub_live = bucket_live(user.sub_expires_at, now)
     trial_live = bucket_live(user.trial_expires_at, now)
-    renews = db.query(Subscription.id).filter(
+    plan = db.query(Subscription.id, Subscription.full_rollover_months_left).filter(
         Subscription.user_id == user.id, Subscription.status.in_(("active", "trialing")),
-        Subscription.cancel_at_period_end.is_(False)).first() is not None
+        Subscription.cancel_at_period_end.is_(False)).first()
+    renews = plan is not None
     return Account(pack=user.credits or 0,
                    sub_fresh=(user.sub_credits or 0) if sub_live else 0,
                    sub_carry=(user.sub_carry_credits or 0) if sub_live else 0,
@@ -300,7 +302,8 @@ def account(db: Session, user: User, now: datetime) -> Account:
                    sub_expires_at=user.sub_expires_at if sub_live else None,
                    trial=(user.trial_credits or 0) if trial_live else 0,
                    trial_expires_at=user.trial_expires_at if trial_live else None,
-                   renews=renews)
+                   renews=renews,
+                   carry_pct=rollover_pct(plan.full_rollover_months_left if plan else 0, cancelled=not renews))
 
 
 def links_for(user: User, frontend: str, backend: str) -> dict:
@@ -324,7 +327,7 @@ def _plan_text(a: Account, when: str) -> str:
     text = (f"You have {_n(left, 'unused credit')} from your RPForge monthly plan. "
             f"Your plan renews on {when}.\n\n")
     # What the renewal will carry over, by the renewal's own rule.
-    carry = carry_over(a.sub_fresh, a.sub_plan, a.sub_expires_at, a.sub_expires_at)
+    carry = carry_over(a.sub_fresh, a.sub_plan, a.sub_expires_at, a.sub_expires_at, a.carry_pct)
     them = _verb(left, "it", "them")
     if carry and carry == left:
         return text + (f"If you don't use {them} by then, "
