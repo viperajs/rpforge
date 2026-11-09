@@ -37,6 +37,9 @@ mkdirSync(vo, { recursive: true });
 mkdirSync(out, { recursive: true });
 
 const includeScene6 = !process.argv.includes('--no-scene-6');
+// `--fresh` ignores the per-line clips already in assets/vo and generates
+// every line again through the API (the one recording, voiceover.mp3, still wins).
+const fresh = process.argv.includes('--fresh');
 const lines = LINES.filter((l) => showreel || includeScene6 || l.id !== 6);
 
 function ffmpeg(args) {
@@ -164,15 +167,19 @@ async function main() {
     lines.forEach((l, i) => { sources[l.id] = { file: parts[i], origin: 'voiceover.mp3' }; });
   } else {
     const env = readEnvLocal();
+    // The key from .env.local, or from the environment. When the network
+    // proxy injects the real key (a saved network secret), any placeholder
+    // value works here: the proxy overwrites the header.
     const key = env.ELEVENLABS_API_KEY || process.env.ELEVENLABS_API_KEY;
     for (const l of lines) {
       const clip = join(vo, `line${l.id}.mp3`);
-      if (existsSync(clip)) { sources[l.id] = { file: clip, origin: 'assets/vo clip' }; continue; }
+      if (existsSync(clip) && !fresh) { sources[l.id] = { file: clip, origin: 'assets/vo clip' }; continue; }
       if (key) {
         console.log(`generating line ${l.id} with ElevenLabs…`);
         try {
           const model = await elevenLabs(TTS[l.id], key, clip);
           sources[l.id] = { file: clip, origin: `ElevenLabs API (${model})` };
+          await new Promise((r) => setTimeout(r, 600)); // the API's concurrency limit
           continue;
         } catch (e) {
           console.warn(`  line ${l.id}: ${e.message}`);

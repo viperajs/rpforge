@@ -23,9 +23,12 @@ BASE_URL=https://www.rpforge.co npm run shots      # or http://127.0.0.1:5500
 #    Uses, in order: assets/voiceover.mp3 (one recording of the whole script,
 #    split at the 6 longest pauses), assets/vo/lineN.mp3 (one clip per line),
 #    or the ElevenLabs API with ELEVENLABS_API_KEY in .env.local for lines
-#    still missing. A line with no audio gets a silence placeholder and is
-#    named in the output so it can be replaced.
+#    still missing (--fresh regenerates every line through the API). A line
+#    with no audio gets a silence placeholder and is named in the output so
+#    it can be replaced. Node's fetch needs NODE_USE_ENV_PROXY=1 behind a
+#    proxy; where the proxy injects the key, any placeholder value works.
 npm run vo                     # add --no-scene-6 to drop line 6
+npm run vo:showreel            # the 15 s cut's five lines
 
 # 3. Render both formats to out/, with posters, then look at them.
 CHROME_PATH=/path/to/chrome npm run render   # CHROME_PATH optional
