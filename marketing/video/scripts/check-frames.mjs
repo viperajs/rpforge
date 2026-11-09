@@ -24,6 +24,25 @@ function probe(file) {
   return { duration: parseFloat(j.format.duration), video: `${v.codec_name} ${v.width}x${v.height} ${v.r_frame_rate}`, audio: a ? `${a.codec_name} ${a.sample_rate} Hz` : 'none' };
 }
 
+/** Brightest luma (0–255) inside a band of a frame: text in a band shows up as a high value. */
+function peakLuma(file, crop) {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-i', file, '-vf', `crop=${crop},signalstats,metadata=print:key=lavfi.signalstats.YMAX`, '-f', 'null', '-'], { encoding: 'utf8' });
+  const m = r.stderr.match(/lavfi\.signalstats\.YMAX=(\d+)/);
+  return m ? parseInt(m[1], 10) : NaN;
+}
+
+// Nothing brighter than this may sit in a band that must stay empty: the
+// backdrop glow and the grain stay well under it, any text goes far over.
+const EMPTY_MAX_LUMA = 90;
+
+/** The bands that must stay empty of text, per format. The 9:16 unsafe zones
+ * are the top 220 px and bottom 420 px; 16:9 has no such rule, so there we
+ * only check that nothing is cut at the frame's edges. */
+function emptyBands(name) {
+  if (name.includes('9x16')) return { 'top 220 px': '1080:220:0:0', 'bottom 420 px': '1080:420:0:1500' };
+  return { 'bottom 24 px': '1920:24:0:1056', 'left 24 px': '24:1080:0:0', 'right 24 px': '24:1080:1896:0' };
+}
+
 function speechStarts(file) {
   const r = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-i', file, '-af', 'silencedetect=noise=-38dB:d=0.12', '-f', 'null', '-'], { encoding: 'utf8' });
   const ends = [...r.stderr.matchAll(/silence_end: ([\d.]+)/g)].map((m) => parseFloat(m[1]));
@@ -44,6 +63,15 @@ for (const name of ['script-checker-promo-9x16', 'script-checker-promo-16x9']) {
     execFileSync('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-ss', t.toFixed(3), '-i', file, '-frames:v', '1', join(frames, `${name}-${i + 1}.png`)], { stdio: 'ignore' });
   }
   console.log(`  frames: out/frames/${name}-1..8.png`);
+  // Safe zones: every extracted frame's unsafe bands hold no text.
+  for (const [band, crop] of Object.entries(emptyBands(name))) {
+    const peaks = [];
+    for (let i = 1; i <= 8; i++) peaks.push(peakLuma(join(frames, `${name}-${i}.png`), crop));
+    const worst = Math.max(...peaks);
+    const good = worst <= EMPTY_MAX_LUMA;
+    if (!good) ok = false;
+    console.log(`  ${band}: peak luma per frame ${peaks.join(' ')} (limit ${EMPTY_MAX_LUMA}) ${good ? 'empty' : 'SOMETHING THERE'}`);
+  }
   // Scene start vs first sound after it.
   const starts = speechStarts(file);
   for (const s of timeline.scenes) {

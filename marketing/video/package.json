@@ -8,7 +8,7 @@
     "render": "node scripts/render.mjs",
     "shots": "node scripts/screenshots.mjs",
     "vo": "node scripts/voiceover.mjs",
-    "check": "node scripts/check-frames.mjs"
+    "check": "node scripts/check-copy.mjs && node scripts/check-frames.mjs"
   },
   "dependencies": {
     "@remotion/bundler": "^4.0.542",

@@ -54,7 +54,13 @@ npm run check                  # frames, sizes, scene-vs-voice alignment
   our own QBCore snippet (`scripts/highlight.mjs` → `src/generated/snippet.json`
   through Shiki): the job check, then grade compared to grade.
 - `scripts/check-frames.mjs` — ffprobe, 8 frames per video into `out/frames/`,
-  and each scene start against the first sound after it (within 0.1 s).
+  the peak luma of every frame's unsafe bands (9:16: top 220 px and bottom
+  420 px must hold no text; 16:9: nothing at the frame's edges), and each scene
+  start against the first sound after it (within 0.1 s).
+- `scripts/check-copy.mjs` — the honesty audit: the script lines equal the
+  brief word for word, every other string a scene renders is on its allowed
+  list, and no ruled-out word (AI, 100%, Black Friday, user counts, vendors)
+  appears anywhere a viewer could read. `npm run check` runs both.
 
 Brand tokens in `src/theme.ts` mirror `frontend-react/src/index.css` and
 `tailwind.config.ts`; the mark is `frontend-react/public/icon-512.png`.
