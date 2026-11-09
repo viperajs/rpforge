@@ -233,7 +233,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   /* Top-level page links: full bar height, the current page in orange with an
      underline sitting on the navbar's bottom border. */
   .nav-tab {
-    @apply relative inline-flex items-center px-3 font-medium transition-colors;
+    @apply relative inline-flex items-center px-3 font-medium transition-colors whitespace-nowrap;
     font-size: 15px;
     color: var(--muted);
   }
