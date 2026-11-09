@@ -21,7 +21,7 @@ from prompt_builder_spec import (  # noqa: E402
     LOOK_RULES, OUTPUT_FORMAT_RULES, RESOURCE_TYPES, SUMMARY_RULES, TYPE_LABELS, UNIVERSAL_RULES,
     at_least, build_choice_system_prompt, build_system_prompt, build_user_message, classify_requests,
     classify_resource_type, ensure_output_format, framework_api_reference, nui_directions,
-    plan_resource_type, with_type_line,
+    plan_resource_type, with_type_line, WORKPLACE_HEADING, WORKPLACE_RULES,
 )
 
 
@@ -428,6 +428,38 @@ class TemplateTest(unittest.TestCase):
                        "CREATE TABLE IF NOT EXISTS", "collect\n  it at the depot",
                        "next stop and its distance", "end-of-shift summary"):
             self.assertIn(needle, econ)
+
+    def test_economic_and_job_gated_spell_out_workplace_jobs(self):
+        # A mechanic company, a police job or a taxi company is a workplace:
+        # duty terminal, boss menu, society account, storage, garage, outfits,
+        # shop. Until 2026-11-09 the planner invented which parts one has and
+        # how each is guarded; the block came out of a commercial job base
+        # (docs/sky-systems-study.md). Both templates carry the same text.
+        for rtype in (ECONOMIC, JOB_GATED):
+            text = self._sys(rtype)
+            self.assertIn(WORKPLACE_HEADING, text, rtype)
+            self.assertTrue(text.count(WORKPLACE_RULES.strip()) == 1, rtype)
+            for needle in ("ONE server-side check every handler reuses",
+                           "a duty the server does not know\n  is off",
+                           "Config.Permissions[job][grade]",
+                           "never the caller, holding a grade below the\n  caller's, to a grade not above the caller's",
+                           "ledger table (who, what, amount, reason, time)",
+                           "ox_inventory groups = {[job] =\n  minGrade}",
+                           "UPDATE ... WHERE state = 'stored'",
+                           "the client sends names and counts"):
+                self.assertIn(needle, text, (rtype, needle))
+        for other in (DISPLAY_ONLY, UTILITY):
+            self.assertNotIn(WORKPLACE_HEADING, self._sys(other), other)
+        self.assertLessEqual(len(WORKPLACE_RULES.split()), 270)
+
+    def test_workplace_ideas_land_on_a_template_with_the_block(self):
+        for idea in ("mechanic job with a boss menu, society account and a job garage",
+                     "police job with a duty terminal, an armory storage and a job garage",
+                     "ambulance job: duty, outfits and a locker"):
+            self.assertEqual(classify_resource_type(idea), JOB_GATED, idea)
+        for idea in ("taxi company where the boss can hire and fire drivers",
+                     "mechanic company: employees get paid from the society account"):
+            self.assertEqual(classify_resource_type(idea), ECONOMIC, idea)
 
     def test_economic_guards_owned_things_on_the_server(self):
         # An inventory, garage or keys plan now gets this template: it must

@@ -47,6 +47,15 @@ Do not use randomized event names or client/server token handshakes as security.
 Use AddEventHandler for server-only lifecycle hooks (including playerDropped,
 onResourceStop and QBCore:Server:OnPlayerUnload), never RegisterNetEvent or
 RegisterServerEvent. Never accept a client's chosen player ID for lifecycle cleanup.
+Job management (hire, fire, promote, society withdraw): the caller's job, grade,
+boss flag and permission come from the server's player object; the target is a
+member of the caller's own job, never the caller, holds a lower grade, and is
+promoted to a grade not above the caller's. A duty the server does not know is off.
+A record that changes state (an order, a stored vehicle) moves with
+UPDATE ... WHERE status = <from> and the affected-row check, never read-then-write.
+Find a vehicle by the plate the server stored plus its distance to the caller, never
+by a client netId alone; persist a modification from the server's own record of what
+was bought and apply it on the entity's network owner.
 Capture source before any yield. Reserve a unique session before spawning entities;
 after every Wait/await revalidate that exact session and current player identity.
 On disconnect, cancellation or failed spawn invalidate pending work and delete

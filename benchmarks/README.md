@@ -19,7 +19,7 @@ Missing systems are listed in the report with the reason.
 
 ## Tasks
 
-`tasks.jsonl` — 30 tasks: QBCore 8, ESX 8, Qbox 7, Standalone 7; 10 easy, 10
+`tasks.jsonl` — 32 tasks: QBCore 9, ESX 9, Qbox 7, Standalone 7; 10 easy, 10
 medium, 10 hard. Each line stores the exact `prompt` string every system
 receives (one shared template + the task description). Three tasks are flagged
 `"smoke": true`.
@@ -46,7 +46,7 @@ try for systems without a retry loop), works rates, critical+high findings per
 script, cost per working script (EUR), total cost, retries, tokens, time.
 
 The report opens with a headline table — Model | Tasks solved | Pass@1 |
-Estimated cost for 30 tasks — where solved = the delivered resource passes,
+Estimated cost for 32 tasks — where solved = the delivered resource passes,
 pass@1 = solved ÷ tasks (one delivered answer per task; RPForge's internal retry
 is part of it), and the cost is the run's real API spend extrapolated per
 difficulty. API errors are left out and listed separately.
@@ -54,9 +54,9 @@ difficulty. API errors are left out and listed separately.
 ## Running
 
 ```bash
-python3 benchmarks/run_benchmark.py --estimate-only   # cost estimate for all 30 tasks, no calls
+python3 benchmarks/run_benchmark.py --estimate-only   # cost estimate for all 32 tasks, no calls
 python3 benchmarks/run_benchmark.py                   # 3-task smoke run
-python3 benchmarks/run_benchmark.py --full            # all 30 tasks (real money)
+python3 benchmarks/run_benchmark.py --full            # all 32 tasks (real money)
 python3 benchmarks/run_benchmark.py --systems rpforge-standard,claude-raw
 python3 benchmarks/run_benchmark.py --render benchmarks/results/<date>  # re-render report.md, no calls
 python3 benchmarks/run_benchmark.py --rescore benchmarks/results/<date> --note "why"  # after a scorer fix

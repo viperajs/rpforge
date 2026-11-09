@@ -1,6 +1,6 @@
 """Tests for benchmarks/run_benchmark.py — the harness, never a real model call.
 
-  * the task set: 30 tasks, the framework/difficulty mix, identical prompts;
+  * the task set: 32 tasks, the framework/difficulty mix, identical prompts;
   * systems: missing keys/models/prices are skipped with a reason;
   * the budget guard reserves the worst case and hard-stops;
   * scoring + metrics + report on canned outputs (fake callers), including
@@ -73,9 +73,11 @@ class TaskSetTest(unittest.TestCase):
     def setUp(self):
         self.tasks = rb.load_tasks()
 
-    def test_thirty_mixed_tasks(self):
-        self.assertEqual(len(self.tasks), 30)
-        self.assertEqual(Counter(t["difficulty"] for t in self.tasks), {"easy": 10, "medium": 10, "hard": 10})
+    def test_thirty_two_mixed_tasks(self):
+        # 30 until 2026-11-09, when two hard workplace jobs (a mechanic company,
+        # a taxi company: duty, boss menu, society, storage, garage) joined.
+        self.assertEqual(len(self.tasks), 32)
+        self.assertEqual(Counter(t["difficulty"] for t in self.tasks), {"easy": 10, "medium": 10, "hard": 12})
         self.assertEqual(set(t["framework"] for t in self.tasks), {"QBCore", "ESX", "Qbox", "Standalone"})
         self.assertTrue(all(c >= 7 for c in Counter(t["framework"] for t in self.tasks).values()))
         self.assertEqual(sum(1 for t in self.tasks if t["smoke"]), 3)
@@ -189,7 +191,7 @@ class ScoringTest(unittest.TestCase):
         self.assertIn("From this run's real spend", report)
         self.assertIn("| System | Model | Request settings | Status |", report)
         # The headline table: best pass@1 first, RPForge rows in bold, smoke caveat.
-        self.assertIn("| Model | Tasks solved | Pass@1 | Estimated cost for 30 tasks |", report)
+        self.assertIn("| Model | Tasks solved | Pass@1 | Estimated cost for 32 tasks |", report)
         raw_row = report.index("| Claude Opus 5.5 (raw) | 2/2 | 100.0% | $")
         basic_row = report.index("| **RPForge Basic** | **0/2** | **0.0%** | **$")
         self.assertLess(raw_row, basic_row)
@@ -298,7 +300,8 @@ class ErrorsAndMeasuredCostTest(unittest.TestCase):
                         "status": "error", "cost_usd": 9.0})
         measured = rb.measured_estimate(systems, results, tasks)
         self.assertEqual([r["system"] for r in measured["rows"]], ["claude-raw"])
-        self.assertAlmostEqual(measured["rows"][0]["full_run_usd"], 10 * (0.1 + 0.2 + 0.4))
+        # 10 easy, 10 medium and 12 hard tasks since 2026-11-09
+        self.assertAlmostEqual(measured["rows"][0]["full_run_usd"], 10 * 0.1 + 10 * 0.2 + 12 * 0.4)
         self.assertEqual(measured["rows"][0]["tasks_on_assumption"], 0)
         self.assertIsNone(rb.measured_estimate(systems, [], tasks))
 
