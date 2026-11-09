@@ -74,6 +74,7 @@ import subscriptions
 from subscriptions import SubHold
 import credit_holds
 from credit_holds import Hold
+import retention
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
                      SUBSCRIPTION_PLAN)
@@ -166,6 +167,28 @@ async def _hold_sweeper():
         await asyncio.sleep(credit_holds.SWEEP_INTERVAL_SECONDS)
 
 
+def _retention_once() -> dict:
+    db = SessionLocal()
+    try:
+        purged = retention.purge_visits(db, datetime.utcnow())
+        if purged["visits"] or purged["events"]:
+            logger.info("retention.visits_purged visits=%s events=%s", purged["visits"], purged["events"])
+        return purged
+    finally:
+        db.close()
+
+
+async def _retention_loop():
+    """Deletes visit records older than retention.VISIT_RETENTION, now and
+    once a day for as long as the app runs."""
+    while True:
+        try:
+            await run_in_threadpool(_retention_once)
+        except Exception:
+            logger.exception("retention pass failed")
+        await asyncio.sleep(retention.JOB_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     """Startup: create new tables and run the additive migrations (models.py),
@@ -175,6 +198,8 @@ async def lifespan(_app):
     sweeper = asyncio.create_task(_image_sweeper())
     # Credit holds whose process died go back to their owners (credit_holds).
     holds = asyncio.create_task(_hold_sweeper())
+    # Visit records older than retention.VISIT_RETENTION are deleted daily.
+    visits = asyncio.create_task(_retention_loop())
     # Verified users → Resend contacts (off unless RESEND_SYNC_CONTACTS=1).
     contacts = (asyncio.create_task(resend_contacts.sync_loop(SessionLocal))
                 if resend_contacts.enabled() else None)
@@ -187,6 +212,7 @@ async def lifespan(_app):
     finally:
         sweeper.cancel()
         holds.cancel()
+        visits.cancel()
         lead_job.cancel()
         account_job.cancel()
         if contacts:
