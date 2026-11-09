@@ -39,6 +39,8 @@ shared with the static validator). Findings never block delivery on their own.
 | `framework-wrong-export` | high | manifest | Export or API from the wrong framework |
 | `source-after-yield` | medium | security | `source` read after a yield or inside a callback |
 | `internal-event-net-exposed` | high | security | Server-internal event registered as a net event |
+| `job-management-without-rank-check` | high | security | Job hire/fire/promote checks the caller's job but not their rank |
+| `stash-without-access-control` | low | security | Inventory stash registered with neither an owner nor groups |
 | `command-no-permission` | high | security | Privileged command without a permission check |
 | `nui-html-injection` | medium | security | NUI renders dynamic text as HTML (innerHTML / .html()) |
 | `webhook-exposed-to-client` | high | security | Discord webhook URL in a client/shared file |
@@ -163,6 +165,22 @@ shared with the static validator). Findings never block delivery on their own.
 - **Detect:** An event that this resource only triggers server-side (TriggerEvent) and no client file triggers (TriggerServerEvent) is registered with RegisterNetEvent/RegisterServerEvent, and its handler pays, charges or gives items.
 - **Fix:** Use AddEventHandler for events meant to stay on the server so clients cannot fire them, or call a local function directly.
 - **Source:** https://docs.fivem.net/docs/developers/server-security/
+
+## `job-management-without-rank-check`
+
+- **Severity:** high (stage: security)
+- **Detect:** A client-reachable handler sets another player's job or grade (SetJob, setJob, AddPlayerToJob, RemovePlayerFromJob) after checking only that the caller holds a job (job name, on duty), with no boss flag, no admin permission and no comparison of the target's grade with the caller's — any member can fire or promote the chief, or raise a colleague above themselves.
+- **Fix:** Before changing a member: require the boss flag or a management permission, and compare grades — the target holds a lower grade than the caller and the new grade is not above the caller's (qb-management: `if not Player.PlayerData.job.isboss`; esx_society: the caller's grade_name is 'boss').
+- **Source:** https://github.com/qbcore-framework/qb-management/blob/main/server/sv_boss.lua
+- **Also:** https://github.com/esx-framework/esx_core/blob/main/%5Baddons%5D/esx_society/server/main.lua
+- **Also:** https://docs.qbox.re/resources/core/exports/server#addplayertojob
+
+## `stash-without-access-control`
+
+- **Severity:** low (stage: security)
+- **Detect:** exports.ox_inventory:RegisterStash is called without an owner (nil or false) and without groups, so every player who learns its name can open it. Fine for a public drop point; a job's or a player's stash needs one or the other.
+- **Fix:** Pass owner = true (one stash per player) or the player's identifier, or groups = { [job] = minGrade } for a job stash, so ox_inventory refuses everyone else; a public stash can stay as it is.
+- **Source:** https://overextended.dev/ox_inventory/Functions/Server#registerstash
 
 ## `command-no-permission`
 

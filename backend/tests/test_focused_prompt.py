@@ -34,7 +34,13 @@ class FocusedPromptTest(unittest.TestCase):
             # calls. Measured: QBCore 13593, Qbox 13108, ESX 13151, Standalone 11750.
             # 2026-10-08: QBCore's CanAddItem-before-charging clause (a build
             # rolled a purchase back instead and failed validation) — 13670.
-            self.assertLess(len(prompt.encode()), 13700)
+            # 13700 -> 14500 (2026-11-09): job management (a job check is not a
+            # rank check, duty unknown is off), state moved with UPDATE ... WHERE
+            # status = <from>, a vehicle found by its stored plate and a mod
+            # persisted from the server's record — read off a commercial job base
+            # (docs/sky-systems-study.md). Measured: QBCore 14369, Qbox 13807,
+            # ESX 13850, Standalone 12449.
+            self.assertLess(len(prompt.encode()), 14500)
             self.assertIn('## Activities, animations and vehicles', prompt)
             self.assertIn('give keys\nthrough the key resource the server runs', prompt)
             # '/onesync' went next to qb-core even in ESX and Qbox builds.
