@@ -71,10 +71,10 @@ function makeSfx() {
 function trimSilence(src, dst) {
   ffmpeg([
     '-i', src,
-    // Leading silence off, pauses inside the line longer than 0.4 s shortened
-    // to 0.24 s, trailing silence off (keeping 0.04 s; the scene gap is the breath).
+    // Leading silence off, pauses inside the line longer than 0.3 s shortened
+    // to 0.18 s, trailing silence off (keeping 0.04 s; the scene gap is the breath).
     '-af', 'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05'
-      + ':stop_periods=-1:stop_duration=0.4:stop_threshold=-42dB:stop_silence=0.24'
+      + ':stop_periods=-1:stop_duration=0.3:stop_threshold=-42dB:stop_silence=0.18'
       + ',areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.04,areverse',
     dst,
   ]);
@@ -83,7 +83,7 @@ function trimSilence(src, dst) {
 /** The whole video should land in 30–35 s. When the spoken lines run long,
  * every line is sped up by the same small factor (never more than 1.12×). */
 const TARGET_SECONDS = 33.8;
-const MAX_TEMPO = 1.17;
+const MAX_TEMPO = 1.2;
 
 /** Split one recording into N lines at the N-1 longest pauses. */
 function splitRecording(file, n) {

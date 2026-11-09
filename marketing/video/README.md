@@ -44,7 +44,7 @@ npm run check                  # frames, sizes, scene-vs-voice alignment
   Writes `public/shots/meta.json` with the measured rectangles (in screenshot
   pixels) the scenes push-zoom onto.
 - `scripts/voiceover.mjs` — trims, shortens pauses, speeds every line by one
-  common factor (≤ 1.15×) when the lines would run past 34 s, normalizes to
+  common factor (≤ 1.2×) when the lines would run past 34 s, normalizes to
   -14 LUFS, writes `public/audio/timing.json`. Also synthesizes the soft whoosh
   and click in `public/sfx/` with ffmpeg (royalty-free by construction).
 - `src/timeline.mjs` — scene timing from the line durations: each scene
