@@ -169,5 +169,27 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(lua_ast.to_lua54(src), src)
 
 
+class CStyleLineCommentTest(unittest.TestCase):
+    """CfxLua's `//` line comment (2026-11-09) against Lua's `//` floor
+    division: a `//` with no operand before it is a comment."""
+
+    def test_comment_where_no_operand_precedes(self):
+        src = "// top comment\nlocal a = 1\nlocal b = // nothing yet\n  2\nlocal t = { .a }\n// after a table\nprint(a, b, t)\n"
+        toks = [(t.type, t.value) for t in lua_ast.tokenize(src)]
+        self.assertNotIn(("op", "//"), toks)
+        kept = [t.value for t in lua_ast.tokenize(src, keep_comments=True) if t.type == "comment"]
+        self.assertEqual(kept, ["// top comment", "// nothing yet", "// after a table"])
+        out = lua_ast.to_lua54(src)
+        self.assertEqual(out.count("\n"), src.count("\n"))
+        self.assertNotIn("//", out)
+
+    def test_floor_division_after_an_operand_stays(self):
+        for src in ("local h = n // 2\n", "local h = (n) // 2\n", "local h = t[1] // 2\n", "local h = 7 // 2\n",
+                    "local h = ... // 2\n", "local h = 'a' // 2\n", "print(a) // 2\n"):
+            toks = [(t.type, t.value) for t in lua_ast.tokenize(src)]
+            self.assertIn(("op", "//"), toks, src)
+            self.assertEqual(lua_ast.to_lua54(src), src)
+
+
 if __name__ == "__main__":
     unittest.main()

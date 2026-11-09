@@ -25,6 +25,8 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
     links: [
       { to: '/scriptforge', label: 'ScriptForge' },
       { to: '/scriptforge?mode=convert', label: 'Converter' },
+      { to: '/scriptforge?mode=fix', label: 'Fix my script' },
+      { to: '/fivem-script-checker', label: 'Script checker (free)' },
       { to: '/pricing', label: 'Pricing' },
     ],
   },

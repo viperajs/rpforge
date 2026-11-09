@@ -12,6 +12,7 @@ const VISITS_PAGE = 30;
 const PAGE_NAMES: Record<string, string> = {
   '/': 'Home',
   '/pricing': 'Pricing',
+  '/fivem-script-checker': 'Script checker',
   '/scriptforge': 'ScriptForge',
   '/generator': 'ScriptForge',
   '/dashboard': 'Account',

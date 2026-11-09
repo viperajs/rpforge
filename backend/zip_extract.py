@@ -19,6 +19,7 @@ import io
 import stat
 import zipfile
 import zlib
+from dataclasses import dataclass, field
 from typing import Optional
 
 # Same source-file whitelist as the deploy companion's Config.allowedExtensions.
@@ -41,6 +42,34 @@ _SKIP_NAMES = frozenset({".DS_Store"})
 
 class ZipExtractionError(ValueError):
     """A zip upload that fails validation. Message is user-facing."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What one upload surface accepts. `max_declared_bytes` caps the sum of
+    every entry's declared uncompressed size (images included — a zip bomb's
+    bulk is rarely in its .lua files); 0 means no such cap. `max_entries`
+    counts every file of any kind, `max_files` the code files that are read."""
+    max_zip_bytes: int = MAX_ZIP_BYTES
+    max_entries: int = MAX_ENTRIES
+    max_files: int = MAX_FILES
+    max_file_bytes: int = MAX_FILE_BYTES
+    max_total_bytes: int = MAX_TOTAL_BYTES
+    max_declared_bytes: int = 0
+    extensions: frozenset = ALLOWED_EXTENSIONS
+
+
+# The Framework Converter's limits: the numbers this module always had.
+CONVERT_LIMITS = Limits()
+
+
+@dataclass
+class Extracted:
+    """What a zip held: the code files read (manifest first), every file name
+    it carried (code or not, the root folder stripped) and that root folder."""
+    files: "list[dict]" = field(default_factory=list)
+    names: "list[str]" = field(default_factory=list)
+    root: str = ""
 
 
 def _is_safe_member_name(name: str) -> bool:
@@ -91,24 +120,25 @@ def _strip_common_prefix(names: "list[str]") -> "dict[str, str]":
     return {n: n[len(prefix):] if prefix and n.startswith(prefix) else n for n in names}
 
 
-def extract_zip_files(data: bytes) -> "list[dict]":
-    """Extract a resource .zip into [{name, content}] text files.
+def extract_zip(data: bytes, limits: Limits = CONVERT_LIMITS) -> Extracted:
+    """Extract a resource .zip: its code files as [{name, content}] text, plus
+    every file name it carried and the root folder that wrapped them.
 
     Raises ZipExtractionError (message safe to show the user) when the upload
-    is malformed, empty of convertible files, or exceeds the size/file-count
-    caps. Never writes to disk — everything happens in memory.
+    is malformed, empty of readable files, or exceeds `limits`. Never writes
+    to disk — everything happens in memory — and nothing in it is ever run.
     """
-    if len(data) > MAX_ZIP_BYTES:
+    if len(data) > limits.max_zip_bytes:
         raise ZipExtractionError(
-            f"zip is {len(data)} bytes (over the {MAX_ZIP_BYTES}-byte limit)"
+            f"zip is {len(data)} bytes (over the {limits.max_zip_bytes}-byte limit)"
         )
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
         entries = zf.infolist()
     except (zipfile.BadZipFile, *_READ_ERRORS):
         raise ZipExtractionError("not a valid zip file")
-    if len(entries) > MAX_ENTRIES:
-        raise ZipExtractionError(f"zip has more than {MAX_ENTRIES} entries")
+    if len(entries) > limits.max_entries:
+        raise ZipExtractionError(f"zip has more than {limits.max_entries} entries")
     seen: set = set()
     for info in entries:
         if info.filename in seen:
@@ -123,8 +153,17 @@ def extract_zip_files(data: bytes) -> "list[dict]":
     ]
     if not candidates:
         raise ZipExtractionError("zip contained no files")
+    if len(candidates) > limits.max_entries:
+        raise ZipExtractionError(f"zip has {len(candidates)} files (over the {limits.max_entries}-file limit)")
 
     display_names = _strip_common_prefix([c.filename for c in candidates])
+    root = resource_root_prefix([c.filename for c in candidates]).rstrip("/")
+    if limits.max_declared_bytes:
+        declared_all = sum(info.file_size for info in candidates)
+        if declared_all > limits.max_declared_bytes:
+            raise ZipExtractionError(
+                f"zip unpacks to {declared_all} bytes (over the {limits.max_declared_bytes}-byte limit)"
+            )
 
     # Every check that needs no inflating comes first: paths, links,
     # passwords, methods, and the declared sizes of the files we would read.
@@ -137,53 +176,59 @@ def extract_zip_files(data: bytes) -> "list[dict]":
         if stat.S_ISLNK(info.external_attr >> 16):
             raise ZipExtractionError(f"{name} is a link — links aren't allowed in a resource zip")
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        if ext not in ALLOWED_EXTENSIONS:
+        if ext not in limits.extensions:
             continue  # silently skip binaries / unrecognised files, not an error
         if info.flag_bits & 0x1:
             raise ZipExtractionError(f"{name} is protected by a password — upload an unencrypted zip")
         if info.compress_type not in READABLE_METHODS:
             raise ZipExtractionError(f"{name} uses a compression method we can't read — re-zip with a standard tool")
-        if info.file_size > MAX_FILE_BYTES:
+        if info.file_size > limits.max_file_bytes:
             raise ZipExtractionError(
-                f"{name} is {info.file_size} bytes (over the {MAX_FILE_BYTES}-byte per-file limit)"
+                f"{name} is {info.file_size} bytes (over the {limits.max_file_bytes}-byte per-file limit)"
             )
         display = display_names.get(name, name)
         if not display or not _is_safe_member_name(display):
             raise ZipExtractionError(f"rejected unsafe path in zip: {display or name}")
         declared += info.file_size
-        if declared > MAX_TOTAL_BYTES:
+        if declared > limits.max_total_bytes:
             raise ZipExtractionError(
-                f"zip's source files add up to over the {MAX_TOTAL_BYTES}-byte total limit"
+                f"zip's source files add up to over the {limits.max_total_bytes}-byte total limit"
             )
         wanted.append((info, display))
-        if len(wanted) > MAX_FILES:
-            raise ZipExtractionError(f"zip contains more than {MAX_FILES} convertible files")
+        if len(wanted) > limits.max_files:
+            raise ZipExtractionError(f"zip contains more than {limits.max_files} convertible files")
 
     files: "list[dict]" = []
     total = 0
     for info, display in wanted:
         try:
             with zf.open(info) as fh:
-                raw = fh.read(MAX_FILE_BYTES + 1)
+                raw = fh.read(limits.max_file_bytes + 1)
         except _READ_ERRORS:
             raise ZipExtractionError(f"{info.filename} is damaged — the zip can't be read")
-        if len(raw) > MAX_FILE_BYTES:
-            raise ZipExtractionError(f"{info.filename} is over the {MAX_FILE_BYTES}-byte per-file limit")
+        if len(raw) > limits.max_file_bytes:
+            raise ZipExtractionError(f"{info.filename} is over the {limits.max_file_bytes}-byte per-file limit")
         content = raw.decode("utf-8", errors="replace")
         total += len(content.encode("utf-8"))
-        if total > MAX_TOTAL_BYTES:
+        if total > limits.max_total_bytes:
             raise ZipExtractionError(
-                f"zip's extracted text exceeds the {MAX_TOTAL_BYTES}-byte total limit"
+                f"zip's extracted text exceeds the {limits.max_total_bytes}-byte total limit"
             )
         files.append({"name": display, "content": content})
 
     if not files:
         raise ZipExtractionError(
             "zip contained no files with an allowed extension "
-            f"({', '.join(sorted(ALLOWED_EXTENSIONS))})"
+            f"({', '.join(sorted(limits.extensions))})"
         )
     files.sort(key=lambda f: (f["name"].lower() != "fxmanifest.lua", f["name"].lower()))
-    return files
+    names = sorted(display_names.get(c.filename, c.filename) for c in candidates)
+    return Extracted(files=files, names=names, root=root)
+
+
+def extract_zip_files(data: bytes) -> "list[dict]":
+    """The Framework Converter's view: the code files alone, at its limits."""
+    return extract_zip(data).files
 
 
 def serialize_files_as_blocks(files: "list[dict]") -> str:

@@ -16,6 +16,7 @@ import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
 import EmailUpdates from './pages/EmailUpdates';
 import Landing from './pages/Landing';
+import ScriptChecker from './pages/ScriptChecker';
 import NotFound from './pages/NotFound';
 import { LANDING_PAGES } from './lib/landingPages';
 
@@ -55,6 +56,8 @@ export default function App() {
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />
+            {/* The free Script Checker: public, no credits, prerendered like the landing pages. */}
+            <Route path="/fivem-script-checker" element={<ScriptChecker />} />
             {/* Public SEO pages, prerendered at build time (prerender.ts). */}
             {LANDING_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Landing page={p} />} />)}
             <Route path="*"             element={<NotFound />} />

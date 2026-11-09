@@ -13,6 +13,7 @@ header when exceeded.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from typing import Dict, Tuple
@@ -102,6 +103,10 @@ image_upload_ip_limiter = RateLimiter(_int_env("RL_IMAGE_IP_MAX", 40), _int_env(
 # A confirmation email per address is held by leads.MIN_GAP on top of this.
 lead_limiter = RateLimiter(_int_env("RL_LEAD_MAX", 10), _int_env("RL_LEAD_WINDOW", 3600), "leads")
 lead_link_limiter = RateLimiter(_int_env("RL_LEAD_LINK_MAX", 30), _int_env("RL_LEAD_LINK_WINDOW", 3600), "lead-links")
+# The free Script Checker (POST /checker/check, /checker/check/zip): no account
+# to key on, so per IP. 30 an hour is many more than one person checking a
+# resource a few times; the message says when the next one is free.
+checker_limiter = RateLimiter(_int_env("RL_CHECKER_MAX", 30), _int_env("RL_CHECKER_WINDOW", 3600), "checker")
 
 
 def _deny(retry_after: int, scope: str):
@@ -164,6 +169,21 @@ def limit_lead_links(request: Request) -> None:
     ok, retry = lead_link_limiter.check(f"ip:{client_ip(request)}")
     if not ok:
         _deny(retry, "email links")
+
+
+def limit_checker(request: Request) -> None:
+    """Looked up on the module at call time, so a test can swap the limiter."""
+    limiter = sys.modules[__name__].checker_limiter
+    ok, retry = limiter.check(f"ip:{client_ip(request)}")
+    if not ok:
+        minutes = max(1, -(-retry // 60))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"error": "rate_limited",
+                    "message": (f"You've run {limiter.limit} checks in the last hour. "
+                                f"Try again in {minutes} minute{'s' if minutes != 1 else ''}.")},
+            headers={"Retry-After": str(retry)},
+        )
 
 
 def limit_admin_2fa(request: Request) -> None:

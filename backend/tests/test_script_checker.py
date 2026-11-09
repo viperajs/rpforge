@@ -1,0 +1,817 @@
+"""Tests for the free, public FiveM Script Checker (script_checker.py,
+checker_stats.py, the /checker endpoints and GET /admin/checker).
+
+Covers:
+  - every rule in script_checker.RULES has a positive AND a negative case
+    (RulePairTest fails on a rule without both — a rule only ships with them)
+  - the result shape, the framework shown, the clean sample resource
+  - the zip path: traversal, over 2 MB, more than 50 files, a declared total
+    over 10 MB, a header that lies about its size — each refused in one sentence
+  - the per-IP rate limit and its friendly message
+  - no AI call of any kind during a check, and script_checker never imports
+    the AI layer
+  - nothing of the submission is stored: only the aggregate counters grow
+  - GET /admin/checker behind the admin session
+  - the frontend's rule copy lists exactly the backend's rule ids
+
+Run directly:  python3 tests/test_script_checker.py
+"""
+import io
+import os
+import re
+import struct
+import sys
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir, "tools"))
+from admin_session import trust_admin_session  # noqa: E402
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import ai_generator
+import checker_stats
+import rate_limit
+import script_checker as sc
+import zip_extract
+from auth import get_current_user
+from fivem_lint import load_resource
+from models import Base, CheckerStat, Generation, User, get_db
+import main
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+
+MANIFEST = """fx_version 'cerulean'
+game 'gta5'
+client_script 'client.lua'
+server_script 'server.lua'
+"""
+
+
+def res(*extra, manifest=MANIFEST, client="-- client", server="-- server"):
+    files = [{"name": "fxmanifest.lua", "content": manifest},
+             {"name": "client.lua", "content": client},
+             {"name": "server.lua", "content": server}]
+    files.extend(extra)
+    return files
+
+
+def rules_of(result):
+    return sorted(f["rule"] for f in result["findings"])
+
+
+def make_zip(entries, compression=zipfile.ZIP_DEFLATED):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def lie_about_size(data: bytes, fake_size: int) -> bytes:
+    out = bytearray(data)
+    for sig, offset in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        i = out.find(sig)
+        while i != -1:
+            struct.pack_into("<I", out, i + offset, fake_size)
+            i = out.find(sig, i + 4)
+    return bytes(out)
+
+
+# ─── the catalog ─────────────────────────────────────────────────────────────
+
+class CatalogTest(unittest.TestCase):
+    def test_every_rule_is_complete(self):
+        for rid, rule in sc.RULES.items():
+            with self.subTest(rid):
+                self.assertRegex(rid, r"^[a-z][a-z0-9-]+$")
+                self.assertIn(rule["severity"], sc.SEVERITIES)
+                for key in ("title", "why", "fix"):
+                    self.assertGreater(len(rule[key]), 10)
+                    self.assertNotIn("\n", rule[key])
+
+    def test_rules_from_the_brief(self):
+        self.assertTrue({
+            "manifest-fx-version-missing", "manifest-game-invalid", "manifest-file-missing",
+            "manifest-ui-asset-not-listed", "lua-restricted-library", "nui-input-without-focus",
+            "save-resource-file-other-resource", "filesystem-permission-at-runtime", "framework-mixed",
+        } <= set(sc.RULES))
+
+    def test_frontend_copy_lists_exactly_these_rules(self):
+        ts = (REPO / "frontend-react" / "src" / "lib" / "checkerRules.ts").read_text(encoding="utf-8")
+        ids = re.findall(r"id:\s*'([a-z0-9-]+)'", ts)
+        self.assertEqual(sorted(ids), sorted(sc.RULES))
+        for rid, rule in sc.RULES.items():
+            self.assertIn(f"severity: '{rule['severity']}'", ts[ts.index(f"id: '{rid}'"):][:400], rid)
+
+
+class RulePairTest(unittest.TestCase):
+    """Every rule has a Rule…Test class below with test_fires and test_quiet."""
+
+    def test_every_rule_has_both_cases(self):
+        classes = {c.RULE: c for c in globals().values()
+                   if isinstance(c, type) and issubclass(c, _RuleCase) and c is not _RuleCase}
+        self.assertEqual(sorted(classes), sorted(sc.RULES))
+        for rid, cls in classes.items():
+            self.assertTrue(hasattr(cls, "test_fires") and hasattr(cls, "test_quiet"), rid)
+
+
+class _RuleCase(unittest.TestCase):
+    RULE = ""
+
+    def fires(self, result, file=None, line=None):
+        hits = [f for f in result["findings"] if f["rule"] == self.RULE]
+        self.assertTrue(hits, f"{self.RULE} did not fire: {rules_of(result)}")
+        if file is not None:
+            self.assertEqual(hits[0]["file"], file)
+        if line is not None:
+            self.assertEqual(hits[0]["line"], line)
+        self.assertEqual(hits[0]["severity"], sc.RULES[self.RULE]["severity"])
+        self.assertTrue(hits[0]["message"] and hits[0]["fix"])
+        return hits
+
+    def quiet(self, result):
+        self.assertNotIn(self.RULE, rules_of(result), result["findings"])
+
+
+class RuleFxVersionTest(_RuleCase):
+    RULE = "manifest-fx-version-missing"
+
+    def test_fires(self):
+        self.fires(sc.check(res(manifest="game 'gta5'\nclient_script 'client.lua'\n")), "fxmanifest.lua")
+
+    def test_quiet(self):
+        self.quiet(sc.check(res()))
+        self.quiet(sc.check(res(manifest="fx_version('cerulean')\ngame 'gta5'\n")))
+        # No manifest at all: nothing to judge (the result says so instead).
+        r = sc.check([{"name": "client.lua", "content": "print(1)"}])
+        self.quiet(r)
+        self.assertTrue(any("fxmanifest.lua" in n for n in r["notes"]))
+
+
+class RuleGameMissingTest(_RuleCase):
+    RULE = "manifest-game-missing"
+
+    def test_fires(self):
+        self.fires(sc.check(res(manifest="fx_version 'cerulean'\nclient_script 'client.lua'\n")), "fxmanifest.lua")
+
+    def test_quiet(self):
+        self.quiet(sc.check(res()))
+        self.quiet(sc.check(res(manifest="fx_version 'cerulean'\ngames { 'gta5', 'rdr3' }\n")))
+        # Without fx_version the manifest is judged by that rule alone.
+        self.quiet(sc.check(res(manifest="client_script 'client.lua'\n")))
+
+
+class RuleGameInvalidTest(_RuleCase):
+    RULE = "manifest-game-invalid"
+
+    def test_fires(self):
+        hits = self.fires(sc.check(res(manifest="fx_version 'cerulean'\n\ngame 'gtav'\n")), "fxmanifest.lua", 3)
+        self.assertIn("gta5", hits[0]["message"])
+
+    def test_quiet(self):
+        self.quiet(sc.check(res()))
+        self.quiet(sc.check(res(manifest="fx_version 'cerulean'\ngame 'rdr3'\n")))
+        self.quiet(sc.check(res(manifest="fx_version 'cerulean'\ngames { 'gta5', 'common' }\n")))
+
+
+class RuleFileMissingTest(_RuleCase):
+    RULE = "manifest-file-missing"
+    MANIFEST = ("fx_version 'cerulean'\ngame 'gta5'\nclient_scripts { 'client/*.lua' }\n"
+                "server_script 'server.lua'\nui_page 'html/index.html'\nfiles { 'html/index.html', 'html/img/*.png' }\n")
+
+    def test_fires(self):
+        files = res(manifest=self.MANIFEST)
+        names = ["fxmanifest.lua", "client/main.lua", "html/img/a.png"]
+        hits = self.fires(sc.check(files, all_names=names), "fxmanifest.lua")
+        missing = {h["message"].split("'")[1] for h in hits}
+        self.assertEqual(missing, {"server.lua", "html/index.html"})
+        self.assertFalse(any(sc.BUILT_UI_HINT in h["message"] for h in hits))
+        # A UI under a build folder (ox_lib's web/build): say what a source clone is missing.
+        m = "fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/build/index.html'\nfiles { 'web/build/index.html', 'web/build/assets/*.js' }\n"
+        hits = self.fires(sc.check(res(manifest=m), all_names=["fxmanifest.lua", "client.lua", "web/src/App.tsx"]))
+        self.assertTrue(all(sc.BUILT_UI_HINT in h["message"] for h in hits), hits)
+        glob_hits = [f for f in sc.check(res(manifest=m), all_names=["fxmanifest.lua"])["findings"]
+                     if f["rule"] == "manifest-pattern-matches-nothing"]
+        self.assertTrue(glob_hits and sc.BUILT_UI_HINT in glob_hits[0]["message"])
+        # A pattern that matches nothing is the warning rule's, not this one.
+        names = ["fxmanifest.lua", "client.lua", "server.lua", "html/index.html"]
+        self.quiet(sc.check(files, all_names=names))
+
+    def test_quiet(self):
+        files = res(manifest=self.MANIFEST)
+        names = ["fxmanifest.lua", "client/main.lua", "server.lua", "html/index.html", "html/img/icon.png"]
+        self.quiet(sc.check(files, all_names=names))
+        # Paste mode has no file list: never judged.
+        self.quiet(sc.check(files))
+        # An @import of another resource is not a file of this one.
+        m = "fx_version 'cerulean'\ngame 'gta5'\nshared_script '@ox_lib/init.lua'\nserver_script 'server.lua'\n"
+        self.quiet(sc.check(res(manifest=m), all_names=["fxmanifest.lua", "server.lua", "client.lua"]))
+
+
+class RulePatternMatchesNothingTest(_RuleCase):
+    RULE = "manifest-pattern-matches-nothing"
+    MANIFEST = RuleFileMissingTest.MANIFEST
+
+    def test_fires(self):
+        files = res(manifest=self.MANIFEST)
+        names = ["fxmanifest.lua", "client.lua", "server.lua", "html/index.html"]
+        hits = self.fires(sc.check(files, all_names=names), "fxmanifest.lua")
+        self.assertEqual({h["message"].split("'")[1] for h in hits}, {"client/*.lua", "html/img/*.png"})
+
+    def test_quiet(self):
+        files = res(manifest=self.MANIFEST)
+        names = ["fxmanifest.lua", "client/a.lua", "server.lua", "html/index.html", "html/img/x.png"]
+        self.quiet(sc.check(files, all_names=names))
+        self.quiet(sc.check(files))   # paste mode: no file list
+        # A '**' pattern reaches files folders down.
+        m = "fx_version 'cerulean'\ngame 'gta5'\nshared_scripts { 'resource/**/shared/*.lua' }\n"
+        self.quiet(sc.check(res(manifest=m), all_names=["fxmanifest.lua", "resource/zones/shared/init.lua"]))
+        # '**/' also matches no folder; '*' stays inside one.
+        self.assertTrue(sc._matches("web/dist/**/*", "web/dist/index.html"))
+        self.assertTrue(sc._matches("web/build/**/*.*", "web/build/assets/a.js"))
+        self.assertTrue(sc._matches("html/**", "html/img/a.png"))
+        self.assertFalse(sc._matches("client/*.lua", "client/sub/a.lua"))
+        self.assertTrue(sc._matches("Client/*.lua", "client/A.LUA"))
+
+
+class RuleUiAssetTest(_RuleCase):
+    RULE = "manifest-ui-asset-not-listed"
+    HTML = ('<html><head><link rel="stylesheet" href="style.css"><script src="https://cdn.x/a.js"></script>'
+            '</head><body><img src="img/logo.png"><script src="./app.js"></script></body></html>')
+
+    def manifest(self, files_block):
+        return f"fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\nui_page 'html/index.html'\n{files_block}\n"
+
+    def test_fires(self):
+        files = res({"name": "html/index.html", "content": self.HTML},
+                    manifest=self.manifest("files { 'html/index.html', 'html/style.css' }"))
+        hits = self.fires(sc.check(files), "fxmanifest.lua")
+        self.assertEqual({h["message"].split("'")[1] for h in hits}, {"html/img/logo.png", "html/app.js"})
+        # The ui_page itself can be the one that is not listed.
+        files = res({"name": "html/index.html", "content": "<p>hi</p>"}, manifest=self.manifest("files { 'html/app.js' }"))
+        self.assertEqual(self.fires(sc.check(files))[0]["message"].split("'")[1], "html/index.html")
+
+    def test_quiet(self):
+        files = res({"name": "html/index.html", "content": self.HTML},
+                    manifest=self.manifest("files { 'html/index.html', 'html/style.css', 'html/app.js', 'html/img/*.png' }"))
+        self.quiet(sc.check(files))
+        self.quiet(sc.check(res({"name": "html/index.html", "content": self.HTML}, manifest=self.manifest("files { 'html/**' }"))))
+        # A framework binding or a template is filled in by a script, not a static file (qb-inventory's Vue page).
+        bound = '<img :src="notificationImage" alt=""><img v-bind:src="icon"><img src="{{ item.image }}"><a href="#top">x</a>'
+        self.quiet(sc.check(res({"name": "html/index.html", "content": bound}, manifest=self.manifest("files { 'html/index.html' }"))))
+        # A favicon is not a file the UI needs; a stylesheet is.
+        icon = '<link rel="icon" type="image/svg+xml" href="/vite.svg"><link rel="preconnect" href="https://fonts.x">'
+        self.quiet(sc.check(res({"name": "web/build/index.html", "content": icon},
+                                manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/build/index.html'\nfiles { 'web/build/**/*.*' }\n")))
+        sheet = '<link rel="stylesheet" href="./theme.css">'
+        hits = [f for f in sc.check(res({"name": "html/index.html", "content": sheet}, manifest=self.manifest("files { 'html/index.html' }")))["findings"]
+                if f["rule"] == self.RULE]
+        self.assertEqual([h["message"].split("'")[1] for h in hits], ["html/theme.css"])
+        # FXServer's '**/' matches no folder at all: esx_skin's 'web/dist/**/*' covers web/dist/index.html.
+        self.quiet(sc.check(res({"name": "web/dist/index.html", "content": sheet},
+                                manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/dist/index.html'\nfiles { 'web/dist/**/*' }\n")))
+        # A hosted page cannot be judged; a listed page that was not pasted has no assets to judge.
+        self.quiet(sc.check(res(manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'https://ui.example/index.html'\n")))
+        self.quiet(sc.check(res(manifest=self.manifest("files { 'html/index.html' }"))))
+
+
+class RuleLuaSyntaxTest(_RuleCase):
+    RULE = "lua-syntax-error"
+
+    def test_fires(self):
+        hits = self.fires(sc.check(res(client="local a = 1\nif a then\nprint(a)\n")), "client.lua")
+        self.assertIsNotNone(hits[0]["line"])
+        self.assertNotIn(sc.COMMENT_HINT, hits[0]["message"])
+        # A trailing `// comment` after an operand is floor division to Lua and CfxLua alike.
+        hits = self.fires(sc.check(res(client="local n = 1\nprint(n) // show it\n")), "client.lua", 2)
+        self.assertIn(sc.COMMENT_HINT, hits[0]["message"])
+
+    def test_quiet(self):
+        # CfxLua extensions compile: backtick hashes, +=, ?.
+        self.quiet(sc.check(res(client="local h = `prop_box`\nlocal n = 1\nn += 1\nlocal x = Config?.Y\n")))
+
+
+CFXLUA = """-- every CfxLua extension in one file: all valid on FXServer, none plain Lua 5.4
+local hash = `WEAPON_PISTOL`
+local n = 1
+n += 1; n -= 1; n *= 2; n /= 2; n <<= 1; n >>= 1; n &= 3; n |= 4; n ^= 2
+local v = Config?.Vehicles?.first
+local w = Config?['Vehicles']
+local x, y in Config
+local flags = { .a, .b }
+// a C-style line comment
+/* a C-style
+   block comment */
+local half = (n + 1) // 2  -- floor division: `//` after an operand on the same line
+for k, val in each(Config) do print(k, val) end
+local function cb() end
+defer(cb)
+"""
+
+
+class CfxLuaTest(unittest.TestCase):
+    """FiveM runs CfxLua, not plain Lua 5.4: its syntax must never be a syntax error."""
+
+    def test_every_extension_compiles(self):
+        r = sc.check(res(client=CFXLUA, server=CFXLUA))
+        self.assertNotIn("lua-syntax-error", rules_of(r), r["findings"])
+
+    def test_a_real_syntax_error_is_still_one(self):
+        r = sc.check(res(client=CFXLUA + "if n then\n"))
+        self.assertIn("lua-syntax-error", rules_of(r))
+
+
+class RuleRestrictedLibraryTest(_RuleCase):
+    RULE = "lua-restricted-library"
+
+    def test_fires(self):
+        hits = self.fires(sc.check(res(client="local f = io.open('x.txt', 'w')\n")), "client.lua", 1)
+        self.assertIn("io.open", hits[0]["message"])
+        # A shared script runs on the client too.
+        m = "fx_version 'cerulean'\ngame 'gta5'\nshared_script 'util.lua'\nserver_script 'server.lua'\n"
+        self.fires(sc.check(res({"name": "util.lua", "content": "local d = io.read()\n"}, manifest=m)), "util.lua", 1)
+        # No manifest: a file whose name says client is a client script.
+        self.fires(sc.check([{"name": "cl_main.lua", "content": "io.write('x')\n"}]), "cl_main.lua", 1)
+
+    def test_quiet(self):
+        # The server has a restricted io (ox_lib's getFilesInDirectory calls io.readdir there).
+        self.quiet(sc.check(res(server="local dir = io.readdir(path)\nlocal f = io.open('x', 'w')\n")))
+        # A file the manifest does not place and whose name says nothing is not judged.
+        self.quiet(sc.check([{"name": "main.lua", "content": "io.write('x')\n"}]))
+        self.quiet(sc.check(res(client="-- io.open is not available here\nlocal s = 'use io.open'\nprint(s)\n")))
+        self.quiet(sc.check(res(client="local io = exports.myio\nio.open('a')\n")))
+        self.quiet(sc.check(res(client="local function f(io) return io.read() end\n")))
+        self.quiet(sc.check(res(client="local x = self.io.level\nlocal radio = 1\nprint(radio)\n")))
+
+
+class RulePackageLibraryTest(_RuleCase):
+    RULE = "lua-package-library"
+
+    def test_fires(self):
+        self.fires(sc.check(res(server="package.path = package.path .. ';./?.lua'\n")), "server.lua", 1)
+        self.fires(sc.check(res(client="local cfg = require('cfg')\nlocal p = package.loaded.cfg\n")), "client.lua", 2)
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server="-- package.path is for Lua on the desktop\nprint('package.loaded')\n")))
+        self.quiet(sc.check(res(server="local info = { package = 1 }\nprint(info.package)\nlocal x = obj:package()\n")))
+        # ox_lib's require.lua brings its own package table.
+        self.quiet(sc.check(res(server="package = { loaded = {}, searchers = {} }\n",
+                                client="table.insert(package.searchers, 1, function() end)\n")))
+
+
+class RuleDuplicateLocalTest(_RuleCase):
+    RULE = "lua-duplicate-framework-local"
+
+    def test_fires(self):
+        src = "local QBCore = exports['qb-core']:GetCoreObject()\nprint(1)\nlocal QBCore = exports['qb-core']:GetCoreObject()\n"
+        self.fires(sc.check(res(server=src)), "server.lua", 3)
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server="local QBCore = exports['qb-core']:GetCoreObject()\n",
+                                client="local QBCore = exports['qb-core']:GetCoreObject()\n")))
+
+
+class RuleNuiFocusTest(_RuleCase):
+    RULE = "nui-input-without-focus"
+    HTML = '<div><input type="text" id="q"><button>Go</button></div>'
+    M = "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\nui_page 'html/index.html'\nfiles { 'html/index.html' }\n"
+
+    def test_fires(self):
+        files = res({"name": "html/index.html", "content": self.HTML}, manifest=self.M,
+                    client="RegisterCommand('open', function() SendNUIMessage({ action = 'open' }) end)\n")
+        self.fires(sc.check(files), "html/index.html", 1)
+        # Keyboard without a cursor is still not enough to click into the field.
+        files = res({"name": "html/index.html", "content": self.HTML}, manifest=self.M, client="SetNuiFocus(true, false)\n")
+        self.fires(sc.check(files))
+
+    def test_quiet(self):
+        page = {"name": "html/index.html", "content": self.HTML}
+        self.quiet(sc.check(res(page, manifest=self.M, client="SetNuiFocus(true, true)\n")))
+        self.quiet(sc.check(res(page, manifest=self.M, client="local function focus(on) SetNuiFocus(on, on) end\n")))
+        # A checkbox is not a text field; a page without a client script cannot be judged.
+        self.quiet(sc.check(res({"name": "html/index.html", "content": '<input type="checkbox">'}, manifest=self.M)))
+        r = sc.check([{"name": "html/index.html", "content": self.HTML}])
+        self.quiet(r)
+
+
+class RuleSaveResourceFileTest(_RuleCase):
+    RULE = "save-resource-file-other-resource"
+
+    def test_fires(self):
+        files = res(server="SaveResourceFile('qb-core', 'shared/items.lua', data, -1)\n")
+        self.fires(sc.check(files, resource_name="my-shop"), "server.lua", 1)
+        # The manifest's own name counts as the resource's when the zip root is unknown.
+        m = MANIFEST + "name 'my-shop'\n"
+        self.fires(sc.check(res(manifest=m, server="SaveResourceFile('other', 'a.json', '{}', -1)\n")))
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server="SaveResourceFile(GetCurrentResourceName(), 'data.json', '{}', -1)\n"), resource_name="my-shop"))
+        self.quiet(sc.check(res(server="SaveResourceFile('my-shop', 'data.json', '{}', -1)\n"), resource_name="my-shop"))
+        self.quiet(sc.check(res(server="local target = pick()\nSaveResourceFile(target, 'data.json', '{}', -1)\n"), resource_name="my-shop"))
+        # Resource name unknown (paste, no name directive): a literal cannot be judged.
+        self.quiet(sc.check(res(server="SaveResourceFile('other', 'a.json', '{}', -1)\n")))
+
+
+class RuleFilesystemPermissionTest(_RuleCase):
+    RULE = "filesystem-permission-at-runtime"
+
+    def test_fires(self):
+        self.fires(sc.check(res(server="ExecuteCommand('add_filesystem_permission ' .. GetCurrentResourceName() .. ' write x')\n")), "server.lua", 1)
+        self.fires(sc.check(res(server="ExecuteCommand(('add_filesystem_permission %s write %s'):format(a, b))\n")))
+        self.fires(sc.check(res(server="ExecuteCommand(string.format('add_filesystem_permission %s write %s', a, b))\n")))
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server="-- add_filesystem_permission goes in server.cfg\nExecuteCommand('refresh')\n")))
+        self.quiet(sc.check(res(server="print('run add_filesystem_permission in server.cfg')\n")))
+
+
+class RuleFrameworkMixedTest(_RuleCase):
+    RULE = "framework-mixed"
+    ESX = "local ESX = exports['es_extended']:getSharedObject()\nESX.RegisterServerCallback('a', function() end)\n"
+    QB = "local QBCore = exports['qb-core']:GetCoreObject()\nQBCore.Functions.CreateCallback('b', function() end)\n"
+
+    def test_fires(self):
+        self.fires(sc.check(res(server=self.ESX + self.QB)), "server.lua")
+        self.fires(sc.check(res(server=self.ESX, client="local QBCore = exports['qb-core']:GetCoreObject()\n")))
+        self.fires(sc.check(res(server=self.ESX, client="local p = exports.qbx_core:GetPlayer(1)\n")))
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server=self.QB, client="local p = exports.qbx_core:GetPlayer(1)\nprint(QBX.PlayerData)\n")))
+        self.quiet(sc.check(res(server=self.ESX)))
+        self.quiet(sc.check(res(server="if Config.Framework == 'esx' then\n" + self.ESX + "else\n" + self.QB + "end\n")))
+        self.quiet(sc.check(res(server="if GetResourceState('es_extended') == 'started' then\n" + self.ESX + "else\n" + self.QB + "end\n")))
+        # Strings and comments are not API use.
+        self.quiet(sc.check(res(server=self.QB + "-- ESX.GetPlayerFromId is the ESX way\nprint('ESX.Fn')\n")))
+        # A bridge: one file per framework under framework/ or bridge/ (ox_target), or lib.checkDependency.
+        self.quiet(sc.check(res({"name": "client/framework/esx.lua", "content": self.ESX},
+                                {"name": "client/framework/qbx.lua", "content": "local QBX = exports.qbx_core\nprint(QBX)\n"})))
+        self.quiet(sc.check(res(server="if not lib.checkDependency('qbx_core', '1.0.0') then return end\n" + self.ESX + self.QB)))
+
+
+class RuleWrongExportTest(_RuleCase):
+    RULE = "framework-wrong-export"
+
+    def test_fires(self):
+        self.fires(sc.check(res(server="local ESX = exports['es_extended']:GetCoreObject()\n")), "server.lua", 1)
+        self.fires(sc.check(res(server="local QBCore = exports['qb-core']:getSharedObject()\n")))
+
+    def test_quiet(self):
+        self.quiet(sc.check(res(server="local ESX = exports['es_extended']:getSharedObject()\n"
+                                       "local QBCore = exports['qb-core']:GetCoreObject()\n")))
+
+
+class RuleMissingImportTest(_RuleCase):
+    RULE = "manifest-missing-import"
+
+    def test_fires(self):
+        self.fires(sc.check(res(client="lib.notify({ title = 'hi' })\n")), "client.lua", 1)
+        self.fires(sc.check(res(server="MySQL.query('SELECT 1')\n")), "server.lua", 1)
+
+    def test_quiet(self):
+        m = ("fx_version 'cerulean'\ngame 'gta5'\nshared_script '@ox_lib/init.lua'\nclient_script 'client.lua'\n"
+             "server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }\n")
+        self.quiet(sc.check(res(manifest=m, client="lib.notify({})\n", server="MySQL.query('SELECT 1')\n")))
+        # ox_lib itself: `lib` is a global the resource assigns.
+        self.quiet(sc.check(res(client="lib.notify({})\n", server="lib = setmetatable({}, {})\n_ENV.MySQL = {}\nMySQL.query('x')\n")))
+
+
+class RuleUndeclaredDependencyTest(_RuleCase):
+    RULE = "manifest-undeclared-dependency"
+
+    def test_fires(self):
+        self.fires(sc.check(res(client="exports['qb-target']:AddBoxZone('a', vec3(0, 0, 0), 1, 1, {})\n")), "client.lua", 1)
+
+    def test_quiet(self):
+        m = MANIFEST + "dependencies { 'qb-target' }\n"
+        self.quiet(sc.check(res(manifest=m, client="exports['qb-target']:AddBoxZone('a', vec3(0, 0, 0), 1, 1, {})\n")))
+        self.quiet(sc.check(res(client="if GetResourceState('qb-target') == 'started' then exports['qb-target']:AddBoxZone() end\n")))
+        # A resource's own exports: by its folder name, its manifest name, or a name it provides (qbx_core → qb-core).
+        self.quiet(sc.check(res(client="exports['my-shop']:Open()\n"), resource_name="my-shop"))
+        self.quiet(sc.check(res(manifest=MANIFEST + "name 'es_extended'\n", client="exports['es_extended']:getSharedObject()\n")))
+        self.quiet(sc.check(res(manifest=MANIFEST + "provide 'qb-core'\n", server="exports['qb-core']:GetCoreObject()\n")))
+
+
+# ─── the result ──────────────────────────────────────────────────────────────
+
+class NoteLevelTest(unittest.TestCase):
+    """Notes (optional dependencies, a duplicated framework local) are kept out
+    of the "N errors, M warnings" summary: qb-core itself has them, and a
+    clean official resource must read as clean."""
+
+    def test_notes_are_not_counted(self):
+        r = sc.check(res(manifest=MANIFEST + "dependency 'qb-core'\n", client="exports['qb-target']:AddBoxZone()\n",
+                         server="local QBCore = exports['qb-core']:GetCoreObject()\nlocal QBCore = exports['qb-core']:GetCoreObject()\n"))
+        self.assertEqual((r["errors"], r["warnings"], r["minor"]), (0, 0, 2))
+        self.assertEqual({f["severity"] for f in r["findings"]}, {"note"})
+        self.assertEqual({f["rule"] for f in r["findings"]}, {"manifest-undeclared-dependency", "lua-duplicate-framework-local"})
+
+    def test_notes_sort_after_warnings(self):
+        r = sc.check(res(client="exports['qb-target']:AddBoxZone()\n", server="package.path = ''\n"))
+        self.assertEqual([f["severity"] for f in r["findings"]], ["warning", "note"])
+
+
+class FrameworkLabelTest(unittest.TestCase):
+    ESX = "local ESX = exports['es_extended']:getSharedObject()\n"
+    QBX = "local QBX = exports.qbx_core\nprint(QBX)\n"
+    QB = "local QBCore = exports['qb-core']:GetCoreObject()\n"
+
+    def test_bridge_files_are_multi_framework(self):
+        r = sc.check(res({"name": "client/framework/esx.lua", "content": self.ESX},
+                         {"name": "client/framework/qbx.lua", "content": self.QBX}))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+        self.assertIn("client/framework/esx.lua", r["framework_reason"])
+        r = sc.check(res({"name": "modules/bridge/esx/client.lua", "content": self.ESX},
+                         {"name": "modules/bridge/qb/client.lua", "content": self.QB}))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+
+    def test_runtime_pick_is_multi_framework(self):
+        r = sc.check(res(server="if GetResourceState('es_extended') == 'started' then\n" + self.ESX + "else\n" + self.QB + "end\n"))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+
+    def test_manifest_and_single_framework_decide(self):
+        # qbx_core: its own qb bridge under bridge/qb/, but the manifest names qbx_core.
+        m = MANIFEST + "shared_script '@qbx_core/modules/lib.lua'\n"
+        r = sc.check(res({"name": "bridge/qb/server/main.lua", "content": self.QB}, {"name": "server/player.lua", "content": self.QBX}, manifest=m))
+        self.assertEqual(r["framework"], "Qbox")
+        self.assertEqual(sc.check(res(server=self.QB))["framework"], "QBCore")
+        self.assertEqual(sc.check(res(server=self.ESX, client="exports['qb-target']:AddBoxZone()\n"))["framework"], "ESX")
+        self.assertEqual(sc.check(res())["framework"], "Standalone")
+
+
+class ResultTest(unittest.TestCase):
+    def test_clean_sample_resource_has_no_errors(self):
+        files = load_resource(str(HERE / "fixtures" / "ui" / "corner-shop"))
+        r = sc.check(files, all_names=[f["name"] for f in files], resource_name="corner-shop")
+        self.assertEqual(r["errors"], 0, r["findings"])
+        self.assertEqual(r["framework"], "Standalone")
+
+    def test_counts_match_the_findings_and_the_framework_is_named(self):
+        m = "fx_version 'cerulean'\ngame 'gtav'\nclient_script 'client.lua'\nserver_script 'server.lua'\ndependency 'qb-core'\n"
+        r = sc.check(res(manifest=m, server="local QBCore = exports['qb-core']:GetCoreObject()\n"
+                                             "exports['qb-target']:AddBoxZone()\n", client="io.write('x')\n"))
+        self.assertEqual(r["errors"], sum(1 for f in r["findings"] if f["severity"] == "error"))
+        self.assertEqual(r["warnings"], sum(1 for f in r["findings"] if f["severity"] == "warning"))
+        self.assertEqual(r["minor"], sum(1 for f in r["findings"] if f["severity"] == "note"))
+        self.assertGreaterEqual(r["errors"], 2)
+        self.assertGreaterEqual(r["minor"], 1)
+        self.assertEqual(r["framework"], "QBCore")
+        self.assertEqual(r["checked"], ["fxmanifest.lua", "client.lua", "server.lua"])
+        for f in r["findings"]:
+            self.assertEqual(set(f), {"rule", "severity", "file", "line", "message", "fix"})
+
+    def test_findings_are_ordered_errors_first_then_by_file_and_line(self):
+        r = sc.check(res(manifest="fx_version 'cerulean'\ngame 'gtav'\nclient_script 'client.lua'\nserver_script 'server.lua'\n",
+                         server="print(1)\nexports['qb-target']:AddBoxZone()\n", client="io.write('x')\n"))
+        sev = [f["severity"] for f in r["findings"]]
+        self.assertEqual(sev, sorted(sev, key=lambda s: s != "error"))
+
+    def test_paste_validation(self):
+        with self.assertRaises(sc.CheckInputError):
+            sc.validate_paste([{"name": "../x.lua", "content": "a"}])
+        with self.assertRaises(sc.CheckInputError):
+            sc.validate_paste([{"name": "logo.png", "content": "a"}])
+        with self.assertRaises(sc.CheckInputError):
+            sc.validate_paste([{"name": f"f{i}.lua", "content": "a"} for i in range(sc.MAX_FILES + 1)])
+        with self.assertRaises(sc.CheckInputError):
+            sc.validate_paste([{"name": "a.lua", "content": "x" * (sc.MAX_FILE_BYTES + 1)}])
+        with self.assertRaises(sc.CheckInputError):
+            sc.validate_paste([{"name": "a.lua", "content": "a"}, {"name": "A.lua", "content": "b"}])
+        ok = sc.validate_paste([{"name": " ./client/Main.lua ", "content": "a"}])
+        self.assertEqual(ok[0]["name"], "client/Main.lua")
+
+    def test_module_never_touches_the_ai_layer(self):
+        src = (REPO / "backend" / "script_checker.py").read_text(encoding="utf-8")
+        self.assertNotIn("ai_generator", src)
+        self.assertNotIn("anthropic", src.lower())
+        self.assertNotIn("httpx", src)
+
+
+# ─── the endpoints ───────────────────────────────────────────────────────────
+
+class _Api(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine)
+        self.db = self.Session()
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+        main.app.dependency_overrides[get_db] = override_db
+        self.client = TestClient(main.app)
+        rate_limit.checker_limiter.reset()
+        rate_limit.api_limiter.reset()
+        rate_limit.heartbeat_limiter.reset()
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+        rate_limit.checker_limiter.reset()
+        rate_limit.api_limiter.reset()
+
+    def paste(self, files):
+        return self.client.post("/checker/check", json={"files": files})
+
+    def zip(self, data, name="resource.zip"):
+        return self.client.post("/checker/check/zip", files={"file": (name, data, "application/zip")})
+
+
+class PasteEndpointTest(_Api):
+    def test_gtav_shows_the_gta5_error_with_its_line(self):
+        r = self.paste([{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'\n\ngame 'gtav'\n"}])
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        hit = next(f for f in body["findings"] if f["rule"] == "manifest-game-invalid")
+        self.assertEqual((hit["file"], hit["line"]), ("fxmanifest.lua", 3))
+        self.assertEqual((body["errors"], body["warnings"], body["minor"]), (1, 0, 0))
+        self.assertEqual(body["framework"], "Standalone")
+
+    def test_works_without_any_login(self):
+        r = self.paste([{"name": "fxmanifest.lua", "content": MANIFEST}])
+        self.assertEqual(r.status_code, 200)
+
+    def test_bad_input_is_a_sentence(self):
+        r = self.paste([{"name": "../x.lua", "content": "a"}])
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "bad_input")
+        r = self.paste([{"name": "logo.png", "content": "a"}])
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/checker/check", json={"files": []})
+        self.assertEqual(r.status_code, 422)
+
+    def test_no_ai_call_and_nothing_stored_but_counters(self):
+        fake = mock.Mock(name="anthropic")
+        with mock.patch.object(ai_generator, "_anthropic_client", fake), \
+                mock.patch.object(ai_generator, "_client", mock.Mock(name="httpx")) as local:
+            r = self.paste(res(manifest="fx_version 'cerulean'\ngame 'gtav'\nclient_script 'client.lua'\n",
+                               client="io.write('secret-marker-string')\n"))
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(fake.mock_calls, [])
+            self.assertEqual(local.mock_calls, [])
+        self.assertEqual(self.db.query(Generation).count(), 0)
+        stats = {s.key: s.count for s in self.db.query(CheckerStat).all()}
+        self.assertEqual(stats["checks"], 1)
+        self.assertEqual(stats["checks:paste"], 1)
+        self.assertEqual(stats["rule:manifest-game-invalid"], 1)
+        self.assertEqual(stats["rule:lua-restricted-library"], 1)
+        # Only counters: no table holds the code or a file name.
+        for table in inspect(self.db.get_bind()).get_table_names():
+            for row in self.db.execute(__import__("sqlalchemy").text(f"SELECT * FROM {table}")).all():
+                self.assertNotIn("secret-marker-string", str(row), table)
+                self.assertNotIn("client.lua", str(row), table)
+
+    def test_a_rule_counts_once_per_check(self):
+        self.paste(res(client="io.write('a')\nio.write('b')\n"))
+        self.assertEqual(self.db.query(CheckerStat).filter_by(key="rule:lua-restricted-library").one().count, 1)
+
+    def test_rate_limit_is_friendly(self):
+        files = [{"name": "fxmanifest.lua", "content": MANIFEST}]
+        with mock.patch.object(rate_limit, "checker_limiter", rate_limit.RateLimiter(3, 3600, "checker")):
+            for _ in range(3):
+                self.assertEqual(self.paste(files).status_code, 200)
+            r = self.paste(files)
+            self.assertEqual(r.status_code, 429)
+            self.assertEqual(r.json()["detail"]["error"], "rate_limited")
+            self.assertIn("3 checks in the last hour", r.json()["detail"]["message"])
+            self.assertIn("Retry-After", r.headers)
+            r = self.zip(make_zip([("fxmanifest.lua", MANIFEST.encode())]))
+            self.assertEqual(r.status_code, 429)
+
+    def test_cta_counts(self):
+        self.assertEqual(self.client.post("/checker/cta", json={"target": "fix"}).status_code, 204)
+        self.assertEqual(self.client.post("/checker/cta", json={"target": "fix"}).status_code, 204)
+        self.assertEqual(self.client.post("/checker/cta", json={"target": "convert"}).status_code, 204)
+        self.assertEqual(self.client.post("/checker/cta", json={"target": "delete-db"}).status_code, 422)
+        stats = {s.key: s.count for s in self.db.query(CheckerStat).all()}
+        self.assertEqual((stats["cta:fix"], stats["cta:convert"]), (2, 1))
+
+
+class ZipEndpointTest(_Api):
+    def test_a_zip_is_checked_with_its_file_list(self):
+        data = make_zip([("my-shop/fxmanifest.lua", b"fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n"
+                                                   b"files { 'html/index.html' }\n"),
+                         ("my-shop/client.lua", b"print(1)"), ("my-shop/html/logo.png", b"\x89PNG")])
+        r = self.zip(data)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual([f["rule"] for f in body["findings"]], ["manifest-file-missing"])
+        self.assertIn("html/index.html", body["findings"][0]["message"])
+        self.assertEqual(self.db.query(CheckerStat).filter_by(key="checks:zip").one().count, 1)
+
+    def test_zip_root_is_the_resource_name(self):
+        data = make_zip([("my-shop/fxmanifest.lua", MANIFEST.encode()),
+                         ("my-shop/server.lua", b"SaveResourceFile('my-shop', 'a.json', '{}', -1)\n"
+                                                b"SaveResourceFile('qb-core', 'b.json', '{}', -1)\n")])
+        body = self.zip(data).json()
+        hits = [f for f in body["findings"] if f["rule"] == "save-resource-file-other-resource"]
+        self.assertEqual([h["line"] for h in hits], [2])
+
+    def test_traversal_is_refused(self):
+        r = self.zip(make_zip([("fxmanifest.lua", MANIFEST.encode()), ("../evil.lua", b"x")]))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "bad_input")
+        self.assertIn("unsafe path", r.json()["detail"]["message"])
+
+    def test_over_two_megabytes_is_refused_before_reading(self):
+        data = make_zip([("fxmanifest.lua", MANIFEST.encode()), ("blob.bin", os.urandom(2_100_000))], zipfile.ZIP_STORED)
+        r = self.zip(data)
+        self.assertEqual(r.status_code, 413)
+        self.assertIn("too large", r.json()["detail"].lower())
+
+    def test_more_than_fifty_files_is_refused(self):
+        entries = [("fxmanifest.lua", MANIFEST.encode())] + [(f"img/{i}.png", b"p") for i in range(50)]
+        r = self.zip(make_zip(entries))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("50", r.json()["detail"]["message"])
+        ok = self.zip(make_zip(entries[:50]))
+        self.assertEqual(ok.status_code, 200, ok.text)
+
+    def test_bomb_declared_total_over_ten_megabytes_is_refused(self):
+        entries = [("fxmanifest.lua", MANIFEST.encode())] + [(f"a{i}.bin", b"\0" * 1_100_000) for i in range(10)]
+        data = make_zip(entries)
+        self.assertLess(len(data), 100_000)   # it compresses to almost nothing: a bomb
+        r = self.zip(data)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("unpacks to", r.json()["detail"]["message"])
+
+    def test_header_that_lies_about_its_size_is_refused(self):
+        data = make_zip([("fxmanifest.lua", MANIFEST.encode()), ("server.lua", b"print(1)\n" * 100)])
+        r = self.zip(lie_about_size(data, 10))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["detail"]["error"], "bad_input")
+
+    def test_not_a_zip_is_refused(self):
+        r = self.zip(b"this is not a zip")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("not a valid zip", r.json()["detail"]["message"])
+
+    def test_code_only_over_the_text_cap_is_refused(self):
+        big = b"-- x\n" * (sc.MAX_FILE_BYTES // 5 + 10)
+        data = make_zip([("fxmanifest.lua", MANIFEST.encode()), ("server.lua", big)])
+        self.assertLess(len(data), sc.MAX_ZIP_BYTES)
+        r = self.zip(data)
+        self.assertEqual(r.status_code, 400)
+
+
+class AdminTest(_Api):
+    def test_admin_view_lists_every_rule(self):
+        admin = User(email="owner@rpforge.co", password_hash="x", credits=0, email_verified=True, is_admin=True)
+        self.db.add(admin)
+        self.db.commit()
+        self.paste(res(manifest="fx_version 'cerulean'\ngame 'gtav'\nserver_script 'server.lua'\n"))
+        self.client.post("/checker/cta", json={"target": "convert"})
+        self.assertEqual(self.client.get("/admin/checker").status_code, 401)
+        main.app.dependency_overrides[get_current_user] = lambda: admin
+        trust_admin_session(main)
+        r = self.client.get("/admin/checker")
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["checks"], 1)
+        self.assertEqual(body["by_mode"], {"paste": 1, "zip": 0})
+        self.assertEqual(sorted(x["id"] for x in body["rules"]), sorted(sc.RULES))
+        by_id = {x["id"]: x for x in body["rules"]}
+        self.assertEqual(by_id["manifest-game-invalid"]["count"], 1)
+        self.assertEqual(by_id["framework-mixed"]["count"], 0)
+        self.assertEqual(body["cta"], {"fix": 0, "convert": 1, "generate": 0})
+
+
+class StatsTest(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+
+    def test_bump_inserts_then_adds(self):
+        checker_stats.bump(self.db, {"checks": 1, "rule:a": 1})
+        checker_stats.bump(self.db, {"checks": 1})
+        self.assertEqual(checker_stats.snapshot(self.db), {"checks": 2, "rule:a": 1})
+
+    def test_bump_survives_a_racing_insert(self):
+        checker_stats.bump(self.db, {"checks": 1})
+        real = checker_stats._insert
+        calls = {"n": 0}
+
+        def racing(db, key, n):
+            calls["n"] += 1
+            real(db, key, n)          # another process got there first…
+            return real(db, key, n)   # …so our own insert collides
+        with mock.patch.object(checker_stats, "_insert", racing):
+            checker_stats.bump(self.db, {"cta:fix": 1})
+        self.assertEqual(checker_stats.snapshot(self.db)["cta:fix"], 2)
+        self.assertEqual(calls["n"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
