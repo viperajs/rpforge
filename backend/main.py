@@ -32,11 +32,13 @@ import admin_metrics
 import admin_security
 import lockout
 import chat_store
+import checker_stats
 import feedback_store
 import fix_input
 import image_store
 import image_upload
 import nui_preview
+import script_checker
 import ui_versions
 from auth import (
     hash_password, verify_password, create_access_token, get_current_user,
@@ -57,7 +59,7 @@ from ai_generator import (
     classify_description, build_optimized_prompt, generate_from_prompt,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
-from zip_extract import extract_zip_files, serialize_files_as_blocks, ZipExtractionError
+from zip_extract import extract_zip, extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
 from script_preprocess import REQUESTED_CHANGE
 from stripe_handler import create_credit_checkout, handle_webhook
@@ -76,7 +78,7 @@ import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
-    limit_leads, limit_lead_links,
+    limit_leads, limit_lead_links, limit_checker,
     limit_admin_2fa, make_image_upload_limiter,
 )
 import resend_contacts
@@ -205,7 +207,10 @@ MAX_BODY_BYTES = 2_000_000
 MAX_ZIP_UPLOAD_BYTES = 16_000_000
 # One screenshot (≤ 5 MB) plus the multipart envelope.
 MAX_IMAGE_UPLOAD_BODY = image_upload.MAX_UPLOAD_BYTES + 64_000
-_BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES, "/uploads/images": MAX_IMAGE_UPLOAD_BODY}
+# The free Script Checker's zip (≤ 2 MB) plus the multipart envelope.
+MAX_CHECKER_ZIP_BODY = script_checker.MAX_ZIP_BYTES + 100_000
+_BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES, "/uploads/images": MAX_IMAGE_UPLOAD_BODY,
+                "/checker/check/zip": MAX_CHECKER_ZIP_BODY}
 
 
 class BodySizeLimit:
@@ -4909,6 +4914,74 @@ async def analytics_event(
     return None
 
 
+# ─── Free Script Checker ──────────────────────────────────────────────────────
+#
+# /fivem-script-checker: a public page with no account, no credits and no
+# model call (script_checker.py is pure). Nothing of the submission is kept;
+# the only writes are the aggregate counters in checker_stats. See
+# docs/superpowers/specs/2026-11-09-script-checker-design.md.
+
+class CheckerFile(BaseModel):
+    name: str = Field(min_length=1, max_length=script_checker.MAX_PATH_CHARS)
+    content: str = Field(max_length=script_checker.MAX_FILE_BYTES)
+
+
+class CheckerRequest(BaseModel):
+    files: List[CheckerFile] = Field(min_length=1, max_length=script_checker.MAX_FILES)
+
+
+class CheckerCtaRequest(BaseModel):
+    target: Literal["fix", "convert", "generate"]
+
+
+def _checker_refused(e: Exception):
+    raise HTTPException(status_code=400, detail={"error": "bad_input", "message": str(e)})
+
+
+async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None) -> dict:
+    result = await run_in_threadpool(script_checker.check, files, all_names=all_names, resource_name=resource_name)
+    keys = {"checks": 1, f"checks:{mode}": 1}
+    for rule in {f["rule"] for f in result["findings"]}:
+        keys[f"rule:{rule}"] = 1
+    checker_stats.bump(db, keys)
+    return result
+
+
+@app.post("/checker/check", tags=["checker"])
+async def checker_check(req: CheckerRequest, db: Session = Depends(get_db), _: None = Depends(limit_checker)):
+    """Static checks over pasted files. Works signed out; stores nothing but
+    the counters. Paste mode has no file list, so the manifest's file entries
+    are not judged for existence."""
+    try:
+        files = script_checker.validate_paste([f.model_dump() for f in req.files])
+    except script_checker.CheckInputError as e:
+        _checker_refused(e)
+    return await _run_check(db, "paste", files)
+
+
+@app.post("/checker/check/zip", tags=["checker"])
+async def checker_check_zip(file: UploadFile = File(...), db: Session = Depends(get_db),
+                            _: None = Depends(limit_checker)):
+    """Static checks over a resource zip, read in memory (zip_extract) at the
+    checker's limits: 2 MB, 50 files, 10 MB unpacked. The zip's file list is
+    what the manifest's entries are checked against, its root folder the
+    resource's name."""
+    data = await file.read()
+    try:
+        extracted = extract_zip(data, script_checker.ZIP_LIMITS)
+    except ZipExtractionError as e:
+        _checker_refused(e)
+    return await _run_check(db, "zip", extracted.files, all_names=extracted.names,
+                            resource_name=extracted.root or None)
+
+
+@app.post("/checker/cta", status_code=204, tags=["checker"])
+async def checker_cta(req: CheckerCtaRequest, db: Session = Depends(get_db), _: None = Depends(limit_heartbeat)):
+    """A click on one of the links under a result — a counter, nothing else."""
+    checker_stats.bump(db, {f"cta:{req.target}": 1})
+    return None
+
+
 # ─── Customer feedback ────────────────────────────────────────────────────────
 #
 # Script ratings (under every built/converted resource) and the one-time product
@@ -5593,6 +5666,13 @@ async def admin_leads(
             "last_email_at": _iso(r.last_email_at),
         } for r in rows],
     }
+
+
+@app.get("/admin/checker", tags=["admin"])
+async def admin_checker(db: Session = Depends(get_db), _: User = Depends(_require_admin)):
+    """The free Script Checker's counters: checks by mode, every rule with the
+    checks it fired in, clicks on the links under a result."""
+    return checker_stats.admin_view(db, script_checker.RULES)
 
 
 @app.get("/admin/feedback", tags=["admin"])

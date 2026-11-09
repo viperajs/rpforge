@@ -124,6 +124,13 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       `Buy prepaid RP Forge credits from ${starterOffer(BUILD_CATALOG)}${BUILD_CATALOG.promo.active ? ` at ${SALE_NAME} prices` : ''}, or a monthly plan from ${formatPrice(BUILD_CATALOG.subscription.options[0].amount_cents, BUILD_CATALOG.subscription.currency)}. Pack credits never expire, every generator is unlocked, and each tool shows its credit cost before you generate.`,
     path: '/pricing',
   },
+  // The free Script Checker (pages/ScriptChecker.tsx): the brief's title, word for word.
+  '/fivem-script-checker': {
+    title: 'Free FiveM Script Checker for QBCore, ESX and Qbox',
+    description:
+      'Paste or upload a FiveM resource and get fxmanifest, Lua sandbox, NUI focus and framework problems listed by file and line. Free, no account, code not kept.',
+    path: '/fivem-script-checker',
+  },
   '/terms': {
     title: 'Terms of Service | RP Forge',
     description:

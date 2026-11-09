@@ -622,6 +622,7 @@ _DIRECTIVE_RE = re.compile(
 )
 _QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
 _NAME_DIRECTIVE_RE = re.compile(r"^\s*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_PROVIDE_RE = re.compile(r"^\s*provides?\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def _find(files: "list[dict]", name: str) -> Optional[dict]:
@@ -643,10 +644,12 @@ class Manifest:
         self.ui_page: Optional[str] = None
         m = _NAME_DIRECTIVE_RE.search(self.content)
         self.name: Optional[str] = m.group(1) if m else None
+        # `provide 'qb-core'`: other names this resource answers to (qbx_core's qb bridge).
+        self.provides: "list[str]" = _PROVIDE_RE.findall(self.content)
         for m in _DIRECTIVE_RE.finditer(self.content):
             directive = m.group(1)
             values = _QUOTED.findall(m.group(2))
-            line = self.content.count("\n", 0, m.start()) + 1
+            line = self.content.count("\n", 0, m.start(1)) + 1
             if directive in _ROLE_DIRECTIVES:
                 role = _ROLE_DIRECTIVES[directive]
                 for v in values:
@@ -2818,8 +2821,35 @@ def _framework_signals(lua_files: "list[LuaFile]") -> "dict[str, int]":
     return seen
 
 
+def _assigned_globals(lua_files: "list[LuaFile]") -> "set[str]":
+    """Names any file assigns as globals (`lib = …`, `_ENV.lib = …`): ox_lib
+    defines `lib` itself, so inside it `lib` needs no @ox_lib/init.lua."""
+    names: "set[str]" = set()
+    for f in lua_files:
+        if f.ast is None:
+            continue
+        for n in walk(f.ast):
+            if n.kind != "Assign":
+                continue
+            for t in n.targets:
+                if t.kind == "Name":
+                    names.add(t.name)
+                elif (t.kind == "Index" and t.obj.kind == "Name" and t.obj.name == "_ENV"
+                      and t.key.kind == "String"):
+                    names.add(t.key.value)
+    return names
+
+
+def own_names(manifest: Optional[Manifest], resource_name: Optional[str]) -> "frozenset[str]":
+    """The names a resource's own exports are reached by: its folder name, its
+    manifest `name` and what it `provide`s (es_extended's imports.lua calls
+    exports['es_extended']; qbx_core provides 'qb-core')."""
+    names = [resource_name] + ([manifest.name, *manifest.provides] if manifest else [])
+    return frozenset(n.lower() for n in names if n)
+
+
 def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest: Optional[Manifest],
-                       framework: Optional[str]) -> "list[dict]":
+                       framework: Optional[str], own: "frozenset[str]" = frozenset()) -> "list[dict]":
     out: "list[dict]" = []
     if manifest is not None:
         for value, line in manifest.games:
@@ -2862,6 +2892,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
         has_lib = manifest.has_import("@ox_lib/init.lua")
         has_mysql = any(imp.lower() == "@oxmysql/lib/mysql.lua" and role in ("server", "shared")
                         for imp, role in manifest.imports)
+        defined = _assigned_globals(lua_files)
         for f in lua_files:
             if f.ast is None:
                 continue
@@ -2874,10 +2905,10 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                     if n.obj.name == "MySQL" and mysql_line is None and "MySQL" not in local_names \
                             and f.server_side:
                         mysql_line = n.line
-            if lib_line and not has_lib:
+            if lib_line and not has_lib and "lib" not in defined:
                 out.append(_finding("manifest-missing-import", f.name, lib_line,
                                     "`lib` (ox_lib) is used but '@ox_lib/init.lua' is not loaded in the manifest."))
-            if mysql_line and not has_mysql:
+            if mysql_line and not has_mysql and "MySQL" not in defined:
                 out.append(_finding("manifest-missing-import", f.name, mysql_line,
                                     "`MySQL` is used but '@oxmysql/lib/MySQL.lua' is not in server_scripts."))
 
@@ -2894,7 +2925,7 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
                     continue
                 res = _export_resource(n)
                 if (not res or res.lower() in declared or res.lower() in builtin
-                        or res.lower() in optional or res in reported):
+                        or res.lower() in optional or res.lower() in own or res in reported):
                     continue
                 if manifest.imports_resource(res):
                     continue
@@ -3347,7 +3378,8 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
     findings.extend(nui.pop("findings"))
     findings.extend(_webhook_findings(files, roles))
     findings.extend(_stash_findings(lua_files))
-    findings.extend(_manifest_findings(files, lua_files, manifest, framework))
+    findings.extend(_manifest_findings(files, lua_files, manifest, framework,
+                                       own_names(manifest, resource_name)))
     try:
         findings.extend(_funcref_findings(lua_files))
     except Exception:
@@ -3371,6 +3403,26 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         "handlers": len(handlers),
         "nui": nui,
     }
+
+
+def manifest_findings(files: "list[dict]", resource_name: Optional[str] = None) -> "list[dict]":
+    """The manifest-stage rules alone — game value, wrong core exports, library
+    globals without their import, exports of undeclared dependencies — with the
+    framework unknown, so the framework-mismatch branch never runs. For the
+    public Script Checker, which keeps its own framework rule. `resource_name`
+    is the folder's name, one of the names its own exports are reached by."""
+    files = [f for f in (files or []) if (f.get("name") or "").lower() != "readme.md"]
+    manifest_file = _find(files, "fxmanifest.lua")
+    manifest = Manifest(manifest_file["content"]) if manifest_file else None
+    lua_files: "list[LuaFile]" = []
+    for f in files:
+        name = f.get("name") or ""
+        if not name.lower().endswith(".lua") or name.lower() == "fxmanifest.lua":
+            continue
+        role = (manifest.role_of(name) if manifest else None) or _guess_role(name)
+        lua_files.append(LuaFile(name, f.get("content") or "", role))
+    return sort_findings(_dedupe(_manifest_findings(files, lua_files, manifest, None,
+                                                    own_names(manifest, resource_name))))
 
 
 def _stash_findings(lua_files: "list[LuaFile]") -> "list[dict]":

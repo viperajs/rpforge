@@ -94,6 +94,56 @@ class CatalogTest(unittest.TestCase):
             self.assertIn(rule["source_url"], doc)
 
 
+class ManifestLineTest(unittest.TestCase):
+    """A directive's line is the keyword's own line: the directive regex's
+    `^\\s*` can start on the blank line before it (fixed 2026-11-09 — a
+    `game 'gtav'` after a blank line was reported one line too low)."""
+
+    def test_game_after_a_blank_line(self):
+        m = ss.Manifest("fx_version 'cerulean'\n\ngame 'gtav'\n\n\nclient_script 'client.lua'\n")
+        self.assertEqual(m.games, [("gtav", 3)])
+        files = [{"name": "fxmanifest.lua", "content": m.content}, {"name": "client.lua", "content": "print(1)"}]
+        hit = next(f for f in ss.scan(files, "Standalone") if f["rule"] == "manifest-game-invalid")
+        self.assertEqual(hit["line"], 3)
+
+    def test_first_line_and_indented(self):
+        self.assertEqual(ss.Manifest("game 'gta5'\n").games, [("gta5", 1)])
+        self.assertEqual(ss.Manifest("\n\n    games { 'gta5', 'rdr3' }\n").games, [("gta5", 3), ("rdr3", 3)])
+
+
+class OwnExportTest(unittest.TestCase):
+    """A resource's own exports and the globals it defines itself are not
+    undeclared dependencies or missing imports (2026-11-09: es_extended calls
+    exports['es_extended'] in its imports.lua, qbx_core provides 'qb-core',
+    ox_lib assigns `lib` and uses it everywhere)."""
+    M = "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\nserver_script 'server.lua'\n"
+
+    def ids(self, files, resource_name=None):
+        return [f["rule"] for f in ss.manifest_findings(files, resource_name)]
+
+    def test_own_names(self):
+        files = [{"name": "fxmanifest.lua", "content": self.M + "name 'es_extended'\nprovide 'qb-core'\n"},
+                 {"name": "client.lua", "content": "exports['es_extended']:getSharedObject()\nexports['qb-core']:GetCoreObject()\n"
+                                                   "exports['my-shop']:Open()\nexports['qb-target']:AddBoxZone()\n"}]
+        self.assertEqual(self.ids(files, "my-shop"), ["manifest-undeclared-dependency"])
+        self.assertEqual(ss.Manifest(files[0]["content"]).provides, ["qb-core"])
+        self.assertEqual(ss.own_names(ss.Manifest(files[0]["content"]), "My-Shop"), frozenset({"my-shop", "es_extended", "qb-core"}))
+
+    def test_globals_the_resource_assigns(self):
+        files = [{"name": "fxmanifest.lua", "content": self.M},
+                 {"name": "server.lua", "content": "lib = setmetatable({}, {})\n_ENV.MySQL = {}\nMySQL.query('x')\n"},
+                 {"name": "client.lua", "content": "lib.notify({})\n"}]
+        self.assertEqual(self.ids(files), [])
+        files[1]["content"] = "local lib = {}\n"
+        self.assertEqual(self.ids(files), ["manifest-missing-import"])   # a local in another file defines nothing
+
+    def test_analyse_skips_the_resource_name_it_is_given(self):
+        files = [{"name": "fxmanifest.lua", "content": self.M},
+                 {"name": "client.lua", "content": "exports['my-shop']:Open()\n"}]
+        self.assertEqual([f["rule"] for f in ss.scan(files, "Standalone", "my-shop")], [])
+        self.assertEqual([f["rule"] for f in ss.scan(files, "Standalone", "other")], ["manifest-undeclared-dependency"])
+
+
 class FixtureTest(unittest.TestCase):
     def test_every_rule_has_a_fixture_pair(self):
         self.assertEqual(sorted(p.name for p in FIXTURES.iterdir() if p.is_dir()), sorted(ss.RULES))

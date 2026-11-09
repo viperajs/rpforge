@@ -9,6 +9,7 @@ import { BUILD_CATALOG } from './lib/buildCatalog';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';
 import { PrerenderCatalog } from './lib/prerenderCatalog';
 import { PUBLIC_PATHS } from './lib/routes';
+import { CHECKER_PATH, checkerFaqJsonLd } from './lib/scriptChecker';
 import { NOT_FOUND_SEO, ROUTE_SEO, SITE_URL } from './lib/seo';
 import { siteJsonLd } from './lib/structuredData';
 
@@ -31,7 +32,9 @@ export const routes = [
   ...PUBLIC_PATHS.map((path) => {
     const seo = ROUTE_SEO[path];
     if (!seo?.description) throw new Error(`prerender: ROUTE_SEO has no description for ${path}`);
-    return { path, title: seo.title, description: seo.description, jsonLd: [site] };
+    // The Script Checker's FAQ rides along as FAQPage data, like a landing page's.
+    const jsonLd = path === CHECKER_PATH ? [site, checkerFaqJsonLd()] : [site];
+    return { path, title: seo.title, description: seo.description, jsonLd };
   }),
   ...LANDING_PAGES.map((p) => ({
     path: p.path,
