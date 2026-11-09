@@ -15,7 +15,7 @@ export const Drop: React.FC<SceneProps> = (props) => {
   const rotateY = interpolate(fly, [0, 1], [55, 0]);
   const translateY = interpolate(fly, [0, 1], [L.height * 0.5, 0]);
   const scale = interpolate(fly, [0, 1], [0.6, 1]);
-  const landed = fly > 0.85;
+  const LANDS = 11; // the spring passes 0.85 here
   return (
     <AbsoluteFill>
       <div style={{ position: 'absolute', inset: 0, perspective: 2400, perspectiveOrigin: '50% 60%' }}>
@@ -23,7 +23,7 @@ export const Drop: React.FC<SceneProps> = (props) => {
           <Paste {...props} />
         </div>
       </div>
-      {landed && <Shockwave at={frame - (frame % 1)} cx={L.width / 2} cy={L.shot.y + L.shot.h / 2} size={Math.min(L.width, L.height) * 0.9} />}
+      <Shockwave at={LANDS} cx={L.width / 2} cy={L.shot.y + L.shot.h / 2} size={Math.min(L.width, L.height) * 0.9} />
     </AbsoluteFill>
   );
 };

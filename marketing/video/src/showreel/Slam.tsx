@@ -25,7 +25,7 @@ export const Slam: React.FC<SceneProps> = ({ format }) => {
     "Couldn't start resource shop.",
   ];
   const lh = fontSize * 1.7;
-  const wallTop = interpolate(rush, [0, 1], [L.height * 0.55, L.height * 0.08]);
+  const wallTop = interpolate(rush, [0, 1], [L.height * 0.55, L.height * 0.14]);
 
   return (
     <AbsoluteFill>

@@ -16,7 +16,7 @@ import { Stamp } from './Stamp';
 
 const SCENES: Record<number, React.FC<SceneProps>> = { 1: Slam, 2: Drop, 3: Scan, 4: Burst, 5: Stamp };
 // Which scenes carry the caption as big centred type instead of the lower bar.
-const HERO = new Set([1, 5]);
+const HERO = new Set([1]);
 
 /** The 15-second showreel cut: five scenes, every cut with a shockwave,
  * sparks and streaks, the same real footage and the same honesty rules. */
