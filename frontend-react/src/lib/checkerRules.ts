@@ -5,7 +5,9 @@
  * is the visitor's version: what the rule looks for and why it matters. */
 export interface CheckerRule {
   id: string;
-  severity: 'error' | 'warning';
+  /** Errors stop the resource or part of it; warnings are worth a look; notes
+   * are shown collapsed and not counted — official resources have them too. */
+  severity: 'error' | 'warning' | 'note';
   title: string;
   text: string;
 }
@@ -67,7 +69,7 @@ export const CHECKER_RULES: CheckerRule[] = [
   },
   {
     id: 'lua-duplicate-framework-local',
-    severity: 'warning',
+    severity: 'note',
     title: 'local QBCore or local ESX declared twice',
     text: 'Two top-level declarations of the framework object in one file: the second shadows the first and hides mistakes in how it was obtained.',
   },
@@ -109,8 +111,8 @@ export const CHECKER_RULES: CheckerRule[] = [
   },
   {
     id: 'manifest-undeclared-dependency',
-    severity: 'warning',
+    severity: 'note',
     title: 'An export of a resource not in dependencies',
-    text: 'exports of a resource that is neither in dependencies nor checked with GetResourceState: the server may start yours first, before that export exists.',
+    text: 'exports of a resource that is neither in dependencies nor checked with GetResourceState: the server may start yours first, before that export exists. Most official resources leave optional integrations undeclared, so this is a note, not a warning.',
   },
 ];

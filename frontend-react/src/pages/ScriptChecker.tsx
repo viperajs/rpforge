@@ -6,9 +6,26 @@ import { checkFiles, checkZip, recordCta } from '../lib/checkerApi';
 import { CHECKER_RULES } from '../lib/checkerRules';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import {
-  CHECKER_FAQ, CTA_LINKS, MAX_FILES, MAX_ZIP_BYTES, checkErrorMessage, groupFindings, pasteProblem,
-  pastedFiles, sizeText, summaryText, zipProblem, type CheckResult, type PastedFile,
+  CHECKER_FAQ, CTA_LINKS, MAX_FILES, MAX_ZIP_BYTES, checkErrorMessage, groupFindings, noteFindings, pasteProblem,
+  pastedFiles, sizeText, summaryText, zipProblem, type CheckFinding, type CheckResult, type PastedFile,
 } from '../lib/scriptChecker';
+
+const pillClass = (severity: CheckFinding['severity']) =>
+  severity === 'error' ? 'status-pill is-bad' : severity === 'warning' ? 'status-pill is-warn' : 'status-pill';
+
+function FindingRow({ f }: { f: CheckFinding }) {
+  return (
+    <li className="flex flex-col gap-1 px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={pillClass(f.severity)}>{f.severity}</span>
+        <span className="mono text-xs text-subtle">{f.file ?? 'resource'}{f.line ? `:${f.line}` : ''}</span>
+        <span className="mono text-xs text-faint">{f.rule}</span>
+      </div>
+      <p className="text-muted">{f.message}</p>
+      <p className="text-subtle"><span className="font-medium text-text">Fix:</span> {f.fix}</p>
+    </li>
+  );
+}
 
 type Mode = 'paste' | 'zip';
 interface Row extends PastedFile { id: number }
@@ -188,22 +205,23 @@ export default function ScriptChecker() {
                     <span className="mono truncate text-xs text-subtle">{group.file}</span>
                   </div>
                   <ul className="divide-y divide-line">
-                    {group.findings.map((f, i) => (
-                      <li key={`${f.rule}-${f.line}-${i}`} className="flex flex-col gap-1 px-4 py-3 text-sm">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`status-pill ${f.severity === 'error' ? 'is-bad' : 'is-warn'}`}>{f.severity}</span>
-                          <span className="mono text-xs text-subtle">{f.file ?? 'resource'}{f.line ? `:${f.line}` : ''}</span>
-                          <span className="mono text-xs text-faint">{f.rule}</span>
-                        </div>
-                        <p className="text-muted">{f.message}</p>
-                        <p className="text-subtle"><span className="font-medium text-text">Fix:</span> {f.fix}</p>
-                      </li>
-                    ))}
+                    {group.findings.map((f, i) => <FindingRow key={`${f.rule}-${f.line}-${i}`} f={f} />)}
                   </ul>
                 </div>
               ))}
 
-              {result.findings.length === 0 && (
+              {noteFindings(result).length > 0 && (
+                <details className="result">
+                  <summary className="cursor-pointer px-4 py-3 text-sm text-subtle">
+                    Minor notes ({noteFindings(result).length}) — not counted above; official resources have these too
+                  </summary>
+                  <ul className="divide-y divide-line border-t border-line">
+                    {noteFindings(result).map((f, i) => <FindingRow key={`${f.rule}-${f.file}-${f.line}-${i}`} f={f} />)}
+                  </ul>
+                </details>
+              )}
+
+              {result.errors === 0 && result.warnings === 0 && (
                 <p className="text-sm text-muted">
                   None of the rules below matched. That is all it means: the checks do not judge logic, security or
                   anything they do not look for.
@@ -247,12 +265,12 @@ export default function ScriptChecker() {
 
         <section aria-labelledby="checker-rules">
           <h2 id="checker-rules" className="h-section">What it checks</h2>
-          <p className="mt-4 text-muted">Every rule, with what it looks for. An error stops the resource or a part of it from working; a warning is something worth a look.</p>
+          <p className="mt-4 text-muted">Every rule, with what it looks for. An error stops the resource or a part of it from working; a warning is something worth a look; a note is shown collapsed and not counted, because official resources have those too.</p>
           <dl className="mt-6 flex flex-col gap-4">
             {CHECKER_RULES.map((r) => (
               <div key={r.id} className="card !p-4">
                 <dt className="flex flex-wrap items-center gap-2">
-                  <span className={`status-pill ${r.severity === 'error' ? 'is-bad' : 'is-warn'}`}>{r.severity}</span>
+                  <span className={pillClass(r.severity)}>{r.severity}</span>
                   <span className="font-medium">{r.title}</span>
                   <span className="mono text-xs text-faint">{r.id}</span>
                 </dt>

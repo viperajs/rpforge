@@ -8,7 +8,7 @@ import { num } from '../../lib/adminFormat';
 interface CheckerAnswer {
   checks: number;
   by_mode: { paste: number; zip: number };
-  rules: { id: string; title: string; severity: 'error' | 'warning'; count: number }[];
+  rules: { id: string; title: string; severity: 'error' | 'warning' | 'note'; count: number }[];
   cta: { fix: number; convert: number; generate: number };
 }
 
@@ -72,7 +72,7 @@ export default function CheckerTab() {
               {[...data.rules].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)).map((r) => (
                 <tr key={r.id}>
                   <td><div className="cell-strong">{r.title}</div><div className="sub mono-id">{r.id}</div></td>
-                  <td><span className={`status-pill ${r.severity === 'error' ? 'is-bad' : 'is-warn'}`}>{r.severity}</span></td>
+                  <td><span className={`status-pill ${r.severity === 'error' ? 'is-bad' : r.severity === 'warning' ? 'is-warn' : ''}`}>{r.severity}</span></td>
                   <td className="num">{num(r.count)}</td>
                   <td className="num">{data.checks ? `${Math.round((100 * r.count) / data.checks)}%` : '—'}</td>
                 </tr>

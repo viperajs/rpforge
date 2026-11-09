@@ -12,9 +12,11 @@ export const MAX_FILE_BYTES = 1_000_000;
 export const MAX_TOTAL_BYTES = 2_000_000;
 export const CODE_EXTENSIONS = ['cfg', 'css', 'html', 'js', 'json', 'lua'] as const;
 
+export type Severity = 'error' | 'warning' | 'note';
+
 export interface CheckFinding {
   rule: string;
-  severity: 'error' | 'warning';
+  severity: Severity;
   file: string | null;
   line: number | null;
   message: string;
@@ -26,6 +28,8 @@ export interface CheckResult {
   framework_reason: string;
   errors: number;
   warnings: number;
+  /** Notes: shown collapsed under "Minor notes", never counted in the summary. */
+  minor: number;
   findings: CheckFinding[];
   checked: string[];
   notes: string[];
@@ -118,11 +122,19 @@ export interface FindingGroup {
 
 const RESOURCE_GROUP = 'Resource';
 
-/** Findings by file — fxmanifest.lua first, then by name, findings without a
- * file last — each group in line order (errors before warnings on one line). */
+/** The notes alone: optional dependencies and the like, which official
+ * resources have too. The page shows them collapsed, after the real findings. */
+export function noteFindings(result: CheckResult): CheckFinding[] {
+  return result.findings.filter((f) => f.severity === 'note');
+}
+
+/** Errors and warnings by file — fxmanifest.lua first, then by name, findings
+ * without a file last — each group in line order (errors before warnings on
+ * one line). Notes are left out (noteFindings). */
 export function groupFindings(result: CheckResult): FindingGroup[] {
   const groups = new Map<string, CheckFinding[]>();
   for (const f of result.findings) {
+    if (f.severity === 'note') continue;
     const key = f.file ?? RESOURCE_GROUP;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(f);
@@ -140,7 +152,8 @@ export function groupFindings(result: CheckResult): FindingGroup[] {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** The result's one-line verdict. Never a claim that the script is correct:
+/** The result's one-line verdict: errors and warnings only, so a resource with
+ * nothing but notes reads as clean. Never a claim that the script is correct:
  * these checks find what they look for and nothing more. */
 export function summaryText(result: CheckResult): string {
   if (result.errors === 0 && result.warnings === 0) return 'No issues found by these checks.';

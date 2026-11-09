@@ -92,7 +92,7 @@ class CatalogTest(unittest.TestCase):
         for rid, rule in sc.RULES.items():
             with self.subTest(rid):
                 self.assertRegex(rid, r"^[a-z][a-z0-9-]+$")
-                self.assertIn(rule["severity"], ("error", "warning"))
+                self.assertIn(rule["severity"], sc.SEVERITIES)
                 for key in ("title", "why", "fix"):
                     self.assertGreater(len(rule[key]), 10)
                     self.assertNotIn("\n", rule[key])
@@ -193,6 +193,14 @@ class RuleFileMissingTest(_RuleCase):
         hits = self.fires(sc.check(files, all_names=names), "fxmanifest.lua")
         missing = {h["message"].split("'")[1] for h in hits}
         self.assertEqual(missing, {"server.lua", "html/index.html"})
+        self.assertFalse(any(sc.BUILT_UI_HINT in h["message"] for h in hits))
+        # A UI under a build folder (ox_lib's web/build): say what a source clone is missing.
+        m = "fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/build/index.html'\nfiles { 'web/build/index.html', 'web/build/assets/*.js' }\n"
+        hits = self.fires(sc.check(res(manifest=m), all_names=["fxmanifest.lua", "client.lua", "web/src/App.tsx"]))
+        self.assertTrue(all(sc.BUILT_UI_HINT in h["message"] for h in hits), hits)
+        glob_hits = [f for f in sc.check(res(manifest=m), all_names=["fxmanifest.lua"])["findings"]
+                     if f["rule"] == "manifest-pattern-matches-nothing"]
+        self.assertTrue(glob_hits and sc.BUILT_UI_HINT in glob_hits[0]["message"])
         # A pattern that matches nothing is the warning rule's, not this one.
         names = ["fxmanifest.lua", "client.lua", "server.lua", "html/index.html"]
         self.quiet(sc.check(files, all_names=names))
@@ -226,6 +234,12 @@ class RulePatternMatchesNothingTest(_RuleCase):
         # A '**' pattern reaches files folders down.
         m = "fx_version 'cerulean'\ngame 'gta5'\nshared_scripts { 'resource/**/shared/*.lua' }\n"
         self.quiet(sc.check(res(manifest=m), all_names=["fxmanifest.lua", "resource/zones/shared/init.lua"]))
+        # '**/' also matches no folder; '*' stays inside one.
+        self.assertTrue(sc._matches("web/dist/**/*", "web/dist/index.html"))
+        self.assertTrue(sc._matches("web/build/**/*.*", "web/build/assets/a.js"))
+        self.assertTrue(sc._matches("html/**", "html/img/a.png"))
+        self.assertFalse(sc._matches("client/*.lua", "client/sub/a.lua"))
+        self.assertTrue(sc._matches("Client/*.lua", "client/A.LUA"))
 
 
 class RuleUiAssetTest(_RuleCase):
@@ -253,6 +267,17 @@ class RuleUiAssetTest(_RuleCase):
         # A framework binding or a template is filled in by a script, not a static file (qb-inventory's Vue page).
         bound = '<img :src="notificationImage" alt=""><img v-bind:src="icon"><img src="{{ item.image }}"><a href="#top">x</a>'
         self.quiet(sc.check(res({"name": "html/index.html", "content": bound}, manifest=self.manifest("files { 'html/index.html' }"))))
+        # A favicon is not a file the UI needs; a stylesheet is.
+        icon = '<link rel="icon" type="image/svg+xml" href="/vite.svg"><link rel="preconnect" href="https://fonts.x">'
+        self.quiet(sc.check(res({"name": "web/build/index.html", "content": icon},
+                                manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/build/index.html'\nfiles { 'web/build/**/*.*' }\n")))
+        sheet = '<link rel="stylesheet" href="./theme.css">'
+        hits = [f for f in sc.check(res({"name": "html/index.html", "content": sheet}, manifest=self.manifest("files { 'html/index.html' }")))["findings"]
+                if f["rule"] == self.RULE]
+        self.assertEqual([h["message"].split("'")[1] for h in hits], ["html/theme.css"])
+        # FXServer's '**/' matches no folder at all: esx_skin's 'web/dist/**/*' covers web/dist/index.html.
+        self.quiet(sc.check(res({"name": "web/dist/index.html", "content": sheet},
+                                manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'web/dist/index.html'\nfiles { 'web/dist/**/*' }\n")))
         # A hosted page cannot be judged; a listed page that was not pasted has no assets to judge.
         self.quiet(sc.check(res(manifest="fx_version 'cerulean'\ngame 'gta5'\nui_page 'https://ui.example/index.html'\n")))
         self.quiet(sc.check(res(manifest=self.manifest("files { 'html/index.html' }"))))
@@ -264,6 +289,10 @@ class RuleLuaSyntaxTest(_RuleCase):
     def test_fires(self):
         hits = self.fires(sc.check(res(client="local a = 1\nif a then\nprint(a)\n")), "client.lua")
         self.assertIsNotNone(hits[0]["line"])
+        self.assertNotIn(sc.COMMENT_HINT, hits[0]["message"])
+        # A trailing `// comment` after an operand is floor division to Lua and CfxLua alike.
+        hits = self.fires(sc.check(res(client="local n = 1\nprint(n) // show it\n")), "client.lua", 2)
+        self.assertIn(sc.COMMENT_HINT, hits[0]["message"])
 
     def test_quiet(self):
         # CfxLua extensions compile: backtick hashes, +=, ?.
@@ -472,6 +501,51 @@ class RuleUndeclaredDependencyTest(_RuleCase):
 
 # ─── the result ──────────────────────────────────────────────────────────────
 
+class NoteLevelTest(unittest.TestCase):
+    """Notes (optional dependencies, a duplicated framework local) are kept out
+    of the "N errors, M warnings" summary: qb-core itself has them, and a
+    clean official resource must read as clean."""
+
+    def test_notes_are_not_counted(self):
+        r = sc.check(res(manifest=MANIFEST + "dependency 'qb-core'\n", client="exports['qb-target']:AddBoxZone()\n",
+                         server="local QBCore = exports['qb-core']:GetCoreObject()\nlocal QBCore = exports['qb-core']:GetCoreObject()\n"))
+        self.assertEqual((r["errors"], r["warnings"], r["minor"]), (0, 0, 2))
+        self.assertEqual({f["severity"] for f in r["findings"]}, {"note"})
+        self.assertEqual({f["rule"] for f in r["findings"]}, {"manifest-undeclared-dependency", "lua-duplicate-framework-local"})
+
+    def test_notes_sort_after_warnings(self):
+        r = sc.check(res(client="exports['qb-target']:AddBoxZone()\n", server="package.path = ''\n"))
+        self.assertEqual([f["severity"] for f in r["findings"]], ["warning", "note"])
+
+
+class FrameworkLabelTest(unittest.TestCase):
+    ESX = "local ESX = exports['es_extended']:getSharedObject()\n"
+    QBX = "local QBX = exports.qbx_core\nprint(QBX)\n"
+    QB = "local QBCore = exports['qb-core']:GetCoreObject()\n"
+
+    def test_bridge_files_are_multi_framework(self):
+        r = sc.check(res({"name": "client/framework/esx.lua", "content": self.ESX},
+                         {"name": "client/framework/qbx.lua", "content": self.QBX}))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+        self.assertIn("client/framework/esx.lua", r["framework_reason"])
+        r = sc.check(res({"name": "modules/bridge/esx/client.lua", "content": self.ESX},
+                         {"name": "modules/bridge/qb/client.lua", "content": self.QB}))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+
+    def test_runtime_pick_is_multi_framework(self):
+        r = sc.check(res(server="if GetResourceState('es_extended') == 'started' then\n" + self.ESX + "else\n" + self.QB + "end\n"))
+        self.assertEqual(r["framework"], sc.MULTI_FRAMEWORK)
+
+    def test_manifest_and_single_framework_decide(self):
+        # qbx_core: its own qb bridge under bridge/qb/, but the manifest names qbx_core.
+        m = MANIFEST + "shared_script '@qbx_core/modules/lib.lua'\n"
+        r = sc.check(res({"name": "bridge/qb/server/main.lua", "content": self.QB}, {"name": "server/player.lua", "content": self.QBX}, manifest=m))
+        self.assertEqual(r["framework"], "Qbox")
+        self.assertEqual(sc.check(res(server=self.QB))["framework"], "QBCore")
+        self.assertEqual(sc.check(res(server=self.ESX, client="exports['qb-target']:AddBoxZone()\n"))["framework"], "ESX")
+        self.assertEqual(sc.check(res())["framework"], "Standalone")
+
+
 class ResultTest(unittest.TestCase):
     def test_clean_sample_resource_has_no_errors(self):
         files = load_resource(str(HERE / "fixtures" / "ui" / "corner-shop"))
@@ -485,8 +559,9 @@ class ResultTest(unittest.TestCase):
                                              "exports['qb-target']:AddBoxZone()\n", client="io.write('x')\n"))
         self.assertEqual(r["errors"], sum(1 for f in r["findings"] if f["severity"] == "error"))
         self.assertEqual(r["warnings"], sum(1 for f in r["findings"] if f["severity"] == "warning"))
+        self.assertEqual(r["minor"], sum(1 for f in r["findings"] if f["severity"] == "note"))
         self.assertGreaterEqual(r["errors"], 2)
-        self.assertGreaterEqual(r["warnings"], 1)
+        self.assertGreaterEqual(r["minor"], 1)
         self.assertEqual(r["framework"], "QBCore")
         self.assertEqual(r["checked"], ["fxmanifest.lua", "client.lua", "server.lua"])
         for f in r["findings"]:
@@ -560,7 +635,7 @@ class PasteEndpointTest(_Api):
         body = r.json()
         hit = next(f for f in body["findings"] if f["rule"] == "manifest-game-invalid")
         self.assertEqual((hit["file"], hit["line"]), ("fxmanifest.lua", 3))
-        self.assertEqual(body["errors"], 1)
+        self.assertEqual((body["errors"], body["warnings"], body["minor"]), (1, 0, 0))
         self.assertEqual(body["framework"], "Standalone")
 
     def test_works_without_any_login(self):

@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { CHECKER_RULES } from '../src/lib/checkerRules.ts';
 import {
   CHECKER_FAQ, CHECKER_PATH, CODE_EXTENSIONS, CTA_LINKS, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_ZIP_BYTES,
-  checkErrorMessage, checkerFaqJsonLd, fileNameProblem, groupFindings, pasteProblem, pastedFiles, sizeText,
-  summaryText, zipProblem,
+  checkErrorMessage, checkerFaqJsonLd, fileNameProblem, groupFindings, noteFindings, pasteProblem, pastedFiles,
+  sizeText, summaryText, zipProblem,
 } from '../src/lib/scriptChecker.ts';
 import { PUBLIC_PATHS } from '../src/lib/routes.ts';
 
@@ -16,7 +16,7 @@ const SEO = read('../src/lib/seo.ts');
 
 const backendRules = () => {
   const block = BACKEND.slice(BACKEND.indexOf('RULES: "dict[str, dict]" = {'), BACKEND.indexOf('\n}\n', BACKEND.indexOf('RULES: "dict[str, dict]" = {')));
-  return [...block.matchAll(/\n    "([a-z0-9-]+)": \{\n        "severity": "(error|warning)"/g)].map((m) => ({ id: m[1], severity: m[2] }));
+  return [...block.matchAll(/\n    "([a-z0-9-]+)": \{\n        "severity": "(error|warning|note)"/g)].map((m) => ({ id: m[1], severity: m[2] }));
 };
 
 test('the page lists exactly the backend rules, in its order, with the same severities', () => {
@@ -86,7 +86,19 @@ const result = (findings) => ({
   framework: 'QBCore', framework_reason: 'fxmanifest.lua names qb-core',
   errors: findings.filter((f) => f.severity === 'error').length,
   warnings: findings.filter((f) => f.severity === 'warning').length,
+  minor: findings.filter((f) => f.severity === 'note').length,
   findings, checked: ['fxmanifest.lua'], notes: [],
+});
+
+test('notes stay out of the groups and the summary: a resource with only notes reads as clean', () => {
+  const r = result([finding('manifest-undeclared-dependency', 'client.lua', 4, 'note'), finding('lua-duplicate-framework-local', 'server.lua', 9, 'note')]);
+  assert.equal(r.minor, 2);
+  assert.deepEqual(groupFindings(r), []);
+  assert.equal(noteFindings(r).length, 2);
+  assert.equal(summaryText(r), 'No issues found by these checks.');
+  const mixed = result([finding('a', 'x.lua', 1), finding('manifest-undeclared-dependency', 'x.lua', 2, 'note')]);
+  assert.equal(summaryText(mixed), '1 error');
+  assert.deepEqual(groupFindings(mixed).map((g) => g.findings.length), [1]);
 });
 
 test('groupFindings: manifest first, then files by name, no-file findings last, each in line order', () => {

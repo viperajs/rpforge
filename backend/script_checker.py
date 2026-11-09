@@ -24,7 +24,6 @@ the ids equal).
 """
 from __future__ import annotations
 
-import fnmatch
 import posixpath
 import re
 from typing import Iterable, Optional
@@ -53,7 +52,11 @@ ZIP_LIMITS = zip_extract.Limits(
 _MANIFEST_DOCS = "https://docs.fivem.net/docs/scripting-reference/resource-manifest/resource-manifest/"
 
 # id -> severity, title, why (one line), fix (one line). The page lists them
-# in this order; the admin panel counts them by id.
+# in this order; the admin panel counts them by id. Severities: "error" (the
+# resource or a part of it does not work), "warning" (worth a look), "note"
+# (shown in a collapsed "Minor notes" section and not counted in the summary:
+# style and hygiene that official resources themselves do not follow — a
+# clean official resource must read "No issues found by these checks").
 RULES: "dict[str, dict]" = {
     "manifest-fx-version-missing": {
         "severity": "error",
@@ -110,7 +113,7 @@ RULES: "dict[str, dict]" = {
         "fix": "Use ox_lib's lib.require (with '@ox_lib/init.lua'), or say in the README which FXServer build the resource needs.",
     },
     "lua-duplicate-framework-local": {
-        "severity": "warning",
+        "severity": "note",
         "title": "local QBCore / ESX declared twice in one file",
         "why": "The second declaration shadows the first, which hides mistakes in how the framework object was obtained.",
         "fix": "Declare the framework object once at the top of the file.",
@@ -152,7 +155,7 @@ RULES: "dict[str, dict]" = {
         "fix": "Add '@ox_lib/init.lua' to shared_scripts, or '@oxmysql/lib/MySQL.lua' to server_scripts.",
     },
     "manifest-undeclared-dependency": {
-        "severity": "warning",
+        "severity": "note",
         "title": "An export of a resource not listed in dependencies",
         "why": "Without the dependency the server may start this resource first, and the export is not there yet.",
         "fix": "Add the resource to dependencies, or check GetResourceState before using it.",
@@ -164,10 +167,11 @@ _REUSED = {
     "manifest-game-invalid": "error",
     "framework-wrong-export": "error",
     "manifest-missing-import": "error",
-    "manifest-undeclared-dependency": "warning",
+    "manifest-undeclared-dependency": "note",
 }
 
-_SEVERITY_RANK = {"error": 0, "warning": 1}
+SEVERITIES = ("error", "warning", "note")
+_SEVERITY_RANK = {sev: i for i, sev in enumerate(SEVERITIES)}
 
 
 class CheckInputError(ValueError):
@@ -236,6 +240,14 @@ _PATH_DIRECTIVE_RE = re.compile(
 )
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _GLOB_CHARS = ("*", "?", "[")
+# A UI that is built from source before release: a GitHub clone of ox_lib or
+# ox_inventory has no web/build folder, their release zips do.
+_BUILD_FOLDERS = frozenset({"build", "dist"})
+BUILT_UI_HINT = "This looks like a built UI. Build it first or use the release zip."
+
+
+def _built_ui(path: str) -> bool:
+    return any(part.lower() in _BUILD_FOLDERS for part in path.split("/")[:-1])
 
 
 def _manifest_file(files: "list[dict]") -> Optional[dict]:
@@ -256,11 +268,35 @@ def _path_directives(content: str) -> "list[tuple[str, str, int]]":
     return out
 
 
+def _glob_regex(pattern: str) -> "re.Pattern[str]":
+    """FXServer's manifest globs: `*` and `?` stay inside one folder, `**`
+    crosses folders and `**/` also matches no folder at all — esx_skin's
+    'web/dist/**/*' covers web/dist/index.html."""
+    out = []
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z", re.IGNORECASE)
+
+
 def _matches(pattern: str, name: str) -> bool:
-    pattern, name = pattern.lower(), name.lower()
     if any(c in pattern for c in _GLOB_CHARS):
-        return fnmatch.fnmatchcase(name, pattern)
-    return pattern == name
+        return _glob_regex(pattern).match(name) is not None
+    return pattern.lower() == name.lower()
 
 
 def _rule_manifest_basics(manifest: dict) -> "list[dict]":
@@ -286,20 +322,36 @@ def _rule_manifest_files(manifest: dict, all_names: "Iterable[str]") -> "list[di
             continue
         if any(_matches(path, n) for n in names):
             continue
+        hint = f" {BUILT_UI_HINT}" if directive in ("ui_page", "files", "file") and _built_ui(path) else ""
         if any(c in path for c in _GLOB_CHARS):
             out.append(finding("manifest-pattern-matches-nothing", "fxmanifest.lua", line,
-                               f"{directive} names '{path}' but that matches no file."))
+                               f"{directive} names '{path}' but that matches no file.{hint}"))
         else:
             out.append(finding("manifest-file-missing", "fxmanifest.lua", line,
-                               f"{directive} names '{path}' but that is not in the resource."))
+                               f"{directive} names '{path}' but that is not in the resource.{hint}"))
     return out
 
 
 _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-# A plain src/href attribute — not a framework binding (`:src`, `v-bind:src`,
-# `@click`), which a script fills in at runtime.
-_HTML_REF_RE = re.compile(
-    r"<(script|link|img)\b[^>]*?(?<=\s)(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE | re.DOTALL)
+# The tags whose file the page needs to work: scripts, stylesheets, images.
+# A plain src/href attribute — not a framework binding (`:src`, `v-bind:src`),
+# which a script fills in at runtime; a <link> only when it is a stylesheet
+# (a Vite template's favicon `<link rel="icon" href="/vite.svg">` is not).
+_HTML_TAG_RE = re.compile(r"<(script|link|img)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_HTML_SRC_RE = re.compile(r"(?<=\s)(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
+_STYLESHEET_RE = re.compile(r"\brel\s*=\s*['\"]?stylesheet\b", re.IGNORECASE)
+
+
+def _page_refs(html: str) -> "list[str]":
+    refs = []
+    for m in _HTML_TAG_RE.finditer(html):
+        tag = m.group(0)
+        if m.group(1).lower() == "link" and not _STYLESHEET_RE.search(tag):
+            continue
+        src = _HTML_SRC_RE.search(tag)
+        if src:
+            refs.append(src.group(1))
+    return refs
 
 
 def _is_remote(path: str) -> bool:
@@ -324,7 +376,7 @@ def _rule_ui_assets(manifest: dict, files: "list[dict]") -> "list[dict]":
         return out
     base = posixpath.dirname(ui_page)
     seen = set()
-    for _tag, ref in _HTML_REF_RE.findall(page["content"]):
+    for ref in _page_refs(page["content"]):
         ref = ref.strip().split("#", 1)[0].split("?", 1)[0]
         if not ref or _is_remote(ref) or "{" in ref or "$" in ref or "." not in posixpath.basename(ref):
             continue   # a template placeholder, or no file extension: not a static asset
@@ -351,10 +403,30 @@ def _tokens(content: str) -> "Optional[list[lua_ast.Token]]":
         return None
 
 
+COMMENT_HINT = "If // is meant as a comment, use -- instead."
+
+
+def _floor_division_on(content: str, line: Optional[int]) -> bool:
+    """Whether `line` holds a `//` the tokenizer read as floor division (after
+    an operand): a trailing `// comment` the way C would write it."""
+    if line is None:
+        return False
+    tokens = _tokens(content)
+    if tokens is None:
+        text = content.split("\n")[line - 1] if 0 < line <= content.count("\n") + 1 else ""
+        return "//" in text and "://" not in text
+    return any(t.type == "op" and t.value == "//" and t.line == line for t in tokens)
+
+
 def _rule_syntax(files: "list[dict]") -> "list[dict]":
     out = []
-    for f in lua_lint.lua_syntax(_lua_sources(files))["findings"]:
-        out.append(finding("lua-syntax-error", f["file"], f["line"], f["message"]))
+    sources = _lua_sources(files)
+    by_name = {f["name"]: f["content"] for f in sources}
+    for f in lua_lint.lua_syntax(sources)["findings"]:
+        message = f["message"]
+        if _floor_division_on(by_name.get(f["file"], ""), f["line"]):
+            message += f" {COMMENT_HINT}"
+        out.append(finding("lua-syntax-error", f["file"], f["line"], message))
     return out
 
 
@@ -583,6 +655,61 @@ def _rule_filesystem_permission(lua: "list[_Parsed]") -> "list[dict]":
     return out
 
 
+def _framework_kinds(tokens: "list[lua_ast.Token]") -> "set[str]":
+    """Which frameworks' APIs a file uses: 'esx', 'qbcore', 'qbox'."""
+    kinds: "set[str]" = set()
+    for i, t in enumerate(tokens):
+        prev = tokens[i - 1] if i else None
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        member_of_other = prev is not None and prev.type == "op" and prev.value in (".", ":")
+        followed = nxt is not None and nxt.type == "op" and nxt.value in (".", ":")
+        if t.type == "name" and followed and not member_of_other:
+            kind = {"ESX": "esx", "QBCore": "qbcore", "QBX": "qbox"}.get(t.value)
+            if kind:
+                kinds.add(kind)
+        if t.type in ("str", "name") and i >= 2 and tokens[i - 2].type == "name" and tokens[i - 2].value == "exports" \
+                and tokens[i - 1].type == "op" and tokens[i - 1].value in ("[", "."):
+            kind = {"es_extended": "esx", "qb-core": "qbcore", "qbx_core": "qbox"}.get(t.value)
+            if kind:
+                kinds.add(kind)
+        if t.type == "str" and t.value == "esx:getSharedObject":
+            kinds.add("esx")
+    return kinds
+
+
+MULTI_FRAMEWORK = "Multi-framework"
+
+
+def detect_framework(files: "list[dict]") -> "tuple[str, str]":
+    """(label, why). The manifest decides when it names a framework; else a
+    resource with per-framework bridge files (ox_inventory's modules/bridge/
+    esx|qbx, ox_target's client/framework/*.lua) or a runtime pick between
+    two frameworks is "Multi-framework"; else the code's most-used API, else
+    Standalone (fix_input.detect_framework)."""
+    manifest = _manifest_file(files)
+    if manifest is not None and any(p.search(manifest["content"]) for _, p in fix_input._MANIFEST_SIGNALS):
+        return fix_input.detect_framework(files)
+    kinds: "dict[str, str]" = {}      # kind -> first file
+    bridge_files: "list[str]" = []
+    runtime_pick = False
+    for f in _lua_sources(files):
+        tokens = _tokens(f["content"])
+        if tokens is None:
+            continue
+        found = _framework_kinds(tokens)
+        for kind in sorted(found):
+            kinds.setdefault(kind, f["name"])
+        if found and _in_bridge_folder(f["name"]):
+            bridge_files.append(f["name"])
+        if found and _has_bridge(tokens):
+            runtime_pick = True
+    if len(kinds) >= 2 and (len(bridge_files) >= 2 or runtime_pick):
+        if len(bridge_files) >= 2:
+            return MULTI_FRAMEWORK, "per-framework files: " + ", ".join(bridge_files[:4])
+        return MULTI_FRAMEWORK, "the code picks the framework at runtime"
+    return fix_input.detect_framework(files)
+
+
 def _framework_signals(tokens: "list[lua_ast.Token]") -> "dict[str, int]":
     """First line of each framework's API in a file: 'esx' for ESX. /
     exports['es_extended'] / esx:getSharedObject, 'qb' for QBCore. /
@@ -701,12 +828,13 @@ def check(files: "list[dict]", *, all_names: "Optional[Iterable[str]]" = None,
         file = (f["file"] or "").lower()
         return (_SEVERITY_RANK[f["severity"]], file != "fxmanifest.lua", file, f["line"] or 0, f["rule"])
     findings.sort(key=order)
-    framework, why = fix_input.detect_framework(files)
+    framework, why = detect_framework(files)
     return {
         "framework": framework,
         "framework_reason": why,
         "errors": sum(1 for f in findings if f["severity"] == "error"),
         "warnings": sum(1 for f in findings if f["severity"] == "warning"),
+        "minor": sum(1 for f in findings if f["severity"] == "note"),
         "findings": findings,
         "checked": [f["name"] for f in files],
         "notes": notes,
