@@ -152,6 +152,18 @@ async function captureViewport(browser, kind) {
   meta.shots.pasted.textareaFont = await manifestBox.evaluate((el) => { const cs = getComputedStyle(el); return { family: cs.fontFamily, size: parseFloat(cs.fontSize), weight: cs.fontWeight, lineHeight: parseFloat(cs.lineHeight), color: cs.color, background: cs.backgroundColor }; });
   meta.shots.pasted.check = await box(page.getByRole('button', { name: /check it/i }));
 
+  // The lower two files (the io.open line and the text field) in view, for
+  // the second and third mistake beats; a phone's viewport does not hold all three.
+  const htmlBox = page.getByLabel('File 3 contents');
+  await htmlBox.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await page.evaluate(() => window.scrollBy(0, 24));
+  await page.waitForTimeout(250);
+  meta.shots.pastedTail = { file: await shoot(page, `${kind}-pasted-tail`) };
+  meta.shots.pastedTail.ioLine = await wordInTextarea(page, page.getByLabel('File 2 contents'), 0, '', "local settings = io.open('settings.json', 'r')");
+  meta.shots.pastedTail.ioOpen = await wordInTextarea(page, page.getByLabel('File 2 contents'), 0, 'local settings = ', 'io.open');
+  meta.shots.pastedTail.inputLine = await wordInTextarea(page, htmlBox, 1, '', '  <input id="search" type="text" placeholder="Search items">');
+  meta.shots.pastedTail.inputTag = await wordInTextarea(page, htmlBox, 1, '  ', '<input');
+
   // The Check button alone, for the click beat.
   const checkBtn = page.getByRole('button', { name: /check it/i });
   await checkBtn.evaluate((el) => el.scrollIntoView({ block: 'center' }));

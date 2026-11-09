@@ -16,6 +16,7 @@ export type Shots = {
       file: string; manifest: Rect; gtav: Rect; gameLine: Rect; ioLine: Rect; ioOpen: Rect;
       inputLine: Rect; inputTag: Rect; check: Rect; textareaFont: TextareaFont;
     };
+    pastedTail: { file: string; ioLine: Rect; ioOpen: Rect; inputLine: Rect; inputTag: Rect };
     checkButton: { file: string; check: Rect };
     results: { file: string; summary: Rect; framework: Rect; storedNote: Rect; findings: Finding[] };
     resultsCard: { file: string; card: Rect };

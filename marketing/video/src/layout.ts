@@ -22,7 +22,7 @@ export const LAYOUT = {
     caption: { cy: 905, size: 58, maxWidth: 1500 },
     safe: { top: 0, bottom: 1080 },
     chipsY: 740,
-    code: { x: 285, y: 80, w: 1350, font: 27 },
+    code: { x: 170, y: 70, w: 1080, font: 23 },
   },
 };
 

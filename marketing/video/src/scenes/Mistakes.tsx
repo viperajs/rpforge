@@ -58,6 +58,7 @@ export const Mistakes: React.FC<SceneProps> = ({ scene, format, shots }) => {
   const { fps } = useVideoConfig();
   const L = LAYOUT[format];
   const P = shots.shots.pasted;
+  const T = shots.shots.pastedTail;
   const ioAt = Math.round(wordStart(scene.text, scene.seconds, /^io/) * fps);
   const boxAt = Math.round(wordStart(scene.text, scene.seconds, /^A$/) * fps);
   const insteadAt = Math.round(wordStart(scene.text, scene.seconds, /^instead/) * fps);
@@ -84,13 +85,13 @@ export const Mistakes: React.FC<SceneProps> = ({ scene, format, shots }) => {
         </Shot>
       )}
       {beat === 1 && (
-        <Shot key="b" {...common} focus={lineFocus(P.ioOpen)} zoom={push} tilt={{ x: 1.5, y: 2.5 }}>
-          <Underline r={P.ioOpen} at={ioAt + 8} />
+        <Shot key="b" {...common} file={T.file} focus={lineFocus(T.ioOpen)} zoom={push} tilt={{ x: 1.5, y: 2.5 }}>
+          <Underline r={T.ioOpen} at={ioAt + 8} />
         </Shot>
       )}
       {beat === 2 && (
-        <Shot key="c" {...common} focus={lineFocus(P.inputTag)} zoom={push} tilt={{ x: 2, y: -2 }}>
-          <Underline r={P.inputTag} at={boxAt + 8} />
+        <Shot key="c" {...common} file={T.file} focus={lineFocus(T.inputTag)} zoom={push} tilt={{ x: 2, y: -2 }}>
+          <Underline r={T.inputTag} at={boxAt + 8} />
         </Shot>
       )}
       {beat === 2 && (

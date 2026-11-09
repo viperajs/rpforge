@@ -71,7 +71,9 @@ export const Jobs: React.FC<SceneProps> = ({ scene, format }) => {
           </div>
         </div>
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: L.chipsY + (vertical ? 20 : 10), display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap', padding: '0 60px' }}>
+      <div style={vertical
+        ? { position: 'absolute', left: 0, right: 0, top: L.chipsY + 20, display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap', padding: '0 60px' }
+        : { position: 'absolute', left: L.code.x + L.code.w + 70, top: 250, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 26 }}>
         <Chip at={rankAt} size={chipSize}>rank checked on the server</Chip>
         <Chip at={ledgerAt} size={chipSize} color={C.ok}>society ledger</Chip>
         <Chip at={stashAt} size={chipSize} color={C.info}>job stash locked</Chip>
