@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import Icon from './Icon';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useT } from '../lib/i18n';
 import { useDialog } from '../lib/useDialog';
 

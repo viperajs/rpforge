@@ -1,5 +1,5 @@
 import Icon from './Icon';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router';
 import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';

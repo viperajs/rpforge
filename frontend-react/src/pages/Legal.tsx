@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 
 export function SupportContact() {

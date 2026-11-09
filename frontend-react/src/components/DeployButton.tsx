@@ -1,6 +1,6 @@
 import Icon from './Icon';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useToast } from '../lib/toast';
 import {
   listServers, queueDeployment, getDeploymentStatus, isOnline, lastSeenLabel,

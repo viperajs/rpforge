@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
 import { LANDING_PAGES } from './landingPages';

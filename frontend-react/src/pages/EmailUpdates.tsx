@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import Spinner from '../components/Spinner';
 import { emailLink, forgetLeadKey } from '../lib/leads';
 import { stopAccountEmails } from '../lib/accountEmailsApi';

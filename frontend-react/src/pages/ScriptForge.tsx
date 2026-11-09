@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';

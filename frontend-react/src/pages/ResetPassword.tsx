@@ -1,5 +1,5 @@
 import { useEffect, useState, FormEvent } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';

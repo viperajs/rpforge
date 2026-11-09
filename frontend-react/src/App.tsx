@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router';
 import { trackPage } from './lib/presence';
 import { AuthProvider } from './lib/auth';
 import { I18nProvider } from './lib/i18n';

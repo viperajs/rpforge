@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router';
 import Icon from './Icon';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { starterOffer } from '../lib/catalog';

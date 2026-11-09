@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router';
 import { useAuth } from '../lib/auth';
 import { isEmail, LEAD_CONSENT_TEXT, leadThanks, saveLeadKey } from '../lib/leads';
 import { submitLead } from '../lib/leadsApi';
