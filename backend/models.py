@@ -113,8 +113,16 @@ class Purchase(Base):
     purchased_at = Column(DateTime, nullable=True)  # successful Stripe event time
     granted_at = Column(DateTime, nullable=True)
     credits_granted = Column(Integer, default=0, nullable=False)  # includes bonus
-    bonus_credits = Column(Integer, default=0, nullable=False)
+    bonus_credits = Column(Integer, default=0, nullable=False)     # every bonus: new-buyer + promo
     payment_status = Column(String, default="pending", nullable=False)
+    # A pack promo decided when the checkout was created (pricing.pack_promo_id,
+    # e.g. "black_friday_2026") and the bonus credits it promised — part of
+    # bonus_credits once granted. Written before Stripe is contacted, so a
+    # checkout opened in the window and paid after it still gets what it
+    # showed (the webhook reads the same figures back from the session's
+    # metadata and checks them against this row). Added by _migrate_pack_promos.
+    promo = Column(String, nullable=True)
+    promo_bonus_credits = Column(Integer, default=0, nullable=False)
     # A paid subscription invoice is a Purchase too (pack "subscription"), so
     # revenue, profit and the Payments list need nothing new. Unique: an
     # invoice grants once whatever events refer to it (_migrate_subscriptions).
@@ -178,6 +186,14 @@ class Subscription(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     canceled_at = Column(DateTime, nullable=True)
+    # The promo the subscription was started under (pricing.pack_promo_id's
+    # sibling for plans: "black_friday_2026") and how many renewals still carry
+    # unused credits over at 100% instead of the plan's 50%
+    # (pricing.BLACK_FRIDAY_ROLLOVER_MONTHS at checkout; one fewer at each
+    # renewal that applied it; 0 on cancellation). Decided at checkout, also
+    # written into the Stripe subscription's metadata. _migrate_pack_promos.
+    promo = Column(String, nullable=True)
+    full_rollover_months_left = Column(Integer, default=0, nullable=False)
 
 
 class Lead(Base):
@@ -632,6 +648,7 @@ def create_tables():
     _migrate_resend_contacts(engine)
     _migrate_subscriptions(engine)
     _migrate_lifecycle_emails(engine)
+    _migrate_pack_promos(engine)
     _migrate_generation_versions(engine)
 
 
@@ -763,6 +780,29 @@ def _migrate_generation_images(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0"))
+
+
+def _migrate_pack_promos(target_engine):
+    """Additive migration (2026-11-08) for Black Friday: purchases.promo and
+    purchases.promo_bonus_credits (the pack bonus), subscriptions.promo and
+    subscriptions.full_rollover_months_left (the rollover perk), only if absent."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    tables = inspector.get_table_names()
+    with target_engine.begin() as conn:
+        if "purchases" in tables:
+            columns = [c["name"] for c in inspector.get_columns("purchases")]
+            if "promo" not in columns:
+                conn.execute(text("ALTER TABLE purchases ADD COLUMN promo VARCHAR"))
+            if "promo_bonus_credits" not in columns:
+                conn.execute(text("ALTER TABLE purchases ADD COLUMN promo_bonus_credits INTEGER NOT NULL DEFAULT 0"))
+        if "subscriptions" in tables:
+            columns = [c["name"] for c in inspector.get_columns("subscriptions")]
+            if "promo" not in columns:
+                conn.execute(text("ALTER TABLE subscriptions ADD COLUMN promo VARCHAR"))
+            if "full_rollover_months_left" not in columns:
+                conn.execute(text("ALTER TABLE subscriptions ADD COLUMN full_rollover_months_left INTEGER NOT NULL DEFAULT 0"))
 
 
 def _migrate_generation_failure(target_engine):

@@ -20,6 +20,10 @@ export interface SubscriptionInfo {
   payment_failed: boolean;
   /** Stripe's hosted page to pay a failed invoice, with another card if need be. */
   invoice_url: string | null;
+  /** The Black Friday rollover perk: the promo the plan came with and the
+   *  renewals still carrying unused credits over in full (0 = the usual rule). */
+  promo?: string | null;
+  full_rollover_months_left?: number;
 }
 
 export interface SubscriptionCredits {
@@ -30,6 +34,9 @@ export interface SubscriptionCredits {
   plan_credits: number | null;
   /** The most a renewal carries over from this month (0 when it won't renew). */
   carry_cap: number;
+  /** The share of the plan that carry is capped at: the plan's usual 50, or
+   *  100 while a Black Friday plan's perk lasts. */
+  carry_pct?: number;
 }
 
 export interface SubscriptionState {
@@ -69,6 +76,11 @@ export function creditsLine(c: SubscriptionCredits, date: (iso: string) => strin
 export function carryLine(state: SubscriptionState): string | null {
   const sub = state.subscription;
   if (!isLive(sub) || sub.cancel_at_period_end || !state.credits.carry_cap) return null;
+  const perkLeft = sub.full_rollover_months_left ?? 0;
+  if ((state.credits.carry_pct ?? 0) >= 100 && perkLeft > 0) {
+    return `When it renews, every unused credit from this month carries over for one more month — your Black Friday perk, `
+      + `${plural(perkLeft, 'renewal')} left. Carried credits don’t carry again.`;
+  }
   return `When it renews, up to ${plural(state.credits.carry_cap, 'unused credit')} from this month carry over for one more month; the rest expire.`;
 }
 

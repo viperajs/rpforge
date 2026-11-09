@@ -2,7 +2,15 @@ export type PackKey = 'starter' | 'builder';
 export const PACK_KEYS = ['starter', 'builder'] as const;
 
 export interface CatalogPack {
+  /** The pack's own credits — what checkout sends and the webhook checks. */
   credits: number;
+  /** Black Friday (backend pricing.py BLACK_FRIDAY_*): the bonus the server
+   *  grants on this pack bought right now, 0 outside the promo, and what the
+   *  buyer gets in all. The server decides on its own clock. */
+  bonus_credits: number;
+  total_credits: number;
+  /** The promo the bonus is under ("black_friday_2026"), null when none. */
+  promo: string | null;
   /** What checkout charges right now — the server decides launch vs regular. */
   amount_cents: number;
   regular_cents: number;
@@ -17,6 +25,23 @@ export interface PromoStatus {
   active: boolean;
   ends_at: string;
   server_now: string;
+}
+
+/** The Black Friday promo as the server sees it: `status` off (the flag is
+ *  not set), scheduled, live or ended; `active` when a pack bought now gets
+ *  its bonus; the window's ends; the bonus per pack. */
+export interface BlackFridayStatus {
+  status: 'off' | 'scheduled' | 'live' | 'ended';
+  active: boolean;
+  starts_at: string;
+  ends_at: string;
+  bonus: Record<string, number>;
+  /** The monthly plan's perk: a plan started now carries unused credits over
+   *  at `rollover_pct` for its first `rollover_months` renewals (0 outside the
+   *  promo) instead of the plan's `usual_rollover_pct`. */
+  rollover_months: number;
+  rollover_pct: number;
+  usual_rollover_pct: number;
 }
 
 /** One size of the monthly plan, priced by the server (backend/pricing.py
@@ -43,6 +68,7 @@ export const TIER_KEYS = ['standard', 'advanced', 'pro'] as const;
 
 export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
+  black_friday: BlackFridayStatus;
   subscription: SubscriptionPlan;
   tiers: TierCosts;
 };
@@ -54,12 +80,15 @@ export const formatPrice = (cents: number, currency: string) =>
   new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100);
 
 /** "€3.49 for 10 credits": the Starter pack at the price checkout charges right
- *  now — launch while the promo runs, regular after. The server decides which
- *  (pricing.py, LAUNCH_PROMO_ENDS_AT); this only formats `amount_cents`. */
+ *  now — launch while the promo runs, regular after — for every credit it
+ *  brings (its Black Friday bonus included while that runs). The server
+ *  decides both (pricing.py); this only formats what it sent. */
 export function starterOffer(catalog: Catalog): string {
-  const { amount_cents, currency, credits } = catalog.starter;
-  return `${formatPrice(amount_cents, currency)} for ${credits} credits`;
+  const { amount_cents, currency, total_credits } = catalog.starter;
+  return `${formatPrice(amount_cents, currency)} for ${total_credits} credits`;
 }
+
+const BLACK_FRIDAY_STATUSES = ['off', 'scheduled', 'live', 'ended'] as const;
 
 export function parseCatalog(value: unknown): Catalog {
   const data = value as Catalog;
@@ -67,6 +96,10 @@ export function parseCatalog(value: unknown): Catalog {
     const pack = data?.[key];
     if (!pack || !isCents(pack.amount_cents) || !isCents(pack.regular_cents)
       || !isCents(pack.credits)
+      || !Number.isSafeInteger(pack.bonus_credits) || pack.bonus_credits < 0
+      || pack.total_credits !== pack.credits + pack.bonus_credits
+      || (pack.promo !== null && (typeof pack.promo !== 'string' || !pack.promo))
+      || (pack.bonus_credits > 0) !== (pack.promo !== null)
       || (pack.launch_cents !== null && !isCents(pack.launch_cents))
       || typeof pack.currency !== 'string' || !/^[A-Za-z]{3}$/.test(pack.currency)) {
       throw new Error('Invalid credit catalog');
@@ -77,6 +110,18 @@ export function parseCatalog(value: unknown): Catalog {
     || Number.isNaN(Date.parse(promo.ends_at)) || Number.isNaN(Date.parse(promo.server_now))) {
     throw new Error('Invalid credit catalog');
   }
+  const bf = data.black_friday;
+  if (!bf || !BLACK_FRIDAY_STATUSES.includes(bf.status) || typeof bf.active !== 'boolean'
+    || Number.isNaN(Date.parse(bf.starts_at)) || Number.isNaN(Date.parse(bf.ends_at))
+    || (bf.active && bf.status !== 'live')
+    || !bf.bonus || typeof bf.bonus !== 'object'
+    || !Object.values(bf.bonus).every((n) => Number.isSafeInteger(n) && n >= 0)
+    || ![bf.rollover_months, bf.rollover_pct, bf.usual_rollover_pct].every((n) => Number.isSafeInteger(n) && n >= 0)
+    || (bf.rollover_months > 0 && !bf.active)) {
+    throw new Error('Invalid credit catalog');
+  }
+  // A bonus is only ever quoted while the promo is live.
+  if (!bf.active && PACK_KEYS.some((key) => data[key].bonus_credits > 0)) throw new Error('Invalid credit catalog');
   const plan = data.subscription;
   if (!plan || ![plan.min_credits, plan.max_credits, plan.step].every(isCents)
     || !Number.isSafeInteger(plan.carry_over_pct) || typeof plan.currency !== 'string'
@@ -112,16 +157,24 @@ export function generationsText(credits: number, tiers: TierCosts): string {
   return `${n(tiers.standard)}, ${n(tiers.advanced)} or ${n(tiers.pro)} generations`;
 }
 
-const PACK_FIELDS = ['credits', 'amount_cents', 'regular_cents', 'launch_cents', 'discount_pct', 'currency', 'label'] as const;
+const PACK_FIELDS = ['credits', 'bonus_credits', 'total_credits', 'promo', 'amount_cents', 'regular_cents',
+  'launch_cents', 'discount_pct', 'currency', 'label'] as const;
 
 /** Whether two catalogs quote the same thing: every field a page shows or
- * checkout sends, for each pack, the promo's state and deadline, every plan
+ * checkout sends, for each pack (the Black Friday bonus included), the promo's
+ * state and deadline, the Black Friday promo's state and window, every plan
  * size's price and the tier costs. The server's clock (promo.server_now) is
  * not a price and is not compared. */
 export function samePrices(a: Catalog, b: Catalog): boolean {
   return PACK_KEYS.every((key) => PACK_FIELDS.every((f) => a[key][f] === b[key][f]))
     && a.promo.active === b.promo.active
     && Date.parse(a.promo.ends_at) === Date.parse(b.promo.ends_at)
+    && a.black_friday.status === b.black_friday.status
+    && a.black_friday.active === b.black_friday.active
+    && Date.parse(a.black_friday.starts_at) === Date.parse(b.black_friday.starts_at)
+    && Date.parse(a.black_friday.ends_at) === Date.parse(b.black_friday.ends_at)
+    && a.black_friday.rollover_months === b.black_friday.rollover_months
+    && a.black_friday.rollover_pct === b.black_friday.rollover_pct
     && samePlan(a.subscription, b.subscription)
     && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);

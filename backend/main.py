@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator, model_validator
-from sqlalchemy import case, or_, text
+from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
 logger = logging.getLogger("rpforge")
@@ -627,6 +627,9 @@ class PurchaseRequest(BaseModel):
     refund_policy_version: str = Field(default="", max_length=40)
     amount: int = Field(default=0, ge=0)
     credits: int = Field(default=0, ge=0)
+    # The pack promo's bonus the page showed (0 when none): a page opened
+    # before a promo started or after it ended sends the wrong one → 409.
+    bonus_credits: int = Field(default=0, ge=0)
     currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
@@ -3758,6 +3761,8 @@ async def purchase_status(
         "granted": purchase.granted_at is not None,
         "credits": purchase.credits_purchased,
         "bonus_credits": purchase.bonus_credits or 0,
+        "promo": purchase.promo,
+        "promo_bonus_credits": purchase.promo_bonus_credits or 0,
     }
 
 
@@ -3794,13 +3799,21 @@ async def credits_purchase(
     # The server decides launch vs regular. A page loaded before the deadline and
     # submitted after it sends the stale launch amount and gets a 409 here.
     amount = current_price_cents(req.pack)
-    if req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]:
+    # The pack promo (Black Friday bonus credits) is decided here too, on the
+    # server's clock: the page sends the bonus it showed and a stale one is
+    # the same 409 as a stale price.
+    bonus = pricing.pack_bonus_credits(req.pack)
+    promo = pricing.pack_promo_id(req.pack)
+    if (req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]
+            or req.bonus_credits != bonus):
         raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
     # Purchase.amount is the locked price: the checkout session charges it and
     # the webhook verifies against it, even if the promo ends before payment.
+    # promo / promo_bonus_credits lock the bonus the same way.
     purchase = Purchase(
         id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
         credits_purchased=pack["credits"], amount=amount, currency=CURRENCY,
+        promo=promo, promo_bonus_credits=bonus,
         terms_accepted=True, terms_version=TERMS_VERSION,
         refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
         accepted_at=datetime.utcnow(),
@@ -3811,6 +3824,7 @@ async def credits_purchase(
         session = await create_credit_checkout(
             pack=req.pack, amount_cents=amount, user_email=current_user.email, user_id=current_user.id,
             success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
+            bonus_credits=bonus, promo=promo,
         )
         # Only attach the session: a fast webhook may already have fulfilled it.
         purchase.stripe_session_id = session["id"]
@@ -3888,10 +3902,15 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     try:
         user_id = int(meta.get("user_id", ""))
         credits = int(meta.get("credits", ""))
+        # The pack promo's bonus, as the checkout wrote it (0 / absent before
+        # Black Friday): what the buyer was shown, granted whatever the promo's
+        # state is when the payment lands.
+        promo_bonus = int(meta.get("bonus_credits") or 0)
     except (TypeError, ValueError):
         return False
-    if credits <= 0:
+    if credits <= 0 or promo_bonus < 0:
         return False
+    promo = meta.get("promo") or None
 
     user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
@@ -3908,6 +3927,8 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     if purchase:
         if (purchase.user_id != user_id or purchase.pack != meta.get("pack")
                 or purchase.credits_purchased != credits
+                or (purchase.promo_bonus_credits or 0) != promo_bonus
+                or (purchase.promo or None) != promo
                 or purchase.stripe_session_id not in (None, session_id)):
             raise RuntimeError("Checkout metadata does not match purchase")
         expected_amounts, expected_currency = (purchase.amount,), purchase.currency
@@ -3926,6 +3947,7 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         purchase = Purchase(
             id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
             credits_purchased=credits, amount=session_obj["amount_total"], currency=expected_currency,
+            promo=promo, promo_bonus_credits=promo_bonus,
         )
         db.add(purchase)
     purchase.stripe_session_id = session_id
@@ -3949,7 +3971,9 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         if not claimed:
             db.rollback()
             return False
-        bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
+        # Both bonuses are ordinary pack credits (they never expire): the
+        # new-buyer one (launch_bonuses, unchanged) and the pack promo's.
+        bonus = _maybe_launch_bonus(db, user, event_id, purchase.id) + promo_bonus
         purchase.bonus_credits = bonus
         purchase.credits_granted = credits + bonus
         db.query(User).filter_by(id=user_id).update(
@@ -4072,6 +4096,9 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
     fresh = (user.sub_credits or 0) if live else 0
     carry = (user.sub_carry_credits or 0) if live else 0
     renewing = bool(row and row.status in _LIVE and not row.cancel_at_period_end)
+    # The next renewal's carry-over rule: the Black Friday perk's 100% while
+    # the plan has perk renewals left, else the plan's usual half.
+    carry_pct = subscriptions.rollover_pct(row.full_rollover_months_left if row else 0, cancelled=not renewing)
     credits = {
         "this_month": fresh,
         "carried": carry,
@@ -4079,7 +4106,8 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
         "expires_at": _iso(user.sub_expires_at) if live else None,
         "plan_credits": plan_credits if live else None,
         # What renewing would carry over at most, from this month's grant.
-        "carry_cap": subscriptions.carry_cap(plan_credits) if (live and renewing) else 0,
+        "carry_cap": subscriptions.carry_cap(plan_credits, carry_pct) if (live and renewing) else 0,
+        "carry_pct": carry_pct,
     }
     if row is None:
         return {"subscription": None, "credits": credits}
@@ -4099,6 +4127,10 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
                                          and plan_credits != row.credits_per_month),
             "payment_failed": failed,
             "invoice_url": row.invoice_url if failed else None,
+            # The Black Friday rollover perk: the promo it came with and the
+            # renewals still carrying over at 100% (0 = the usual rule).
+            "promo": row.promo,
+            "full_rollover_months_left": row.full_rollover_months_left or 0,
         },
         "credits": credits,
     }
@@ -4156,10 +4188,21 @@ async def subscription_checkout(
         old.status = "expired"
         old.updated_at = datetime.utcnow()
     now = datetime.utcnow()
+    # The Black Friday rollover perk, decided here on the server's clock: a
+    # new plan started while the promo is live carries unused credits over at
+    # 100% for its first renewals — once per customer (never for one who had
+    # a perk plan before), recorded on the row and in Stripe's metadata.
+    perk_months = pricing.subscription_perk_months()
+    if perk_months and db.query(Subscription.id).filter(
+            Subscription.user_id == current_user.id, Subscription.promo == pricing.BLACK_FRIDAY_PROMO_ID,
+            Subscription.status.notin_(("pending", "expired"))).first():
+        perk_months = 0
+    promo = pricing.BLACK_FRIDAY_PROMO_ID if perk_months else None
     row = Subscription(
         id=secrets.token_hex(16), user_id=current_user.id, status="pending",
         credits_per_month=req.credits, amount_cents=price, currency=CURRENCY,
         allowed_plans=json.dumps([[req.credits, price]]),
+        promo=promo, full_rollover_months_left=perk_months,
         terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
         consent_text=SUBSCRIPTION_CONSENT_TEXT, accepted_at=now, created_at=now, updated_at=now,
     )
@@ -4173,7 +4216,7 @@ async def subscription_checkout(
                 {User.stripe_customer_id: customer}, synchronize_session=False)
         session = await run_in_threadpool(
             stripe_handler.create_subscription_checkout, customer, req.credits, price, current_user.id,
-            row.id, req.success_url, req.cancel_url)
+            row.id, req.success_url, req.cancel_url, promo, perk_months)
         row.stripe_checkout_session_id = session["id"]
         row.stripe_customer_id = customer
         db.commit()
@@ -4249,9 +4292,10 @@ async def _set_cancel(db: Session, user: User, cancel: bool) -> dict:
         except Exception:
             logger.exception("stripe cancel_at_period_end=%s failed for %s", cancel, row.id)
             raise HTTPException(status_code=502, detail="Couldn't reach the payment provider. Nothing changed — try again.")
-        db.query(Subscription).filter(Subscription.id == row.id).update(
-            {Subscription.cancel_at_period_end: cancel, Subscription.updated_at: datetime.utcnow()},
-            synchronize_session=False)
+        values = {Subscription.cancel_at_period_end: cancel, Subscription.updated_at: datetime.utcnow()}
+        if cancel:
+            values[Subscription.full_rollover_months_left] = 0   # a cancellation ends the Black Friday perk for good
+        db.query(Subscription).filter(Subscription.id == row.id).update(values, synchronize_session=False)
         db.commit()
     return _subscription_view(db, user, db.get(Subscription, row.id))
 
@@ -4348,17 +4392,20 @@ def _seen(db: Session, event_id: Optional[str]) -> bool:
 
 
 def _grant_subscription_credits(db: Session, user_id: int, credits: int,
-                                period_start: datetime, period_end: datetime) -> None:
+                                period_start: datetime, period_end: datetime,
+                                carry_pct: Optional[int] = None) -> None:
     """One paid month into the bucket, in one UPDATE: the unused part of the
-    month before carries over once — at most half the plan that granted it, and
-    only when that month ended where this one starts — and the old carry and the
-    rest of it expire. sub_credits is read by the UPDATE itself, so a hold taken
-    meanwhile is counted; sub_expires_at guards the write against another grant
-    (the plan for it was made from the read before). Not committed here."""
+    month before carries over once — at most `carry_pct` (the plan's usual
+    half; a Black Friday plan's 100% while its perk lasts) of the plan that
+    granted it, and only when that month ended where this one starts — and the
+    old carry and the rest of it expire. sub_credits is read by the UPDATE
+    itself, so a hold taken meanwhile is counted; sub_expires_at guards the
+    write against another grant (the plan for it was made from the read
+    before). Not committed here."""
     for _attempt in range(8):
         before = (db.query(User.sub_plan_credits, User.sub_expires_at)
                   .filter(User.id == user_id).one())
-        cap = (subscriptions.carry_cap(before.sub_plan_credits)
+        cap = (subscriptions.carry_cap(before.sub_plan_credits, carry_pct)
                if subscriptions.contiguous(before.sub_expires_at, period_start) else 0)
         carry = case((User.sub_credits < cap, User.sub_credits), else_=cap) if cap > 0 else 0
         same = (User.sub_expires_at.is_(None) if before.sub_expires_at is None
@@ -4460,7 +4507,15 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
         db.add(purchase)
         db.flush()  # the invoice's unique row: a second delivery stops here
         if grants:
-            _grant_subscription_credits(db, user_id, credits, period_start, period_end)
+            # The Black Friday perk: a renewal carries unused credits over at
+            # 100% while the plan has perk renewals left and isn't cancelling;
+            # each such renewal uses one up. A first invoice carries nothing new.
+            perk = (reason == "subscription_cycle" and (row.full_rollover_months_left or 0) > 0
+                    and not row.cancel_at_period_end and row.status != "canceled")
+            pct = subscriptions.rollover_pct(row.full_rollover_months_left, cancelled=not perk) if perk else None
+            _grant_subscription_credits(db, user_id, credits, period_start, period_end, carry_pct=pct)
+            if perk:
+                row.full_rollover_months_left = (row.full_rollover_months_left or 0) - 1
             bonus = _maybe_launch_bonus(db, user, event_id, purchase.id)
             if bonus:
                 db.query(User).filter(User.id == user_id).update(
@@ -4546,6 +4601,8 @@ def _apply_subscription_update(db: Session, event: dict) -> bool:
     if row.status != "canceled":   # a cancelled duplicate stays cancelled
         row.status = status
     row.cancel_at_period_end = bool(sub.get("cancel_at_period_end") or sub.get("cancel_at"))
+    if row.cancel_at_period_end or status == "canceled":
+        row.full_rollover_months_left = 0        # a cancellation (also from Stripe's side) ends the perk
     start, end = _subscription_period(sub)
     if end:
         row.current_period_start, row.current_period_end = start, end
@@ -5484,12 +5541,35 @@ async def admin_overview(
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     since = min(today - timedelta(days=days - 1), now - timedelta(days=30))
     users = db.query(User.created_at, User.is_admin).filter(User.created_at >= since).all()
-    return admin_metrics.overview(
+    out = admin_metrics.overview(
         _paid_purchase_facts(db, since), _generation_facts(db, since),
         [(u.created_at, bool(u.is_admin)) for u in users], now, days=days,
         plan_type=chat_store.PLAN_GENERATION_TYPE,
         plan_ceiling_usd=usage_cost_usd(PLAN_MODEL, {"output_tokens": PLAN_MAX_TOKENS}),
     )
+    out["black_friday"] = _black_friday_summary(db)
+    return out
+
+
+def _black_friday_summary(db: Session) -> dict:
+    """The Black Friday block of the admin overview: the promo's state on the
+    server's clock (off / scheduled / live / ended, pricing.black_friday_status)
+    and, over all time, the paid packs bought under it and the bonus credits
+    they granted."""
+    paid, bonus = db.query(func.count(Purchase.id), func.coalesce(func.sum(Purchase.promo_bonus_credits), 0)).filter(
+        Purchase.promo == pricing.BLACK_FRIDAY_PROMO_ID, Purchase.payment_status == "paid").one()
+    # Plans started under the promo and paid at least once (their perk applies
+    # to the renewals that follow).
+    subs = db.query(func.count(Subscription.id)).filter(
+        Subscription.promo == pricing.BLACK_FRIDAY_PROMO_ID, Subscription.first_paid_at.isnot(None)).scalar()
+    return {
+        **pricing.black_friday_catalog(datetime.now(timezone.utc)),
+        "enabled": pricing.black_friday_enabled(),
+        "purchases": int(paid or 0),
+        "bonus_credits": int(bonus or 0),
+        "subscriptions": int(subs or 0),
+        "rollover_months_total": pricing.BLACK_FRIDAY_ROLLOVER_MONTHS,
+    }
 
 
 def _user_id_query(needle: str) -> Optional[int]:
@@ -5633,6 +5713,8 @@ async def admin_payments(
             "pack_label": _pack_label(p.pack, p.credits_purchased),
             "credits_purchased": p.credits_purchased,
             "bonus_credits": p.bonus_credits or 0,
+            "promo": p.promo,
+            "promo_bonus_credits": p.promo_bonus_credits or 0,
             "credits_granted": p.credits_granted or 0,
             "amount_eur": round((paid_cents or 0) / 100, 2),
             "currency": (p.paid_currency or p.currency or "").upper(),

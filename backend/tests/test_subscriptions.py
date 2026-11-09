@@ -323,6 +323,7 @@ class StripeStub:
     def __init__(self):
         self.calls = []
         self.fail = set()
+        self.perks = []          # (sub_ref, promo, full_rollover_months) of every checkout opened
 
     def _rec(self, name, *args):
         self.calls.append((name,) + args)
@@ -336,8 +337,9 @@ class StripeStub:
             stub._rec("ensure_customer", email, user_id, existing)
             return existing or "cus_new"
 
-        def create(customer, credits, amount, user_id, sub_ref, success, cancel):
+        def create(customer, credits, amount, user_id, sub_ref, success, cancel, promo=None, full_rollover_months=0):
             stub._rec("create", customer, credits, amount, user_id, sub_ref)
+            stub.perks.append((sub_ref, promo, full_rollover_months))
             return {"id": f"cs_{sub_ref}", "url": "https://checkout.stripe.com/c/test"}
 
         return [patch("stripe_handler.ensure_customer", side_effect=ensure_customer),
@@ -476,7 +478,7 @@ class AccountActionsTest(ApiBase):
         self.assertEqual(v["subscription"]["renews_at"], self.end.isoformat())
         self.assertIsNone(v["subscription"]["ends_at"])
         self.assertEqual(v["credits"], {"this_month": 60, "carried": 5, "total": 65,
-                                        "expires_at": self.end.isoformat(), "plan_credits": 100, "carry_cap": 50})
+                                        "expires_at": self.end.isoformat(), "plan_credits": 100, "carry_cap": 50, "carry_pct": 50})
 
     def test_change_takes_effect_next_renewal(self):
         r = self.client.post("/subscription/change", json={"credits": 200, "amount": 6200, "currency": "eur"})

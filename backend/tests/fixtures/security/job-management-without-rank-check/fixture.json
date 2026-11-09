@@ -1,0 +1,6 @@
+{
+  "rule": "job-management-without-rank-check",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "Boss menu grade change that checks the job of both players but never their ranks."
+}

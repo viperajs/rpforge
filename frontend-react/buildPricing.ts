@@ -34,6 +34,9 @@ export interface BuildTiers {
 }
 export interface BuildPack {
   credits: number;
+  bonus_credits: number;
+  total_credits: number;
+  promo: string | null;
   amount_cents: number;
   regular_cents: number;
   launch_cents: number | null;
@@ -43,6 +46,13 @@ export interface BuildPack {
 }
 export type BuildCatalog = Record<string, BuildPack> & {
   promo: { active: boolean; ends_at: string; server_now: string };
+  /** Never live at build time: only the server knows whether
+   *  BLACK_FRIDAY_ENABLED is set, so the prerendered page quotes no bonus and
+   *  GET /credits/packs switches it on in the browser (settleCatalog). */
+  black_friday: {
+    status: 'off'; active: false; starts_at: string; ends_at: string; bonus: Record<string, number>;
+    rollover_months: 0; rollover_pct: number; usual_rollover_pct: number;
+  };
   subscription: BuildPlan;
   tiers: BuildTiers;
 };
@@ -61,6 +71,9 @@ export interface PricingSource {
   packs: Record<string, { credits: number; regular_cents: number; launch_cents: number; label: string }>;
   defaultPromoEnd: string;
   plan: PlanSource;
+  /** pricing.py's Black Friday window (_DEFAULT_BLACK_FRIDAY_START / _END) and
+   *  BLACK_FRIDAY_BONUS, for the catalog's black_friday block. */
+  blackFriday: { startsAt: string; endsAt: string; bonus: Record<string, number>; rolloverPct: number };
 }
 
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
@@ -87,7 +100,27 @@ export function parsePricingPy(src: string): PricingSource {
   }
   if (!Object.keys(packs).length) throw new Error('buildPricing: CREDIT_PACKS is empty');
   if (Number.isNaN(Date.parse(defaultPromoEnd))) throw new Error(`buildPricing: _DEFAULT_PROMO_END is not a date: ${defaultPromoEnd}`);
-  return { currency, packs, defaultPromoEnd, plan: parsePlan(src) };
+  return { currency, packs, defaultPromoEnd, plan: parsePlan(src), blackFriday: parseBlackFriday(src, Object.keys(packs)) };
+}
+
+/** pricing.py's _DEFAULT_BLACK_FRIDAY_START / _END and BLACK_FRIDAY_BONUS. */
+function parseBlackFriday(src: string, packKeys: string[]): PricingSource['blackFriday'] {
+  const startsAt = /^_DEFAULT_BLACK_FRIDAY_START\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+  const endsAt = /^_DEFAULT_BLACK_FRIDAY_END\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+  const bonusLine = /^BLACK_FRIDAY_BONUS\s*:\s*dict\s*=\s*\{([^}]*)\}/m.exec(src)?.[1];
+  const rolloverPct = Number(/^BLACK_FRIDAY_ROLLOVER_PCT\s*=\s*(\d+)/m.exec(src)?.[1]);
+  if (!startsAt || !endsAt || bonusLine === undefined) throw new Error('buildPricing: pricing.py has no Black Friday window or bonus');
+  if (!Number.isSafeInteger(rolloverPct) || rolloverPct <= 0) throw new Error('buildPricing: pricing.py has no BLACK_FRIDAY_ROLLOVER_PCT');
+  for (const raw of [startsAt, endsAt]) {
+    if (Number.isNaN(Date.parse(raw))) throw new Error(`buildPricing: not a date: ${raw}`);
+  }
+  if (Date.parse(startsAt) >= Date.parse(endsAt)) throw new Error('buildPricing: the Black Friday window ends before it starts');
+  const bonus: Record<string, number> = {};
+  for (const m of bonusLine.matchAll(/"(\w+)"\s*:\s*(\d+)/g)) bonus[m[1]] = Number(m[2]);
+  for (const key of packKeys) {
+    if (!Number.isSafeInteger(bonus[key])) throw new Error(`buildPricing: BLACK_FRIDAY_BONUS has no "${key}"`);
+  }
+  return { startsAt, endsAt, bonus, rolloverPct };
 }
 
 /** pricing.py's SUBSCRIPTION_PLAN: the slider's grid and the rate brackets. */
@@ -156,6 +189,9 @@ export function buildCatalog(source: PricingSource, now: Date, promoEnd: string 
   for (const [key, p] of Object.entries(source.packs)) {
     out[key] = {
       credits: p.credits,
+      bonus_credits: 0,
+      total_credits: p.credits,
+      promo: null,
       amount_cents: active ? p.launch_cents : p.regular_cents,
       regular_cents: p.regular_cents,
       launch_cents: active ? p.launch_cents : null,
@@ -174,6 +210,12 @@ export function buildCatalog(source: PricingSource, now: Date, promoEnd: string 
   } satisfies BuildPlan;
   out.tiers = tiers;
   out.promo = { active, ends_at: endsAt, server_now: now.toISOString() };
+  out.black_friday = {
+    status: 'off', active: false,
+    starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
+    bonus: { ...source.blackFriday.bonus },
+    rollover_months: 0, rollover_pct: source.blackFriday.rolloverPct, usual_rollover_pct: source.plan.carry_over_pct,
+  };
   return out as BuildCatalog;
 }
 
