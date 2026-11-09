@@ -29,6 +29,26 @@ export const toastStackClasses =
  * or drawer open over it. */
 export const navMenuKey = (location: { key: string }): string => location.key;
 
+/** The top-level links, in order, highlighted by their own rule rather than
+ * NavLink's path match: Convert and Fix open the chat in their mode (neither
+ * has a page of its own) and the chat keeps ?mode=convert / ?mode=fix in the
+ * URL while that mode is on, so exactly one of ScriptForge / Convert / Fix is
+ * lit. The free Script Checker sits with the tools, before Pricing, with a
+ * "Free" badge — it is the one thing on the bar that costs nothing. The desktop
+ * bar and the phone drawer render this same list, signed in or out. */
+export type NavItem = { to: string; label: string; badge?: string; active: (pathname: string, search: string) => boolean };
+
+const chatMode = (search: string) => new URLSearchParams(search).get('mode');
+
+export const NAV_LINKS: NavItem[] = [
+  { to: '/', label: 'Home', active: (p) => p === '/' },
+  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !['convert', 'fix'].includes(chatMode(s) ?? '') },
+  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'convert' },
+  { to: '/scriptforge?mode=fix', label: 'Fix', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'fix' },
+  { to: '/fivem-script-checker', label: 'Script Checker', badge: 'Free', active: (p) => p === '/fivem-script-checker' },
+  { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
+];
+
 /** The signed-in user's entries, in order. The navbar's account menu and its
  * phone drawer both render this list: each had its own, and the drawer never
  * got My scripts when the menu did. `active` is the drawer's highlight, read

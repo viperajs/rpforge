@@ -4,23 +4,8 @@ import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
 import UsageBadge from './UsageBadge';
-import { accountLinks, navMenuKey } from '../lib/frame';
+import { NAV_LINKS, type NavItem, accountLinks, navMenuKey } from '../lib/frame';
 import { Pumpkin, useHalloween } from './Halloween';
-
-type NavItem = { to: string; label: string; active: (path: string, search: string) => boolean };
-
-const chatMode = (search: string) => new URLSearchParams(search).get('mode');
-
-// Convert and Fix open the chat in their mode — neither has a page of its
-// own. The chat keeps ?mode=convert / ?mode=fix in the URL while that mode is
-// on, so exactly one of ScriptForge / Convert / Fix is highlighted.
-const LINKS: NavItem[] = [
-  { to: '/', label: 'Home', active: (p) => p === '/' },
-  { to: '/scriptforge', label: 'ScriptForge', active: (p, s) => p === '/scriptforge' && !['convert', 'fix'].includes(chatMode(s) ?? '') },
-  { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'convert' },
-  { to: '/scriptforge?mode=fix', label: 'Fix', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'fix' },
-  { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
-];
 
 /** A top-level link, highlighted by its own rule rather than NavLink's path match. */
 function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
@@ -29,6 +14,7 @@ function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
   return (
     <Link to={item.to} className={`${cls} ${on ? 'active' : ''}`} aria-current={on ? 'page' : undefined}>
       {item.label}
+      {item.badge && <span className="badge badge-green ml-1.5">{item.badge}</span>}
     </Link>
   );
 }
@@ -63,7 +49,7 @@ function AccountMenu() {
         <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface-3 text-sm text-ink">
           <Icon name="user" />
         </span>
-        <span className="hidden lg:inline max-w-[140px] truncate">{user.email.split('@')[0]}</span>
+        <span className="hidden xl:inline max-w-[140px] truncate">{user.email.split('@')[0]}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -105,10 +91,11 @@ export default function Navbar() {
             <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>
           </Link>
 
-          {/* Full nav from md up; below that it lives in the drawer. */}
-          <div className="hidden md:flex self-stretch items-stretch">
+          {/* Full nav from lg up; below that it lives in the drawer. Six links
+              plus the balance and the account button overflow a 768 px bar. */}
+          <div className="hidden lg:flex self-stretch items-stretch">
             <span className="my-auto mr-3 h-6 w-px bg-line-strong" aria-hidden="true" />
-            {LINKS.map((l) => (
+            {NAV_LINKS.map((l) => (
               <NavItemLink key={l.to} item={l} cls="nav-tab" />
             ))}
           </div>
@@ -118,7 +105,7 @@ export default function Navbar() {
               <>
                 {/* Credit balance stays visible at every width. */}
                 <UsageBadge compact />
-                <div className="hidden md:block"><AccountMenu /></div>
+                <div className="hidden lg:block"><AccountMenu /></div>
               </>
             ) : (
               <>
@@ -137,7 +124,7 @@ export default function Navbar() {
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
               aria-controls="mobile-nav"
-              className="icon-btn md:hidden text-lg"
+              className="icon-btn lg:hidden text-lg"
             >
               {menuOpen ? <Icon name="close" /> : <Icon name="menu" />}
             </button>
@@ -145,9 +132,9 @@ export default function Navbar() {
         </div>
 
         {menuOpen && (
-          <div id="mobile-nav" className="md:hidden border-t border-line bg-bg">
+          <div id="mobile-nav" className="lg:hidden border-t border-line bg-bg">
             <div className="page py-3 flex flex-col gap-1">
-              {LINKS.map((l) => (
+              {NAV_LINKS.map((l) => (
                 <NavItemLink key={l.to} item={l} cls="mobile-nav-link" />
               ))}
               <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">

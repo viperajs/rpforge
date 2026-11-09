@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryHistory, createPath } from '@remix-run/router';
-import { accountLinks, frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
+import { NAV_LINKS, accountLinks, frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
+import { CHECKER_PATH } from '../src/lib/scriptChecker.ts';
+import { PUBLIC_PATHS } from '../src/lib/routes.ts';
 
 // The page frame (src/lib/frame.ts, used by components/Layout.tsx), the
 // toast stack beside it (used by lib/toast.tsx), what closes the navbar's
@@ -127,4 +129,29 @@ test('the drawer highlights one account entry at most: Account and My scripts sh
   assert.deepEqual(lit('/admin', ''), ['Admin']);
   assert.deepEqual(lit('/pricing', ''), []);
   assert.deepEqual(lit('/scriptforge', '#history'), []);
+});
+
+test('the navbar lists the Script Checker with the tools, right before Pricing, with a Free badge', () => {
+  // Signed in or out: the desktop bar and the phone drawer both render NAV_LINKS.
+  assert.deepEqual(NAV_LINKS.map((l) => l.label), ['Home', 'ScriptForge', 'Convert', 'Fix', 'Script Checker', 'Pricing']);
+  const checker = NAV_LINKS.find((l) => l.label === 'Script Checker');
+  assert.equal(checker.to, CHECKER_PATH);
+  assert.equal(checker.badge, 'Free');
+  assert.ok(PUBLIC_PATHS.includes(checker.to), 'the link opens a public page');
+  // The only badge on the bar: nothing else is free.
+  assert.deepEqual(NAV_LINKS.filter((l) => l.badge).map((l) => l.label), ['Script Checker']);
+});
+
+test('the navbar highlights exactly one link on every page it links to, and none elsewhere', () => {
+  const lit = (pathname, search = '') => NAV_LINKS.filter((l) => l.active(pathname, search)).map((l) => l.label);
+  assert.deepEqual(lit('/fivem-script-checker'), ['Script Checker']);
+  assert.deepEqual(lit('/fivem-script-checker', '?utm_source=x'), ['Script Checker']);
+  assert.deepEqual(lit('/'), ['Home']);
+  assert.deepEqual(lit('/scriptforge'), ['ScriptForge']);
+  assert.deepEqual(lit('/scriptforge', '?c=12'), ['ScriptForge']);
+  assert.deepEqual(lit('/scriptforge', '?mode=convert'), ['Convert']);
+  assert.deepEqual(lit('/scriptforge', '?mode=fix'), ['Fix']);
+  assert.deepEqual(lit('/pricing'), ['Pricing']);
+  assert.deepEqual(lit('/dashboard'), []);
+  assert.deepEqual(lit('/fivem-script-checker/'), []);
 });
