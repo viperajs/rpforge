@@ -94,6 +94,23 @@ class CatalogTest(unittest.TestCase):
             self.assertIn(rule["source_url"], doc)
 
 
+class ManifestLineTest(unittest.TestCase):
+    """A directive's line is the keyword's own line: the directive regex's
+    `^\\s*` can start on the blank line before it (fixed 2026-11-09 — a
+    `game 'gtav'` after a blank line was reported one line too low)."""
+
+    def test_game_after_a_blank_line(self):
+        m = ss.Manifest("fx_version 'cerulean'\n\ngame 'gtav'\n\n\nclient_script 'client.lua'\n")
+        self.assertEqual(m.games, [("gtav", 3)])
+        files = [{"name": "fxmanifest.lua", "content": m.content}, {"name": "client.lua", "content": "print(1)"}]
+        hit = next(f for f in ss.scan(files, "Standalone") if f["rule"] == "manifest-game-invalid")
+        self.assertEqual(hit["line"], 3)
+
+    def test_first_line_and_indented(self):
+        self.assertEqual(ss.Manifest("game 'gta5'\n").games, [("gta5", 1)])
+        self.assertEqual(ss.Manifest("\n\n    games { 'gta5', 'rdr3' }\n").games, [("gta5", 3), ("rdr3", 3)])
+
+
 class FixtureTest(unittest.TestCase):
     def test_every_rule_has_a_fixture_pair(self):
         self.assertEqual(sorted(p.name for p in FIXTURES.iterdir() if p.is_dir()), sorted(ss.RULES))

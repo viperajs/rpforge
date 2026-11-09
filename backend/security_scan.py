@@ -608,7 +608,7 @@ class Manifest:
         for m in _DIRECTIVE_RE.finditer(self.content):
             directive = m.group(1)
             values = _QUOTED.findall(m.group(2))
-            line = self.content.count("\n", 0, m.start()) + 1
+            line = self.content.count("\n", 0, m.start(1)) + 1   # the keyword's line, not a blank one `^\s*` ate
             if directive in _ROLE_DIRECTIVES:
                 role = _ROLE_DIRECTIVES[directive]
                 for v in values:
