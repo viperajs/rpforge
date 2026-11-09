@@ -28,7 +28,7 @@ from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
-    SessionLocal, get_db, create_tables,
+    CreditHold, SessionLocal, get_db, create_tables,
 )
 import admin_metrics
 import admin_security
@@ -72,6 +72,8 @@ import lifecycle_emails
 import pricing
 import subscriptions
 from subscriptions import SubHold
+import credit_holds
+from credit_holds import Hold
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
                      SUBSCRIPTION_PLAN)
@@ -144,12 +146,35 @@ async def _image_sweeper():
         await asyncio.sleep(image_store.SWEEP_INTERVAL_SECONDS)
 
 
+def _sweep_holds_once() -> int:
+    db = SessionLocal()
+    try:
+        return credit_holds.sweep(db)
+    finally:
+        db.close()
+
+
+async def _hold_sweeper():
+    """Gives back credit holds whose process died (credit_holds.sweep: still
+    open STALE_AFTER after they were taken), now and every
+    SWEEP_INTERVAL_SECONDS for as long as the app runs."""
+    while True:
+        try:
+            await run_in_threadpool(_sweep_holds_once)
+        except Exception:
+            logger.exception("credit hold sweep failed")
+        await asyncio.sleep(credit_holds.SWEEP_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     """Startup: create new tables and run the additive migrations (models.py),
-    then keep the screenshot sweeper running until shutdown."""
+    then keep the screenshot sweeper and the credit-hold sweeper running until
+    shutdown."""
     create_tables()
     sweeper = asyncio.create_task(_image_sweeper())
+    # Credit holds whose process died go back to their owners (credit_holds).
+    holds = asyncio.create_task(_hold_sweeper())
     # Verified users → Resend contacts (off unless RESEND_SYNC_CONTACTS=1).
     contacts = (asyncio.create_task(resend_contacts.sync_loop(SessionLocal))
                 if resend_contacts.enabled() else None)
@@ -161,6 +186,7 @@ async def lifespan(_app):
         yield
     finally:
         sweeper.cancel()
+        holds.cancel()
         lead_job.cancel()
         account_job.cancel()
         if contacts:
@@ -1134,14 +1160,15 @@ def _sync_balance(db: Session, user: User):
     user.sub_expires_at = row.sub_expires_at if row else None
 
 
-def _reserve_with_subscription(db: Session, user: User, cost: int) -> Optional[SubHold]:
+def _reserve_with_subscription(db: Session, user: User, cost: int) -> Optional[Hold]:
     """The subscription half of the gate: expiring credits first — the carried
     ones, then this period's — topped up from pack credits (subscriptions.
     split_hold). One conditional UPDATE takes every part and refuses to make
     any of them negative; a concurrent change between the read and the write
     makes it match nothing, and it is planned again from a fresh read. None
     when the user has no live subscription credits (the caller's paid-only
-    path, byte for byte the old one) or not enough with their pack credits."""
+    path, byte for byte the old one) or not enough with their pack credits.
+    The hold's row (credit_holds) is committed with the debit."""
     for _attempt in range(8):
         now = datetime.utcnow()
         row = (db.query(User.credits, User.sub_credits, User.sub_carry_credits, User.sub_expires_at)
@@ -1149,24 +1176,26 @@ def _reserve_with_subscription(db: Session, user: User, cost: int) -> Optional[S
         if row is None or not subscriptions.live_sub_credits(row.sub_credits, row.sub_carry_credits,
                                                              row.sub_expires_at, now):
             return None
-        hold = subscriptions.split_hold(cost, row.sub_carry_credits, row.sub_credits, row.credits)
-        if hold is None:
+        split = subscriptions.split_hold(cost, row.sub_carry_credits, row.sub_credits, row.credits)
+        if split is None:
             return None
         matched = (
             db.query(User)
-            .filter(User.id == user.id, User.sub_carry_credits >= hold.carry, User.sub_credits >= hold.fresh,
-                    User.credits >= hold.paid, User.sub_expires_at > now)
-            .update({User.sub_carry_credits: User.sub_carry_credits - hold.carry,
-                     User.sub_credits: User.sub_credits - hold.fresh,
-                     User.credits: User.credits - hold.paid}, synchronize_session=False)
+            .filter(User.id == user.id, User.sub_carry_credits >= split.carry, User.sub_credits >= split.fresh,
+                    User.credits >= split.paid, User.sub_expires_at > now)
+            .update({User.sub_carry_credits: User.sub_carry_credits - split.carry,
+                     User.sub_credits: User.sub_credits - split.fresh,
+                     User.credits: User.credits - split.paid}, synchronize_session=False)
         )
+        hold = (credit_holds.open_hold(db, user.id, carry=split.carry, fresh=split.fresh, paid=split.paid)
+                if matched else None)
         db.commit()
-        if matched:
+        if hold is not None:
             return hold
     return None
 
 
-def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> "bool | SubHold":
+def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> Hold:
     """Atomic credit HOLD taken up front (the gate). Debits `cost` in a single
     conditional statement —
 
@@ -1190,10 +1219,17 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     it came from, never turning a trial credit into a paid one.
 
     Subscription (2026-10-18): after the trial, live subscription credits pay,
-    topped up from pack credits (_reserve_with_subscription). That hold is a
-    SubHold — falsy, so it never reads as "the trial paid" — and is handed back
-    as `trial=` like the bool, so _refund_credits returns each part to its own
-    column. Without live subscription credits nothing below changed."""
+    topped up from pack credits (_reserve_with_subscription), each part taken
+    from its own column. Without live subscription credits nothing below
+    changed.
+
+    On record (2026-11-09): the return value is a credit_holds.Hold — what was
+    taken from which column, and the id of the `credit_holds` row committed
+    with the debit. It is true exactly when the trial paid, as the bool it
+    replaces was, and is handed back as `trial=` to whatever settles it:
+    _save_generation keeps it on a delivered run, _refund_credits returns each
+    part to its own column, and a hold neither reached (the process died) is
+    given back by credit_holds.sweep. A refused hold (402) writes no row."""
     if tier_accepts_trial(tier):
         matched = (
             db.query(User)
@@ -1201,26 +1237,28 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
                     User.trial_expires_at > datetime.utcnow())
             .update({User.trial_credits: User.trial_credits - cost}, synchronize_session=False)
         )
+        hold = credit_holds.open_hold(db, user.id, trial=cost) if matched else None
         db.commit()
-        if matched:
-            _log_hold(user.id, cost, "trial")
+        if hold is not None:
+            _log_hold(user.id, hold, "trial")
             _sync_balance(db, user)
-            return True
-    sub_hold = _reserve_with_subscription(db, user, cost)
-    if sub_hold is not None:
-        _log_hold(user.id, cost, f"plan carry={sub_hold.carry} fresh={sub_hold.fresh} paid={sub_hold.paid}")
+            return hold
+    hold = _reserve_with_subscription(db, user, cost)
+    if hold is not None:
+        _log_hold(user.id, hold, f"plan carry={hold.carry} fresh={hold.fresh} paid={hold.paid}")
         _sync_balance(db, user)
-        return sub_hold
+        return hold
     matched = (
         db.query(User)
         .filter(User.id == user.id, User.credits >= cost)
         .update({User.credits: User.credits - cost}, synchronize_session=False)
     )
+    hold = credit_holds.open_hold(db, user.id, paid=cost) if matched else None
     db.commit()
     _sync_balance(db, user)  # reflect the (un)changed row on the passed-in object
-    if matched:
-        _log_hold(user.id, cost, "paid")
-        return False
+    if hold is not None:
+        _log_hold(user.id, hold, "paid")
+        return hold
     trial = _active_trial_credits(user)
     have = _spendable(user)
     if trial and not tier_accepts_trial(tier):
@@ -1255,27 +1293,46 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     )
 
 
-def _log_hold(user_id: int, cost: int, bucket: str) -> None:
+def _log_hold(user_id: int, hold: Hold, bucket: str) -> None:
     """One log line per hold taken, and _refund_credits writes one per hold
     given back; a hold that is kept ends in its run's `generation.billed`
-    line. A process killed mid-run (a redeploy's SIGKILL, out of memory) can
-    release nothing, and until 2026-11-09 nothing said a hold had existed:
-    a `credits.hold` with neither line after it is one to give back by hand
-    (Admin → Users), to the bucket it names."""
-    logger.info("credits.hold user=%s cost=%s bucket=%s", user_id, cost, bucket)
+    line. The record itself is the hold's `credit_holds` row: a process
+    killed mid-run (a redeploy's SIGKILL, out of memory) releases nothing,
+    and credit_holds.sweep gives such a hold back (`credits.hold_swept`)."""
+    logger.info("credits.hold user=%s cost=%s bucket=%s hold=%s", user_id, hold.cost, bucket, hold.id)
 
 
-def _refund_credits(db: Session, user: User, cost: int = 1, trial: "bool | SubHold" = False):
-    """Release a hold taken by _reserve_credits (credits = credits + cost, atomic).
+def _refund_credits(db: Session, user: User, cost: int = 1, trial: "Hold | bool | SubHold" = False):
+    """Release a hold taken by _reserve_credits, atomically.
     Called on every reserved-but-not-charged outcome so credits are never silently
     kept for a generation the user didn't receive. No-op for cost <= 0.
 
-    `trial=True` (what _reserve_credits returned) returns the hold to the trial
-    bucket instead — even if the trial expired meanwhile, where it is then simply
-    ignored like the rest of that bucket. A SubHold returns each of its parts
-    to its own column: an expired period's parts stay expired, and a hold that
-    spanned a renewal lands in the new period."""
+    `trial` is what _reserve_credits returned, a Hold: its row is closed as
+    released and each part goes back to the column it came from, in one
+    commit — the trial's even if the trial expired meanwhile, where it is then
+    simply ignored like the rest of that bucket; an expired plan period's
+    parts stay expired, and a hold that spanned a renewal lands in the new
+    period. A hold already settled — released before, kept by its delivered
+    run, or given back by the sweeper — moves no credits (logged as an error):
+    until 2026-11-09 a second release added them twice.
+
+    The values a Hold replaced still work and touch no row: True returns
+    `cost` to the trial bucket, False to the pack credits, a SubHold its
+    parts."""
     if cost <= 0:
+        return
+    if isinstance(trial, Hold):
+        if trial.cost != cost:
+            logger.error("refund of %s credits for a hold of %s (%s) — returning the hold's parts",
+                         cost, trial.cost, trial)
+        if credit_holds.release(db, trial, user.id):
+            logger.info("credits.release user=%s cost=%s bucket=%s hold=%s", user.id, trial.cost, trial.bucket,
+                        trial.id)
+        else:
+            logger.error("credits.release refused: hold=%s user=%s cost=%s was settled already — "
+                         "nothing was returned", trial.id, user.id, trial.cost)
+        db.commit()
+        _sync_balance(db, user)
         return
     logger.info("credits.release user=%s cost=%s bucket=%s", user.id, cost,
                 "plan" if isinstance(trial, SubHold) else "trial" if trial else "paid")
@@ -1379,8 +1436,11 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     on success it leaves the hold in place, and on failure (output is None) it
     RELEASES the hold by refunding `credits_cost`. `credits_charged` on the row
     records what actually stuck: `credits_cost` on success, 0 on failure.
-    `trial` (what _reserve_credits returned) sends that refund back to the trial
-    bucket when the trial paid for the hold.
+    `trial` is the Hold _reserve_credits returned: a delivered run closes its
+    `credit_holds` row as kept in the same commit as the generation, a failed
+    one releases it to the columns it came from. A run delivered after the
+    sweeper already gave its hold back (credit_holds.sweep — it outlived
+    STALE_AFTER) is recorded with 0 credits charged, never debited again.
 
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
@@ -1406,6 +1466,12 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
+    if output is not None and credits_cost > 0 and isinstance(trial, Hold):
+        db.flush()  # the generation's id, for the hold's row
+        if not credit_holds.keep(db, trial, gen.id):
+            gen.credits_charged = charged = 0
+            logger.error("credits.hold_lost hold=%s user=%s cost=%s: settled before its run was delivered "
+                         "(swept?) — generation %s is delivered uncharged", trial.id, user.id, trial.cost, gen.id)
     db.commit()
     db.refresh(gen)
     # The gate already debited `credits_cost`. Success keeps that hold; a failure
@@ -6159,6 +6225,9 @@ async def admin_delete_user(
     # LaunchBonus rows are the payment record and deliberately stay. Ledger rows
     # go: a leftover signup_bonus would deny a reused id its own bonus.
     db.query(CreditLedger).filter(CreditLedger.user_id == user_id).delete(synchronize_session=False)
+    # Hold rows too: the sweeper must never pay a reused id for a deleted
+    # account's open hold.
+    db.query(CreditHold).filter(CreditHold.user_id == user_id).delete(synchronize_session=False)
     # Feedback goes too: a reused id must not inherit someone's ratings, or count
     # as already asked the one-time survey.
     db.query(GenerationFeedback).filter(GenerationFeedback.user_id == user_id).delete(synchronize_session=False)

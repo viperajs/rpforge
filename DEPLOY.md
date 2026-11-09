@@ -111,6 +111,16 @@ code; credit grants, trials, admin rights and deletions ask for a fresh one.
 - **Health check**: the Render service's health check path should be `/health`
   (Settings → Health & Alerts). Once it is, `API_DOCS=0` on the backend turns
   off the public `/docs`, `/redoc` and `/openapi.json`.
+- **Deploys while a build is running**: set the service's **Max shutdown
+  delay** to 300 seconds (Settings → Deploy; `maxShutdownDelaySeconds` in
+  `render.yaml`). A deploy then lets open builds run for up to five minutes
+  before it kills them; the default 30 seconds killed nearly every one. A
+  build killed anyway (or by an out-of-memory restart) is not charged: its
+  credit hold is a `credit_holds` row, and the backend gives it back two hours
+  after the build started (`credits.hold_swept` in the logs). Builds that were
+  running during the one deploy that introduced this (2026-11) have no row —
+  look for a `credits.hold` log line with no `credits.release` or
+  `generation.billed` after it and give those credits back in Admin → Users.
 - **Backups**: the `basic-256mb` Postgres plan keeps Render's point-in-time
   recovery for a few days only. Before any risky migration, and on a schedule
   you choose, take a logical backup from your own machine

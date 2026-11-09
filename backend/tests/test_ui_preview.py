@@ -30,7 +30,7 @@ import rate_limit
 import ui_versions
 from admin_session import trust_admin_session
 from auth import get_current_user
-from models import ChatMessage, Conversation, Generation, GenerationVersion, User, get_db
+from models import ChatMessage, Conversation, CreditHold, Generation, GenerationVersion, User, get_db
 from pricing import COST_FLOOR_PER_CREDIT
 from test_fix_chat import FakeClient, make_session, parse_sse, response
 
@@ -965,6 +965,41 @@ class UiPricesTest(UiEndpointBase):
                       FakeClient(response(GOOD_REDESIGN)))
         self.assertEqual(r.status_code, 402)
         self.assertEqual(self.user().credits, 1)
+
+
+class UiHoldsTest(UiEndpointBase):
+    """A UI job's hold is on record like any other (credit_holds) and is
+    settled however the job ends — a row left open would be given back by the
+    sweeper two hours later, on top of the job's own outcome."""
+
+    def holds(self):
+        self.db.expire_all()
+        return [(h.cost, h.status, h.reason) for h in self.db.query(CreditHold).order_by(CreditHold.id)]
+
+    def test_a_delivered_edit_keeps_its_hold(self):
+        done = parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), expected=1).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        self.assertEqual(self.holds(), [(1, "kept", None)])
+        hold = self.db.query(CreditHold).one()
+        self.assertEqual(self.db.get(Generation, hold.generation_id).type, "ui_edit")
+
+    def test_a_failed_edit_releases_its_hold(self):
+        done = parse_sse(self.edit(FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT)), expected=1).text)[-1]
+        self.assertEqual(done["type"], "error")
+        self.assertEqual(self.holds(), [(1, "released", "refund")])
+
+    def test_a_refused_job_takes_no_hold(self):
+        r = self.edit(FakeClient(response(GOOD_EDIT)), expected=0)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.holds(), [])
+
+    def test_a_job_that_cannot_start_releases_its_hold(self):
+        with mock.patch.object(main, "_stream_session", side_effect=RuntimeError("no session")):
+            r = self.post("redesign", {"instruction": "make it calmer", "base_version": 1,
+                                       "expected_credits": main.ui_job_credits("redesign")})
+        self.assertEqual(r.status_code, 500, r.text)
+        self.assertEqual(self.holds(), [(main.ui_job_credits("redesign"), "released", "refund")])
+        self.assertEqual(self.user().credits, 5)
 
 
 RESTYLE = """WHAT I CHANGED

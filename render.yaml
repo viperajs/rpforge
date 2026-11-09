@@ -33,6 +33,12 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health   # no database, no auth: answers while booting
+    # A deploy sends SIGTERM, waits this long, then SIGKILL. uvicorn finishes
+    # its open streams first, so a build that is running gets up to five
+    # minutes to end (the default 30 s killed nearly every one). A build
+    # killed anyway loses nothing: its credit hold is on record and goes back
+    # after two hours (backend/credit_holds.py).
+    maxShutdownDelaySeconds: 300
     envVars:
       # Pin Python: Render defaults to 3.14, on which SQLAlchemy 2.0.30 crashes
       # at import ("Can't replace canonical symbol for '__firstlineno__'").

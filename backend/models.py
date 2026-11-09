@@ -253,6 +253,38 @@ class CreditLedger(Base):
     )
 
 
+class CreditHold(Base):
+    """One row per credit hold (main._reserve_credits), inserted in the same
+    transaction as the debit: how much was taken and from which columns —
+    `trial` from trial_credits, `carry` from sub_carry_credits, `fresh` from
+    sub_credits, `paid` from credits; `cost` is their sum. `status` goes from
+    `held` to `kept` (the run was delivered and charged; `generation_id` says
+    which) or `released` (given back: `reason` is `refund` for the run's own
+    release, `swept` for credit_holds.sweep, which returns a hold whose
+    process died). Each of those is one conditional UPDATE … WHERE status =
+    'held', so a hold is settled once. Until 2026-11-09 a hold existed only
+    as the missing credits, and a killed process left nothing to restore them
+    from. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "credit_holds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    cost = Column(Integer, nullable=False)
+    trial = Column(Integer, nullable=False, default=0)
+    carry = Column(Integer, nullable=False, default=0)
+    fresh = Column(Integer, nullable=False, default=0)
+    paid = Column(Integer, nullable=False, default=0)
+    status = Column(String, nullable=False, default="held")
+    reason = Column(String, nullable=True)
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    settled_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_credit_holds_status_created", "status", "created_at"),
+    )
+
+
 class AdminAction(Base):
     """Audit trail of everything an admin does: every change (credit grants,
     trials, admin rights, deletions, surveys), every 2FA event (set up, unlock,

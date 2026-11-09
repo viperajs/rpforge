@@ -36,8 +36,12 @@ PENDING_KIND = "pending"
 # restart mid-build), not one still running. Generous on purpose: a Pro build
 # plus its validation retry can take around half an hour.
 PENDING_STALE_AFTER = timedelta(minutes=60)
+# The hold of such a build is given back by credit_holds.sweep once it has
+# been open credit_holds.STALE_AFTER (two hours, counted from the build's
+# start) — tests/test_credit_holds.py keeps this text and that rule together.
 STALE_PENDING_TEXT = ("This build never finished — the server restarted while it was running, so "
-                      "nothing was saved. If your credits were not returned, contact support.")
+                      "nothing was saved. Its credits are returned automatically, about two hours "
+                      "after the build started. If they are not, contact support.")
 # Fix my script (2026-10-08): the user's request is one message of this kind
 # whose content is JSON ({source, error, note, framework, files, other_files,
 # code_bytes}); the result is an assistant message of kind "fix" pointing at
