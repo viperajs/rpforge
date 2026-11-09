@@ -20,9 +20,20 @@ otherwise, it never guesses:
   docker                     a reachable daemon.
 
 Safety: the server binds to 127.0.0.1 inside the container, publishes no ports
-and is kept off the server list (sv_master1 ""). It needs outbound network
-only for Cfx.re's license check. The container is removed afterwards. It never
-touches a live server or anyone else's resources.
+and is kept off the server list (sv_master1 ""). The container has memory, CPU
+and process limits and is removed afterwards. It never touches a live server
+or anyone else's resources.
+
+What it does NOT contain: this stage runs model-written server Lua, and the
+container has outbound network, because FXServer needs it for Cfx.re's
+license check. A generated or converted PerformHttpRequest can therefore reach
+whatever the Docker host's network reaches — the host's own services, other
+containers, a cloud metadata address. The container also keeps Docker's
+default capabilities and a writable filesystem: --cap-drop ALL, --read-only
+and --network none have never been tried against an FXServer image (the last
+would stop the license check), so they are not passed. Enable the stage only
+on a machine with nothing private within reach (a throwaway VM), never beside
+the database. It is off in production, and Render has no Docker to run it.
 """
 
 from __future__ import annotations
