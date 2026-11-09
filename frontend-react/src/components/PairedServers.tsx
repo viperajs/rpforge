@@ -2,6 +2,7 @@ import Icon from './Icon';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useToast } from '../lib/toast';
+import { useDialog } from '../lib/useDialog';
 import {
   listServers, createPairCode, revokeServer, isOnline, lastSeenLabel, companionDownloadUrl,
   type PairedServer,
@@ -171,6 +172,7 @@ interface PairingModalProps {
  * 10-minute TTL and steps 1-4 can easily take longer than that. */
 function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose }: PairingModalProps) {
   const { show } = useToast();
+  const boxRef = useDialog<HTMLDivElement>(open, onClose);
 
   return (
     <AnimatePresence>
@@ -188,6 +190,10 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: 'spring', damping: 24, stiffness: 260 }}
             className="modal-box text-left max-w-lg"
+            ref={boxRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pair a FiveM server"
           >
             <h2 className="text-xl font-bold mb-1 font-display text-white">Pair a FiveM Server</h2>
             <p className="text-gray-500 text-sm mb-5">

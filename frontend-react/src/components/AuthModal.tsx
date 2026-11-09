@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
+import { useDialog } from '../lib/useDialog';
 import { isPasswordValid, PASSWORD_MIN_LENGTH } from '../lib/password';
 import { authErrorText } from '../lib/authErrors';
 import { warmUpApi } from '../lib/api';
@@ -113,6 +114,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
   }
 
   const canSubmit = !busy && (view !== 'register' || isPasswordValid(password));
+  const boxRef = useDialog<HTMLDivElement>(!!mode, onClose);
 
   return (
     <AnimatePresence>
@@ -130,6 +132,10 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
             exit={{ opacity: 0, y: 24, scale: 0.96 }}
             transition={{ type: 'spring', damping: 24, stiffness: 260 }}
             className="modal-box"
+            ref={boxRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={view === 'register' ? 'Create account' : view === 'forgot' ? 'Reset password' : 'Sign in'}
           >
             <div className="flex justify-between items-center mb-6">
               <div>

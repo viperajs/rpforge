@@ -1,16 +1,17 @@
 # RP Forge — Render Blueprint (production, live payments)
 #
-# Deploys three things: a Postgres database, the FastAPI backend, and the
-# React frontend (static site). Import this file in Render:
+# Deploys two things: a Postgres database and the FastAPI backend. The React
+# frontend is on Vercel (https://www.rpforge.co), not Render. Import this file
+# in Render:
 #   Dashboard → New → Blueprint → connect this repo → Apply.
 #
 # Values marked `sync: false` are SECRETS — Render will prompt for them on first
 # apply and never stores them in git. See DEPLOY.md for exactly what to paste.
 #
-# The predicted *.onrender.com URLs below assume the service names are free. If
-# Render appends a random suffix (name already taken), update the three URL vars
-# (backend APP_BASE_URL + CORS_ORIGINS, frontend VITE_API_URL) to match, then
-# redeploy.
+# The URL values below are the live site's (2026-11-09). CORS_ORIGINS must name
+# the frontend's real origins: with any other value the browser blocks every
+# request the site makes. APP_BASE_URL is the backend's own public URL — change
+# it if the Render service is not the one at rpforge.onrender.com.
 
 databases:
   - name: rpforge-db
@@ -31,7 +32,7 @@ services:
                                # credits after a real payment.
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /docs
+    healthCheckPath: /health   # no database, no auth: answers while booting
     envVars:
       # Pin Python: Render defaults to 3.14, on which SQLAlchemy 2.0.30 crashes
       # at import ("Can't replace canonical symbol for '__firstlineno__'").
@@ -48,9 +49,12 @@ services:
       - key: RPFORGE_ENV
         value: production
       - key: APP_BASE_URL
-        value: https://rpforge-backend.onrender.com
+        value: https://rpforge.onrender.com
       - key: CORS_ORIGINS
-        value: https://rpforge-frontend.onrender.com
+        value: https://www.rpforge.co,https://rpforge.co
+      # Where checkout sends the buyer back to (success_url / cancel_url).
+      - key: APP_FRONTEND_URL
+        value: https://www.rpforge.co
       # Cloudflare (in front of every onrender.com service) sends the visitor's
       # real IP here; per-IP limits and the audit log use it. Check it in
       # Admin → Security → Connection check after a deploy.

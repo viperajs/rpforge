@@ -3,6 +3,7 @@ import Icon from './Icon';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { useT } from '../lib/i18n';
+import { useDialog } from '../lib/useDialog';
 
 interface Props {
   open: boolean;
@@ -28,6 +29,7 @@ export default function UpgradeModal({
   oneBucket = false,
 }: Props) {
   const t = useT();
+  const boxRef = useDialog<HTMLDivElement>(open, onClose);
   const credits = (n: number) => `${n} ${n === 1 ? t('common.credit') : t('common.credits')}`;
   const values: Record<string, string> = trial > 0
     ? { required: credits(required), balance: credits(balance),
@@ -51,6 +53,10 @@ export default function UpgradeModal({
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: 'spring', damping: 24, stiffness: 260 }}
             className="modal-box text-center"
+            ref={boxRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Not enough credits"
           >
             <div className="text-5xl mb-4">{icon}</div>
             <h2 className="text-xl font-bold mb-2 font-display">

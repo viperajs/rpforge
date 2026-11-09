@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import hashlib
 from typing import Optional
 
 import bcrypt
@@ -100,6 +101,15 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+def access_token_for(user: User) -> str:
+    """A login token for `user`, tied to the account's current token version:
+    a password reset (or a Google sign-in that takes over a never-verified
+    row) raises the version, and every token issued before it stops working.
+    Until 2026-11-09 a stolen token stayed good for its full 7 days whatever
+    the owner did."""
+    return create_access_token({"sub": user.id, "tv": user.token_version or 0})
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=TOKEN_EXPIRE_MINUTES))
@@ -137,11 +147,32 @@ def verify_email_token(token: str) -> Optional[int]:
 PASSWORD_RESET_TOKEN_EXPIRE_MINUTES = 30  # reset links are short-lived
 
 
-def create_password_reset_token(user_id: int) -> str:
-    """Signed, single-purpose token for password-reset links (short-lived)."""
+def password_fingerprint(password_hash: Optional[str]) -> str:
+    """What a reset link remembers of the password it was issued for. It says
+    nothing about the hash to anyone who reads the link."""
+    return hashlib.sha256(f"{JWT_SECRET}:reset:{password_hash or ''}".encode("utf-8")).hexdigest()[:24]
+
+
+def create_password_reset_token(user_id: int, password_hash: Optional[str] = None) -> str:
+    """Signed, single-purpose token for password-reset links (short-lived).
+    Given the account's current password hash it is also single-use: the
+    reset changes the hash, and reset_token_is_current then refuses the link
+    (it had worked again and again for its 30 minutes)."""
     expire = datetime.utcnow() + timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRE_MINUTES)
     payload = {"sub": str(user_id), "purpose": "password_reset", "exp": expire}
+    if password_hash is not None:
+        payload["pw"] = password_fingerprint(password_hash)
     return jwt.encode(payload, JWT_SECRET, algorithm=ALGORITHM)
+
+
+def reset_token_is_current(token: str, password_hash: Optional[str]) -> bool:
+    """False once the password the link was issued for has been replaced."""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
+    except JWTError:
+        return False
+    issued_for = payload.get("pw")
+    return issued_for is None or issued_for == password_fingerprint(password_hash)
 
 
 def verify_password_reset_token(token: str) -> Optional[int]:
@@ -183,6 +214,14 @@ async def get_current_user(
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
+        raise exc
+    # Tokens from before the account's last password reset are dead (a token
+    # with no version is one from before versions existed: version 0).
+    try:
+        token_version = int(payload.get("tv") or 0)
+    except (TypeError, ValueError):
+        raise exc
+    if token_version != (user.token_version or 0):
         raise exc
     return user
 

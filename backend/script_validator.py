@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+import manifest_scan
 from script_preprocess import forbids_database
 
 # Tokenize without executing generated code. Comments are discarded and strings
@@ -80,12 +81,12 @@ def validate_generation_contract(files: list[dict], description: str = "") -> li
 
 # game 'gta5' / game "gta5" — anything else (or absent) fails.
 # Also the call form game("gta5"), which esx_core's own manifests use.
-_GAME_GTA5_RE = re.compile(r"^\s*game\s*\(?\s*['\"]gta5['\"]", re.MULTILINE)
-_GAME_ANY_RE = re.compile(r"^\s*game\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_GAME_GTA5_RE = re.compile(r"^[ \t]*game\s*\(?\s*['\"]gta5['\"]", re.MULTILINE)
+_GAME_ANY_RE = re.compile(r"^[ \t]*game\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 # Module-level framework-object declarations that must appear at most once.
 _DUP_LOCAL_RE = re.compile(
-    r"^\s*local\s+(QBCore|ESX|Framework)\s*=", re.MULTILINE
+    r"^[ \t]*local\s+(QBCore|ESX|Framework)\s*=", re.MULTILINE
 )
 
 # Lua string literals that may carry SQL ('…', "…", [[…]]).
@@ -154,7 +155,7 @@ _REASONING_LEAK_RE = re.compile(
 # INSTALLATION section marker leaked into a code file (parser miss or a novel
 # variant the parser's splitter didn't catch). Always a defect in .lua/.js/.html.
 _INSTALLATION_LINE_RE = re.compile(
-    r"^\s*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
+    r"^[ \t]*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
     r"(?:\s+[Nn](?:OTES|otes))?\b"
     r"|INSTALLATION(?:\s+NOTES)?\b)",
     re.MULTILINE,
@@ -162,7 +163,7 @@ _INSTALLATION_LINE_RE = re.compile(
 _CODE_EXTENSIONS = (".lua", ".js", ".html")
 
 _CURSOR_NONE_RE = re.compile(r"cursor\s*:\s*none", re.IGNORECASE)
-_UI_PAGE_RE = re.compile(r"^\s*ui_page\b", re.MULTILINE)
+_UI_PAGE_RE = re.compile(r"^[ \t]*ui_page\b", re.MULTILINE)
 
 # ─── Qbox (qbx_core) framework guards ─────────────────────────────────────────
 # Qbox is the QBCore successor with NO core object — it exposes everything via
@@ -196,11 +197,7 @@ _MANIFEST_FILE_DIRECTIVES = (
     "files", "file",
     "ui_page",
 )
-_MANIFEST_DIRECTIVE_RE = re.compile(
-    r"^\s*(%s)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])"
-    % "|".join(_MANIFEST_FILE_DIRECTIVES),
-    re.MULTILINE | re.DOTALL,
-)
+_MANIFEST_DIRECTIVE_HEAD = manifest_scan.head_pattern("|".join(_MANIFEST_FILE_DIRECTIVES))
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 
 
@@ -266,8 +263,8 @@ def manifest_references(manifest_content: str) -> "list[str]":
     """Extract resource-local file paths referenced by fxmanifest directives.
     Skips '@other_resource/...' imports and glob patterns ('*')."""
     refs: "list[str]" = []
-    for m in _MANIFEST_DIRECTIVE_RE.finditer(manifest_content):
-        for path in _QUOTED_RE.findall(m.group(2)):
+    for m in manifest_scan.directives(_MANIFEST_DIRECTIVE_HEAD, manifest_content):
+        for path in _QUOTED_RE.findall(m.value):
             path = path.strip()
             if not path or path.startswith("@") or "*" in path:
                 continue

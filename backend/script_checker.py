@@ -31,6 +31,7 @@ from typing import Iterable, Optional
 import fix_input
 import lua_ast
 import lua_lint
+import manifest_scan
 import security_scan
 import zip_extract
 from lua_ast import final_name, walk
@@ -231,13 +232,11 @@ def validate_paste(files: "list[dict]") -> "list[dict]":
 
 # ─── manifest ────────────────────────────────────────────────────────────────
 
-_FX_VERSION_RE = re.compile(r"^\s*fx_version\s*\(?\s*['\"]", re.MULTILINE)
+_FX_VERSION_RE = re.compile(r"^[ \t]*fx_version\s*\(?\s*['\"]", re.MULTILINE)
 # Directives whose arguments are paths in this resource, with the match start
 # (for the line) and the quoted values.
-_PATH_DIRECTIVE_RE = re.compile(
-    r"^\s*(client_scripts?|server_scripts?|shared_scripts?|files?|ui_page)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])",
-    re.MULTILINE | re.DOTALL,
-)
+_PATH_DIRECTIVE_HEAD = manifest_scan.head_pattern(
+    r"client_scripts?|server_scripts?|shared_scripts?|files?|ui_page")
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _GLOB_CHARS = ("*", "?", "[")
 # A UI that is built from source before release: a GitHub clone of ox_lib or
@@ -258,13 +257,13 @@ def _path_directives(content: str) -> "list[tuple[str, str, int]]":
     """[(directive, path, line)] for every resource-local path the manifest
     names, '@other/…' imports left out, leading './' dropped."""
     out = []
-    for m in _PATH_DIRECTIVE_RE.finditer(content):
-        line = content.count("\n", 0, m.start(1)) + 1   # the keyword's line, not a blank line `^\s*` ate
-        for raw in _QUOTED_RE.findall(m.group(2)):
+    for m in manifest_scan.directives(_PATH_DIRECTIVE_HEAD, content):
+        line = m.line
+        for raw in _QUOTED_RE.findall(m.value):
             path = _clean_name(raw)
             if not path or path.startswith("@"):
                 continue
-            out.append((m.group(1), path, line))
+            out.append((m.name, path, line))
     return out
 
 

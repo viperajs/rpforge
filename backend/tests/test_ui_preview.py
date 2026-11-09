@@ -895,6 +895,23 @@ class UiEndpointTest(UiEndpointBase):
         self.assertEqual(self.db.query(GenerationVersion).count(), 0)
 
 
+class UiStartFailureTest(UiEndpointBase):
+    """A job that fails between its hold and its stream gives the credit back
+    and frees the generation (2026-11-09: the hold stayed taken and the
+    generation busy until the process restarted)."""
+
+    def test_a_job_that_cannot_start_is_refunded_and_not_left_busy(self):
+        before = self.user().credits
+        with mock.patch.object(main, "_stream_session", side_effect=RuntimeError("no session")):
+            r = self.post("redesign", {"instruction": "make it calmer", "base_version": 1,
+                                       "expected_credits": main.ui_job_credits("redesign")})
+        self.assertEqual(r.status_code, 500, r.text)
+        self.assertEqual(r.json()["detail"]["error"], "not_started")
+        self.assertEqual(self.user().credits, before)
+        self.assertNotIn(self.gen_id, main._UI_JOBS)
+        self.assertFalse(self.info()["busy"])
+
+
 class UiAdminStatsTest(UiEndpointBase):
     def test_a_ui_edit_is_no_generation_in_the_stats(self):
         self.db.get(User, self.user_id).is_admin = True

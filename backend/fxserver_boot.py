@@ -38,6 +38,7 @@ import time
 import uuid
 from typing import Optional
 
+import manifest_scan
 from resource_name import resource_name as _resource_name
 
 _DEFAULT_TIMEOUT = 75
@@ -119,7 +120,7 @@ def availability() -> "tuple[bool, str]":
 
 _EXPORT_CALL_RE = re.compile(r"exports\s*(?:\[\s*['\"]([\w-]+)['\"]\s*\]|\.([\w]+))\s*:\s*(\w+)")
 _IMPORT_RE = re.compile(r"['\"]@([\w-]+)/([^'\"]+)['\"]")
-_DEPS_RE = re.compile(r"^\s*dependenc(?:y|ies)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])", re.M | re.S)
+_DEPS_HEAD = manifest_scan.head_pattern(r"dependenc(?:y|ies)")
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.\-\[\]]+$")
 
@@ -138,8 +139,8 @@ def required_stubs(files: "list[dict]") -> "dict[str, dict]":
         if name == "fxmanifest.lua":
             for res, path in _IMPORT_RE.findall(content):
                 entry(res)["imports"].add(path)
-            for block in _DEPS_RE.finditer(content):
-                for dep in _QUOTED_RE.findall(block.group(1)):
+            for block in manifest_scan.directives(_DEPS_HEAD, content):
+                for dep in _QUOTED_RE.findall(block.value):
                     if not dep.startswith("/"):
                         entry(dep)
         elif name.endswith(".lua"):

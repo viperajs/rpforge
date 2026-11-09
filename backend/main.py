@@ -1,4 +1,6 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query
+import html
+
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
@@ -41,7 +43,8 @@ import nui_preview
 import script_checker
 import ui_versions
 from auth import (
-    hash_password, verify_password, create_access_token, get_current_user,
+    hash_password, verify_password, create_access_token, access_token_for, get_current_user,
+    reset_token_is_current,
     create_email_token, verify_email_token,
     create_password_reset_token, verify_password_reset_token,
     verify_google_id_token, password_problem, password_message, optional_user_id,
@@ -164,7 +167,14 @@ async def lifespan(_app):
             contacts.cancel()
 
 
-app = FastAPI(title="RP Forge API", version="1.0.0", docs_url="/docs", lifespan=lifespan)
+# The interactive API reference (/docs, /redoc, /openapi.json) is public unless
+# API_DOCS is 0/off/false. It stays on by default because a deployment whose
+# health check still points at /docs would stop deploying without it: point the
+# check at /health first (render.yaml does), then turn the reference off.
+_API_DOCS = os.getenv("API_DOCS", "1").strip().lower() not in ("0", "off", "false", "no")
+app = FastAPI(title="RP Forge API", version="1.0.0", lifespan=lifespan,
+              docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
+              openapi_url="/openapi.json" if _API_DOCS else None)
 
 # Localhost dev origins are only allowed outside production. In production
 # (RPFORGE_ENV != "development") CORS is restricted to the explicit CORS_ORIGINS
@@ -285,7 +295,10 @@ async def api_rate_limit(request: Request, call_next):
 # outright. Non-browser callers (the FiveM companion, curl) send no Origin and
 # pass. Stripe's webhook is authenticated by its signature instead.
 _STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-_CSRF_EXEMPT = frozenset({"/stripe/webhook"})
+# The email-verification page's own button posts to /auth/verify/confirm from
+# the API's origin; its token is the whole credential, so there is nothing a
+# forged request could ride on.
+_CSRF_EXEMPT = frozenset({"/stripe/webhook", "/auth/verify/confirm"})
 
 
 def _origin_of(url: str) -> str:
@@ -325,6 +338,10 @@ async def csrf_origin_guard(request: Request, call_next):
 # from it, frame it or submit a form to it. Swagger UI (/docs) loads its own
 # scripts from a CDN and keeps the browser default.
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+# The verification page: its one form may post back to this API, and its
+# button carries an inline style.
+_VERIFY_PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+                    "base-uri 'none'; form-action 'self'")
 _DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 # Responses about an account (or the admin panel) must not sit in a cache.
 _NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
@@ -346,7 +363,9 @@ async def security_headers(request: Request, call_next):
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     h["Cross-Origin-Opener-Policy"] = "same-origin"
     path = _route_path(request)
-    if path not in _DOCS_PATHS:
+    if path == "/auth/verify":
+        h["Content-Security-Policy"] = _VERIFY_PAGE_CSP
+    elif path not in _DOCS_PATHS:
         h["Content-Security-Policy"] = _API_CSP
     if not _is_dev or request.url.scheme == "https":
         h["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
@@ -699,7 +718,7 @@ async def register(
     emailed = await send_verification_email(user.email, verify_token)
     logger.info("verification email sent=%s for user %s", emailed, user.id)
 
-    token = create_access_token({"sub": user.id})
+    token = access_token_for(user)
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -759,7 +778,7 @@ async def login(
     lockout.clear_failures(db, "login_ip", subject)
     db.commit()
 
-    token = create_access_token({"sub": user.id})
+    token = access_token_for(user)
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -787,7 +806,19 @@ async def google_auth(
     if user is None:
         user = db.query(User).filter(User.email == email).first()
         if user is not None:
-            # Existing password account with the same email → link it.
+            # An account with this email already exists → link it. When its
+            # address was never confirmed, whoever made it never proved the
+            # inbox was theirs, and Google has just proved it is this person's:
+            # the password set at signup stops working and every token issued
+            # for the row dies with it. Until 2026-11-09 the row was linked as
+            # it was, so someone who registered a stranger's address and waited
+            # kept a working password to the account its owner then used. The
+            # owner of a row that is theirs after all sets a password again
+            # through "Forgot password".
+            if not user.email_verified:
+                user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
+                user.token_version = (user.token_version or 0) + 1
+                logger.info("google sign-in took over unverified account user=%s", user.id)
             user.google_sub = sub
         else:
             # Brand-new Google-only account. Store a bcrypt sentinel of a random
@@ -797,7 +828,7 @@ async def google_auth(
             # out verified and gets the signup bonus right away.
             user = User(
                 email=email,
-                password_hash=hash_password(secrets.token_urlsafe(32)),
+                password_hash=await run_in_threadpool(hash_password, secrets.token_urlsafe(32)),
                 google_sub=sub,
                 credits=0,
                 email_verified=True,
@@ -816,7 +847,7 @@ async def google_auth(
         db.commit()
         db.refresh(user)
 
-    token = create_access_token({"sub": user.id})
+    token = access_token_for(user)
     return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
 
 
@@ -900,21 +931,40 @@ def _apply_verification(token: str, db: Session) -> Optional[int]:
     return granted
 
 
+_VERIFY_FAILED_PAGE = ("<h1>Verification failed</h1>"
+                       "<p>This link is invalid or has expired. Request a new one from the app.</p>")
+
+
 @app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
-async def verify_email_page(token: str = Query(..., max_length=2000), db: Session = Depends(get_db)):
-    """Clickable target for the link in the verification email."""
-    granted = _apply_verification(token, db)
-    if granted is not None:
-        bonus = f"<p>{granted} free credit{'' if granted == 1 else 's'} added to your balance.</p>" if granted else ""
-        return HTMLResponse(
-            "<h1>Email verified ✓</h1>"
-            f"{bonus}"
-            "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
-        )
+async def verify_email_page(token: str = Query(..., max_length=2000)):
+    """Where the link in the verification email lands: a page with one button.
+    Opening the link changes nothing — the button's POST does. Until
+    2026-11-09 the GET itself verified, so a mail scanner that opens every
+    link in a message confirmed an address its owner never saw the email for
+    (and with it an account someone else had registered on that address)."""
+    if verify_email_token(token) is None:
+        return HTMLResponse(_VERIFY_FAILED_PAGE, status_code=400)
     return HTMLResponse(
-        "<h1>Verification failed</h1>"
-        "<p>This link is invalid or has expired. Request a new one from the app.</p>",
-        status_code=400,
+        "<h1>Confirm your email</h1>"
+        "<p>One more step: press the button to confirm this address for RP Forge.</p>"
+        '<form method="post" action="/auth/verify/confirm">'
+        f'<input type="hidden" name="token" value="{html.escape(token, quote=True)}">'
+        '<button type="submit" style="font-size:1.1rem;padding:.6rem 1.2rem">Confirm my email</button>'
+        "</form>"
+    )
+
+
+@app.post("/auth/verify/confirm", tags=["auth"], response_class=HTMLResponse)
+async def verify_email_confirm(token: str = Form(..., max_length=2000), db: Session = Depends(get_db)):
+    """The confirm button of the page above."""
+    granted = _apply_verification(token, db)
+    if granted is None:
+        return HTMLResponse(_VERIFY_FAILED_PAGE, status_code=400)
+    bonus = f"<p>{granted} free credit{'' if granted == 1 else 's'} added to your balance.</p>" if granted else ""
+    return HTMLResponse(
+        "<h1>Email verified ✓</h1>"
+        f"{bonus}"
+        "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
     )
 
 
@@ -931,6 +981,7 @@ async def verify_email(token: str = Query(..., max_length=2000), db: Session = D
 async def forgot_password(
     req: ForgotPasswordRequest,
     request: Request,
+    background: BackgroundTasks,
     _: None = Depends(limit_forgot_password),
     db: Session = Depends(get_db),
 ):
@@ -945,12 +996,23 @@ async def forgot_password(
         # emails can't be aimed at someone's inbox. The answer stays the same.
         allowed, _retry = rate_limit.forgot_email_limiter.check(f"email:{email}")
         if allowed:
-            token = create_password_reset_token(user.id)
-            emailed = await send_password_reset_email(user.email, token)
-            logger.info("password-reset email sent=%s for user %s", emailed, user.id)
+            # Sent after the answer has gone out: waiting for the mail provider
+            # here made a registered address answer measurably later than an
+            # unknown one, which told them apart whatever the body said.
+            token = create_password_reset_token(user.id, user.password_hash)
+            background.add_task(_send_reset_email, user.id, user.email, token)
         else:
             logger.info("password-reset email skipped (per-address limit) for user %s", user.id)
     return {"ok": True}
+
+
+async def _send_reset_email(user_id: int, email: str, token: str) -> None:
+    try:
+        emailed = await send_password_reset_email(email, token)
+    except Exception:
+        logger.exception("password-reset email failed for user %s", user_id)
+        return
+    logger.info("password-reset email sent=%s for user %s", emailed, user_id)
 
 
 @app.post("/auth/reset-password", tags=["auth"])
@@ -962,9 +1024,11 @@ async def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db
     if problem:
         raise HTTPException(status_code=400, detail=password_message(problem))
     user = db.query(User).filter(User.id == user_id).first()
-    if user is None:
+    if user is None or not reset_token_is_current(req.token, user.password_hash):
         raise HTTPException(status_code=400, detail="Invalid or expired reset link")
-    user.password_hash = hash_password(req.new_password)
+    user.password_hash = await run_in_threadpool(hash_password, req.new_password)
+    # Whoever held a login token for this account before the reset is out.
+    user.token_version = (user.token_version or 0) + 1
     # The link proved the inbox: a sign-in lockout on this email ends here.
     lockout.clear_login_failures(db, normalize_email(user.email))
     db.commit()
@@ -1139,10 +1203,12 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
         )
         db.commit()
         if matched:
+            _log_hold(user.id, cost, "trial")
             _sync_balance(db, user)
             return True
     sub_hold = _reserve_with_subscription(db, user, cost)
     if sub_hold is not None:
+        _log_hold(user.id, cost, f"plan carry={sub_hold.carry} fresh={sub_hold.fresh} paid={sub_hold.paid}")
         _sync_balance(db, user)
         return sub_hold
     matched = (
@@ -1153,6 +1219,7 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     db.commit()
     _sync_balance(db, user)  # reflect the (un)changed row on the passed-in object
     if matched:
+        _log_hold(user.id, cost, "paid")
         return False
     trial = _active_trial_credits(user)
     have = _spendable(user)
@@ -1188,6 +1255,16 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     )
 
 
+def _log_hold(user_id: int, cost: int, bucket: str) -> None:
+    """One log line per hold taken, and _refund_credits writes one per hold
+    given back; a hold that is kept ends in its run's `generation.billed`
+    line. A process killed mid-run (a redeploy's SIGKILL, out of memory) can
+    release nothing, and until 2026-11-09 nothing said a hold had existed:
+    a `credits.hold` with neither line after it is one to give back by hand
+    (Admin → Users), to the bucket it names."""
+    logger.info("credits.hold user=%s cost=%s bucket=%s", user_id, cost, bucket)
+
+
 def _refund_credits(db: Session, user: User, cost: int = 1, trial: "bool | SubHold" = False):
     """Release a hold taken by _reserve_credits (credits = credits + cost, atomic).
     Called on every reserved-but-not-charged outcome so credits are never silently
@@ -1200,6 +1277,8 @@ def _refund_credits(db: Session, user: User, cost: int = 1, trial: "bool | SubHo
     spanned a renewal lands in the new period."""
     if cost <= 0:
         return
+    logger.info("credits.release user=%s cost=%s bucket=%s", user.id, cost,
+                "plan" if isinstance(trial, SubHold) else "trial" if trial else "paid")
     if isinstance(trial, SubHold):
         if trial.total != cost:
             logger.error("refund of %s credits for a hold of %s (%s) — returning the hold's parts",
@@ -2740,7 +2819,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         raise
 
 
-def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest):
+def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
+                  tier: Optional[str] = None):
     code = (req.code or "").strip()
     source = (req.from_framework or "").strip()
     if not code:
@@ -2749,7 +2829,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
     if source == req.framework:
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
-    tier = _convert_tier(code)
+    tier = tier or _convert_tier(code)
     model = tier_model(tier)
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "conversion")
@@ -2782,12 +2862,9 @@ def _fix_refused(status: int, error: str, message: str):
     raise HTTPException(status_code=status, detail={"error": error, "message": f"{message} Nothing was charged."})
 
 
-def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str):
-    """Fix my script: the user's resource (the code files their browser read
-    out of the zip, or a paste) and its console error → a minimal fix. Priced by
-    the code's size on the tier (model_tiers.fix_credits); everything that can
-    be refused is refused before the hold, and a fix that can't be delivered is
-    never charged (_sse_response, as for builds)."""
+def _fix_precheck(req: ChatSendRequest, tier: str) -> str:
+    """The refusals of a fix that need no look at its files. Returns the
+    console error."""
     if tier not in fix_tier_keys():
         names = " or ".join(TIERS[k]["label"] for k in fix_tier_keys())
         _fix_refused(400, "fix_tier", f"Fix my script runs on {names}.")
@@ -2797,17 +2874,36 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
                                                "console or the F8 console.")
     if len((req.text or "").strip()) > FIX_NOTE_MAX_CHARS:
         _fix_refused(400, "fix_note_too_long", f"Keep the note under {FIX_NOTE_MAX_CHARS} characters.")
+    return error_text
+
+
+def _fix_prepare(req: ChatSendRequest):
+    """(prepared files, detected framework, why): the checks of up to 250 KB
+    of code, which chat_send runs in a worker thread — on the event loop they
+    held every other request up for as long as they took."""
     try:
         prepared = fix_input.prepare_fix_files([f.model_dump() for f in req.files or []], req.other_files or [])
     except fix_input.FixInputError as e:
         if e.code == "escrow":
             raise HTTPException(status_code=e.status, detail={"error": e.code, "message": str(e)})
         _fix_refused(e.status, e.code, str(e))
+    detected, why = fix_input.detect_framework(prepared.files)
+    return prepared, detected, why
+
+
+def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str, ready=None):
+    """Fix my script: the user's resource (the code files their browser read
+    out of the zip, or a paste) and its console error → a minimal fix. Priced by
+    the code's size on the tier (model_tiers.fix_credits); everything that can
+    be refused is refused before the hold, and a fix that can't be delivered is
+    never charged (_sse_response, as for builds). `ready` is _fix_prepare's
+    answer when the caller already has it."""
+    error_text = _fix_precheck(req, tier)
+    prepared, detected, why = ready or _fix_prepare(req)
     cost = fix_credits(tier, prepared.code_bytes)
     _check_expected_cost(req, cost, "fix")
     model = tier_model(tier)
     framework = req.framework
-    detected, why = fix_input.detect_framework(prepared.files)
     reason = why if detected == framework else f"picked by the owner; the code looks like {detected}: {why}"
     trial = _reserve_credits(db, user, cost, tier=tier)
     # As in _chat_build: anything raised between the hold and the stream must
@@ -2895,8 +2991,11 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     if req.action == "build":
         return _chat_build(db, current_user, conv, msgs, req, tier)
     if req.action == "fix":
-        return _chat_fix(db, current_user, conv, req, tier)
-    return _chat_convert(db, current_user, conv, req)
+        _fix_precheck(req, tier)
+        ready = await run_in_threadpool(_fix_prepare, req)
+        return _chat_fix(db, current_user, conv, req, tier, ready)
+    convert_tier = await run_in_threadpool(_convert_tier, (req.code or "").strip()) if (req.code or "").strip() else None
+    return _chat_convert(db, current_user, conv, req, convert_tier)
 
 
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
@@ -3208,7 +3307,26 @@ def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, ba
                     "Nothing was charged.", credits=cost)
     hold = _reserve_credits(db, user, cost, tier=UI_TIER) if cost else False
     _UI_JOBS.add(gen.id)
+    try:
+        return _ui_stream_start(db, user, gen, out, job, kind, free, cost, hold, base_version, run,
+                                instruction, selector, params)
+    except Exception:
+        # Nothing is running, so nothing would ever release these: the hold
+        # stayed taken and the generation "busy" until the next restart.
+        logger.exception("ui %s could not start (generation %s)", job, gen.id)
+        _UI_JOBS.discard(gen.id)
+        db.rollback()
+        if free:
+            ui_versions.give_back_free_edit(db, gen.id)
+        _refund_credits(db, user, cost, trial=hold)
+        _ui_refused(500, "not_started", "This could not start, so nothing ran. No credits were charged.")
 
+
+def _ui_stream_start(db: Session, user: User, gen: Generation, out: dict, job: str, kind: str, free: bool,
+                     cost: int, hold, base_version: int, run, instruction: str, selector: Optional[str],
+                     params: Optional[dict]):
+    """The part of _ui_stream after the price is taken: the run's own session,
+    its hooks and the response."""
     run_db = _stream_session(db)
     gen_id, framework = gen.id, _ui_framework(gen, out)
     state = {"delivered": False, "released": False, "version_id": None, "version": None, "files": None}
@@ -4668,7 +4786,74 @@ async def _apply_stripe_event(db: Session, event: dict) -> bool:
     if kind in ("customer.subscription.created", "customer.subscription.updated",
                 "customer.subscription.deleted"):
         return _apply_subscription_update(db, event)
+    if kind in ("charge.refunded", "charge.dispute.created"):
+        return _apply_payment_reversal(db, event)
     return False
+
+
+REFUND_REASON = "refund"
+DISPUTE_REASON = "dispute"
+
+
+def _apply_payment_reversal(db: Session, event: dict) -> bool:
+    """A pack payment that went back to the buyer — refunded in full, or
+    disputed with the card's bank — takes its credits back: what the purchase
+    granted (bonuses included), or what is left of them in `credits`, never
+    below zero. The purchase stops being `paid` (so revenue and profit drop
+    it) and a negative `credit_ledger` row says what was removed and why.
+    Until 2026-11-09 neither event was handled: a pack could be spent and
+    charged back with no trace on the account.
+
+    Once per purchase (a dispute after a refund finds it no longer paid) and
+    once per event. A partial refund is logged and changes nothing — the owner
+    decides those by hand. A plan's invoice is only marked: its credits sit in
+    the monthly bucket and end with the period."""
+    event_id = event.get("id")
+    obj = _event_obj(event)
+    disputed = event.get("type") == "charge.dispute.created"
+    payment_intent = obj.get("payment_intent")
+    if not event_id or not isinstance(payment_intent, str) or not payment_intent:
+        return False
+    if db.query(StripeEvent).filter_by(id=event_id).first():
+        return False
+    if not disputed and not obj.get("refunded"):
+        logger.warning("stripe.partial_refund payment_intent=%s refunded=%s of %s: credits unchanged",
+                       payment_intent, obj.get("amount_refunded"), obj.get("amount"))
+        return False
+    purchase = db.query(Purchase).filter_by(stripe_payment_intent_id=payment_intent).first()
+    if purchase is None:
+        logger.warning("stripe.reversal_without_purchase type=%s payment_intent=%s",
+                       event.get("type"), payment_intent)
+        return False
+    status_now = "disputed" if disputed else "refunded"
+    try:
+        claimed = db.query(Purchase).filter(
+            Purchase.id == purchase.id, Purchase.payment_status == "paid",
+        ).update({Purchase.payment_status: status_now}, synchronize_session=False)
+        if not claimed:
+            db.rollback()
+            return False
+        taken = 0
+        granted = purchase.credits_granted or 0
+        if purchase.pack != "subscription" and granted > 0:
+            user = db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
+            if user is not None:
+                taken = min(granted, max(0, user.credits or 0))
+                if taken:
+                    # One statement, so a charge racing this can't be overwritten.
+                    db.query(User).filter_by(id=user.id).update(
+                        {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
+                        synchronize_session=False)
+                    db.add(CreditLedger(user_id=user.id, delta=-taken,
+                                        reason=DISPUTE_REASON if disputed else REFUND_REASON))
+        db.add(StripeEvent(id=event_id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return False
+    logger.warning("stripe.payment_reversed type=%s purchase=%s user=%s granted=%s removed=%s",
+                   event.get("type"), purchase.id, purchase.user_id, granted, taken)
+    return True
 
 
 # ─── Email leads ──────────────────────────────────────────────────────────────

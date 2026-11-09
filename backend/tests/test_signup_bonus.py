@@ -73,21 +73,41 @@ class SignupBonusEndpointTest(unittest.TestCase):
 
     def test_email_link_page_grants_and_says_so(self):
         uid = self._register()
-        res = self.client.get("/auth/verify", params={"token": create_email_token(uid)})
+        res = self.client.post("/auth/verify/confirm", data={"token": create_email_token(uid)})
         self.assertEqual(res.status_code, 200)
         self.assertIn("free credit", res.text)
         self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
         # The second click still confirms the email, without promising a credit.
-        again = self.client.get("/auth/verify", params={"token": create_email_token(uid)})
+        again = self.client.post("/auth/verify/confirm", data={"token": create_email_token(uid)})
         self.assertEqual(again.status_code, 200)
         self.assertNotIn("free credit", again.text)
+
+    def test_opening_the_link_verifies_nothing_until_the_button_is_pressed(self):
+        """A mail scanner opens every link in a message: the GET shows the
+        confirm button and changes nothing."""
+        uid = self._register()
+        token = create_email_token(uid)
+        for _ in range(3):
+            page = self.client.get("/auth/verify", params={"token": token})
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('action="/auth/verify/confirm"', page.text)
+            self.assertIn(token, page.text)
+            self.assertIn("form-action 'self'", page.headers["content-security-policy"])
+        self.assertEqual(self._state(uid), (0, False, []))
+        self.assertEqual(self.client.get("/auth/verify", params={"token": "garbage"}).status_code, 400)
+        # The button's POST comes from the API's own origin, whatever APP_BASE_URL says.
+        done = self.client.post("/auth/verify/confirm", data={"token": token},
+                                headers={"Origin": "http://testserver"})
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
+        self.assertEqual(self.client.post("/auth/verify/confirm", data={"token": "garbage"}).status_code, 400)
 
     def test_no_double_grant(self):
         uid = self._register()
         token = create_email_token(uid)
         for _ in range(3):  # same link clicked repeatedly
             self.assertEqual(self.client.post("/auth/verify", params={"token": token}).status_code, 200)
-        self.client.get("/auth/verify", params={"token": create_email_token(uid)})  # a fresh link
+        self.client.post("/auth/verify/confirm", data={"token": create_email_token(uid)})  # a fresh link
         headers = {"Authorization": "Bearer " + self.main.create_access_token({"sub": uid})}
         with patch.object(self.main, "send_verification_email", new_callable=AsyncMock) as send:
             self.assertTrue(self.client.post("/auth/resend-verification", headers=headers).json()["email_verified"])
@@ -180,8 +200,8 @@ class SignupBonusEndpointTest(unittest.TestCase):
         second = self._register("second@gmail.com")
         self._set_ip(first, "78.154.15.11")
         self._set_ip(second, "78.154.15.11")
-        self.client.get("/auth/verify", params={"token": create_email_token(first)})
-        res = self.client.get("/auth/verify", params={"token": create_email_token(second)})
+        self.client.post("/auth/verify/confirm", data={"token": create_email_token(first)})
+        res = self.client.post("/auth/verify/confirm", data={"token": create_email_token(second)})
         self.assertEqual(res.status_code, 200)
         self.assertNotIn("credit added", res.text)
         self.assertEqual(self._state(second), (0, True, []))

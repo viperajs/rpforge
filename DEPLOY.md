@@ -8,7 +8,9 @@ Render dashboards (only you can, they need your logins).
 - `models.py` now supports Postgres (normalizes Render's `postgres://` URL and
   drops the SQLite-only `check_same_thread` arg).
 - `psycopg2-binary` is in `backend/requirements.txt`.
-- `render.yaml` blueprint: Postgres + backend + frontend, with prod env vars.
+- `render.yaml` blueprint: Postgres + backend, with prod env vars. The frontend
+  is a Vercel project (root directory `frontend-react`, `VITE_API_URL` = the
+  backend's URL), served at `https://www.rpforge.co`.
 - CORS, checkout `success_url`/`cancel_url`, and `VITE_API_URL` are all
   environment/request-driven — no code edits needed to change domains.
 
@@ -19,12 +21,11 @@ are committed** — you paste them into Render later.
 
 ## Step 2 — Create the services from the blueprint
 Render Dashboard → **New → Blueprint** → pick this repo → **Apply**.
-Render reads `render.yaml` and creates: `rpforge-db`, `rpforge-backend`,
-`rpforge-frontend`. It will prompt for every `sync: false` secret (Step 4).
+Render reads `render.yaml` and creates `rpforge-db` and `rpforge-backend`. It
+will prompt for every `sync: false` secret (Step 4).
 
-> If Render can't use the names `rpforge-backend` / `rpforge-frontend` (already
-> taken globally), it appends a suffix. If so, note the real URLs and fix the
-> three URL vars in Step 5.
+> The live backend answers at `https://rpforge.onrender.com`. If a new service
+> gets another URL, fix the URL vars in Step 5.
 
 ## Step 3 — Get your LIVE Stripe keys
 In Stripe, toggle **Test mode → OFF** (top-right), then:
@@ -47,18 +48,25 @@ On the `rpforge-backend` service → **Environment**, set:
 
 ## Step 5 — Confirm the URLs match
 Once deployed, your real URLs are on each service's page. They must agree:
-- backend `CORS_ORIGINS` = the frontend's URL
+- backend `CORS_ORIGINS` = the frontend's origins
+  (`https://www.rpforge.co,https://rpforge.co`) — any other value and the
+  browser blocks every request the site makes
+- backend `APP_FRONTEND_URL` = `https://www.rpforge.co`
 - backend `APP_BASE_URL`  = the backend's own URL
-- frontend `VITE_API_URL` = the backend's URL
+- Vercel `VITE_API_URL` = the backend's URL
 
-If any differ from the predicted `*.onrender.com`, edit them and redeploy. The
-frontend must be **rebuilt** after changing `VITE_API_URL` (it's baked in at
-build time) — trigger a manual deploy of `rpforge-frontend`.
+If any differ, edit them and redeploy. The frontend must be **rebuilt** after
+changing `VITE_API_URL` (it's baked in at build time) — redeploy it in Vercel.
+Vercel preview deployments need `CORS_ORIGIN_REGEX` on the backend (a regex
+their origins match; see `backend/.env.example`).
 
 ## Step 6 — Register the live Stripe webhook (this is what grants credits)
 Stripe (live mode) → **Developers → Webhooks → Add endpoint**:
 - Endpoint URL: `https://<your-backend>.onrender.com/stripe/webhook`
-- Events: **`checkout.session.completed`**
+- Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `checkout.session.expired`, `invoice.paid`, `invoice.payment_failed`,
+  `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`
 - Create, then copy the **Signing secret** (`whsec_…`).
 - Put it in backend env as `STRIPE_WEBHOOK_SECRET` → save (backend redeploys).
 
@@ -100,12 +108,25 @@ and store the 10 backup codes somewhere safe. Every later visit asks for a
 code; credit grants, trials, admin rights and deletions ask for a fresh one.
 
 ## Ongoing notes
-- **Custom domain**: add it on both Render services, then update the three URL
-  vars + the Stripe webhook URL to the custom domain and redeploy.
+- **Health check**: the Render service's health check path should be `/health`
+  (Settings → Health & Alerts). Once it is, `API_DOCS=0` on the backend turns
+  off the public `/docs`, `/redoc` and `/openapi.json`.
+- **Backups**: the `basic-256mb` Postgres plan keeps Render's point-in-time
+  recovery for a few days only. Before any risky migration, and on a schedule
+  you choose, take a logical backup from your own machine
+  (`pg_dump "$DATABASE_URL" -Fc -f rpforge-$(date +%F).dump`, the external
+  connection string from the database's page) and keep it off Render.
 - **Lost authenticator**: unlock with one of your backup codes, then Admin →
   Security → **Replace authenticator** and scan the new QR code. No backup
   codes left: run `python3 tools/admin_2fa_reset.py --email …` in the Render
   Shell.
-- **Refunds/disputes** reduce your Stripe balance but do **not** auto-remove
-  granted credits — handle those manually (admin panel) if needed.
+- **Refunds/disputes**: a pack refunded in full, or disputed with the card's
+  bank, takes its credits back automatically (what is left of them, never below
+  zero) once the webhook endpoint sends `charge.refunded` and
+  `charge.dispute.created` (Step 6). A partial refund changes nothing — adjust
+  the balance in the admin panel. A plan's refunded invoice is only marked.
+- **Credits held by a killed process**: every hold writes `credits.hold` to the
+  log and every release `credits.release`; a kept one ends in
+  `generation.billed`. After a crash or a forced redeploy mid-build, a
+  `credits.hold` with neither after it is one to give back by hand.
 - Keep `sk_live_` keys out of the repo and out of screenshots.

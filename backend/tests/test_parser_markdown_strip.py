@@ -573,5 +573,23 @@ class GeneratedCodeGuardrailsTest(unittest.TestCase):
         )
 
 
+class OutputNameTest(unittest.TestCase):
+    """A file name is the model's choice, and it goes into the README, the
+    zip and the Deploy folder: it is made a path inside the resource."""
+
+    def test_names_are_made_paths_inside_the_resource(self):
+        from ai_generator import safe_output_name
+        for raw, clean in (("client/main.lua", "client/main.lua"), ("../x.lua", "x.lua"),
+                           ("/etc/passwd.lua", "etc/passwd.lua"), ("a/../../b.lua", "a/b.lua"),
+                           ("C:\\Users\\x\\server.lua", "Users/x/server.lua"), ("./html/app.js", "html/app.js"),
+                           ("html\\ui.css", "html/ui.css"), ("a\x00b.lua", "ab.lua"), ("..", "output.lua")):
+            self.assertEqual(safe_output_name(raw), clean, raw)
+
+    def test_a_build_that_names_a_file_outside_the_resource(self):
+        files = _parse_script_files("=== fxmanifest.lua ===\nfx_version 'cerulean'\n"
+                                    "=== ../../server.lua ===\nprint('x')\n")
+        self.assertEqual([f["name"] for f in files], ["fxmanifest.lua", "server.lua"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -293,8 +293,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     try {
       if (file.name.toLowerCase().endsWith('.zip')) {
         const { code: blocks, count, tooLarge } = await zipToBlocks(file);
-        if (!count) { show('No supported code files found in that zip.', 'error'); return; }
         if (tooLarge) { show(`That resource is too large to convert in one go (max ${MAX_CONVERT_CHARS.toLocaleString()} characters).`, 'error'); return; }
+        if (!count) { show('No supported code files found in that zip.', 'error'); return; }
         setCode(blocks);
         setCodeLabel(`${file.name} · ${count} ${count === 1 ? 'file' : 'files'}`);
       } else {

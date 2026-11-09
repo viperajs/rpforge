@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { EntryTooLarge, readEntry } from './zipRead.ts';
 
 /** Fix my script (2026-10-08), the browser half: read the user's resource zip,
  * decide what is sent to the model (backend fix_input.py applies the same rules
@@ -11,6 +12,12 @@ export const FIX_MAX_ZIP_BYTES = 20 * 1024 * 1024;
 /** Same as backend model_tiers.FIX_MAX_CODE_BYTES: UTF-8 bytes of the code sent. */
 export const FIX_MAX_CODE_BYTES = 250_000;
 export const FIX_MAX_CODE_FILES = 300;
+/** What one code file, and all of them together, may unpack to while the zip
+ * is read. Far above what can be sent (FIX_MAX_CODE_BYTES) so a bundled
+ * app.js is still read and left out by its content, and far below what a
+ * zip bomb declares. */
+export const FIX_ENTRY_MAX_BYTES = 8 * 1024 * 1024;
+export const FIX_UNPACKED_MAX_BYTES = 64 * 1024 * 1024;
 export const FIX_ERROR_MIN_CHARS = 10;
 export const FIX_ERROR_MAX_CHARS = 8000;
 const CODE_EXTENSIONS = new Set(['lua', 'js', 'html', 'htm', 'css', 'json']);
@@ -224,10 +231,22 @@ export async function readFixZip(zipFile: Blob, label: string): Promise<FixSourc
   const prefix = resourceRootPrefix(entries.map((f) => f.name));
   const files: FixFile[] = [];
   const otherFiles: string[] = [];
+  let unpacked = 0;
   for (const entry of entries) {
     const name = entry.name.slice(prefix.length);
     if (classifyPath(name) !== 'code') { otherFiles.push(name); continue; }
-    const bytes = await entry.async('uint8array');
+    let bytes: Uint8Array;
+    try {
+      bytes = await readEntry(entry, Math.min(FIX_ENTRY_MAX_BYTES, FIX_UNPACKED_MAX_BYTES - unpacked));
+    } catch (e) {
+      if (!(e instanceof EntryTooLarge)) throw new FixInputError("That isn't a zip file we can read.", 'bad_zip');
+      throw new FixInputError(unpacked + FIX_ENTRY_MAX_BYTES > FIX_UNPACKED_MAX_BYTES
+        ? `This zip's code unpacks to more than ${mb(FIX_UNPACKED_MAX_BYTES)}. Leave out files that have nothing `
+          + 'to do with the error and try again.'
+        : `${name} unpacks to more than ${mb(FIX_ENTRY_MAX_BYTES)}. Leave it out of the zip and try again.`,
+      'too_large');
+    }
+    unpacked += bytes.length;
     const problem = binaryProblem(bytes);
     if (problem === 'escrow') throw new FixInputError(ESCROW_MESSAGE, 'escrow');
     if (problem === 'bytecode') {

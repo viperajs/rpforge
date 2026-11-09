@@ -28,10 +28,21 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('rpforge_token'));
+  // Storage can throw (blocked site data, a private window) and the stored
+  // user can be damaged JSON; either one, unguarded here, left every route a
+  // blank page. A visitor we can't read a login for is signed out.
+  const [token, setToken] = useState<string | null>(() => {
+    try { return localStorage.getItem('rpforge_token'); } catch { return null; }
+  });
   const [user, setUser] = useState<User | null>(() => {
-    const raw = localStorage.getItem('rpforge_user');
-    return raw ? JSON.parse(raw) : null;
+    try {
+      const raw = localStorage.getItem('rpforge_user');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      try { localStorage.removeItem('rpforge_user'); } catch { /* storage is unavailable */ }
+      return null;
+    }
   });
 
   const persist = (t: string, u: User) => {

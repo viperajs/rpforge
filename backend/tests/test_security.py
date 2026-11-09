@@ -242,7 +242,10 @@ class RegisterFlowTest(unittest.TestCase):
     def test_verify_get_link_returns_html(self):
         self.client.post("/auth/register", json={"email": "new@gmail.com", "password": "secret123"})
         _, token = self.sent[0]
-        v = self.client.get(f"/auth/verify?token={token}")
+        page = self.client.get(f"/auth/verify?token={token}")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Confirm my email", page.text)
+        v = self.client.post("/auth/verify/confirm", data={"token": token})
         self.assertEqual(v.status_code, 200)
         self.assertIn("verified", v.text.lower())
 
@@ -540,6 +543,100 @@ class EmailSenderTest(unittest.TestCase):
             # Must never raise — signup should survive a mail outage.
             self.assertFalse(self._run(self.es.send_verification_email("a@b.com", "tok")))
 
+
+class PasswordResetTest(unittest.TestCase):
+    """A reset link works once, ends every login token issued before it, and
+    its email goes out after the answer (2026-11-09: the link worked for its
+    whole 30 minutes, a stolen token outlived the reset, and waiting for the
+    mail provider told a registered address from an unknown one)."""
+
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        import auth
+        from rate_limit import forgot_email_limiter
+        forgot_email_limiter.reset()
+        self.auth = auth
+        db = self.Session()
+        user = User(email="reset@gmail.com", password_hash=auth.hash_password("oldpass123"),
+                    credits=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        self.uid = user.id
+        self.old_login = auth.access_token_for(user)
+        self.link = auth.create_password_reset_token(user.id, user.password_hash)
+        db.close()
+
+    def tearDown(self):
+        self.main.app.dependency_overrides.clear()
+
+    def me(self, token):
+        return self.client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+
+    def reset(self, password):
+        return self.client.post("/auth/reset-password", json={"token": self.link, "new_password": password})
+
+    def test_the_link_works_once(self):
+        self.assertEqual(self.reset("newpass123").status_code, 200)
+        again = self.reset("another123")
+        self.assertEqual(again.status_code, 400)
+        db = self.Session()
+        user = db.query(User).filter(User.id == self.uid).first()
+        self.assertTrue(self.auth.verify_password("newpass123", user.password_hash))
+        db.close()
+
+    def test_a_reset_ends_the_tokens_issued_before_it(self):
+        self.assertEqual(self.me(self.old_login), 200)
+        self.assertEqual(self.reset("newpass123").status_code, 200)
+        self.assertEqual(self.me(self.old_login), 401)
+        login = self.client.post("/auth/login", json={"email": "reset@gmail.com", "password": "newpass123"})
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(self.me(login.json()["access_token"]), 200)
+
+    def test_a_token_of_another_version_is_refused(self):
+        forged_version = self.auth.create_access_token({"sub": self.uid, "tv": 3})
+        self.assertEqual(self.me(forged_version), 401)
+
+    def test_the_email_is_sent_after_the_answer_and_the_link_is_single_use(self):
+        from unittest.mock import patch, AsyncMock
+        sent = AsyncMock(return_value=True)
+        with patch.object(self.main, "send_password_reset_email", sent):
+            known = self.client.post("/auth/forgot-password", json={"email": "reset@gmail.com"})
+            unknown = self.client.post("/auth/forgot-password", json={"email": "nobody@gmail.com"})
+        self.assertEqual(known.json(), {"ok": True})
+        self.assertEqual(unknown.json(), {"ok": True})
+        sent.assert_awaited_once()
+        token = sent.await_args.args[1]
+        self.assertEqual(self.client.post("/auth/reset-password",
+                                          json={"token": token, "new_password": "fresh12345"}).status_code, 200)
+        self.assertEqual(self.client.post("/auth/reset-password",
+                                          json={"token": token, "new_password": "fresh67890"}).status_code, 400)
+
+    def test_the_handler_does_not_wait_for_the_mail_provider(self):
+        import inspect
+        source = inspect.getsource(self.main.forgot_password)
+        self.assertNotIn("await send_password_reset_email", source)
+        self.assertIn("background.add_task", source)
+
+
+class LimiterMemoryTest(unittest.TestCase):
+    def test_ended_windows_are_dropped(self):
+        from rate_limit import RateLimiter
+        limiter = RateLimiter(5, 60, "t")
+        limiter.SWEEP_ABOVE = 10
+        for i in range(50):
+            limiter.check(f"ip:{i}")
+        self.assertEqual(len(limiter._hits), 50)           # all still inside their window
+        limiter._hits = {k: (start - 120, n) for k, (start, n) in limiter._hits.items()}
+        limiter._swept_at -= 120
+        self.assertEqual(limiter.check("ip:new"), (True, 0))
+        self.assertEqual(list(limiter._hits), ["ip:new"])
+
+    def test_a_live_window_keeps_counting(self):
+        from rate_limit import RateLimiter
+        limiter = RateLimiter(2, 60, "t")
+        limiter.SWEEP_ABOVE = 0
+        self.assertTrue(limiter.check("a")[0]); self.assertTrue(limiter.check("a")[0])
+        self.assertFalse(limiter.check("a")[0])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

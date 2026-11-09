@@ -813,5 +813,64 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(calls["n"], 1)
 
 
+class CheckCostTest(unittest.TestCase):
+    """The checker is public and takes a megabyte a file without an account,
+    on a process with one worker. Until 2026-11-09 a file of blank lines
+    (`^\\s*` from every line start), of `files {` lines with no closing brace
+    (`.*?` to the end from each) and of `) += 1` lines (each bracket looked up
+    by walking back) were quadratic: 80 KB of the second took 15 s. Every
+    shape here is linear now; the bound is far above what linear takes and far
+    below what the old code did."""
+
+    MANIFEST = ("fx_version 'cerulean'\ngame 'gta5'\nui_page 'a.html'\n"
+                "files {'a.html', 'a.js'}\nclient_script 'c.lua'\n")
+    LINES = (
+        ("fxmanifest.lua", ""), ("fxmanifest.lua", "files {"), ("fxmanifest.lua", "files '"),
+        ("fxmanifest.lua", "dependencies {"), ("fxmanifest.lua", "client_scripts { 'a.lua' }"),
+        ("c.lua", ""), ("c.lua", ") += 1"), ("c.lua", "] += 1"), ("c.lua", "x = a?.b"),
+        ("a.html", ""), ("a.html", "<input>"), ("a.js", ""),
+    )
+
+    def test_repeated_lines_are_checked_in_linear_time(self):
+        import time
+        for name, line in self.LINES:
+            files = {"fxmanifest.lua": self.MANIFEST, "c.lua": "", "a.html": "<html></html>", "a.js": ""}
+            files[name] = files[name] + (line + "\n") * 20000
+            started = time.perf_counter()
+            sc.check([{"name": k, "content": v} for k, v in files.items()],
+                                 all_names=list(files), resource_name="res")
+            took = time.perf_counter() - started
+            self.assertLess(took, 3.0, f"{name} of {line!r}: {took:.1f} s")
+
+
+class ManifestScanTest(unittest.TestCase):
+    """manifest_scan.directives finds what the one-regex readers found."""
+
+    def scan(self, text, names="files?|client_scripts?|ui_page"):
+        import manifest_scan
+        return [(d.name, d.value, d.line) for d in
+                manifest_scan.directives(manifest_scan.head_pattern(names), text)]
+
+    def test_blocks_strings_and_the_call_form(self):
+        text = "\n\nfiles {\n  'a.html',\n  'b.js'\n}\n\tclient_script 'c.lua'\nui_page('a.html')\nfiles({ 'x' })\n"
+        self.assertEqual(self.scan(text), [
+            ("files", "{\n  'a.html',\n  'b.js'\n}", 3),
+            ("client_script", "'c.lua'", 7),
+            ("ui_page", "'a.html'", 8),
+            ("files", "{ 'x' }", 9),
+        ])
+
+    def test_a_directive_inside_a_block_is_part_of_it(self):
+        self.assertEqual(self.scan("files {\nui_page 'x'\n}\nui_page 'y'\n"),
+                         [("files", "{\nui_page 'x'\n}", 1), ("ui_page", "'y'", 4)])
+
+    def test_an_unclosed_block_is_skipped_and_later_strings_still_found(self):
+        self.assertEqual(self.scan("ui_page 'a'\nfiles {\nfiles {\nui_page 'b'\n"),
+                         [("ui_page", "'a'", 1), ("ui_page", "'b'", 4)])
+
+    def test_not_mid_line_and_not_without_a_value(self):
+        self.assertEqual(self.scan("local files = {}\nx = 1 files {'a'}\nfiles\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

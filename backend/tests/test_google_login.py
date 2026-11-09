@@ -119,6 +119,51 @@ class GoogleEndpointTest(unittest.TestCase):
         self.assertEqual(rows[0].credits, 5)    # existing credits untouched
         db.close()
 
+    def test_a_verified_accounts_password_survives_the_link(self):
+        import auth
+        db = self.Session()
+        db.add(User(email="kept@gmail.com", password_hash=auth.hash_password("pw123456"),
+                    credits=0, email_verified=True))
+        db.commit(); db.close()
+        with self._patch_verify({"sub": "G7", "email": "kept@gmail.com", "email_verified": True}):
+            self.client.post("/auth/google", json={"credential": "tok"})
+        db = self.Session()
+        u = db.query(User).filter(User.email == "kept@gmail.com").first()
+        self.assertTrue(auth.verify_password("pw123456", u.password_hash))
+        self.assertEqual(u.token_version, 0)
+        db.close()
+
+    def test_a_never_verified_account_is_taken_over_not_shared(self):
+        """Someone registers a stranger's address with a password and never
+        confirms it; the owner later signs in with Google. The squatter's
+        password and login token must both stop working (2026-11-09: they
+        kept working, on the account the owner then used)."""
+        import auth
+        db = self.Session()
+        squat = User(email="victim@gmail.com", password_hash=auth.hash_password("squatter1"),
+                     credits=0, email_verified=False)
+        db.add(squat); db.commit()
+        old_token = auth.access_token_for(squat)
+        db.close()
+        me = lambda t: self.client.get("/auth/me", headers={"Authorization": f"Bearer {t}"}).status_code
+        self.assertEqual(me(old_token), 200)
+
+        with self._patch_verify({"sub": "G8", "email": "victim@gmail.com", "email_verified": True}):
+            r = self.client.post("/auth/google", json={"credential": "tok"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+        db = self.Session()
+        rows = db.query(User).filter(User.email == "victim@gmail.com").all()
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].email_verified)
+        self.assertEqual(rows[0].google_sub, "G8")
+        self.assertFalse(auth.verify_password("squatter1", rows[0].password_hash))
+        db.close()
+        self.assertEqual(me(old_token), 401)
+        self.assertEqual(me(r.json()["access_token"]), 200)
+        login = self.client.post("/auth/login", json={"email": "victim@gmail.com", "password": "squatter1"})
+        self.assertEqual(login.status_code, 401)
+
     def test_invalid_token_rejected(self):
         with self._patch_verify(None):
             r = self.client.post("/auth/google", json={"credential": "bad"})

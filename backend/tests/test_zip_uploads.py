@@ -228,5 +228,19 @@ class UploadEndpointTest(unittest.TestCase):
         self.assertEqual(files[0]["content"], "os.execute('rm -rf /')")   # text for the model, never run
 
 
+class MemberNameTest(unittest.TestCase):
+    """A name that would break the '=== name ===' text the files travel in."""
+
+    def test_line_breaks_and_delimiters_in_a_name_are_refused(self):
+        for name in ("a\nb.lua", "x === y.lua", "tab\tname.lua", "nul\x00.lua"):
+            self.assertFalse(zip_extract._is_safe_member_name(name), repr(name))
+        for name in ("client/main.lua", "a=b.lua", "[qb]/qb-shop/server.lua", "with space.lua"):
+            self.assertTrue(zip_extract._is_safe_member_name(name), name)
+
+    def test_a_zip_with_such_a_name_is_refused(self):
+        with self.assertRaises(ZipExtractionError):
+            extract_zip_files(make_zip([("evil\n=== server.lua ===\nx.lua", b"print(1)")]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

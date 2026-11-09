@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
-import { apiFetch, streamSSE, type SSEEvent } from './api';
+import { EntryTooLarge, readEntry } from './zipRead.ts';
+import { apiFetch, streamSSE, type SSEEvent } from './api.ts';
 import type { VerificationReport } from './verification';
 import type { GenerationFeedback } from './feedback';
 import type { FixChange } from './fix';
@@ -203,8 +204,17 @@ export function resourceRootPrefix(names: string[]): string {
     : '';
 }
 
-export async function zipToBlocks(file: File): Promise<{ code: string; count: number; tooLarge: boolean }> {
-  const zip = await JSZip.loadAsync(file);
+/** A zip picked for conversion: at most this big, and no file in it may
+ * unpack past CONVERT_ENTRY_MAX_BYTES (backend zip_extract's per-file cap).
+ * Reading stops as soon as the text is over MAX_CONVERT_CHARS — until
+ * 2026-11-09 every entry was inflated whole first, and a zip bomb killed the
+ * tab. */
+export const CONVERT_MAX_ZIP_BYTES = 20 * 1024 * 1024;
+export const CONVERT_ENTRY_MAX_BYTES = 1024 * 1024;
+
+export async function zipToBlocks(file: Blob): Promise<{ code: string; count: number; tooLarge: boolean }> {
+  if (file.size > CONVERT_MAX_ZIP_BYTES) return { code: '', count: 0, tooLarge: true };
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const entries = Object.values(zip.files).filter((f) => !f.dir
     && !ZIP_SKIP_PREFIXES.some((p) => f.name.startsWith(p))
     && !ZIP_SKIP_NAMES.has(baseName(f.name)));
@@ -218,12 +228,26 @@ export async function zipToBlocks(file: File): Promise<{ code: string; count: nu
       return am - bm || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
     });
   const blocks: string[] = [];
-  for (const { entry, name } of files) blocks.push(`=== ${name} ===\n${await entry.async('string')}`);
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let chars = 0;
+  for (const { entry, name } of files) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await readEntry(entry, CONVERT_ENTRY_MAX_BYTES);
+    } catch (e) {
+      if (e instanceof EntryTooLarge) return { code: '', count: files.length, tooLarge: true };
+      throw e;
+    }
+    const block = `=== ${name} ===\n${decoder.decode(bytes)}`;
+    blocks.push(block);
+    chars += block.length + 2;
+    if (chars - 2 > MAX_CONVERT_CHARS) return { code: '', count: files.length, tooLarge: true };
+  }
   const code = blocks.join('\n\n');
   return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
 }
 
-export { convertTier, countFileBlocks } from './convertBlocks';
+export { convertTier, countFileBlocks } from './convertBlocks.ts';
 
 /** A message that exists only in the browser (optimistic user text, or an
  * error the server never saw). Negative ids never collide with real ones. */

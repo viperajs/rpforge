@@ -245,7 +245,10 @@ def detect_framework(files: "list[dict]") -> "tuple[str, str]":
 # ─── Where the console error points ───────────────────────────────────────────
 
 # '@qb-shop/client/main.lua:42', 'nui://qb-shop/html/script.js:12', 'client/main.lua:7'
-_LOCATION_RE = re.compile(r"([A-Za-z0-9_\-./\[\]@]+\.(?:lua|js|html?))\s*:\s*(\d+)", re.IGNORECASE)
+# The path is bounded: unbounded, a long run of path characters with no file
+# in it was re-read from every one of its characters (an 8000-character error
+# of them took 0.8 s on the event loop).
+_LOCATION_RE = re.compile(r"([A-Za-z0-9_\-./\[\]@]{1,260}\.(?:lua|js|html?))\s*:\s*(\d+)", re.IGNORECASE)
 _AT_LINE_RE = re.compile(r"\bat line (\d+)", re.IGNORECASE)
 
 
