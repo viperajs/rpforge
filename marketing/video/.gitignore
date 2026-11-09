@@ -1,0 +1,15 @@
+# Renders, audio and secrets stay out of git. Source only.
+out/
+assets/
+.env.local
+.env
+node_modules/
+public/shots/
+public/audio/
+public/sfx/
+*.mp4
+*.mp3
+*.wav
+*.log
+# Derived from scripts/highlight.mjs at render time.
+src/generated/
