@@ -69,26 +69,27 @@ export const Mistakes: React.FC<SceneProps> = ({ scene, format, shots }) => {
   const common = { file: P.file, imgW: shots.viewport.w, imgH: shots.viewport.h, box: L.shot, focusPad: 1.2 };
   // Zoom factor the Shot lands on, so the morph's type is set at the same size.
   const base = L.shot.w / shots.viewport.w;
-  const lineFocus = (r: Rect) => grow(r, 90, 170);
-  const zoomOf = (r: Rect) => Math.max(1, Math.min(L.shot.w / (1.2 * grow(r, 90, 170).w * base), (L.shot.h * 0.8) / (grow(r, 90, 170).h * base), 7));
-  const scaleOnScreen = base * zoomOf(P.gameLine);
-  const chipY = format === '9x16' ? L.shot.y + L.shot.h - 150 : L.shot.y + L.shot.h - 130;
+  // The word, with enough of its line around it to read: a steady ~2.5× push on every beat.
+  const lineFocus = (r: Rect) => grow(r, 330, 160);
+  const zoomOf = (r: Rect) => Math.max(1, Math.min(L.shot.w / (1.2 * lineFocus(r).w * base), (L.shot.h * 0.8) / (lineFocus(r).h * base), 7));
+  const scaleOnScreen = base * zoomOf(P.gtav);
+  const chipY = L.shot.y + 40;
 
   return (
     <AbsoluteFill>
       {beat === 0 && (
-        <Shot key="a" {...common} focus={lineFocus(P.gameLine)} zoom={push} tilt={{ x: 1.5, y: -2.5 }}>
+        <Shot key="a" {...common} focus={lineFocus(P.gtav)} zoom={push} tilt={{ x: 1.5, y: -2.5 }}>
           <Underline r={P.gtav} at={10} />
           <Morph r={P.gtav} at={Math.max(gta5At, 18)} font={P.textareaFont} scale={shots.scale} />
         </Shot>
       )}
       {beat === 1 && (
-        <Shot key="b" {...common} focus={lineFocus(P.ioLine)} zoom={push} tilt={{ x: 1.5, y: 2.5 }}>
+        <Shot key="b" {...common} focus={lineFocus(P.ioOpen)} zoom={push} tilt={{ x: 1.5, y: 2.5 }}>
           <Underline r={P.ioOpen} at={ioAt + 8} />
         </Shot>
       )}
       {beat === 2 && (
-        <Shot key="c" {...common} focus={lineFocus(P.inputLine)} zoom={push} tilt={{ x: 2, y: -2 }}>
+        <Shot key="c" {...common} focus={lineFocus(P.inputTag)} zoom={push} tilt={{ x: 2, y: -2 }}>
           <Underline r={P.inputTag} at={boxAt + 8} />
         </Shot>
       )}

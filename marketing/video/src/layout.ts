@@ -12,7 +12,7 @@ export const LAYOUT = {
     caption: { cy: 1392, size: 72, maxWidth: 960 },
     safe: { top: 220, bottom: 1500 },
     chipsY: 1190,
-    code: { x: 60, y: 300, w: 960, font: 25.5 },
+    code: { x: 50, y: 300, w: 980, font: 22 },
   },
   '16x9': {
     width: 1920,
@@ -22,7 +22,7 @@ export const LAYOUT = {
     caption: { cy: 905, size: 58, maxWidth: 1500 },
     safe: { top: 0, bottom: 1080 },
     chipsY: 740,
-    code: { x: 310, y: 90, w: 1300, font: 29 },
+    code: { x: 285, y: 80, w: 1350, font: 27 },
   },
 };
 

@@ -4,7 +4,7 @@
 
 export const FPS = 30;
 /** Breath between two lines, seconds. */
-export const GAP = 0.14;
+export const GAP = 0.1;
 /** The end card is on screen at least this long. */
 export const END_CARD_MIN = 2.5;
 

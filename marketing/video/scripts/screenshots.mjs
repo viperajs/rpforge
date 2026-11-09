@@ -136,8 +136,8 @@ async function captureViewport(browser, kind) {
     await page.getByLabel(`File ${i + 1} path`).fill(rows[i].name);
     await page.getByLabel(`File ${i + 1} contents`).fill(rows[i].content);
   }
-  const form = page.locator('form');
-  await form.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const toolSection = page.locator('section[aria-labelledby="checker-tool"]');
+  await toolSection.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.evaluate(() => window.scrollBy(0, -72));
   await page.waitForTimeout(250);
   const manifestBox = page.getByLabel('File 1 contents');

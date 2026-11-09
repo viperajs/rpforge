@@ -61,8 +61,10 @@ export const Jobs: React.FC<SceneProps> = ({ scene, format }) => {
                   background: highlight(i), borderRadius: 8, margin: `0 -${font * 0.5}px`, padding: `0 ${font * 0.5}px`,
                   borderLeft: RANK_LINES.includes(i) && frame >= rankAt ? `3px solid ${C.accent}` : '3px solid transparent',
                 }}>
-                  <span style={{ width: font * 1.8, color: C.faint, userSelect: 'none' }}>{String(i + 1).padStart(2, ' ')}</span>
-                  {line.length === 0 ? ' ' : line.map((t, j) => <span key={j} style={{ color: t.color ?? C.text }}>{t.c}</span>)}
+                  <span style={{ flexShrink: 0, width: font * 2.3, color: C.faint, userSelect: 'none', textAlign: 'right', paddingRight: font * 0.9, boxSizing: 'border-box' }}>{i + 1}</span>
+                  <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>
+                    {line.length === 0 ? ' ' : line.map((t, j) => <span key={j} style={{ color: t.color ?? C.text }}>{t.c}</span>)}
+                  </span>
                 </div>
               );
             })}

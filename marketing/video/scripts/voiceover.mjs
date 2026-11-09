@@ -83,7 +83,7 @@ function trimSilence(src, dst) {
 /** The whole video should land in 30–35 s. When the spoken lines run long,
  * every line is sped up by the same small factor (never more than 1.12×). */
 const TARGET_SECONDS = 33.8;
-const MAX_TEMPO = 1.15;
+const MAX_TEMPO = 1.17;
 
 /** Split one recording into N lines at the N-1 longest pauses. */
 function splitRecording(file, n) {
