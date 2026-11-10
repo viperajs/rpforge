@@ -842,6 +842,31 @@ class CheckCostTest(unittest.TestCase):
             took = time.perf_counter() - started
             self.assertLess(took, 3.0, f"{name} of {line!r}: {took:.1f} s")
 
+    def test_spaces_after_any_directive_are_read_once(self):
+        # Every reader of a one-value directive had the head pattern's two
+        # adjacent whitespace runs (see ManifestScanTest): the same file, by
+        # every directive a reader looks for.
+        import time
+        import readme_generator
+        import script_validator
+        import security_scan
+        for directive in ("fx_version", "game", "name", "provide", "files", "client_script", "dependency", "ui_page"):
+            manifest = self.MANIFEST + directive + " " * 60000 + "x\n"
+            started = time.perf_counter()
+            sc.check([{"name": "fxmanifest.lua", "content": manifest}, {"name": "c.lua", "content": ""}],
+                     all_names=["fxmanifest.lua", "c.lua"], resource_name="res")
+            security_scan.Manifest(manifest)
+            readme_generator._DEP_LINE_RE.findall(manifest)
+            script_validator._GAME_ANY_RE.search(manifest), script_validator._GAME_GTA5_RE.search(manifest)
+            self.assertLess(time.perf_counter() - started, 2.0, directive)
+        # and each still reads its value, with or without the call form
+        m = security_scan.Manifest("name   (  'shop' )\nprovides 'qb-shop'\n")
+        self.assertEqual((m.name, sorted(m.provides)), ("shop", ["qb-shop"]))
+        self.assertEqual(readme_generator._DEP_LINE_RE.findall("dependency ( 'ox_lib' )\ndependency'oxmysql'\n"), ["ox_lib", "oxmysql"])
+        self.assertEqual(script_validator._GAME_ANY_RE.search("game ( 'rdr3' )").group(1), "rdr3")
+        self.assertTrue(script_validator._GAME_GTA5_RE.search("game\t'gta5'"))
+        self.assertTrue(sc._FX_VERSION_RE.search("fx_version ( 'cerulean' )"))
+
 
 class ManifestScanTest(unittest.TestCase):
     """manifest_scan.directives finds what the one-regex readers found."""
@@ -870,6 +895,19 @@ class ManifestScanTest(unittest.TestCase):
 
     def test_not_mid_line_and_not_without_a_value(self):
         self.assertEqual(self.scan("local files = {}\nx = 1 files {'a'}\nfiles\n"), [])
+
+    def test_spaces_after_a_directive_are_read_once(self):
+        # `\\s*\\(?\\s*` let a run of spaces be split between its two halves in
+        # every way before giving up: 16,000 spaces after `files` took 1.2 s and
+        # four times that for twice as many, on every manifest reader. The
+        # checker takes a megabyte without an account. Found 2026-11-10.
+        import time
+        for value, expected in (("x", []), ("{ 'a' }", [("files", "{ 'a' }", 1)]), ("( 'a' )", [("files", "'a'", 1)])):
+            text = "files" + " " * 60000 + value + "\n"
+            started = time.perf_counter()
+            self.assertEqual(self.scan(text), expected)
+            self.assertLess(time.perf_counter() - started, 1.0, value)
+        self.assertEqual(self.scan("files\n\n(\n\n'a')\n"), [("files", "'a'", 1)])
 
 
 if __name__ == "__main__":
