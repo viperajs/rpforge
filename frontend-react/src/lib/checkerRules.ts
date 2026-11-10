@@ -50,6 +50,24 @@ export const CHECKER_RULES: CheckerRule[] = [
     text: 'The game only serves what files { } lists. The ui_page itself and every local script, stylesheet and image the page references have to be there, or the page loads blank.',
   },
   {
+    id: 'manifest-hidden-script',
+    severity: 'error',
+    title: 'A script entry hidden in fxmanifest.lua',
+    text: 'An entry that sits 80 or more spaces to the right of the rest of its line, or a script whose file or folder name starts with a dot. Neither shows up in an editor or a file browser, and FXServer loads both. The checker gives the line and the path, so you can open the file and decide.',
+  },
+  {
+    id: 'backdoor-remote-code',
+    severity: 'error',
+    title: 'Code downloaded at runtime and run',
+    text: 'Lua that compiles the response of PerformHttpRequest with load or loadstring, and JavaScript that passes what https.get, http.request or fetch brought back to eval or new Function. Whoever controls the address controls the server, which is how backdoors in leaked and tampered resources work. A request whose response is read as data (json.decode, a version number) is not reported.',
+  },
+  {
+    id: 'backdoor-hidden-loader',
+    severity: 'error',
+    title: 'load, eval or a web address hidden in encoded text',
+    text: 'The names a loader needs (load, loadstring, PerformHttpRequest, eval, Function, require) or a web address written as escape codes, built with string.char, split into pieces, or stored encoded (XOR, base64, hex, reversed) and decoded when the script starts. The checker decodes the name and says which one it is. Text it cannot decode is not reported.',
+  },
+  {
     id: 'lua-syntax-error',
     severity: 'error',
     title: 'Lua that does not compile',

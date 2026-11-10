@@ -196,6 +196,10 @@ export const CHECKER_FAQ: { q: string; a: string }[] = [
     a: 'That none of the rules on this page matched. It does not mean the script is correct or safe: logic bugs, exploitable events and anything a rule does not look for are not covered.',
   },
   {
+    q: 'Can it find a backdoor?',
+    a: 'It looks for three shapes: a script that downloads code and runs it (PerformHttpRequest with load, https.get with eval), the names load, eval or a web address hidden in escape codes or an encoded string, and a manifest entry pushed out of view or named like a hidden file. Heavier obfuscation and encrypted (Asset Escrow) files are not readable, so a clean result is not proof that a resource has none.',
+  },
+  {
     q: 'Which frameworks does it know?',
     a: 'QBCore, ESX and Qbox are detected from the manifest first and the code second, and standalone resources work too. The framework is shown with the result, and the framework-specific rules use it.',
   },

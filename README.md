@@ -33,8 +33,9 @@ Everything paid happens in one chat, **ScriptForge** (`/scriptforge`):
 And one thing that is free and needs no account:
 
 - **Script Checker** (`/fivem-script-checker`): paste files or upload a zip and get the
-  manifest, syntax and framework problems the deterministic checks find. No AI call, and
-  nothing you submit is stored.
+  manifest, syntax and framework problems the deterministic checks find, and three shapes
+  of a backdoor (downloaded code that is run, a loader hidden in encoded text, a hidden
+  manifest entry). No AI call, and nothing you submit is stored.
 
 **Billing.** Prepaid credit packs (10 credits for €4.99, 50 for €19.99) or a monthly plan of
 20–500 credits at €0.35–€0.31 a credit. Pack credits never expire; a plan's credits expire
@@ -136,7 +137,7 @@ re-run the fine-tune.
 | `frontend-react/` | Vite + React + TypeScript + Tailwind. English UI; Bulgarian requests are understood |
 | `ai/` | Prompts, the Prompt Builder spec, and the dataset → fine-tune → inference pipeline |
 | `companion/` | The FiveM resource that receives deploys |
-| `benchmarks/` | RP Forge against raw models on 32 tasks, scored by the verification pipeline |
+| `benchmarks/` | RP Forge against raw models on 35 tasks, scored by the verification pipeline |
 | `docs/` | Design specs, framework research with sources, the security rule catalogue |
 | `tools/` | The claim checker and the promo video pipeline |
 | `generated/` | Real generated resources, kept as samples |

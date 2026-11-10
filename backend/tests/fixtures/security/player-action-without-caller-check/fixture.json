@@ -1,0 +1,6 @@
+{
+  "rule": "player-action-without-caller-check",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "A staff bring and a police cuff that take the target's id from the client and never look at who is asking."
+}

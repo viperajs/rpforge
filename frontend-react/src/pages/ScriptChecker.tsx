@@ -223,8 +223,8 @@ export default function ScriptChecker() {
 
               {result.errors === 0 && result.warnings === 0 && (
                 <p className="text-sm text-muted">
-                  None of the rules below matched. That is all it means: the checks do not judge logic, security or
-                  anything they do not look for.
+                  None of the rules below matched. That is all it means: the checks do not judge logic, whether an
+                  event can be abused, or anything they do not look for.
                 </p>
               )}
             </div>
@@ -257,9 +257,10 @@ export default function ScriptChecker() {
             says so.
           </p>
           <p className="mt-4 text-muted leading-relaxed">
-            These are the same deterministic checks that run on every script RPForge generates, before it is
-            delivered. The paid pipeline adds more on top: security rules that trace what a client can send into
-            money and item handlers, the NUI message and callback contract, and a headless FXServer boot.
+            The manifest, compile and framework checks are the same deterministic ones that run on every script
+            RPForge generates, before it is delivered. The paid pipeline adds more on top: security rules that trace
+            what a client can send into money and item handlers, the NUI message and callback contract, and a
+            headless FXServer boot.
           </p>
         </section>
 
@@ -285,7 +286,7 @@ export default function ScriptChecker() {
           <ul className="mt-4 flex flex-col gap-2.5">
             {[
               'It does not run your code, so it cannot find logic bugs, wrong event names between client and server, or a database query that fails at runtime.',
-              'It does not judge security. An event that pays money for a client-sent amount is a real problem this page does not look for.',
+              'It does not judge how safe your events are. An event that pays money for a client-sent amount is a real problem this page does not look for; the backdoor rules look only for the three shapes listed above.',
               'It does not read images, sounds, fonts or anything but the code extensions listed above, and it does not open encrypted (Asset Escrow) resources.',
               'It does not keep anything. A result cannot be shared or reopened later.',
             ].map((t) => (

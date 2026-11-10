@@ -22,6 +22,7 @@ from prompt_builder_spec import (  # noqa: E402
     at_least, build_choice_system_prompt, build_system_prompt, build_user_message, classify_requests,
     classify_resource_type, ensure_output_format, framework_api_reference, nui_directions,
     plan_resource_type, with_type_line, WORKPLACE_HEADING, WORKPLACE_RULES,
+    PLAYER_ACTION_HEADING, PLAYER_ACTION_RULES,
 )
 
 
@@ -30,6 +31,30 @@ class ClassificationTest(unittest.TestCase):
         # The two cases named in the task.
         self.assertEqual(classify_resource_type("drug script"), ECONOMIC)
         self.assertEqual(classify_resource_type("custom hud"), DISPLAY_ONLY)
+
+    def test_the_script_pack_ideas_land_on_a_template_with_their_rules(self):
+        # The seven kinds of resource in the pack docs/script-pack-study.md reads.
+        for idea, expected in (
+            ("notification system with success, info, error and warning toasts and a sound", DISPLAY_ONLY),
+            ("notify resource other scripts call through an export", DISPLAY_ONLY),
+            ("notify script with four types", DISPLAY_ONLY),
+            ("admin report system: players open a report with /report, admins see the list, chat with the "
+             "player, teleport to them, bring, freeze and revive", UTILITY),
+            ("identity registration form: first name, last name, date of birth, sex and height when a new "
+             "character is created", UTILITY),
+            ("multicharacter: character selection screen with 5 slots, create and delete characters", UTILITY),
+            ("spawn selector with camera preview of each location and last position", UTILITY),
+            ("death screen with a respawn timer", UTILITY),
+            ("death screen with respawn timer and a call for medics button", JOB_GATED),
+            ("police job with handcuffs, drag, jail, fines, MDT, armory and garage", JOB_GATED),
+            ("handcuff and escort script for police", JOB_GATED),
+            ("ambulance job with death screen, bleedout timer, revive with medkit, hospital beds and invoices",
+             ECONOMIC),
+        ):
+            self.assertEqual(classify_resource_type(idea), expected, idea)
+        # a notify *resource* is a display; notifying somebody is not one by itself
+        self.assertEqual(classify_resource_type("notify the admins on discord when a player is banned"), UTILITY)
+        self.assertEqual(classify_resource_type("notify system that pays a reward"), ECONOMIC)
 
     def test_display_only(self):
         for idea in ("custom hud", "speedometer with fuel gauge", "a minimap overlay",
@@ -487,6 +512,63 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("For a phone or character selection: the records it keeps (messages, contacts, "
                       "characters) persist in the database", util)
         self.assertIn("never an id the client sends) before showing, changing or deleting it", util)
+
+    def test_economic_and_job_gated_spell_out_actions_on_another_player(self):
+        # Cuff, jail, bill, revive, a staff bring: in a pack of commercial
+        # police, ambulance and report resources every one of them was a
+        # server event that relayed whatever id the client sent, asking
+        # nothing of the sender (docs/script-pack-study.md) — any player could
+        # jail, bill, strip or revive anyone. Both templates carry the block.
+        for rtype in (ECONOMIC, JOB_GATED):
+            text = self._sys(rtype)
+            self.assertIn(PLAYER_ACTION_HEADING, text, rtype)
+            self.assertTrue(text.count(PLAYER_ACTION_RULES.strip()) == 1, rtype)
+            flat = " ".join(text.split())
+            for needle in ("the client sends the other player's server id and nothing else",
+                           "ONE server-side check every such handler reuses",
+                           "by the server's own coordinates",
+                           "a table the server alone writes",
+                           "never reports its own release",
+                           "never an amount, society or identifier the client sends",
+                           "survives a reconnect",
+                           "the death screen, the respawn and the distress call are every player's",
+                           "paid once per death"):
+                self.assertIn(needle, flat, (rtype, needle))
+            # after the workplace block, before the universal rules
+            self.assertLess(text.index(WORKPLACE_HEADING), text.index(PLAYER_ACTION_HEADING))
+            self.assertLess(text.index(PLAYER_ACTION_HEADING), text.index("RULES FOR EVERY TYPE"))
+        for other in (DISPLAY_ONLY, UTILITY):
+            self.assertNotIn(PLAYER_ACTION_HEADING, self._sys(other), other)
+        self.assertLessEqual(len(PLAYER_ACTION_RULES.split()), 260)
+
+    def test_utility_guards_staff_tools_characters_and_respawn(self):
+        # The same pack: a report tool whose bring, freeze and revive were
+        # open to every player and whose whole list went to every client; an
+        # identity form whose height check could never fail and whose names
+        # were longer than their column; a character picker that never
+        # compared the slot with the slot count.
+        util = " ".join(self._sys(UTILITY).split())
+        for needle in ("For a staff tool (reports, an admin menu): every action re-checks the caller's permission on the server",
+                       "never the menu being hidden",
+                       "sent to staff only, and each player gets their own",
+                       "a length limit and a per-player rate limit",
+                       "For character creation, selection or a spawn selector:",
+                       "the limits the database columns have",
+                       "checked against the player's slot count on every pick",
+                       "a starter pack is given once per character, recorded in the database",
+                       "never because the client asks",
+                       "For a death or respawn system:",
+                       "the server records who is down and since when"):
+            self.assertIn(needle, util, needle)
+
+    def test_display_only_describes_a_notification_resource(self):
+        display = " ".join(self._sys(DISPLAY_ONLY).split())
+        for needle in ("For a notification resource other scripts call:",
+                       "one client export and one client event with the same arguments",
+                       "no server.lua is needed",
+                       "each one gets its own id from a counter",
+                       "rendered as text, never HTML"):
+            self.assertIn(needle, display, needle)
 
     def test_job_gated_requires_a_server_side_check(self):
         job = self._sys(JOB_GATED)
