@@ -1,0 +1,13 @@
+{
+  "voice": "ElevenLabs — Liam (TX3LPaxmHKxFdv7VOQHJ), eleven_multilingual_v2, speed 1.12",
+  "duration": 15,
+  "tempo": 1.04,
+  "segments": [
+    { "from": 0.00,  "to": 1.42,  "at": 0.30,  "say": "RP Forge just leveled up!" },
+    { "from": 2.13,  "to": 4.12,  "at": 2.05,  "say": "New: a free FiveM script checker." },
+    { "from": 4.90,  "to": 7.22,  "at": 4.05,  "say": "Paste your code, catch errors in seconds." },
+    { "from": 8.07,  "to": 9.64,  "at": 6.60,  "say": "Job scripts? Way stronger." },
+    { "from": 13.41, "to": 15.72, "at": 9.08,  "say": "All backed by twenty-four hundred automated tests." },
+    { "from": 16.19, "to": 19.42, "at": 11.62, "say": "And Black Friday is coming, with bonus credits on every pack!" }
+  ]
+}

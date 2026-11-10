@@ -25,14 +25,17 @@ const CHROME = ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
                 '/opt/pw-browsers/chromium/chrome-linux/chrome']
                .find(p => fs.existsSync(p));
 const FF = path.join(__dirname, 'bin', 'ffmpeg');
+// 180° shutter: the sub-frames of one frame span half of its duration.
+const SHUTTER = 0.5;
 
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1] ?? ''; };
 const still = flag('--still');
+const blurArg = flag('--blur');
 const noAudio = args.includes('--no-audio') && args.splice(args.indexOf('--no-audio'), 1);
 const [scenePath, out] = args;
 if (!scenePath || !out) {
-  console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio]');
+  console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio] [--blur <N>]');
   process.exit(1);
 }
 if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirname}/setup.sh`); process.exit(1); }
@@ -66,25 +69,35 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
 
   const { fps, duration } = scene;
   const total = Math.round(duration * fps);
+  // Motion blur: each frame is the average of N renders spread over the time
+  // the shutter is open (SCENE.blur or --blur N; 1 = none, as before).
+  const sub = Math.max(1, Math.round(Number(blurArg ?? scene.blur ?? 1)));
   const ffArgs = ['-y', '-hide_banner', '-loglevel', 'error',
-    '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
+    '-f', 'image2pipe', '-framerate', String(fps * sub), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
   if (sfx && !noAudio) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
-    fs.writeFileSync(wav, synth(sfx, duration));
+    fs.writeFileSync(wav, synth(sfx, duration, { baseDir: path.dirname(path.resolve(scenePath)) }));
     ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
   }
+  if (sub > 1) ffArgs.push('-vf',
+    `tmix=frames=${sub},select='eq(mod(n\,${sub})\,${sub - 1})',setpts=N/(${fps}*TB)`);
   ffArgs.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
     '-r', String(fps), '-movflags', '+faststart', '-shortest', out);
   const ff = spawn(FF, ffArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
   const ffDone = new Promise((res, rej) => ff.on('close', c => (c ? rej(new Error('ffmpeg ' + c)) : res())));
 
   const t0 = Date.now();
+  // optimizeForSpeed: the same pixels in a PNG that is compressed less — the
+  // screenshot is most of a frame's cost, and ffmpeg re-encodes it anyway.
+  const cdp = await page.context().newCDPSession(page);
   for (let i = 0; i < total; i++) {
-    await page.evaluate(t => window.render(t), i / fps);
-    const buf = await page.screenshot({ type: 'png' });
-    if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
+    for (let k = 0; k < sub; k++) {
+      await page.evaluate(t => window.render(t), (i + k / sub * SHUTTER) / fps);
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+      if (!ff.stdin.write(Buffer.from(shot.data, 'base64'))) await new Promise(r => ff.stdin.once('drain', r));
+    }
     if (i % fps === 0) process.stdout.write(`\r${i}/${total} кадъра`);
   }
   ff.stdin.end();

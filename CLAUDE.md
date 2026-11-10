@@ -124,7 +124,20 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `frames.js` renders a
+  scene (`scenes/*.html`, a pure `render(t)`) frame by frame; `SCENE.blur = N`
+  averages N sub-frames per frame (motion blur). `voice.js <folder>` cuts one
+  recorded take (`take.mp3` + per-character times in `take.json`) to a scene's
+  timeline by `cut.json` and writes `vo.wav` + `vo.js` (`window.VO`: word and
+  character times, loudness), which the scene reads for its cuts, captions and
+  mouth shapes; in `window.SFX`, `{k:'voice'}` mixes it in with everything
+  else ducked under it, `{k:'music'}` is a synthesised bed and `{k:'mix'}`
+  the cues' level (`sfx.js`; scenes without them sound byte for byte as
+  before). `scenes/whatsnew.html` → `promo/rpforge-whats-new.mp4` (Script
+  Checker, job scripts, test count, Black Friday): its on-screen findings are
+  `script_checker.check()`'s output for the code shown, its test count the
+  number of test functions in both suites, its bonus and dates
+  `pricing.BLACK_FRIDAY_*` — re-render it when any of those change.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.
