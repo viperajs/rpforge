@@ -53,6 +53,9 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
   // по-късните кадри излизат с резервния. Затова зареждаме всички изрично.
   await page.evaluate(() => Promise.all([...document.fonts].map(f => f.load())));
   await page.evaluate(() => document.fonts.ready);
+  // An image is decoded when it is first painted, so without this the first
+  // frames that show a logo can be drawn without it.
+  await page.evaluate(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
   const scene = await page.evaluate(() => window.SCENE);
   await page.setViewportSize({ width: scene.width, height: scene.height });
   const missing = await page.evaluate(() =>

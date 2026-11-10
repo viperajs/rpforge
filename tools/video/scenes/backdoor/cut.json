@@ -1,0 +1,12 @@
+{
+  "voice": "ElevenLabs — Liam (TX3LPaxmHKxFdv7VOQHJ), eleven_multilingual_v2, speed 1.12",
+  "duration": 15,
+  "tempo": 1.0,
+  "segments": [
+    { "from": 0.00,  "to": 2.00,  "at": 0.25,  "say": "Is your FiveM script hiding a backdoor?" },
+    { "from": 2.76,  "to": 5.09,  "at": 2.75,  "say": "We scanned a real script pack, and found two." },
+    { "from": 5.69,  "to": 7.40,  "at": 5.70,  "say": "Now the free Script Checker catches them." },
+    { "from": 7.93,  "to": 11.82, "at": 8.10,  "say": "Plus: new build rules for cuffs, jail, fines and revives." },
+    { "from": 12.66, "to": 14.24, "at": 12.55, "say": "Check your scripts. It's free!" }
+  ]
+}

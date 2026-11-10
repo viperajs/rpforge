@@ -1,0 +1,612 @@
+<!doctype html>
+<!--
+  RP Forge — "Is your script hiding a backdoor?", 15 s, 1080x1920, rendered
+  frame by frame by ../frames.js (see promo.html for the frame-by-frame
+  contract). Same presenter as whatsnew.html: the shared code is kit.js, the
+  voice is backdoor/vo.wav and every cut, caption word and mouth shape is read
+  off backdoor/vo.js (../voice.js writes both from backdoor/cut.json).
+
+  Timeline (seconds; cuts on the music's 120 bpm eighth-note grid):
+    0.00–2.50   HOOK     "IS YOUR FiveM SCRIPT HIDING A BACKDOOR?" over a wall
+                         of code with one line that is not like the others
+    2.50–5.50   SCAN     seven resources scanned, two flagged
+    5.50–8.00   CHECKER  the free Script Checker: 3 new backdoor checks
+    8.00–12.25  RULES    new build rules: cuffs, jail, fines, revives and more
+    12.25–15.00 END      CHECK YOUR SCRIPTS — IT'S FREE, rpforge.co
+
+  What it claims comes from docs/script-pack-study.md (feature/script-pack-study):
+  a pack of seven resources with two backdoors (a server.lua line 389, an
+  fxmanifest.lua line 23) and a hidden file in node_modules; three new Script
+  Checker rules that catch them; new planner and build rules for cuffs, jail,
+  fines, revives, admin tools, characters and spawn, death, notifications; a
+  verifier rule for an action on another player whose sender is not checked;
+  2,176 + 285 = 2,461 tests. No resource of the pack is named, and no rule id
+  or message is shown: the scene was built before that branch could be read.
+  DO NOT POST IT before those rules are live on the site.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0;display:none}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#fb923c 0%,#f97316 40%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.w{display:inline-block;opacity:0;will-change:transform}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:28px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+canvas{position:absolute;left:0;top:0}
+
+/* ---------- background ---------- */
+#bg{inset:0;background:#07070b}
+.glow{width:1700px;height:1700px;left:-310px;top:60px;border-radius:50%}
+#glowO{background:radial-gradient(circle,rgba(249,115,22,.2) 0%,rgba(239,68,68,.06) 38%,transparent 65%)}
+#glowR{background:radial-gradient(circle,rgba(239,68,68,.24) 0%,rgba(239,68,68,.05) 40%,transparent 65%)}
+#glowG{background:radial-gradient(circle,rgba(34,197,94,.17) 0%,rgba(34,197,94,.04) 40%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(70% 50% at 50% 42%,#000 0%,transparent 100%)}
+
+/* ---------- chrome ---------- */
+#chrome{left:60px;right:60px;top:88px}
+#chrome .row{display:flex;align-items:center;gap:14px;font-family:Outfit;font-weight:900;font-size:34px;letter-spacing:.01em}
+#chrome img{width:76px;height:38px}
+#chrome .tag{margin-left:auto;font-size:22px;letter-spacing:.2em;color:#a1a1aa;font-weight:800}
+#segs{display:flex;gap:10px;margin-top:18px}
+.seg{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+.seg i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#fb923c,#ef4444);transform-origin:0 50%}
+
+/* ---------- HOOK ---------- */
+#wall{left:0;right:0;top:0;padding:30px 44px;font-family:"JetBrains Mono",monospace;font-size:27px;line-height:46px;color:#34344a;white-space:pre}
+#wall div{height:46px}
+#hid{left:0;right:0;top:996px;height:62px;display:flex;align-items:center;padding:0 44px;font-family:"JetBrains Mono",monospace;font-size:30px;font-weight:600;
+  white-space:pre;color:#fecaca;background:linear-gradient(90deg,rgba(239,68,68,.5),rgba(239,68,68,.16));border-top:2px solid #ef4444;border-bottom:2px solid #ef4444;
+  box-shadow:0 0 80px rgba(239,68,68,.55)}
+#hT{left:64px;top:214px}
+#hT .l{font-size:128px;white-space:nowrap}
+#hBack{font-size:158px;color:#ef4444;margin-top:8px;position:relative;white-space:nowrap;transform-origin:0 60%}
+#hBack span{position:absolute;left:0;top:0}
+#hBack .m{position:relative;color:#fff;text-shadow:0 0 60px rgba(239,68,68,.9)}
+
+/* ---------- SCAN ---------- */
+#sT{left:70px;top:186px;font-size:97px;white-space:nowrap}
+#sT .n{color:#fb923c}
+#packs{left:60px;top:338px;width:960px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pk{position:relative;height:136px;border-radius:26px;display:flex;align-items:center;gap:20px;padding:0 22px;overflow:hidden;background:#0d0d13;border:2px solid rgba(255,255,255,.08)}
+.pk .ic{width:80px;height:80px;border-radius:20px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.05)}
+.pk .ic svg{width:44px;height:44px;fill:none;stroke:#a1a1aa;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.pk .bars{flex:1;min-width:0}
+.pk .bars i{display:block;height:16px;border-radius:8px;background:rgba(255,255,255,.14)}
+.pk .bars i+i{margin-top:14px;height:12px;background:rgba(255,255,255,.07)}
+.pk .loc{display:none;font-family:"JetBrains Mono",monospace;font-size:25px;font-weight:600;color:#fecaca;margin-top:12px;white-space:nowrap}
+.pk .st{position:absolute;right:16px;top:14px;font-family:Outfit;font-weight:900;font-size:20px;letter-spacing:.1em;border-radius:9px;padding:5px 11px;white-space:nowrap;transform-origin:100% 50%}
+.pk .bars{padding-right:0}
+.pk.flag .bars i{max-width:120px}
+#pkCount{background:transparent;border:2px dashed rgba(255,255,255,.14);justify-content:center;font-family:Outfit;font-weight:900;font-size:44px;color:#a1a1aa;gap:14px}
+#pkCount b{color:#f0f0f5;font-size:70px}
+#sBeam{left:60px;width:960px;height:160px;top:0;background:linear-gradient(180deg,transparent 0%,rgba(239,68,68,.0) 10%,rgba(239,68,68,.2) 96%,#fca5a5 97.5%,#fff 100%);pointer-events:none}
+#sRes{left:60px;top:954px;width:960px;height:190px;border-radius:30px;display:flex;align-items:center;gap:30px;padding:0 40px;
+  background:linear-gradient(135deg,rgba(239,68,68,.22),#0d0d13 75%);border:3px solid rgba(239,68,68,.65);box-shadow:0 0 90px rgba(239,68,68,.35);transform-origin:50% 50%}
+#sRes .two{font-family:Outfit;font-weight:900;font-size:210px;line-height:1;color:#ef4444;text-shadow:0 0 60px rgba(239,68,68,.7)}
+#sRes .tx{font-family:Outfit;font-weight:900;font-size:66px;line-height:1}
+#sRes .tx small{display:block;font-family:Inter;font-weight:600;font-size:30px;color:#a1a1aa;margin-top:14px;letter-spacing:0}
+
+/* ---------- CHECKER ---------- */
+#cEye{left:74px;top:190px;font-family:Outfit;font-weight:800;font-size:44px;letter-spacing:.22em;color:#a1a1aa}
+#cFree{left:66px;top:236px;font-size:196px;transform-origin:0 60%}
+#cName{left:70px;top:420px;font-size:104px;white-space:nowrap;line-height:.96}
+#shield{left:690px;top:206px;width:320px;height:380px;transform-origin:50% 55%}
+#cThree{left:60px;top:636px;width:960px;display:flex;align-items:center;gap:26px}
+#cThree .n{font-family:Outfit;font-weight:900;font-size:190px;line-height:.9}
+#cThree .tx{font-family:Outfit;font-weight:900;font-size:64px;line-height:.98;letter-spacing:-.02em;white-space:nowrap}
+#cThree .pips{margin-left:auto;display:flex;gap:12px}
+#cThree .pips svg{width:74px;height:86px}
+#caught{left:60px;top:828px;width:960px}
+.cr{position:relative;height:100px;border-radius:22px;margin-bottom:14px;display:flex;align-items:center;gap:20px;padding:0 20px;overflow:hidden}
+.cr .ic{width:60px;height:60px;border-radius:16px;flex:none;display:flex;align-items:center;justify-content:center}
+.cr .ic svg{width:34px;height:34px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.cr .tx{font-family:"JetBrains Mono",monospace;font-size:32px;font-weight:600;white-space:nowrap}
+.cr .st{margin-left:auto;font-family:Outfit;font-weight:900;font-size:26px;letter-spacing:.1em;border-radius:10px;padding:6px 14px}
+
+/* ---------- RULES ---------- */
+.badge{background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:18px;padding:8px 30px 10px;font-family:Outfit;font-weight:900;font-size:60px;
+  letter-spacing:.06em;box-shadow:0 0 60px rgba(239,68,68,.55);transform-origin:20% 50%}
+#rBadge{left:70px;top:184px}
+#rT1{left:70px;top:286px;font-size:132px;white-space:nowrap}
+#rT2{left:64px;top:404px;font-size:200px;transform-origin:0 60%}
+#rStrap{left:70px;top:604px;display:flex;align-items:center;gap:16px;font-family:Outfit;font-weight:800;font-size:38px;white-space:nowrap}
+#rStrap i{width:46px;height:46px;border-radius:50%;background:rgba(34,197,94,.18);display:flex;align-items:center;justify-content:center;flex:none}
+#rStrap span{color:#a1a1aa}
+#tiles{left:60px;top:680px;width:960px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.tile{position:relative;height:106px;border-radius:24px;display:flex;align-items:center;gap:20px;padding:0 20px;overflow:hidden}
+.tile .ic{width:68px;height:68px;border-radius:18px;flex:none;display:flex;align-items:center;justify-content:center}
+.tile .ic svg{width:40px;height:40px;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tile .tt{font-family:Outfit;font-weight:800;font-size:38px;line-height:1.05;white-space:nowrap}
+.tile .ck{position:absolute;left:68px;top:8px;width:32px;height:32px;border-radius:50%;background:#22c55e;display:flex;align-items:center;justify-content:center;border:3px solid #0d0d13;box-sizing:content-box}
+.tile .ck svg{width:20px;height:20px}
+.tile .sw{position:absolute;top:0;bottom:0;width:160px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-20deg)}
+
+/* ---------- END ---------- */
+#eT{left:0;right:0;top:236px;text-align:center}
+#eT .l{font-size:150px;white-space:nowrap}
+#eFree{font-size:184px;margin-top:10px;transform-origin:50% 60%}
+#cta{top:800px}
+#cta span.pill{display:inline-flex;align-items:center;gap:22px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:30px;padding:22px 54px 24px 42px;
+  font-family:Outfit;font-weight:900;font-size:78px;letter-spacing:-.01em;box-shadow:0 20px 90px rgba(249,115,22,.55)}
+#cta img{width:120px;height:60px;filter:brightness(0) invert(1)}
+#ePath{top:944px;font-size:36px;font-weight:600;color:#fdba74}
+#eChips{left:0;right:0;top:1030px;display:flex;justify-content:center;gap:16px}
+.chip{display:inline-flex;align-items:center;gap:12px;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);border-radius:999px;padding:9px 24px 9px 12px;
+  font-family:Outfit;font-weight:800;font-size:32px;letter-spacing:.03em;white-space:nowrap}
+.chip i{width:38px;height:38px;border-radius:50%;background:rgba(34,197,94,.18);display:flex;align-items:center;justify-content:center}
+
+/* ---------- character + speech ---------- */
+#bot{left:0;top:0;overflow:visible;transform-origin:0 0}
+.bub{position:absolute;display:none;background:#f6f3ee;color:#0d0d13;border-radius:34px;padding:22px 32px 26px;font-family:Outfit;font-weight:800;font-size:46px;
+  line-height:1.16;white-space:nowrap;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.bub .tail{position:absolute;width:38px;height:38px;background:#f6f3ee;border-radius:8px;transform:rotate(45deg)}
+.bub span{display:inline-block;color:#c9c2b8;margin-right:.26em;transform-origin:50% 80%}
+.bub .line{display:block;height:54px}
+
+/* ---------- overlays ---------- */
+#wipe{inset:0;overflow:hidden;pointer-events:none}
+#wipe div{position:absolute;left:-400px;width:1900px;height:2900px;top:-490px}
+#flash{inset:0;pointer-events:none;opacity:0;mix-blend-mode:screen}
+#vig{inset:0;pointer-events:none;background:radial-gradient(75% 60% at 50% 45%,transparent 55%,rgba(0,0,0,.5) 100%)}
+</style>
+
+<div class="abs" id="world" style="inset:0">
+  <div class="abs" id="bg">
+    <div class="abs glow" id="glowO"></div><div class="abs glow" id="glowR"></div><div class="abs glow" id="glowG"></div>
+    <div class="abs" id="grid"></div>
+  </div>
+  <canvas id="fxA" width="1080" height="1920"></canvas>
+
+  <!-- ============================ HOOK ============================ -->
+  <div class="scene" id="hook">
+    <div class="abs" id="wall"></div>
+    <div class="abs" id="hid"></div>
+    <div class="abs" id="hT">
+      <div class="display l"><span class="w" data-w="0" data-fx="rise">IS</span> <span class="w" data-w="1" data-fx="rise">YOUR</span></div>
+      <div class="display l"><span class="w" data-w="2" data-fx="rise">FiveM</span> <span class="w" data-w="4" data-fx="rise">SCRIPT</span></div>
+      <div class="display l"><span class="w" data-w="5" data-fx="rise">HIDING</span> <span class="w" data-w="6" data-fx="rise">A</span></div>
+      <div class="display" id="hBack"><span class="r" style="color:#ef4444">BACKDOOR?</span><span class="c" style="color:#22d3ee">BACKDOOR?</span><span class="m">BACKDOOR?</span></div>
+    </div>
+  </div>
+
+  <!-- ============================ SCAN ============================ -->
+  <div class="scene" id="scan">
+    <div class="abs display" id="sT"><span class="w n" data-w="9" data-fx="slam">7</span> <span class="w" data-w="9" data-d="0.1" data-fx="rise">SCRIPTS</span> <span class="w" data-w="9" data-d="0.2" data-fx="rise">SCANNED</span></div>
+    <div class="abs" id="packs"></div>
+    <div class="abs" style="left:0;top:338px;width:1080px;height:596px;overflow:hidden;pointer-events:none"><div class="abs" id="sBeam"></div></div>
+    <div class="abs" id="sRes"><div class="two">2</div><div class="tx">BACKDOORS<br>FOUND<small>in one real script pack</small></div></div>
+  </div>
+
+  <!-- ============================ CHECKER ============================ -->
+  <div class="scene" id="checker">
+    <div class="abs" id="cEye"><span class="w" data-w="17" data-fx="rise">NOW</span> <span class="w" data-w="18" data-fx="rise">IN THE</span></div>
+    <div class="abs display"><span class="w grad abs" id="cFree" data-w="19" data-fx="slam">FREE</span></div>
+    <div class="abs display" id="cName"><span class="w" data-w="20" data-fx="rise">SCRIPT</span><br><span class="w" data-w="21" data-fx="rise">CHECKER</span></div>
+    <svg class="abs" id="shield" viewBox="0 0 320 380">
+      <defs><linearGradient id="shG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs>
+      <path d="M160 14 L296 62 V180 C296 270 240 330 160 364 C80 330 24 270 24 180 V62 Z" fill="url(#shG)"/>
+      <path d="M160 46 L266 84 V180 C266 250 222 300 160 330 C98 300 54 250 54 180 V84 Z" fill="#0d0d13"/>
+      <path id="shCheck" d="M104 186 L146 228 L222 142" fill="none" stroke="#4ade80" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="100"/>
+    </svg>
+    <div class="abs" id="cThree"><div class="n grad">3</div><div class="tx">NEW BACKDOOR<br>CHECKS</div><div class="pips"></div></div>
+    <div class="abs" id="caught"></div>
+  </div>
+
+  <!-- ============================ RULES ============================ -->
+  <div class="scene" id="rules">
+    <div class="abs" id="rBadge"><span class="w badge" data-w="24" data-fx="stamp">PLUS</span></div>
+    <div class="abs display" id="rT1"><span class="w" data-w="25" data-fx="rise">NEW</span> <span class="w" data-w="26" data-fx="rise">BUILD</span></div>
+    <div class="abs display"><span class="w grad abs" id="rT2" data-w="27" data-fx="slam">RULES</span></div>
+    <div class="abs w" id="rStrap" data-w="28" data-fx="rise"><i></i>Who sent it? <span>Checked on the server.</span></div>
+    <div class="abs" id="tiles"></div>
+  </div>
+
+  <!-- ============================ END ============================ -->
+  <div class="scene" id="end">
+    <div class="abs" id="eT">
+      <div class="display l"><span class="w" data-w="34" data-fx="rise">CHECK</span> <span class="w" data-w="35" data-fx="rise">YOUR</span></div>
+      <div class="display l"><span class="w" data-w="36" data-fx="rise">SCRIPTS</span></div>
+      <div class="display"><span class="w grad" id="eFree" data-w="37" data-fx="slam">IT’S FREE</span></div>
+    </div>
+    <div class="abs center" id="cta"><span class="pill" id="ctaIn"><img src="../../../promo/logo/mark.png">rpforge.co</span></div>
+    <div class="abs center mono" id="ePath">/fivem-script-checker</div>
+    <div class="abs" id="eChips"></div>
+  </div>
+
+  <svg class="abs" id="bot" width="400" height="480" viewBox="0 0 400 480">
+    <defs>
+      <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#ece7e0"/><stop offset="1" stop-color="#aaa198"/></linearGradient>
+      <linearGradient id="shellH" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9c1b7"/></linearGradient>
+      <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#ef4444"/></linearGradient>
+      <radialGradient id="visorG" cx=".5" cy=".25" r=".95"><stop offset="0" stop-color="#20202c"/><stop offset="1" stop-color="#050508"/></radialGradient>
+      <linearGradient id="hamG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4d4d8"/><stop offset="1" stop-color="#52525b"/></linearGradient>
+      <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="soft" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="10"/></filter>
+    </defs>
+    <ellipse id="bShadow" cx="200" cy="476" rx="120" ry="16" fill="#f97316" opacity=".3" filter="url(#soft)"/>
+    <g id="bAll">
+      <g id="bThr"><path d="M168 400 Q200 486 232 400 Z" fill="url(#hot)" filter="url(#glow)"/><path d="M184 400 Q200 446 216 400 Z" fill="#fff7ed"/></g>
+      <g id="bBody">
+        <path d="M134 298 Q200 280 266 298 L254 392 Q200 418 146 392 Z" fill="url(#shell)"/>
+        <rect x="172" y="320" width="56" height="46" rx="14" fill="#0d0d13"/>
+        <path d="M190 332 l14 11 l-14 11" stroke="url(#hot)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="bHead">
+        <g id="bAnt"><path d="M200 66 L200 30" stroke="#aaa198" stroke-width="9" stroke-linecap="round"/><circle id="bEmber" cx="200" cy="20" r="14" fill="url(#hot)" filter="url(#glow)"/></g>
+        <rect x="32" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="334" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="54" y="58" width="292" height="228" rx="80" fill="url(#shell)"/>
+        <rect x="82" y="90" width="236" height="164" rx="56" fill="url(#visorG)" stroke="rgba(0,0,0,.4)" stroke-width="3"/>
+        <path d="M108 114 Q150 96 204 98 L176 118 Q138 118 114 132 Z" fill="rgba(255,255,255,.08)"/>
+        <g id="bFace" filter="url(#glow)">
+          <g id="eyeL"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <g id="eyeR"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <path id="bMouth" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+      </g>
+      <g id="handL">
+        <circle cx="16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/>
+      </g>
+      <g id="handR">
+        <g id="lens"><rect x="-8" y="-120" width="16" height="112" rx="8" fill="#3f3f46"/><circle cx="0" cy="-170" r="58" fill="rgba(125,211,252,.16)" stroke="#e4e4e7" stroke-width="13"/>
+          <path d="M-30 -196 Q-8 -214 20 -206" stroke="rgba(255,255,255,.55)" stroke-width="7" fill="none" stroke-linecap="round"/></g>
+        <circle cx="-16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/>
+      </g>
+    </g>
+  </svg>
+  <div id="bubs"></div>
+  <canvas id="fxB" width="1080" height="1920"></canvas>
+</div>
+
+<div class="abs" id="chrome">
+  <div class="row"><img src="../../../promo/logo/mark.png">RP FORGE<span class="tag">SECURITY UPDATE</span></div>
+  <div id="segs"><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div></div>
+</div>
+<div class="abs" id="wipe"><div style="background:#ef4444"></div><div style="background:#7f1d1d"></div></div>
+<div class="abs" id="flash"></div>
+<div class="abs" id="vig"></div>
+
+<script src="lib.js"></script>
+<script src="backdoor/vo.js"></script>
+<script src="kit.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 15, fps: 30, blur: 8 };
+
+// ---------- the voice: every time below hangs off these (wt = a word's start) ----------
+// 0 Is 1 your 2 Five 3 M 4 script 5 hiding 6 a 7 backdoor? | 8 We 9 scanned 10 a 11 real 12 script 13 pack, 14 and 15 found 16 two.
+// 17 Now 18 the 19 free 20 Script 21 Checker 22 catches 23 them. | 24 Plus: 25 new 26 build 27 rules 28 for 29 cuffs, 30 jail, 31 fines 32 and 33 revives.
+// 34 Check 35 your 36 scripts. 37 It's 38 free!
+const CUT = { scan: 2.5, checker: 5.5, rules: 8.0, end: 12.25, stop: 15 };
+const HIDE = wt(5), BACK = wt(7);                  // the odd line lights up, then the word lands
+const SCAN_A = wt(9) + .18, SCAN_B = wt(13) + .3, FOUND = wt(15), TWO = wt(16);
+const CATCH = wt(22), THEM = wt(23);
+const ITEMS = [wt(29), wt(30), wt(31), wt(33)], MORE = wt(33) + .32;
+const FREE = wt(37);
+
+// ============================ build the static parts ============================
+const CHECK = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const GREEN = CHECK.replace('#fff', '#4ade80');
+
+// A wall of ordinary server code; the highlighted line is drawn separately, as noise, because
+// what a backdoor looks like is not the point — that one line does not belong is.
+const WALL = [
+  "local QBCore = exports['qb-core']:GetCoreObject()", '', "RegisterNetEvent('police:server:cuff', function(target)",
+  '    local src = source', '    local Player = QBCore.Functions.GetPlayer(src)', '    if not Player then return end',
+  "    if Player.PlayerData.job.name ~= 'police' then return end", '    local Target = QBCore.Functions.GetPlayer(target)',
+  '    if not Target then return end', "    TriggerClientEvent('police:client:cuffed', target, src)", 'end)', '',
+  "QBCore.Functions.CreateCallback('police:server:getFines', function(source, cb)", '    local Player = QBCore.Functions.GetPlayer(source)',
+  "    local rows = MySQL.query.await('SELECT * FROM fines WHERE citizenid = ?', {", '        Player.PlayerData.citizenid', '    })', '    cb(rows)', 'end)', '',
+  "RegisterNetEvent('police:server:jail', function(target, minutes)", '    local src = source', '    minutes = math.floor(tonumber(minutes) or 0)',
+  '    if minutes < 1 or minutes > Config.MaxJail then return end', '    local Target = QBCore.Functions.GetPlayer(target)', '    if not Target then return end',
+  "    Target.Functions.SetMetaData('injail', minutes)", "    TriggerClientEvent('police:client:sendToJail', target, minutes)", 'end)', '',
+  'local function nearby(src, target, max)', '    local a = GetEntityCoords(GetPlayerPed(src))', '    local b = GetEntityCoords(GetPlayerPed(target))',
+  '    return #(a - b) <= (max or 3.0)', 'end', '', "AddEventHandler('playerDropped', function()", '    local src = source', '    cuffed[src] = nil', 'end)',
+];
+$('wall').innerHTML = WALL.map(s => `<div>${esc(s) || ' '}</div>`).join('');
+const NOISE = '0123456789abcdef_$%#@!?<>{}[]/\\|=+*';
+const noiseLine = t => { let s = ''; const k = Math.floor(t * 18);
+  for (let i = 0; i < 56; i++) s += hash(i * 3.7 + k * 1.3) < .12 ? ' ' : NOISE[Math.floor(hash(i * 7.1 + k * 2.9 + 5) * NOISE.length)]; return s; };
+
+// The seven resources of the pack, unnamed on purpose; two of them are flagged.
+const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+const FLAGGED = { 1: 'server.lua : 389', 5: 'fxmanifest.lua : 23' };
+$('packs').innerHTML = Array.from({ length: 7 }, (_, i) =>
+  `<div class="pk"><div class="ic">${FOLDER}</div><div class="bars"><i style="width:${[78, 62, 84, 70, 58, 80, 66][i]}%"></i><i style="width:${[46, 58, 40, 52, 44, 50, 38][i]}%"></i>` +
+  `<div class="loc">${FLAGGED[i] || ''}</div></div><div class="st"></div></div>`).join('') + '<div class="pk" id="pkCount"><b id="pkN">0</b>/ 7</div>';
+const PK = [...document.querySelectorAll('.pk')].slice(0, 7).map((el, i) => ({ el, ic: el.querySelector('.ic'), svg: el.querySelector('svg'),
+  bars: [...el.querySelectorAll('.bars i')], loc: el.querySelector('.loc'), st: el.querySelector('.st'), bad: i in FLAGGED,
+  // the beam reaches a card when it is half-way down its row
+  t: lerp(SCAN_A, SCAN_B, (Math.floor(i / 2) * 152 + 68) / 596) }));
+
+const SHIELD = on => `<svg viewBox="0 0 74 86"><path d="M37 4 L68 15 V42 C68 62 55 75 37 82 C19 75 6 62 6 42 V15 Z" fill="${on ? '#22c55e' : 'none'}" stroke="${on ? '#22c55e' : 'rgba(255,255,255,.2)'}" stroke-width="5"/>` +
+  (on ? '<path d="M24 43 L34 53 L52 33" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>' : '') + '</svg>';
+const CAUGHT = ['server.lua : 389', 'fxmanifest.lua : 23', 'node_modules / hidden file'];
+$('caught').innerHTML = CAUGHT.map(s => `<div class="cr"><div class="ic"></div><div class="tx">${s}</div><div class="st"></div></div>`).join('');
+const CR = [...document.querySelectorAll('.cr')].map(el => ({ el, ic: el.querySelector('.ic'), tx: el.querySelector('.tx'), st: el.querySelector('.st') }));
+const WARN = '<svg viewBox="0 0 24 24"><path d="M12 4 L21.5 20 H2.5 Z"/><path d="M12 10v4.5M12 17.6v.2"/></svg>';
+
+$('rStrap').querySelector('i').innerHTML = GREEN;
+const TILES = [
+  ['Handcuffs', '<circle cx="7" cy="14" r="4.5"/><circle cx="17" cy="14" r="4.5"/><path d="M10 10.5c1-1.6 3-1.6 4 0M7 9.5V6M17 9.5V6"/>'],
+  ['Jail', '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 4v16M12 4v16M16 4v16"/>'],
+  ['Fines', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12h5M9.5 15.5h3"/>'],
+  ['Revive', '<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.4 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/><path d="M7 12.5h2.6l1.4-2.6 2 5 1.4-2.4H17"/>'],
+  ['Admin tools', '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M12 8.5l1.1 2.3 2.5.3-1.8 1.8.4 2.5-2.2-1.2-2.2 1.2.4-2.5-1.8-1.8 2.5-.3z"/>'],
+  ['Characters & spawn', '<circle cx="12" cy="8.5" r="3.7"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>'],
+  ['Death screen', '<path d="M5 11a7 7 0 0 1 14 0c0 2.3-1 3.8-2.5 4.800V19h-9v-3.200C6 14.8 5 13.3 5 11z"/><circle cx="9.3" cy="11.3" r="1.5"/><circle cx="14.7" cy="11.3" r="1.5"/><path d="M10.5 19v-2M13.5 19v-2"/>'],
+  ['Notifications', '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.5 2h-15z"/><path d="M10 20.500a2 2 0 0 0 4 0"/>'],
+];
+$('tiles').innerHTML = TILES.map(([a, ic]) =>
+  `<div class="tile"><div class="sw"></div><div class="ic"><svg viewBox="0 0 24 24">${ic}</svg></div><div class="tt">${a}</div><div class="ck">${CHECK}</div></div>`).join('');
+const TILE = [...document.querySelectorAll('.tile')].map((el, i) => ({ el, ic: el.querySelector('.ic'), svg: el.querySelector('svg'), tt: el.querySelector('.tt'),
+  ck: el.querySelector('.ck'), sw: el.querySelector('.sw'), on: i < 4 ? ITEMS[i] : MORE + (i - 4) * .09 }));
+
+$('eChips').innerHTML = ['NO ACCOUNT', 'NO CREDITS', '2,461 TESTS'].map(s => `<div class="chip"><i>${GREEN}</i>${s}</div>`).join('');
+
+// Speech bubbles: [text, word index] per token.
+const SPEECH = [
+  { side: 'R', a: wt(8) - .02, b: 5.24, lines: [[['We', 8], ['scanned', 9], ['a', 10], ['real', 11]], [['script', 12], ['pack,', 13]], [['and', 14], ['found', 15], ['two.', 16]]] },
+  { side: 'L', a: wt(17) - .04, b: 7.66, lines: [[['Now', 17], ['the', 18], ['free', 19]], [['Script', 20], ['Checker', 21]], [['catches', 22], ['them.', 23]]] },
+  { side: 'R', a: wt(24) - .02, b: 11.98, lines: [[['Plus:', 24], ['new', 25], ['build', 26], ['rules', 27]], [['for', 28], ['cuffs,', 29], ['jail,', 30]], [['fines', 31], ['and', 32], ['revives.', 33]]] },
+];
+$('bubs').innerHTML = SPEECH.map((s, i) => `<div class="bub" id="bub${i}"><div class="tail"></div>${
+  s.lines.map(l => `<div class="line">${l.map(([txt, w]) => `<span data-w="${w}">${txt}</span>`).join('')}</div>`).join('')}</div>`).join('');
+SPEECH.forEach((s, i) => { s.el = $('bub' + i); s.tail = s.el.querySelector('.tail');
+  s.toks = [...s.el.querySelectorAll('span')].map(el => ({ el, w: +el.dataset.w })); });
+
+// ============================ the character ============================
+const BLINKS = [1.15, 2.62, 3.7, 5.2, 6.4, 7.75, 9.2, 10.6, 12.2, 13.3, 14.5];
+// Where it stands, and the hops between: [from, to, height].
+const MOVES = [[2.3, 2.7, 120], [5.28, 5.66, 120], [7.7, 8.06, 120], [12.0, 12.36, 60]];
+const POS = { x: [[0, 560], [2.3, 560], [2.7, 232], [5.28, 232], [5.66, 846], [7.7, 846], [8.06, 232], [12.0, 232], [12.36, 540]],
+              y: [[0, 1410], [2.3, 1410], [2.7, 1428], [5.28, 1428], [5.66, 1418], [7.7, 1418], [8.06, 1428], [12.0, 1428], [12.36, 1470]],
+              s: [[0, 1.1], [2.3, 1.1], [2.7, .92], [12.0, .92], [12.36, .9]] };
+const ENTER = .12;
+
+function character(t) {
+  const bot = $('bot');
+  if (t < ENTER) { bot.style.display = 'none'; return null; }
+  bot.style.display = 'block';
+  const enter = easeOutBack(prog(t, ENTER, ENTER + .4), 1.6);
+  let hop = 0, lift = 0, land = 0;
+  for (const [a, b, h] of MOVES) { hop += arc(t, a, b); lift += arc(t, a, b) * h; land += bump(t, b, 9) * Math.cos((t - b) * 26); }
+  const startle = bump(t, BACK, 7) * Math.cos((t - BACK) * 24) + .8 * bump(t, TWO, 7) * Math.cos((t - TWO) * 24);
+  const jump = arc(t, FREE - .02, FREE + .34);
+  const bob = Math.sin(t * 2 * Math.PI / 1.7) * 9;
+  const x = kf(t, POS.x), y = kf(t, POS.y) - lift - jump * 70 + bob + lerp(520, 0, enter), s = kf(t, POS.s);
+  const sy = 1 + .1 * (hop + jump) - .09 * land + .07 * startle, sx = 1 / Math.sqrt(sy);
+  bot.style.transform = `translate(${x - 200 * s}px,${y - 240 * s}px) scale(${s})`;
+  $('bAll').setAttribute('transform', `translate(200 430) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-200 -430)`);
+  $('bShadow').setAttribute('opacity', (.34 - .2 * (hop + jump)).toFixed(3));
+  $('bShadow').setAttribute('transform', `translate(0 ${(hop + jump) * 120 / s * .9})`);
+
+  const m = mouthAt(t);
+  // --- face: suspicious while it looks for the line, wide when it finds it ---
+  const hunting = t < BACK ? 1 : 0, scanning = t >= SCAN_A - .2 && t < FOUND;
+  const lookX = t < BACK ? .8 * Math.sin((t - ENTER) * 5.2) :
+    kf(t, [[BACK, 0], [2.3, 0], [2.7, .75], [5.28, .75], [5.66, -.8], [7.7, -.8], [8.06, .75], [12.0, .75], [12.36, 0]]);
+  const lookY = kf(t, [[0, -.5], [HIDE, -.5], [HIDE + .2, -.95], [2.3, -.9], [2.7, -.9], [SCAN_A, -1], [SCAN_B, -.3], [TWO, -.2], [5.28, -.4], [5.66, -.8], [12.0, -.8], [12.36, -.15]]);
+  const squint = hunting * prog(t, ENTER + .2, ENTER + .4) + (scanning ? .5 : 0);
+  const happy = Math.max(prog(t, CATCH + .2, CATCH + .32) * (1 - prog(t, 7.6, 7.7)), prog(t, wt(33) + .5, wt(33) + .62) * (1 - prog(t, 11.95, 12.05)),
+    prog(t, wt(36), wt(36) + .12) * (1 - prog(t, FREE - .06, FREE)));
+  const star = prog(t, FREE - .04, FREE + .1);
+  const alarm = Math.max(bump(t, BACK, 2.2), bump(t, TWO, 2.6));
+  const wide = 1 + .38 * bump(t, BACK, 4) + PK.reduce((a, p) => a + (p.bad ? .3 * bump(t, p.t, 7) : 0), 0) + .36 * bump(t, TWO, 5) + .2 * bump(t, FREE, 6);
+  const open = blinkAt(t) * (1 - .55 * squint * (1 - alarm));
+  const col = alarm > .25 ? '#ff6b6b' : '#ffa24a';
+  for (const e of EYES) {
+    e.g.setAttribute('transform', `translate(${e.cx + lookX * 13} ${152 + lookY * 10})`);
+    e.cap.setAttribute('transform', `scale(${wide.toFixed(3)} ${(wide * open).toFixed(3)})`);
+    e.cap.setAttribute('fill', col); e.arc.setAttribute('stroke', col); e.star.setAttribute('fill', '#fde68a');
+    e.cap.setAttribute('opacity', (1 - happy) * (1 - star)); e.arc.setAttribute('opacity', happy * (1 - star));
+    e.star.setAttribute('opacity', star);
+    e.star.setAttribute('transform', `rotate(${t * 70 % 72}) scale(${pop(t, FREE - .04, .4, 3).toFixed(3)})`);
+  }
+  const k = m.talk, hw = lerp(34 - 12 * squint, 18 + 30 * m.w, k), yc = lerp(-5 + 9 * squint, 0, k), ty = lerp(16 - 18 * squint, -3, k), by = lerp(16 - 18 * squint, 8 + m.o * 74, k);
+  const mx = 200 + lookX * 9, my = 213 + lookY * 7, mo = $('bMouth');
+  mo.setAttribute('d', `M${mx - hw} ${my + yc} Q${mx} ${my + ty} ${mx + hw} ${my + yc} Q${mx} ${my + by} ${mx - hw} ${my + yc}Z`);
+  mo.setAttribute('fill', col); mo.setAttribute('stroke', col);
+
+  // --- head, antenna, thruster ---
+  const tilt = 3.2 * Math.sin(t * 2 * Math.PI / 2.4) + 2.4 * Math.sin(t * 11) * m.talk + lookX * 3.5 - 7 * startle;
+  $('bHead').setAttribute('transform', `translate(0 ${(-4 * m.talk * Math.abs(Math.sin(t * 9)) - 10 * startle).toFixed(2)}) rotate(${tilt.toFixed(3)} 200 286)`);
+  $('bAnt').setAttribute('transform', `rotate(${(-tilt * 1.6 + 7 * Math.sin(t * 6.3)).toFixed(2)} 200 66)`);
+  $('bEmber').setAttribute('r', (13 + 3 * noise(t * 14, 3) + 6 * m.talk * envAt(t)).toFixed(2));
+  $('bEmber').setAttribute('fill', alarm > .25 ? '#ef4444' : 'url(#hot)');
+  $('bThr').setAttribute('transform', `translate(200 400) scale(${(1 + .12 * noise(t * 18, 5)).toFixed(3)} ${(1 + .25 * noise(t * 22, 7) + .5 * (hop + jump)).toFixed(3)}) translate(-200 -400)`);
+  $('bBody').setAttribute('transform', `rotate(${(-tilt * .25).toFixed(3)} 200 350)`);
+
+  // --- hands: the right one holds the magnifying glass through the hook and the scan ---
+  const hb = Math.sin(t * 2 * Math.PI / 1.7 + 1) * 7;
+  const lens = prog(t, ENTER, ENTER + .1) * (1 - prog(t, 5.1, 5.26));
+  const sweep = t < BACK ? Math.sin((t - ENTER) * 5.2) : 0;
+  const rx = kf(t, [[0, 372], [BACK, 372], [2.3, 360], [2.7, 372], [5.1, 372], [5.3, 336], [7.7, 336], [8.06, 376], [12.0, 376], [12.36, 340], [FREE - .1, 340], [FREE + .12, 384]]) + 26 * sweep;
+  const ry = kf(t, [[0, 300], [BACK, 300], [BACK + .14, 250, 'out'], [2.3, 290], [2.7, 250], [5.1, 250], [5.3, 352], [7.7, 352], [8.06, 196], [12.0, 196], [12.36, 352], [FREE - .1, 352], [FREE + .12, 60, 'back']]);
+  const rr = kf(t, [[0, 24], [BACK, 24], [2.3, 20], [2.7, 26], [SCAN_A, 34], [SCAN_B, 14], [5.1, 20], [5.3, 0]]) + 8 * sweep + (t >= 8.06 && t < 12.0 ? 8 * Math.sin(t * 5) : 0);
+  $('handR').setAttribute('transform', `translate(${rx.toFixed(1)} ${(ry + hb * (1 - lens)).toFixed(1)}) rotate(${rr.toFixed(2)})`);
+  $('lens').setAttribute('opacity', lens); $('lens').setAttribute('transform', `scale(${lens ? lerp(.3, 1, easeOutBack(lens)) : 0})`);
+  // left hand: presents the checker from the right side of the frame, goes up at the end.
+  const lx = kf(t, [[0, 64], [5.28, 64], [5.66, 24], [7.7, 24], [8.06, 64], [FREE - .1, 64], [FREE + .12, 16]]);
+  const ly = kf(t, [[0, 352], [5.28, 352], [5.66, 200], [CATCH, 200], [CATCH + .12, 150, 'back'], [7.7, 190], [8.06, 352], [FREE - .1, 352], [FREE + .12, 60, 'back']]);
+  $('handL').setAttribute('transform', `translate(${lx.toFixed(1)} ${(ly + hb).toFixed(1)}) rotate(${(t >= 5.66 && t < 7.7 ? -8 * Math.sin(t * 5) : 0).toFixed(1)})`);
+  return { x, y, s };
+}
+
+// ============================ particles, sound ============================
+const fxA = $('fxA').getContext('2d'), fxB = $('fxB').getContext('2d');
+
+// Levels as in whatsnew.html: the voice about 8 dB over the bed and the cues.
+const SFXQ = [{ k: 'voice', src: 'backdoor/vo.wav', gain: 1.25 }, { k: 'mix', fx: .32 }];
+const cue = (t, k, o) => SFXQ.push({ t, k, ...o });
+cue(0, 'riser', { d: .25 }); for (const i of [0, 1, 2, 4, 5]) cue(wt(i), 'stamp'); cue(HIDE + .05, 'glitch'); cue(BACK - .12, 'glitch'); cue(BACK, 'impact'); cue(BACK + .3, 'glitch'); cue(2.3, 'whoosh');
+cue(wt(9), 'thump'); cue(SCAN_A - .05, 'riser', { d: .6 }); PK.forEach((p, i) => cue(p.t, p.bad ? 'glitch' : 'tick')); PK.filter(p => p.bad).forEach(p => cue(p.t + .02, 'stamp'));
+cue(TWO, 'impact'); cue(TWO + .02, 'clang'); cue(5.28, 'whoosh');
+cue(wt(19), 'thump'); cue(wt(20), 'pop'); cue(wt(21), 'pop'); for (let i = 0; i < 3; i++) { cue(CATCH + i * .13, 'blip', { n: i * 2 }); cue(CATCH + .26 + i * .13, 'coin', { n: i * 3 }); }
+cue(THEM + .1, 'chime'); cue(7.7, 'whoosh');
+cue(wt(24), 'stamp'); cue(wt(25), 'pop'); cue(wt(26), 'pop'); cue(wt(27), 'thump'); TILE.forEach((tl, i) => cue(tl.on, 'blip', { n: i }));
+cue(12.0, 'whoosh'); cue(wt(34), 'pop'); cue(wt(35), 'pop'); cue(wt(36), 'stamp'); cue(FREE, 'hit'); cue(FREE + .02, 'chime'); cue(FREE + .55, 'pop');
+SFXQ.push({ k: 'music', bpm: 120, gain: .5,
+  chords: 'Fm Fm Fm Fm  Fm Fm Fm Fm  Db Db Db  Ab Ab Ab Ab  Eb  Fm Fm Fm Fm  Db Db Db Db  Eb  Ab Ab Ab Ab  Fm Fm',
+  parts: [
+    { t: 0, end: 2.5, drums: 'hats', bass: .7, pad: 1.3 },
+    { t: 2.5, end: 5.5, drums: 'full', bass: 1, arp: .7, pad: .7 },
+    { t: 5.5, end: 8, drums: 'full', bass: 1, arp: 1, pad: .7, lift: true },
+    { t: 8, end: 12, drums: 'full', bass: 1, arp: 1, pad: .7 },
+    { t: 12.25, end: 14.5, drums: 'full', bass: 1, arp: 1, pad: .7, lift: true },
+    { t: 14.5, end: 15, pad: 1.4, arp: 1, lift: true },
+  ] });
+window.SFX = SFXQ;
+
+// ============================ the frame ============================
+const SHAKES = [[BACK, 24], [TWO, 22], [wt(27), 8], [FREE, 16]];
+const FLASH = [[BACK, .8, 10, 420, 800, '239,68,68'], [TWO, .7, 12, 240, 1050, '239,68,68'], [FREE, .5, 12, 540, 640, '253,186,116']];
+
+window.render = function (t) {
+  entrances(t);
+  const inHook = t < CUT.scan, inScan = t >= CUT.scan && t < CUT.checker, inChecker = t >= CUT.checker && t < CUT.rules;
+
+  let sh = 0; for (const [t0, a] of SHAKES) sh += a * bump(t, t0, 9);
+  $('world').style.transform = sh > .2 ? `translate(${(noise(t * 38, 1) * sh).toFixed(2)}px,${(noise(t * 38, 2) * sh).toFixed(2)}px)` : '';
+
+  // ----- background: red while there is a threat, green when it is caught, the brand after -----
+  const red = t < CUT.checker ? (inHook ? prog(t, HIDE, HIDE + .3) : 1) * (1 - prog(t, CUT.checker - .2, CUT.checker)) : 0;
+  const green = prog(t, CATCH, CATCH + .3) * (1 - prog(t, CUT.rules - .25, CUT.rules));
+  $('glowR').style.opacity = red; $('glowG').style.opacity = green; $('glowO').style.opacity = Math.max(0, 1 - red - green) * (inHook ? .5 : 1);
+  for (const id of ['glowO', 'glowR', 'glowG']) $(id).style.transform = `translate(${40 * Math.sin(t * .7)}px,${60 * Math.cos(t * .5)}px) scale(${1 + .06 * Math.sin(t * 1.3)})`;
+  $('grid').style.backgroundPosition = `0 ${(t * 36) % 72}px`; $('grid').style.opacity = inHook ? 0 : 1;
+  fxA.clearRect(0, 0, 1080, 1920); fxB.clearRect(0, 0, 1080, 1920);
+  embers(fxA, t, red > .5 ? '248,113,113' : green > .5 ? '134,239,172' : '251,146,60');
+
+  $('chrome').style.opacity = prog(t, 2.6, 2.9);
+  const SEG = [[CUT.scan, CUT.checker], [CUT.checker, CUT.rules], [CUT.rules, CUT.end], [CUT.end, CUT.stop]];
+  document.querySelectorAll('.seg i').forEach((el, i) => { el.style.transform = `scaleX(${prog(t, SEG[i][0], SEG[i][1])})`; });
+
+  // ============================ HOOK ============================
+  if (show($('hook'), t, 0, CUT.scan)) {
+    const lit = prog(t, HIDE, HIDE + .25);
+    style($('wall'), { transform: `translateY(${-t * 46}px)`, opacity: lerp(.8, .36, lit) });
+    const hx = t - HIDE;
+    style($('hid'), { opacity: clamp(hx / .08), transform: `scaleX(${lerp(.2, 1, easeOutExpo(clamp(hx / .3)))}) translateX(${hx > 0 ? 7 * noise(t * 30, 9) : 0}px)`, transformOrigin: '0 50%' });
+    $('hid').textContent = noiseLine(t);
+    // BACKDOOR? — lands hard, with its red and cyan ghosts pulling apart and settling
+    const bx = t - BACK, split = bx < 0 ? 0 : 26 * Math.exp(-bx * 7) + 5 * (hash(Math.floor(t * 24)) > .72 ? 1 : 0);
+    style($('hBack'), { opacity: clamp(bx / .04), transform: bx < 0 ? '' : `scale(${lerp(2.6, 1, easeOutExpo(clamp(bx / .28)))})` });
+    $('hBack').querySelector('.r').style.transform = `translate(${-split}px,${split * .25}px)`;
+    $('hBack').querySelector('.c').style.transform = `translate(${split}px,${-split * .25}px)`;
+    sparks(fxB, t, BACK, 420, 830, 70, 3, { speed: 2000, grav: 900, life: .9, rgb: '252,165,165', w: 5 });
+    ring(fxB, t, BACK, 420, 830, 1000, .6, '239,68,68', 20);
+  }
+
+  // ============================ SCAN ============================
+  if (show($('scan'), t, CUT.scan, CUT.checker + .12)) {
+    const out = prog(t, CUT.checker - .16, CUT.checker + .1);
+    style($('scan'), { opacity: 1 - out, transform: `scale(${1 + .7 * easeInCubic(out)})`, transformOrigin: '50% 40%' });
+    const bp = prog(t, SCAN_A, SCAN_B);
+    style($('sBeam'), { opacity: bp > 0 && bp < 1 ? 1 : 0, transform: `translateY(${lerp(-160, 596 - 160, bp)}px)` });
+    let n = 0;
+    PK.forEach((p, i) => {
+      const a = CUT.scan + .1 + i * .05, e = easeOutExpo(prog(t, a, a + .4)), done = t >= p.t, fl = bump(t, p.t, 5), bad = done && p.bad;
+      if (done) n++;
+      const pulse = bad ? .5 + .5 * Math.sin((t - p.t) * 12) : 0, hit = bad ? bump(t, TWO, 5) : 0;
+      style(p.el, { opacity: clamp(e * 2.4) * (done && !p.bad && t > FOUND ? lerp(1, .45, prog(t, FOUND, FOUND + .3)) : 1),
+        transform: `translateY(${lerp(80, 0, e)}px) scale(${1 + (bad ? .05 : .02) * fl + .05 * hit})`,
+        borderColor: bad ? `rgba(239,68,68,${(.6 + .4 * pulse).toFixed(2)})` : 'rgba(255,255,255,.08)',
+        background: bad ? `linear-gradient(135deg, rgba(239,68,68,${(.22 + .12 * pulse).toFixed(2)}), #0d0d13 78%)` : '#0d0d13',
+        boxShadow: bad ? `0 0 ${(40 + 40 * pulse + 60 * hit).toFixed(0)}px rgba(239,68,68,${(.35 + .3 * hit).toFixed(2)})` : 'none' });
+      p.ic.style.background = bad ? '#ef4444' : 'rgba(255,255,255,.05)'; p.svg.style.stroke = bad ? '#fff' : '#a1a1aa';
+      p.loc.style.display = bad ? 'block' : 'none'; p.bars[1].style.display = bad ? 'none' : 'block'; p.el.classList.toggle('flag', bad);
+      p.st.textContent = !done ? '' : p.bad ? 'BACKDOOR' : 'SCANNED';
+      style(p.st, { display: done ? 'block' : 'none', background: p.bad ? '#ef4444' : 'rgba(255,255,255,.07)', color: p.bad ? '#fff' : '#71717a',
+        transform: `scale(${done ? lerp(.5, 1, easeOutBack(clamp((t - p.t) / .22), 2.6)) : 1})` });
+    });
+    $('pkN').textContent = n;
+    const ce = easeOutExpo(prog(t, CUT.scan + .45, CUT.scan + .85));
+    style($('pkCount'), { opacity: clamp(ce * 2.4), transform: `translateY(${lerp(80, 0, ce)}px)` });
+    // the verdict
+    const rx = t - FOUND, re = easeOutBack(clamp(rx / .3), 1.8);
+    style($('sRes'), { opacity: clamp(rx / .06), transform: rx < 0 ? '' : `scale(${lerp(.7, 1, re) * (1 + .06 * bump(t, TWO, 6))})` });
+    const two = $('sRes').querySelector('.two'), tx = t - TWO;
+    style(two, { opacity: clamp(tx / .04), transform: tx < 0 ? '' : `scale(${lerp(3.2, 1, easeOutExpo(clamp(tx / .26)))})` });
+    sparks(fxB, t, TWO, 190, 1050, 70, 13, { speed: 1900, grav: 1100, life: .9, rgb: '252,165,165', w: 5 });
+    ring(fxB, t, TWO, 190, 1050, 900, .55, '239,68,68', 18);
+  }
+
+  // ============================ CHECKER ============================
+  if (show($('checker'), t, CUT.checker - .06, CUT.rules + .22)) {
+    const ip = prog(t, CUT.checker - .06, CUT.checker + .24);
+    const hole = 1500 * easeInOut(prog(t, CUT.rules - .12, CUT.rules + .2));
+    style($('checker'), { opacity: clamp(ip * 2), transform: `scale(${lerp(.72, 1, easeOutExpo(ip))})`, transformOrigin: '50% 40%',
+      webkitMaskImage: hole > 0 ? `radial-gradient(circle at 232px 1300px, transparent ${hole}px, #000 ${hole + 2}px)` : 'none' });
+    const sp = pop(t, wt(19) + .08, .4, 2.2);
+    style($('shield'), { opacity: clamp(sp * 3), transform: `scale(${sp * (1 + .08 * bump(t, THEM + .1, 5))}) rotate(${lerp(-14, 0, clamp(sp))}deg)`,
+      filter: `drop-shadow(0 0 ${(30 + 50 * bump(t, THEM + .1, 3)).toFixed(0)}px rgba(249,115,22,.55))` });
+    $('shCheck').setAttribute('stroke-dashoffset', lerp(100, 0, easeOutCubic(prog(t, THEM, THEM + .3))));
+    const th = easeOutExpo(prog(t, wt(21) + .16, wt(21) + .56));
+    style($('cThree'), { opacity: clamp(th * 2.4), transform: `translateX(${lerp(-120, 0, th)}px)` });
+    $('cThree').querySelector('.pips').innerHTML = [0, 1, 2].map(i => SHIELD(t >= CATCH + .26 + i * .13)).join('');
+    [...$('cThree').querySelectorAll('.pips svg')].forEach((el, i) => { el.style.transform = `scale(${1 + .4 * bump(t, CATCH + .26 + i * .13, 7)})`; });
+    CR.forEach((r, i) => {
+      const a = CATCH + i * .13, e = easeOutExpo(prog(t, a, a + .36)), ok = t >= a + .26, fl = bump(t, a + .26, 5);
+      style(r.el, { opacity: clamp(e * 2.4), transform: `translateX(${lerp(-200, 0, e)}px) scale(${1 + .04 * fl})`,
+        border: `2px solid ${ok ? `rgba(34,197,94,${(.5 + .5 * fl).toFixed(2)})` : 'rgba(239,68,68,.7)'}`,
+        background: ok ? `linear-gradient(135deg, rgba(34,197,94,${(.14 + .2 * fl).toFixed(2)}), #0d0d13 75%)` : 'linear-gradient(135deg, rgba(239,68,68,.24), #0d0d13 75%)' });
+      r.ic.style.background = ok ? '#22c55e' : '#ef4444'; r.ic.innerHTML = ok ? CHECK.replace('width="24" height="24"', '') : WARN;
+      r.tx.style.color = ok ? '#bbf7d0' : '#fecaca';
+      r.st.textContent = ok ? 'CAUGHT' : 'HIDDEN';
+      style(r.st, { background: ok ? '#22c55e' : 'rgba(239,68,68,.25)', color: ok ? '#052e16' : '#fecaca', transform: `scale(${1 + .3 * fl})` });
+    });
+  }
+  ring(fxB, t, CUT.rules - .12, 232, 1300, 1500, .42, '251,146,60', 26);
+
+  // ============================ RULES ============================
+  if (show($('rules'), t, CUT.rules - .12, CUT.end + .1)) {
+    const R = 1500 * easeInOut(prog(t, CUT.rules - .12, CUT.rules + .2)), up = easeInCubic(prog(t, CUT.end - .2, CUT.end + .08));
+    style($('rules'), { clipPath: `circle(${R}px at 232px 1300px)`, transform: `translateY(${-1500 * up}px)`, opacity: 1 - up });
+    TILE.forEach((tl, i) => {
+      const a = CUT.rules + .2 + i * .05, p = easeOutExpo(prog(t, a, a + .4)), lit = t >= tl.on, fl = bump(t, tl.on, 5);
+      style(tl.el, { opacity: clamp(p * 2.4), transform: `translateY(${lerp(70, 0, p)}px) scale(${1 + (i < 4 ? .08 : .05) * fl})`,
+        border: lit ? `2px solid rgba(249,115,22,${(.35 + .6 * fl).toFixed(2)})` : '2px dashed rgba(255,255,255,.16)',
+        background: lit ? `linear-gradient(135deg, rgba(249,115,22,${(.1 + .25 * fl).toFixed(2)}), #0d0d13 70%)` : 'rgba(255,255,255,.02)',
+        boxShadow: lit ? `0 0 ${(60 * fl).toFixed(0)}px rgba(249,115,22,${(.5 * fl).toFixed(2)})` : 'none' });
+      tl.ic.style.background = lit ? 'linear-gradient(135deg,#f97316,#ef4444)' : 'rgba(255,255,255,.05)';
+      tl.svg.style.stroke = lit ? '#fff' : '#71717a'; tl.tt.style.color = lit ? '#f0f0f5' : '#71717a';
+      const cp = pop(t, tl.on + .08, .26, 3); style(tl.ck, { opacity: clamp(cp * 3), transform: `scale(${cp})` });
+      style(tl.sw, { opacity: lit ? 1 : 0, left: lerp(-200, 520, prog(t, tl.on, tl.on + .34)) + 'px' });
+    });
+  }
+
+  // ============================ END ============================
+  if (show($('end'), t, CUT.end - .12, 99)) {
+    const ip = easeOutExpo(prog(t, CUT.end - .12, CUT.end + .3));
+    style($('end'), { transform: `translateY(${lerp(900, 0, ip)}px)`, opacity: clamp(ip * 2.5) });
+    const cp = pop(t, FREE + .32, .36, 2.4);
+    style($('ctaIn'), { opacity: clamp(cp * 3), transform: `scale(${cp * (1 + .03 * Math.sin((t - FREE) * 9) * prog(t, FREE + .7, FREE + .9))})` });
+    const pe = easeOutExpo(prog(t, FREE + .5, FREE + .85));
+    style($('ePath'), { opacity: clamp(pe * 2.4), transform: `translateY(${lerp(40, 0, pe)}px)` });
+    [...$('eChips').children].forEach((el, i) => { const p = pop(t, FREE + .6 + i * .09, .3, 2.2); style(el, { opacity: clamp(p * 3), transform: `scale(${p})` }); });
+    sparks(fxB, t, FREE, 540, 700, 80, 41, { speed: 2300, grav: 1300, life: 1, w: 6 });
+    coins(fxB, t, FREE + .32, 540, 860, 12, 77);
+  }
+
+  // ----- character and its speech sit above every scene -----
+  const bot = character(t);
+  speech(t, bot);
+
+  // ----- hook → scan: two red bars cross the frame; the cut is under them -----
+  const wp = prog(t, 2.28, 2.8);
+  $('wipe').style.display = wp > 0 && wp < 1 ? 'block' : 'none';
+  [...$('wipe').children].forEach((el, i) => {
+    const inP = easeOutCubic(prog(t, 2.3 + i * .05, 2.45 + i * .05)), outP = easeInOut(prog(t, 2.48 + (1 - i) * .05, 2.65 + (1 - i) * .05));
+    el.style.transform = `rotate(14deg) translateY(${lerp(2800, 0, inP) - 2800 * outP}px)`; });
+  let fl = 0, fx = 540, fy = 960, best = 0, rgb = '253,186,116';
+  for (const [t0, a, r, x, y, c] of FLASH) { const v = a * bump(t, t0, r); fl += v; if (v > best) { best = v; fx = x; fy = y; rgb = c; } }
+  style($('flash'), { opacity: clamp(fl), background: `radial-gradient(circle at ${fx}px ${fy}px, #fff7ed 0%, rgba(${rgb},.75) 18%, rgba(${rgb},.25) 42%, transparent 70%)` });
+};
+</script>

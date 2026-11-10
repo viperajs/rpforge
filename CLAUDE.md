@@ -138,6 +138,14 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   `script_checker.check()`'s output for the code shown, its test count the
   number of test functions in both suites, its bonus and dates
   `pricing.BLACK_FRIDAY_*` — re-render it when any of those change.
+  `scenes/backdoor.html` → `promo/rpforge-backdoor-check.mp4` (a pack of seven
+  resources scanned, two backdoors, the Script Checker's three new backdoor
+  checks, the new build rules) takes its claims from
+  `docs/script-pack-study.md` on `feature/script-pack-study`: it names no
+  resource of the pack and shows no rule id or message, and must not be
+  posted before those rules are live. What the presenter scenes share
+  (word entrances, the character's mouth and eyes, speech bubbles,
+  particles) is `scenes/kit.js`.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.
