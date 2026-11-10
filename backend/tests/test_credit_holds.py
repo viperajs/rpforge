@@ -16,6 +16,10 @@ Covers:
   - no path leaves a hold open: /generate/script, the legacy generators, the
     streams on both sides of the commit point, the chat's build and convert
   - every settle call in main.py passes the hold on
+  - the run ceiling (main.RUN_MAX_SECONDS): a run over it is stopped on both
+    sides of the commit point, never delivered — charged or free — and its
+    hold goes back once, the sweep finding it settled; under the chat's dead
+    mark and half the sweep's age; the one-piece endpoints; the chat thread
   - the stale chat text, the sweeper's loop, user deletion
 
 Run directly:  python3 tests/test_credit_holds.py
@@ -575,6 +579,224 @@ class NoHoldLeftOpenTest(unittest.TestCase):
                           from_framework="ESX", framework="QBCore")
         self.assertEqual(r.status_code, 200, r.text)
         self.assert_settled(("kept", None))
+        self.assertEqual(self.credits(), 19)
+
+
+# ─── The run ceiling ──────────────────────────────────────────────────────────
+
+SLOW = 1.0      # how long the slow runs below take: delivered, when nothing stops them
+CEILING = 0.05  # the ceiling these tests run under
+
+
+def _slow(answer):
+    """A model call that takes SLOW seconds and then answers."""
+    async def run(*args, **kwargs):
+        await asyncio.sleep(SLOW)
+        return answer
+    return run
+
+
+async def _stream_slow(*args, model=None, **kwargs):
+    yield "chunk", "=== fxmanifest.lua ===\n"
+    yield "committed", None
+    await asyncio.sleep(SLOW)
+    yield "done", dict(RESULT, model=model)
+
+
+class RunCeilingTest(unittest.TestCase):
+    """One run may take main.RUN_MAX_SECONDS. The sweeper gives a hold back by
+    its age alone, two hours after it was taken, and until 2026-11-10 nothing
+    ended a run before that: one still going then had its hold swept and was
+    delivered with nothing charged. Now it is stopped long before — never
+    delivered, its hold returned once, and the user told why."""
+
+    def setUp(self):
+        self.db = make_session()
+        self.uid = make_user(self.db, credits=20).id
+
+        def override_db():
+            try:
+                yield self.db
+            finally:
+                self.db.close()
+        main.app.dependency_overrides[get_db] = override_db
+        main.app.dependency_overrides[get_current_user] = lambda: self.db.get(User, self.uid)
+        self.client = TestClient(main.app)
+        for limiter in (rate_limit.generate_user_limiter, rate_limit.generate_ip_limiter, rate_limit.api_limiter):
+            limiter.reset()
+        self.finished = []
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(get_db, None)
+        main.app.dependency_overrides.pop(get_current_user, None)
+
+    def credits(self):
+        return wallet(self.db, self.uid)[3]
+
+    def ceiling(self):
+        return mock.patch.object(main, "RUN_MAX_SECONDS", CEILING)
+
+    def on_finish(self, gen, error):
+        self.finished.append((gen.id if gen is not None else None, error))
+        return {}
+
+    def run_to_its_end(self, pipeline):
+        """Hold a Standard credit and read the stream until it ends by itself;
+        then open the pipeline's gates, as a run nobody stopped would find
+        them. Returns the hold and the SSE events."""
+        async def scenario():
+            hold = main._reserve_credits(self.db, self.db.get(User, self.uid), 1, tier="standard")
+            body = main._sse_response(pipeline.events(), self.db, self.uid, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish, trial=hold)
+
+            async def read():
+                return [item async for item in body if item != main._SSE_KEEP_ALIVE]
+            try:
+                received = await asyncio.wait_for(read(), SLOW)
+            except asyncio.TimeoutError:
+                self.fail("the run was never stopped")
+            pipeline.release()
+            await settle()
+            return hold, sse_events(received)
+        with self.ceiling(), self.assertLogs("rpforge", level="WARNING") as logs:
+            outcome = asyncio.run(scenario())
+        self.assertIn("run ceiling", "\n".join(logs.output))
+        return outcome
+
+    def test_the_ceiling_is_under_the_chats_dead_mark_and_far_under_the_sweep(self):
+        # The chat calls a placeholder dead after PENDING_STALE_AFTER and the
+        # sweeper returns a hold after STALE_AFTER: a living run must be over
+        # before the first, and long before the second.
+        self.assertLess(main.RUN_MAX_SECONDS, chat_store.PENDING_STALE_AFTER.total_seconds())
+        self.assertLessEqual(main.RUN_MAX_SECONDS, credit_holds.STALE_AFTER.total_seconds() / 2)
+
+    def test_a_run_over_the_ceiling_is_stopped_and_its_hold_returned(self):
+        for gate in ("writing", "checks"):   # before and after the commit point
+            with self.subTest(gate=gate):
+                self.setUp()
+                pipeline = Pipeline(pause={gate})
+                _hold, events = self.run_to_its_end(pipeline)
+                self.assertTrue(pipeline.cancelled, "the model call was stopped")
+                self.assertEqual(events[-1]["type"], "error")
+                self.assertEqual(statuses(self.db), [("released", "refund")])
+                self.assertEqual(self.credits(), 20)
+                gen = self.db.query(Generation).one()
+                self.assertEqual(gen.credits_charged, 0)
+                self.assertTrue(gen.failure.startswith("timeout: "), gen.failure)
+
+    def test_a_run_over_the_ceiling_is_not_delivered_for_free(self):
+        # What a run that outlived its hold used to get: swept at two hours,
+        # then delivered with 0 credits charged. Stopped at the ceiling, there
+        # is no run left to deliver — not when its gates open, not after the
+        # sweep's two hours.
+        pipeline = Pipeline(pause={"checks"})   # the code is written; the checks never end
+        hold, events = self.run_to_its_end(pipeline)
+        age(self.db, hold, OLD)
+        credit_holds.sweep(self.db)
+        self.assertFalse(pipeline.finished)
+        self.assertEqual([e["type"] for e in events if e["type"] in ("done", "error")], ["error"])
+        self.assertEqual(self.db.query(Generation).filter(Generation.output.isnot(None)).count(), 0)
+        self.assertEqual(len(self.finished), 1)
+        self.assertIsNone(self.finished[0][0], "the thread was told of a failure, never handed a build")
+
+    def test_the_ceiling_and_the_sweep_give_the_hold_back_once(self):
+        hold, _events = self.run_to_its_end(Pipeline(pause={"checks"}))
+        self.assertEqual(self.credits(), 20)                 # back, from the ceiling
+        age(self.db, hold, OLD)                              # … and its two hours pass
+        self.assertEqual(credit_holds.sweep(self.db), 0)
+        self.assertEqual(self.credits(), 20, "the sweep found the hold settled and returned nothing more")
+        self.assertEqual(statuses(self.db), [("released", "refund")])
+
+    def test_the_user_is_told_how_long_it_ran_and_that_nothing_was_charged(self):
+        _hold, events = self.run_to_its_end(Pipeline(pause={"writing"}))
+        self.assertEqual(self.finished, [(None, events[-1]["message"])])
+        self.assertIn("was stopped after", events[-1]["message"])
+        self.assertTrue(events[-1]["message"].endswith("No credit was charged."), events[-1]["message"])
+        # … in the real ceiling's minutes
+        self.assertIn(f"after {main.RUN_MAX_SECONDS // 60} minutes", str(main._run_timed_out()))
+
+    def test_a_run_inside_the_ceiling_is_delivered_and_the_ceiling_goes_with_it(self):
+        async def scenario():
+            hold = main._reserve_credits(self.db, self.db.get(User, self.uid), 1, tier="standard")
+            body = main._sse_response(Pipeline().events(), self.db, self.uid, "script", {}, 1, trial=hold)
+            received = [item async for item in body]
+            await asyncio.sleep(CEILING * 3)   # the ceiling's moment comes and goes
+            await settle()
+            return sse_events(received)
+        with self.ceiling(), self.assertNoLogs("rpforge", level="WARNING"):   # nothing left to stop
+            events = asyncio.run(scenario())
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(statuses(self.db), [("kept", None)])
+        self.assertEqual(self.credits(), 19)
+        self.assertEqual(self.db.query(Generation).count(), 1)
+
+    def test_a_client_gone_after_the_commit_point_still_finds_the_outcome_in_the_thread(self):
+        async def scenario():
+            pipeline = Pipeline(pause={"checks"})
+            hold = main._reserve_credits(self.db, self.db.get(User, self.uid), 1, tier="standard")
+            body = main._sse_response(pipeline.events(), self.db, self.uid, "script", {}, 1,
+                                      fallback_model=pipeline.model, on_finish=self.on_finish, trial=hold)
+            await leave(body, lambda r: any(e.get("type") == "committed" for e in sse_events(r)), "cancel")
+            await asyncio.sleep(CEILING * 4)   # nobody is reading; the run goes on to its ceiling
+        with self.ceiling(), self.assertLogs("rpforge", level="WARNING"):
+            asyncio.run(scenario())
+        self.assertEqual(len(self.finished), 1, "on_finish wrote the outcome with no client there")
+        self.assertIn("was stopped after", self.finished[0][1])
+        self.assertEqual(statuses(self.db), [("released", "refund")])
+        self.assertEqual(self.credits(), 20)
+
+    def test_the_endpoints_that_answer_in_one_piece_have_the_same_ceiling(self):
+        script = dict(RESULT)
+        convert = {"title": "conv", "files": [{"name": "server.lua", "language": "lua", "content": "print(2)"}],
+                   "truncated": False, "validated": True, "validation_errors": [],
+                   "model": "claude-sonnet-5-5", "usage": {"output_tokens": 100}}
+        calls = {
+            "/generate/script": ("generate_script", script, {"description": "a hud", "framework": "QBCore"}),
+            "/generate/script/chat": ("chat_script", {"type": "script", "result": script},
+                                      {"framework": "QBCore", "messages": [{"role": "user", "content": "a shop"}]}),
+            "/generate/convert": ("convert_script", convert,
+                                  {"code": "ESX = exports['es_extended']:getSharedObject()",
+                                   "from_framework": "ESX", "to_framework": "QBCore"}),
+        }
+        for path, (function, answer, body) in calls.items():
+            with self.subTest(path):
+                self.setUp()
+                with self.ceiling(), mock.patch.object(main, function, _slow(answer)), \
+                        self.assertLogs("rpforge", level="WARNING"):
+                    r = self.client.post(path, json=body)
+                self.assertEqual(r.status_code, 500, r.text)
+                self.assertIn("was stopped after", r.json()["detail"])
+                self.assertTrue(r.json()["detail"].endswith("No credit was charged."), r.json()["detail"])
+                self.assertEqual(statuses(self.db), [("released", "refund")])
+                self.assertEqual(self.credits(), 20)
+                self.assertTrue(self.db.query(Generation).one().failure.startswith("timeout: "))
+
+    def test_a_timeout_of_the_runs_own_is_not_the_ceiling(self):
+        # A model call that times out by itself long before the ceiling is the
+        # endpoint's ordinary failure, not a run that took too long.
+        async def gives_up():
+            raise asyncio.TimeoutError()
+        with self.assertRaises(asyncio.TimeoutError):   # not _run_timed_out's UnusableOutputError
+            asyncio.run(main._within_run_limit(gives_up()))
+
+    def test_a_chat_build_over_the_ceiling_says_so_in_the_thread_and_frees_it(self):
+        cid = self.client.post("/chat/conversations", json={}).json()["id"]
+        build = {"action": "build", "text": "a drug lab with a small menu", "framework": "QBCore"}
+        with self.ceiling(), mock.patch.object(main, "stream_generate_script", _stream_slow), \
+                self.assertLogs("rpforge", level="WARNING"):
+            r = self.client.post(f"/chat/conversations/{cid}/message", json=build)
+        self.assertEqual(r.status_code, 200, r.text)
+        last = self.client.get(f"/chat/conversations/{cid}").json()["messages"][-1]
+        self.assertEqual(last["kind"], "error")
+        self.assertIn("was stopped after", last["content"])
+        self.assertTrue(last["content"].endswith("No credit was charged."), last["content"])
+        self.assertEqual(statuses(self.db), [("released", "refund")])
+        self.assertEqual(self.credits(), 20)
+        # The placeholder is gone, so the thread takes the next build (409 "busy" otherwise).
+        with mock.patch.object(main, "stream_generate_script", _stream_ok):
+            r = self.client.post(f"/chat/conversations/{cid}/message", json=build)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(statuses(self.db), [("released", "refund"), ("kept", None)])
         self.assertEqual(self.credits(), 19)
 
 

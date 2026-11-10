@@ -896,6 +896,26 @@ class SpendRecordedTest(unittest.TestCase):
                 self.assertEqual(self.aborted, [True])
                 self.assertEqual(self.recorded(), START_USAGE)
 
+    def test_a_run_stopped_at_the_run_ceiling_records_what_was_spent(self):
+        # main.RUN_MAX_SECONDS stops a run that goes on too long: its model
+        # call is cut short like one whose client left, and was billed too.
+        pause = asyncio.Event()
+        client = FakeAnthropic(FakeMessageStream(RESOURCE, pause=pause))
+
+        def slow_build():
+            asyncio.get_running_loop().call_later(1.0, pause.set)   # the model writes on, a second later
+            return self.build()
+
+        with mock.patch.object(main, "RUN_MAX_SECONDS", 0.05), self.assertLogs("rpforge", "INFO") as logs:
+            events = parse_sse("".join(self.run_stream(client, slow_build)))
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertEqual(self.recorded(), START_USAGE)
+        self.assertEqual(self.aborted, [], "a failure the user is told about, not a cancelled run")
+        billed = [line for line in logs.output if "generation.billed" in line]
+        self.assertEqual(len(billed), 1)
+        self.assertIn("stop_reason=interrupted", billed[0])
+        self.assertTrue(self.db.query(Generation).one().failure.startswith("timeout: "))
+
     def test_the_billing_line_names_each_calls_stop_reason_and_the_cache_writes(self):
         client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
                                FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))

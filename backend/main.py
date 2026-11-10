@@ -1548,6 +1548,50 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
+# The run ceiling (2026-11-10): how long one paid run — a build, a conversion,
+# a fix, a Design mode job — may take, counted from its start. The longest
+# real run timed so far (the dev database's chat builds and the 2026-10-03
+# benchmark; production's were not read) took 15 minutes: 112,000 output
+# tokens on RPForge 2.0, about 125 a second. The largest budget, 128,000
+# tokens, takes 20 minutes at the slowest rate in those runs (107 a second).
+# A run still going at 45 is not slow but stuck.
+#
+# It has to end before two other clocks, both counted from the same start:
+# chat_store.PENDING_STALE_AFTER (60 minutes), when the chat calls the build
+# dead and takes a new one, and credit_holds.STALE_AFTER (2 hours), when the
+# sweeper gives the hold back by its age alone. Until this ceiling nothing
+# ended a run before either: one still alive at two hours had its hold swept
+# and was then delivered with nothing charged. tests/test_credit_holds.py
+# keeps the three in that order.
+RUN_MAX_SECONDS = 45 * 60
+
+
+def _run_timed_out(model: Optional[str] = None) -> UnusableOutputError:
+    """What a run that reached RUN_MAX_SECONDS ends as: a failure like any
+    other — never delivered, never charged, its hold released by the one
+    refund every failure gets — whose reason the user reads, in the chat too
+    (`timeout` in generations.failure)."""
+    return UnusableOutputError(
+        f"it was stopped after {round(RUN_MAX_SECONDS / 60)} minutes without finishing, longer than any run "
+        "should take. Please try again", model=model, category="timeout")
+
+
+async def _within_run_limit(run, model: Optional[str] = None):
+    """Await a paid run that answers in one piece (the non-streaming
+    endpoints) under the run ceiling. Past it the run is cancelled where it
+    is and ends as _run_timed_out, which the endpoint's own failure path
+    records and refunds. The streams have theirs in _sse_response."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        return await asyncio.wait_for(run, RUN_MAX_SECONDS)
+    except asyncio.TimeoutError:
+        if loop.time() - started < RUN_MAX_SECONDS:
+            raise  # a timeout of the run's own, not the ceiling
+        logger.warning("run stopped at the %s-second ceiling", RUN_MAX_SECONDS)
+        raise _run_timed_out(model) from None
+
+
 # Paid streams consume their generator in a task of its own (_sse_response);
 # one whose client left after the commit point finishes there. The event loop
 # keeps only weak references to tasks, so this set holds them until they end.
@@ -1621,6 +1665,11 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     a run that fails, raises or is cancelled was still billed by Anthropic,
     and /admin/costs and /admin/profit price the row's token_usage.
 
+    The run ceiling: RUN_MAX_SECONDS after it started, a run still going is
+    cancelled where it is, on either side of the commit point, and ends as
+    _run_timed_out — a failure like the others: recorded with what it spent,
+    its hold released, and on_finish given the text the user reads.
+
     Every failure path rolls the session back before touching it: a DB error
     mid-stream leaves it unusable (PendingRollbackError), and the refund must
     still go through. The session is closed when the run ends: nothing else
@@ -1650,6 +1699,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
         stopped = None
         held: "list[str]" = []  # the newest chunk and the file_start events after it
         spend = track_spend()  # this task's Claude calls, the events generator's included
+        task = asyncio.current_task()
+        expired = False
 
         def send(*items):
             for item in items:
@@ -1659,22 +1710,43 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             # The tracked calls; a stream that made none (a faked one) has only what it reported.
             return spend.usage() or reported
 
+        def expire():
+            # RUN_MAX_SECONDS are up. Cancelling stops the model call where it
+            # is, as for a client that left; `expired` tells the two apart.
+            nonlocal expired
+            expired = True
+            logger.warning("%s stream stopped at the %s-second run ceiling", gen_type, RUN_MAX_SECONDS)
+            task.cancel()
+
+        ceiling = asyncio.get_running_loop().call_later(RUN_MAX_SECONDS, expire)
         try:
             result = None
-            async for kind, payload in events:
-                if kind == "chunk":
-                    send(*held)
-                    held = [_sse({"type": "chunk", "text": payload})]
-                elif kind == "file_start":
-                    held.append(_sse({"type": "file_start", **payload}))
-                elif kind == "done":
-                    result = payload
-                if kind in ("committed", "done"):
-                    committed = True
-                    send(*held)
-                    held = []
-                if kind == "committed":
-                    send(_sse({"type": "committed"}))
+            try:
+                async for kind, payload in events:
+                    if kind == "chunk":
+                        send(*held)
+                        held = [_sse({"type": "chunk", "text": payload})]
+                    elif kind == "file_start":
+                        held.append(_sse({"type": "file_start", **payload}))
+                    elif kind == "done":
+                        result = payload
+                    if kind in ("committed", "done"):
+                        committed = True
+                        send(*held)
+                        held = []
+                    if kind == "committed":
+                        send(_sse({"type": "committed"}))
+            except asyncio.CancelledError:
+                if not expired:
+                    raise
+                # The ceiling's cancel, not a client's: this task goes on to
+                # record the failure and tell the user (UnusableOutputError,
+                # below), on both sides of the commit point.
+                if hasattr(task, "uncancel"):
+                    task.uncancel()
+                raise _run_timed_out(fallback_model) from None
+            finally:
+                ceiling.cancel()  # the run is over: nothing is left to stop
             user = db.get(User, user_id)
             if result is None:
                 # Stream ended without a usable result — treat as failure, release hold.
@@ -1987,7 +2059,8 @@ async def gen_script(
     output: Optional[dict] = None
     spend = track_spend()  # what the calls cost, whatever happens after them
     try:
-        output = await generate_script(req.description, req.framework, req.features or "", model=model)
+        output = await _within_run_limit(
+            generate_script(req.description, req.framework, req.features or "", model=model), model)
     except UnusableOutputError as e:
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
@@ -2044,12 +2117,12 @@ async def gen_script_chat(
     spend = track_spend()  # what the calls cost, whatever happens after them
 
     try:
-        output = await chat_script(
+        output = await _within_run_limit(chat_script(
             [m.model_dump() for m in req.messages],
             req.framework,
             req.features or "",
             model=model,
-        )
+        ), model)
     except UnusableOutputError as e:
         # Unusable output still hit Anthropic — record its cost (0 credits charged).
         _save_generation(
@@ -2212,7 +2285,7 @@ async def _run_convert(
     output: Optional[dict] = None
     spend = track_spend()  # what the calls cost, whatever happens after them
     try:
-        output = await convert_script(code, from_framework, to_framework, model=model)
+        output = await _within_run_limit(convert_script(code, from_framework, to_framework, model=model), model)
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
                         _failure(e), model=e.model, usage=spend.usage() or e.usage,

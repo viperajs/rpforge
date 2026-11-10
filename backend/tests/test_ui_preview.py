@@ -32,7 +32,7 @@ from admin_session import trust_admin_session
 from auth import get_current_user
 from models import ChatMessage, Conversation, CreditHold, Generation, GenerationVersion, User, get_db
 from pricing import COST_FLOOR_PER_CREDIT
-from test_fix_chat import FakeClient, make_session, parse_sse, response
+from test_fix_chat import FakeClient, FakeStream, make_session, parse_sse, response
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui" / "corner-shop"
 _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
@@ -1000,6 +1000,29 @@ class UiHoldsTest(UiEndpointBase):
         self.assertEqual(r.status_code, 500, r.text)
         self.assertEqual(self.holds(), [(main.ui_job_credits("redesign"), "released", "refund")])
         self.assertEqual(self.user().credits, 5)
+
+    def test_a_job_over_the_run_ceiling_is_stopped_refunded_and_frees_the_generation(self):
+        # main.RUN_MAX_SECONDS: a job that outlived its hold's two hours was
+        # delivered uncharged; a stopped one must not leave the generation busy.
+        class SlowStream(FakeStream):
+            async def get_final_message(self):
+                await asyncio.sleep(1.0)
+                return self.resp
+
+        class SlowClient:
+            def __init__(self, resp):
+                self.messages = mock.Mock(stream=lambda **kwargs: SlowStream(resp))
+
+        with mock.patch.object(main, "RUN_MAX_SECONDS", 0.05):
+            last = parse_sse(self.edit(SlowClient(response(GOOD_EDIT)), expected=1).text)[-1]
+        self.assertEqual(last["type"], "error", last)
+        self.assertIn("was stopped after", last["message"])
+        self.assertEqual(self.holds(), [(1, "released", "refund")])
+        self.assertEqual(self.user().credits, 5)
+        info = self.info()
+        self.assertFalse(info["busy"], "the generation is free for the next job")
+        self.assertEqual(info["version"], 1, "nothing was saved")
+        self.assertEqual(parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), expected=1).text)[-1]["type"], "done")
 
 
 RESTYLE = """WHAT I CHANGED
