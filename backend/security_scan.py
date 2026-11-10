@@ -619,8 +619,8 @@ _ROLE_DIRECTIVES = {
 _DIRECTIVE_HEAD = manifest_scan.head_pattern(   # the call form server_scripts({ ... }) too
     r"client_scripts?|server_scripts?|shared_scripts?|files?|ui_page|dependenc(?:y|ies)|game|games")
 _QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
-_NAME_DIRECTIVE_RE = re.compile(r"^[ \t]*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
-_PROVIDE_RE = re.compile(r"^[ \t]*provides?\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_NAME_DIRECTIVE_RE = re.compile(r"^[ \t]*name\s*(?:\(\s*)?['\"]([^'\"]+)['\"]", re.MULTILINE)
+_PROVIDE_RE = re.compile(r"^[ \t]*provides?\s*(?:\(\s*)?['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def _find(files: "list[dict]", name: str) -> Optional[dict]:

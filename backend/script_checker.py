@@ -232,7 +232,7 @@ def validate_paste(files: "list[dict]") -> "list[dict]":
 
 # ─── manifest ────────────────────────────────────────────────────────────────
 
-_FX_VERSION_RE = re.compile(r"^[ \t]*fx_version\s*\(?\s*['\"]", re.MULTILINE)
+_FX_VERSION_RE = re.compile(r"^[ \t]*fx_version\s*(?:\(\s*)?['\"]", re.MULTILINE)
 # Directives whose arguments are paths in this resource, with the match start
 # (for the line) and the quoted values.
 _PATH_DIRECTIVE_HEAD = manifest_scan.head_pattern(

@@ -13,6 +13,12 @@ start of a line (spaces and tabs before it), an optional `(`, then a `{ … }`
 block up to the first `}` or one quoted string, the search going on after the
 value — and looks for a closing brace that does not exist only once.
 
+The head itself is `name\\s*(?:\\(\\s*)?` (2026-11-10): written as
+`\\s*\\(?\\s*` a run of spaces after the name could be split between the two
+halves in every way before the match was given up — 16,000 spaces took 1.2 s
+and twice as many four times that. The readers of one-value directives
+(fx_version, game, name, provide, dependency) use the same form.
+
 Pure: no I/O.
 """
 from __future__ import annotations
@@ -33,7 +39,7 @@ class Directive(NamedTuple):
 def head_pattern(names: str) -> "re.Pattern[str]":
     """The compiled start of a directive. `names` is a regex alternation
     without a group: r"files?|ui_page"."""
-    return re.compile(r"^[ \t]*(%s)\s*\(?\s*(?=[{'\"])" % names, re.MULTILINE)
+    return re.compile(r"^[ \t]*(%s)\s*(?:\(\s*)?(?=[{'\"])" % names, re.MULTILINE)
 
 
 def directives(head: "re.Pattern[str]", content: str) -> Iterator[Directive]:
