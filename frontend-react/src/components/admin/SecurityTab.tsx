@@ -3,6 +3,8 @@ import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import { adminFetch } from '../../lib/admin';
+import { PROBE_IP, spoofProbeFromError, spoofVerdict } from '../../lib/adminFormat';
+import type { SpoofProbe } from '../../lib/adminFormat';
 import type { AdminAuditRow, AdminSessionRow, TwoFactorStatus } from '../../lib/admin';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
@@ -50,10 +52,33 @@ interface Connection {
  * and the audit log use, and the proxy headers it arrived with. */
 function ConnectionCheck() {
   const [c, setC] = useState<Connection | null>(null);
-  useEffect(() => { adminFetch<Connection>('/admin/security/connection').then(setC).catch(() => {}); }, []);
+  const [probe, setProbe] = useState<SpoofProbe | null>(null);
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      let report: Connection;
+      try { report = await adminFetch<Connection>('/admin/security/connection'); } catch { return; }
+      if (gone) return;
+      setC(report);
+      const header = report.config.client_ip_header;
+      if (!header) return;
+      // Can a visitor set that header? Send one request with a made-up
+      // address in it and see who the server says we are (lib/adminFormat.ts).
+      let result: SpoofProbe;
+      try {
+        const seen = await adminFetch<Connection>('/admin/security/connection', { headers: { [header]: PROBE_IP } });
+        result = { result: 'answered', ip: seen.ip };
+      } catch (err) {
+        result = spoofProbeFromError(err);
+      }
+      if (!gone) setProbe(result);
+    })();
+    return () => { gone = true; };
+  }, []);
   if (!c) return null;
   const configured = Boolean(c.config.client_ip_header) || c.config.trusted_proxy_hops > 0;
   const cf = c.headers['cf-connecting-ip'];
+  const verdict = probe ? spoofVerdict(c.config.client_ip_header ?? '', probe) : null;
   return (
     <section className="panel" aria-labelledby="conn-title">
       <div className="panel-head">
@@ -84,6 +109,12 @@ function ConnectionCheck() {
                 ? <span className="mono">{c.config.client_ip_header}</span>
                 : `${c.config.trusted_proxy_hops} trusted proxy hop(s)`}. If the IP above is not yours, change the setting.
             </span>
+          </div>
+        )}
+        {verdict && (
+          <div className={`notice ${verdict.state === 'unsafe' ? 'notice-error' : 'notice-ok'}`} data-spoof-check={verdict.state}>
+            <Icon name={verdict.state === 'unsafe' ? 'warning' : 'check'} />
+            <span>{verdict.text}</span>
           </div>
         )}
         <div className="table-scroll">

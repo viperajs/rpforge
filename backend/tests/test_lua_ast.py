@@ -191,5 +191,30 @@ class CStyleLineCommentTest(unittest.TestCase):
             self.assertEqual(lua_ast.to_lua54(src), src)
 
 
+class RewriteCostTest(unittest.TestCase):
+    """to_lua54 on broken code: brackets nothing opens before a compound
+    assignment were each looked up by walking back to the start (105 KB of
+    `) += 1` took ten seconds), and nested left sides were each copied with
+    everything inside them (quadratic output). 2026-11-09."""
+
+    def test_unmatched_brackets_before_a_compound_assignment(self):
+        import time
+        for line in (") += 1\n", "] += 1\n", "} += 1\n", "x[1) += 1\n"):
+            started = time.perf_counter()
+            lua_ast.to_lua54(line * 40000)
+            took = time.perf_counter() - started
+            self.assertLess(took, 3.0, f"{line!r}: {took:.1f} s")
+
+    def test_nested_left_sides_do_not_multiply(self):
+        depth = 20000
+        src = "(" * depth + "a" + ") += 1" * depth
+        out = lua_ast.to_lua54(src)
+        self.assertLess(len(out), 4 * len(src))
+
+    def test_real_compound_assignments_are_still_rewritten(self):
+        self.assertEqual(lua_ast.to_lua54("a.b[c(1)].d += 2"), "a.b[c(1)].d = a.b[c(1)].d + 2")
+        self.assertEqual(lua_ast.to_lua54("(f()).x -= 1\nt?[k] *= 2"), "(f()).x = (f()).x - 1\nt[k] = t[k] * 2")
+
+
 if __name__ == "__main__":
     unittest.main()

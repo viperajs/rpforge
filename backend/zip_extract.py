@@ -79,6 +79,11 @@ def _is_safe_member_name(name: str) -> bool:
         return False
     if "\\" in name:
         return False
+    # A line break or a run of '=' in a name would break the '=== name ==='
+    # text the files travel in: the name would end early and the rest of it,
+    # with the file's first lines, would read as another file.
+    if "===" in name or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return False
     for seg in name.split("/"):
         if seg in (".", ".."):
             return False

@@ -1,5 +1,5 @@
-import { useState, FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, FormEvent } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../lib/auth';
 import { useT } from '../lib/i18n';
 import { useToast } from '../lib/toast';
@@ -10,11 +10,20 @@ import PasswordStrength from '../components/PasswordStrength';
 
 export default function ResetPassword() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  const location = useLocation();
+  // From ?token= on arrival; from this history entry's state once moved there.
+  const [token] = useState<string>(() => params.get('token')
+    || (location.state as { token?: string } | null)?.token || '');
   const { resetPassword } = useAuth();
   const t = useT();
   const { show } = useToast();
   const nav = useNavigate();
+  // Out of the address bar (as the survey link's token is): a reload still
+  // has it, but it is no longer in a URL to be copied, shared or sent on as
+  // a referrer.
+  useEffect(() => {
+    if (params.has('token')) nav(location.pathname, { replace: true, state: { token } });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');

@@ -236,7 +236,7 @@ def _selene_version(binary: str) -> str:
     return _selene_version_cache[binary]
 
 
-_MODULE_SYNTAX = re.compile(r"^\s*(?:import\s.+\sfrom\s|import\s*['\"]|export\s)", re.M)
+_MODULE_SYNTAX = re.compile(r"^[ \t]*(?:import\s.+\sfrom\s|import\s*['\"]|export\s)", re.M)
 
 
 def js_syntax(files: "list[dict]") -> dict:

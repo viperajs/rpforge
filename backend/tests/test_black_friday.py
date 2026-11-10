@@ -170,7 +170,7 @@ class CostFloorTest(unittest.TestCase):
     def test_prices_and_credits_are_unchanged(self):
         self.assertEqual({k: (p["credits"], p["regular_cents"], p["launch_cents"]) for k, p in CREDIT_PACKS.items()},
                          {"starter": (10, 499, 349), "builder": (50, 1999, 1599)})
-        self.assertEqual(pricing.SUBSCRIPTION_PLAN["rates"], ((20, 35), (50, 32), (150, 31), (300, 30)))
+        self.assertEqual(pricing.SUBSCRIPTION_PLAN["rates"], ((20, 35), (50, 32), (150, 31)))
 
 
 class CheckoutAndWebhookTest(unittest.TestCase):
@@ -581,7 +581,7 @@ class SubscriptionPerkTest(ApiBase):
 
     def test_subscription_prices_and_credits_are_unchanged(self):
         self.assertEqual(pricing.SUBSCRIPTION_PLAN, {"min_credits": 20, "max_credits": 500, "step": 10,
-                                                     "rates": ((20, 35), (50, 32), (150, 31), (300, 30)), "carry_over_pct": 50})
+                                                     "rates": ((20, 35), (50, 32), (150, 31)), "carry_over_pct": 50})
         with patch.dict(os.environ, ON):
             live = pricing.catalog(WindowTest.DURING)["subscription"]
         self.assertEqual(live, pricing.subscription_catalog())

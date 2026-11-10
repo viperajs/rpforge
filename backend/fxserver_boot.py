@@ -20,9 +20,20 @@ otherwise, it never guesses:
   docker                     a reachable daemon.
 
 Safety: the server binds to 127.0.0.1 inside the container, publishes no ports
-and is kept off the server list (sv_master1 ""). It needs outbound network
-only for Cfx.re's license check. The container is removed afterwards. It never
-touches a live server or anyone else's resources.
+and is kept off the server list (sv_master1 ""). The container has memory, CPU
+and process limits and is removed afterwards. It never touches a live server
+or anyone else's resources.
+
+What it does NOT contain: this stage runs model-written server Lua, and the
+container has outbound network, because FXServer needs it for Cfx.re's
+license check. A generated or converted PerformHttpRequest can therefore reach
+whatever the Docker host's network reaches — the host's own services, other
+containers, a cloud metadata address. The container also keeps Docker's
+default capabilities and a writable filesystem: --cap-drop ALL, --read-only
+and --network none have never been tried against an FXServer image (the last
+would stop the license check), so they are not passed. Enable the stage only
+on a machine with nothing private within reach (a throwaway VM), never beside
+the database. It is off in production, and Render has no Docker to run it.
 """
 
 from __future__ import annotations
@@ -38,6 +49,7 @@ import time
 import uuid
 from typing import Optional
 
+import manifest_scan
 from resource_name import resource_name as _resource_name
 
 _DEFAULT_TIMEOUT = 75
@@ -119,7 +131,7 @@ def availability() -> "tuple[bool, str]":
 
 _EXPORT_CALL_RE = re.compile(r"exports\s*(?:\[\s*['\"]([\w-]+)['\"]\s*\]|\.([\w]+))\s*:\s*(\w+)")
 _IMPORT_RE = re.compile(r"['\"]@([\w-]+)/([^'\"]+)['\"]")
-_DEPS_RE = re.compile(r"^\s*dependenc(?:y|ies)\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])", re.M | re.S)
+_DEPS_HEAD = manifest_scan.head_pattern(r"dependenc(?:y|ies)")
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.\-\[\]]+$")
 
@@ -138,8 +150,8 @@ def required_stubs(files: "list[dict]") -> "dict[str, dict]":
         if name == "fxmanifest.lua":
             for res, path in _IMPORT_RE.findall(content):
                 entry(res)["imports"].add(path)
-            for block in _DEPS_RE.finditer(content):
-                for dep in _QUOTED_RE.findall(block.group(1)):
+            for block in manifest_scan.directives(_DEPS_HEAD, content):
+                for dep in _QUOTED_RE.findall(block.value):
                     if not dep.startswith("/"):
                         entry(dep)
         elif name.endswith(".lua"):

@@ -3,7 +3,7 @@
  * with the prices pricing.py set at build time (lib/buildCatalog.ts). Never
  * shipped to the browser. */
 import { renderToString } from 'react-dom/server';
-import { StaticRouter } from 'react-router-dom/server';
+import { StaticRouter } from 'react-router';
 import App from './App';
 import { BUILD_CATALOG } from './lib/buildCatalog';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';

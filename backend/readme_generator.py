@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import manifest_scan
 from resource_name import resource_name
 from script_validator import lua_string_literals
 
@@ -49,8 +50,8 @@ def _all_lua_code(files: "list[dict]") -> str:
 
 # Both the table form and the call form a manifest may use: dependencies { ... }
 # and dependencies({ ... }) (esx_core's own manifests), dependency 'x' and dependency('x').
-_DEPS_BLOCK_RE = re.compile(r"^\s*dependencies\s*\(?\s*\{(.*?)\}", re.MULTILINE | re.DOTALL)
-_DEP_LINE_RE = re.compile(r"^\s*dependency\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_DEPS_HEAD = manifest_scan.head_pattern(r"dependencies")
+_DEP_LINE_RE = re.compile(r"^[ \t]*dependency\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 # '@ox_lib/init.lua' style imports also pin a dependency even when the
 # dependencies block forgot to list it.
@@ -59,8 +60,9 @@ _AT_IMPORT_RE = re.compile(r"['\"]@([\w-]+)/")
 
 def _declared_dependencies(manifest_content: str) -> "list[str]":
     names = []
-    for block in _DEPS_BLOCK_RE.finditer(manifest_content):
-        names.extend(_QUOTED_RE.findall(block.group(1)))
+    for block in manifest_scan.directives(_DEPS_HEAD, manifest_content):
+        if block.value.startswith("{"):
+            names.extend(_QUOTED_RE.findall(block.value))
     names.extend(_DEP_LINE_RE.findall(manifest_content))
     return [name.strip() for name in names]
 
@@ -139,7 +141,7 @@ _ITEM_CONFIG_REF_RE = re.compile(
 )
 # Top-level 'Config.Key = "string"' assignments, used to resolve indirect refs.
 _CONFIG_STRING_RE = re.compile(
-    r"^\s*(Config\.\w+)\s*=\s*['\"]([^'\"]+)['\"]", re.MULTILINE
+    r"^[ \t]*(Config\.\w+)\s*=\s*['\"]([^'\"]+)['\"]", re.MULTILINE
 )
 
 
@@ -430,7 +432,7 @@ def extract_database_info(files: "list[dict]", deps: "list[str]") -> "dict":
 # ─── Config keys ──────────────────────────────────────────────────────────────
 
 _CONFIG_ENTRY_RE = re.compile(
-    r"^\s*(Config\.\w+)\s*=\s*(.+?)\s*$", re.MULTILINE
+    r"^[ \t]*(Config\.\w+)\s*=\s*(.+?)[ \t]*$", re.MULTILINE
 )
 _MAX_CONFIG_ENTRIES = 15
 

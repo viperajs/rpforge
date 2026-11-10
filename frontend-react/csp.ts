@@ -44,8 +44,14 @@ export function buildCsp({ apiOrigin, inlineScripts }: { apiOrigin: string; inli
     'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdnjs.cloudflare.com',
       'https://accounts.google.com/gsi/style'],
     'font-src': ["'self'", 'https://fonts.gstatic.com', 'data:'],
-    'img-src': ["'self'", 'data:', 'blob:', 'https:'],
-    'media-src': ["'self'", 'blob:', 'https:'],
+    // Images the pages really show: the site's own files (framework logos,
+    // icons), data: (the admin panel's QR code), blob: (screenshots, shown from
+    // object URLs) and the image requests Google Analytics can fall back to.
+    // Never a whole scheme: with `https:` here (until 2026-11-10) an injected
+    // <img> could have sent anything to any site. A new image host needs an
+    // entry, like a new script host does.
+    'img-src': ["'self'", 'data:', 'blob:', 'https://*.google-analytics.com', 'https://*.googletagmanager.com'],
+    'media-src': ["'self'", 'blob:'],
     'connect-src': [
       "'self'",
       apiOrigin,

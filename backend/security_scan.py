@@ -30,6 +30,7 @@ from typing import Iterable, Optional
 import js_ast
 import js_scope
 import lua_ast
+import manifest_scan
 import nui_contract
 from lua_ast import Node, call_name, dotted, final_name, is_call, string_value, walk
 
@@ -615,14 +616,11 @@ _ROLE_DIRECTIVES = {
     "server_scripts": "server", "server_script": "server",
     "shared_scripts": "shared", "shared_script": "shared",
 }
-_DIRECTIVE_RE = re.compile(
-    r"^\s*(client_scripts?|server_scripts?|shared_scripts?|files?|ui_page|dependenc(?:y|ies)|game|games)"
-    r"\s*\(?\s*(\{.*?\}|['\"][^'\"]*['\"])",  # the call form server_scripts({ ... }) too
-    re.MULTILINE | re.DOTALL,
-)
+_DIRECTIVE_HEAD = manifest_scan.head_pattern(   # the call form server_scripts({ ... }) too
+    r"client_scripts?|server_scripts?|shared_scripts?|files?|ui_page|dependenc(?:y|ies)|game|games")
 _QUOTED = re.compile(r"['\"]([^'\"]+)['\"]")
-_NAME_DIRECTIVE_RE = re.compile(r"^\s*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
-_PROVIDE_RE = re.compile(r"^\s*provides?\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_NAME_DIRECTIVE_RE = re.compile(r"^[ \t]*name\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_PROVIDE_RE = re.compile(r"^[ \t]*provides?\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
 
 
 def _find(files: "list[dict]", name: str) -> Optional[dict]:
@@ -646,10 +644,10 @@ class Manifest:
         self.name: Optional[str] = m.group(1) if m else None
         # `provide 'qb-core'`: other names this resource answers to (qbx_core's qb bridge).
         self.provides: "list[str]" = _PROVIDE_RE.findall(self.content)
-        for m in _DIRECTIVE_RE.finditer(self.content):
-            directive = m.group(1)
-            values = _QUOTED.findall(m.group(2))
-            line = self.content.count("\n", 0, m.start(1)) + 1
+        for m in manifest_scan.directives(_DIRECTIVE_HEAD, self.content):
+            directive = m.name
+            values = _QUOTED.findall(m.value)
+            line = m.line
             if directive in _ROLE_DIRECTIVES:
                 role = _ROLE_DIRECTIVES[directive]
                 for v in values:

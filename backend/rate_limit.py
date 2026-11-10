@@ -30,11 +30,24 @@ class RateLimiter:
         self.name = name
         self._hits: Dict[str, Tuple[float, int]] = {}
         self._lock = threading.Lock()
+        self._swept_at = time.monotonic()
+
+    # Past this many keys, windows that have ended are dropped (at most once a
+    # window). Nothing removed them before: every IP and address ever seen
+    # stayed in memory until the process restarted.
+    SWEEP_ABOVE = 5000
+
+    def _sweep(self, now: float) -> None:
+        if len(self._hits) <= self.SWEEP_ABOVE or now - self._swept_at < self.window:
+            return
+        self._swept_at = now
+        self._hits = {k: v for k, v in self._hits.items() if now - v[0] < self.window}
 
     def check(self, key: str) -> Tuple[bool, int]:
         """Register a hit for `key`. Returns (allowed, retry_after_seconds)."""
         now = time.monotonic()
         with self._lock:
+            self._sweep(now)
             window_start, count = self._hits.get(key, (now, 0))
             if now - window_start >= self.window:
                 # window elapsed — start a fresh one

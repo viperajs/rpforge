@@ -7,6 +7,7 @@ import { ApiError } from '../../lib/api';
 import { adminFetch, endAdminSession, onAdminLocked, setAdminToken, setReauthHandler } from '../../lib/admin';
 import type { TwoFactorStatus } from '../../lib/admin';
 import { copyToClipboard, downloadFile } from '../../lib/format';
+import { useDialog } from '../../lib/useDialog';
 
 type Stage = 'setup' | 'unlock' | 'open' | 'unreadable';
 
@@ -304,6 +305,7 @@ function ReauthDialog({ minutes, onClose }: { minutes: number; onClose: (ok: boo
   const [backup, setBackup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const boxRef = useDialog<HTMLDivElement>(true, () => { if (!busy) onClose(false); });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -324,7 +326,7 @@ function ReauthDialog({ minutes, onClose }: { minutes: number; onClose: (ok: boo
   return (
     <motion.div className="modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(false); }}>
-      <motion.div role="dialog" aria-modal="true" aria-labelledby="reauth-title" className="modal-box"
+      <motion.div ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="reauth-title" className="modal-box"
                   initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}>
         <div className="flex items-center gap-3">
           <span className="icon-tile"><Icon name="lock" /></span>

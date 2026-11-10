@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import Icon from '../components/Icon';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useT } from '../lib/i18n';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';

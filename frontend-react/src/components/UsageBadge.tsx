@@ -1,5 +1,5 @@
 import Icon from './Icon';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { trialText, useCredits } from '../lib/credits';
 import { formatShortDate } from '../lib/format';
 import { useT } from '../lib/i18n';

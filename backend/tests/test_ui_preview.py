@@ -30,9 +30,9 @@ import rate_limit
 import ui_versions
 from admin_session import trust_admin_session
 from auth import get_current_user
-from models import ChatMessage, Conversation, Generation, GenerationVersion, User, get_db
+from models import ChatMessage, Conversation, CreditHold, Generation, GenerationVersion, User, get_db
 from pricing import COST_FLOOR_PER_CREDIT
-from test_fix_chat import FakeClient, make_session, parse_sse, response
+from test_fix_chat import FakeClient, FakeStream, make_session, parse_sse, response
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui" / "corner-shop"
 _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
@@ -895,6 +895,23 @@ class UiEndpointTest(UiEndpointBase):
         self.assertEqual(self.db.query(GenerationVersion).count(), 0)
 
 
+class UiStartFailureTest(UiEndpointBase):
+    """A job that fails between its hold and its stream gives the credit back
+    and frees the generation (2026-11-09: the hold stayed taken and the
+    generation busy until the process restarted)."""
+
+    def test_a_job_that_cannot_start_is_refunded_and_not_left_busy(self):
+        before = self.user().credits
+        with mock.patch.object(main, "_stream_session", side_effect=RuntimeError("no session")):
+            r = self.post("redesign", {"instruction": "make it calmer", "base_version": 1,
+                                       "expected_credits": main.ui_job_credits("redesign")})
+        self.assertEqual(r.status_code, 500, r.text)
+        self.assertEqual(r.json()["detail"]["error"], "not_started")
+        self.assertEqual(self.user().credits, before)
+        self.assertNotIn(self.gen_id, main._UI_JOBS)
+        self.assertFalse(self.info()["busy"])
+
+
 class UiAdminStatsTest(UiEndpointBase):
     def test_a_ui_edit_is_no_generation_in_the_stats(self):
         self.db.get(User, self.user_id).is_admin = True
@@ -948,6 +965,64 @@ class UiPricesTest(UiEndpointBase):
                       FakeClient(response(GOOD_REDESIGN)))
         self.assertEqual(r.status_code, 402)
         self.assertEqual(self.user().credits, 1)
+
+
+class UiHoldsTest(UiEndpointBase):
+    """A UI job's hold is on record like any other (credit_holds) and is
+    settled however the job ends — a row left open would be given back by the
+    sweeper two hours later, on top of the job's own outcome."""
+
+    def holds(self):
+        self.db.expire_all()
+        return [(h.cost, h.status, h.reason) for h in self.db.query(CreditHold).order_by(CreditHold.id)]
+
+    def test_a_delivered_edit_keeps_its_hold(self):
+        done = parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), expected=1).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        self.assertEqual(self.holds(), [(1, "kept", None)])
+        hold = self.db.query(CreditHold).one()
+        self.assertEqual(self.db.get(Generation, hold.generation_id).type, "ui_edit")
+
+    def test_a_failed_edit_releases_its_hold(self):
+        done = parse_sse(self.edit(FakeClient(response(NO_MATCH_EDIT), response(NO_MATCH_EDIT)), expected=1).text)[-1]
+        self.assertEqual(done["type"], "error")
+        self.assertEqual(self.holds(), [(1, "released", "refund")])
+
+    def test_a_refused_job_takes_no_hold(self):
+        r = self.edit(FakeClient(response(GOOD_EDIT)), expected=0)
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.holds(), [])
+
+    def test_a_job_that_cannot_start_releases_its_hold(self):
+        with mock.patch.object(main, "_stream_session", side_effect=RuntimeError("no session")):
+            r = self.post("redesign", {"instruction": "make it calmer", "base_version": 1,
+                                       "expected_credits": main.ui_job_credits("redesign")})
+        self.assertEqual(r.status_code, 500, r.text)
+        self.assertEqual(self.holds(), [(main.ui_job_credits("redesign"), "released", "refund")])
+        self.assertEqual(self.user().credits, 5)
+
+    def test_a_job_over_the_run_ceiling_is_stopped_refunded_and_frees_the_generation(self):
+        # main.RUN_MAX_SECONDS: a job that outlived its hold's two hours was
+        # delivered uncharged; a stopped one must not leave the generation busy.
+        class SlowStream(FakeStream):
+            async def get_final_message(self):
+                await asyncio.sleep(1.0)
+                return self.resp
+
+        class SlowClient:
+            def __init__(self, resp):
+                self.messages = mock.Mock(stream=lambda **kwargs: SlowStream(resp))
+
+        with mock.patch.object(main, "RUN_MAX_SECONDS", 0.05):
+            last = parse_sse(self.edit(SlowClient(response(GOOD_EDIT)), expected=1).text)[-1]
+        self.assertEqual(last["type"], "error", last)
+        self.assertIn("was stopped after", last["message"])
+        self.assertEqual(self.holds(), [(1, "released", "refund")])
+        self.assertEqual(self.user().credits, 5)
+        info = self.info()
+        self.assertFalse(info["busy"], "the generation is free for the next job")
+        self.assertEqual(info["version"], 1, "nothing was saved")
+        self.assertEqual(parse_sse(self.edit(FakeClient(response(GOOD_EDIT)), expected=1).text)[-1]["type"], "done")
 
 
 RESTYLE = """WHAT I CHANGED

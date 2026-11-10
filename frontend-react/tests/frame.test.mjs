@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMemoryHistory, createPath } from '@remix-run/router';
+import { createMemoryRouter, createPath } from 'react-router';
 import { NAV_LINKS, accountLinks, frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
 import { CHECKER_PATH } from '../src/lib/scriptChecker.ts';
 import { PUBLIC_PATHS } from '../src/lib/routes.ts';
@@ -78,17 +78,20 @@ test('from sm up the toast stack is where it was: 24 px from the right, at most 
   }
 });
 
-// A click on <Link to={to}> as react-router-dom 6 makes it (useLinkClickHandler),
-// on the history BrowserRouter is built on: a replace when the link points at
-// the URL already shown, else a push.
-function click(from, to) {
-  const history = createMemoryHistory({ initialEntries: [from] });
-  const before = history.location;
-  if (createPath(before) === to) history.replace(to); else history.push(to);
-  return [before, history.location];
+// A click on <Link to={to}> as react-router 7 makes it (useLinkClickHandler):
+// a replace when the link points at the URL already shown, else a push. Run
+// on the library's own memory router, whose locations get their keys the way
+// BrowserRouter's do.
+async function click(from, to) {
+  const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: [from] });
+  const before = router.state.location;
+  await router.navigate(to, { replace: createPath(before) === to });
+  const after = router.state.location;
+  router.dispose();
+  return [before, after];
 }
 
-test('picking a navbar item closes the account menu and the phone drawer, also on the page already shown', () => {
+test('picking a navbar item closes the account menu and the phone drawer, also on the page already shown', async () => {
   // Keyed on the pathname they stayed open over the page: My scripts from
   // /dashboard covered the history's Export buttons, Convert on the chat its
   // composer.
@@ -103,13 +106,14 @@ test('picking a navbar item closes the account menu and the phone drawer, also o
     ['/admin?tab=users', '/admin'],                    // Admin on an admin tab
   ];
   for (const [from, to] of picks) {
-    const [before, after] = click(from, to);
+    const [before, after] = await click(from, to);
+    assert.equal(createPath(after), to, `${from} → ${to}: the router went there`);
     assert.notEqual(navMenuKey(after), navMenuKey(before), `${from} → ${to}`);
   }
 });
 
-test('the menus stay open while the location does not change', () => {
-  const [, after] = click('/dashboard', '/dashboard#history');
+test('the menus stay open while the location does not change', async () => {
+  const [, after] = await click('/dashboard', '/dashboard#history');
   assert.equal(navMenuKey({ ...after }), navMenuKey(after));
 });
 

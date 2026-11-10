@@ -1,91 +1,110 @@
 # RP Forge
 
-AI that writes complete **FiveM** resources — Lua, NUI and SQL — converts them
-between frameworks, and pushes them to your server.
+AI that writes complete **FiveM** resources (Lua, NUI and SQL) for QBCore, ESX and Qbox,
+fixes broken ones, converts them between frameworks and stages them on your server.
 
 Live at **https://www.rpforge.co**
 
 ---
 
-## Two AI backends — do not confuse them
+## What it does
 
-This is the thing the old README got wrong, so it goes first.
+Everything paid happens in one chat, **ScriptForge** (`/scriptforge`):
+
+- **Generate**: describe a resource in English or Bulgarian and get the whole thing:
+  `fxmanifest.lua`, config, client and server Lua, SQL, a working NUI page and a README.
+  Later messages change the same resource. An optional free **Plan** step writes the plan
+  first, so you can edit it before paying for the build.
+- **Three model tiers**: Standard (1 credit), Advanced (4), RPForge 2.0 (8). Defined only
+  in `backend/model_tiers.py`.
+- **Screenshot → script**: attach up to two screenshots of a UI and the build recreates the
+  layout. No extra credits.
+- **Fix my script**: upload a resource and paste the console error; you get a minimal fix as
+  a diff and the full fixed resource. Priced by the size of the code (Standard 1–2 credits,
+  RPForge 2.0 4–6). Asset Escrow resources are refused.
+- **Framework Converter**: ESX ↔ QBCore ↔ Qbox. One file costs 1 credit, a whole resource
+  4, regardless of how many files it has.
+- **Design mode**: a generated resource with a NUI page opens in a sandboxed preview where
+  you click an element and describe the change (1 credit), or ask for a new design (2).
+- **Deploy to Server**: pair a FiveM server once, then push any generation to it from the
+  browser. Free. The last step is manual: FiveM's sandbox does not let one resource write
+  into another's folder, so you move the folder and run `ensure`.
+
+And one thing that is free and needs no account:
+
+- **Script Checker** (`/fivem-script-checker`): paste files or upload a zip and get the
+  manifest, syntax and framework problems the deterministic checks find. No AI call, and
+  nothing you submit is stored.
+
+**Billing.** Prepaid credit packs (10 credits for €4.99, 50 for €19.99) or a monthly plan of
+20–500 credits at €0.35–€0.31 a credit. Pack credits never expire; a plan's credits expire
+at the end of their month, and up to half the plan carries over once. A new account gets 1
+free credit when its email is verified. Prices, sale windows and bonuses live only in
+`backend/pricing.py`; the site reads them from there.
+
+**You pay only for what is delivered.** Credits are held when a run starts and given back
+if it fails, is cut off, or you leave before the code is written. Every hold is a database
+row, so a run killed by a deploy or a crash is refunded too.
+
+**Every generation is checked before delivery**: a static validator, the real Lua 5.4
+compiler (the code is compiled, never run), security rules tuned on 170 official
+resources, and a check that the NUI page and the Lua agree. Code that does not compile is
+never delivered or charged; other findings ship with the resource as a report.
+
+---
+
+## Two AI backends
 
 | What | Backend | Self-hosted? |
 |---|---|---|
-| **ScriptForge** — script generation, chat, framework conversion | **Anthropic Claude API** (with prompt caching) | ❌ No. Needs `ANTHROPIC_API_KEY`. |
-| **Creative generators** — gang lore, missions, NPCs, businesses | Your own fine-tuned model on `localhost:8001` | ✅ Yes. Usually Ollama. |
+| **ScriptForge**: generate, plan, fix, convert, Design mode | **Anthropic Claude API** (with prompt caching) | No. Needs `ANTHROPIC_API_KEY`. |
+| **Creative generators**: gang lore, missions, NPCs, businesses | A fine-tuned model on `localhost:8001`, usually through Ollama | Yes. |
 
-The flagship feature calls an external API. The fine-tuned model is real, but it
-serves the creative generators only.
-
-## What it does
-
-- **ScriptForge** — describe a resource in plain English, get the whole thing:
-  `fxmanifest.lua`, `config.lua`, `client.lua`, `server.lua`, `sql/install.sql`,
-  a working `html/css/js` NUI, and a README. Usually nine files.
-  Three model tiers: Standard (1 credit), Advanced (4), RPForge 2.0 (8).
-- **Framework Converter** — paste a whole resource, get ESX / QBCore / Qbox
-  back. One charge for the resource, regardless of file count.
-- **Deploy to Server** — pair a FiveM server once, then push any generation
-  from the browser. Free. The last step is manual: FiveM's sandbox won't let one
-  resource write into another's folder at runtime, so you move the folder and
-  run `ensure`.
-- **Creative generators** — gang lore, missions, NPCs, business profiles.
-
-**Billing:** prepaid credit packs — €4.99 / 10 and €19.99 / 50 (€3.49 / €15.99 while
-the launch promo runs) — or a monthly plan of 20–500 credits at €0.35–€0.30 a credit,
-priced only in `backend/pricing.py`. Pack credits never expire; monthly-plan credits
-expire at the end of their month (half the plan carries over once). New accounts get
-`SIGNUP_FREE_CREDITS = 1` free credit once their email is verified (never at signup),
-then buy a pack or a plan.
-
-Generations are statically validated before they reach you, and **a truncated or
-manifest-incomplete resource is never charged**. Nothing parses or executes your
-code on the production path — see `marketing/CLAIMS-AUDIT` in the
-[rpforgemarketing](https://github.com/viperajs/rpforgemarketing) repo for exactly
-what each word is licensed to mean.
+The product runs on the Claude API. The creative generators are older endpoints with no
+page on the site; a deployment without a model server (production has none) answers them
+with a 503 before any credit is held.
 
 ---
 
 ## Running it
 
-Backend and frontend are required. The local inference server is only needed for
-the creative generators — ScriptForge works with just `ANTHROPIC_API_KEY`.
+Backend and frontend are required. The local inference server is only for the creative
+generators.
 
 ```bash
-# 1. Backend API — port 8000
+# 1. Backend API on port 8000 (Python 3.10+; production runs 3.12)
 cd backend && pip3 install -r requirements.txt && python3 main.py
 
-# 2. Frontend — port 5500
+# 2. Frontend on port 5500
 cd frontend-react && npm install && npm run dev
 
-# 3. Optional: local inference server for the creative generators — port 8001
+# 3. Optional: local inference server on port 8001
 python ai/serve.py --ollama --model rpforge
 ```
 
-`backend/.env` needs at minimum `JWT_SECRET` (no default — the app refuses to
-start without one) and `ANTHROPIC_API_KEY`. See `.env.example`.
+`backend/.env` needs at least `JWT_SECRET` (no default: the app refuses to start without a
+strong one) and `ANTHROPIC_API_KEY`. `backend/.env.example` documents the rest, and
+`DEPLOY.md` covers production (Render for the API, Vercel for the site).
 
-**Tests** — plain `unittest`, run directly:
+To click through the chat without an API key or spending money, run the real backend with
+the model faked: `cd backend && python3 tests/manual_run_fake_chat_server.py`.
 
-```bash
-cd backend && for t in tests/test_*.py; do python3 "$t"; done
-```
-
-**Check the site copy against the code** — catches marketing claims that drift
-away from what the backend actually does:
+## Tests
 
 ```bash
+# Backend: plain unittest scripts, run directly
+cd backend
+export JWT_SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+for t in tests/test_*.py; do python3 "$t"; done
+
+# Frontend: unit tests, then the type check and production build
+cd frontend-react && npm test && npm run build
+
+# Site copy against the code: prices, tier costs, the free credit
 python3 tools/check_claims.py
 ```
 
-**Build promo videos** from screen recordings and title cards:
-
-```bash
-tools/video/setup.sh          # fetches a real ffmpeg, once per container
-tools/video/build.sh out.mp4 tall "card:3:Title|Subtitle|KICKER" "clip:footage.mp4:0:6"
-```
+`.github/workflows/ci.yml` runs all three on every pull request and on `main`.
 
 ---
 
@@ -98,16 +117,14 @@ generate_dataset.py  →  train.py  →  serve.py
 
 ```bash
 pip install -r ai/requirements.txt
-python ai/generate_dataset.py          # 200+ hand-crafted GTA RP examples → ai/data/*.jsonl
+python ai/generate_dataset.py          # hand-crafted GTA RP examples → ai/data/*.jsonl
 python ai/train.py --gguf              # QLoRA fine-tune, exports for Ollama
 python ai/serve.py --ollama --model rpforge
 ```
 
-Needs an NVIDIA GPU with 8 GB+ VRAM for Llama 3.1 8B (`--model mistral` for 6 GB,
-`--model phi3` for 4 GB). Training takes 15–60 minutes.
-
-The system prompts in `serve.py` have deliberately drifted from
-`generate_dataset.py` — that only matters if you re-run the fine-tune.
+Training needs an NVIDIA GPU with 8 GB+ VRAM for Llama 3.1 8B. The system prompts in
+`serve.py` have deliberately drifted from `generate_dataset.py`; that only matters if you
+re-run the fine-tune.
 
 ---
 
@@ -115,14 +132,16 @@ The system prompts in `serve.py` have deliberately drifted from
 
 | Path | What |
 |---|---|
-| `backend/` | FastAPI — endpoints, credit invariant, ScriptForge pipeline, deploy |
-| `frontend-react/` | Vite + React + TS + Tailwind. EN/BG. |
-| `ai/` | Dataset → fine-tune → inference server, plus the Prompt Builder spec |
+| `backend/` | FastAPI: endpoints, the credit rules, the ScriptForge pipeline and its checks, deploy |
+| `frontend-react/` | Vite + React + TypeScript + Tailwind. English UI; Bulgarian requests are understood |
+| `ai/` | Prompts, the Prompt Builder spec, and the dataset → fine-tune → inference pipeline |
 | `companion/` | The FiveM resource that receives deploys |
-| `tools/` | Claim checker and the promo video pipeline |
-| `promo/` | Finished promo videos, covers, thumbnails |
+| `benchmarks/` | RP Forge against raw models on 32 tasks, scored by the verification pipeline |
+| `docs/` | Design specs, framework research with sources, the security rule catalogue |
+| `tools/` | The claim checker and the promo video pipeline |
 | `generated/` | Real generated resources, kept as samples |
+| `promo/` | Finished promo videos, covers and thumbnails |
 
-**`CLAUDE.md` is the detailed architecture reference** — read it before changing
-anything in `backend/`. It documents the credit invariant, the model tiers, the
-deploy sandbox constraints and the validation pipeline.
+**`CLAUDE.md` is the detailed architecture reference.** Read it before changing anything in
+`backend/`: it documents the credit invariant, the model tiers, the deploy sandbox limits
+and the verification pipeline.

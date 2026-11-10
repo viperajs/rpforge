@@ -8,6 +8,7 @@ import { changesOwnBalance, num } from '../../lib/adminFormat';
 import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
+import { useDialog } from '../../lib/useDialog';
 import type { AdminUser } from '../../types';
 
 // Mirrors backend main.TRIAL_GRANT_* — the server enforces them either way.
@@ -142,6 +143,7 @@ export default function UsersTab({ meId }: { meId?: number }) {
 
 function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () => void; onDone: () => void }) {
   const { show } = useToast();
+  const boxRef = useDialog<HTMLDivElement>(true, onClose);
   const [delta, setDelta] = useState('10');
   const [reason, setReason] = useState('');
   const [trialAmount, setTrialAmount] = useState(TRIAL_DEFAULT_CREDITS);
@@ -189,7 +191,7 @@ function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () 
   return (
     <motion.div className="modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <motion.div role="dialog" aria-modal="true" aria-labelledby="credits-title" className="modal-box"
+      <motion.div ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="credits-title" className="modal-box"
                   initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}>
         <div className="flex items-center justify-between gap-3 mb-4">
           <h2 id="credits-title" className="h-card">Credits for {user.email}</h2>

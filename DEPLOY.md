@@ -8,7 +8,9 @@ Render dashboards (only you can, they need your logins).
 - `models.py` now supports Postgres (normalizes Render's `postgres://` URL and
   drops the SQLite-only `check_same_thread` arg).
 - `psycopg2-binary` is in `backend/requirements.txt`.
-- `render.yaml` blueprint: Postgres + backend + frontend, with prod env vars.
+- `render.yaml` blueprint: Postgres + backend, with prod env vars. The frontend
+  is a Vercel project (root directory `frontend-react`, `VITE_API_URL` = the
+  backend's URL), served at `https://www.rpforge.co`.
 - CORS, checkout `success_url`/`cancel_url`, and `VITE_API_URL` are all
   environment/request-driven — no code edits needed to change domains.
 
@@ -19,12 +21,11 @@ are committed** — you paste them into Render later.
 
 ## Step 2 — Create the services from the blueprint
 Render Dashboard → **New → Blueprint** → pick this repo → **Apply**.
-Render reads `render.yaml` and creates: `rpforge-db`, `rpforge-backend`,
-`rpforge-frontend`. It will prompt for every `sync: false` secret (Step 4).
+Render reads `render.yaml` and creates `rpforge-db` and `rpforge-backend`. It
+will prompt for every `sync: false` secret (Step 4).
 
-> If Render can't use the names `rpforge-backend` / `rpforge-frontend` (already
-> taken globally), it appends a suffix. If so, note the real URLs and fix the
-> three URL vars in Step 5.
+> The live backend answers at `https://rpforge.onrender.com`. If a new service
+> gets another URL, fix the URL vars in Step 5.
 
 ## Step 3 — Get your LIVE Stripe keys
 In Stripe, toggle **Test mode → OFF** (top-right), then:
@@ -47,18 +48,25 @@ On the `rpforge-backend` service → **Environment**, set:
 
 ## Step 5 — Confirm the URLs match
 Once deployed, your real URLs are on each service's page. They must agree:
-- backend `CORS_ORIGINS` = the frontend's URL
+- backend `CORS_ORIGINS` = the frontend's origins
+  (`https://www.rpforge.co,https://rpforge.co`) — any other value and the
+  browser blocks every request the site makes
+- backend `APP_FRONTEND_URL` = `https://www.rpforge.co`
 - backend `APP_BASE_URL`  = the backend's own URL
-- frontend `VITE_API_URL` = the backend's URL
+- Vercel `VITE_API_URL` = the backend's URL
 
-If any differ from the predicted `*.onrender.com`, edit them and redeploy. The
-frontend must be **rebuilt** after changing `VITE_API_URL` (it's baked in at
-build time) — trigger a manual deploy of `rpforge-frontend`.
+If any differ, edit them and redeploy. The frontend must be **rebuilt** after
+changing `VITE_API_URL` (it's baked in at build time) — redeploy it in Vercel.
+Vercel preview deployments need `CORS_ORIGIN_REGEX` on the backend (a regex
+their origins match; see `backend/.env.example`).
 
 ## Step 6 — Register the live Stripe webhook (this is what grants credits)
 Stripe (live mode) → **Developers → Webhooks → Add endpoint**:
 - Endpoint URL: `https://<your-backend>.onrender.com/stripe/webhook`
-- Events: **`checkout.session.completed`**
+- Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `checkout.session.expired`, `invoice.paid`, `invoice.payment_failed`,
+  `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created`
 - Create, then copy the **Signing secret** (`whsec_…`).
 - Put it in backend env as `STRIPE_WEBHOOK_SECRET` → save (backend redeploys).
 
@@ -91,7 +99,11 @@ the 2026-10 security release:
 - `CLIENT_IP_HEADER=cf-connecting-ip` — the visitor's real IP from Cloudflare,
   for every per-IP limit and the audit log. After deploying, open Admin →
   Security → **Connection check**: "Your IP as the server sees it" must be your
-  own IP.
+  own IP. The panel also tests the header itself: it sends one request with a
+  made-up address in it and must answer in green ("Checked: … a visitor cannot
+  set it"). A red notice there means requests reach the backend without the
+  proxy that sets the header, and every per-IP limit can be bypassed — fix the
+  routing before relying on them.
 - The backend now needs Python 3.10+ (`PYTHON_VERSION` 3.12.8 already is).
 
 Then open `/admin`: confirm your password, scan the QR code with an
@@ -100,12 +112,67 @@ and store the 10 backup codes somewhere safe. Every later visit asks for a
 code; credit grants, trials, admin rights and deletions ask for a fresh one.
 
 ## Ongoing notes
-- **Custom domain**: add it on both Render services, then update the three URL
-  vars + the Stripe webhook URL to the custom domain and redeploy.
+- **Health check**: the Render service's health check path should be `/health`
+  (Settings → Health & Alerts). Once it is, `API_DOCS=0` on the backend turns
+  off the public `/docs`, `/redoc` and `/openapi.json`.
+- **Deploys while a build is running**: set the service's **Max shutdown
+  delay** to 300 seconds (Settings → Deploy; `maxShutdownDelaySeconds` in
+  `render.yaml`). A deploy then lets open builds run for up to five minutes
+  before it kills them; the default 30 seconds killed nearly every one. A
+  build killed anyway (or by an out-of-memory restart) is not charged: its
+  credit hold is a `credit_holds` row, and the backend gives it back two hours
+  after the build started (`credits.hold_swept` in the logs). Builds that were
+  running during the one deploy that introduced this (2026-11) have no row,
+  and the code they ran on wrote no log line for a hold, so nothing returns
+  their credits. What such a build left behind is its placeholder in the chat,
+  which never became a result. An hour or more after that deploy, run this on
+  the database (`psql` with the external connection string from its page):
+
+  ```sql
+  SELECT m.id, m.created_at, m.content AS action, c.tier, c.id AS chat,
+         u.id AS user_id, u.email
+  FROM chat_messages m
+  JOIN conversations c ON c.id = m.conversation_id
+  JOIN users u ON u.id = c.user_id
+  WHERE m.kind = 'pending'
+    AND m.created_at < (now() AT TIME ZONE 'utc') - interval '60 minutes'
+  ORDER BY m.created_at;
+  ```
+
+  Every row is a build, conversion or fix that started and never finished
+  (`created_at` is UTC). One started after that deploy needs nothing: its hold
+  is on record and comes back by itself. For each one started before it:
+  1. Work out what it held. A `build` held its `tier`'s price (Standard 1,
+     Advanced 4, RPForge 2.0 8). A `convert` held 1 credit for a single file
+     and 4 for a whole resource; a `fix` held 1 or 2 on Standard and 4 or 6 on
+     RPForge 2.0, by the size of the code. The row does not say which of the
+     two, so return the larger.
+  2. Admin → Users → find the email → **Add credits**: that amount, and why
+     ("build lost in the 2026-11 deploy"). It asks for a fresh authenticator
+     code and is written to the audit log. The credits arrive as pack credits,
+     also when a tester's trial had paid.
+  3. Leave the chat as it is: the thread already says that the build never
+     finished, and the user can build again.
+
+  Rows from long before that deploy are builds lost to earlier restarts in the
+  same way. A Design mode edit (1 or 2 credits) lost like this has no
+  placeholder and cannot be found.
+- **Backups**: the `basic-256mb` Postgres plan keeps Render's point-in-time
+  recovery for a few days only. Before any risky migration, and on a schedule
+  you choose, take a logical backup from your own machine
+  (`pg_dump "$DATABASE_URL" -Fc -f rpforge-$(date +%F).dump`, the external
+  connection string from the database's page) and keep it off Render.
 - **Lost authenticator**: unlock with one of your backup codes, then Admin →
   Security → **Replace authenticator** and scan the new QR code. No backup
   codes left: run `python3 tools/admin_2fa_reset.py --email …` in the Render
   Shell.
-- **Refunds/disputes** reduce your Stripe balance but do **not** auto-remove
-  granted credits — handle those manually (admin panel) if needed.
+- **Refunds/disputes**: a pack refunded in full, or disputed with the card's
+  bank, takes its credits back automatically (what is left of them, never below
+  zero) once the webhook endpoint sends `charge.refunded` and
+  `charge.dispute.created` (Step 6). A partial refund changes nothing — adjust
+  the balance in the admin panel. A plan's refunded invoice is only marked.
+- **Credits held by a killed process**: every hold writes `credits.hold` to the
+  log and every release `credits.release`; a kept one ends in
+  `generation.billed`. After a crash or a forced redeploy mid-build, a
+  `credits.hold` with neither after it is one to give back by hand.
 - Keep `sk_live_` keys out of the repo and out of screenshots.

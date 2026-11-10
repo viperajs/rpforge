@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import { ApiError } from '../lib/api';
 import { checkFiles, checkZip, recordCta } from '../lib/checkerApi';

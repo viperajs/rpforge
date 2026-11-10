@@ -72,11 +72,11 @@ test('a pricing.py it cannot read fails the build instead of guessing', () => {
 test("the monthly plan's grid and prices as pricing.py sets them", () => {
   const source = parsePricingPy(PRICING_PY);
   assert.deepEqual(source.plan, { min_credits: 20, max_credits: 500, step: 10, carry_over_pct: 50,
-    rates: [[20, 35], [50, 32], [150, 31], [300, 30]] });
+    rates: [[20, 35], [50, 32], [150, 31]] });
   const price = Object.fromEntries(planOptions(source.plan).map((o) => [o.credits, o.amount_cents]));
   // The same numbers backend/tests/test_pricing.py asserts for subscription_price_cents.
   assert.deepEqual([20, 40, 50, 100, 140, 150, 290, 300, 500].map((c) => price[c]),
-    [700, 1400, 1600, 3200, 4480, 4650, 8990, 9000, 15000]);
+    [700, 1400, 1600, 3200, 4480, 4650, 8990, 9300, 15500]);
   assert.equal(Object.keys(price).length, 49);
   const catalog = parseCatalog(buildCatalog(source, new Date(), undefined, TIERS));
   assert.equal(planOption(catalog.subscription, 137).credits, 140);

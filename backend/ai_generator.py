@@ -74,6 +74,19 @@ AI_SERVER = os.getenv("AI_SERVER_URL", "http://localhost:8001")
 _client = httpx.AsyncClient(timeout=300.0)   # 300s — local inference can be slow, especially for scripts
 
 
+def local_model_configured() -> bool:
+    """Whether this deployment has a local inference server for the creative
+    generators (lore, mission, NPC, business and the lore prompt builder): an
+    AI_SERVER_URL in the environment, or a development run, where the default
+    http://localhost:8001 is the one `python ai/serve.py` starts. A production
+    deployment that sets none has no such server — Render runs only this API —
+    and main refuses those endpoints up front (main._require_local_model)
+    instead of holding a credit for a call that can only fail."""
+    if (os.getenv("AI_SERVER_URL") or "").strip():
+        return True
+    return os.getenv("RPFORGE_ENV", "development").strip().lower() == "development"
+
+
 async def _post(endpoint: str, payload: dict) -> dict:
     """POST to the local AI server and return the JSON result."""
     url = f"{AI_SERVER}{endpoint}"
@@ -791,7 +804,7 @@ _FILE_BLOCK_RE = re.compile(
 # '## INSTALLATION', '## Installation'. NOT matched: a bare lowercase
 # 'installation = ...' line, which is legitimate Lua/JS code.
 _INSTALLATION_MARKER_RE = re.compile(
-    r"^\s*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
+    r"^[ \t]*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
     r"(?:\s+[Nn](?:OTES|otes))?\b"
     r"|INSTALLATION(?:\s+NOTES)?\b)",
     re.MULTILINE,
@@ -807,6 +820,24 @@ def _split_installation(content: str) -> tuple[str, str]:
     return content[:m.start()].rstrip(), content[m.start():].strip()
 
 
+_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def safe_output_name(name: str) -> str:
+    """A file name the model chose, made a path inside the resource: forward
+    slashes, no drive or scheme, no '.' or '..' part, no leading slash, no
+    control characters. The name goes into the README, the zip the browser
+    builds and the Deploy companion's folder, and until 2026-11-09 only the
+    Fix path checked it — a build that named a file '../x.lua' carried that
+    name everywhere. A name with nothing left is 'output.lua'."""
+    name = _NAME_CONTROL_RE.sub("", name).replace("\\", "/").strip()
+    if ":" in name:
+        name = name.rsplit(":", 1)[-1]
+    parts = [p.strip() for p in name.split("/")]
+    parts = [p for p in parts if p and p not in (".", "..")]
+    return "/".join(parts) or "output.lua"
+
+
 def parse_script_output(text: str) -> tuple[list[dict], str]:
     """Parse delimited model output into (files, installation_notes)."""
     matches = _FILE_BLOCK_RE.findall(text)
@@ -815,7 +846,7 @@ def parse_script_output(text: str) -> tuple[list[dict], str]:
         files: list[dict] = []
         by_name: dict[str, dict] = {}
         for name, content in matches:
-            name    = name.strip()
+            name    = safe_output_name(name)
             cleaned = _strip_markdown_markers(content)
             cleaned, block_notes = _split_installation(cleaned)
             if block_notes:
@@ -1716,7 +1747,7 @@ Keep cross-file consistency:
 Files:
 {file_blocks}"""
 
-_FX_VERSION_RE = re.compile(r"^\s*fx_version\b", re.MULTILINE)
+_FX_VERSION_RE = re.compile(r"^[ \t]*fx_version\b", re.MULTILINE)
 
 
 def _source_external_files(files_in: "list[dict]") -> "tuple[str, ...]":
@@ -2363,7 +2394,7 @@ def _full_file_blocks(raw: str) -> "list[dict]":
     the build parser's README/INSTALLATION handling."""
     out, seen = [], {}
     for name, content in _FULL_FILE_BLOCK_RE.findall(raw or ""):
-        name = name.strip()
+        name = safe_output_name(name)
         cleaned = _strip_markdown_markers(content)
         if not cleaned.strip():
             continue

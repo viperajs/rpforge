@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../../lib/landingPages';
 
 /** What ScriptForge is, under a signed-out visitor's empty chat (Generate

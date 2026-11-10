@@ -21,7 +21,7 @@ from bg_translate import contains_cyrillic, to_english
 # not a truncated title fragment.
 SLUG_MAX_LEN = 24
 
-_DECLARED_NAME_RE = re.compile(r"^\s*name\s+['\"]([A-Za-z0-9_-]+)['\"]", re.MULTILINE)
+_DECLARED_NAME_RE = re.compile(r"^[ \t]*name\s+['\"]([A-Za-z0-9_-]+)['\"]", re.MULTILINE)
 _SAFE_NAME_RE = re.compile(rf"^[a-z0-9_-]{{1,{SLUG_MAX_LEN}}}$")
 
 

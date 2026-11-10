@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import Icon from '../components/Icon';
 import type { IconName } from '../components/Icon';
 import Spinner from '../components/Spinner';

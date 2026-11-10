@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts } from '../src/lib/adminFormat.ts';
+import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
+  PROBE_IP, spoofProbeFromError, spoofVerdict } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -98,4 +99,49 @@ test('failureParts: an unknown category reads as itself, rows from before say no
   assert.deepEqual(failureParts('no category here'), { label: 'Failed', reason: 'no category here' });
   assert.equal(failureParts(null), null);
   assert.equal(failureParts(''), null);
+});
+
+// Admin → Security → Connection check: can a visitor set the client-IP header
+// themselves? The page sends one request with a made-up address in it and
+// reads back who the server thinks it is (components/admin/SecurityTab.tsx).
+
+test('the made-up address is one no real client can have (TEST-NET-3)', () => {
+  assert.match(PROBE_IP, /^203\.0\.113\.\d+$/);
+});
+
+test('spoofVerdict: the server took the made-up address — anyone can pick their IP', () => {
+  const v = spoofVerdict('cf-connecting-ip', { result: 'answered', ip: PROBE_IP });
+  assert.equal(v.state, 'unsafe');
+  assert.equal(v.text, `The server accepted a made-up address (${PROBE_IP}) that this browser put in cf-connecting-ip. `
+    + 'Requests reach the backend without passing the proxy that should set it, so anyone can choose their IP: '
+    + 'per-IP limits, sign-in lockouts and the one-free-credit-per-network rule can all be bypassed.');
+});
+
+test('spoofVerdict: the edge wrote its own value over the made-up one', () => {
+  const v = spoofVerdict('cf-connecting-ip', { result: 'answered', ip: '198.51.100.4' });
+  assert.equal(v.state, 'safe');
+  assert.equal(v.text, 'Checked: a made-up address sent in cf-connecting-ip from this browser arrived as 198.51.100.4. '
+    + 'The proxy overwrites the header, so a visitor cannot set it.');
+});
+
+test('spoofVerdict: the request with a made-up address never got through', () => {
+  const v = spoofVerdict('true-client-ip', { result: 'refused' });
+  assert.equal(v.state, 'safe');
+  assert.equal(v.text, 'Checked: a request carrying a made-up address in true-client-ip was refused before it '
+    + 'reached the server, so a visitor cannot set it.');
+});
+
+test('spoofVerdict: no verdict when the check itself could not run', () => {
+  assert.equal(spoofVerdict('cf-connecting-ip', { result: 'unknown' }), null);
+  assert.equal(spoofVerdict('', { result: 'answered', ip: PROBE_IP }), null, 'no header configured, nothing to check');
+});
+
+test("spoofProbeFromError: our own API's refusal is not the edge's", () => {
+  // The admin session ran out between the two requests: the API answered, in JSON.
+  assert.deepEqual(spoofProbeFromError({ status: 401, body: { detail: { error: 'admin_session_expired' } } }), { result: 'unknown' });
+  assert.deepEqual(spoofProbeFromError({ status: 429, body: { detail: 'Too many requests' } }), { result: 'unknown' });
+  // A network or CORS failure (fetch's TypeError), or a block page that is not our JSON.
+  assert.deepEqual(spoofProbeFromError(new TypeError('Failed to fetch')), { result: 'refused' });
+  assert.deepEqual(spoofProbeFromError({ status: 403, body: null }), { result: 'refused' });
+  assert.deepEqual(spoofProbeFromError({ status: 403, body: '<html>Error 1000</html>' }), { result: 'refused' });
 });

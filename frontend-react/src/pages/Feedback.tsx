@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import Spinner from '../components/Spinner';
 import { ApiError } from '../lib/api';
 import { useT } from '../lib/i18n';

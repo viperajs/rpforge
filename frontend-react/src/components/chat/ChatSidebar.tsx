@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import Icon from '../Icon';
 import { FrameworkMark, isFramework } from '../FrameworkPicker';
 import { groupByDay, type ConversationSummary } from '../../lib/chat';

@@ -1,6 +1,6 @@
 import Icon, { type IconName } from '../components/Icon';
 import { useEffect, useRef, useState, useContext } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import hljs from 'highlight.js/lib/core';
 import lua from 'highlight.js/lib/languages/lua';
 import { apiFetch } from '../lib/api';

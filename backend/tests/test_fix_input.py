@@ -300,5 +300,17 @@ class PrivacyPolicyTest(unittest.TestCase):
             self.assertIn(fact, text)
 
 
+class ErrorLocationCostTest(unittest.TestCase):
+    def test_a_long_run_of_path_characters_is_read_once(self):
+        import time
+        started = time.perf_counter()
+        self.assertEqual(fix_input.error_locations("a" * 8000 + "\n" + "x/" * 4000, ["client.lua"]), [])
+        self.assertLess(time.perf_counter() - started, 0.3)
+
+    def test_a_location_is_still_found(self):
+        self.assertEqual(fix_input.error_locations("@shop/client/main.lua:12: attempt to index nil",
+                                                   ["client/main.lua"]), [("client/main.lua", 12)])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

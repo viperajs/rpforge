@@ -122,3 +122,46 @@ export function failureParts(failure: string | null | undefined): { label: strin
   if (category.startsWith('error:')) return { label: `Crash (${category.slice(6)})`, reason };
   return { label: FAILURE_LABELS[category] ?? category, reason };
 }
+
+/** Admin → Security → Connection check. The backend takes the visitor's IP
+ * from one request header (CLIENT_IP_HEADER, cf-connecting-ip in production)
+ * for every per-IP limit. That is right only while the proxy in front of it
+ * overwrites the header; a backend reachable past the proxy would believe
+ * whatever a client typed into it. The page tests it from where a visitor
+ * stands: one request with this made-up address in the header — a
+ * documentation address (TEST-NET-3) no real client can have. */
+export const PROBE_IP = '203.0.113.77';
+
+/** What came of the request that carried PROBE_IP: the server answered and
+ * `ip` is who it thinks we are; it never got to our API (the proxy or the
+ * browser stopped it); or our API refused it for a reason of its own. */
+export type SpoofProbe = { result: 'answered'; ip: string } | { result: 'refused' } | { result: 'unknown' };
+
+/** A failed probe request: an error our own API answered with (JSON with a
+ * `detail` — the admin session ran out, a rate limit) says nothing about the
+ * header; anything else — a network or CORS failure, a proxy's block page —
+ * means the request was stopped on the way. */
+export function spoofProbeFromError(err: unknown): SpoofProbe {
+  const body = err && typeof err === 'object' ? (err as { body?: unknown }).body : undefined;
+  const ours = Boolean(body) && typeof body === 'object' && (body as { detail?: unknown }).detail !== undefined;
+  return { result: ours ? 'unknown' : 'refused' };
+}
+
+export interface SpoofVerdict { state: 'safe' | 'unsafe'; text: string }
+
+/** What the probe showed about `header`, in the panel's words; null when
+ * there is nothing to say (no header configured, or the check could not run). */
+export function spoofVerdict(header: string, probe: SpoofProbe): SpoofVerdict | null {
+  if (!header || probe.result === 'unknown') return null;
+  if (probe.result === 'refused') {
+    return { state: 'safe', text: `Checked: a request carrying a made-up address in ${header} was refused before it `
+      + 'reached the server, so a visitor cannot set it.' };
+  }
+  if (probe.ip === PROBE_IP) {
+    return { state: 'unsafe', text: `The server accepted a made-up address (${PROBE_IP}) that this browser put in ${header}. `
+      + 'Requests reach the backend without passing the proxy that should set it, so anyone can choose their IP: '
+      + 'per-IP limits, sign-in lockouts and the one-free-credit-per-network rule can all be bypassed.' };
+  }
+  return { state: 'safe', text: `Checked: a made-up address sent in ${header} from this browser arrived as ${probe.ip}. `
+    + 'The proxy overwrites the header, so a visitor cannot set it.' };
+}

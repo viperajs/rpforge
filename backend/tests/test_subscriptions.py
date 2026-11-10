@@ -106,38 +106,38 @@ class SpendOrderTest(unittest.TestCase):
 
     def test_without_a_subscription_the_old_path_is_unchanged(self):
         user = make_user(self.db, credits=3)
-        self.assertIs(main._reserve_credits(self.db, user, 2), False)
+        self.assertEqual(main._reserve_credits(self.db, user, 2).bucket, "paid")
         self.assertEqual(balance(self.db, user), (0, 0, 1))
 
     def test_carry_then_this_month_then_packs(self):
         user = make_user(self.db, credits=10)
         give_sub(self.db, user, fresh=5, carry=2)
         hold = main._reserve_credits(self.db, user, 1)
-        self.assertEqual(hold, SubHold(1, 0, 0))
+        self.assertEqual(hold.sub, SubHold(1, 0, 0))
         self.assertEqual(balance(self.db, user), (1, 5, 10))
         hold = main._reserve_credits(self.db, user, 4, tier="advanced")
-        self.assertEqual(hold, SubHold(1, 3, 0))
+        self.assertEqual(hold.sub, SubHold(1, 3, 0))
         self.assertEqual(balance(self.db, user), (0, 2, 10))
         hold = main._reserve_credits(self.db, user, 8, tier="pro")
-        self.assertEqual(hold, SubHold(0, 2, 6))
+        self.assertEqual(hold.sub, SubHold(0, 2, 6))
         self.assertEqual(balance(self.db, user), (0, 0, 4))
         # The bucket is empty: back on the paid-only path.
-        self.assertIs(main._reserve_credits(self.db, user, 1), False)
+        self.assertEqual(main._reserve_credits(self.db, user, 1).bucket, "paid")
         self.assertEqual(balance(self.db, user), (0, 0, 3))
 
     def test_the_trial_still_pays_first_on_standard(self):
         user = make_user(self.db, credits=10, trial_credits=2,
                          trial_expires_at=datetime.utcnow() + timedelta(days=3))
         give_sub(self.db, user, fresh=5)
-        self.assertIs(main._reserve_credits(self.db, user, 1, tier="standard"), True)
+        self.assertEqual(main._reserve_credits(self.db, user, 1, tier="standard").bucket, "trial")
         self.assertEqual(balance(self.db, user), (0, 5, 10))
         # Not on a tier the trial can't pay for.
-        self.assertEqual(main._reserve_credits(self.db, user, 4, tier="advanced"), SubHold(0, 4, 0))
+        self.assertEqual(main._reserve_credits(self.db, user, 4, tier="advanced").sub, SubHold(0, 4, 0))
 
     def test_expired_subscription_credits_are_not_spent(self):
         user = make_user(self.db, credits=1)
         give_sub(self.db, user, fresh=50, carry=10, expires=datetime.utcnow() - timedelta(seconds=1))
-        self.assertIs(main._reserve_credits(self.db, user, 1), False)
+        self.assertEqual(main._reserve_credits(self.db, user, 1).bucket, "paid")
         self.assertEqual(balance(self.db, user), (10, 50, 0))
         with self.assertRaises(HTTPException) as e:
             main._reserve_credits(self.db, user, 1)
@@ -737,7 +737,7 @@ class WebhookTest(ApiBase):
                                                           status="canceled", event_type="customer.subscription.deleted")))
         self.db.refresh(self.row)
         self.assertEqual(self.row.status, "canceled")
-        self.assertEqual(main._reserve_credits(self.db, self.user, 1), SubHold(0, 1, 0))
+        self.assertEqual(main._reserve_credits(self.db, self.user, 1).sub, SubHold(0, 1, 0))
         v = self.client.get("/subscription").json()
         self.assertEqual((v["subscription"]["status"], v["subscription"]["renews_at"]), ("canceled", None))
         give_sub(self.db, self.user, fresh=99, plan=100, expires=datetime.utcnow() - timedelta(seconds=1))

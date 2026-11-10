@@ -354,6 +354,30 @@ class ForgotPasswordEmailLimitTest(_ApiCase):
         self.assertEqual(len(sent), rate_limit.forgot_email_limiter.limit)
 
 
+class ProbeHeaderCorsTest(unittest.TestCase):
+    """Admin → Security checks whether a visitor can set the client-IP header:
+    the page sends one request with a made-up address in it, cross-origin, so
+    the header's name has to be among the ones the browser may send."""
+
+    BASE = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"]
+
+    def test_the_configured_header_may_be_sent_by_the_page(self):
+        self.assertEqual(main._cors_allowed_headers("cf-connecting-ip"), self.BASE + ["cf-connecting-ip"])
+        self.assertEqual(main._cors_allowed_headers(" True-Client-IP "), self.BASE + ["true-client-ip"])
+
+    def test_nothing_is_added_without_one(self):
+        for unset in ("", "   ", None):
+            self.assertEqual(main._cors_allowed_headers(unset), self.BASE)
+
+    def test_a_value_that_is_not_a_header_name_is_ignored(self):
+        for junk in ("x y", "cf-connecting-ip, x-evil", "näme", "*"):
+            self.assertEqual(main._cors_allowed_headers(junk), self.BASE, junk)
+
+    def test_the_app_is_built_with_it(self):
+        import inspect
+        self.assertIn("allow_headers=_cors_allowed_headers(os.getenv(\"CLIENT_IP_HEADER\"))", inspect.getsource(main))
+
+
 class ConnectionCheckTest(_ApiCase):
     def test_admin_sees_what_the_server_sees(self):
         admin = self.user("owner@rpforge.co", is_admin=True)

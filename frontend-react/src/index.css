@@ -429,6 +429,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     display: flex; align-items: center; justify-content: center;
     padding: 1rem;
   }
+  .modal-box:focus { outline: none; }  /* focused by useDialog when it opens; its controls show their own ring */
   .modal-box {
     @apply p-7 w-full;
     border-radius: 18px;

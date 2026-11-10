@@ -228,6 +228,79 @@ class ApplyCreditPurchaseTest(unittest.TestCase):
         self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
 
 
+class PaymentReversalTest(unittest.TestCase):
+    """A refunded or disputed pack takes its credits back (2026-11-09: neither
+    event was handled, so a pack could be spent and charged back)."""
+
+    def setUp(self):
+        self._old_limit = main.LAUNCH_BONUS_LIMIT
+        main.LAUNCH_BONUS_LIMIT = 0
+        self.db, _ = make_session()
+        self.user = make_user(self.db, credits=3)
+        self.assertTrue(main._apply_credit_purchase(self.db, checkout_event(self.user.id, 10, event_id="evt_buy")))
+        self.assertEqual(self.credits(), 13)
+
+    def tearDown(self):
+        main.LAUNCH_BONUS_LIMIT = self._old_limit
+
+    def credits(self):
+        self.db.refresh(self.user)
+        return self.user.credits
+
+    def purchase(self):
+        from models import Purchase
+        self.db.expire_all()
+        return self.db.query(Purchase).filter_by(stripe_payment_intent_id="pi_evt_buy").one()
+
+    def refund(self, event_id="evt_refund", refunded=True):
+        return {"id": event_id, "type": "charge.refunded", "data": {"object": {
+            "id": "ch_1", "payment_intent": "pi_evt_buy", "refunded": refunded,
+            "amount": 499, "amount_refunded": 499 if refunded else 100}}}
+
+    def dispute(self, event_id="evt_dispute"):
+        return {"id": event_id, "type": "charge.dispute.created", "data": {"object": {
+            "id": "dp_1", "payment_intent": "pi_evt_buy", "amount": 499}}}
+
+    def run_event(self, event):
+        import asyncio
+        return asyncio.run(main._apply_stripe_event(self.db, event))
+
+    def test_a_full_refund_removes_the_packs_credits(self):
+        from models import CreditLedger
+        self.assertTrue(self.run_event(self.refund()))
+        self.assertEqual(self.credits(), 3)
+        self.assertEqual(self.purchase().payment_status, "refunded")
+        row = self.db.query(CreditLedger).filter_by(user_id=self.user.id, reason=main.REFUND_REASON).one()
+        self.assertEqual(row.delta, -10)
+
+    def test_spent_credits_never_take_the_balance_below_zero(self):
+        from models import CreditLedger
+        self.db.query(User).filter_by(id=self.user.id).update({User.credits: 4})
+        self.db.commit()
+        self.assertTrue(self.run_event(self.dispute()))
+        self.assertEqual(self.credits(), 0)
+        self.assertEqual(self.purchase().payment_status, "disputed")
+        self.assertEqual(self.db.query(CreditLedger).filter_by(reason=main.DISPUTE_REASON).one().delta, -4)
+
+    def test_once_per_event_and_once_per_purchase(self):
+        self.assertTrue(self.run_event(self.refund()))
+        self.assertFalse(self.run_event(self.refund()))                  # Stripe's retry
+        self.assertFalse(self.run_event(self.refund("evt_refund_2")))    # another event, same payment
+        self.assertFalse(self.run_event(self.dispute()))                 # a dispute after the refund
+        self.assertEqual(self.credits(), 3)
+
+    def test_a_partial_refund_changes_nothing(self):
+        self.assertFalse(self.run_event(self.refund(refunded=False)))
+        self.assertEqual(self.credits(), 13)
+        self.assertEqual(self.purchase().payment_status, "paid")
+
+    def test_an_unknown_payment_changes_nothing(self):
+        event = self.refund()
+        event["data"]["object"]["payment_intent"] = "pi_someone_else"
+        self.assertFalse(self.run_event(event))
+        self.assertEqual(self.credits(), 13)
+
+
 class WebhookEndpointTest(unittest.TestCase):
     """Full-stack webhook test: a Stripe-signed payload POSTed to
     /stripe/webhook must verify, grant credits, and be idempotent.

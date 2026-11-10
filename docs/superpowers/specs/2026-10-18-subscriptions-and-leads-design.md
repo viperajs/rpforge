@@ -27,7 +27,7 @@ as text, never a strikethrough or a "−30%" badge.
 
 `pricing.SUBSCRIPTION_PLAN` (one dict): `min_credits` 20, `max_credits` 500, `step` 10,
 `rates` `((20, 35), (50, 32), (150, 31), (300, 30))` — cents per credit from that many
-credits a month (≤49 €0.35, 50–149 €0.32, 150–299 €0.31, 300+ €0.30), `carry_over_pct` 50.
+credits a month (≤49 €0.35, 50–149 €0.32, 150 and up €0.31; a 300+ step at €0.30 was dropped on 2026-11-09 — it netted €0.295 after Stripe), `carry_over_pct` 50.
 `subscription_price_cents(credits)` is the only price function; anything off the
 20..500 step-10 grid is a `ValueError`. `GET /credits/packs` carries `subscription`
 with every option already priced by the server (`options: [{credits, amount_cents,

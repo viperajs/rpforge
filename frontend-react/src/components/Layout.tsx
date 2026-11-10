@@ -3,7 +3,7 @@ import Navbar from './Navbar';
 import Footer from './Footer';
 import EmailVerification from './EmailVerification';
 import { HalloweenBanner } from './Halloween';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { frameClasses } from '../lib/frame';
 
 export default function Layout({ children }: { children: ReactNode }) {

@@ -874,32 +874,35 @@ def resolve_func(arg: Optional[Node], functions: "dict[str, Node]") -> Optional[
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
 
 
-def _matching_open(tokens: "list[Token]", close_index: int) -> int:
-    """Index of the bracket that opens tokens[close_index], or -1."""
-    want = _CLOSERS[tokens[close_index].value]
-    closer = tokens[close_index].value
-    depth = 0
-    for k in range(close_index, -1, -1):
-        t = tokens[k]
+def _bracket_matches(tokens: "list[Token]") -> "dict[int, int]":
+    """{index of a closing bracket: index of the bracket that opens it}, in one
+    pass. Each bracket kind is matched on its own, ignoring the other kinds (a
+    `?[` opens a `]`), and a closer nothing opens is left out. Looking each
+    closer up by walking back through the tokens was quadratic: a file of
+    `) += 1` lines (105 KB) held the single worker for ten seconds."""
+    open_stacks: "dict[str, list[int]]" = {"(": [], "[": [], "{": []}
+    matches: "dict[int, int]" = {}
+    for i, t in enumerate(tokens):
         if t.type != "op":
             continue
-        if t.value == closer:
-            depth += 1
-        elif t.value == want or (want == "[" and t.value == "?["):
-            depth -= 1
-            if depth == 0:
-                return k
-    return -1
+        v = "[" if t.value == "?[" else t.value
+        if v in open_stacks:
+            open_stacks[v].append(i)
+        elif v in _CLOSERS:
+            stack = open_stacks[_CLOSERS[v]]
+            if stack:
+                matches[i] = stack.pop()
+    return matches
 
 
-def _lhs_start(tokens: "list[Token]", op_index: int) -> int:
+def _lhs_start(tokens: "list[Token]", op_index: int, matches: "dict[int, int]") -> int:
     """Index of the first token of the suffixed expression that ends right
     before tokens[op_index] (a compound assignment operator), or -1."""
     j = op_index - 1
     while j >= 0:
         t = tokens[j]
         if t.type == "op" and t.value in _CLOSERS:
-            k = _matching_open(tokens, j)
+            k = matches.get(j, -1)
             if k < 0:
                 return -1
             prev = tokens[k - 1] if k > 0 else None
@@ -934,15 +937,25 @@ def to_lua54(src: str) -> str:
     tokens = tokenize(src, keep_comments=True)
     code = [t for t in tokens if t.type != "comment"]
     replace: "dict[int, str]" = {}   # token.start -> replacement text
+    matches = _bracket_matches(code)
+    # A compound assignment repeats its left side, and left sides nest only in
+    # broken code (`((a += 1) += 1) += 1`), where each level would copy all the
+    # ones inside it: a megabyte of that grew to gigabytes. Real code's left
+    # sides never add up to more than the source, so past that the rest is left
+    # for the compiler to report.
+    lhs_budget = len(src)
     for idx, t in enumerate(code):
         if t.type == "hash":
             replace[t.start] = "0"
         elif t.type == "op" and t.value in ("?.", "?["):
             replace[t.start] = t.value[1]
         elif t.type == "op" and t.value in COMPOUND_OPS:
-            first = _lhs_start(code, idx)
+            first = _lhs_start(code, idx, matches)
             if first < 0:
                 continue  # leave it; the compiler reports the error
+            lhs_budget -= code[idx - 1].end - code[first].start
+            if lhs_budget < 0:
+                continue
             lhs = src[code[first].start:code[idx - 1].end]
             lhs = re.sub(r"`[^`\n]*`", "0", lhs).replace("?.", ".").replace("?[", "[")
             replace[t.start] = f"= {lhs} {COMPOUND_OPS[t.value]}"

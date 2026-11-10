@@ -14,7 +14,10 @@ if DATABASE_URL.startswith("postgres://"):
 
 # check_same_thread is a SQLite-only connect arg; passing it to psycopg2 errors.
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+# pool_pre_ping: a connection the database closed while it sat idle (Render's
+# Postgres does after a quiet spell) is noticed and replaced when it is taken
+# from the pool; without it the first request after the pause was a 500.
+engine = create_engine(DATABASE_URL, connect_args=_connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -57,6 +60,10 @@ class User(Base):
     # When resend_contacts last made this verified user a Resend contact; NULL
     # means not yet, and the sync loop picks them up (_migrate_resend_contacts).
     resend_synced_at = Column(DateTime, nullable=True)
+    # Raised by a password reset and by a Google sign-in that takes over a
+    # never-verified row; a login token carries the version it was issued at
+    # and auth.get_current_user refuses any other (_migrate_token_version).
+    token_version = Column(Integer, default=0, nullable=False, server_default="0")
     # Monthly subscription (2026-10-18, subscriptions.py): this period's unspent
     # plan credits, what carried over from the period before, the plan size that
     # granted `sub_credits` (the next carry-over's cap) and when both expire —
@@ -243,6 +250,38 @@ class CreditLedger(Base):
         Index("uq_credit_ledger_signup_bonus", "user_id", unique=True,
               sqlite_where=text("reason = 'signup_bonus'"),
               postgresql_where=text("reason = 'signup_bonus'")),
+    )
+
+
+class CreditHold(Base):
+    """One row per credit hold (main._reserve_credits), inserted in the same
+    transaction as the debit: how much was taken and from which columns —
+    `trial` from trial_credits, `carry` from sub_carry_credits, `fresh` from
+    sub_credits, `paid` from credits; `cost` is their sum. `status` goes from
+    `held` to `kept` (the run was delivered and charged; `generation_id` says
+    which) or `released` (given back: `reason` is `refund` for the run's own
+    release, `swept` for credit_holds.sweep, which returns a hold whose
+    process died). Each of those is one conditional UPDATE … WHERE status =
+    'held', so a hold is settled once. Until 2026-11-09 a hold existed only
+    as the missing credits, and a killed process left nothing to restore them
+    from. Brand-new table — created by create_all, no migration."""
+    __tablename__ = "credit_holds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    cost = Column(Integer, nullable=False)
+    trial = Column(Integer, nullable=False, default=0)
+    carry = Column(Integer, nullable=False, default=0)
+    fresh = Column(Integer, nullable=False, default=0)
+    paid = Column(Integer, nullable=False, default=0)
+    status = Column(String, nullable=False, default="held")
+    reason = Column(String, nullable=True)
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    settled_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_credit_holds_status_created", "status", "created_at"),
     )
 
 
@@ -646,6 +685,8 @@ def create_tables():
     _migrate_generation_failure(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
+    _migrate_token_version(engine)
+    _migrate_indexes(engine)
     _migrate_subscriptions(engine)
     _migrate_lifecycle_emails(engine)
     _migrate_pack_promos(engine)
@@ -732,6 +773,44 @@ def _migrate_lifecycle_emails(target_engine):
                 " WHERE email_opt_out_at IS NULL AND EXISTS ("
                 " SELECT 1 FROM leads"
                 " WHERE leads.email = LOWER(users.email) AND leads.status = 'unsubscribed')"))
+
+
+# Columns the admin panel, the plan caps and the retention jobs filter or sort
+# by on every request, on tables that only grow. create_all never adds an index
+# to a table that already exists, so they are created here by name.
+_ADDED_INDEXES = (
+    ("ix_generations_created_at", "generations", "created_at"),
+    ("ix_generations_type", "generations", "type"),
+    ("ix_site_events_created_at", "site_events", "created_at"),
+    ("ix_chat_messages_generation_id", "chat_messages", "generation_id"),
+)
+
+
+def _migrate_indexes(target_engine):
+    """Additive (2026-11-09): the indexes in _ADDED_INDEXES, each only when
+    its table exists. IF NOT EXISTS makes it safe to re-run."""
+    from sqlalchemy import inspect, text
+
+    tables = set(inspect(target_engine).get_table_names())
+    with target_engine.begin() as conn:
+        for name, table, column in _ADDED_INDEXES:
+            if table in tables:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({column})"))
+
+
+def _migrate_token_version(target_engine):
+    """Additive migration (2026-11-09): `token_version` on a pre-existing users
+    table, 0 for everyone — the version of every token already out there."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    if "token_version" in columns:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
 
 
 def _migrate_resend_contacts(target_engine):
