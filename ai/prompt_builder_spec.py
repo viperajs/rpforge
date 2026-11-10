@@ -48,7 +48,7 @@ _DISPLAY_SIGNALS = (
     r"hud", r"heads[- ]?up display", r"speedo(?:meter)?", r"fuel gauge",
     r"gauge", r"minimap", r"mini[- ]map", r"nameplate", r"name tag",
     r"overlay", r"watermark", r"compass", r"clock", r"indicator",
-    r"notification", r"notify ui", r"toast", r"crosshair", r"seatbelt icon",
+    r"notification", r"notify (?:ui|resource|script|system)", r"toast", r"crosshair", r"seatbelt icon",
     r"cosmetic", r"status bars?", r"health bar", r"stress bar", r"hunger bar",
     r"thirst bar", r"voice indicator", r"radio indicator", r"scoreboard",
 )
@@ -390,6 +390,37 @@ also state, for the parts the idea asks for, in up to 120 extra words:
   'out' plate near the player;
 - the shop's catalogue in config.lua; the client sends names and counts."""
 
+# Cuff, jail, bill, revive, a staff bring: one player's client asks the server
+# to do something to another. In a pack of commercial police, ambulance and
+# report resources (docs/script-pack-study.md) each was an event that relayed
+# the id it was sent and asked nothing of the sender; the planner had no
+# words for it. Both job templates end with this block, after the workplace one.
+PLAYER_ACTION_HEADING = "ACTIONS ON ANOTHER PLAYER"
+PLAYER_ACTION_RULES = """
+
+ACTIONS ON ANOTHER PLAYER (cuff, drag, escort, search, jail, fine or bill,
+revive, heal, carry, put in a vehicle; a staff tool's bring or freeze) also
+state, for the ones the idea asks for, in up to 110 extra words:
+- the client sends the other player's server id and nothing else, and ONE
+  server-side check every such handler reuses: who the caller is (job, grade
+  and duty, or the staff permission), that the two players stand within a
+  set distance (config.lua) by the server's own coordinates, and that the
+  target is in the state the action needs;
+- that state (cuffed, escorted, dead, jailed) is a table the server alone
+  writes and clears when either player leaves; the target's client plays what
+  the server tells it and never reports its own release;
+- a fine or bill is a config.lua entry or an amount inside config limits,
+  paid to the job's society after a balance read: never an amount, society or
+  identifier the client sends as it is;
+- jail keeps its release time in the database, counted by the server, and
+  survives a reconnect;
+- in a death system the death screen, the respawn and the distress call are
+  every player's and only treating someone else is the job's: the server
+  records who is down and since when, a respawn or revive happens when the
+  server says so (the timer passed, a medic who passed the check and whose
+  item was taken, an admin), and a revive reward is paid once per death from
+  config.lua."""
+
 _TEMPLATES: "dict[str, str]" = {
     DISPLAY_ONLY: """RESOURCE TYPE: DISPLAY-ONLY (HUD, speedometer, fuel gauge, notification UI, cosmetic overlay).
 
@@ -419,6 +450,14 @@ state, moves no money, touches no inventory. The prompt you write MUST state:
 - config.lua toggles for each element and its position.
 - 2-3 edge cases (player not in a vehicle, resource restart while on screen,
   values missing on first frame).
+- For a notification resource other scripts call: one client export and one
+  client event with the same arguments (title, message, duration, type), so
+  a server script reaches it with TriggerClientEvent and no server.lua is
+  needed; the types it styles and what an unknown type falls back to; the
+  shortest and longest duration it accepts; how many show at once, and that
+  each one gets its own id from a counter (a random id repeats); title and
+  message rendered as text, never HTML; where the position a player picked
+  is saved (SetResourceKvp).
 
 This type MUST NOT include, and the prompt must not ask for:
 - a server.lua, any server event, or any server-side validation — there is no
@@ -489,7 +528,7 @@ runs...) also state, in up to 100 extra words:
   any, so a missed SQL import cannot block the job;
 - with a UI: an on-screen tracker (next action, next stop and its distance,
   per-stop progress, money earned so far; timers only on timed runs) and an
-  end-of-shift summary with the breakdown.""" + WORKPLACE_RULES,
+  end-of-shift summary with the breakdown.""" + WORKPLACE_RULES + PLAYER_ACTION_RULES,
 
     JOB_GATED: """RESOURCE TYPE: JOB-GATED (police, EMS, mechanic or other job tool).
 
@@ -524,7 +563,7 @@ Access itself is the thing being protected. The prompt you write MUST state:
   NUI, never as HTML.
 
 Only include an "Items involved" section if the tool genuinely gives or takes
-inventory items. Only require money handling if money genuinely moves.""" + WORKPLACE_RULES,
+inventory items. Only require money handling if money genuinely moves.""" + WORKPLACE_RULES + PLAYER_ACTION_RULES,
 
     UTILITY: """RESOURCE TYPE: UTILITY (command, chat tweak, admin or staff tool, phone, character selection).
 
@@ -539,6 +578,23 @@ Small and self-contained. The prompt you write MUST state:
   contacts, characters) persist in the database, and the server checks each
   one belongs to the player (citizenid/license from the source, never an id
   the client sends) before showing, changing or deleting it.
+- For a staff tool (reports, an admin menu): every action re-checks the
+  caller's permission on the server (an ACE, or the framework's admin group),
+  never the menu being hidden; a list that holds other players' data is sent
+  to staff only, and each player gets their own entries; text a player writes
+  has a length limit and a per-player rate limit and is shown as text; closed
+  entries leave memory.
+- For character creation, selection or a spawn selector: names, date of
+  birth and height are validated on the server within the limits the database
+  columns have; the slot is checked against the player's slot count on every
+  pick, and a character is picked only while none is loaded; a starter pack
+  is given once per character, recorded in the database; a routing bucket
+  changes when the server's own state says so, never because the client asks;
+  spawn points come from config.lua, the last position from the framework's
+  saved coordinates, and a player the server knows is dead spawns only there.
+- For a death or respawn system: the server records who is down and since
+  when (kept across a reconnect), and a respawn or revive happens only when
+  it says so: the timer passed, or a medic or admin the server checked.
 - 2-3 edge cases (bad or missing arguments, target player offline, command
   spammed).
 - For a chat replacement: either a theme on the default `chat` resource

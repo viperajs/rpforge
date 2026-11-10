@@ -15,6 +15,13 @@ strings single tokens) and parser, lua_lint's Lua 5.4 compile check,
 security_scan's Manifest and manifest-stage rules, fix_input's framework
 detection. Pure — no I/O, nothing executed.
 
+The three backdoor rules (2026-11-10: manifest-hidden-script,
+backdoor-remote-code, backdoor-hidden-loader) are facts of the same kind —
+downloaded text reaches load() or eval(), a name decodes to `eval`, an entry
+sits a thousand spaces to the right — and live in backdoor_scan.py. They are
+not the paid pipeline's taint analysis: what cannot be decided is not
+reported.
+
 Adding a rule: an entry in RULES (id, severity, title, why, fix — one line
 each), a `_rule_<name>` function returning findings through `finding()`,
 its call in `check()`, a `Rule…Test` class with `test_fires` and
@@ -28,6 +35,7 @@ import posixpath
 import re
 from typing import Iterable, Optional
 
+import backdoor_scan
 import fix_input
 import lua_ast
 import lua_lint
@@ -94,6 +102,24 @@ RULES: "dict[str, dict]" = {
         "title": "A NUI page or asset is not listed in files { }",
         "why": "The game serves only what files { } lists: a script, stylesheet or image the page references but the manifest does not list fails to load.",
         "fix": "List every file the NUI page uses in files { }, or use a pattern such as 'html/**'.",
+    },
+    "manifest-hidden-script": {
+        "severity": "error",
+        "title": "A script entry hidden in fxmanifest.lua",
+        "why": "An entry pushed far to the right with spaces, or a script whose name starts with a dot, is out of view in an editor and a file browser; FXServer loads it all the same.",
+        "fix": "Open the file the entry names. Unless you put it there yourself, delete the entry and the file, and compare the manifest with the original download.",
+    },
+    "backdoor-remote-code": {
+        "severity": "error",
+        "title": "Code downloaded at runtime is run",
+        "why": "A script that downloads text and runs it with load() or eval() hands the server to whoever controls that address: this is how backdoors in leaked and tampered resources work.",
+        "fix": "Delete the line. If the resource has run on a live server, change the database password, the keys in server.cfg and the webhook URLs it could read, and check the other resources for the same line.",
+    },
+    "backdoor-hidden-loader": {
+        "severity": "error",
+        "title": "load, eval or a web address hidden in encoded text",
+        "why": "Working code has no reason to spell load, PerformHttpRequest, eval or a web address as escape codes or an encoded string; hiding them keeps a backdoor out of a search of the code.",
+        "fix": "Delete the hidden code and the manifest entry that loads it, then look for the same lines in the other resources of that server.",
     },
     "lua-syntax-error": {
         "severity": "error",
@@ -339,6 +365,11 @@ _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<(script|link|img)\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _HTML_SRC_RE = re.compile(r"(?<=\s)(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
 _STYLESHEET_RE = re.compile(r"\brel\s*=\s*['\"]?stylesheet\b", re.IGNORECASE)
+
+
+def _rule_hidden_script(manifest: dict) -> "list[dict]":
+    return [finding("manifest-hidden-script", manifest["name"], e["line"], e["message"])
+            for e in backdoor_scan.hidden_manifest_entries(manifest["content"])]
 
 
 def _page_refs(html: str) -> "list[str]":
@@ -654,6 +685,26 @@ def _rule_filesystem_permission(lua: "list[_Parsed]") -> "list[dict]":
     return out
 
 
+def _rule_backdoors(files: "list[dict]", lua: "list[_Parsed]") -> "list[dict]":
+    """Downloaded text that is run, and a loader's names hidden in encoded
+    text (backdoor_scan), in every Lua and JavaScript file whatever its role:
+    a loader is one wherever the manifest puts it."""
+    out = []
+    for p in lua:
+        for f in backdoor_scan.lua_remote_code(p.name, p.content, p.ast):
+            out.append(finding("backdoor-remote-code", f["file"], f["line"], f["message"]))
+        for f in backdoor_scan.lua_hidden_loader(p.name, p.content):
+            out.append(finding("backdoor-hidden-loader", f["file"], f["line"], f["message"]))
+    for f in files:
+        if _ext(f["name"]) != "js":
+            continue
+        for hit in backdoor_scan.js_remote_code(f["name"], f["content"]):
+            out.append(finding("backdoor-remote-code", hit["file"], hit["line"], hit["message"]))
+        for hit in backdoor_scan.js_hidden_loader(f["name"], f["content"]):
+            out.append(finding("backdoor-hidden-loader", hit["file"], hit["line"], hit["message"]))
+    return out
+
+
 def _framework_kinds(tokens: "list[lua_ast.Token]") -> "set[str]":
     """Which frameworks' APIs a file uses: 'esx', 'qbcore', 'qbox'."""
     kinds: "set[str]" = set()
@@ -750,14 +801,22 @@ def _in_bridge_folder(name: str) -> bool:
     return any(part.lower() in _BRIDGE_FOLDERS for part in name.split("/")[:-1])
 
 
+# Config keys that name the framework a multi-framework resource runs on:
+# Config.Framework, and Config.Core / Config['Core'] as commercial resources
+# spell it (docs/script-pack-study.md).
+_FRAMEWORK_CONFIG_KEYS = frozenset({"framework", "core"})
+
+
 def _has_bridge(tokens: "list[lua_ast.Token]") -> bool:
     for i, t in enumerate(tokens):
         if t.type == "name" and t.value in ("GetResourceState", "checkDependency"):
             return True   # picks the framework at runtime (ox_lib's lib.checkDependency too)
-        if (t.type == "name" and t.value == "Config" and i + 2 < len(tokens)
-                and tokens[i + 1].type == "op" and tokens[i + 1].value == "."
-                and tokens[i + 2].type == "name" and tokens[i + 2].value == "Framework"):
-            return True
+        if t.type == "name" and t.value == "Config" and i + 2 < len(tokens) and tokens[i + 1].type == "op":
+            key = tokens[i + 2]
+            dotted = tokens[i + 1].value == "." and key.type == "name"
+            indexed = tokens[i + 1].value == "[" and key.type == "str"
+            if (dotted or indexed) and isinstance(key.value, str) and key.value.lower() in _FRAMEWORK_CONFIG_KEYS:
+                return True
     return False
 
 
@@ -810,6 +869,7 @@ def check(files: "list[dict]", *, all_names: "Optional[Iterable[str]]" = None,
         if all_names is not None:
             findings.extend(_rule_manifest_files(manifest, all_names))
         findings.extend(_rule_ui_assets(manifest, files))
+        findings.extend(_rule_hidden_script(manifest))
         if not resource_name:
             resource_name = security_scan.Manifest(manifest["content"]).name   # SaveResourceFile's "own" name
     lua = _parsed(files, manifest)
@@ -820,6 +880,7 @@ def check(files: "list[dict]", *, all_names: "Optional[Iterable[str]]" = None,
     findings.extend(_rule_nui_focus(files, lua, notes))
     findings.extend(_rule_save_resource_file(lua, resource_name))
     findings.extend(_rule_filesystem_permission(lua))
+    findings.extend(_rule_backdoors(files, lua))
     findings.extend(_rule_framework_mixed(files))
     findings.extend(_reused_findings(files, resource_name))
 

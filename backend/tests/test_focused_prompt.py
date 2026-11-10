@@ -40,7 +40,16 @@ class FocusedPromptTest(unittest.TestCase):
             # persisted from the server's record — read off a commercial job base
             # (docs/sky-systems-study.md). Measured: QBCore 14369, Qbox 13807,
             # ESX 13850, Standalone 12449.
-            self.assertLess(len(prompt.encode()), 14500)
+            # 14500 -> 15100 (2026-11-10): actions on another player (cuff, jail,
+            # bill, revive, a staff bring) — the caller's role, the distance
+            # between the two peds and the target's state checked on the server
+            # before anything is relayed — read off a pack of commercial police,
+            # ambulance and report resources where each was an open relay
+            # (docs/script-pack-study.md).
+            self.assertLess(len(prompt.encode()), 15100)
+            self.assertIn('Actions on another player', prompt)
+            self.assertIn('the client sends only the\ntarget\'s server id', prompt)
+            self.assertIn('never revives, releases or pays', prompt)
             self.assertIn('## Activities, animations and vehicles', prompt)
             self.assertIn('give keys\nthrough the key resource the server runs', prompt)
             # '/onesync' went next to qb-core even in ESX and Qbox builds.

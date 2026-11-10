@@ -137,7 +137,7 @@ class EstimateTest(unittest.TestCase):
 
     def test_every_benchmark_task_fits_standard(self):
         tasks = [json.loads(line) for line in TASKS.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertEqual(len(tasks), 32)
+        self.assertEqual(len(tasks), 35)
         for task in tasks:
             with self.subTest(task=task["id"]):
                 self.assertTrue(build_size.check_turn(task["description"], "standard").fits)

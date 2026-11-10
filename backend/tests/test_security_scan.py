@@ -665,6 +665,248 @@ exports.interact:AddInteraction({})""")), 1)
         self.assertEqual([p["file"] for p in result["parse_failures"]], ["server.lua"])
 
 
+class CrossFileHelperTest(unittest.TestCase):
+    """A handler in one server file calling a global function another server
+    file defines (a bridge of money wrappers: AddMoneyFunction(source,
+    account, amount) in core/server-core.lua). Until 2026-11-10 only helpers
+    of the handler's own file were read, so a client-chosen payout through
+    such a wrapper reported nothing (docs/script-pack-study.md)."""
+
+    BRIDGE = """local QBCore = exports['qb-core']:GetCoreObject()
+function AddMoneyFunction(source, account, amount)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player then return end
+    Player.Functions.AddMoney(account, amount)
+end
+
+function IsAtCounter(src)
+    return #(GetEntityCoords(GetPlayerPed(src)) - Config.Counter) < 5.0
+end
+
+local Cooldowns = {}
+function CanCollect(src)
+    if GetGameTimer() - (Cooldowns[src] or 0) < 60000 then return false end
+    Cooldowns[src] = GetGameTimer()
+    return true
+end
+
+local function secret(src, amount)
+    local Player = QBCore.Functions.GetPlayer(src)
+    Player.Functions.AddMoney('cash', amount)
+end
+"""
+
+    def files(self, server, bridge=None, bridge_role="server"):
+        files = resource(server, config="Config = { Counter = vector3(1, 2, 3), Pay = 50 }",
+                         extra=[{"name": "core/bridge.lua", "content": self.BRIDGE if bridge is None else bridge}])
+        entry = "'core/bridge.lua', 'server.lua'"
+        manifest = MANIFEST.replace("'server.lua'", entry) if bridge_role == "server" else \
+            MANIFEST.replace("client_scripts { 'client.lua' }", "client_scripts { 'core/bridge.lua', 'client.lua' }")
+        files[0] = {"name": "fxmanifest.lua", "content": manifest}
+        return files
+
+    def test_a_payout_through_another_files_wrapper_is_the_handlers(self):
+        files = self.files("""RegisterNetEvent('prison:server:pay', function(data)
+    AddMoneyFunction(source, data.account, data.amount)
+end)""")
+        found = ss.scan(files, "QBCore")
+        self.assertIn(("client-trusted-value", "critical"), [(f["rule"], f["severity"]) for f in found])
+        hit = next(f for f in found if f["rule"] == "client-trusted-value")
+        self.assertEqual(hit["file"], "server.lua")
+
+    def test_guards_in_another_files_helpers_count_when_tested(self):
+        files = self.files("""RegisterNetEvent('job:server:collect', function()
+    local src = source
+    if not IsAtCounter(src) then return end
+    if not CanCollect(src) then return end
+    AddMoneyFunction(src, 'cash', Config.Pay)
+end)""")
+        self.assertEqual([f for f in ss.scan(files, "QBCore") if f["severity"] in ("critical", "high", "medium")], [])
+        unguarded = self.files("""RegisterNetEvent('job:server:collect', function()
+    AddMoneyFunction(source, 'cash', Config.Pay)
+end)""")
+        self.assertIn(("reward-no-distance-or-cooldown", "high"), rules(unguarded))
+
+    def test_a_local_function_stays_in_its_file(self):
+        # `secret` is local to the bridge: the handler's `secret` is another (undefined) name.
+        files = self.files("""RegisterNetEvent('x:server:pay', function(amount)
+    secret(source, amount)
+end)""")
+        self.assertNotIn("client-trusted-value", [r[0] for r in rules(files)])
+
+    def test_a_client_files_globals_are_not_the_servers(self):
+        files = self.files("""RegisterNetEvent('x:server:pay', function(data)
+    AddMoneyFunction(source, data.account, data.amount)
+end)""", bridge_role="client")
+        self.assertNotIn("client-trusted-value", [r[0] for r in rules(files)])
+
+    def test_the_handlers_own_file_wins(self):
+        # The same name defined in the handler's file is the one that runs there.
+        files = self.files("""local function AddMoneyFunction(src, account, amount)
+    print(('would pay %s'):format(tostring(amount)))
+end
+RegisterNetEvent('x:server:pay', function(data)
+    AddMoneyFunction(source, data.account, data.amount)
+end)""")
+        self.assertNotIn("client-trusted-value", [r[0] for r in rules(files)])
+
+
+class PlayerActionTest(unittest.TestCase):
+    """player-action-without-caller-check: a net event that moves, freezes,
+    strips, cuffs, jails or revives the player the client named, with no
+    check on the caller at all. Read off an admin report tool whose bring,
+    freeze and revive asked nothing of the sender, and two job resources
+    whose custody and medical events were plain relays
+    (docs/script-pack-study.md). Any guard silences it."""
+    RULE = "player-action-without-caller-check"
+
+    def hits(self, server, **kw):
+        return [f for f in ss.scan(resource(server, **kw), "QBCore") if f["rule"] == self.RULE]
+
+    def test_a_custody_action_relayed_to_the_named_player(self):
+        hits = self.hits("""RegisterNetEvent('police:server:cuff', function(target)
+    TriggerClientEvent('police:client:getCuffed', target, source)
+end)""")
+        self.assertEqual([(f["severity"], f["line"]) for f in hits], [("high", 3)])
+        self.assertIn("'police:server:cuff'", hits[0]["message"])
+        for event in ("ambulance:client:revive", "ambulance:client:RevivePlayer", "admin:client:freezePlayer",
+                      "prison:client:jailed", "police:client:drag", "police:client:escort_player",
+                      "admin:client:Teleport", "admin:client:kill", "hospital:client:HealPlayer"):
+            with self.subTest(event):
+                self.assertTrue(self.hits("RegisterNetEvent('x:server:do', function(id)\n"
+                                          f"    TriggerClientEvent('{event}', id)\nend)"))
+
+    def test_the_named_players_ped_moved_or_frozen(self):
+        self.assertTrue(self.hits("""RegisterNetEvent('reports:server:bring', function(playerId)
+    local c = GetEntityCoords(GetPlayerPed(source))
+    SetEntityCoords(GetPlayerPed(playerId), c.x, c.y, c.z)
+end)"""))
+        self.assertTrue(self.hits("""RegisterNetEvent('reports:server:freeze', function(playerId)
+    local ped = GetPlayerPed(playerId)
+    FreezeEntityPosition(ped, true)
+end)"""))
+        self.assertTrue(self.hits("""QBCore.Functions.CreateCallback('admin:server:kick', function(source, cb, id, reason)
+    DropPlayer(id, reason)
+    cb(true)
+end)"""))
+        self.assertTrue(self.hits("""RegisterNetEvent('x:server:bucket', function(id, bucket)
+    SetPlayerRoutingBucket(tonumber(id), 5)
+end)"""))
+
+    def test_a_vehicle_or_object_the_client_named_is_not_a_player(self):
+        # qb-mechanicjob's spray booth freezes the car, qbx_police's object
+        # spawner the prop: entity natives count only on a ped got from
+        # GetPlayerPed(<client id>).
+        self.assertEqual(self.hits("""RegisterNetEvent('mechanic:server:spray', function(netId, color)
+    local vehicle = NetworkGetEntityFromNetworkId(netId)
+    FreezeEntityPosition(vehicle, true)
+    SetEntityCoords(vehicle, 0.0, 0.0, 0.0)
+end)
+local function spawnObject(model, coords)
+    local object = CreateObject(model, coords.x, coords.y, coords.z, true, true, false)
+    FreezeEntityPosition(object, true)
+end
+RegisterNetEvent('police:server:spawnObject', function(model, coords)
+    spawnObject(model, coords)
+end)"""), [])
+        # the ped handed to a helper is still the named player's
+        self.assertTrue(self.hits("""local function hold(ped)
+    FreezeEntityPosition(ped, true)
+end
+RegisterNetEvent('reports:server:freeze', function(playerId)
+    hold(GetPlayerPed(playerId))
+end)"""))
+
+    def test_the_named_players_inventory_cleared(self):
+        self.assertTrue(self.hits("""RegisterNetEvent('jail:server:strip', function(target)
+    exports.ox_inventory:ClearInventory(target)
+end)"""))
+        self.assertTrue(self.hits("""RegisterNetEvent('jail:server:strip', function(target)
+    local Target = QBCore.Functions.GetPlayer(target)
+    if not Target then return end
+    Target.Functions.ClearInventory()
+end)"""))
+
+    def test_any_check_on_the_caller_silences_it(self):
+        guarded = {
+            "job": """RegisterNetEvent('police:server:cuff', function(target)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player or Player.PlayerData.job.name ~= 'police' then return end
+    TriggerClientEvent('police:client:getCuffed', target, source)
+end)""",
+            "ace": """RegisterNetEvent('reports:server:bring', function(playerId)
+    if not IsPlayerAceAllowed(source, 'reports.staff') then return end
+    local c = GetEntityCoords(GetPlayerPed(source))
+    SetEntityCoords(GetPlayerPed(playerId), c.x, c.y, c.z)
+end)""",
+            "distance": """RegisterNetEvent('carry:server:start', function(target)
+    local src = source
+    if #(GetEntityCoords(GetPlayerPed(src)) - GetEntityCoords(GetPlayerPed(target))) > 3.0 then return end
+    TriggerClientEvent('carry:client:drag', target, src)
+end)""",
+            "item": """RegisterNetEvent('ambulance:server:revive', function(target)
+    local Player = QBCore.Functions.GetPlayer(source)
+    if not Player or not Player.Functions.RemoveItem('medkit', 1) then return end
+    TriggerClientEvent('ambulance:client:revive', target)
+end)""",
+            "state": """local Dead = {}
+RegisterNetEvent('x:server:markDead', function() Dead[source] = true end)
+RegisterNetEvent('ambulance:server:revive', function(target)
+    if not Dead[target] then return end
+    Dead[target] = nil
+    TriggerClientEvent('ambulance:client:revive', target)
+end)""",
+            "helper": """local function isStaff(src)
+    return IsPlayerAceAllowed(src, 'reports.staff')
+end
+RegisterNetEvent('reports:server:freeze', function(playerId)
+    if not isStaff(source) then return end
+    FreezeEntityPosition(GetPlayerPed(playerId), true)
+end)""",
+        }
+        for name, server in guarded.items():
+            with self.subTest(name):
+                self.assertEqual(self.hits(server), [])
+
+    def test_acting_on_the_caller_is_not_reported(self):
+        self.assertEqual(self.hits("""RegisterNetEvent('hospital:server:respawn', function()
+    local src = source
+    SetEntityCoords(GetPlayerPed(src), Config.Hospital.x, Config.Hospital.y, Config.Hospital.z)
+    TriggerClientEvent('hospital:client:revive', src)
+end)""", config="Config = { Hospital = vector3(1, 2, 3) }"), [])
+
+    def test_ordinary_relays_and_broadcasts_are_not_reported(self):
+        self.assertEqual(self.hits("""RegisterNetEvent('phone:server:send', function(target, text)
+    TriggerClientEvent('phone:client:receive', target, source, text)
+end)
+RegisterNetEvent('trade:server:offer', function(target)
+    TriggerClientEvent('trade:client:request', target, source)
+    TriggerClientEvent('QBCore:Notify', target, 'Trade request', 'primary')
+end)
+RegisterNetEvent('zone:server:lock', function(coords)
+    TriggerClientEvent('zone:client:freeze', -1, coords)
+end)"""), [])
+
+    def test_event_names_are_read_by_word(self):
+        for event in ("x:client:bankUpdate", "x:client:skillUp", "x:client:healthBar", "x:client:urbanBanner",
+                      "x:client:dragonSpawn", "x:client:jailbreakAlarm", "x:client:freezerDoor", "x:client:kicker",
+                      "revive:client:openMenu"):
+            with self.subTest(event):
+                self.assertEqual(self.hits("RegisterNetEvent('x:server:do', function(id)\n"
+                                           f"    TriggerClientEvent('{event}', id)\nend)"), [])
+
+    def test_one_finding_a_handler_and_none_for_a_restricted_command(self):
+        hits = self.hits("""RegisterNetEvent('reports:server:act', function(playerId)
+    FreezeEntityPosition(GetPlayerPed(playerId), true)
+    TriggerClientEvent('reports:client:revive', playerId)
+end)""")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(self.hits("""RegisterCommand('bring', function(source, args)
+    local c = GetEntityCoords(GetPlayerPed(source))
+    SetEntityCoords(GetPlayerPed(tonumber(args[1])), c.x, c.y, c.z)
+end, true)"""), [])
+
+
 class RepoResourcesTest(unittest.TestCase):
     """RP Forge's own reviewed generations must not produce critical/high
     findings — the false-positive budget for the rules."""

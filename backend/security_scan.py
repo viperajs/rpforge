@@ -313,6 +313,34 @@ RULES: "dict[str, dict]" = {
         "also": ["https://github.com/esx-framework/esx_core/blob/main/%5Baddons%5D/esx_society/server/main.lua",
                  "https://docs.qbox.re/resources/core/exports/server#addplayertojob"],
     },
+    "player-action-without-caller-check": {
+        "severity": "high",
+        "stage": "security",
+        "title": "Acts on a client-chosen player with no check on the caller",
+        "detect": (
+            "A net event or server callback takes a player id from the client and, with no check "
+            "on the caller before it (no job, grade or duty; no ACE or admin group; no distance "
+            "between the two players; no item or money taken from the caller; no state the server "
+            "holds), moves, freezes or disconnects that player (SetEntityCoords, "
+            "FreezeEntityPosition, SetPlayerRoutingBucket, DropPlayer, RemoveAllPedWeapons...), "
+            "clears their inventory, or sends them a client event whose name says a custody, "
+            "medical or staff action (cuff, drag, escort, jail, revive, heal, kill, freeze, "
+            "teleport, bring, kick, ban, spectate). Any one check silences it: the rule is about "
+            "handlers that have none, where every player can fire the action at anyone from "
+            "anywhere. Messages, trade requests and broadcasts are not actions."
+        ),
+        "fix_hint": (
+            "Resolve the caller from `source` and check who they are before touching the other "
+            "player: job, grade and duty for a police or EMS action, IsPlayerAceAllowed or the "
+            "framework's admin group for a staff tool. Then check on the server that the two "
+            "players are close (#(GetEntityCoords(GetPlayerPed(src)) - "
+            "GetEntityCoords(GetPlayerPed(target))) < 3.0) and that the target is in the state "
+            "the action needs (cuffed, dead, the owner of the report)."
+        ),
+        "source_url": _CFX_SECURE_EVENTS,
+        "also": ["https://github.com/qbcore-framework/qb-policejob/blob/main/server/main.lua",
+                 "https://github.com/esx-framework/esx_policejob/blob/main/server/main.lua"],
+    },
     "stash-without-access-control": {
         "severity": "low",
         "stage": "security",
@@ -801,6 +829,31 @@ _DISTANCE_NAME = re.compile(r"dist|^IsEntityAtCoord$|^IsEntityInArea$|^contains$
                             re.I)
 
 
+# Server natives that move, hold, strip or disconnect a player. The first
+# argument of the player ones is a server id; of the entity ones any entity,
+# so only a ped got from GetPlayerPed(<client id>) counts — a vehicle or an
+# object the client named (a spray booth freezing the car) is not a player.
+_PLAYER_NATIVES = frozenset({"DropPlayer", "SetPlayerRoutingBucket", "SetPlayerInvincible", "SetPlayerModel"})
+_PED_NATIVES = frozenset({
+    "SetEntityCoords", "FreezeEntityPosition", "SetEntityRoutingBucket", "RemoveAllPedWeapons",
+    "SetPedIntoVehicle", "TaskWarpPedIntoVehicle", "ClearPedTasksImmediately",
+})
+# A client event's own name for a custody, medical or staff action, read by
+# word ('getCuffed', 'RevivePlayer', 'escort_player'): `bank` is not `ban`,
+# `skill` not `kill`, `health` not `heal`.
+_ACTION_WORD = re.compile(
+    r"(?:un)?(?:soft|hard|hand)?(?:revive|heal|kill|slay|jail|cuff|freeze|teleport|bring|kick|ban|drag|"
+    r"escort|frisk|spectate)(?:d|ed|s|ing)?")
+_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+
+
+def _action_event(name: str) -> bool:
+    """Whether the last segment of a client event's name ('police:client:getCuffed')
+    holds one of the action words as a whole word."""
+    last = name.rsplit(":", 1)[-1][:80]
+    return any(_ACTION_WORD.fullmatch(w.lower()) for w in _NAME_WORD.findall(last))
+
+
 def sink_info(c: Node) -> Optional[dict]:
     """Classify a call as a money/item/job sink. Returns {category, target,
     item, amount} with argument nodes (target is the player/inventory argument
@@ -1015,6 +1068,10 @@ class _Analysis:
         self.execute_commands: "list[tuple[Node, set]]" = []
         self.loads: "list[tuple[Node, bool]]" = []
         self.saves: "list[tuple[Node, bool]]" = []
+        # things done to a player the client named: {line, what, guards, order}
+        self.player_actions: "list[dict]" = []
+        # locals holding GetPlayerPed(<a client-supplied id>)
+        self.client_peds: "set[str]" = set(bindings.get("peds", ())) if bindings else set()
 
     # -- taint
     def taint_of(self, e: Optional[Node]) -> "set[str]":
@@ -1358,6 +1415,10 @@ class _Analysis:
                     self.validated.setdefault(name, set()).add("positive")
             elif name in self.tainted and name not in self.client_args:
                 self.tainted.discard(name)
+            if self._is_client_ped(value):
+                self.client_peds.add(name)
+            else:
+                self.client_peds.discard(name)
             if is_call(value) and final_name(value) in _PLAYER_LOOKUPS | {"Player"} and value.args:
                 self.player_origin[name] = self._origin_of(value.args[0])
             elif i == 0 and is_call(value):
@@ -1444,7 +1505,8 @@ class _Analysis:
             if when:
                 held_at[param] = min(when)
         money = {param for param, arg in zip(fn.params, args) if self._money_expr(arg)}
-        return {"source": source, "tainted": tainted, "players": players, "state": state,
+        peds = {param for param, arg in zip(fn.params, args) if self._is_client_ped(arg)}
+        return {"peds": peds, "source": source, "tainted": tainted, "players": players, "state": state,
                 "validated": validated, "guards": dict(self.guards), "order": self.order,
                 "yield": self.yield_seen_at, "last_yield": self.last_yield, "paid_for": paid_for,
                 "held_at": held_at, "money": money, "tested": tested}
@@ -1461,7 +1523,9 @@ class _Analysis:
                          self.h.restricted, self.h.permission)
         tested = call is not None and id(call) in self.tested_calls
         stored = self.pending_calls.pop(id(call), None) if call is not None else None
-        sub = _Analysis(helper, self.ctx, self.depth + 1,
+        home = self.ctx.home.get(id(fn))          # the file that defines it, when that is another one
+        foreign = home is not None and home is not self.ctx
+        sub = _Analysis(helper, home or self.ctx, self.depth + 1,
                         self._bindings_for(fn, args, tested or stored is not None)).run()
         # Guards and balance checks inside the helper stop the caller only
         # when the caller tests its result (now, or through the local later).
@@ -1473,15 +1537,26 @@ class _Analysis:
         for s in sub.sinks:
             s["order"] = self.order
             s["analysis"] = sub
+            if foreign and call is not None:
+                s["line"] = call.line     # findings name the handler's file: point at the call in it
             s["money_read"] = s.get("money_read") or self.money_check_at is not None
             self.sinks.append(s)
         if sub.db_writes:
             self.db_writes.append(self.order)
         self.uses_source = self.uses_source or sub.uses_source
-        self.source_after_yield.extend(sub.source_after_yield)
-        self.execute_commands.extend(sub.execute_commands)
-        self.loads.extend(sub.loads)
-        self.saves.extend(sub.saves)
+        if foreign:
+            # Its lines are another file's and these findings name this one:
+            # a `source` read after a yield is reported at the call, and what
+            # it runs, loads or saves stays with the rules of its own file.
+            self.source_after_yield.extend([call.line] * len(sub.source_after_yield) if call is not None else [])
+        else:
+            self.source_after_yield.extend(sub.source_after_yield)
+            self.execute_commands.extend(sub.execute_commands)
+            self.loads.extend(sub.loads)
+            self.saves.extend(sub.saves)
+        for act in sub.player_actions:
+            self.player_actions.append(dict(act, order=self.order, line=call.line if foreign and call is not None
+                                            else act["line"]))
         if sub.yield_seen_at is not None and self.yield_seen_at is None:
             self.yield_seen_at = self.order
         if sub.last_yield is not None:
@@ -1490,6 +1565,41 @@ class _Analysis:
     @staticmethod
     def _removal_target_is_caller(n: Node, info: dict) -> bool:
         return info["target_origin"] == "source"
+
+    def _is_client_ped(self, e: Node) -> bool:
+        """GetPlayerPed(<client-supplied id>), or a local holding one."""
+        while e.kind == "Paren":
+            e = e.expr
+        if e.kind == "Name":
+            return e.name in self.client_peds
+        return e.kind == "Call" and final_name(e) == "GetPlayerPed" and bool(e.args) \
+            and self._origin_of(e.args[0]) == "client"
+
+    def _player_action(self, n: Node, fname: str) -> Optional[str]:
+        """What a call does to a player the CLIENT named, in words, or None:
+        a server native on them or their ped, their inventory cleared, or a
+        client event named for a custody / medical / staff action sent to
+        them. -1 (everyone) and the caller are nobody's choice of target."""
+        args = n.args
+        if n.kind == "Call" and n.func.kind == "Name" and args:
+            if fname in _PLAYER_NATIVES:
+                return f"calls {fname} on" if self._origin_of(args[0]) == "client" else None
+            if fname in _PED_NATIVES:
+                return f"calls {fname} on" if self._is_client_ped(args[0]) else None
+        if fname == "TriggerClientEvent" and len(args) >= 2 and args[0].kind == "String":
+            if self._origin_of(args[1]) == "client" and _action_event(args[0].value):
+                return f"sends '{args[0].value}' to"
+            return None
+        if fname == "ClearInventory":
+            if _export_resource(n) in _PLAYER_TARGET_EXPORTS:
+                target = args[0] if args else None
+            elif n.kind == "Method":
+                target = n.obj
+            else:
+                target = n.func.obj if n.kind == "Call" and n.func.kind == "Index" else None
+            if target is not None and self._origin_of(target) == "client":
+                return "clears the inventory of"
+        return None
 
     def _visit_call(self, n: Node) -> None:
         cname = call_name(n) or ""
@@ -1543,6 +1653,10 @@ class _Analysis:
                 info["target"] is not None and base_name(info["target"]) in self.player_origin)
             info["analysis"] = self
             self.sinks.append(info)
+        action = self._player_action(n, fname)
+        if action:
+            self.player_actions.append({"line": n.line, "what": action, "guards": dict(self.guards),
+                                        "order": self.order})
         if _is_db_grant(n):
             self.db_writes.append(self.order)
         if fname == "ExecuteCommand" and n.args:
@@ -1559,6 +1673,9 @@ class _FileContext:
     def __init__(self, f: LuaFile):
         self.file = f
         self.functions = _module_functions(f)
+        # id(function) -> the context of the file that defines it, for global
+        # functions adopted from the resource's other server files
+        self.home: "dict[int, _FileContext]" = {}
         self.mutable_state = _mutable_state(f)
         self.server_data_helpers: "dict[str, bool]" = {}
         self.player_helpers: "dict[str, Optional[int]]" = {}
@@ -1566,6 +1683,17 @@ class _FileContext:
         self.time_helpers = {name for name, fn in self.functions.items()
                              if any(is_call(n) and call_name(n) in _TIME_CALLS for n in walk(fn.body))
                              and any(n.kind == "Return" for n in walk(fn.body))}
+
+    def adopt(self, name: str, fn: Node, home: "_FileContext") -> None:
+        """A global function another server file of the resource defines
+        (a bridge's AddMoneyFunction, a utils file's IsNearCounter). The
+        file's own function of that name wins: it is the one that runs here."""
+        if name in self.functions:
+            return
+        self.functions[name] = fn
+        self.home[id(fn)] = home
+        if name in home.time_helpers:
+            self.time_helpers.add(name)
 
     def permission_helper(self, name: str) -> bool:
         """A local predicate named for an admin/allowlist check whose body
@@ -1591,6 +1719,40 @@ class _FileContext:
 
 
 # ─── the rules ───────────────────────────────────────────────────────────────
+
+def _global_functions(f: LuaFile) -> "dict[str, Node]":
+    """name -> Function for every `function Name(...)` a file declares on a
+    name it never makes local: the functions its sibling files can call."""
+    out: "dict[str, Node]" = {}
+    if f.ast is None:
+        return out
+    local_names: "set[str]" = set()
+    for n in walk(f.ast):
+        if n.kind == "Local":
+            local_names.update(n.names)
+        elif n.kind == "LocalFunction":
+            local_names.add(n.name)
+    for n in walk(f.ast):
+        if n.kind == "FunctionDecl" and n.target.kind == "Name" and n.target.name not in local_names:
+            out[n.target.name] = n.func
+    return out
+
+
+def _share_globals(lua_files: "list[LuaFile]", contexts: "dict[int, _FileContext]") -> None:
+    """Server and shared files of one resource run in one Lua state: each
+    sees the global functions of the others."""
+    server = [f for f in lua_files if f.server_side and id(f) in contexts]
+    exported = [(contexts[id(f)], _global_functions(f)) for f in server]
+    if sum(1 for _, fns in exported if fns) == 0 or len(server) < 2:
+        return
+    for f in server:
+        ctx = contexts[id(f)]
+        for home, fns in exported:
+            if home is ctx:
+                continue
+            for name, fn in fns.items():
+                ctx.adopt(name, fn, home)
+
 
 def _mutable_state(f: LuaFile) -> "set[str]":
     """Module-level names written from inside a function body: cooldown tables,
@@ -1705,6 +1867,20 @@ def _handler_findings(a: _Analysis, location_bound: bool, qb_inventory: bool = T
             out.append(_finding("net-event-client-chosen-player", fname, s["line"],
                                 f"{h.label} calls {s['name']} on a player picked by a client-supplied id, "
                                 "and never checks the caller's permission.", "critical"))
+
+    # an action on a player the client named, with nothing asked of the caller
+    if h.kind in ("net", "callback"):
+        for act in a.player_actions:
+            if any(at is not None for at in act["guards"].values()):
+                continue
+            if any(s["category"] in _CHARGES and s["order"] <= act["order"] for s in a.sinks):
+                continue   # the caller paid for it (a medkit used up before the revive)
+            out.append(_finding("player-action-without-caller-check", fname, act["line"],
+                                f"{h.label} {act['what']} a player picked by a client-supplied id and never "
+                                "checks the caller first: no job, grade or permission, no distance between "
+                                "the two players, no state the server holds. Any player can fire it at "
+                                "anyone, from anywhere."))
+            break
 
     # job management: a job check alone is not a rank check
     if h.kind in ("net", "callback") and not admin_command:
@@ -2888,8 +3064,10 @@ def _manifest_findings(files: "list[dict]", lua_files: "list[LuaFile]", manifest
     # library globals without their import
     if manifest is not None:
         has_lib = manifest.has_import("@ox_lib/init.lua")
-        has_mysql = any(imp.lower() == "@oxmysql/lib/mysql.lua" and role in ("server", "shared")
-                        for imp, role in manifest.imports)
+        # '@mysql-async/lib/MySQL.lua' defines the global too: mysql-async's
+        # own file, or oxmysql's through its `provide 'mysql-async'`.
+        has_mysql = any(imp.lower() in ("@oxmysql/lib/mysql.lua", "@mysql-async/lib/mysql.lua")
+                        and role in ("server", "shared") for imp, role in manifest.imports)
         defined = _assigned_globals(lua_files)
         for f in lua_files:
             if f.ast is None:
@@ -3359,6 +3537,7 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
     handlers = find_handlers(lua_files)
     analyses: "dict[int, _Analysis]" = {}
     contexts = {id(f): _FileContext(f) for f in lua_files if f.ast is not None}
+    _share_globals(lua_files, contexts)
     for h in handlers:
         a = _Analysis(h, contexts[id(h.file)]).run()
         analyses[id(h)] = a
