@@ -122,9 +122,41 @@ code; credit grants, trials, admin rights and deletions ask for a fresh one.
   build killed anyway (or by an out-of-memory restart) is not charged: its
   credit hold is a `credit_holds` row, and the backend gives it back two hours
   after the build started (`credits.hold_swept` in the logs). Builds that were
-  running during the one deploy that introduced this (2026-11) have no row —
-  look for a `credits.hold` log line with no `credits.release` or
-  `generation.billed` after it and give those credits back in Admin → Users.
+  running during the one deploy that introduced this (2026-11) have no row,
+  and the code they ran on wrote no log line for a hold, so nothing returns
+  their credits. What such a build left behind is its placeholder in the chat,
+  which never became a result. An hour or more after that deploy, run this on
+  the database (`psql` with the external connection string from its page):
+
+  ```sql
+  SELECT m.id, m.created_at, m.content AS action, c.tier, c.id AS chat,
+         u.id AS user_id, u.email
+  FROM chat_messages m
+  JOIN conversations c ON c.id = m.conversation_id
+  JOIN users u ON u.id = c.user_id
+  WHERE m.kind = 'pending'
+    AND m.created_at < (now() AT TIME ZONE 'utc') - interval '60 minutes'
+  ORDER BY m.created_at;
+  ```
+
+  Every row is a build, conversion or fix that started and never finished
+  (`created_at` is UTC). One started after that deploy needs nothing: its hold
+  is on record and comes back by itself. For each one started before it:
+  1. Work out what it held. A `build` held its `tier`'s price (Standard 1,
+     Advanced 4, RPForge 2.0 8). A `convert` held 1 credit for a single file
+     and 4 for a whole resource; a `fix` held 1 or 2 on Standard and 4 or 6 on
+     RPForge 2.0, by the size of the code. The row does not say which of the
+     two, so return the larger.
+  2. Admin → Users → find the email → **Add credits**: that amount, and why
+     ("build lost in the 2026-11 deploy"). It asks for a fresh authenticator
+     code and is written to the audit log. The credits arrive as pack credits,
+     also when a tester's trial had paid.
+  3. Leave the chat as it is: the thread already says that the build never
+     finished, and the user can build again.
+
+  Rows from long before that deploy are builds lost to earlier restarts in the
+  same way. A Design mode edit (1 or 2 credits) lost like this has no
+  placeholder and cannot be found.
 - **Backups**: the `basic-256mb` Postgres plan keeps Render's point-in-time
   recovery for a few days only. Before any risky migration, and on a schedule
   you choose, take a logical backup from your own machine
