@@ -820,7 +820,11 @@ class CheckCostTest(unittest.TestCase):
     (`.*?` to the end from each) and of `) += 1` lines (each bracket looked up
     by walking back) were quadratic: 80 KB of the second took 15 s. Every
     shape here is linear now; the bound is far above what linear takes and far
-    below what the old code did."""
+    below what the old code did (a minute and more at this size). It was 3 s
+    until 2026-11-11, when a GitHub runner took 3.4 s for a case that takes
+    1.4 s on a laptop: linear, on a slower machine."""
+
+    BOUND = 10.0
 
     MANIFEST = ("fx_version 'cerulean'\ngame 'gta5'\nui_page 'a.html'\n"
                 "files {'a.html', 'a.js'}\nclient_script 'c.lua'\n")
@@ -840,7 +844,7 @@ class CheckCostTest(unittest.TestCase):
             sc.check([{"name": k, "content": v} for k, v in files.items()],
                                  all_names=list(files), resource_name="res")
             took = time.perf_counter() - started
-            self.assertLess(took, 3.0, f"{name} of {line!r}: {took:.1f} s")
+            self.assertLess(took, self.BOUND, f"{name} of {line!r}: {took:.1f} s")
 
     def test_spaces_after_any_directive_are_read_once(self):
         # Every reader of a one-value directive had the head pattern's two
