@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import BrandMark from './BrandMark';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import { SOCIAL_PROFILES, type SocialLabel } from '../lib/socials';
 
@@ -47,9 +48,12 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
 export default function Footer() {
   return (
     <footer className="relative z-10 mt-16 border-t border-line">
-      <div className="page py-12 grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="page py-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div>
-          <div className="text-xl font-bold text-gradient font-display mb-2">RP Forge</div>
+          <div className="mb-3 flex items-center gap-2.5">
+            <BrandMark height={20} />
+            <span className="text-xl font-bold font-display tracking-tight">RP <span className="text-gradient">Forge</span></span>
+          </div>
           <p className="text-sm text-subtle max-w-xs">
             Describe a FiveM resource and get the files. Convert scripts between QBCore, ESX and Qbox.
           </p>

@@ -82,22 +82,19 @@ export default function DeployButton({ generationId, compact }: { generationId: 
     const failed = status === 'failed';
     const terminal = done || actionRequired || failed;
     return (
-      <div className={`text-xs rounded-lg px-3 py-2 border ${
-        done ? 'border-green-500/30 text-green-300 bg-green-500/5'
-        : failed ? 'border-red-500/30 text-red-300 bg-red-500/5'
-        : actionRequired ? 'border-blue-500/30 text-blue-300 bg-blue-500/5'
-        : 'border-amber-500/30 text-amber-300 bg-amber-500/5'
+      <div className={`notice !block !px-3 !py-2 !text-xs ${
+        done ? 'notice-ok' : failed ? 'notice-error' : actionRequired ? '' : 'notice-warn'
       }`}>
         <div className="flex items-center gap-2">
-          {!terminal && <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
+          {!terminal && <span className="chat-dot" />}
           <span>{STATUS_LABEL[status]}</span>
         </div>
-        {failed && error && <div className="mt-1 text-red-400/90 break-words">{error}</div>}
-        {actionRequired && error && <div className="mt-1 text-blue-300/90 break-words">{error}</div>}
+        {(failed || actionRequired) && error && <div className="mt-1 break-words">{error}</div>}
         {terminal && (
           <button
+            type="button"
             onClick={() => { setDeploymentId(null); setStatus(null); setError(''); }}
-            className="mt-1 text-gray-400 hover:text-white underline"
+            className="link mt-1"
           >
             Deploy again
           </button>
@@ -109,45 +106,50 @@ export default function DeployButton({ generationId, compact }: { generationId: 
   return (
     <div className="relative inline-block">
       <button
+        type="button"
         onClick={open ? () => setOpen(false) : openPicker}
-        className={`btn-ghost ${compact ? 'text-xs py-1.5 px-3' : 'text-sm'}`}
-        style={{ color: '#60a5fa', borderColor: '#3b82f633' }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={compact ? 'btn-outline btn-sm' : 'btn-outline'}
       >
         <Icon name="upload" /> Deploy to Server
       </button>
 
       {open && (
-        <div className="absolute right-0 z-20 mt-2 w-72 bg-[#0d0d13] border border-white/10 rounded-xl shadow-xl p-2">
-          {servers === null && <div className="px-3 py-3 text-gray-500 text-xs">Loading servers…</div>}
+        <div className="menu !w-72" role="menu">
+          {servers === null && <div className="px-3 py-3 text-xs text-subtle">Loading servers…</div>}
 
           {servers && servers.length === 0 && (
-            <div className="px-3 py-3 text-xs text-gray-400">
-              No paired servers yet.
-              <Link to="/dashboard#servers" onClick={() => setOpen(false)} className="text-blue-400 hover:underline ml-1">
-                Pair one →
-              </Link>
+            <div className="px-3 py-3 text-xs text-muted">
+              No paired servers yet.{' '}
+              <Link to="/dashboard#servers" onClick={() => setOpen(false)} className="link">Pair one</Link>
             </div>
           )}
 
           {servers && servers.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-gray-600">Deploy to</div>
+            <>
+              <div className="field-label !mb-0 px-3 py-1.5">Deploy to</div>
               {servers.map((s) => (
                 <button
                   key={s.server_id}
+                  type="button"
+                  role="menuitem"
                   disabled={queueing}
                   onClick={() => deploy(s.server_id)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg hover:bg-white/[0.05] text-left disabled:opacity-50"
+                  className="menu-item w-full justify-between py-1.5 disabled:opacity-50"
                 >
                   <span className="min-w-0">
-                    <span className="block text-sm text-white truncate">{s.name}</span>
-                    <span className="block text-[11px] text-gray-500">{lastSeenLabel(s.last_seen)}</span>
+                    <span className="block truncate text-sm text-ink">{s.name}</span>
+                    <span className="block text-[11px] text-subtle">{lastSeenLabel(s.last_seen)}</span>
                   </span>
-                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline(s.last_seen) ? 'bg-green-400' : 'bg-gray-600'}`}
-                        title={isOnline(s.last_seen) ? 'online' : 'offline'} />
+                  <span
+                    className="h-2 w-2 flex-shrink-0 rounded-full"
+                    style={{ background: isOnline(s.last_seen) ? 'var(--ok)' : 'var(--faint)' }}
+                    title={isOnline(s.last_seen) ? 'online' : 'offline'}
+                  />
                 </button>
               ))}
-            </div>
+            </>
           )}
         </div>
       )}

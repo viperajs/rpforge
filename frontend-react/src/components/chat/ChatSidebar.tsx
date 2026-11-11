@@ -49,7 +49,7 @@ export default function ChatSidebar({
       {open && <div className="chat-scrim md:hidden" onClick={onClose} aria-hidden="true" />}
       <aside className={`chat-sidebar ${open ? 'is-open' : ''}`} aria-label="Chat history">
         <div className="flex items-center gap-2">
-          <button type="button" className="btn-primary btn-sm flex-1" disabled={busy} onClick={onNew}>
+          <button type="button" className="btn-outline btn-sm flex-1" disabled={busy} onClick={onNew}>
             <Icon name="plus" /> New chat
           </button>
           {/* md:hidden on a wrapper: .icon-btn's display rule would win on the button. */}
@@ -119,7 +119,7 @@ export default function ChatSidebar({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{c.title}</span>
-                          <span className="block text-[0.7rem] text-faint">{c.framework} · {shortDate(c.updated_at)}</span>
+                          <span className="block truncate text-[0.7rem] text-faint">{c.framework} · {shortDate(c.updated_at)}</span>
                         </span>
                       </button>
                     )}
