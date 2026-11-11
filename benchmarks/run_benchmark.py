@@ -3,7 +3,7 @@
 
     python3 benchmarks/run_benchmark.py                 # 3-task smoke run (tasks flagged "smoke")
     python3 benchmarks/run_benchmark.py --estimate-only # print the full-run cost estimate, call nothing
-    python3 benchmarks/run_benchmark.py --full          # all 32 tasks (spends real money)
+    python3 benchmarks/run_benchmark.py --full          # all 35 tasks (spends real money)
 
 Every system gets the identical `prompt` string from benchmarks/tasks.jsonl.
 RPForge systems run the production pipeline (its system prompt, request

@@ -6,7 +6,8 @@ import { checkFiles, checkZip, recordCta } from '../lib/checkerApi';
 import { CHECKER_RULES } from '../lib/checkerRules';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import {
-  CHECKER_FAQ, CTA_LINKS, MAX_FILES, MAX_ZIP_BYTES, checkErrorMessage, groupFindings, noteFindings, pasteProblem,
+  CHECKER_FAQ, CTA_LINKS, MAX_FILES, MAX_ZIP_BYTES, backdoorFindings, backdoorVerdict, checkErrorMessage,
+  groupFindings, noteFindings, pasteProblem,
   pastedFiles, sizeText, summaryText, zipProblem, type CheckFinding, type CheckResult, type PastedFile,
 } from '../lib/scriptChecker';
 
@@ -24,6 +25,34 @@ function FindingRow({ f }: { f: CheckFinding }) {
       <p className="text-muted">{f.message}</p>
       <p className="text-subtle"><span className="font-medium text-text">Fix:</span> {f.fix}</p>
     </li>
+  );
+}
+
+/** The result's Backdoor check: on every result, so a clean one says what was
+ * scanned for instead of saying nothing (lib/scriptChecker.ts backdoorVerdict). */
+function BackdoorCheck({ result }: { result: CheckResult }) {
+  const verdict = backdoorVerdict(result);
+  const found = backdoorFindings(result);
+  const tone = verdict.found ? 'is-bad' : verdict.scanned ? 'is-ok' : '';
+  return (
+    <div className="result" role="group" aria-labelledby="checker-backdoor">
+      <div className="flex flex-col gap-1.5 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="checker-backdoor" className="flex items-center gap-2 text-sm font-medium">
+            <Icon name="shield" /> Backdoor check
+          </h3>
+          <span className={`status-pill ${tone}`}>
+            <Icon name={verdict.found ? 'warning' : verdict.scanned ? 'check' : 'info'} /> {verdict.title}
+          </span>
+        </div>
+        <p className="text-xs text-subtle leading-relaxed">{verdict.text}</p>
+      </div>
+      {found.length > 0 && (
+        <ul className="divide-y divide-line border-t border-line">
+          {found.map((f, i) => <FindingRow key={`${f.rule}-${f.file}-${f.line}-${i}`} f={f} />)}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -198,7 +227,9 @@ export default function ScriptChecker() {
               <p className="text-xs text-subtle">{result.framework_reason}. {result.checked.length} file{result.checked.length === 1 ? '' : 's'} checked.</p>
               {result.notes.map((n) => <p key={n} className="notice notice-accent text-sm"><Icon name="info" /> {n}</p>)}
 
-              {groupFindings(result).map((group) => (
+              <BackdoorCheck result={result} />
+
+              {groupFindings(result, false).map((group) => (
                 <div key={group.file} className="result">
                   <div className="flex items-center gap-2 border-b border-line px-4 py-3">
                     <Icon name="code" />
@@ -223,8 +254,8 @@ export default function ScriptChecker() {
 
               {result.errors === 0 && result.warnings === 0 && (
                 <p className="text-sm text-muted">
-                  None of the rules below matched. That is all it means: the checks do not judge logic, security or
-                  anything they do not look for.
+                  None of the rules below matched. That is all it means: the checks do not judge logic, whether an
+                  event can be abused, or anything they do not look for.
                 </p>
               )}
             </div>
@@ -257,9 +288,10 @@ export default function ScriptChecker() {
             says so.
           </p>
           <p className="mt-4 text-muted leading-relaxed">
-            These are the same deterministic checks that run on every script RPForge generates, before it is
-            delivered. The paid pipeline adds more on top: security rules that trace what a client can send into
-            money and item handlers, the NUI message and callback contract, and a headless FXServer boot.
+            The manifest, compile and framework checks are the same deterministic ones that run on every script
+            RPForge generates, before it is delivered. The paid pipeline adds more on top: security rules that trace
+            what a client can send into money and item handlers, the NUI message and callback contract, and a
+            headless FXServer boot.
           </p>
         </section>
 
@@ -285,7 +317,7 @@ export default function ScriptChecker() {
           <ul className="mt-4 flex flex-col gap-2.5">
             {[
               'It does not run your code, so it cannot find logic bugs, wrong event names between client and server, or a database query that fails at runtime.',
-              'It does not judge security. An event that pays money for a client-sent amount is a real problem this page does not look for.',
+              'It does not judge how safe your events are. An event that pays money for a client-sent amount is a real problem this page does not look for; the backdoor rules look only for the three shapes listed above.',
               'It does not read images, sounds, fonts or anything but the code extensions listed above, and it does not open encrypted (Asset Escrow) resources.',
               'It does not keep anything. A result cannot be shared or reopened later.',
             ].map((t) => (

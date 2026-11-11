@@ -48,6 +48,11 @@ const icons = {
   send: <path d="m4 12 16-8-6 16-2-7-8-1Z" />,
   panelLeft: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   brush: <><path d="M14.5 4.5 19.5 9.5 11 18l-5-5 8.5-8.5Z" /><path d="M6 13c-2 0-3 1.5-3 3.5V20h3.5C8.5 20 10 19 10 17" /></>,
+  // The home page's replay and clip controls.
+  play: <path d="M7 4v16l13-8L7 4Z" />,
+  pause: <path d="M8 5v14M16 5v14" />,
+  replay: <><path d="M3 4v6h6" /><path d="M3.5 14a9 9 0 1 0 2.1-8.4L3 10" /></>,
+  arrowRight: <path d="M4 12h16m-6-6 6 6-6 6" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;

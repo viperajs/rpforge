@@ -56,6 +56,12 @@ UPDATE ... WHERE status = <from> and the affected-row check, never read-then-wri
 Find a vehicle by the plate the server stored plus its distance to the caller, never
 by a client netId alone; persist a modification from the server's own record of what
 was bought and apply it on the entity's network owner.
+Actions on another player (cuff, drag, jail, bill, revive, heal, a staff bring or
+freeze) are never a plain relay of a client-sent id: the client sends only the
+target's server id, and the server first checks the caller's job, grade and duty (or
+staff permission), the distance between the two peds from its own coordinates, and the
+target's state in a table only the server writes (cuffed, dead, jailed; cleared on
+playerDropped). A client never revives, releases or pays itself or a player it names.
 Capture source before any yield. Reserve a unique session before spawning entities;
 after every Wait/await revalidate that exact session and current player identity.
 On disconnect, cancellation or failed spawn invalidate pending work and delete

@@ -51,7 +51,7 @@ def _all_lua_code(files: "list[dict]") -> str:
 # Both the table form and the call form a manifest may use: dependencies { ... }
 # and dependencies({ ... }) (esx_core's own manifests), dependency 'x' and dependency('x').
 _DEPS_HEAD = manifest_scan.head_pattern(r"dependencies")
-_DEP_LINE_RE = re.compile(r"^[ \t]*dependency\s*\(?\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+_DEP_LINE_RE = re.compile(r"^[ \t]*dependency\s*(?:\(\s*)?['\"]([^'\"]+)['\"]", re.MULTILINE)
 _QUOTED_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 # '@ox_lib/init.lua' style imports also pin a dependency even when the
 # dependencies block forgot to list it.

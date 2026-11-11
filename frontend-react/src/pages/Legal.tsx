@@ -4,7 +4,7 @@ import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_
 
 export function SupportContact() {
   return SUPPORT_EMAIL
-    ? <a className="text-amber-400 underline underline-offset-4 break-all" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+    ? <a className="link break-all" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
     : <span className="text-amber-300">TODO: RPForge operator must provide a support email.</span>;
 }
 
@@ -69,22 +69,25 @@ export default function Legal({ page }: { page: keyof typeof pages }) {
     window.scrollTo(0, 0);
   }, [content.title]);
   return (
-    <article className="max-w-3xl mx-auto px-4 py-12 sm:py-16 text-gray-300 leading-relaxed">
-      <h1 className="font-display text-3xl sm:text-4xl font-black text-white mb-3">{content.title}</h1>
-      <p className="text-sm text-gray-400 mb-6">Last Updated: {content.version}</p>
-      <nav aria-label="Legal policies" className="flex flex-wrap gap-x-6 gap-y-3 text-amber-400 underline underline-offset-4 mb-10">
-        <Link to="/terms">Terms of Service</Link><Link to="/refund-policy">Refund Policy</Link><Link to="/privacy">Privacy Policy</Link>
+    <article className="page-narrow section-tight">
+      <div className="eyebrow mb-4">Legal</div>
+      <h1 className="h-page">{content.title}</h1>
+      <p className="mt-3 text-sm text-subtle">Last Updated: {content.version}</p>
+      <nav aria-label="Legal policies" className="mt-6 flex flex-wrap gap-x-6 gap-y-3 text-sm">
+        <Link to="/terms" className="link">Terms of Service</Link>
+        <Link to="/refund-policy" className="link">Refund Policy</Link>
+        <Link to="/privacy" className="link">Privacy Policy</Link>
       </nav>
-      <div className="space-y-8">
+      <div className="mt-10 flex flex-col gap-9">
         {content.sections.map(([heading, text]) => (
           <section key={heading}>
-            <h2 className="font-display text-xl font-bold text-white mb-2">{heading}</h2>
-            <p>{text}</p>
+            <h2 className="h-card">{heading}</h2>
+            <p className="mt-2 leading-relaxed text-muted">{text}</p>
           </section>
         ))}
-        <section className="bg-[#0d0d13] border border-white/[0.07] rounded-xl p-5 space-y-2">
-          <h2 className="font-display text-xl font-bold text-white">Operator and support</h2>
-          <p><SupportContact /></p>
+        <section className="card">
+          <h2 className="h-card">Operator and support</h2>
+          <p className="mt-2"><SupportContact /></p>
         </section>
       </div>
     </article>

@@ -1,9 +1,11 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import Icon from '../Icon';
-import FilesCard from './FilesCard';
-import FixCard from './FixCard';
+import BrandMark from '../BrandMark';
 import ImageThumbs from './ImageThumbs';
+import ResultCard from './ResultCard';
+import ResultSummary from './ResultSummary';
 import type { ChatMessage, StreamState } from '../../lib/chat';
+import { isResult, resultKey } from '../../lib/chatPanel';
 import { withoutScreenshotNames } from '../../lib/images';
 import {
   MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
@@ -26,17 +28,38 @@ export interface PlanActions {
   onEdit: (editedPlan?: string) => void;
 }
 
+/** The result panel beside the thread (lib/chatPanel.ts), while it is open:
+ * which result it shows, and how a result's short card brings it there. */
+export interface PanelLink {
+  shown: number | null;
+  onPick: (m: ChatMessage) => void;
+}
+
 interface Props {
   messages: ChatMessage[];
   stream: StreamState | null;
   actions: PlanActions;
   resourceTitle: string;
+  /** Set while the panel is open: results are short cards here, the full one is there. */
+  panel?: PanelLink | null;
+  /** A card changed its message (a rating, a Design mode version). */
+  onPatch?: (id: number, patch: Partial<ChatMessage>) => void;
+}
+
+/** The assistant's side of the thread: the mark, then what it wrote. */
+function AssistantRow({ children, live = false }: { children: ReactNode; live?: boolean }) {
+  return (
+    <div className="chat-row" aria-live={live ? 'polite' : undefined}>
+      <span className="chat-avatar" aria-hidden="true"><BrandMark height={10} /></span>
+      {children}
+    </div>
+  );
 }
 
 /** The thread: user bubbles on the right; plans, files and errors on the left;
  * a live row while a stream is open. Only the newest plan with nothing built
  * from it yet gets Generate / Edit. */
-export default function MessageList({ messages, stream, actions, resourceTitle }: Props) {
+export default function MessageList({ messages, stream, actions, resourceTitle, panel = null, onPatch }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const activeId = activePlanId(messages);
   const end = scrollKey(messages, stream);
@@ -56,6 +79,10 @@ export default function MessageList({ messages, stream, actions, resourceTitle }
           prev={messages[i - 1]}
           actions={m.id === activeId ? actions : null}
           resourceTitle={resourceTitle}
+          inPanel={!!panel && isResult(m)}
+          selected={!!panel && isResult(m) && resultKey(m) === panel.shown}
+          onPick={panel?.onPick}
+          onPatch={onPatch}
         />
       ))}
       {stream && <StreamingRow stream={stream} />}
@@ -66,11 +93,16 @@ export default function MessageList({ messages, stream, actions, resourceTitle }
 
 // Memoized: while a stream is open the list re-renders every frame, and
 // without this every FilesCard in the thread re-rendered with it.
-const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }: {
+const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle, inPanel, selected, onPick, onPatch }: {
   m: ChatMessage;
   prev?: ChatMessage;
   actions: PlanActions | null;
   resourceTitle: string;
+  /** The panel is open and this result's full card is there (or can be). */
+  inPanel: boolean;
+  selected: boolean;
+  onPick?: (m: ChatMessage) => void;
+  onPatch?: (id: number, patch: Partial<ChatMessage>) => void;
 }) {
   if (m.role === 'user' && m.kind === 'plan') {
     // The spec a build used. A description or a change already shows as its
@@ -98,52 +130,39 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle }:
   }
   if (m.kind === 'error') {
     return (
-      <div className="chat-row">
-        <div className="notice notice-error" role="alert"><Icon name="warning" /> <span>{m.content}</span></div>
-      </div>
+      <AssistantRow>
+        <div className="notice notice-error min-w-0 flex-1" role="alert"><Icon name="warning" /> <span>{m.content}</span></div>
+      </AssistantRow>
     );
   }
   if (m.kind === 'pending') {
     return (
-      <div className="chat-row" aria-live="polite">
-        <div className="chat-status"><span className="chat-dot" /> Still running — this started earlier and shows up here when it finishes.</div>
-      </div>
+      <AssistantRow live>
+        <div className="chat-status !mb-0"><span className="chat-dot" /> Still running — this started earlier and shows up here when it finishes.</div>
+      </AssistantRow>
     );
   }
   if (m.kind === 'plan') return <PlanCard m={m} actions={actions} />;
-  if (m.kind === 'fix' && m.fix) {
+  // A message with no files draws nothing (FilesCard returns null): no row for it.
+  if (!isResult(m)) return null;
+  if (inPanel && onPick) {
     return (
-      <div className="chat-row">
-        <div className="chat-assistant">
-          <FixCard
-            files={m.files || []}
-            title={m.title || resourceTitle || ''}
-            generationId={m.generation_id}
-            framework={m.framework}
-            resourceName={m.resource_name}
-            fix={m.fix}
-            verification={m.verification}
-            feedback={m.feedback}
-          />
-        </div>
-      </div>
+      <AssistantRow>
+        <ResultSummary
+          m={m}
+          title={m.kind === 'fix' ? m.title || resourceTitle : resourceTitle || m.title || ''}
+          selected={selected}
+          onPick={() => onPick(m)}
+        />
+      </AssistantRow>
     );
   }
   return (
-    <div className="chat-row">
+    <AssistantRow>
       <div className="chat-assistant">
-        <FilesCard
-          files={m.files || []}
-          title={resourceTitle || m.title || ''}
-          generationId={m.generation_id}
-          framework={m.framework}
-          resourceName={m.resource_name}
-          verification={m.verification}
-          feedback={m.feedback}
-          uiVersion={m.ui_version}
-        />
+        <ResultCard m={m} resourceTitle={resourceTitle} onPatch={onPatch} />
       </div>
-    </div>
+    </AssistantRow>
   );
 });
 
@@ -170,7 +189,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   }, [onEdit, edited]);
 
   return (
-    <div className="chat-row">
+    <AssistantRow>
       <div className="chat-plan-card">
         <div className="chat-plan-head">
           <span className="badge badge-amber">Plan</span>
@@ -231,7 +250,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
           </div>
         )}
       </div>
-    </div>
+    </AssistantRow>
   );
 }
 
@@ -267,7 +286,7 @@ function StreamingRow({ stream }: { stream: StreamState }) {
   // Once the code is written, it is being checked and leaving no longer cancels it.
   const { label, note, filesDone } = streamStatus(stream);
   return (
-    <div className="chat-row" aria-live="polite">
+    <AssistantRow live>
       <div className="chat-assistant">
         <div className="chat-status"><span className="chat-dot" /> {label}</div>
         {stream.kind === 'plan' ? (
@@ -277,8 +296,8 @@ function StreamingRow({ stream }: { stream: StreamState }) {
             {stream.files.length > 0 && (
               <ul className="chat-file-progress">
                 {stream.files.map((f, i) => (
-                  <li key={`${f}-${i}`} className="flex items-center gap-2">
-                    <Icon name={i < filesDone ? 'check' : 'code'} /> <span className="mono">{f}</span>
+                  <li key={`${f}-${i}`} className="flex items-center gap-2" data-state={i < filesDone ? 'done' : 'writing'}>
+                    <Icon name={i < filesDone ? 'check' : 'code'} /> <span>{f}</span>
                   </li>
                 ))}
               </ul>
@@ -288,6 +307,6 @@ function StreamingRow({ stream }: { stream: StreamState }) {
           </>
         )}
       </div>
-    </div>
+    </AssistantRow>
   );
 }

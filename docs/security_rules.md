@@ -40,6 +40,7 @@ shared with the static validator). Findings never block delivery on their own.
 | `source-after-yield` | medium | security | `source` read after a yield or inside a callback |
 | `internal-event-net-exposed` | high | security | Server-internal event registered as a net event |
 | `job-management-without-rank-check` | high | security | Job hire/fire/promote checks the caller's job but not their rank |
+| `player-action-without-caller-check` | high | security | Acts on a client-chosen player with no check on the caller |
 | `stash-without-access-control` | low | security | Inventory stash registered with neither an owner nor groups |
 | `command-no-permission` | high | security | Privileged command without a permission check |
 | `nui-html-injection` | medium | security | NUI renders dynamic text as HTML (innerHTML / .html()) |
@@ -174,6 +175,15 @@ shared with the static validator). Findings never block delivery on their own.
 - **Source:** https://github.com/qbcore-framework/qb-management/blob/main/server/sv_boss.lua
 - **Also:** https://github.com/esx-framework/esx_core/blob/main/%5Baddons%5D/esx_society/server/main.lua
 - **Also:** https://docs.qbox.re/resources/core/exports/server#addplayertojob
+
+## `player-action-without-caller-check`
+
+- **Severity:** high (stage: security)
+- **Detect:** A net event or server callback takes a player id from the client and, with no check on the caller before it (no job, grade or duty; no ACE or admin group; no distance between the two players; no item or money taken from the caller; no state the server holds), moves, freezes or disconnects that player (SetEntityCoords, FreezeEntityPosition, SetPlayerRoutingBucket, DropPlayer, RemoveAllPedWeapons...), clears their inventory, or sends them a client event whose name says a custody, medical or staff action (cuff, drag, escort, jail, revive, heal, kill, freeze, teleport, bring, kick, ban, spectate). Any one check silences it: the rule is about handlers that have none, where every player can fire the action at anyone from anywhere. Messages, trade requests and broadcasts are not actions.
+- **Fix:** Resolve the caller from `source` and check who they are before touching the other player: job, grade and duty for a police or EMS action, IsPlayerAceAllowed or the framework's admin group for a staff tool. Then check on the server that the two players are close (#(GetEntityCoords(GetPlayerPed(src)) - GetEntityCoords(GetPlayerPed(target))) < 3.0) and that the target is in the state the action needs (cuffed, dead, the owner of the report).
+- **Source:** https://docs.fivem.net/docs/developers/server-security/
+- **Also:** https://github.com/qbcore-framework/qb-policejob/blob/main/server/main.lua
+- **Also:** https://github.com/esx-framework/esx_policejob/blob/main/server/main.lua
 
 ## `stash-without-access-control`
 
