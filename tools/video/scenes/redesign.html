@@ -1,0 +1,430 @@
+<!doctype html>
+<!--
+  RP Forge — "A brand new look" (the 2026-11 redesign), 15 s, 1080x1920,
+  rendered frame by frame by ../frames.js (see promo.html for the contract).
+  Same presenter as whatsnew.html (shared code: kit.js); the voice is
+  redesign/vo.wav and every cut and mouth shape is read off redesign/vo.js.
+
+  Everything on the devices is the real site, captured from a local run of
+  main at the redesign's merge (d14caef): redesign/t00–t11.jpg are the home
+  page at 390 px wide in 1200 px tiles (page.json has where things sit),
+  nav.png its sticky bar, replay00–23.jpg the home page's build replay every
+  ~1 s of its loop, clip.jpg 36 frames of public/showcase/heist-ingame.mp4,
+  chat.jpg the chat at 1440 px with a result in its side panel (the fake-AI
+  server's build). The floating cards are the site's own showcase pictures.
+  Recapture them when the design changes; nothing here is redrawn by hand.
+
+  Timeline (seconds; cuts on the music's 120 bpm eighth-note grid):
+    0.00–2.25   HOOK      "RP FORGE — BRAND NEW LOOK", the phone rises
+    2.25–5.25   HERO      the home page; its in-game clip lifts out and plays
+    5.25–8.50   REPLAY    the build replay, its whole loop in three seconds
+    8.50–11.25  SHOWCASE  a scroll through "What it looks like in game"
+    11.25–13.75 CHAT      desktop: the result panel beside the thread
+    13.75–15.00 END       TAKE A LOOK — rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#fb923c 0%,#f97316 40%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.w{display:inline-block;opacity:0;will-change:transform}
+canvas{position:absolute;left:0;top:0}
+
+#bg{inset:0;background:#07070b}
+.glow{width:1700px;height:1700px;left:-310px;top:60px;border-radius:50%}
+#glowO{background:radial-gradient(circle,rgba(249,115,22,.2) 0%,rgba(239,68,68,.06) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(70% 50% at 50% 42%,#000 0%,transparent 100%)}
+
+#chrome{left:60px;right:60px;top:88px}
+#chrome .row{display:flex;align-items:center;gap:14px;font-family:Outfit;font-weight:900;font-size:34px;letter-spacing:.01em}
+#chrome img{width:76px;height:38px}
+#chrome .tag{margin-left:auto;font-size:22px;letter-spacing:.2em;color:#a1a1aa;font-weight:800}
+#segs{display:flex;gap:10px;margin-top:18px}
+.seg{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+.seg i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#fb923c,#ef4444);transform-origin:0 50%}
+
+/* ---------- titles ---------- */
+.title{position:absolute;left:64px;right:40px;top:186px;display:none}
+.title .l{font-size:106px;white-space:nowrap}
+.title .sub{font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.16em;color:#a1a1aa;margin-top:16px;white-space:nowrap}
+#tHook{left:0;right:0;top:196px;text-align:center}
+#hLock{display:flex;align-items:center;justify-content:center;gap:22px;font-family:Outfit;font-weight:900;font-size:92px}
+#hLock img{width:156px;height:78px}
+#tHook .a{font-size:150px;margin-top:26px;white-space:nowrap}
+#tHook .b{font-size:340px;margin-top:-6px}
+#steps{display:flex;gap:10px;margin-top:18px}
+#steps span{display:inline-flex;align-items:center;gap:10px;border-radius:12px;padding:7px 16px;font-family:Outfit;font-weight:800;font-size:27px;letter-spacing:.08em;white-space:nowrap;
+  border:2px solid rgba(255,255,255,.14);color:#71717a}
+#tEnd{left:0;right:0;top:190px;text-align:center}
+#tEnd .a{font-size:150px;white-space:nowrap}
+#tEnd .b{font-size:330px;margin-top:-10px}
+#cta{top:668px}
+#cta span{display:inline-flex;align-items:center;gap:22px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:30px;padding:22px 54px 24px 42px;
+  font-family:Outfit;font-weight:900;font-size:78px;letter-spacing:-.01em;box-shadow:0 20px 90px rgba(249,115,22,.55)}
+#cta img{width:120px;height:60px;filter:brightness(0) invert(1)}
+
+/* ---------- devices ---------- */
+#stage{inset:0;perspective:2400px;perspective-origin:50% 45%}
+#phone{left:206px;top:462px;width:668px;height:1428px;border-radius:66px;background:linear-gradient(160deg,#3a3a46,#15151c 40%,#0b0b10);
+  box-shadow:0 60px 160px rgba(0,0,0,.75),0 0 0 2px rgba(255,255,255,.08),0 0 120px rgba(249,115,22,.12);transform-origin:50% 40%}
+#pscreen{position:absolute;left:14px;top:14px;width:640px;height:1400px;border-radius:54px;overflow:hidden;background:#07070b}
+#strip{position:absolute;left:0;top:0;width:975px;transform-origin:0 0}
+#strip img.t{display:block;width:975px}
+#pclip{position:absolute;background-image:url(redesign/clip.jpg);background-repeat:no-repeat}
+#preplay{position:absolute;display:none;background:#07070b}
+#preplay img{position:absolute;left:0;top:0;width:100%;display:none}
+#pnav{position:absolute;left:0;top:0;width:640px;display:block}
+#island{position:absolute;left:50%;top:12px;width:150px;height:34px;margin-left:-75px;border-radius:17px;background:#000}
+#pop{left:0;top:0;border-radius:20px;overflow:hidden;display:none;background-image:url(redesign/clip.jpg);background-repeat:no-repeat;
+  box-shadow:0 50px 140px rgba(0,0,0,.8),0 0 0 3px rgba(249,115,22,.75),0 0 90px rgba(249,115,22,.4)}
+#popCap{left:60px;top:1196px;display:none;align-items:center;gap:14px;background:#0d0d13;border:2px solid rgba(255,255,255,.12);border-radius:16px;padding:12px 22px;
+  font-size:30px;font-weight:600;color:#d4d4d8;white-space:nowrap;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+#popCap i{width:14px;height:14px;border-radius:50%;background:#22c55e;display:block;box-shadow:0 0 14px #22c55e}
+#popCap b{color:#fff}
+.fc{position:absolute;display:none;border-radius:22px;overflow:hidden;background:#0d0d13;border:2px solid rgba(255,255,255,.16);box-shadow:0 40px 110px rgba(0,0,0,.8)}
+.fc img{display:block;width:100%}
+.fc div{padding:10px 16px 12px;font-family:"JetBrains Mono",monospace;font-size:22px;font-weight:600;letter-spacing:.12em;color:#a1a1aa}
+#browser{left:40px;top:560px;width:1000px;border-radius:22px;overflow:hidden;background:#0d0d13;display:none;
+  box-shadow:0 60px 160px rgba(0,0,0,.8),0 0 0 2px rgba(255,255,255,.1);transform-origin:100% 0}
+#bbar{height:54px;display:flex;align-items:center;gap:10px;padding:0 20px;background:#16161d}
+#bbar i{width:14px;height:14px;border-radius:50%;display:block}
+#burl{margin-left:16px;flex:1;height:32px;border-radius:16px;background:#0b0b10;display:flex;align-items:center;padding:0 18px;font-size:19px;color:#a1a1aa}
+#burl b{color:#fb923c;font-weight:600}
+#bshot{position:relative}
+#bshot img{display:block;width:1000px}
+.hl{position:absolute;top:44px;bottom:8px;border-radius:14px;opacity:0}
+.hl span{position:absolute;top:-17px;right:14px;border-radius:9px;padding:3px 12px;font-family:Outfit;font-weight:900;font-size:21px;letter-spacing:.12em}
+#hlPanel{left:581px;right:5px;border:4px solid #f97316;box-shadow:0 0 50px rgba(249,115,22,.55),inset 0 0 40px rgba(249,115,22,.12)}
+#hlPanel span{background:#f97316;color:#fff}
+#hlChat{left:168px;width:408px;border:4px solid rgba(255,255,255,.75)}
+#hlChat span{background:#f0f0f5;color:#0d0d13}
+#bchips{left:318px;right:0;top:1524px;display:none;justify-content:flex-start;gap:14px}
+.chip{display:inline-flex;align-items:center;gap:12px;border:2px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);border-radius:999px;padding:9px 24px 9px 12px;
+  font-family:Outfit;font-weight:800;font-size:27px;letter-spacing:.03em;white-space:nowrap}
+.chip i{width:36px;height:36px;border-radius:50%;background:rgba(34,197,94,.18);display:flex;align-items:center;justify-content:center}
+
+#bot{left:0;top:0;overflow:visible;transform-origin:0 0}
+#flash{inset:0;pointer-events:none;opacity:0;mix-blend-mode:screen}
+#vig{inset:0;pointer-events:none;background:radial-gradient(75% 60% at 50% 45%,transparent 55%,rgba(0,0,0,.5) 100%)}
+</style>
+
+<div class="abs" id="world" style="inset:0">
+  <div class="abs" id="bg"><div class="abs glow" id="glowO"></div><div class="abs" id="grid"></div></div>
+  <canvas id="fxA" width="1080" height="1920"></canvas>
+
+  <!-- ============================ TITLES ============================ -->
+  <div class="title" id="tHook">
+    <div id="hLock"><img class="w" data-w="0" data-fx="pop" src="../../../promo/logo/mark.png"><span><span class="w" data-w="0" data-fx="pop">R</span><span class="w" data-w="1" data-fx="pop">P</span></span><span class="w grad" data-w="2" data-fx="slam">FORGE</span></div>
+    <div class="display a"><span class="w" data-w="5" data-fx="rise">BRAND</span> <span class="w" data-w="6" data-fx="rise">NEW</span></div>
+    <div class="display b"><span class="w grad" data-w="7" data-fx="slam" style="padding:0 .05em">LOOK</span></div>
+  </div>
+  <div class="title" id="tHero">
+    <div class="display l"><span class="w" data-w="8" data-fx="rise">REAL</span> <span class="w" data-w="9" data-fx="rise">IN-GAME</span></div>
+    <div class="display l"><span class="w grad" data-w="10" data-fx="slam" style="transform-origin:0 60%">FOOTAGE</span></div>
+    <div class="sub"><span class="w" data-w="11" data-fx="rise">RIGHT ON THE HOME PAGE</span></div>
+  </div>
+  <div class="title" id="tReplay">
+    <div class="display l"><span class="w" data-w="16" data-fx="rise">WATCH</span> <span class="w" data-w="17" data-fx="rise">A</span> <span class="w" data-w="18" data-fx="rise">REAL</span></div>
+    <div class="display l"><span class="w grad" data-w="19" data-fx="slam" style="transform-origin:0 60%">BUILD</span> <span class="w" data-w="20" data-fx="rise" style="font-size:58px;letter-spacing:.02em;color:#d4d4d8">FILE BY FILE</span></div>
+    <div id="steps"></div>
+  </div>
+  <div class="title" id="tShow">
+    <div class="display l"><span class="w" data-w="23" data-fx="rise">SEE</span> <span class="w" data-w="24" data-fx="rise">IT</span></div>
+    <div class="display l"><span class="w grad" data-w="29" data-fx="slam" style="transform-origin:0 60%">IN GAME</span></div>
+    <div class="sub"><span class="w" data-w="25" data-fx="rise">WHAT THE SCRIPTS LOOK LIKE</span></div>
+  </div>
+  <div class="title" id="tChat">
+    <div class="sub" style="margin:0 0 14px;color:#fb923c"><span class="w" data-w="31" data-fx="rise">ON DESKTOP</span></div>
+    <div class="display l"><span class="w" data-w="33" data-fx="rise">RESULTS</span> <span class="w" data-w="34" data-fx="rise">OPEN</span></div>
+    <div class="display l" style="font-size:96px"><span class="w grad" data-w="36" data-fx="slam" style="transform-origin:0 60%">BESIDE THE CHAT</span></div>
+  </div>
+  <div class="title" id="tEnd">
+    <div class="display a"><span class="w" data-w="39" data-fx="rise">TAKE</span> <span class="w" data-w="40" data-fx="rise">A</span></div>
+    <div class="display b"><span class="w grad" data-w="41" data-fx="slam" style="padding:0 .05em">LOOK</span></div>
+  </div>
+  <div class="abs center" id="cta"><span id="ctaIn"><img src="../../../promo/logo/mark.png">rpforge.co</span></div>
+
+  <!-- ============================ DEVICES ============================ -->
+  <div class="abs" id="stage">
+    <div class="abs" id="browser">
+      <div id="bbar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#22c55e"></i><div id="burl"><b>rpforge.co</b>/scriptforge</div></div>
+      <div id="bshot"><img src="redesign/chat.jpg"><div class="hl" id="hlChat"><span>CHAT</span></div><div class="hl" id="hlPanel"><span>RESULT</span></div></div>
+    </div>
+    <div class="abs" id="phone">
+      <div id="pscreen">
+        <div id="strip"></div>
+        <img id="pnav" src="redesign/nav.png">
+        <div id="island"></div>
+      </div>
+    </div>
+  </div>
+  <div class="abs" id="pop"></div>
+  <div class="abs" id="popCap"><i></i><span><b>Vault heist</b> for QBCore · built with RP Forge</span></div>
+  <div class="fc" id="fc0"><img src="../../../frontend-react/public/showcase/hud-speedometer.webp"><div>HUD · SPEEDOMETER</div></div>
+  <div class="fc" id="fc1"><img src="../../../frontend-react/public/showcase/hud-player-card.webp"><div>HUD · PLAYER CARD</div></div>
+  <div class="fc" id="fc2"><img src="../../../frontend-react/public/showcase/luckybet.webp"><div>LUCKYBET · IN-GAME PHONE APP</div></div>
+  <div class="abs" id="bchips"></div>
+
+  <svg class="abs" id="bot" width="400" height="480" viewBox="0 0 400 480">
+    <defs>
+      <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#ece7e0"/><stop offset="1" stop-color="#aaa198"/></linearGradient>
+      <linearGradient id="shellH" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9c1b7"/></linearGradient>
+      <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#ef4444"/></linearGradient>
+      <radialGradient id="visorG" cx=".5" cy=".25" r=".95"><stop offset="0" stop-color="#20202c"/><stop offset="1" stop-color="#050508"/></radialGradient>
+      <linearGradient id="hamG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4d4d8"/><stop offset="1" stop-color="#52525b"/></linearGradient>
+      <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="soft" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="10"/></filter>
+    </defs>
+    <ellipse id="bShadow" cx="200" cy="476" rx="120" ry="16" fill="#f97316" opacity=".3" filter="url(#soft)"/>
+    <g id="bAll">
+      <g id="bThr"><path d="M168 400 Q200 486 232 400 Z" fill="url(#hot)" filter="url(#glow)"/><path d="M184 400 Q200 446 216 400 Z" fill="#fff7ed"/></g>
+      <g id="bBody">
+        <path d="M134 298 Q200 280 266 298 L254 392 Q200 418 146 392 Z" fill="url(#shell)"/>
+        <rect x="172" y="320" width="56" height="46" rx="14" fill="#0d0d13"/>
+        <path d="M190 332 l14 11 l-14 11" stroke="url(#hot)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="bHead">
+        <g id="bAnt"><path d="M200 66 L200 30" stroke="#aaa198" stroke-width="9" stroke-linecap="round"/><circle id="bEmber" cx="200" cy="20" r="14" fill="url(#hot)" filter="url(#glow)"/></g>
+        <rect x="32" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="334" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="54" y="58" width="292" height="228" rx="80" fill="url(#shell)"/>
+        <rect x="82" y="90" width="236" height="164" rx="56" fill="url(#visorG)" stroke="rgba(0,0,0,.4)" stroke-width="3"/>
+        <path d="M108 114 Q150 96 204 98 L176 118 Q138 118 114 132 Z" fill="rgba(255,255,255,.08)"/>
+        <g id="bFace" filter="url(#glow)">
+          <g id="eyeL"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <g id="eyeR"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <path id="bMouth" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+      </g>
+      <g id="handL">
+        <circle cx="16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/>
+      </g>
+      <g id="handR"><circle cx="-16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/></g>
+    </g>
+  </svg>
+  <div id="bubs"></div>
+  <canvas id="fxB" width="1080" height="1920"></canvas>
+</div>
+
+<div class="abs" id="chrome">
+  <div class="row"><img src="../../../promo/logo/mark.png">RP FORGE<span class="tag">NEW DESIGN</span></div>
+  <div id="segs"><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div></div>
+</div>
+<div class="abs" id="flash"></div>
+<div class="abs" id="vig"></div>
+
+<script src="lib.js"></script>
+<script src="redesign/vo.js"></script>
+<script src="kit.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 15, fps: 30, blur: 8 };
+
+// ---------- the voice ----------
+// 0 R 1 P 2 Forge 3 has 4 a 5 brand 6 new 7 look! | 8 Real 9 in-game 10 footage, 11 right 12 on 13 the 14 home 15 page.
+// 16 Watch 17 a 18 real 19 build, 20 file 21 by 22 file. | 23 See 24 what 25 the 26 scripts 27 look 28 like 29 in 30 game.
+// 31 On 32 desktop, 33 results 34 open 35 right 36 beside 37 the 38 chat. | 39 Take 40 a 41 look!
+const CUT = { hero: 2.25, replay: 5.25, show: 8.5, chat: 11.25, end: 13.75, stop: 15 };
+const LOOK = wt(7), POP = wt(9), POP_END = CUT.replay - .12;
+const REPLAY_A = wt(16) + .2, REPLAY_B = CUT.show - .2, FRAMES = 24;
+const CARDS = [wt(26), wt(27) + .12, wt(29)];
+const RESULTS = wt(33), CHAT = wt(38), TAKE = wt(39), FINAL = wt(41);
+
+// ---------- the captured page (redesign/page.json, css px at 390 wide) ----------
+const K = 2.5, SCALE = 640 / 975, CSS = 640 / 390;      // css → strip px, strip → screen px, css → screen px
+const PAGE = { tiles: 12, clip: { x: 17, y: 796.83, w: 356, h: 200.25 }, replay: { x: 16, y: 1700.2, w: 358, h: 858 } };
+const strip = $('strip');
+strip.innerHTML = Array.from({ length: PAGE.tiles }, (_, i) => `<img class="t" src="redesign/t${String(i).padStart(2, '0')}.jpg">`).join('') +
+  '<div id="pclip"></div><div id="preplay">' + Array.from({ length: FRAMES }, (_, i) => `<img src="redesign/replay${String(i).padStart(2, '0')}.jpg">`).join('') + '</div>';
+style($('pclip'), { left: PAGE.clip.x * K + 'px', top: PAGE.clip.y * K + 'px', width: PAGE.clip.w * K + 'px', height: PAGE.clip.h * K + 'px' });
+style($('preplay'), { left: PAGE.replay.x * K + 'px', top: PAGE.replay.y * K + 'px', width: PAGE.replay.w * K + 'px', height: PAGE.replay.h * K + 'px' });
+const RF = [...document.querySelectorAll('#preplay img')];
+// One frame of the hero's clip (a 6 x 6 sheet), drawn w x h.
+function clipFrame(el, t, w, h) { const f = Math.floor(Math.max(0, t - CUT.hero) * 12) % 36;
+  style(el, { backgroundSize: `${w * 6}px ${h * 6}px`, backgroundPosition: `${-(f % 6) * w}px ${-Math.floor(f / 6) * h}px` }); }
+
+const CHECK = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4ade80" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+// The replay's phases, by which captured frame shows them first.
+const STEPS = [['TYPED', 3], ['WRITTEN', 12], ['CHECKED', 21], ['DELIVERED', 22]];
+$('steps').innerHTML = STEPS.map(([s]) => `<span>${s}</span>`).join('');
+$('bchips').innerHTML = ['ONE CARD PER RESULT', 'FILES · CHECKS · DOWNLOAD'].map(s => `<div class="chip"><i>${CHECK}</i>${s}</div>`).join('');
+const FC = [{ el: $('fc0'), x: 26, y: 566, w: 500, r: -5 }, { el: $('fc1'), x: 636, y: 880, w: 420, r: 4 }, { el: $('fc2'), x: 30, y: 1150, w: 560, r: -3 }];
+
+const SPEECH = [];                                  // the titles carry the words in this one
+const BLINKS = [1.1, 2.7, 4.1, 5.6, 7.2, 8.8, 10.3, 11.9, 13.2, 14.4];
+const fxA = $('fxA').getContext('2d'), fxB = $('fxB').getContext('2d');
+
+// ============================ the character ============================
+const MOVES = [[2.2, 2.56, 90], [13.5, 13.86, 110]];
+const POS = { x: [[0, 205], [2.2, 205], [2.56, 168], [13.5, 168], [13.86, 540]], y: [[0, 1580], [2.2, 1580], [2.56, 1650], [13.5, 1650], [13.86, 1640]],
+              s: [[0, .95], [2.2, .95], [2.56, .76], [13.5, .76], [13.86, .84]] };
+const ENTER = .18;
+function character(t) {
+  const bot = $('bot');
+  if (t < ENTER) { bot.style.display = 'none'; return; }
+  bot.style.display = 'block';
+  const enter = easeOutBack(prog(t, ENTER, ENTER + .4), 1.6);
+  let hop = 0, lift = 0, land = 0;
+  for (const [a, b, h] of MOVES) { hop += arc(t, a, b); lift += arc(t, a, b) * h; land += bump(t, b, 9) * Math.cos((t - b) * 26); }
+  const jump = arc(t, LOOK - .02, LOOK + .34) + arc(t, FINAL - .02, FINAL + .34);
+  const bob = Math.sin(t * 2 * Math.PI / 1.7) * 8;
+  const x = kf(t, POS.x), y = kf(t, POS.y) - lift - jump * 60 + bob + lerp(520, 0, enter), s = kf(t, POS.s);
+  const sy = 1 + .1 * (hop + jump) - .09 * land, sx = 1 / Math.sqrt(sy);
+  bot.style.transform = `translate(${x - 200 * s}px,${y - 240 * s}px) scale(${s})`;
+  $('bAll').setAttribute('transform', `translate(200 430) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-200 -430)`);
+  $('bShadow').setAttribute('opacity', (.34 - .2 * (hop + jump)).toFixed(3));
+  $('bShadow').setAttribute('transform', `translate(0 ${(hop + jump) * 110 / s * .9})`);
+  const m = mouthAt(t), end = t >= 13.86;
+  const lookX = kf(t, [[0, .5], [13.5, .6], [13.86, 0]]), lookY = kf(t, [[0, -.7], [13.5, -.75], [13.86, -.1]]);
+  const happy = Math.max(arc(t, LOOK - .05, LOOK + .5) > .1 ? 1 : 0, prog(t, wt(22), wt(22) + .12) * (1 - prog(t, 8.4, 8.5)), prog(t, wt(30), wt(30) + .12) * (1 - prog(t, 11.1, 11.2)),
+    prog(t, TAKE, TAKE + .1) * (1 - prog(t, FINAL - .06, FINAL)));
+  const star = prog(t, FINAL - .04, FINAL + .1);
+  const wide = 1 + .3 * bump(t, ENTER, 5) + .3 * bump(t, POP, 5) + CARDS.reduce((a, c) => a + .22 * bump(t, c, 7), 0) + .25 * bump(t, RESULTS, 6);
+  const open = blinkAt(t), col = '#ffa24a';
+  for (const e of EYES) {
+    e.g.setAttribute('transform', `translate(${e.cx + lookX * 13} ${152 + lookY * 10})`);
+    e.cap.setAttribute('transform', `scale(${wide.toFixed(3)} ${(wide * open).toFixed(3)})`);
+    e.cap.setAttribute('fill', col); e.arc.setAttribute('stroke', col); e.star.setAttribute('fill', '#fde68a');
+    e.cap.setAttribute('opacity', (1 - happy) * (1 - star)); e.arc.setAttribute('opacity', happy * (1 - star)); e.star.setAttribute('opacity', star);
+    e.star.setAttribute('transform', `rotate(${t * 70 % 72}) scale(${pop(t, FINAL - .04, .4, 3).toFixed(3)})`);
+  }
+  const k = m.talk, hw = lerp(34, 18 + 30 * m.w, k), yc = lerp(-5, 0, k), ty = lerp(16, -3, k), by = lerp(16, 8 + m.o * 74, k);
+  const mx = 200 + lookX * 9, my = 213 + lookY * 7, mo = $('bMouth');
+  mo.setAttribute('d', `M${mx - hw} ${my + yc} Q${mx} ${my + ty} ${mx + hw} ${my + yc} Q${mx} ${my + by} ${mx - hw} ${my + yc}Z`);
+  mo.setAttribute('fill', col); mo.setAttribute('stroke', col);
+  const tilt = 3.2 * Math.sin(t * 2 * Math.PI / 2.4) + 2.4 * Math.sin(t * 11) * m.talk + lookX * 3.5;
+  $('bHead').setAttribute('transform', `translate(0 ${(-4 * m.talk * Math.abs(Math.sin(t * 9))).toFixed(2)}) rotate(${tilt.toFixed(3)} 200 286)`);
+  $('bAnt').setAttribute('transform', `rotate(${(-tilt * 1.6 + 7 * Math.sin(t * 6.3)).toFixed(2)} 200 66)`);
+  $('bEmber').setAttribute('r', (13 + 3 * noise(t * 14, 3) + 6 * m.talk * envAt(t)).toFixed(2));
+  $('bThr').setAttribute('transform', `translate(200 400) scale(${(1 + .12 * noise(t * 18, 5)).toFixed(3)} ${(1 + .25 * noise(t * 22, 7) + .5 * (hop + jump)).toFixed(3)}) translate(-200 -400)`);
+  $('bBody').setAttribute('transform', `rotate(${(-tilt * .25).toFixed(3)} 200 350)`);
+  // right hand: waves hello, then points up at the screen; both go up at the end
+  const hb = Math.sin(t * 2 * Math.PI / 1.7 + 1) * 7, hello = t > ENTER + .3 && t < LOOK - .1;
+  const rx = kf(t, [[0, 336], [ENTER + .2, 336], [ENTER + .45, 392], [LOOK - .12, 392], [LOOK + .05, 372], [2.2, 372], [2.56, 380], [13.5, 380], [13.86, 340], [FINAL - .1, 340], [FINAL + .12, 384]]);
+  const ry = kf(t, [[0, 352], [ENTER + .2, 352], [ENTER + .45, 150], [LOOK - .12, 150], [LOOK + .05, 60], [2.2, 110], [2.56, 170], [13.5, 170], [13.86, 352], [FINAL - .1, 352], [FINAL + .12, 60, 'back']]);
+  $('handR').setAttribute('transform', `translate(${rx.toFixed(1)} ${(ry + hb).toFixed(1)}) rotate(${(hello ? 18 * Math.sin((t - ENTER) * 17) : t > 2.56 && t < 13.5 ? 8 * Math.sin(t * 5) : 0).toFixed(1)})`);
+  const lx = kf(t, [[0, 64], [LOOK - .12, 64], [LOOK + .05, 28], [2.2, 28], [2.56, 64], [FINAL - .1, 64], [FINAL + .12, 16]]);
+  const ly = kf(t, [[0, 352], [LOOK - .12, 352], [LOOK + .05, 60], [2.2, 110], [2.56, 352], [FINAL - .1, 352], [FINAL + .12, 60, 'back']]);
+  $('handL').setAttribute('transform', `translate(${lx.toFixed(1)} ${(ly + hb).toFixed(1)})`);
+}
+
+// ============================ sound ============================
+const SFXQ = [{ k: 'voice', src: 'redesign/vo.wav', gain: 1.25 }, { k: 'mix', fx: .32 }];
+const cue = (t, k, o) => SFXQ.push({ t, k, ...o });
+cue(0, 'riser', { d: .3 }); cue(wt(0), 'pop'); cue(wt(2), 'stamp'); cue(.5, 'whoosh'); cue(wt(5), 'pop'); cue(wt(6), 'pop'); cue(LOOK, 'hit'); cue(LOOK + .02, 'chime'); cue(2.2, 'whoosh');
+cue(wt(8), 'pop'); cue(POP - .05, 'whoosh'); cue(wt(10), 'thump'); cue(POP + .3, 'blip', { n: 2 }); cue(5.15, 'whoosh');
+cue(wt(16), 'pop'); cue(wt(18), 'pop'); cue(wt(19), 'thump'); for (let i = 0; i < FRAMES; i++) cue(lerp(REPLAY_A, REPLAY_B, i / FRAMES), 'tick');
+STEPS.forEach(([, f], i) => cue(lerp(REPLAY_A, REPLAY_B, f / FRAMES), 'blip', { n: i * 2 })); cue(REPLAY_B, 'chime');
+cue(8.42, 'whoosh'); cue(wt(23), 'pop'); cue(wt(29), 'thump'); CARDS.forEach((c, i) => { cue(c - .04, 'whoosh'); cue(c + .12, 'blip', { n: i * 3 }); });
+cue(11.05, 'whoosh'); cue(11.3, 'whoosh'); cue(RESULTS, 'stamp'); cue(RESULTS + .1, 'blip', { n: 4 }); cue(wt(36), 'thump'); cue(CHAT, 'blip', { n: 7 });
+cue(13.55, 'whoosh'); cue(TAKE, 'pop'); cue(FINAL, 'hit'); cue(FINAL + .02, 'chime'); cue(FINAL + .3, 'pop');
+SFXQ.push({ k: 'music', bpm: 120, gain: .5,
+  chords: 'Fm Fm Fm Fm  Db Db Db Db  Ab Ab Ab Ab  Eb Eb Eb Eb  Fm Fm Fm Fm  Db Db Db Db  Ab Ab Ab  Eb  Fm Fm',
+  parts: [
+    { t: 0, end: 2.25, drums: 'hats', bass: .6, pad: 1.2, arp: .5 },
+    { t: 2.25, end: 5.25, drums: 'full', bass: 1, arp: 1, pad: .7 },
+    { t: 5.25, end: 8.5, drums: 'full', bass: 1, arp: 1, pad: .7, lift: true },
+    { t: 8.5, end: 11.25, drums: 'full', bass: 1, arp: 1, pad: .7 },
+    { t: 11.25, end: 13.75, drums: 'full', bass: 1, arp: 1, pad: .7, lift: true },
+    { t: 13.75, end: 15, drums: 'kick', pad: 1.4, arp: 1, lift: true },
+  ] });
+window.SFX = SFXQ;
+
+// ============================ the frame ============================
+const TITLES = [['tHook', 0, CUT.hero], ['tHero', CUT.hero, CUT.replay], ['tReplay', CUT.replay, CUT.show], ['tShow', CUT.show, CUT.chat], ['tChat', CUT.chat, CUT.end], ['tEnd', CUT.end, 99]];
+const SHAKES = [[LOOK, 16], [wt(10), 7], [wt(19), 7], [wt(29), 7], [FINAL, 16]];
+const FLASH = [[LOOK, .5, 12, 540, 620], [FINAL, .5, 12, 540, 480]];
+
+window.render = function (t) {
+  entrances(t);
+  let sh = 0; for (const [t0, a] of SHAKES) sh += a * bump(t, t0, 9);
+  $('world').style.transform = sh > .2 ? `translate(${(noise(t * 38, 1) * sh).toFixed(2)}px,${(noise(t * 38, 2) * sh).toFixed(2)}px)` : '';
+  $('glowO').style.transform = `translate(${40 * Math.sin(t * .7)}px,${60 * Math.cos(t * .5)}px) scale(${1 + .06 * Math.sin(t * 1.3)})`;
+  $('grid').style.backgroundPosition = `0 ${(t * 36) % 72}px`;
+  fxA.clearRect(0, 0, 1080, 1920); fxB.clearRect(0, 0, 1080, 1920);
+  embers(fxA, t, '251,146,60');
+
+  $('chrome').style.opacity = prog(t, 2.3, 2.6);
+  const SEG = [[CUT.hero, CUT.replay], [CUT.replay, CUT.show], [CUT.show, CUT.chat], [CUT.chat, CUT.end]];
+  document.querySelectorAll('.seg i').forEach((el, i) => { el.style.transform = `scaleX(${prog(t, SEG[i][0], SEG[i][1])})`; });
+
+  // ----- titles: each scene's words, sliding out as the next scene's come -----
+  for (const [id, a, b] of TITLES) { const el = $(id), on = t >= a - .02 && t < b + .1; el.style.display = on ? 'block' : 'none';
+    if (on) { const out = easeInCubic(prog(t, b - .14, b + .1)); style(el, { opacity: 1 - out, transform: `translateY(${-90 * out}px)` }); } }
+  const fi = clamp(Math.floor(prog(t, REPLAY_A, REPLAY_B) * FRAMES), 0, FRAMES - 1);
+  [...$('steps').children].forEach((el, i) => { const on = t >= REPLAY_A && fi >= STEPS[i][1], at = lerp(REPLAY_A, REPLAY_B, STEPS[i][1] / FRAMES);
+    const p = easeOutExpo(prog(t, wt(20) + i * .06, wt(20) + .4 + i * .06));
+    style(el, { opacity: clamp(p * 2.4), transform: `translateY(${lerp(40, 0, p)}px) scale(${1 + .16 * (on ? bump(t, at, 6) : 0)})`,
+      borderColor: on ? '#22c55e' : 'rgba(255,255,255,.14)', color: on ? '#bbf7d0' : '#71717a', background: on ? 'rgba(34,197,94,.14)' : 'transparent' }); });
+
+  // ----- the phone -----
+  const rise = easeOutExpo(prog(t, .5, 1.3)), settle = easeInOut(prog(t, 2.1, 2.62));
+  const leave = easeInCubic(prog(t, 11.02, 11.42)), back = easeOutExpo(prog(t, 13.62, 14.15));
+  const scroll = kf(t, [[0, 0], [2.5, 0], [3.15, 430, 'io'], [5.18, 452, 'lin'], [5.72, 1632, 'io'], [8.42, 1668, 'lin'], [8.98, 5560, 'io'], [11.1, 7360, 'lin'], [13.6, 7360], [13.61, 0]]);
+  const floatY = 10 * Math.sin(t * 1.9), showP = prog(t, CUT.show + .1, CUT.show + .5) * (1 - prog(t, 10.95, 11.1));
+  let dx = 0, dy = lerp(1650, lerp(520, 0, settle), rise) + floatY, rxp = lerp(lerp(46, 16, rise), 0, settle), ryp = lerp(-10, 0, settle) + 2.5 * Math.sin(t * 1.3), rz = 0, ps = lerp(.9, 1, settle);
+  ps *= 1 - .08 * showP; dx += 40 * showP;
+  dy += 1900 * leave; rz += 10 * leave; rxp += 20 * leave;
+  if (back > 0) { dx = 300; dy = lerp(1500, 230, back) + floatY; ps = .5; ryp = -16; rz = 4; rxp = 4; }
+  style($('phone'), { display: t < .5 || (leave >= 1 && back <= 0) ? 'none' : 'block',
+    transform: `translate3d(${dx}px,${dy}px,0) rotateX(${rxp}deg) rotateY(${ryp}deg) rotateZ(${rz}deg) scale(${ps})` });
+  strip.style.transform = `scale(${SCALE}) translateY(${-scroll * K}px)`;
+  clipFrame($('pclip'), t, PAGE.clip.w * K, PAGE.clip.h * K);
+  const inReplay = t >= CUT.replay + .3 && t < CUT.show + .2;
+  $('preplay').style.display = inReplay ? 'block' : 'none';
+  if (inReplay) RF.forEach((im, i) => { im.style.display = i === fi ? 'block' : 'none'; });
+
+  // ----- the hero's clip lifts out of the page and plays big -----
+  const pin = easeOutBack(prog(t, POP, POP + .5), 1.3), pout = easeInCubic(prog(t, POP_END - .28, POP_END)), pp = pin * (1 - pout);
+  if (t >= POP && t < POP_END) {
+    const x0 = 206 + 14 + PAGE.clip.x * CSS, y0 = 462 + 14 + (PAGE.clip.y - scroll) * CSS + floatY, w0 = PAGE.clip.w * CSS, h0 = PAGE.clip.h * CSS;
+    const w = lerp(w0, 960, pp), h = lerp(h0, 540, pp);
+    style($('pop'), { display: 'block', width: w + 'px', height: h + 'px', opacity: clamp(prog(t, POP, POP + .08)),
+      transform: `translate(${lerp(x0, 60, pp)}px,${lerp(y0, 640, pp) + 8 * Math.sin(t * 2.3) * pp}px) rotate(${(-2.2 * pp).toFixed(2)}deg)` });
+    clipFrame($('pop'), t, w, h);
+    const cp = pop(t, POP + .34, .3, 2.2) * (1 - pout);
+    style($('popCap'), { display: 'flex', opacity: clamp(cp * 3), transform: `translateY(${8 * Math.sin(t * 2.3)}px) rotate(-2.2deg) scale(${cp})`, transformOrigin: '0 50%' });
+    sparks(fxB, t, POP + .1, 540, 900, 50, 5, { speed: 1700, grav: 900, life: .8 });
+  } else { $('pop').style.display = 'none'; $('popCap').style.display = 'none'; }
+
+  // ----- showcase: the site's own pictures fly out as it scrolls past them -----
+  FC.forEach((c, i) => { const a = CARDS[i], p = easeOutBack(prog(t, a, a + .42), 1.5), out = easeInCubic(prog(t, 10.95 + i * .04, 11.2 + i * .04));
+    if (t < a || out >= 1) { c.el.style.display = 'none'; return; }
+    const fromX = 540 - c.w / 2, fromY = 1000;
+    style(c.el, { display: 'block', width: c.w + 'px', opacity: clamp(prog(t, a, a + .08)) * (1 - out),
+      transform: `translate(${lerp(fromX, c.x, p) + (i % 2 ? 1 : -1) * 500 * out}px,${lerp(fromY, c.y, p) + 9 * Math.sin(t * 2 + i * 2)}px) rotate(${(c.r * p).toFixed(2)}deg) scale(${lerp(.3, 1, clamp(p))})` });
+    sparks(fxB, t, a + .12, c.x + c.w / 2, c.y + 120, 22, 30 + i * 7, { speed: 1200, grav: 900, life: .6 }); });
+
+  // ----- desktop: the chat with its result panel -----
+  const bin = easeOutExpo(prog(t, CUT.chat - .02, CUT.chat + .5)), bend = easeInOut(prog(t, 13.5, 14.05));
+  if (t >= CUT.chat - .02) {
+    const zoom = 1 + .36 * easeInOut(prog(t, CUT.chat + .35, RESULTS + .25)) * (1 - bend);
+    style($('browser'), { display: 'block', opacity: clamp(bin * 3),
+      transform: `translate3d(${lerp(1150, 0, bin) + lerp(0, -470, bend)}px,${lerp(0, 430, bend) + 6 * Math.sin(t * 1.7)}px,0) rotateY(${lerp(-34, lerp(-3, 14, bend), bin)}deg) rotateX(${lerp(10, 2, bin)}deg) scale(${zoom * lerp(1, .52, bend)})` });
+    const hp = pop(t, RESULTS, .3, 2.2) * (1 - bend), hc = pop(t, CHAT, .3, 2.2) * (1 - bend);
+    style($('hlPanel'), { opacity: clamp(hp * 2) * (.75 + .25 * Math.sin((t - RESULTS) * 9)), transform: `scale(${lerp(1.06, 1, clamp(hp))})` });
+    style($('hlChat'), { opacity: clamp(hc * 2), transform: `scale(${lerp(1.06, 1, clamp(hc))})` });
+    $('bchips').style.display = bend < 1 ? 'flex' : 'none';
+    [...$('bchips').children].forEach((el, i) => { const p = pop(t, RESULTS + .35 + i * .12, .3, 2.2) * (1 - prog(t, 13.45, 13.6)); style(el, { opacity: clamp(p * 3), transform: `scale(${p})` }); });
+  } else { $('browser').style.display = 'none'; $('bchips').style.display = 'none'; }
+
+  // ----- end -----
+  const cp = pop(t, FINAL + .12, .36, 2.4);
+  style($('cta'), { display: t >= CUT.end ? 'block' : 'none' });
+  style($('ctaIn'), { opacity: clamp(cp * 3), transform: `scale(${cp * (1 + .03 * Math.sin((t - FINAL) * 9))})` });
+  sparks(fxB, t, FINAL, 540, 520, 80, 41, { speed: 2300, grav: 1300, life: 1, w: 6 });
+  sparks(fxB, t, LOOK, 540, 640, 60, 9, { speed: 2000, grav: 1200, life: .9, w: 5 });
+  ring(fxB, t, LOOK, 540, 640, 1000, .6, '253,186,116', 18);
+
+  character(t);
+  let fl = 0, fx = 540, fy = 960, best = 0;
+  for (const [t0, a, r, x, y] of FLASH) { const v = a * bump(t, t0, r); fl += v; if (v > best) { best = v; fx = x; fy = y; } }
+  style($('flash'), { opacity: clamp(fl), background: `radial-gradient(circle at ${fx}px ${fy}px, #fff7ed 0%, rgba(253,186,116,.75) 18%, rgba(249,115,22,.25) 42%, transparent 70%)` });
+};
+</script>

@@ -144,7 +144,13 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   checks, the new build rules) takes its claims from
   `docs/script-pack-study.md` on `feature/script-pack-study`: it names no
   resource of the pack and shows no rule id or message, and must not be
-  posted before those rules are live. What the presenter scenes share
+  posted before those rules are live. `scenes/redesign.html` →
+  `promo/rpforge-new-look.mp4` (the 2026-11 redesign) shows the real site on
+  a phone and a desktop window: `scenes/redesign/` holds captures of a local
+  run of main — the home page at 390 px in tiles, its build replay's loop,
+  frames of the hero clip, the chat at 1440 px with its result panel (the
+  fake chat server's build) — and nothing on those screens is redrawn by
+  hand, so recapture them when the design changes. What the presenter scenes share
   (word entrances, the character's mouth and eyes, speech bubbles,
   particles) is `scenes/kit.js`.
 

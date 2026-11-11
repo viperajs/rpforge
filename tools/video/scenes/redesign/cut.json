@@ -1,0 +1,13 @@
+{
+  "voice": "ElevenLabs — Liam (TX3LPaxmHKxFdv7VOQHJ), eleven_multilingual_v2, speed 1.12",
+  "duration": 15,
+  "tempo": 1.0,
+  "segments": [
+    { "from": 0.00,  "to": 1.69,  "at": 0.30,  "say": "RP Forge has a brand new look!" },
+    { "from": 2.35,  "to": 4.56,  "at": 2.55,  "say": "Real in-game footage, right on the home page." },
+    { "from": 4.82,  "to": 6.73,  "at": 5.50,  "say": "Watch a real build, file by file." },
+    { "from": 7.32,  "to": 9.29,  "at": 8.70,  "say": "See what the scripts look like in game." },
+    { "from": 9.78,  "to": 12.17, "at": 11.30, "say": "On desktop, results open right beside the chat." },
+    { "from": 12.40, "to": 12.95, "at": 13.85, "say": "Take a look!" }
+  ]
+}
