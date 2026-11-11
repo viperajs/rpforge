@@ -128,13 +128,62 @@ export function noteFindings(result: CheckResult): CheckFinding[] {
   return result.findings.filter((f) => f.severity === 'note');
 }
 
+/** The backdoor rules (backend backdoor_scan.py). Their findings get a
+ * section of their own in the result, shown on every check. */
+export const BACKDOOR_RULES = ['manifest-hidden-script', 'backdoor-remote-code', 'backdoor-hidden-loader'] as const;
+
+export const isBackdoorFinding = (f: CheckFinding) => (BACKDOOR_RULES as readonly string[]).includes(f.rule);
+
+/** The backdoor findings, by file and line. */
+export function backdoorFindings(result: CheckResult): CheckFinding[] {
+  return result.findings.filter(isBackdoorFinding).sort((a, b) =>
+    (a.file ?? '').localeCompare(b.file ?? '') || (a.line ?? 0) - (b.line ?? 0));
+}
+
+export interface BackdoorVerdict {
+  found: number;
+  /** Lua and JavaScript files the three scans read (the manifest is one). */
+  scanned: number;
+  title: string;
+  text: string;
+}
+
+/** What the result's Backdoor check section says. A clean one names what was
+ * looked for and never calls the resource safe: the scans know three shapes. */
+export function backdoorVerdict(result: CheckResult): BackdoorVerdict {
+  const found = backdoorFindings(result).length;
+  const scanned = result.checked.filter((name) => /\.(lua|js)$/i.test(name)).length;
+  const files = `${scanned} Lua and JavaScript file${scanned === 1 ? '' : 's'}`;
+  if (found) {
+    return {
+      found, scanned,
+      title: `${plural(found, 'backdoor pattern')} found`,
+      text: `Found in ${files}. Open each line below before you start this resource on a server: a real backdoor gives whoever placed it control of the server.`,
+    };
+  }
+  if (!scanned) {
+    return {
+      found, scanned,
+      title: 'Nothing to scan',
+      text: 'No Lua or JavaScript file was sent, so the backdoor scans had nothing to read.',
+    };
+  }
+  return {
+    found, scanned,
+    title: 'No backdoor patterns found',
+    text: `${files} scanned for a script hidden in the manifest, code downloaded at runtime and run, and loader names or web addresses hidden in encoded text. These are the three shapes the checker knows; a backdoor written another way is not found.`,
+  };
+}
+
 /** Errors and warnings by file — fxmanifest.lua first, then by name, findings
  * without a file last — each group in line order (errors before warnings on
- * one line). Notes are left out (noteFindings). */
-export function groupFindings(result: CheckResult): FindingGroup[] {
+ * one line). Notes are left out (noteFindings), and so are the backdoor
+ * findings when `backdoors` is false (the page lists them in their section). */
+export function groupFindings(result: CheckResult, backdoors = true): FindingGroup[] {
   const groups = new Map<string, CheckFinding[]>();
   for (const f of result.findings) {
     if (f.severity === 'note') continue;
+    if (!backdoors && isBackdoorFinding(f)) continue;
     const key = f.file ?? RESOURCE_GROUP;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(f);
@@ -150,7 +199,9 @@ export function groupFindings(result: CheckResult): FindingGroup[] {
     }));
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
 
 /** The result's one-line verdict: errors and warnings only, so a resource with
  * nothing but notes reads as clean. Never a claim that the script is correct:

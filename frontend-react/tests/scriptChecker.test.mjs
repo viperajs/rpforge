@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { CHECKER_RULES } from '../src/lib/checkerRules.ts';
 import {
   CHECKER_FAQ, CHECKER_PATH, CODE_EXTENSIONS, CTA_LINKS, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_ZIP_BYTES,
-  checkErrorMessage, checkerFaqJsonLd, fileNameProblem, groupFindings, noteFindings, pasteProblem, pastedFiles,
+  BACKDOOR_RULES, backdoorFindings, backdoorVerdict, checkErrorMessage, checkerFaqJsonLd, fileNameProblem, groupFindings, noteFindings, pasteProblem, pastedFiles,
   sizeText, summaryText, zipProblem,
 } from '../src/lib/scriptChecker.ts';
 import { PUBLIC_PATHS } from '../src/lib/routes.ts';
@@ -114,6 +114,45 @@ test('groupFindings: manifest first, then files by name, no-file findings last, 
   assert.deepEqual(groups.map((g) => g.file), ['fxmanifest.lua', 'client.lua', 'server.lua', 'Resource']);
   assert.deepEqual(groups[0].findings.map((f) => f.line), [2, null]);
   assert.deepEqual(groups[1].findings.map((f) => f.rule), ['lua-syntax-error', 'framework-mixed']);
+});
+
+test('the backdoor check: its rules exist in the catalog, and its findings leave the file groups for their own section', () => {
+  const ids = CHECKER_RULES.map((r) => r.id);
+  for (const rule of BACKDOOR_RULES) assert.ok(ids.includes(rule), rule);
+  assert.deepEqual(ids.filter((id) => /backdoor|hidden-script/.test(id)).sort(), [...BACKDOOR_RULES].sort());
+  const r = {
+    ...result([
+      finding('backdoor-remote-code', 'server.lua', 40),
+      finding('lua-syntax-error', 'server.lua', 3),
+      finding('manifest-hidden-script', 'fxmanifest.lua', 7),
+      finding('backdoor-hidden-loader', 'server.lua', 12),
+    ]),
+    checked: ['fxmanifest.lua', 'server.lua', 'html/app.js', 'html/index.html'],
+  };
+  assert.deepEqual(backdoorFindings(r).map((f) => [f.file, f.line]), [['fxmanifest.lua', 7], ['server.lua', 12], ['server.lua', 40]]);
+  assert.deepEqual(groupFindings(r, false).map((g) => [g.file, g.findings.map((f) => f.rule)]), [['server.lua', ['lua-syntax-error']]]);
+  assert.equal(groupFindings(r).length, 2);
+  const v = backdoorVerdict(r);
+  assert.equal(v.title, '3 backdoor patterns found');
+  assert.equal(v.scanned, 3);
+  assert.match(v.text, /^Found in 3 Lua and JavaScript files\./);
+  assert.equal(summaryText(r), '4 errors');
+});
+
+test('the backdoor check on a clean result says what was scanned for and never that the resource is safe', () => {
+  const clean = { ...result([finding('lua-syntax-error', 'client.lua', 1)]), checked: ['fxmanifest.lua'] };
+  const v = backdoorVerdict(clean);
+  assert.equal(v.found, 0);
+  assert.equal(v.title, 'No backdoor patterns found');
+  assert.match(v.text, /^1 Lua and JavaScript file scanned for /);
+  assert.match(v.text, /a backdoor written another way is not found/);
+  const one = backdoorVerdict(result([finding('backdoor-remote-code', 'fxmanifest.lua', 2)]));
+  assert.equal(one.title, '1 backdoor pattern found');
+  const none = backdoorVerdict({ ...clean, findings: [], checked: ['html/index.html', 'style.css'] });
+  assert.equal(none.title, 'Nothing to scan');
+  for (const text of [v, one, none].map((x) => `${x.title} ${x.text}`)) {
+    assert.doesNotMatch(text, /\b(safe|secure|clean)\b|no backdoors? (found|inside|in)\b/i);
+  }
 });
 
 test('summaryText never claims the script is correct', () => {
