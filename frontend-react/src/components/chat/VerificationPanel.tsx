@@ -3,9 +3,14 @@ import Icon from '../Icon';
 import { useT } from '../../lib/i18n';
 import { SEVERITIES, worstSeverity, type VerificationReport } from '../../lib/verification';
 
-/** Per-severity summary of a generation's automated checks (lint, security
- * rules, manifest/framework, FXServer boot), expandable to stages and
- * findings. Shown inside FilesCard in the chat and the Dashboard history. */
+const STAGE_ICON = { passed: 'check', warn: 'warning', failed: 'close' } as const;
+
+/** A generation's automated checks (lint, security rules, manifest/framework,
+ * NUI wiring, FXServer boot): the verdict per severity, every stage that ran
+ * with its result — always in view since the 2026-11 redesign, where only the
+ * verdict used to show — and, behind Details, each stage's note and the
+ * findings. Shown inside FilesCard and FixCard, in the chat and the Account
+ * history. */
 export default function VerificationPanel({ report }: { report: VerificationReport }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -39,6 +44,18 @@ export default function VerificationPanel({ report }: { report: VerificationRepo
           <span className="chat-verify-toggle">{open ? t('verify.hide') : t('verify.details')}</span>
         </span>
       </button>
+
+      {/* The stages that ran. A skipped one (no NUI page to check, the boot stage
+          switched off) is in Details with the reason. */}
+      <ul className="chat-verify-marks" aria-label="Stages">
+        {report.stages.filter((stage) => stage.status !== 'skipped').map((stage) => (
+          <li key={stage.id} className="stage-mark" data-status={stage.status}>
+            <Icon name={STAGE_ICON[stage.status as keyof typeof STAGE_ICON] ?? 'check'} />
+            {t(`verify.stage.${stage.id}`, stage.label)}
+            <span className="sr-only">: {t(`verify.status.${stage.status}`, stage.status)}</span>
+          </li>
+        ))}
+      </ul>
 
       {open && (
         <div className="chat-verify-body">

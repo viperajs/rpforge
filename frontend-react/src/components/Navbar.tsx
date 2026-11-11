@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import { useAuth } from '../lib/auth';
 import { useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal';
+import BrandMark from './BrandMark';
 import UsageBadge from './UsageBadge';
 import { NAV_LINKS, type NavItem, accountLinks, navMenuKey } from '../lib/frame';
 import { Pumpkin, useHalloween } from './Halloween';
@@ -83,9 +84,10 @@ export default function Navbar() {
     <>
       <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
         <div className="page flex h-16 items-center gap-3">
-          <Link to="/" className="brand-link flex items-center gap-2 min-w-0 mr-2" aria-label="RP Forge home">
-            <span className="font-bold text-xl sm:text-[22px] tracking-tight text-gradient font-display whitespace-nowrap">
-              RP Forge
+          <Link to="/" className="brand-link flex items-center gap-2.5 min-w-0 mr-2" aria-label="RP Forge home">
+            <BrandMark />
+            <span className="font-bold text-xl sm:text-[22px] tracking-tight font-display whitespace-nowrap">
+              RP <span className="text-gradient">Forge</span>
             </span>
             {halloween && <Pumpkin size={24} glow className="-ml-0.5 shrink-0 -rotate-6" />}
             <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>

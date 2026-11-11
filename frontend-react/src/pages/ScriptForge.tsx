@@ -7,6 +7,7 @@ import Spinner from '../components/Spinner';
 import UpgradeModal from '../components/UpgradeModal';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
+import ResultCard from '../components/chat/ResultCard';
 import Composer, { type ComposerHandle, type ComposerMode, type FixTurn } from '../components/chat/Composer';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
@@ -19,7 +20,9 @@ import {
   localMessage, renameConversation,
   type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
+import { PANEL_MIN_WIDTH, isResult, newestResultKey, panelResult, resultKey } from '../lib/chatPanel';
 import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import { sizeWarningFrom, sizeWarningShown, type SizeWarning } from '../lib/sizeWarning';
@@ -39,9 +42,20 @@ const RUNNING_POLL_MS = 4000;
 
 const asTier = (t: string): Tier => ((SCRIPT_TIERS as readonly string[]).includes(t) ? t as Tier : 'standard');
 
+// Whether the user closed the result panel: remembered per browser, like the framework.
+const PANEL_KEY = 'rpforge_panel_hidden';
+function readPanelHidden(): boolean {
+  try { return window.localStorage.getItem(PANEL_KEY) === '1'; } catch { return false; }
+}
+function savePanelHidden(hidden: boolean): void {
+  try { if (hidden) window.localStorage.setItem(PANEL_KEY, '1'); else window.localStorage.removeItem(PANEL_KEY); } catch { /* blocked storage */ }
+}
+
 /** ScriptForge chat (2026-10 redesign): history on the left, the thread, and
  * an input bar whose controls (framework, model, Plan) say what a message will
- * do and cost. Plan off: a message generates (the first) or changes (later)
+ * do and cost. Since 2026-11 a delivered resource opens in a panel beside the
+ * thread on a wide screen (lib/chatPanel.ts); below that width, or with the
+ * panel closed, it stays in the thread as before. Plan off: a message generates (the first) or changes (later)
  * the script. Plan on: a message gets a free plan with Generate / Edit.
  * Convert mode rewrites an attached resource for another framework in the
  * same chat. Every paid turn is priced on its button before it is sent. */
@@ -97,6 +111,26 @@ export default function ScriptForge() {
   // typed with Plan on revises it (lib/plan.ts planTurn).
   const planEdit = useRef<string | undefined>(undefined);
   const onPlanEdit = useCallback((edited?: string) => { planEdit.current = edited; }, []);
+
+  // The result panel: on a wide screen the newest result — or the one picked in
+  // the thread — is shown beside the conversation.
+  const wide = useMediaQuery(`(min-width: ${PANEL_MIN_WIDTH}px)`);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [panelHidden, setPanelHidden] = useState(readPanelHidden);
+  const newest = newestResultKey(messages);
+  // A new result (or another thread): the panel follows it.
+  useEffect(() => { setPicked(null); }, [newest]);
+  const results = messages.filter(isResult);
+  const shown = panelResult(messages, picked);
+  const panelOn = wide && shown !== null && !panelHidden && !loadingThread;
+  const pickResult = useCallback((m: ChatMessage) => setPicked(resultKey(m)), []);
+  const patchMessage = useCallback((id: number, patch: Partial<ChatMessage>) => {
+    setMessages((all) => all.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }, []);
+  function hidePanel(hidden: boolean) {
+    setPanelHidden(hidden);
+    savePanelHidden(hidden);
+  }
 
   const running = messages.some((m) => m.kind === 'pending');
   const hasBuild = messages.some((m) => m.kind === 'build');
@@ -445,7 +479,7 @@ export default function ScriptForge() {
 
   return (
     <>
-      <div className={`chat-shell ${token ? '' : 'no-sidebar'}`}>
+      <div className={`chat-shell ${token ? '' : 'no-sidebar'} ${panelOn ? 'has-panel' : ''}`}>
         {token && (
           <ChatSidebar
             conversations={conversations}
@@ -466,7 +500,7 @@ export default function ScriptForge() {
         )}
         <section className="chat-main">
           {token && (
-            <div className="chat-topbar md:hidden">
+            <div className="chat-topbar">
               <button type="button" className="chat-icon-btn" onClick={() => setSidebarOpen(true)}>
                 <Icon name="menu" /> History
               </button>
@@ -474,6 +508,11 @@ export default function ScriptForge() {
                 <Icon name="plus" /> New chat
               </button>
             </div>
+          )}
+          {wide && shown !== null && panelHidden && !loadingThread && (
+            <button type="button" className="chat-icon-btn chat-panel-open" onClick={() => hidePanel(false)}>
+              <Icon name="panelLeft" /> Open the side panel
+            </button>
           )}
           <div className="chat-scroll">
             {loadingThread ? (
@@ -523,6 +562,7 @@ export default function ScriptForge() {
                     ))}
                   </div>
                 )}
+                <div className="chat-modes" data-count={emptyExtras.cards.length}>
                 {emptyExtras.cards.includes('convert') && (
                   <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
                     <span className="icon-tile"><Icon name="convert" /></span>
@@ -534,11 +574,7 @@ export default function ScriptForge() {
                   </button>
                 )}
                 {emptyExtras.cards.includes('fix') && (
-                  <button
-                    type="button"
-                    className={`card card-link chat-convert-card${emptyExtras.cards.includes('convert') ? ' !mt-3' : ''}`}
-                    onClick={() => setMode('fix')}
-                  >
+                  <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('fix')}>
                     <span className="icon-tile"><Icon name="wrench" /></span>
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block font-semibold text-ink">Fix a broken script</span>
@@ -547,6 +583,7 @@ export default function ScriptForge() {
                     <span className="text-subtle" aria-hidden="true">→</span>
                   </button>
                 )}
+                </div>
                 {!token && mode === 'build' && <ScriptForgeIntro />}
               </div>
             ) : (
@@ -563,6 +600,8 @@ export default function ScriptForge() {
                   onGenerate: generateFromPlan,
                   onEdit: onPlanEdit,
                 }}
+                panel={panelOn ? { shown: shown ? resultKey(shown) : null, onPick: pickResult } : null}
+                onPatch={patchMessage}
               />
             )}
           </div>
@@ -609,6 +648,49 @@ export default function ScriptForge() {
             )}
           </div>
         </section>
+        {panelOn && shown && (
+          <aside className="chat-panel" aria-label="Result">
+            <div className="chat-panel-bar">
+              <span className="truncate">
+                <b>Result</b>
+                {results.length > 1 ? ` ${results.indexOf(shown) + 1} of ${results.length}` : ''}
+              </span>
+              {results.length > 1 && (
+                <span className="flex items-center">
+                  <button
+                    type="button"
+                    className="chat-icon-btn"
+                    aria-label="Show the earlier result"
+                    disabled={results.indexOf(shown) === 0}
+                    onClick={() => setPicked(resultKey(results[results.indexOf(shown) - 1]))}
+                  >
+                    <span className="inline-flex rotate-180"><Icon name="arrowRight" /></span>
+                  </button>
+                  <button
+                    type="button"
+                    className="chat-icon-btn"
+                    aria-label="Show the later result"
+                    disabled={results.indexOf(shown) === results.length - 1}
+                    onClick={() => setPicked(resultKey(results[results.indexOf(shown) + 1]))}
+                  >
+                    <Icon name="arrowRight" />
+                  </button>
+                </span>
+              )}
+              <button type="button" className="chat-icon-btn ml-auto" onClick={() => hidePanel(true)}>
+                <Icon name="close" /> Close panel
+              </button>
+            </div>
+            <div className="chat-panel-scroll">
+              <ResultCard
+                key={resultKey(shown)}
+                m={shown}
+                resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
+                onPatch={patchMessage}
+              />
+            </div>
+          </aside>
+        )}
       </div>
       <AuthModal mode={authMode} onClose={() => setAuthMode(null)} onSwitchMode={setAuthMode} />
       <UpgradeModal
