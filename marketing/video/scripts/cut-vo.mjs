@@ -18,7 +18,8 @@ const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cut = JSON.parse(fs.readFileSync(path.join(HERE, 'src', 'cut.json'), 'utf8'));
 const SRC = path.join(HERE, 'public', 'vo', 'forge-vo.DRAFT.mp3');
 const OUT = path.join(HERE, 'public', 'vo', 'forge-vo.cut.DRAFT.wav');
-const SR = 44100, PAD_IN = 0.04, PAD_OUT = 0.12, FADE = 0.02;
+// The cut list's edges already sit in pauses (scripts/place-cut.mjs), so no padding.
+const SR = 44100, PAD_IN = 0, PAD_OUT = 0, FADE = 0.015;
 
 function ffmpeg(args) {
   const r = spawnSync('npx', ['remotion', 'ffmpeg', ...args], { cwd: HERE, maxBuffer: 1 << 28 });
@@ -50,14 +51,14 @@ for (const s of cut.segments) {
     mix[s0 + i] += pcm[i] * Math.min(1, i / f, (pcm.length - 1 - i) / f);
   }
 }
-// Level: bring the speech to about -13 dBFS RMS (≈ -14 LUFS, where Reels,
+// Level: bring the speech to about -12 dBFS RMS (≈ -14 LUFS, where Reels,
 // TikTok and Shorts play), then a look-ahead limiter keeps the peaks under
 // -1.5 dBFS. Plain peak normalising had left the voice near -19 LUFS.
 const W = Math.round(0.05 * SR), rms = [];
 for (let i = 0; i + W <= n; i += W) { let s = 0; for (let j = i; j < i + W; j++) s += mix[j] * mix[j]; rms.push(Math.sqrt(s / W)); }
 const loudest = Math.max(...rms), active = rms.filter(v => v > loudest * 0.1);
 const speech = Math.sqrt(active.reduce((a, v) => a + v * v, 0) / active.length);
-const G = Math.pow(10, -13 / 20) / speech, CEIL = Math.pow(10, -1.5 / 20);
+const G = Math.pow(10, -12 / 20) / speech, CEIL = Math.pow(10, -1.5 / 20);
 const LOOK = Math.round(0.004 * SR), REL = 1 - Math.exp(-1 / (0.08 * SR));
 const need = Float32Array.from(mix, v => Math.min(1, CEIL / Math.max(1e-9, Math.abs(v * G))));
 const gainAt = new Float32Array(n);

@@ -1,8 +1,9 @@
 /**
- * Scene 2 — the anvil, close. The hammer strikes on "hammered", "flat", after
- * the fold, "hammered", "again" and once more; each strike throws sparks,
- * shakes the frame a little and flattens the bar; on "folded" the bar's right
- * half swings up and over onto the left. The chip counts the strikes.
+ * Scene 2 — the anvil, close. The hammer strikes on a steady beat (STRIKES:
+ * both "hammered"s and "flat" land on it); each strike throws sparks, shakes
+ * the frame a little and flattens the bar; on "folded" the bar's right half
+ * swings up and over onto the left, and the next strikes flatten it again.
+ * The chip counts the strikes.
  */
 import { C } from '../brand';
 import { CUT, FOLD, FOLD_AT, STRIKES, ws } from '../timing';
@@ -11,10 +12,14 @@ import { bump, ease, easeIn, easeOut, heatColor, lerp, noise, prog, Sparks } fro
 import { Backdrop, Stage } from './Stage';
 
 const TOP = 60; // the anvil's face
-// The bar after each strike (width, height); FOLDED is the bar right after the fold.
+// The bar after each strike (width, height): flatter and longer with each one,
+// half as long and twice as thick when folded, then flattened out again.
 const START = { w: 420, h: 58 };
-const AFTER = [{ w: 470, h: 48 }, { w: 530, h: 39 }, { w: 590, h: 31 }, { w: 380, h: 48 }, { w: 450, h: 37 }, { w: 520, h: 30 }, { w: 560, h: 25 }];
-const FOLDED = { w: 295, h: 62 };
+const PRE = FOLD_AT, POST = STRIKES.length - FOLD_AT;
+const AFTER = STRIKES.map((_, i) => i < PRE
+  ? { w: lerp(420, 600, (i + 1) / PRE), h: lerp(58, 30, (i + 1) / PRE) }
+  : { w: lerp(300, 570, (i - PRE + 1) / POST), h: lerp(60, 25, (i - PRE + 1) / POST) });
+const FOLDED = { w: 300, h: 60 };
 
 function barAt(t: number) {
   let cur = START;

@@ -3,19 +3,22 @@
  * Records the voiceover for the forge short in one take and saves it with its
  * per-character timings.
  *
- *   node scripts/vo.mjs
+ *   node scripts/vo.mjs [--stand-in]
  *
  * Writes public/vo/forge-vo.DRAFT.mp3 and public/vo/forge-vo.DRAFT.json
  * ({text, start[], end[]}: every character's start and end in seconds).
  * src/timing.ts reads the JSON, so every cut and caption follows the take.
  *
+ * Then `node scripts/place-cut.mjs && npm run audio && npm run render`.
+ *
  * DRAFT: the voice is "Noah – Confident Canadian Narrator", a library voice,
  * and a free plan cannot use library voices through the API (HTTP 402
- * paid_plan_required). On that refusal this script records the draft with a
- * built-in narrator voice (DRAFT_VOICE) and says so in the JSON. Free-plan
- * audio is not for commercial use either way: re-run this on a paid plan
- * (it then records Noah), re-render, and only then drop .DRAFT from both file
- * names and from VO_FILE / VO_TIMING in src/timing.ts.
+ * paid_plan_required). On that refusal this script stops and leaves the
+ * current take alone; record Noah elsewhere (the voice app or connector) and
+ * time it with scripts/align.mjs, or pass --stand-in to record a built-in
+ * narrator voice (DRAFT_VOICE) instead. Free-plan audio is not for commercial
+ * use either way: record on a paid plan, re-render, and only then drop .DRAFT
+ * from the file names and from VO_FILE / VO_TIMING in src/timing.ts.
  *
  * The key is read from .env.local (this folder, then the repository root):
  * ELEVENLABS_API_KEY=... It is never printed. Without one the request goes
@@ -24,20 +27,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SPOKEN } from './script.mjs';
 
 const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const VOICE = '9hb1f7xQcMLB90qbYSY3'; // "Noah – Confident Canadian Narrator"
 // A built-in narrator voice every plan may use, for the draft only.
 const DRAFT_VOICE = 'nPczCjzI2devNBz1zQrb';
-
-// The script as the video says it. The spoken text only spells the two names
-// the way they are pronounced; captions show SCRIPT's spelling.
-export const SCRIPT =
-  "When a blacksmith forges a sword, the steel is heated until it glows orange. " +
-  "Then it's hammered flat, folded, and hammered again, to push the weak spots out. " +
-  'Then the blade is plunged into oil, and it hardens in seconds... ' +
-  'straight out of RPForge, where you describe a FiveM script and it gets built.';
-const SPOKEN = SCRIPT.replace('RPForge', 'R P Forge').replace('FiveM', 'Five M');
 
 function readKey() {
   for (const file of [path.join(HERE, '.env.local'), path.join(HERE, '..', '..', '.env.local')]) {
@@ -66,6 +61,11 @@ let voice = VOICE, note = 'Recorded with Noah on a plan not yet confirmed as pai
 let res = await record(VOICE);
 if (res.status === 402) {
   const why = await res.text();
+  if (why.includes('paid_plan_required') && !process.argv.includes('--stand-in')) {
+    console.error('Noah needs a paid plan through the API. The current take is left as it is.\n'
+      + 'Record Noah in the voice app and run scripts/align.mjs on it, or pass --stand-in for a built-in voice.');
+    process.exit(1);
+  }
   if (!why.includes('paid_plan_required')) { console.error(`voice request failed: HTTP 402
 ${why.slice(0, 400)}`); process.exit(1); }
   console.warn('Noah needs a paid plan: recording the draft with the built-in narrator voice instead.');

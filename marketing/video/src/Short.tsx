@@ -43,7 +43,7 @@ export const Short: React.FC = () => {
       </Sequence>
       {STRIKES.map((s, i) => (
         <Sequence key={i} from={at(s)} durationInFrames={at(1.3)}>
-          <Audio src={staticFile('sfx/hit.wav')} volume={0.5} playbackRate={[1.02, 1, 0.97, 1.03, 0.98, 1.02, 0.95][i]} />
+          <Audio src={staticFile('sfx/hit.wav')} volume={0.5} playbackRate={1 + 0.03 * Math.sin(i * 2.1)} />
         </Sequence>
       ))}
       <Sequence from={at(ws(32) + 0.04)} durationInFrames={at(2.6)}>

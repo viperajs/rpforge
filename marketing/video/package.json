@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "studio": "remotion studio src/index.ts",
-    "vo": "node scripts/vo.mjs",
+    "vo": "node scripts/vo.mjs && node scripts/place-cut.mjs",
+    "align": "node scripts/align.mjs",
+    "place": "node scripts/place-cut.mjs",
     "audio": "node scripts/cut-vo.mjs && node scripts/sfx.mjs",
     "render": "node scripts/render.mjs",
+    "check": "node scripts/check-sync.mjs && node scripts/check-hits.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

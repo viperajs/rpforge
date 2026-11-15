@@ -69,12 +69,21 @@ export const CUT = {
   end: DURATION,
 };
 
-/** Hammer strikes in scene 2, on the beat of the words: one after "orange", then
- *  "hammered", "flat", the fold on "folded", one after it, "hammered", "again" and
- *  one more. FOLD_AT is the strike that comes right after the fold. */
+/** Hammer strikes in scene 2, on a steady beat: the beat is a quarter of the time
+ *  between the two "hammered"s, so both land on a strike (and so does "flat");
+ *  it runs from soon after the cut to just before the diagram, resting while the
+ *  bar folds over on "folded". The hit sound plays on every strike.
+ *  FOLD_AT is the strike that comes right after the fold. */
 export const FOLD = { start: ws(18) - 0.05, end: ws(18) + 0.42 };
-export const FOLD_AT = 3;
-export const STRIKES = [ws(13) + 0.45, ws(16), ws(17), FOLD.end + 0.08, ws(20), ws(21), we(21) + 0.05];
+export const BEAT = (ws(20) - ws(16)) / 4;
+export const STRIKES: number[] = [];
+for (let k = -8; k < 12; k++) {
+  const s = ws(16) + k * BEAT;
+  if (s < CUT.anvil + 0.6 || s > CUT.diagram - 0.25) continue;
+  if (s > FOLD.start - 0.12 && s < FOLD.end + 0.1) continue;
+  STRIKES.push(s);
+}
+export const FOLD_AT = STRIKES.findIndex(s => s > FOLD.end);
 
 export type CaptionGroup = { words: number[]; loud: boolean };
 const g = (a: number, b: number, loud = false): CaptionGroup => ({ words: Array.from({ length: b - a + 1 }, (_, k) => a + k), loud });

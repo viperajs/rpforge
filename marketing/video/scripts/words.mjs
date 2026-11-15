@@ -24,3 +24,17 @@ for (let i = 0; i < spoken.length; i++) {
   else WORDS.push(spoken[i]);
 }
 export const ws = i => WORDS[i].start, we = i => WORDS[i].end;
+
+// The hammer's strikes, as src/timing.ts computes them (keep the two in step):
+// a steady beat, a quarter of the time between the two "hammered"s, from soon
+// after the cut to the anvil ("heated") to just before the diagram ("to"),
+// resting while the bar folds on "folded".
+export const FOLD = { start: ws(18) - 0.05, end: ws(18) + 0.42 };
+export const BEAT = (ws(20) - ws(16)) / 4;
+export const STRIKES = [];
+for (let k = -8; k < 12; k++) {
+  const s = ws(16) + k * BEAT;
+  if (s < ws(9) + 0.6 || s > ws(22) - 0.25) continue;
+  if (s > FOLD.start - 0.12 && s < FOLD.end + 0.1) continue;
+  STRIKES.push(s);
+}
