@@ -154,7 +154,13 @@ export type SendCheck = { ok: true } | { ok: false; reason: string };
 
 /** Whether the pins and the chat's words make an edit — or what is missing.
  * A pin without words of its own takes the chat's. */
-export function sendCheck(pins: Pin[], chatText: string): SendCheck {
+/** The server's caps on an edit's words (GET /limits ui_instruction_chars,
+ * ui_instructions_chars; backend abuse_config), counted as it counts them. */
+export interface InstructionCaps { each: number; total: number }
+export const INSTRUCTION_EACH_MAX = 2000;
+
+export function sendCheck(pins: Pin[], chatText: string,
+  caps: InstructionCaps = { each: INSTRUCTION_EACH_MAX, total: INSTRUCTIONS_MAX }): SendCheck {
   if (!pins.length) return { ok: false, reason: 'Click the part of the page to change.' };
   if (pins.some((p) => p.status === 'working')) return { ok: false, reason: 'An edit is running.' };
   const general = chatText.trim().length >= INSTRUCTION_MIN;
@@ -162,8 +168,14 @@ export function sendCheck(pins: Pin[], chatText: string): SendCheck {
   if (silent !== -1 && !general) {
     return { ok: false, reason: pins.length === 1 ? 'Describe the change.' : `Describe the change for pin ${silent + 1}.` };
   }
-  const total = chatText.trim().length + pins.reduce((n, p) => n + p.note.trim().length, 0);
-  if (total > INSTRUCTIONS_MAX) return { ok: false, reason: `Keep the instructions under ${INSTRUCTIONS_MAX} characters in all.` };
+  const count = (text: string) => Array.from(text.trim()).length;
+  if ([chatText, ...pins.map((p) => p.note)].some((t) => count(t) > caps.each)) {
+    return { ok: false, reason: `Keep each instruction under ${caps.each.toLocaleString('en-US')} characters.` };
+  }
+  const total = count(chatText) + pins.reduce((n, p) => n + count(p.note), 0);
+  if (total > caps.total) {
+    return { ok: false, reason: `Keep the instructions under ${caps.total.toLocaleString('en-US')} characters in all.` };
+  }
   return { ok: true };
 }
 
