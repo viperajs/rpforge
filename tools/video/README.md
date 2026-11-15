@@ -88,6 +88,14 @@ Script Checker-ът с трите нови проверки, новите build 
 прерисувано на ръка — при промяна в дизайна се заснема отново. Изход:
 `promo/rpforge-new-look.mp4`.
 
+`scenes/blackfriday.html` — 15 s, „Black Friday is coming“: 27–30 ноември,
+Starter 10 +2 и Builder 50 +10 на същата цена, месечните планове пренасят 100%
+от неизползваните кредити през първите 3 месеца (иначе 50%). Всяко число е от
+`backend/pricing.py` (`BLACK_FRIDAY_*`, `CREDIT_PACKS`, `SUBSCRIPTION_PLAN`);
+картите `blackfriday/*.png` са истинските карти от Pricing, заснети на 390 px
+от локално пуснат `main` с `BLACK_FRIDAY_ENABLED=1` и по-ранно начало —
+без брояча, който брои от това начало. Изход: `promo/rpforge-black-friday.mp4`.
+
 Общите помощници (easing, детерминиран шум) са в `scenes/lib.js`. Общото за
 сцените с героя — входовете на думите, устата и очите, балончетата, частиците
 — е в `scenes/kit.js`; сцената държи само SVG-то на героя, къде стои, какво

@@ -150,7 +150,16 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   run of main — the home page at 390 px in tiles, its build replay's loop,
   frames of the hero clip, the chat at 1440 px with its result panel (the
   fake chat server's build) — and nothing on those screens is redrawn by
-  hand, so recapture them when the design changes. What the presenter scenes share
+  hand, so recapture them when the design changes. `scenes/blackfriday.html`
+  → `promo/rpforge-black-friday.mp4` (27–30 November, Starter 10 +2 and
+  Builder 50 +10 at the same price, the monthly plan's 100% rollover for the
+  first 3 months) takes every number from `pricing.BLACK_FRIDAY_*`,
+  `CREDIT_PACKS` and `SUBSCRIPTION_PLAN`; its card images are the Pricing
+  page's own, captured from a local run with `BLACK_FRIDAY_ENABLED=1` and an
+  earlier start (the page's countdown, counting from that start, is left
+  out) — re-render it if any of those change. `voice.js` gives each
+  character of a take to one segment only (a short gap had put a letter in
+  two, one word early in the word list). What the presenter scenes share
   (word entrances, the character's mouth and eyes, speech bubbles,
   particles) is `scenes/kit.js`.
 

@@ -74,13 +74,22 @@ const envOut = env.map(v => Math.round(Math.min(1, v / top * 1.6) * 100) / 100);
 // Character and word times on the video's clock.
 const chars = [], words = [];
 const r2 = x => Math.round(x * 1000) / 1000;
-for (const s of cut.segments) {
+// Each character belongs to the one segment nearest its start time (inside it,
+// or the API's times running a little wide of the audible speech the cut
+// follows) — never to two: a short gap had put the f of "fifty" in both.
+const gapTo = (s, a) => (a < s.from ? s.from - a : a >= s.to ? a - s.to : 0);
+const owner = take.start.map(a => {
+  let best = -1, d = Infinity;
+  cut.segments.forEach((s, k) => { const g = gapTo(s, a);
+    if (g < d && (a >= s.from - 0.15 && a < s.to + 0.3)) { best = k; d = g; } });
+  return best;
+});
+for (const [k, s] of cut.segments.entries()) {
   const map = t => s.at + (t - s.from) / tempo;
   let word = null;
   for (let i = 0; i < take.text.length; i++) {
     const c = take.text[i], a = take.start[i], b = take.end[i];
-    // The API's times run a little wide of the audible speech the cut follows.
-    if (a < s.from - 0.15 || a >= s.to + 0.3) continue;
+    if (owner[i] !== k) continue;
     const ta = r2(map(Math.min(a, s.to))), tb = r2(map(Math.min(b, s.to)));
     if (/\s/.test(c)) { word = null; continue; }
     chars.push([c, ta, tb]);

@@ -1,0 +1,67 @@
+{
+ "voice": "ElevenLabs \u2014 Liam (TX3LPaxmHKxFdv7VOQHJ), eleven_multilingual_v2, speed 1.12",
+ "duration": 15,
+ "tempo": 1.06,
+ "segments": [
+  {
+   "from": 0.0,
+   "to": 2.26,
+   "at": 0.25,
+   "say": "Black Friday is coming to RP Forge!"
+  },
+  {
+   "from": 2.7,
+   "to": 4.28,
+   "at": 2.66,
+   "say": "November twenty-seventh to thirtieth:"
+  },
+  {
+   "from": 4.67,
+   "to": 6.81,
+   "at": 4.35,
+   "say": "bonus credits on every pack, same price."
+  },
+  {
+   "from": 7.3,
+   "to": 7.68,
+   "at": 6.67,
+   "say": "Starter:"
+  },
+  {
+   "from": 8.11,
+   "to": 8.82,
+   "at": 7.16,
+   "say": "ten plus two."
+  },
+  {
+   "from": 9.39,
+   "to": 9.75,
+   "at": 8.05,
+   "say": "Builder:"
+  },
+  {
+   "from": 10.07,
+   "to": 10.8,
+   "at": 8.52,
+   "say": "fifty plus ten."
+  },
+  {
+   "from": 11.23,
+   "to": 11.93,
+   "at": 9.49,
+   "say": "Monthly plans?"
+  },
+  {
+   "from": 12.52,
+   "to": 15.77,
+   "at": 10.35,
+   "say": "Unused credits roll over, a hundred percent, for three months."
+  },
+  {
+   "from": 16.38,
+   "to": 16.9,
+   "at": 13.65,
+   "say": "Mark the date!"
+  }
+ ]
+}

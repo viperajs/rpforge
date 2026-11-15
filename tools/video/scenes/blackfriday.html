@@ -1,0 +1,481 @@
+<!doctype html>
+<!--
+  RP Forge — "Black Friday is coming", 15 s, 1080x1920, rendered frame by
+  frame by ../frames.js (see promo.html for the contract). Same presenter as
+  whatsnew.html (shared code: kit.js); the voice is blackfriday/vo.wav and
+  every cut and mouth shape is read off blackfriday/vo.js (../voice.js writes
+  both from blackfriday/cut.json).
+
+  Every fact is backend/pricing.py's: BLACK_FRIDAY_BONUS (Starter +2,
+  Builder +10 — both 20% more credits), the window 27–30 November
+  (_DEFAULT_BLACK_FRIDAY_START/END), the same pack prices (CREDIT_PACKS'
+  regular prices: the bonus never runs with the launch prices), and the
+  monthly plan's rollover perk (BLACK_FRIDAY_ROLLOVER_PCT 100 for
+  BLACK_FRIDAY_ROLLOVER_MONTHS 3, against SUBSCRIPTION_PLAN's carry_over_pct
+  50 — a cap on the plan, so the bars below carry 40 of a 50-credit plan,
+  where the usual rule stops at 25). blackfriday/starter.png, builder.png and
+  monthly-perk.png are the Pricing page's own cards, captured at 390 px from a
+  local run of main with BLACK_FRIDAY_ENABLED=1 and the start moved earlier;
+  the page's countdown is not on them (it counted from that early start).
+  Recapture them if the Pricing page or the promo changes.
+
+  Timeline (seconds; cuts on the music's 120 bpm eighth-note grid):
+    0.00–2.50   HOOK     BLACK FRIDAY — IS COMING — to RP Forge
+    2.50–6.50   DATES    27 28 29 30 November light up; bonus credits on every
+                         pack, SAME PRICE
+    6.50–9.25   PACKS    the Starter card, 10 +2; the Builder card, 50 +10
+    9.25–13.50  MONTHLY  unused credits carried 100% (normally 50%) for the
+                         first 3 months, and the Monthly card's own line
+    13.50–15.00 END      MARK THE DATE 27.11 — rpforge.co/pricing
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.gold{background:linear-gradient(180deg,#fff3c4 0%,#fcd34d 38%,#f59e0b 72%,#ea580c 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.grad{background:linear-gradient(135deg,#fb923c 0%,#f97316 40%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.center{left:0;right:0;text-align:center}
+.w{display:inline-block;opacity:0;will-change:transform}
+canvas{position:absolute;left:0;top:0}
+.sec{position:absolute;inset:0;display:none}
+
+#bg{inset:0;background:#000}
+#glow{width:1900px;height:1900px;left:-410px;top:-420px;border-radius:50%;background:radial-gradient(circle,rgba(245,158,11,.26) 0%,rgba(234,88,12,.07) 36%,transparent 62%)}
+#stripes{inset:0;background:repeating-linear-gradient(115deg,rgba(252,211,77,.055) 0 3px,transparent 3px 46px);-webkit-mask-image:linear-gradient(180deg,#000 0%,transparent 72%)}
+
+#chrome{left:60px;right:60px;top:88px}
+#chrome .row{display:flex;align-items:center;gap:14px;font-family:Outfit;font-weight:900;font-size:34px;letter-spacing:.01em}
+#chrome img{width:76px;height:38px}
+#chrome .tag{margin-left:auto;font-size:22px;letter-spacing:.2em;color:#fcd34d;font-weight:800}
+#segs{display:flex;gap:10px;margin-top:18px}
+.seg{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+.seg i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#fde68a,#f59e0b);transform-origin:0 50%}
+
+/* ---------- HOOK ---------- */
+#hBlack{top:320px;font-size:240px;color:#000;-webkit-text-stroke:13px #fcd34d;paint-order:stroke fill}
+#hFriday{top:560px;font-size:250px;filter:drop-shadow(0 0 60px rgba(245,158,11,.5))}
+#hComing{top:850px;font-size:140px;white-space:nowrap}
+#hLock{top:1040px;display:flex;align-items:center;justify-content:center;gap:20px;font-family:Outfit;font-weight:900;font-size:70px}
+#hLock .to{font-family:Outfit;font-weight:800;font-size:46px;letter-spacing:.16em;color:#a1a1aa}
+#hLock img{width:120px;height:60px}
+
+/* ---------- DATES ---------- */
+#dNov{left:0;right:0;top:186px;text-align:center;font-size:150px}
+#dEye{left:0;right:0;top:340px;text-align:center;font-family:Outfit;font-weight:800;font-size:38px;letter-spacing:.24em;color:#a1a1aa}
+#days{left:90px;top:440px;width:900px;display:flex;gap:20px}
+.day{flex:1;height:290px;border-radius:30px;border:3px solid rgba(255,255,255,.14);background:rgba(255,255,255,.03);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  transform-origin:50% 60%}
+.day .wd{font-family:Outfit;font-weight:800;font-size:30px;letter-spacing:.2em;color:#71717a}
+.day .n{font-family:Outfit;font-weight:900;font-size:150px;line-height:1;letter-spacing:-.04em;color:#3f3f46}
+.day .m{font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.24em;color:#52525b}
+#dBar{left:90px;top:756px;width:900px;height:12px;border-radius:6px;background:linear-gradient(90deg,#fde68a,#f59e0b,#ea580c);transform-origin:0 50%;box-shadow:0 0 30px rgba(245,158,11,.6)}
+#dFour{left:0;right:0;top:790px;text-align:center;font-family:Outfit;font-weight:900;font-size:34px;letter-spacing:.3em;color:#fcd34d}
+#dL1{left:0;right:0;top:900px;text-align:center;font-size:118px;white-space:nowrap}
+#dL2{left:0;right:0;top:1035px;text-align:center;font-size:106px;white-space:nowrap}
+#stamp{left:0;right:0;top:1196px;text-align:center}
+#stamp span{display:inline-block;border:8px solid #f97316;color:#f97316;border-radius:22px;padding:6px 36px 10px;font-family:Outfit;font-weight:900;font-size:100px;letter-spacing:.04em;
+  background:rgba(249,115,22,.08);box-shadow:0 0 70px rgba(249,115,22,.35),inset 0 0 40px rgba(249,115,22,.15)}
+
+/* ---------- PACKS ---------- */
+#pEye{left:0;right:0;top:186px;text-align:center;font-family:Outfit;font-weight:800;font-size:46px;letter-spacing:.22em}
+#pEq{left:0;right:0;top:250px;height:260px;text-align:center}
+.eq{position:absolute;left:0;right:0;display:flex;justify-content:center;align-items:baseline;gap:56px;font-family:Outfit;font-weight:900;line-height:1}
+.eq .a{font-size:250px;letter-spacing:-.04em}
+.eq .b{font-size:180px;letter-spacing:-.03em;display:inline-block;transform-origin:20% 70%;filter:drop-shadow(0 0 50px rgba(245,158,11,.55))}
+.pcard{position:absolute;left:190px;top:540px;width:700px;border-radius:24px;overflow:hidden;display:none;box-shadow:0 50px 140px rgba(0,0,0,.8),0 0 0 2px rgba(252,211,77,.25)}
+.pcard img{display:block;width:100%}
+.pcard .glint{position:absolute;top:0;bottom:0;width:220px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.22),transparent);transform:skewX(-20deg)}
+#pTwenty{left:0;right:0;top:1372px;text-align:center}
+#pTwenty span{display:inline-flex;align-items:center;gap:14px;border-radius:999px;padding:10px 30px;background:rgba(252,211,77,.1);border:2px solid rgba(252,211,77,.45);
+  font-family:Outfit;font-weight:900;font-size:40px;letter-spacing:.06em;color:#fde68a;white-space:nowrap}
+
+/* ---------- MONTHLY ---------- */
+#mT{left:64px;top:186px;font-size:116px;white-space:nowrap}
+#mSub{left:68px;top:316px;font-family:Outfit;font-weight:800;font-size:40px;letter-spacing:.16em;color:#a1a1aa;white-space:nowrap}
+#chart{left:0;top:0;width:1080px;height:1920px}
+.bar{position:absolute;width:190px;border-radius:14px;overflow:hidden}
+.blk{position:absolute;left:0;right:0;display:flex;align-items:center;justify-content:center;flex-direction:column;font-family:Outfit;font-weight:900;font-size:30px;line-height:1.05;text-align:center}
+.blk small{font-size:21px;letter-spacing:.14em;font-weight:800;opacity:.85}
+.used{background:#27272f;color:#8a8a96;font-size:22px}
+.fresh{background:linear-gradient(180deg,#fb923c,#ea580c);color:#fff}
+.carry{background:linear-gradient(180deg,#fde68a,#f59e0b);color:#3b1d02;border-radius:14px;box-shadow:0 0 40px rgba(245,158,11,.55)}
+.blab{position:absolute;width:260px;text-align:center;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.16em;color:#a1a1aa}
+#mArrow{left:292px;top:580px;width:96px;height:77px}
+#half{position:absolute;left:0;width:220px;height:0;border-top:4px dashed rgba(255,255,255,.9)}
+#half span{position:absolute;left:50%;top:0;transform:translate(-50%,-50%);background:rgba(0,0,0,.82);border-radius:999px;padding:4px 14px;
+  font-family:Outfit;font-weight:800;font-size:21px;letter-spacing:.04em;color:#f4f4f5;white-space:nowrap}
+#hundred{left:620px;top:450px;width:430px;text-align:center}
+#hundred .v{font-family:Outfit;font-weight:900;font-size:150px;letter-spacing:-.04em;line-height:1}
+#hundred .l{font-family:Outfit;font-weight:800;font-size:30px;letter-spacing:.18em;color:#e4e4e7;margin-top:6px}
+#hundred .n{font-family:Inter;font-weight:600;font-size:28px;color:#a1a1aa;margin-top:10px}
+#months{left:620px;top:680px;width:430px;display:flex;justify-content:center;gap:14px}
+#months div{width:100px;height:100px;border-radius:22px;border:3px solid rgba(252,211,77,.25);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:Outfit;font-weight:900;font-size:44px;color:#52525b}
+#months div small{font-size:16px;letter-spacing:.16em;font-weight:800}
+#mCap{left:620px;top:796px;width:430px;text-align:center;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.16em;color:#fde68a}
+#mCard{left:160px;top:1022px;width:760px;border-radius:24px;overflow:hidden;display:none;box-shadow:0 50px 140px rgba(0,0,0,.8),0 0 0 2px rgba(252,211,77,.25)}
+#mCard img{display:block;width:100%}
+#mCard .hl{position:absolute;left:14px;right:14px;bottom:10px;height:44%;border-radius:16px;border:4px solid #f59e0b;box-shadow:0 0 40px rgba(245,158,11,.5)}
+
+/* ---------- END ---------- */
+#eMark{left:0;right:0;top:220px;text-align:center;font-size:118px;white-space:nowrap}
+#eDate{left:0;right:0;top:380px;text-align:center;font-size:300px;filter:drop-shadow(0 0 70px rgba(245,158,11,.5))}
+#eSub{left:0;right:0;top:740px;text-align:center;font-family:Outfit;font-weight:800;font-size:38px;letter-spacing:.14em;color:#e4e4e7;white-space:nowrap}
+#cta{top:840px}
+#cta span{display:inline-flex;align-items:center;gap:22px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:30px;padding:22px 50px 24px 40px;
+  font-family:Outfit;font-weight:900;font-size:70px;letter-spacing:-.01em;box-shadow:0 20px 90px rgba(249,115,22,.55);white-space:nowrap}
+#cta img{width:110px;height:55px;filter:brightness(0) invert(1)}
+
+#bot{left:0;top:0;overflow:visible;transform-origin:0 0}
+#flash{inset:0;pointer-events:none;opacity:0;mix-blend-mode:screen}
+#vig{inset:0;pointer-events:none;background:radial-gradient(75% 60% at 50% 45%,transparent 55%,rgba(0,0,0,.55) 100%)}
+</style>
+
+<div class="abs" id="world" style="inset:0">
+  <div class="abs" id="bg"><div class="abs" id="glow"></div><div class="abs" id="stripes"></div></div>
+  <canvas id="fxA" width="1080" height="1920"></canvas>
+
+  <!-- ============================ HOOK ============================ -->
+  <div class="sec" id="hook">
+    <div class="abs center display" id="hBlack"><span class="w" data-w="0" data-fx="slam">BLACK</span></div>
+    <div class="abs center display"><span class="w gold" id="hFriday" data-w="1" data-fx="slam" style="position:absolute;left:0;right:0">FRIDAY</span></div>
+    <div class="abs center display" id="hComing"><span class="w" data-w="2" data-fx="rise">IS</span> <span class="w" data-w="3" data-fx="rise">COMING</span></div>
+    <div class="abs center" id="hLock"><span class="w to" data-w="4" data-fx="rise">TO</span><img class="w" data-w="5" data-fx="pop" src="../../../promo/logo/mark.png"><span><span class="w" data-w="5" data-fx="pop">RP</span> <span class="w grad" data-w="7" data-fx="slam">FORGE</span></span></div>
+  </div>
+
+  <!-- ============================ DATES ============================ -->
+  <div class="sec" id="dates">
+    <div class="abs display gold" id="dNov"><span class="w gold" data-w="8" data-fx="slam">NOVEMBER</span></div>
+    <div class="abs" id="dEye"><span class="w" data-w="8" data-d="0.2" data-fx="rise">FRIDAY TO MONDAY</span></div>
+    <div class="abs" id="days"></div>
+    <div class="abs" id="dBar"></div>
+    <div class="abs" id="dFour"><span class="w" data-w="11" data-d="0.3" data-fx="rise">4 DAYS</span></div>
+    <div class="abs display" id="dL1"><span class="w gold" data-w="12" data-fx="slam">BONUS</span> <span class="w gold" data-w="13" data-fx="slam">CREDITS</span></div>
+    <div class="abs display" id="dL2"><span class="w" data-w="14" data-fx="rise">ON</span> <span class="w" data-w="15" data-fx="rise">EVERY</span> <span class="w" data-w="16" data-fx="rise">PACK</span></div>
+    <div class="abs" id="stamp"><span class="w" data-w="17" data-fx="stamp">SAME PRICE</span></div>
+  </div>
+
+  <!-- ============================ PACKS ============================ -->
+  <div class="sec" id="packs">
+    <div class="abs" id="pEye"><span id="pName"></span></div>
+    <div class="abs" id="pEq">
+      <div class="eq" id="eq0"><span class="a" id="eq0a">10</span><span class="b gold" id="eq0b">+2</span></div>
+      <div class="eq" id="eq1"><span class="a" id="eq1a">50</span><span class="b gold" id="eq1b">+10</span></div>
+    </div>
+    <div class="pcard" id="pc0"><img src="blackfriday/starter.png"><div class="glint"></div></div>
+    <div class="pcard" id="pc1"><img src="blackfriday/builder.png"><div class="glint"></div></div>
+    <div class="abs" id="pTwenty"><span id="pTwentyIn">+20% CREDITS · SAME PRICE</span></div>
+  </div>
+
+  <!-- ============================ MONTHLY ============================ -->
+  <div class="sec" id="monthly">
+    <div class="abs display" id="mT"><span class="w" data-w="27" data-fx="rise">MONTHLY</span> <span class="w gold" data-w="28" data-fx="slam">PLANS</span></div>
+    <div class="abs" id="mSub"><span class="w" data-w="29" data-fx="rise">UNUSED</span> <span class="w" data-w="30" data-fx="rise">CREDITS</span> <span class="w" data-w="31" data-fx="rise">ROLL</span> <span class="w" data-w="32" data-fx="rise">OVER</span></div>
+    <div class="abs" id="chart">
+      <div class="bar" id="barA"><div class="blk used" id="aUsed"><span>10 <small>USED</small></span></div><div class="blk carry" id="aUn"><span>40<br><small>UNUSED</small></span></div></div>
+      <div class="bar" id="barB"><div class="blk fresh" id="bFresh"><span>50<br><small>NEW</small></span></div></div>
+      <div class="blk carry" id="flyer" style="position:absolute;width:190px;justify-content:flex-start;padding-top:9px"><span>+40<br><small>CARRIED</small></span></div>
+      <div id="half"><span>normally 50%</span></div>
+      <div class="blab" id="labA">THIS MONTH</div><div class="blab" id="labB">NEXT MONTH</div>
+      <svg class="abs" id="mArrow" viewBox="0 0 150 120"><path id="arrowP" d="M10 100 Q75 0 140 70" fill="none" stroke="#fcd34d" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="100"/><path id="arrowH" d="M118 64 L140 70 L132 48" fill="none" stroke="#fcd34d" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <div class="abs" id="hundred"><div class="v gold" id="hV">100%</div><div class="l" id="hL">ROLLS OVER</div></div>
+    <div class="abs" id="months"><div><small>MONTH</small>1</div><div><small>MONTH</small>2</div><div><small>MONTH</small>3</div></div>
+    <div class="abs" id="mCap">FIRST 3 MONTHS</div>
+    <div class="abs" id="mCard"><img src="blackfriday/monthly-perk.png"><div class="hl" id="mHl"></div></div>
+  </div>
+
+  <!-- ============================ END ============================ -->
+  <div class="sec" id="end">
+    <div class="abs display" id="eMark"><span class="w" data-w="39" data-fx="rise">MARK</span> <span class="w" data-w="40" data-fx="rise">THE</span> <span class="w" data-w="41" data-fx="rise">DATE</span></div>
+    <div class="abs center display"><span class="w gold" id="eDate" data-w="41" data-fx="slam" style="position:absolute;left:0;right:0">27.11</span></div>
+    <div class="abs" id="eSub"><span class="w" data-w="41" data-d="0.25" data-fx="rise">27–30 NOV · BONUS CREDITS</span></div>
+    <div class="abs center" id="cta"><span id="ctaIn"><img src="../../../promo/logo/mark.png">rpforge.co/pricing</span></div>
+  </div>
+
+<svg class="abs" id="bot" width="400" height="480" viewBox="0 0 400 480">
+    <defs>
+      <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#ece7e0"/><stop offset="1" stop-color="#aaa198"/></linearGradient>
+      <linearGradient id="shellH" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9c1b7"/></linearGradient>
+      <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#ef4444"/></linearGradient>
+      <radialGradient id="visorG" cx=".5" cy=".25" r=".95"><stop offset="0" stop-color="#20202c"/><stop offset="1" stop-color="#050508"/></radialGradient>
+      <linearGradient id="hamG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4d4d8"/><stop offset="1" stop-color="#52525b"/></linearGradient>
+      <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="soft" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="10"/></filter>
+    </defs>
+    <ellipse id="bShadow" cx="200" cy="476" rx="120" ry="16" fill="#f97316" opacity=".3" filter="url(#soft)"/>
+    <g id="bAll">
+      <g id="bThr"><path d="M168 400 Q200 486 232 400 Z" fill="url(#hot)" filter="url(#glow)"/><path d="M184 400 Q200 446 216 400 Z" fill="#fff7ed"/></g>
+      <g id="bBody">
+        <path d="M134 298 Q200 280 266 298 L254 392 Q200 418 146 392 Z" fill="url(#shell)"/>
+        <rect x="172" y="320" width="56" height="46" rx="14" fill="#0d0d13"/>
+        <path d="M190 332 l14 11 l-14 11" stroke="url(#hot)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="bHead">
+        <g id="bAnt"><path d="M200 66 L200 30" stroke="#aaa198" stroke-width="9" stroke-linecap="round"/><circle id="bEmber" cx="200" cy="20" r="14" fill="url(#hot)" filter="url(#glow)"/></g>
+        <rect x="32" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="334" y="138" width="34" height="66" rx="14" fill="url(#hot)"/>
+        <rect x="54" y="58" width="292" height="228" rx="80" fill="url(#shell)"/>
+        <rect x="82" y="90" width="236" height="164" rx="56" fill="url(#visorG)" stroke="rgba(0,0,0,.4)" stroke-width="3"/>
+        <path d="M108 114 Q150 96 204 98 L176 118 Q138 118 114 132 Z" fill="rgba(255,255,255,.08)"/>
+        <g id="bFace" filter="url(#glow)">
+          <g id="eyeL"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <g id="eyeR"><rect class="cap" x="-18" y="-30" width="36" height="60" rx="18"/><path class="arc" d="M-24 10 Q0 -26 24 10" fill="none" stroke-width="13" stroke-linecap="round"/><path class="star"/></g>
+          <path id="bMouth" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+      </g>
+      <g id="handL">
+        <circle cx="16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/>
+      </g>
+      <g id="handR"><circle cx="-16" cy="-24" r="14" fill="url(#shellH)"/><circle r="34" fill="url(#shellH)"/></g>
+    </g>
+  </svg>
+  <canvas id="fxB" width="1080" height="1920"></canvas>
+</div>
+
+<div class="abs" id="chrome">
+  <div class="row"><img src="../../../promo/logo/mark.png">RP FORGE<span class="tag">BLACK FRIDAY</span></div>
+  <div id="segs"><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div><div class="seg"><i></i></div></div>
+</div>
+<div class="abs" id="flash"></div>
+<div class="abs" id="vig"></div>
+
+<script src="lib.js"></script>
+<script src="blackfriday/vo.js"></script>
+<script src="kit.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 15, fps: 30, blur: 8 };
+
+// ---------- the voice ----------
+// 0 Black 1 Friday 2 is 3 coming 4 to 5 R 6 P 7 Forge! | 8 November 9 twenty-seventh 10 to 11 thirtieth:
+// 12 bonus 13 credits 14 on 15 every 16 pack, 17 same 18 price. | 19 Starter: 20 ten 21 plus 22 two.
+// 23 Builder: 24 fifty 25 plus 26 ten. | 27 Monthly 28 plans? 29 Unused 30 credits 31 roll 32 over, 33 a
+// 34 hundred 35 percent, 36 for 37 three 38 months. | 39 Mark 40 the 41 date!
+const CUT = { dates: 2.5, packs: 6.5, monthly: 9.25, end: 13.5, stop: 15 };
+const BLACK = wt(0), FRIDAY = wt(1), FORGE = wt(7), D27 = wt(9), D30 = wt(11), SAME = wt(17);
+const STARTER = wt(19), TEN = wt(20), TWO = wt(22), SWAP = 7.92, BUILDER = wt(23), FIFTY = wt(24), TENB = wt(26);
+const ROLL = wt(31), HUNDRED = wt(34), PERCENT = wt(35), THREE = wt(37), MONTHS = wt(38), DATE = wt(41);
+
+// ---------- static parts ----------
+const DAYS = [['FRI', 27], ['SAT', 28], ['SUN', 29], ['MON', 30]];
+const DAY_T = [D27, lerp(D27, D30, 1 / 3), lerp(D27, D30, 2 / 3), D30];
+$('days').innerHTML = DAYS.map(([w, n]) => `<div class="day"><div class="wd">${w}</div><div class="n">${n}</div><div class="m">NOV</div></div>`).join('');
+const DAY = [...document.querySelectorAll('.day')].map(el => ({ el, wd: el.querySelector('.wd'), n: el.querySelector('.n'), m: el.querySelector('.m') }));
+
+// The rollover chart: a 50-credit plan, 5.5 px a credit; 40 unused this month carry into next.
+const PX = 5.5, BASE = 940, AX = 110, BX = 380;
+style($('barA'), { left: AX + 'px', top: BASE - 50 * PX + 'px', height: 50 * PX + 'px' });
+style($('aUsed'), { top: 40 * PX + 'px', height: 10 * PX + 'px' }); style($('aUn'), { top: 0, height: 40 * PX + 'px' });
+style($('barB'), { left: BX + 'px', top: BASE - 50 * PX + 'px', height: 50 * PX + 'px' }); style($('bFresh'), { top: 0, height: 50 * PX + 'px' });
+style($('flyer'), { height: 40 * PX + 'px' });
+style($('labA'), { left: AX - 35 + 'px', top: BASE + 16 + 'px' }); style($('labB'), { left: BX - 35 + 'px', top: BASE + 16 + 'px' });
+// the usual cap: half the plan (25 credits) on top of next month's 50
+style($('half'), { left: BX - 15 + 'px', top: BASE - 75 * PX + 'px' });
+
+const fxA = $('fxA').getContext('2d'), fxB = $('fxB').getContext('2d');
+const BLINKS = [1.25, 2.9, 4.2, 5.7, 7.3, 8.6, 10.1, 11.6, 13.0, 14.6];
+
+// ============================ the character ============================
+const MOVES = [[2.22, 2.58, 90], [13.25, 13.6, 110]];
+const POS = { x: [[0, 540], [2.22, 540], [2.58, 168], [13.25, 168], [13.6, 540]], y: [[0, 1600], [2.22, 1600], [2.58, 1650], [13.25, 1650], [13.6, 1660]],
+              s: [[0, .9], [2.22, .9], [2.58, .74], [13.25, .74], [13.6, .82]] };
+const ENTER = .1;
+function character(t) {
+  const bot = $('bot');
+  if (t < ENTER) { bot.style.display = 'none'; return; }
+  bot.style.display = 'block';
+  const enter = easeOutBack(prog(t, ENTER, ENTER + .4), 1.6);
+  let hop = 0, lift = 0, land = 0;
+  for (const [a, b, h] of MOVES) { hop += arc(t, a, b); lift += arc(t, a, b) * h; land += bump(t, b, 9) * Math.cos((t - b) * 26); }
+  const jump = arc(t, FRIDAY - .02, FRIDAY + .3) + arc(t, DATE - .02, DATE + .34) + .6 * arc(t, TWO - .02, TWO + .26) + .6 * arc(t, TENB - .02, TENB + .26);
+  const bob = Math.sin(t * 2 * Math.PI / 1.7) * 8;
+  const x = kf(t, POS.x), y = kf(t, POS.y) - lift - jump * 60 + bob + lerp(520, 0, enter), s = kf(t, POS.s);
+  const sy = 1 + .1 * (hop + jump) - .09 * land, sx = 1 / Math.sqrt(sy);
+  bot.style.transform = `translate(${x - 200 * s}px,${y - 240 * s}px) scale(${s})`;
+  $('bAll').setAttribute('transform', `translate(200 430) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-200 -430)`);
+  $('bShadow').setAttribute('opacity', (.34 - .2 * (hop + jump)).toFixed(3));
+  $('bShadow').setAttribute('transform', `translate(0 ${(hop + jump) * 110 / s * .9})`);
+  const m = mouthAt(t);
+  const lookX = kf(t, [[0, 0], [2.22, 0], [2.58, .55], [13.25, .6], [13.6, 0]]), lookY = kf(t, [[0, -.8], [2.22, -.8], [2.58, -.75], [13.25, -.75], [13.6, -.15]]);
+  // star eyes for the big moments, happy arcs for the packs and the rollover
+  const star = Math.max(prog(t, BLACK - .04, BLACK + .1) * (1 - prog(t, 2.2, 2.32)), prog(t, DATE - .04, DATE + .1));
+  const happy = Math.max(prog(t, TWO, TWO + .1) * (1 - prog(t, SWAP + .1, SWAP + .2)), prog(t, TENB, TENB + .1) * (1 - prog(t, 9.2, 9.3)),
+    prog(t, HUNDRED, HUNDRED + .1) * (1 - prog(t, 13.2, 13.3)));
+  const wide = 1 + .3 * bump(t, ENTER, 5) + .3 * bump(t, D27, 6) + .25 * bump(t, SAME, 6) + .25 * bump(t, ROLL, 6);
+  const open = blinkAt(t), col = '#ffc24a';
+  for (const e of EYES) {
+    e.g.setAttribute('transform', `translate(${e.cx + lookX * 13} ${152 + lookY * 10})`);
+    e.cap.setAttribute('transform', `scale(${wide.toFixed(3)} ${(wide * open).toFixed(3)})`);
+    e.cap.setAttribute('fill', col); e.arc.setAttribute('stroke', col); e.star.setAttribute('fill', '#fde68a');
+    e.cap.setAttribute('opacity', (1 - happy) * (1 - star)); e.arc.setAttribute('opacity', happy * (1 - star)); e.star.setAttribute('opacity', star);
+    const sp = Math.max(pop(t, BLACK - .04, .4, 3) * (1 - prog(t, 2.2, 2.32)), pop(t, DATE - .04, .4, 3));
+    e.star.setAttribute('transform', `rotate(${t * 70 % 72}) scale(${sp.toFixed(3)})`);
+  }
+  const k = m.talk, hw = lerp(34, 18 + 30 * m.w, k), yc = lerp(-5, 0, k), ty = lerp(16, -3, k), by = lerp(16, 8 + m.o * 74, k);
+  const mx = 200 + lookX * 9, my = 213 + lookY * 7, mo = $('bMouth');
+  mo.setAttribute('d', `M${mx - hw} ${my + yc} Q${mx} ${my + ty} ${mx + hw} ${my + yc} Q${mx} ${my + by} ${mx - hw} ${my + yc}Z`);
+  mo.setAttribute('fill', col); mo.setAttribute('stroke', col);
+  const tilt = 3.2 * Math.sin(t * 2 * Math.PI / 2.4) + 2.4 * Math.sin(t * 11) * m.talk + lookX * 3.5;
+  $('bHead').setAttribute('transform', `translate(0 ${(-4 * m.talk * Math.abs(Math.sin(t * 9))).toFixed(2)}) rotate(${tilt.toFixed(3)} 200 286)`);
+  $('bAnt').setAttribute('transform', `rotate(${(-tilt * 1.6 + 7 * Math.sin(t * 6.3)).toFixed(2)} 200 66)`);
+  $('bEmber').setAttribute('r', (13 + 3 * noise(t * 14, 3) + 6 * m.talk * envAt(t)).toFixed(2));
+  $('bEmber').setAttribute('fill', '#fcd34d');
+  $('bThr').setAttribute('transform', `translate(200 400) scale(${(1 + .12 * noise(t * 18, 5)).toFixed(3)} ${(1 + .25 * noise(t * 22, 7) + .5 * (hop + jump)).toFixed(3)}) translate(-200 -400)`);
+  $('bBody').setAttribute('transform', `rotate(${(-tilt * .25).toFixed(3)} 200 350)`);
+  const hb = Math.sin(t * 2 * Math.PI / 1.7 + 1) * 7, cheer = Math.max(arc(t, FRIDAY - .1, 2.1) > .05 ? 1 : 0, prog(t, DATE - .1, DATE + .1));
+  const rx = kf(t, [[0, 336], [FRIDAY - .12, 336], [FRIDAY + .05, 384], [2.1, 384], [2.4, 372], [2.58, 376], [13.25, 376], [13.6, 340], [DATE - .1, 340], [DATE + .12, 384]]);
+  const ry = kf(t, [[0, 352], [FRIDAY - .12, 352], [FRIDAY + .05, 60, 'back'], [2.1, 70], [2.4, 200], [2.58, 180], [13.25, 180], [13.6, 352], [DATE - .1, 352], [DATE + .12, 60, 'back']]);
+  $('handR').setAttribute('transform', `translate(${rx.toFixed(1)} ${(ry + hb).toFixed(1)}) rotate(${(t > 2.58 && t < 13.25 ? 8 * Math.sin(t * 5) : 0).toFixed(1)})`);
+  const lx = kf(t, [[0, 64], [FRIDAY - .12, 64], [FRIDAY + .05, 16], [2.1, 16], [2.4, 64], [DATE - .1, 64], [DATE + .12, 16]]);
+  const ly = kf(t, [[0, 352], [FRIDAY - .12, 352], [FRIDAY + .05, 60, 'back'], [2.1, 70], [2.4, 352], [DATE - .1, 352], [DATE + .12, 60, 'back']]);
+  $('handL').setAttribute('transform', `translate(${lx.toFixed(1)} ${(ly + hb * (1 - cheer)).toFixed(1)})`);
+}
+
+// ============================ sound ============================
+// Levels as in whatsnew.html: the voice about 8 dB over the bed and the cues.
+const SFXQ = [{ k: 'voice', src: 'blackfriday/vo.wav', gain: 1.25 }, { k: 'mix', fx: .32 }];
+const cue = (t, k, o) => SFXQ.push({ t, k, ...o });
+cue(0, 'riser', { d: BLACK }); cue(BLACK, 'impact'); cue(FRIDAY, 'hit'); cue(FRIDAY + .02, 'chime'); cue(wt(3), 'pop'); cue(wt(5), 'pop'); cue(FORGE, 'stamp'); cue(2.2, 'whoosh');
+cue(wt(8), 'thump'); DAY_T.forEach((d, i) => cue(d, 'blip', { n: i * 2 })); cue(D30 + .3, 'whoosh'); cue(wt(12), 'thump'); cue(wt(13), 'thump'); cue(wt(16), 'pop');
+cue(SAME, 'stamp'); cue(SAME + .02, 'impact'); cue(6.3, 'whoosh');
+cue(STARTER, 'pop'); cue(TEN, 'thump'); cue(TWO, 'coin', { n: 0 }); cue(TWO + .12, 'coin', { n: 4 }); cue(SWAP, 'whoosh');
+cue(BUILDER, 'pop'); cue(FIFTY, 'thump'); cue(TENB, 'coin', { n: 0 }); cue(TENB + .12, 'coin', { n: 4 }); cue(TENB + .24, 'coin', { n: 7 }); cue(9.1, 'whoosh');
+cue(wt(27), 'pop'); cue(wt(28), 'thump'); cue(9.95, 'whoosh'); cue(ROLL - .05, 'riser', { d: .5 }); cue(ROLL + .5, 'stamp'); cue(HUNDRED, 'hit'); cue(HUNDRED + .02, 'chime');
+[0, 1, 2].forEach(i => cue(THREE + i * .14, 'blip', { n: i * 3 })); cue(13.25, 'whoosh');
+cue(wt(39), 'pop'); cue(DATE, 'impact'); cue(DATE + .02, 'chime'); cue(DATE + .35, 'pop');
+SFXQ.push({ k: 'music', bpm: 120, gain: .5,
+  chords: 'Fm Fm Fm Fm  Fm Db Db Db  Db Ab Ab Ab  Ab Eb Eb Eb  Fm Fm Fm Fm  Db Db Db Db  Ab Ab Ab Ab  Eb Fm',
+  parts: [
+    { t: 0, end: 2.5, drums: 'hats', bass: .7, pad: 1.3 },
+    { t: 2.5, end: 6.5, drums: 'full', bass: 1, arp: 1, pad: .7 },
+    { t: 6.5, end: 9.25, drums: 'full', bass: 1, arp: 1, pad: .7, lift: true },
+    { t: 9.25, end: 13.5, drums: 'full', bass: 1, arp: 1, pad: .7 },
+    { t: 13.5, end: 15, drums: 'kick', pad: 1.4, arp: 1, lift: true },
+  ] });
+window.SFX = SFXQ;
+
+// ============================ the frame ============================
+const SECS = [['hook', 0, CUT.dates], ['dates', CUT.dates, CUT.packs], ['packs', CUT.packs, CUT.monthly], ['monthly', CUT.monthly, CUT.end], ['end', CUT.end, 99]];
+const SHAKES = [[BLACK, 18], [FRIDAY, 22], [SAME, 12], [TWO, 8], [TENB, 10], [HUNDRED, 10], [DATE, 18]];
+const FLASH = [[BLACK, .5, 12, 540, 440], [FRIDAY, .55, 12, 540, 690], [SAME, .3, 12, 540, 1260], [HUNDRED, .3, 12, 880, 520], [DATE, .55, 12, 540, 560]];
+
+window.render = function (t) {
+  entrances(t);
+  let sh = 0; for (const [t0, a] of SHAKES) sh += a * bump(t, t0, 9);
+  $('world').style.transform = sh > .2 ? `translate(${(noise(t * 38, 1) * sh).toFixed(2)}px,${(noise(t * 38, 2) * sh).toFixed(2)}px)` : '';
+  style($('glow'), { opacity: .55 + .45 * prog(t, BLACK, BLACK + .3), transform: `translate(${40 * Math.sin(t * .7)}px,${60 * Math.cos(t * .5)}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+  $('stripes').style.backgroundPosition = `${t * 60}px 0`;
+  fxA.clearRect(0, 0, 1080, 1920); fxB.clearRect(0, 0, 1080, 1920);
+  embers(fxA, t, '252,211,77');
+
+  $('chrome').style.opacity = prog(t, 2.5, 2.8);
+  const SEG = [[CUT.dates, CUT.packs], [CUT.packs, CUT.monthly], [CUT.monthly, CUT.end], [CUT.end, CUT.stop]];
+  document.querySelectorAll('.seg i').forEach((el, i) => { el.style.transform = `scaleX(${prog(t, SEG[i][0], SEG[i][1])})`; });
+
+  // each section: in on its cut, out by sliding up and fading as the next comes in
+  for (const [id, a, b] of SECS) { const el = $(id), on = t >= a - .02 && t < b + .14; el.style.display = on ? 'block' : 'none';
+    if (on) { const out = easeInCubic(prog(t, b - .12, b + .14)); style(el, { opacity: 1 - out, transform: `translateY(${-120 * out}px) scale(${1 - .04 * out})` }); } }
+
+  // ----- HOOK: the light comes on with BLACK -----
+  if (t < CUT.dates + .14) {
+    const ox = t - BLACK; $('hBlack').style.filter = ox > 0 ? `drop-shadow(0 0 ${(50 * bump(t, BLACK, 3)).toFixed(0)}px rgba(252,211,77,.8))` : '';
+    sparks(fxB, t, BLACK, 540, 420, 60, 3, { speed: 2000, grav: 900, life: .9, rgb: '253,230,138', w: 5 });
+    sparks(fxB, t, FRIDAY, 540, 680, 80, 7, { speed: 2400, grav: 900, life: 1, rgb: '253,230,138', w: 6 });
+    ring(fxB, t, FRIDAY, 540, 680, 1100, .6, '252,211,77', 22);
+    // a glint runs across FRIDAY once it has landed
+    const gp = prog(t, FRIDAY + .35, FRIDAY + .95);
+    $('hFriday').style.backgroundImage = gp > 0 && gp < 1 ? `linear-gradient(105deg, transparent ${gp * 120 - 20}%, rgba(255,255,255,.95) ${gp * 120 - 8}%, transparent ${gp * 120 + 4}%), linear-gradient(180deg,#fff3c4 0%,#fcd34d 38%,#f59e0b 72%,#ea580c 100%)` : '';
+  }
+
+  // ----- DATES -----
+  if (t >= CUT.dates - .02 && t < CUT.packs + .14) {
+    DAY.forEach((d, i) => { const a = CUT.dates + .1 + i * .06, e = easeOutExpo(prog(t, a, a + .4)), on = t >= DAY_T[i], fl = on ? bump(t, DAY_T[i], 5) : 0;
+      style(d.el, { opacity: clamp(e * 2.4), transform: `translateY(${lerp(80, 0, e)}px) scale(${1 + .12 * fl})`,
+        borderColor: on ? `rgba(252,211,77,${(.55 + .45 * fl).toFixed(2)})` : 'rgba(255,255,255,.14)',
+        background: on ? `linear-gradient(180deg, rgba(252,211,77,${(.16 + .2 * fl).toFixed(2)}), rgba(234,88,12,.08))` : 'rgba(255,255,255,.03)',
+        boxShadow: on ? `0 0 ${(40 + 60 * fl).toFixed(0)}px rgba(245,158,11,${(.25 + .4 * fl).toFixed(2)})` : 'none' });
+      d.n.style.color = on ? '#fff7d6' : '#3f3f46'; d.wd.style.color = on ? '#fcd34d' : '#71717a'; d.m.style.color = on ? '#fcd34d' : '#52525b';
+      sparks(fxB, t, DAY_T[i], 90 + 112 + i * 230, 585, 18, 20 + i * 5, { speed: 1000, grav: 1100, life: .6, rgb: '253,230,138' }); });
+    $('dBar').style.transform = `scaleX(${easeInOut(prog(t, D27, D30 + .2))})`;
+    const sp = pop(t, SAME, .3, 2.6);
+    $('stamp').querySelector('span').style.boxShadow = `0 0 ${(70 + 80 * bump(t, SAME, 4)).toFixed(0)}px rgba(249,115,22,.45),inset 0 0 40px rgba(249,115,22,.15)`;
+    ring(fxB, t, SAME, 540, 1260, 900, .5, '249,115,22', 18);
+  }
+
+  // ----- PACKS: Starter, then Builder; each card with its numbers -----
+  if (t >= CUT.packs - .02 && t < CUT.monthly + .14) {
+    const second = t >= SWAP;
+    $('pName').innerHTML = second ? '<span style="color:#fb923c">BUILDER</span> · 50 CREDITS' : '<span style="color:#fb923c">STARTER</span> · 10 CREDITS';
+    const ne = easeOutExpo(prog(t, second ? BUILDER - .05 : STARTER - .1, (second ? BUILDER : STARTER) + .3));
+    style($('pName'), { display: 'inline-block', opacity: clamp(ne * 2), transform: `translateY(${lerp(40, 0, ne)}px)` });
+    [[0, STARTER, TEN, TWO, 6.5, SWAP], [1, BUILDER, FIFTY, TENB, SWAP, 99]].forEach(([i, nameT, aT, bT, inT, outT]) => {
+      const card = $('pc' + i), eq = $('eq' + i), on = t >= inT - .02 && t < outT + .3;
+      card.style.display = on ? 'block' : 'none'; eq.style.display = on ? 'flex' : 'none';
+      if (!on) return;
+      const ci = easeOutExpo(prog(t, inT + .02, inT + .5)), co = easeInCubic(prog(t, outT - .06, outT + .24));
+      style(card, { opacity: clamp(ci * 2.5) * (1 - co),
+        transform: `perspective(1600px) translate(${lerp(i ? 700 : 0, 0, ci) - 800 * co}px,${lerp(i ? 0 : 320, 0, ci) + 6 * Math.sin(t * 1.8)}px) rotateY(${lerp(i ? -50 : 0, 0, ci) + 30 * co}deg) rotateX(${lerp(i ? 0 : 30, 0, ci)}deg) rotate(${(i ? 1.2 : -1.2) * ci}deg) scale(${1 + .03 * bump(t, bT, 6) * (t >= bT ? 1 : 0)})` });
+      style(card.querySelector('.glint'), { left: lerp(-260, 760, prog(t, bT + .05, bT + .5)) + 'px', opacity: t >= bT ? 1 : 0 });
+      const ap = pop(t, aT, .3, 2.2), bp = pop(t, bT, .32, 3.2), eo = 1 - co;
+      style(eq, { display: 'flex', opacity: eo });
+      style($(`eq${i}a`), { opacity: clamp(ap * 3), transform: `scale(${ap})` });
+      style($(`eq${i}b`), { opacity: clamp(bp * 3), transform: `scale(${bp}) rotate(${lerp(-14, 0, clamp(bp))}deg)` });
+      coins(fxB, t, bT, i ? 730 : 690, 380, i ? 18 : 12, 60 + i * 20);
+      sparks(fxB, t, bT, 700, 380, 34, 80 + i * 9, { speed: 1500, grav: 1200, life: .8, rgb: '253,230,138' });
+    });
+    const tp = pop(t, TWO + .25, .3, 2.2);
+    style($('pTwentyIn'), { display: 'inline-flex', opacity: clamp(tp * 3), transform: `scale(${tp * (1 + .06 * bump(t, TENB, 6) * (t >= TENB ? 1 : 0))})` });
+  }
+
+  // ----- MONTHLY: this month's unused 40 carry over, all of it -----
+  if (t >= CUT.monthly - .02 && t < CUT.end + .14) {
+    const ci = easeOutExpo(prog(t, CUT.monthly + .1, CUT.monthly + .6));
+    style($('chart'), { opacity: clamp(ci * 2), transform: `translateY(${lerp(120, 0, ci)}px)` });
+    // the unused block lifts out of this month and lands on top of next month's 50
+    const fly = easeInOut(prog(t, ROLL, ROLL + .55)), landB = bump(t, ROLL + .55, 8) * (t >= ROLL + .55 ? 1 : 0);
+    const ax = AX, ay = BASE - 50 * PX, bx = BX, by = BASE - 90 * PX;
+    style($('flyer'), { display: t >= ROLL ? 'flex' : 'none', left: lerp(ax, bx, fly) + 'px', top: lerp(ay, by, fly) - 110 * Math.sin(Math.PI * fly) + 'px',
+      transform: `rotate(${10 * Math.sin(Math.PI * fly)}deg) scale(${1 + .06 * landB})` });
+    $('aUn').style.opacity = t >= ROLL ? .18 : 1;
+    $('aUn').style.filter = t >= ROLL ? 'grayscale(1)' : '';
+    $('arrowP').setAttribute('stroke-dashoffset', lerp(100, 0, easeOutCubic(prog(t, ROLL - .1, ROLL + .4))));
+    $('arrowH').setAttribute('opacity', prog(t, ROLL + .3, ROLL + .4));
+    const hp = prog(t, PERCENT + .05, PERCENT + .25);
+    style($('half'), { opacity: hp, transform: `scaleX(${lerp(.3, 1, easeOutExpo(hp))})`, transformOrigin: '0 50%' });
+    const hv = pop(t, HUNDRED, .34, 2.6);
+    style($('hV'), { opacity: clamp(hv * 3), transform: `scale(${hv * (1 + .06 * bump(t, HUNDRED, 5))})` });
+    style($('hL'), { opacity: prog(t, HUNDRED + .1, HUNDRED + .3) });
+    [...$('months').children].forEach((el, i) => { const a = THREE + i * .14, on = t >= a, p = pop(t, a, .28, 2.6);
+      const e = easeOutExpo(prog(t, wt(36) - .2 + i * .04, wt(36) + .2 + i * .04));
+      style(el, { opacity: clamp(e * 2), transform: `scale(${on ? lerp(1.3, 1, clamp(p)) : lerp(.6, 1, e)})`,
+        borderColor: on ? '#fcd34d' : 'rgba(252,211,77,.25)', color: on ? '#3b1d02' : '#52525b',
+        background: on ? 'linear-gradient(180deg,#fde68a,#f59e0b)' : 'transparent', boxShadow: on ? '0 0 30px rgba(245,158,11,.5)' : 'none' }); });
+    style($('mCap'), { opacity: prog(t, MONTHS, MONTHS + .25) });
+    const mc = easeOutExpo(prog(t, 9.95, 10.45));
+    style($('mCard'), { display: t >= 9.95 ? 'block' : 'none', opacity: clamp(mc * 2.5), transform: `translateY(${lerp(500, 0, mc) + 5 * Math.sin(t * 1.7)}px) rotate(${(-1 * mc).toFixed(2)}deg)` });
+    const hl = pop(t, HUNDRED + .15, .3, 2.2);
+    style($('mHl'), { opacity: clamp(hl * 2) * (.75 + .25 * Math.sin((t - HUNDRED) * 9)), transform: `scale(${lerp(1.06, 1, clamp(hl))})` });
+    sparks(fxB, t, ROLL + .55, BX + 95, by, 40, 51, { speed: 1300, grav: 1100, life: .7, rgb: '253,230,138' });
+    sparks(fxB, t, HUNDRED, 880, 500, 50, 61, { speed: 1700, grav: 1000, life: .8, rgb: '253,230,138' });
+  }
+
+  // ----- END -----
+  if (t >= CUT.end - .02) {
+    const cp = pop(t, DATE + .35, .36, 2.4);
+    style($('ctaIn'), { display: 'inline-flex', opacity: clamp(cp * 3), transform: `scale(${cp * (1 + .03 * Math.sin((t - DATE) * 9) * prog(t, DATE + .7, DATE + .9))})` });
+    sparks(fxB, t, DATE, 540, 560, 90, 41, { speed: 2400, grav: 1300, life: 1, rgb: '253,230,138', w: 6 });
+    ring(fxB, t, DATE, 540, 560, 1100, .6, '252,211,77', 22);
+    coins(fxB, t, DATE + .1, 540, 640, 16, 77);
+  }
+
+  character(t);
+  let fl = 0, fx = 540, fy = 960, best = 0;
+  for (const [t0, a, r, x, y] of FLASH) { const v = a * bump(t, t0, r); fl += v; if (v > best) { best = v; fx = x; fy = y; } }
+  style($('flash'), { opacity: clamp(fl), background: `radial-gradient(circle at ${fx}px ${fy}px, #fff7ed 0%, rgba(253,224,138,.75) 18%, rgba(245,158,11,.25) 42%, transparent 70%)` });
+};
+</script>
