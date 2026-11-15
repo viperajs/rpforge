@@ -1,0 +1,26 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "description": "RPForge marketing videos made with Remotion. See README.md.",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "vo": "node scripts/vo.mjs",
+    "audio": "node scripts/cut-vo.mjs && node scripts/sfx.mjs",
+    "render": "node scripts/render.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.539",
+    "@remotion/cli": "4.0.539",
+    "@remotion/fonts": "4.0.539",
+    "@remotion/renderer": "4.0.539",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.539"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "typescript": "5.6.3"
+  }
+}
