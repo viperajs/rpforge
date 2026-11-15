@@ -66,14 +66,13 @@ timeline. It works the same way for any new take:
 - Every cut sits in a real pause in the audio (`scripts/envelope.mjs`). The
   transcriber's word times can be a quarter of a second off: it had "Five"
   0.24 s late, and a cut there was heard as "FEM".
-- Speeds in this take:
-  - Sentences 1–2 play at 1.07×, the diagram and quench lines at 0.97×.
-  - Noah reads the pivot sentence in about 4.7 s, so to fit 16.5–20 s it plays
-    at 1.38×, pitch kept, cut only at its one real pause, after "RP Forge,".
-    The transcript still hears "RP Forge" and "5M".
-  - A take recorded at a faster speaking speed (the voice's speed 1.2) would
-    need almost no speed-up.
-- The last word ends at 19.92 s.
+- The take is Noah at the voice's speed 1.2 (17.2 s). Its speeds on the
+  timeline (pitch kept):
+  - Sentences 1–2 play at 1.0×, the diagram and quench lines at 0.97×.
+  - The pivot sentence plays at 1.04×, cut only at its one real pause, after
+    "RP Forge,". The transcript hears "RP Forge" and "5M".
+  - At the voice's normal speed the same sentence had needed 1.38×.
+- Sentence one starts at 0.2 s. The last word ends at 19.91 s.
 
 ## Scenes (cut on the words)
 
@@ -114,7 +113,10 @@ limiter.
 ## Checks
 
 - `npm run check` transcribes a rendered video and runs two checks:
-  - **`scripts/check-sync.mjs`:** every caption must sit on its spoken word.
+  - **`scripts/check-sync.mjs`:** each caption group must appear within 0.15 s
+    of its first spoken word. Every other word must be within 0.2 s, or heard
+    inside its own span: the transcriber's word stamps jitter by about ±0.15 s
+    in fast speech.
   - **`scripts/check-hits.mjs`:** every strike must have a hammer transient in
     the audio.
 - `node scripts/render.mjs at 3.5 9.1 [--wide]` renders check frames at the

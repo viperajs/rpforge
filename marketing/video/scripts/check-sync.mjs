@@ -6,15 +6,19 @@
  *
  *   node scripts/check-sync.mjs [out/forge-short-9x16.mp4]
  *
- * Prints every word with both times and exits 1 if a word the transcript
- * found starts more than 0.15 s from its caption time and outside the spoken
- * word, or if fewer than 90% of the script's words were matched. Key
+ * What the viewer sees is each caption group appearing on its first word, so
+ * that word must be heard within 0.15 s of the group's appearance. Every other
+ * word must be heard within 0.2 s of its time or inside its own spoken span:
+ * the transcriber's word stamps jitter by about ±0.15 s in fast speech (two
+ * transcriptions of the same audio put "describe" 0.17 s apart). Exits 1 on
+ * either, or if fewer than 90% of the script's words were matched. Key
  * handling as in scripts/vo.mjs.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HERE, WORDS } from './words.mjs';
+import { CAPTION_FIRST_WORDS } from './captions.mjs';
 
 const video = path.resolve(HERE, process.argv[2] || 'out/forge-short-9x16.mp4');
 const r = spawnSync('npx', ['remotion', 'ffmpeg', '-v', 'error', '-i', video, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', '-'],
@@ -52,11 +56,12 @@ for (const w of WORDS) {
     // A word is in sync when the transcript's start is within 0.15 s of the
     // caption's, or falls inside the spoken word (the transcriber stamps a
     // merged token such as "5M" somewhere inside it).
-    const d = heard[k].start - w.start, off = Math.abs(d) > 0.15 && !(heard[k].start >= w.start && heard[k].start <= w.end);
+    const first = CAPTION_FIRST_WORDS.has(WORDS.indexOf(w)), d = heard[k].start - w.start;
+    const off = first ? Math.abs(d) > 0.15 : Math.abs(d) > 0.2 && !(heard[k].start >= w.start && heard[k].start <= w.end);
     matched++; worst = Math.max(worst, Math.abs(d)); if (off) bad++;
-    console.log(`${w.text.padEnd(12)} caption ${w.start.toFixed(2)}-${w.end.toFixed(2)}  heard ${heard[k].start.toFixed(2)}  ${d >= 0 ? '+' : ''}${d.toFixed(2)}${off ? '  <-- off' : ''}`);
+    console.log(`${(first ? '* ' : '  ') + w.text.padEnd(12)} caption ${w.start.toFixed(2)}-${w.end.toFixed(2)}  heard ${heard[k].start.toFixed(2)}  ${d >= 0 ? '+' : ''}${d.toFixed(2)}${off ? '  <-- off' : ''}`);
     j = k + 1;
   } else console.log(`${w.text.padEnd(12)} caption ${w.start.toFixed(2)}  (not matched in the transcript)`);
 }
-console.log(`\n${matched}/${WORDS.length} words matched, worst offset ${worst.toFixed(2)} s, ${bad} out of sync`);
+console.log(`\n(* = a caption group's first word, when the group appears)\n${matched}/${WORDS.length} words matched, worst offset ${worst.toFixed(2)} s, ${bad} out of sync`);
 process.exit(bad || matched < WORDS.length * 0.9 ? 1 : 0);

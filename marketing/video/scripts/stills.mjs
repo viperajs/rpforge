@@ -8,6 +8,6 @@ export const STILLS = [
   ['2-anvil', ws(20) + 0.06],    // a strike on "hammered" (again), sparks
   ['3-diagram', ws(25) + 0.12],  // "weak": the arrows pushing the spots out
   ['4-quench', ws(34) + 0.1],    // "into oil": the blade under, the steam burst
-  ['5-brand', we(49) - 0.1],     // "a FiveM script": the prompt typing
+  ['5-brand', ws(48) + 0.2],     // "FiveM": the prompt typing, "A FIVEM SCRIPT" fully on screen
   ['6-end', cut.duration - 1 / 30], // the last frame
 ];

@@ -3,59 +3,59 @@
  "duration": 20,
  "segments": [
   {
-   "from": 0.07,
-   "to": 2.1,
-   "at": 0.15,
-   "rate": 1.07,
+   "from": 0.03,
+   "to": 1.7,
+   "at": 0.2,
+   "rate": 1,
    "say": "When a blacksmith forges a sword,"
   },
   {
-   "from": 2.3,
-   "to": 4.8,
-   "at": 2.197,
-   "rate": 1.07,
+   "from": 1.88,
+   "to": 3.91,
+   "at": 2.33,
+   "rate": 1,
    "say": "the steel is heated until it glows orange."
   },
   {
-   "from": 5.12,
-   "to": 8.21,
-   "at": 4.682,
-   "rate": 1.07,
+   "from": 4.23,
+   "to": 7.26,
+   "at": 4.51,
+   "rate": 1,
    "say": "Then it's hammered flat, folded, and hammered again,"
   },
   {
-   "from": 8.23,
-   "to": 9.9,
-   "at": 7.948,
+   "from": 7.47,
+   "to": 8.79,
+   "at": 7.979,
    "rate": 0.97,
    "say": "to push the weak spots out."
   },
   {
-   "from": 10.27,
-   "to": 12.55,
-   "at": 11.969,
+   "from": 9.25,
+   "to": 11.06,
+   "at": 11.948,
    "rate": 0.97,
    "say": "Then the blade is plunged into oil,"
   },
   {
-   "from": 12.61,
-   "to": 14.24,
-   "at": 14.7,
+   "from": 11.25,
+   "to": 12.67,
+   "at": 14.916,
    "rate": 0.97,
    "say": "and it hardens in seconds..."
   },
   {
-   "from": 14.45,
-   "to": 16.32,
-   "at": 16.486,
-   "rate": 1.379,
+   "from": 12.95,
+   "to": 14.63,
+   "at": 16.481,
+   "rate": 1.044,
    "say": "straight out of R P Forge,"
   },
   {
-   "from": 16.59,
-   "to": 19.41,
-   "at": 17.871,
-   "rate": 1.379,
+   "from": 14.88,
+   "to": 16.75,
+   "at": 18.12,
+   "rate": 1.044,
    "say": "where you describe a Five M script and it gets built."
   }
  ]

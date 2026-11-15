@@ -50,7 +50,9 @@ const put = (s, at, rate) => { segs.push({ from: +s.from.toFixed(3), to: +s.to.t
 const toHeated = W[9].a - A2.from;
 const r1 = Math.max(1, (A1.len + toHeated) / (3.0 - 0.15 - GAP));
 const a2At = 3.0 - toHeated / r1;
-put(A1, a2At - GAP - A1.len / r1, r1);
+// sentence one starts at 0.2 s (the hook has no dead air); the comma pause
+// after "sword," takes up the rest, never shorter than GAP
+put(A1, Math.min(0.2, a2At - GAP - A1.len / r1), r1);
 const a2End = put(A2, a2At, r1);
 const bAt = a2End + GAP, rB = Math.max(r1, B.len / (8.0 - 0.15 - bAt));
 put(B, bAt, rB);

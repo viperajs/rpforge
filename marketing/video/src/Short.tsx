@@ -50,7 +50,7 @@ export const Short: React.FC = () => {
         <Audio src={staticFile('sfx/hiss.wav')} volume={0.28} />
       </Sequence>
       <Sequence from={at(ws(43))} durationInFrames={at(1.8)}>
-        <Audio src={staticFile('sfx/low-hit.wav')} volume={0.55} />
+        <Audio src={staticFile('sfx/low-hit.wav')} volume={0.42} />
       </Sequence>
     </AbsoluteFill>
   );
