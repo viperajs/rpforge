@@ -19,8 +19,10 @@ import { prog } from './art/primitives';
 export const Short: React.FC = () => {
   const frame = useCurrentFrame(), { fps } = useVideoConfig(), L = useLayout();
   const t = frame / fps;
+  // Captions measure their text to fit one line, so they wait for the fonts.
   const [handle] = useState(() => delayRender('fonts'));
-  useEffect(() => { fontsReady.then(() => continueRender(handle)); }, [handle]);
+  const [fonts, setFonts] = useState(false);
+  useEffect(() => { fontsReady.then(() => { setFonts(true); continueRender(handle); }); }, [handle]);
   const at = (s: number) => Math.round(s * fps);
   return (
     <AbsoluteFill style={{ background: C.bg }}>
@@ -31,7 +33,7 @@ export const Short: React.FC = () => {
       {t >= CUT.quench && t < WIPE_END && (
         <AbsoluteFill style={{ clipPath: t > CUT.brand ? wipeClip(t, L) : undefined }}><Quench t={t} /></AbsoluteFill>
       )}
-      <Captions t={t} />
+      {fonts && <Captions t={t} />}
 
       {/* sound: the voice (≈ -14 LUFS, scripts/cut-vo.mjs), the fire well under it, a hit per strike,
           the quench's hiss kept under the words it lands on, one low hit on the logo */}
@@ -41,7 +43,7 @@ export const Short: React.FC = () => {
       </Sequence>
       {STRIKES.map((s, i) => (
         <Sequence key={i} from={at(s)} durationInFrames={at(1.3)}>
-          <Audio src={staticFile('sfx/hit.wav')} volume={0.5} playbackRate={[1, 0.97, 1.03, 0.98, 1.02, 0.95][i]} />
+          <Audio src={staticFile('sfx/hit.wav')} volume={0.5} playbackRate={[1.02, 1, 0.97, 1.03, 0.98, 1.02, 0.95][i]} />
         </Sequence>
       ))}
       <Sequence from={at(ws(32) + 0.04)} durationInFrames={at(2.6)}>

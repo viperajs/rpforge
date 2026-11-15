@@ -5,22 +5,22 @@
  * half swings up and over onto the left. The chip counts the strikes.
  */
 import { C } from '../brand';
-import { CUT, FOLD, STRIKES } from '../timing';
+import { CUT, FOLD, FOLD_AT, STRIKES, ws } from '../timing';
 import { Chip } from '../ui/Chip';
 import { bump, ease, easeIn, easeOut, heatColor, lerp, noise, prog, Sparks } from '../art/primitives';
 import { Backdrop, Stage } from './Stage';
 
 const TOP = 60; // the anvil's face
 // The bar after each strike (width, height); FOLDED is the bar right after the fold.
-const START = { w: 440, h: 54 };
-const AFTER = [{ w: 500, h: 42 }, { w: 580, h: 32 }, { w: 370, h: 50 }, { w: 450, h: 38 }, { w: 520, h: 30 }, { w: 560, h: 25 }];
-const FOLDED = { w: 290, h: 64 };
+const START = { w: 420, h: 58 };
+const AFTER = [{ w: 470, h: 48 }, { w: 530, h: 39 }, { w: 590, h: 31 }, { w: 380, h: 48 }, { w: 450, h: 37 }, { w: 520, h: 30 }, { w: 560, h: 25 }];
+const FOLDED = { w: 295, h: 62 };
 
 function barAt(t: number) {
   let cur = START;
   for (let i = 0; i < STRIKES.length; i++) {
-    const before = i === 2 ? FOLDED : cur, p = easeOut(prog(t, STRIKES[i], STRIKES[i] + 0.14));
-    if (t < STRIKES[i]) return { ...cur, folding: i === 2 ? prog(t, FOLD.start, FOLD.end) : -1, i };
+    const before = i === FOLD_AT ? FOLDED : cur, p = easeOut(prog(t, STRIKES[i], STRIKES[i] + 0.14));
+    if (t < STRIKES[i]) return { ...cur, folding: i === FOLD_AT ? prog(t, FOLD.start, FOLD.end) : -1, i };
     cur = { w: lerp(before.w, AFTER[i].w, p), h: lerp(before.h, AFTER[i].h, p) };
   }
   return { ...cur, folding: -1, i: STRIKES.length };
@@ -33,7 +33,7 @@ function hammerAngle(t: number) {
     if (t < s) return lerp(RAISED, 0, easeIn(prog(t, s - 0.16, s)));
     if (t < next - 0.16) {
       if (t < s + 0.07) return lerp(0, 7, easeOut(prog(t, s, s + 0.07)));
-      const high = i === 1 ? RAISED + 8 : RAISED; // lifts a little higher while the bar is folded
+      const high = i === FOLD_AT - 1 ? RAISED + 8 : RAISED; // lifts a little higher while the bar is folded
       return lerp(7, high, ease(prog(t, s + 0.07, Math.min(next - 0.16, s + 0.5))));
     }
   }
@@ -42,13 +42,14 @@ function hammerAngle(t: number) {
 
 export const Anvil: React.FC<{ t: number }> = ({ t }) => {
   const bar = barAt(t), heat = 0.95 - 0.12 * prog(t, CUT.anvil, CUT.diagram);
+  const orange = bump(t, ws(13), 3) * (t >= ws(13) ? 1 : 0);   // "glows orange" lands on the anvil
   const hit = STRIKES.reduce((a, s) => a + bump(t, s, 12), 0);
   const count = STRIKES.filter(s => t >= s).length;
   const shake: [number, number] = [9 * hit * noise(t * 40, 1), 9 * hit * noise(t * 40, 2)];
   const zoom = 1.02 + 0.07 * ease(prog(t, CUT.anvil, CUT.diagram)) + 0.03 * hit;
   const enter = easeOut(prog(t, CUT.anvil, CUT.anvil + 0.35));
   // the pivot sits where the head lands flat on the bar's top
-  const nextH = bar.i < STRIKES.length ? (bar.i === 2 ? FOLDED.h : bar.h) : bar.h;
+  const nextH = bar.i < STRIKES.length ? (bar.i === FOLD_AT ? FOLDED.h : bar.h) : bar.h;
   const pivot = { x: 560, y: TOP - nextH - 70 - lerp(240, 0, enter) };
   const ang = hammerAngle(t);
   const hot = heatColor(heat), hotL = heatColor(heat, true);
@@ -74,13 +75,13 @@ export const Anvil: React.FC<{ t: number }> = ({ t }) => {
         <rect x={-340} y={TOP} width={660} height={76} rx={18} fill="url(#face)" />
         <rect x={-340} y={TOP} width={660} height={12} rx={6} fill="#a1a6b0" />
         {/* the bar: whole, or folding (the right half swings over the top) */}
-        <rect x={-half - 20} y={TOP - bar.h - 30} width={bar.w + 40} height={bar.h + 60} rx={30} fill={C.accent} opacity={0.6 + 0.3 * hit} filter="url(#hotGlow)" />
+        <rect x={-half - 20} y={TOP - bar.h - 30} width={bar.w + 40} height={bar.h + 60} rx={30} fill={C.accent} opacity={0.6 + 0.3 * hit + 0.35 * orange} filter="url(#hotGlow)" />
         {bar.folding < 0 ? (
           <g>
             <rect x={-half} y={TOP - bar.h} width={bar.w} height={bar.h} rx={Math.min(14, bar.h / 2)} fill={hot} />
             <rect x={-half} y={TOP - bar.h} width={bar.w} height={bar.h * 0.36} rx={Math.min(8, bar.h / 4)} fill={hotL} />
             {/* the fold's seam, welded shut by the next strike */}
-            {bar.i === 3 && <rect x={-half} y={TOP - bar.h / 2 - 2} width={bar.w} height={4} fill="#c2410c" opacity={0.7 * (1 - prog(t, STRIKES[2], STRIKES[2] + 0.35))} />}
+            {bar.i === FOLD_AT + 1 && <rect x={-half} y={TOP - bar.h / 2 - 2} width={bar.w} height={4} fill="#c2410c" opacity={0.7 * (1 - prog(t, STRIKES[FOLD_AT], STRIKES[FOLD_AT] + 0.35))} />}
           </g>
         ) : (
           <g>

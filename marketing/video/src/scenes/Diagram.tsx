@@ -25,6 +25,7 @@ export const Diagram: React.FC<{ t: number }> = ({ t }) => {
   const clean = ease(prog(t, OUT + 0.55, OUT + 0.95));
   const sweep = prog(t, OUT + 0.7, OUT + 1.3);
   const zoom = 1 + 0.05 * ease(prog(t, a, CUT.quench)) + 0.06 * ease(prog(t, OUT + 0.9, CUT.quench + 0.2));
+  const even = Math.sin(Math.PI * prog(t, OUT + 1.6, OUT + 2.4));   // the steel reads even: one soft green pulse
   const tilt = -6 * ease(prog(t, OUT + 0.9, CUT.quench + 0.2));
   const grid = [];
   for (let x = 0; x <= L.W; x += 60) grid.push(<rect key={`x${x}`} x={x - 1} y={0} width={2} height={L.H} fill="#7dd3fc" opacity={x % 240 === 0 ? 0.09 : 0.04} />);
@@ -46,7 +47,7 @@ export const Diagram: React.FC<{ t: number }> = ({ t }) => {
           <path d="M0 -440 L0 230 L78 230 L78 -300 Z" fill="#2b4766" />
           <path d="M0 -440 L0 230 L-78 230 L-78 -300 Z" fill="#35577c" />
           <g clipPath="url(#bladeClip)">
-            <rect x={-80} y={-450} width={160} height={690} fill={C.ok} opacity={0.16 * clean} />
+            <rect x={-80} y={-450} width={160} height={690} fill={C.ok} opacity={0.12 * clean + 0.1 * even} />
             <rect x={-60} y={lerp(-520, 260, sweep)} width={120} height={160} fill="url(#sheen)" opacity={sweep > 0 && sweep < 1 ? 1 : 0} transform="rotate(0)" />
           </g>
           <rect x={-190} y={230} width={380} height={34} rx={17} fill="#3f5f84" />

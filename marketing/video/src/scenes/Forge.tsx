@@ -1,34 +1,35 @@
 /**
- * Scene 1 — the forge. Coals glow up from the dark, a grey steel bar slides
- * onto them and heats through dull red to orange by "glows orange"; the
- * chip counts 430 °C to 1200 °C. Changes: coals up (0), bar in (0.3), chip
- * (0.9), the bar reddens (~1.6), a flare of the fire (2.5), the glow on
- * "glows" (~3.9), a closer push (4.5).
+ * Scene 1 (0–3 s) — the forge. Coals glow up from the dark, a grey steel bar
+ * slides onto them and heats through dull red to orange; the chip counts
+ * 430 °C to 1200 °C, done just before the cut to the anvil on "heated".
+ * Changes: coals up (0), bar in (0.15), chip (0.45), the bar reddens (~1.1),
+ * a flare of the fire (1.5), the full glow (2.65) and a closer push.
  */
 import { random } from 'remotion';
 import { C } from '../brand';
 import { useLayout } from '../layout';
-import { CUT, ws } from '../timing';
+import { CUT } from '../timing';
 import { Arrow, Chip } from '../ui/Chip';
 import { bump, clamp, ease, easeOut, Embers, heatColor, lerp, noise, prog } from '../art/primitives';
 import { Backdrop, Stage } from './Stage';
 
 const BAR_Y = 70;           // the bar's centre, resting on the coals
 const LIFT = -110;          // the whole forge sits this much higher on the stage
-export const HEAT_START = 1.0;
-export const heatAt = (t: number) => ease(prog(t, HEAT_START, ws(13)));   // 1 on "orange"
+export const HEAT_START = 0.5;
+export const HEAT_END = () => CUT.anvil - 0.35;
+export const heatAt = (t: number) => ease(prog(t, HEAT_START, HEAT_END()));   // orange before the cut
 
 export const Forge: React.FC<{ t: number }> = ({ t }) => {
   const L = useLayout();
   const up = easeOut(prog(t, 0, 0.7));                       // the coals come up
-  const flare = bump(t, 2.5, 1.6) * (t >= 2.5 ? 1 : 0);     // the fire breathes once
-  const glowWord = bump(t, ws(12), 2.2) * (t >= ws(12) ? 1 : 0);
+  const flare = bump(t, 1.5, 1.6) * (t >= 1.5 ? 1 : 0);     // the fire breathes once
+  const glowWord = bump(t, HEAT_END(), 2.2) * (t >= HEAT_END() ? 1 : 0);
   const heat = heatAt(t);
-  const barIn = easeOut(prog(t, 0.3, 1.0));
-  const zoom = 1 + 0.06 * ease(prog(t, 0, CUT.anvil)) + 0.1 * ease(prog(t, 4.4, CUT.anvil + 0.4));
-  const temp = Math.round(lerp(430, 1200, ease(prog(t, HEAT_START, ws(13)))));
-  const chipIn = easeOut(prog(t, 0.9, 1.25));
-  const done = t >= ws(13);
+  const barIn = easeOut(prog(t, 0.15, 0.75));
+  const zoom = 1 + 0.06 * ease(prog(t, 0, CUT.anvil)) + 0.08 * ease(prog(t, CUT.anvil - 0.9, CUT.anvil + 0.3));
+  const temp = Math.round(lerp(430, 1200, ease(prog(t, HEAT_START, HEAT_END()))));
+  const chipIn = easeOut(prog(t, 0.45, 0.8));
+  const done = t >= HEAT_END();
 
   const coals = [];
   for (let i = 0; i < 30; i++) {
@@ -83,7 +84,7 @@ export const Forge: React.FC<{ t: number }> = ({ t }) => {
         <Embers t={t} x0={-360} x1={360} y={170} n={26} rise={520} seed="forge" strength={0.4 + 0.6 * up + flare} />
         </g>
       </Stage>
-      <Chip label="HEAT" show={chipIn} pulse={done ? bump(t, ws(13), 4) : 0} dot={heatColor(Math.max(0.5, heat), true)}>
+      <Chip label="HEAT" show={chipIn} pulse={done ? bump(t, HEAT_END(), 4) : 0} dot={heatColor(Math.max(0.5, heat), true)}>
         <span style={{ color: C.muted }}>430°C</span><Arrow color={C.muted} />
         <span style={{ color: done ? C.ember : C.text }}>{temp}°C</span>
       </Chip>

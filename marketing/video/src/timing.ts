@@ -58,19 +58,23 @@ export const ws = (i: number) => WORDS[i].start;
 export const we = (i: number) => WORDS[i].end;
 if (WORDS.length !== 54) throw new Error(`expected 54 words in the take, found ${WORDS.length}`);
 
-/** The scenes, cut on the words. */
+/** The scenes, cut on the words — src/cut.json places the take so these land
+ *  on the brief's 3 / 8 / 12 / 16.5 s. */
 export const CUT = {
   forge: 0,
-  anvil: ws(14) - 0.12,   // "Then it's hammered"
-  diagram: ws(22) - 0.1,  // "to push the weak spots out"
-  quench: ws(28) - 0.15,  // "Then the blade is plunged"
-  brand: ws(40),          // "straight out of RPForge" — the pivot, no pause
+  anvil: ws(9),           // "heated" (3.0 s): the glowing bar is on the anvil
+  diagram: ws(22),        // "to push the weak spots out" (8.0 s)
+  quench: ws(28),         // "Then the blade is plunged" (12.0 s)
+  brand: ws(40),          // "straight out of RPForge" (16.5 s) — the pivot, no pause
   end: DURATION,
 };
 
-/** Hammer strikes in scene 2: on "hammered", "flat", after the fold, "hammered", "again" and once more. */
+/** Hammer strikes in scene 2, on the beat of the words: one after "orange", then
+ *  "hammered", "flat", the fold on "folded", one after it, "hammered", "again" and
+ *  one more. FOLD_AT is the strike that comes right after the fold. */
 export const FOLD = { start: ws(18) - 0.05, end: ws(18) + 0.42 };
-export const STRIKES = [ws(16), ws(17), FOLD.end + 0.08, ws(20), ws(21), we(21) + 0.42];
+export const FOLD_AT = 3;
+export const STRIKES = [ws(13) + 0.45, ws(16), ws(17), FOLD.end + 0.08, ws(20), ws(21), we(21) + 0.05];
 
 export type CaptionGroup = { words: number[]; loud: boolean };
 const g = (a: number, b: number, loud = false): CaptionGroup => ({ words: Array.from({ length: b - a + 1 }, (_, k) => a + k), loud });

@@ -1,9 +1,9 @@
 # RPForge marketing video (Remotion)
 
-**"How a sword is forged"** — a 20 s bait-and-switch short. For 16 s it is a calm
-explainer on how a blacksmith forges a sword, with no mention of RPForge, FiveM
-or code. On the last sentence of the same voiceover it pivots, with no pause, to
-RPForge.
+**"How a sword is forged"** — a 20 s bait-and-switch short. For 16.5 s it is a
+calm explainer on how a blacksmith forges a sword, with no mention of RPForge,
+FiveM or code. At 16.5 s, on the last sentence of the same voiceover, it pivots
+to RPForge with no pause.
 
 | file | format |
 | --- | --- |
@@ -37,21 +37,25 @@ are said ("R P Forge", "Five M"). `src/cut.json` places the take on the
 timeline:
 
 - Cuts fall only in the silences between phrases.
-- The forge half plays at 0.94× and the pivot sentence at 1.12× (pitch kept),
-  so the bait fills the first 16 s and the last word ends at 19.8 s.
+- The take is placed so the brief's scene cuts land on words: "heated" at
+  3.0 s, "to push" at 8.0 s, "Then the blade" at 12.0 s and "straight" at
+  16.5 s.
+- The forge half plays at 1.0× and 0.97×. The pivot sentence plays at 1.22×,
+  pitch kept, so it fits 16.5–20 s. The last word ends at 19.9 s.
 - "seconds..." runs straight into "straight out of", with 0.12 s between them.
 
 ## Scenes (cut on the words)
 
 | # | starts on | what is on screen |
 | --- | --- | --- |
-| 1 | the first word, 0 s | **The forge:** coals glow up, a grey bar slides onto them and heats through dull red to orange by "glows orange". HUD chip: 430 °C → 1200 °C. |
-| 2 | "Then it's hammered", ≈5.4 s | **The anvil:** a hammer strike on "hammered", "flat", after the fold, "hammered", "again" and once more. Each strike throws sparks and flattens the bar. On "folded" the bar's right half swings over. The chip counts the strikes. |
-| 3 | "to push the weak spots out", ≈9.2 s | **Top-down diagram:** the blade's shape on a blueprint grid. Green arrows push the weak spots out through the edges, then the steel reads even. |
-| 4 | "Then the blade is plunged", ≈12.1 s | **The quench:** the blade plunges into oil, steam bursts and the oil ripples. On "hardens" it snaps from orange to cold steel-blue, then rises slowly toward the camera. |
-| 5 | "straight", ≈16.1 s | **The pivot:** the rising blade's point sweeps up the screen to near-black with a faint orange glow. The logo and wordmark land on "RPForge". A card types "police MDT for QBCore", then "Script ready" ✓ on "built". The last frame shows rpforge.co. |
+| 1 | the first word, 0 s | **The forge:** coals glow up, a grey bar slides onto them and heats through dull red to orange. HUD chip: 430 °C → 1200 °C, reached just before the cut. |
+| 2 | "heated", 3.0 s | **The anvil:** the glowing bar is on the anvil and flares on "orange". Seven strikes on the beat: one after "orange", then "hammered", "flat", one after the fold, "hammered", "again" and one more. Each strike throws sparks and flattens the bar. On "folded" the bar's right half swings over. The chip counts the strikes. |
+| 3 | "to push", 8.0 s | **Top-down diagram:** the blade's shape on a blueprint grid. Green arrows push the weak spots out through the edges, then the steel reads even. |
+| 4 | "Then the blade", 12.0 s | **The quench:** the blade plunges into oil, steam bursts and the oil ripples. On "hardens" it snaps from orange to cold steel-blue, then rises slowly toward the camera. |
+| 5 | "straight", 16.5 s | **The pivot:** the rising blade's point sweeps up the screen to near-black with a faint orange glow. The logo and wordmark land on "RPForge". A card types "police MDT for QBCore", then "Script ready" ✓ on "built". The last frame shows rpforge.co. |
 
-Captions come from the take's own word timings (`src/timing.ts`):
+Captions come from the take's own word timings (`src/timing.ts`). Each group
+comes in whole on its first word and stays on one line, sized to fit:
 
 - **Scenes 1–4:** white, lowercase, bold, one to three words at a time.
 - **Scene 5:** big uppercase in the brand orange, in the groups STRAIGHT OUT OF
@@ -59,8 +63,8 @@ Captions come from the take's own word timings (`src/timing.ts`):
 
 All text stays in the safe area:
 
-- **9:16:** between y = 230 and y = 1440, and inside x = 230..850, clear of the
-  right-side action icons.
+- **9:16:** between y = 230 and y = 1440, clear of the right-side action icons.
+  Scenes 1–4 use x = 230..850; scene 5's groups use x = 160..920.
 - **16:9:** centred, above the progress bar.
 
 ## Sound

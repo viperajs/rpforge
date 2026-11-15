@@ -1,12 +1,62 @@
 {
-  "note": "How the one recorded take sits on the 20 s timeline: seconds [from, to) of the take play at second `at`, `rate` times faster (pitch kept). Cuts fall in the silences between phrases. The forge half is read a little slower (0.94) and the pivot sentence a little quicker (1.12) so the bait fills 16 s and the last line ends before 20 s. scripts/cut-vo.mjs writes the audio from this and src/timing.ts maps every word through it.",
-  "duration": 20,
-  "segments": [
-    { "from": 0.00, "to": 4.18, "at": 0.25, "rate": 0.94, "say": "When a blacksmith forges a sword, the steel is heated until it glows orange." },
-    { "from": 4.60, "to": 7.65, "at": 5.55, "rate": 0.94, "say": "Then it's hammered flat, folded, and hammered again," },
-    { "from": 7.81, "to": 9.44, "at": 9.30, "rate": 0.94, "say": "to push the weak spots out." },
-    { "from": 9.93, "to": 13.40, "at": 12.29, "rate": 0.94, "say": "Then the blade is plunged into oil, and it hardens in seconds..." },
-    { "from": 13.82, "to": 15.31, "at": 16.10, "rate": 1.12, "say": "straight out of RPForge," },
-    { "from": 15.62, "to": 18.20, "at": 17.48, "rate": 1.12, "say": "where you describe a FiveM script and it gets built." }
-  ]
+ "note": "How the one recorded take sits on the 20 s timeline: seconds [from, to) of the take play at second `at`, `rate` times faster (pitch kept). Cuts fall in the silences between phrases. Placed so the brief's scene cuts land on words: \"heated\" at 3.0 s (forge to anvil), \"to push\" at 8.0 s (diagram), \"Then the blade\" at 12.0 s (quench) and \"straight\" at 16.5 s (the pivot, right after \"seconds...\"). The pivot sentence is read 1.22x to end before 20 s. scripts/cut-vo.mjs writes the audio from this and src/timing.ts maps every word through it.",
+ "duration": 20,
+ "segments": [
+  {
+   "from": 0,
+   "to": 1.881,
+   "at": 0.3,
+   "rate": 1.0,
+   "say": "When a blacksmith forges a sword,"
+  },
+  {
+   "from": 2.043,
+   "to": 4.18,
+   "at": 2.361,
+   "rate": 1.0,
+   "say": "the steel is heated until it glows orange."
+  },
+  {
+   "from": 4.598,
+   "to": 7.651,
+   "at": 4.68,
+   "rate": 1.0,
+   "say": "Then it's hammered flat, folded, and hammered again,"
+  },
+  {
+   "from": 7.814,
+   "to": 9.439,
+   "at": 8.0,
+   "rate": 0.97,
+   "say": "to push the weak spots out."
+  },
+  {
+   "from": 9.927,
+   "to": 11.598,
+   "at": 12.0,
+   "rate": 0.97,
+   "say": "Then the blade is plunged into oil,"
+  },
+  {
+   "from": 11.738,
+   "to": 13.398,
+   "at": 14.669,
+   "rate": 0.97,
+   "say": "and it hardens in seconds..."
+  },
+  {
+   "from": 13.816,
+   "to": 15.314,
+   "at": 16.5,
+   "rate": 1.22,
+   "say": "straight out of RPForge,"
+  },
+  {
+   "from": 15.616,
+   "to": 18.205,
+   "at": 17.758,
+   "rate": 1.22,
+   "say": "where you describe a FiveM script and it gets built."
+  }
+ ]
 }
