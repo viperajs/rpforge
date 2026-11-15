@@ -294,3 +294,32 @@ async def send_lead_email(to_email: str, subject: str, text: str, unsubscribe_ur
         return False
     logger.error("unknown EMAIL_PROVIDER=%r", provider)
     return False
+
+
+def admin_link(path: str = "/admin/abuse") -> str:
+    return f"{_frontend_url()}{path}"
+
+
+async def send_admin_alert(to_email: str, subject: str, text: str) -> bool:
+    """A plain-text email to an admin from the abuse guard (an automatic
+    suspension, a paying account over its refunded-runs budget). True when a
+    provider accepted it or in a dry run; never raises. The text names an
+    account and its numbers, never a prompt or code."""
+    provider = (os.getenv("EMAIL_PROVIDER") or "none").strip().lower()
+    if _lead_dry_run(provider):
+        logger.warning("EMAIL_DRY_RUN — admin alert NOT sent.\nTo: %s\nSubject: %s\n\n%s", to_email, subject, text)
+        return True
+    if provider in ("", "none", "disabled"):
+        logger.error("EMAIL_PROVIDER not configured — admin alert (%s) NOT sent", subject)
+        return False
+    sender = os.getenv("EMAIL_FROM", "RP Forge <onboarding@resend.dev>")
+    try:
+        if provider == "resend":
+            return await _send_resend(sender, to_email, subject, None, text=text)
+        if provider == "sendgrid":
+            return await _send_sendgrid(sender, to_email, subject, None, text=text)
+    except Exception:
+        logger.exception("admin alert send failed via %s", provider)
+        return False
+    logger.error("unknown EMAIL_PROVIDER=%r", provider)
+    return False

@@ -1183,7 +1183,8 @@ class ChatCommitPointTest(ChatEndpointBase):
             user = self.db.get(User, self.user_id)
             req = main.ChatSendRequest(action=action, model="standard", **body)
             with mock.patch.object(main, stream, pipeline.events):
-                response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                response = await main.chat_send(self.cid, req, current_user=user, db=self.db,
+                                           adm=main.abuse_guard.Admission(self.db, None, user))
             self.db.close()                      # the request's session; the run writes through its own
             await leave(response, until, how)
             pipeline.release()
@@ -1282,7 +1283,8 @@ class PlanSpendTest(ChatEndpointBase):
                 async def scenario():
                     user = self.db.get(User, self.user_id)
                     req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
-                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db,
+                                           adm=main.abuse_guard.Admission(self.db, None, user))
                     self.db.close()
                     await leave(response, lambda r: text_of(r) != "", how)
                     # Recorded once the response has ended — not whenever the
@@ -1832,15 +1834,16 @@ class PlanStepTest(ChatEndpointBase):
         # The cap was pydantic's own: a 422 whose detail echoed the whole plan,
         # which the page showed as the turn's error and logged to site_events.
         # A revision may be longer than an edit can be (plan_max_tokens).
+        # Since 2026-11-15 the abuse guard's 413 (abuse_config.CAP_PLAN_CHARS).
         self.seed_plan("PLAN v1")
         edit = "PLAN v1\n" + "- a drying rack per station\n" * 600
         self.assertGreater(len(edit), main.MAX_PLAN_CHARS)
         for body in ({"action": "build", "model": "standard", "expected_credits": 1},
                      {"action": "plan", "text": "add a cooldown"}):
             r = self.send(plan=edit, **body)
-            self.assertEqual(r.status_code, 400, r.text[:300])
+            self.assertEqual(r.status_code, 413, r.text[:300])
             detail = r.json()["detail"]
-            self.assertEqual(detail["error"], "plan_too_long")
+            self.assertEqual((detail["error"], detail["field"]), ("input_too_large", "plan"))
             self.assertIn(f"{len(edit.strip()):,} characters", detail["message"])
             self.assertIn(f"{main.MAX_PLAN_CHARS:,}", detail["message"])
             self.assertTrue(detail["message"].endswith("Nothing was charged."))
@@ -2068,7 +2071,8 @@ class PlanOutcomeTest(ChatEndpointBase):
                 async def scenario():
                     user = self.db.get(User, self.user_id)
                     req = main.ChatSendRequest(action="plan", text="drug lab with 3 stations")
-                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db)
+                    response = await main.chat_send(self.cid, req, current_user=user, db=self.db,
+                                           adm=main.abuse_guard.Admission(self.db, None, user))
                     self.db.close()
                     await leave(response, lambda r: text_of(r) != "", how)
                     pause.set()
