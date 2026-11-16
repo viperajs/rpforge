@@ -233,7 +233,7 @@ export default function AbuseTab() {
         <div className="panel-head">
           <h3 id="abuse-spend" className="panel-title">
             Free spend, last 24 hours
-            <Hint text="Real API spend of every run charged 0 credits: plans, failed and cancelled runs. Over the free budget, free features stop (for an account that never paid, paid runs too); a paying account's refunded runs have their own, higher budget." />
+            <Hint text="Real API spend the free budget counts: for an account that never paid, every run charged 0 credits (plans, failed and cancelled runs); for a paying account, its plans only. Over it, plans stop (for an account that never paid, paid runs too); a paying account's failed and cancelled runs are on its refunded budget (Refunded runs)." />
           </h3>
         </div>
         {data.spend.length === 0 ? <div className="panel-empty">No free spend in the last 24 hours.</div> : (

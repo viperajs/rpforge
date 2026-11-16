@@ -710,10 +710,14 @@ class ModelCall(Base):
     runs (a paid stream until its run ends, even after the client left) — or
     "refused", a request the 10-minute window turned away, which the strike
     rule counts. Rate windows and concurrency per user and per IP are read
-    from here, so they hold across restarts, workers and instances. A row with
-    no `ended_at` stops counting as running after main.RUN_MAX_SECONDS plus a
-    margin (a process that died mid-run). Deleted after
-    retention.MODEL_CALL_RETENTION. Brand-new table — created by create_all."""
+    from here, so they hold across restarts (an account's own across workers
+    and instances too: abuse_guard locks its row for each admission). While a
+    call runs, its process sets `seen_at` every abuse_guard.HEARTBEAT_SECONDS;
+    a row with no `ended_at` that it stopped setting for
+    abuse_guard.SILENT_AFTER — the process died mid-run — no longer counts as
+    running, nor any after main.RUN_MAX_SECONDS plus a margin. Deleted after
+    retention.MODEL_CALL_RETENTION. New table — created by create_all;
+    `seen_at` came later (_migrate_abuse_guard)."""
     __tablename__ = "model_calls"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -724,6 +728,7 @@ class ModelCall(Base):
     status = Column(String, nullable=False, default="admitted")  # admitted | refused
     started_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     ended_at = Column(DateTime, nullable=True)
+    seen_at = Column(DateTime, nullable=True)              # the running call's last heartbeat
 
 
 class AbuseStrike(Base):
@@ -787,11 +792,16 @@ def _migrate_abuse_guard(target_engine):
     """Additive migration (2026-11-15): the multi-account flag on a
     pre-existing users table (`signup_flagged_at`, `signup_flag_reason`), each
     only if absent; existing accounts read NULL, never flagged. The guard's
-    own tables are new and come from create_all."""
+    own tables are new and come from create_all; `model_calls.seen_at` (the
+    heartbeat) is added to one created before it."""
     from sqlalchemy import inspect, text
 
     inspector = inspect(target_engine)
-    if "users" not in inspector.get_table_names():
+    tables = inspector.get_table_names()
+    if "model_calls" in tables and "seen_at" not in [c["name"] for c in inspector.get_columns("model_calls")]:
+        with target_engine.begin() as conn:
+            conn.execute(text("ALTER TABLE model_calls ADD COLUMN seen_at TIMESTAMP"))
+    if "users" not in tables:
         return
     columns = [c["name"] for c in inspector.get_columns("users")]
     with target_engine.begin() as conn:

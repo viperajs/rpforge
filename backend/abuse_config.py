@@ -90,7 +90,7 @@ CAP_CHAT_HISTORY_CHARS = Setting("CAP_CHAT_HISTORY_CHARS", 30000, minimum=1000, 
 CAP_SCREENSHOT_BYTES = Setting("CAP_SCREENSHOT_BYTES", image_upload.MAX_UPLOAD_BYTES, minimum=100_000,
                                ceiling=image_upload.MAX_UPLOAD_BYTES, doc="One screenshot upload (bytes)")
 
-# What each capped input is called in a 413 and in /limits.
+# What each capped input is called in a 413 (the screenshot cap is upload_image's own 413).
 FIELD_CAPS = {
     "message": CAP_MESSAGE_CHARS,
     "plan": CAP_PLAN_CHARS,
@@ -101,7 +101,6 @@ FIELD_CAPS = {
     "ui_instruction": CAP_UI_INSTRUCTION_CHARS,
     "ui_instructions": CAP_UI_INSTRUCTIONS_CHARS,
     "chat_history": CAP_CHAT_HISTORY_CHARS,
-    "screenshot": CAP_SCREENSHOT_BYTES,
 }
 
 # ── 2. Budgets (rolling 24 hours, euros of real API spend) ───────────────────

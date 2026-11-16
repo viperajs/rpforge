@@ -29,7 +29,7 @@ from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
-    CreditHold, SessionLocal, get_db, create_tables,
+    CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, SessionLocal, get_db, create_tables,
 )
 import abuse_config
 import abuse_guard
@@ -96,9 +96,8 @@ from email_sender import send_verification_email, send_password_reset_email, sen
 import email_sender
 from model_tiers import (
     TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
-    tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, FIX_ERROR_MAX_CHARS,
-    FIX_NOTE_MAX_CHARS, UI_TIER, UI_INSTRUCTION_MAX_CHARS, ui_job_credits, ui_model,
-    UI_EDIT_MAX_PINS, UI_EDIT_INSTRUCTIONS_MAX_CHARS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
+    tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
+    UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -539,6 +538,7 @@ async def model_admission(request: Request, current_user: User = Depends(require
     there, or gives it back when the route refused it with a 4xx; a paid
     stream ends it with its run instead (_sse_response)."""
     adm = abuse_guard.Admission(db, request, current_user)
+    adm.beats = True  # this dependency always ends the call, so its heartbeat stops
     try:
         yield adm
     except HTTPException as e:
@@ -691,8 +691,12 @@ class FromPromptRequest(BaseModel):
     context: Context = {}
 
 class ExpandPromptRequest(BaseModel):
-    idea: str = Field(max_length=UNCAPPED)  # CAP_MESSAGE_CHARS
+    idea: str = Field(max_length=UNCAPPED)  # EXPAND_IDEA_MAX_CHARS, in the route
     framework: Framework = "QBCore"
+
+# The legacy Prompt Builder's idea: 4,000 characters before the guard, and the
+# guard never widens an input (CAP_MESSAGE_CHARS, 6,000, holds it only lower).
+EXPAND_IDEA_MAX_CHARS = 4000
 
 # An edited plan sent back with a build (~4k tokens). A revision of it gets
 # room to re-write it in full (ai_generator.plan_max_tokens, at most
@@ -2583,7 +2587,7 @@ async def gen_expand_prompt(
     so it follows the standard rule — 1 credit on success, none on failure."""
     _legacy_gone()
     idea = req.idea.strip()
-    adm.check_inputs("legacy:expand_prompt", {"message": len(idea)})
+    adm.check_inputs("legacy:expand_prompt", {"message": len(idea)}, caps={"message": EXPAND_IDEA_MAX_CHARS})
     if len(idea) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
     adm.admit("legacy:expand_prompt", "paid")
@@ -3615,10 +3619,12 @@ async def upload_image(
     cap = abuse_config.CAP_SCREENSHOT_BYTES.value
     if len(data) > cap and cap < image_upload.MAX_UPLOAD_BYTES:
         # The env lowered the cap under image_upload's own (which says it
-        # itself): a 413 in the same words.
+        # itself): a 413 in the same words. The size is rounded up and the cap
+        # down, so a size over the cap never reads as the cap.
+        size_tenths, cap_tenths = -(-len(data) * 10 // (1024 * 1024)), cap * 10 // (1024 * 1024)
         raise HTTPException(status_code=413, detail={
-            "error": "bad_image", "message": (f"That image is {len(data) / 1024 / 1024:.1f} MB — a screenshot can "
-                                              f"be up to {cap / 1024 / 1024:.1f} MB.")})
+            "error": "bad_image", "message": (f"That image is {size_tenths / 10:.1f} MB — a screenshot can "
+                                              f"be up to {cap_tenths / 10:.1f} MB.")})
     image_store.purge_expired(db)
     try:
         image = await _process_image_upload(data)
@@ -7102,6 +7108,10 @@ async def admin_delete_user(
     # An admin's authenticator and sessions go with the account.
     db.query(AdminMfa).filter(AdminMfa.user_id == user_id).delete(synchronize_session=False)
     db.query(AdminSession).filter(AdminSession.user_id == user_id).delete(synchronize_session=False)
+    # The abuse guard's records of the account: on SQLite the next signup takes
+    # the same id, and had inherited this one's ban, strikes and calls.
+    for model in (ModelCall, AbuseStrike, AccountSuspension, AbuseAlert):
+        db.query(model).filter(model.user_id == user_id).delete(synchronize_session=False)
     email = user.email
     db.delete(user)
     _log_admin_action(db, request, current_admin.id, "delete_user", target_user_id=user_id, reason=reason)

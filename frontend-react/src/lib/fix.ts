@@ -185,7 +185,9 @@ export const utf8Length = (text: string) => new TextEncoder().encode(text).lengt
 export const sizeText = (n: number) => (n >= 1000 ? `${Math.ceil(n / 1000)} KB` : `${n} B`);
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 
-function checkSize(files: FixFile[]): number {
+/** `maxCodeBytes`: the cap in force (GET /limits fix_code_bytes) — the env can lower it under
+ * FIX_MAX_CODE_BYTES, and past twice it the server records a strike. */
+function checkSize(files: FixFile[], maxCodeBytes: number = FIX_MAX_CODE_BYTES): number {
   const seen = new Set<string>();
   for (const f of files) {
     if (seen.has(f.name.toLowerCase())) throw new FixInputError(`${f.name} is in the resource twice.`, 'duplicate');
@@ -197,10 +199,10 @@ function checkSize(files: FixFile[]): number {
   }
   const sizes = files.map((f) => ({ name: f.name, size: utf8Length(f.content) }));
   const total = sizes.reduce((sum, f) => sum + f.size, 0);
-  if (total > FIX_MAX_CODE_BYTES) {
+  if (total > maxCodeBytes) {
     const biggest = [...sizes].sort((a, b) => b.size - a.size).slice(0, 3).map((f) => `${f.name} (${sizeText(f.size)})`);
     throw new FixInputError(
-      `This resource has ${sizeText(total)} of code. Fix takes up to ${sizeText(FIX_MAX_CODE_BYTES)} — leave out files that `
+      `This resource has ${sizeText(total)} of code. Fix takes up to ${sizeText(maxCodeBytes)} — leave out files that `
       + `have nothing to do with the error and try again. Biggest: ${biggest.join(', ')}.`, 'too_large');
   }
   return total;
@@ -214,7 +216,8 @@ const sortFiles = (files: FixFile[]) => files.sort((a, b) => {
 
 /** Read a resource zip for Fix my script. Throws FixInputError for a zip over
  * 20 MB, Asset Escrow, compiled Lua, no code, or code over 250 KB. */
-export async function readFixZip(zipFile: Blob, label: string): Promise<FixSource> {
+export async function readFixZip(zipFile: Blob, label: string, maxCodeBytes: number = FIX_MAX_CODE_BYTES):
+  Promise<FixSource> {
   if (zipFile.size > FIX_MAX_ZIP_BYTES) {
     throw new FixInputError(`That zip is ${mb(zipFile.size)}. Fix takes zips up to 20 MB — leave out stream/ and `
       + 'other assets; only the code is needed.', 'zip_too_large');
@@ -262,7 +265,7 @@ export async function readFixZip(zipFile: Blob, label: string): Promise<FixSourc
     throw new FixInputError('No code files in that zip — Fix needs the .lua, .js, .html, .css and .json files.',
       'no_files');
   }
-  const codeBytes = checkSize(files);
+  const codeBytes = checkSize(files, maxCodeBytes);
   return { kind: 'zip', label, files: sortFiles(files), otherFiles: otherFiles.sort(), codeBytes,
     rootPrefix: prefix, zip: zipFile };
 }
@@ -274,7 +277,7 @@ const ERROR_FILE_RE = /(@|nui:\/\/)?([A-Za-z0-9_\-./[\]]+\.(?:lua|js|html?|css|j
 
 /** Pasted code: '=== path ===' blocks (a whole resource), or one file — named
  * after the file the console error points at, else script.lua. */
-export function parsePastedFiles(text: string, errorText = ''): FixSource {
+export function parsePastedFiles(text: string, errorText = '', maxCodeBytes: number = FIX_MAX_CODE_BYTES): FixSource {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const files: FixFile[] = [];
   let current: { name: string; body: string[] } | null = null;
@@ -309,7 +312,7 @@ export function parsePastedFiles(text: string, errorText = ''): FixSource {
     }
   }
   if (!files.length) throw new FixInputError('Paste the code first.', 'no_files');
-  const codeBytes = checkSize(files);
+  const codeBytes = checkSize(files, maxCodeBytes);
   return { kind: 'paste', label: 'Pasted code', files: sortFiles(files), otherFiles: [], codeBytes,
     rootPrefix: '', zip: null };
 }

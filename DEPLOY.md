@@ -122,8 +122,11 @@ the restart that saves it. Worth knowing:
 - Blocked accounts and the strikes behind them are in Admin → Abuse
   (`/admin/abuse`): unsuspend, ban and clear strikes ask for a fresh code.
 - The guard's counters (calls per 10 minutes, calls running, strikes, budgets)
-  are in the database, so they hold across deploys and would hold with more
-  workers or instances. The service runs one instance with one uvicorn worker
+  are in the database, so they hold across deploys. With more workers or
+  instances an account's own limits still hold (each admission locks the
+  account's row first), but the per-network ones — calls running and per 10
+  minutes from one IP — could be passed by requests landing on two workers at
+  the same moment. The service runs one instance with one uvicorn worker
   (`render.yaml`: no `--workers`; uvicorn reads `WEB_CONCURRENCY` when it is
   set — keep it unset). The older per-minute request limiters are in memory,
   per process.

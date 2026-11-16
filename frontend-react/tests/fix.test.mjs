@@ -314,3 +314,17 @@ test('without the original zip, the code files and the notes in a folder', async
     changes: [], notes_file: 'RPFORGE_FIX.md' }, 'qb-shop')).arrayBuffer());
   assert.deepEqual(Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort(), ['qb-shop/RPFORGE_FIX.md', 'qb-shop/client.lua']);
 });
+
+test('the code cap from /limits is the one the page holds a fix to, zip or paste', async () => {
+  // The env can lower CAP_FIX_CODE_BYTES under 250 KB; past twice it the server
+  // records a strike, so the page must refuse at the cap in force.
+  const body = 'y'.repeat(120_000);
+  const zip = () => zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': body });
+  assert.ok((await readFixZip(await zip(), 'x.zip')).codeBytes > 120_000);   // under the default 250 KB
+  await assert.rejects(readFixZip(await zip(), 'x.zip', 100_000),
+    (e) => e instanceof FixInputError && e.code === 'too_large' && /Fix takes up to 100 KB/.test(e.message));
+  const paste = `=== fxmanifest.lua ===\n${MANIFEST}\n=== client.lua ===\n${body}\n`;
+  assert.ok(parsePastedFiles(paste, '').codeBytes > 120_000);
+  assert.throws(() => parsePastedFiles(paste, '', 100_000),
+    (e) => e instanceof FixInputError && e.code === 'too_large' && /Fix takes up to 100 KB/.test(e.message));
+});

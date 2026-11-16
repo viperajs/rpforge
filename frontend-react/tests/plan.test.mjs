@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planControls, planEditOverBy, planFrameworkConflict,
+  MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planControls, planEditOverBy, planEditTooLong, planFrameworkConflict,
   planStatusRecheckMs, planTurn, splitPlan, statedFramework,
 } from '../src/lib/plan.ts';
 
@@ -204,4 +204,14 @@ test('an edit over the server\'s cap is caught before it is sent', () => {
   assert.equal(planEditOverBy(`\n ${'x'.repeat(16000)} \n`), 0);    // the server strips it first
   // Counted as the server counts, in code points: an emoji is one there.
   assert.equal(planEditOverBy('\u{1F33F}'.repeat(16000)), 0);
+});
+
+test('planEditTooLong: a plan turn never carries an edit over the cap (twice over is a strike on the server)', () => {
+  assert.equal(planEditTooLong(undefined, 16000), null);
+  assert.equal(planEditTooLong('x'.repeat(16000), 16000), null);
+  assert.equal(planEditTooLong(`  ${'x'.repeat(16000)}\n`, 16000), null);  // counted trimmed, as the server does
+  const why = planEditTooLong('x'.repeat(33000), 16000);
+  assert.match(why, /33,000 characters/);
+  assert.match(why, /16,000/);
+  assert.equal(planEditTooLong('x'.repeat(5000), 4000) === null, false);   // the cap in force, not the default
 });

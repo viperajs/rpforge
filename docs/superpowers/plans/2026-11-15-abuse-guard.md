@@ -107,3 +107,18 @@
 
 - [ ] Read the owner's report; set `CAP_MESSAGE_CHARS`, `CAP_CONVERT_CHARS`, `FREE_CANCELS_PER_DAY` and the legacy 410 decision; full backend + frontend suites, build, `tools/check_claims.py`.
 - [ ] Walk the UI (fake-AI server) and open one tab per change for the owner; PR after approval.
+
+### Audit follow-up (2026-11-16)
+
+The full audit of PR #55 found these, each now with a test that failed first:
+
+- [x] A change typed with Plan on carried the plan card's unsent edit unchecked; over twice `CAP_PLAN_CHARS` it was a strike, and three tries suspended a normal account → `lib/plan.ts` `planEditTooLong`, checked in `ScriptForge.send`.
+- [x] One page lock for every refusal: a paying account's free-budget pause on plans locked its builds, conversions and fixes for up to 24 h → every guard 429 carries `scope` (`free` / `paid` / `all`), the page keeps a refusal per kind (`lib/limits.ts` `GuardState`).
+- [x] A paying account's own failed (refunded) runs counted toward the €0.30 free budget, so one failed RPForge 2.0 build paused its Plan step for a day → `Spend.free_counted`: plans only for a paying account; Admin → Abuse counts the same.
+- [x] A flagged Google signup still got the signup credit: `flag_signup` set the flag unflushed under the app's `autoflush=False` sessions → it flushes; the suite's sessions are made like `models.SessionLocal`.
+- [x] A run killed by a deploy (Render waits 300 s) or an out-of-memory kill held the account's one paid slot for 50 minutes → `model_calls.seen_at` heartbeat every 60 s; silent for 5 minutes = not running.
+- [x] `tools/abuse_usage_report.py`'s percentiles were one rank high when p/100·n is odd (p99 of 100 values was the maximum) → nearest rank; "paying" follows `has_paid`; the free-budget table counts as the guard counts.
+- [x] `admin_delete_user` kept the guard's rows (SQLite reuses the id: a new account inherited a ban) → deleted with the account.
+- [x] The concurrency checks were not atomic across workers while the docs said they were → each admission locks the account's row first (`FOR UPDATE` on Postgres) and never past its refusal; the docs say what holds across workers (an account's own limits) and what doesn't (the per-network ones).
+- [x] The page's Fix and screenshot checks kept fixed caps → they take `/limits`' `fix_code_bytes` and `screenshot_bytes`.
+- [x] Smaller: a lowered screenshot cap's 413 read "2.0 MB — up to 2.0 MB" (size rounded up now, cap down); the legacy Prompt Builder's idea had widened to 6,000 (back to 4,000); Admin → Abuse ran a few queries per row (now the same few for any number); the pasted code was counted on every keystroke in the note (memoised); unused imports, the unused screenshot field cap, the plan type and the KB rounding copied instead of shared.

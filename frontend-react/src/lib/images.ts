@@ -91,11 +91,19 @@ export function pastedFiles(files: File[]): File[] {
     : new File([f], `pasted-${i + 1}.png`, { type: f.type })));
 }
 
-/** Why the shrunk picture still can't be uploaded, or null. */
-export function shrunkProblem(bytes: number): string | null {
-  if (bytes <= MAX_IMAGE_BYTES) return null;
+/** A cap in MB as a refusal says it: a whole number as it is, else one
+ * decimal rounded down, so the cap never reads as more than it is. */
+const capMb = (cap: number) => {
+  const x = cap / 1024 / 1024;
+  return Number.isInteger(x) ? String(x) : (Math.floor(x * 10) / 10).toFixed(1);
+};
+
+/** Why the shrunk picture still can't be uploaded, or null. `cap`: the one in
+ * force (GET /limits screenshot_bytes), which the env can lower under 5 MB. */
+export function shrunkProblem(bytes: number, cap: number = MAX_IMAGE_BYTES): string | null {
+  if (bytes <= cap) return null;
   return `That screenshot is still ${mb(bytes)} MB after shrinking it — it can be up to `
-    + `${MAX_IMAGE_BYTES / 1024 / 1024} MB. Crop it to the UI and try again.`;
+    + `${capMb(cap)} MB. Crop it to the UI and try again.`;
 }
 
 /** The size inside MAX_LONG_SIDE × MAX_LONG_SIDE with the same aspect ratio —
@@ -113,11 +121,11 @@ export interface Encoding { type: 'image/png' | 'image/webp' | 'image/jpeg'; qua
  * and the first within MAX_IMAGE_BYTES wins: a PNG (or GIF) stays a PNG when
  * it fits, then WebP — JPEG where the browser can't write WebP — then both at
  * a lower quality. */
-export function shrinkPlan(source: { type: ImageType; width: number; height: number; size: number }):
-  { width: number; height: number; encodings: Encoding[] } | null {
+export function shrinkPlan(source: { type: ImageType; width: number; height: number; size: number },
+  cap: number = MAX_IMAGE_BYTES): { width: number; height: number; encodings: Encoding[] } | null {
   const size = fitLongSide(source.width, source.height);
   const scaled = size.width !== source.width || size.height !== source.height;
-  if (!scaled && source.size <= MAX_IMAGE_BYTES && source.type !== 'image/gif') return null;
+  if (!scaled && source.size <= cap && source.type !== 'image/gif') return null;
   const lossy: Encoding[] = [
     { type: 'image/webp', quality: 0.9 }, { type: 'image/jpeg', quality: 0.9 },
     { type: 'image/webp', quality: 0.75 }, { type: 'image/jpeg', quality: 0.75 },
