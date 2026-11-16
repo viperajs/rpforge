@@ -51,8 +51,13 @@ Admins skip all of it except the 413 (no strike).
 
 ## State
 
-All shared state is in the database, so it holds across restarts, workers and instances,
-and every test's fresh database starts clean:
+All shared state is in the database, so it holds across restarts and every test's fresh
+database starts clean. Each admission locks the account's row first (`_account_lock`,
+`SELECT … FOR UPDATE` on Postgres) and releases it with its commit or refusal, so an
+account's own limits hold across workers and instances too; the per-network ones (calls
+running and per 10 minutes from one IP) are exact within one process and can be passed by
+requests that land on two workers at the same moment. (Until 2026-11-16 the docs claimed
+every limit held across workers; two paid runs of one account could start together.)
 
 | table | rows |
 |---|---|
@@ -96,6 +101,10 @@ a body over 2 MB is still refused by `BodySizeLimit` before the route.
 The edited plan's 400 `plan_too_long` and the fix note's 400 `fix_note_too_long` become the
 same 413 `input_too_large` (the page never read those codes). Fix code over its cap keeps
 `fix_input`'s own 413, which names the biggest files; the guard only records the strike.
+A screenshot over a lowered `CAP_SCREENSHOT_BYTES` gets `upload_image`'s own 413, its size
+rounded up and the cap down, so a size over the cap never reads as the cap. The legacy
+Prompt Builder's idea keeps the 4,000 characters it had (`EXPAND_IDEA_MAX_CHARS`, passed to
+`check_inputs` as `caps`): the guard holds an input lower, never higher, than before.
 
 ## 2. Budgets (24 hours, rolling)
 
@@ -170,7 +179,10 @@ tests' sessions autoflushed; they are made like `models.SessionLocal` now).
 
 `GET /admin/abuse` (strikes, suspensions, flagged accounts, per-user free / refunded spend,
 the alerts, the settings) and `POST /admin/abuse/users/{id}/unsuspend | ban | clear-strikes`
-(re-auth, `admin_actions`). The Admin panel's Abuse tab, also at `/admin/abuse`.
+(re-auth, `admin_actions`). The Admin panel's Abuse tab, also at `/admin/abuse`; it costs
+the same few queries however many accounts it lists. Deleting an account
+(`DELETE /admin/users/{id}`) deletes its calls, strikes, suspensions and alerts: SQLite
+gives the next signup the same id, which had inherited the deleted account's ban.
 
 ## 7. Frontend
 
@@ -182,7 +194,10 @@ card's Generate) or both — and leaves the rest open (`GuardState`, `withRefusa
 `guardFor`); a 403 disables both and shows the message with the contact link. A change
 typed with Plan on never carries the plan card's unsent edit when that edit is over
 `CAP_PLAN_CHARS` (`planEditTooLong`): twice over is a strike, and the composer had sent it
-unchecked — three tries suspended a normal account.
+unchecked — three tries suspended a normal account. Fix's code and screenshots are held to
+the caps in force as well (`/limits` `fix_code_bytes` and `screenshot_bytes` reach
+`lib/fix.ts` `readFixZip`/`parsePastedFiles` and `lib/images.ts` `shrinkPlan`/`shrunkProblem`):
+they had kept fixed 250 KB and 5 MB, so a cap lowered on the server made a normal fix a strike.
 
 ## 8. Legacy endpoints
 
@@ -194,8 +209,10 @@ guarded (`RETIRE_LEGACY_IN_PRODUCTION = False`); `LEGACY_API=off` retires them a
 ## 9. Production
 
 `render.yaml`: one Starter instance, `uvicorn main:app` without `--workers` (one worker
-unless `WEB_CONCURRENCY` is set). The guard's state is in the database, so it would hold
-with more workers or instances too; the old per-minute limiters stay in memory, per process.
+unless `WEB_CONCURRENCY` is set). The guard's state is in the database and an account's
+admissions are serialized by its row lock, so its own limits would hold with more workers or
+instances; the per-network limits would be approximate there, and the old per-minute
+limiters stay in memory, per process.
 
 ## Tests
 

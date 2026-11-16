@@ -19,7 +19,9 @@ Every model endpoint gets an `Admission` from main.model_admission:
 Suspension is checked earlier, in main.require_verified (active_block).
 Admins skip everything but the 413. All state is in the database (models:
 ModelCall, AbuseStrike, AccountSuspension, AbuseAlert), so it holds across
-restarts, workers and instances.
+restarts. An admission locks the account's row first (_account_lock), so an
+account's own limits hold across workers and instances on Postgres too; the
+per-network ones are exact within one process only.
 """
 from __future__ import annotations
 
@@ -32,11 +34,13 @@ from math import ceil
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 import abuse_config as cfg
 import email_sender
+import fix_input
+from chat_store import PLAN_GENERATION_TYPE
 from admin_metrics import USD_TO_EUR
 from model_tiers import usage_cost_usd
 from models import AbuseAlert, AbuseStrike, AccountSuspension, AdminAction, Generation, ModelCall, Purchase, User
@@ -44,8 +48,9 @@ from security import client_ip
 
 logger = logging.getLogger("rpforge.abuse")
 
-PLAN_TYPE = "chat_plan"          # chat_store.PLAN_GENERATION_TYPE: the free Plan step
-CANCELLED = "cancelled"          # main._CANCELLED_FAILURE's category
+PLAN_TYPE = PLAN_GENERATION_TYPE  # the free Plan step's generations
+# main._CANCELLED_FAILURE's category (main can't be imported here; a test keeps them equal).
+CANCELLED = "cancelled"
 # A running call says it is alive every HEARTBEAT_SECONDS (`seen_at`), from
 # the process that runs it; one not heard from for SILENT_AFTER died with its
 # process (a deploy's SIGKILL, an out-of-memory kill) and stops counting as
@@ -180,6 +185,20 @@ def has_paid(db: Session, user: User) -> bool:
     return db.query(AdminAction.id).filter(
         AdminAction.target_user_id == user.id, AdminAction.action == "add_credits",
         AdminAction.amount > 0).first() is not None
+
+
+def paid_accounts(db: Session, user_ids: list, users: dict) -> set:
+    """has_paid for many accounts at once (Admin → Abuse): the ids in
+    `users` that paid, had a trial or got credits from an admin."""
+    ids = [uid for uid in user_ids if uid in users]
+    if not ids:
+        return set()
+    paid = {uid for uid in ids if users[uid].trial_granted_at is not None}
+    paid |= {uid for (uid,) in db.query(Purchase.user_id).filter(Purchase.user_id.in_(ids),
+                                                                 Purchase.payment_status == "paid").distinct()}
+    paid |= {uid for (uid,) in db.query(AdminAction.target_user_id).filter(
+        AdminAction.target_user_id.in_(ids), AdminAction.action == "add_credits", AdminAction.amount > 0).distinct()}
+    return paid
 
 
 # ── Suspensions ──────────────────────────────────────────────────────────────
@@ -427,8 +446,7 @@ async def _beat(bind, call_id: int, stopped: list, started: datetime) -> None:
 
 # ── Messages ─────────────────────────────────────────────────────────────────
 
-def _kb(n: int) -> str:
-    return f"{-(-n // 1000):,} KB"
+_kb = fix_input._kb  # rounded up, as every refusal's size is
 
 
 def too_large_detail(field_name: str, size: int, cap: int) -> dict:
@@ -451,8 +469,6 @@ def too_large_detail(field_name: str, size: int, cap: int) -> dict:
         text = f"The instructions are {size:,} characters in all — keep them under {cap:,}."
     elif field_name == "chat_history":
         text = f"The conversation is {size:,} characters — at most {cap:,} can be sent."
-    elif field_name == "screenshot":
-        text = f"This screenshot is {_kb(size)} — the limit is {_kb(cap)}."
     else:
         text = f"Your message is {size:,} characters — the limit is {cap:,}. Shorten it and send it again."
     return {"error": "input_too_large", "field": field_name, "size": size, "limit": cap,
@@ -471,6 +487,14 @@ def _again(retry_at: Optional[datetime], now: datetime) -> str:
 
 
 # ── Admission ────────────────────────────────────────────────────────────────
+
+def _account_lock(user_id: int):
+    """The account's row, locked until the transaction ends (SELECT … FOR
+    UPDATE on Postgres). SQLite has no row locks and SQLAlchemy leaves the
+    clause out there; it runs in one process, whose event loop already admits
+    one call at a time (admit has no await)."""
+    return select(User.id).where(User.id == user_id).with_for_update()
+
 
 class Admission:
     """One request to a model endpoint (main.model_admission builds it)."""
@@ -492,16 +516,20 @@ class Admission:
         self._stopped: list = []  # set once the call has ended here: its beat stops
 
     # 1 ── input caps
-    def check_inputs(self, endpoint: str, sizes: dict, own_413=()) -> None:
+    def check_inputs(self, endpoint: str, sizes: dict, own_413=(), caps: Optional[dict] = None) -> None:
         """`sizes`: {abuse_config.FIELD_CAPS key: size}. Over a cap → 413 (the
         fields in `own_413` get the endpoint's own 413 instead, which says
         more); the input furthest over, beyond STRIKE_OVERSIZE_FACTOR × its
-        cap, is a strike. Admins get the 413 without the strike."""
+        cap, is a strike. Admins get the 413 without the strike. `caps` holds
+        a field to less than its cap on this endpoint (never more): the legacy
+        Prompt Builder's idea keeps the 4,000 characters it had."""
         worst = over = None
         for name, size in sizes.items():
             if not size:
                 continue
             cap = cfg.FIELD_CAPS[name].value
+            if caps and name in caps:
+                cap = min(cap, caps[name])
             if size <= cap:
                 continue
             ratio = size / cap
@@ -523,10 +551,34 @@ class Admission:
         `kind` "free" (the Plan step, free tools) or "paid" (a run that holds
         credits). Commits. Every 429 says in `scope` which requests it stops
         until its `retry_after`: "free" (plans), "paid" (the runs that hold
-        credits) or "all" — so the page keeps open what still works."""
+        credits) or "all" — so the page keeps open what still works.
+
+        The account's row is locked first (_account_lock), so on Postgres its
+        admissions run one at a time across workers and instances: two at the
+        same moment can't both see nothing running and both start. The lock
+        ends with this call, whatever its outcome."""
         if self.exempt:
             return
-        db, user, now = self.db, self.user, utcnow()
+        now = utcnow()
+        self.db.execute(_account_lock(self.user.id))
+        try:
+            self._admit(endpoint, kind, now)
+        except BaseException:
+            # Never keep the account locked past this call: the request's
+            # session lives on until its response has been sent, and in this
+            # process the event loop — which runs every request's database
+            # calls — would wait on that lock.
+            try:
+                self.db.rollback()
+            except Exception:
+                logger.exception("abuse admission: rollback failed")
+            raise
+        if self.beats:
+            self._start_beat(now)
+
+    def _admit(self, endpoint: str, kind: str, now: datetime) -> None:
+        """admit's checks and the call's row, with the account locked."""
+        db, user = self.db, self.user
         sp = spend(db, user.id, now)
         paying = has_paid(db, user)
         free_budget = cfg.FREE_DAILY_BUDGET_EUR.value
@@ -595,8 +647,6 @@ class Admission:
         db.add(row)
         db.commit()
         self.call_id = row.id
-        if self.beats:
-            self._start_beat(now)
 
     def _refused(self, endpoint: str, kind: str, now: datetime) -> None:
         """Log a request the window turned away; every STRIKE_RATE_LIMITED-th
@@ -770,16 +820,23 @@ def admin_view(db: Session, now: datetime) -> dict:
            | {a.user_id for a in alerts} | {uid for uid, _ in top})
     users = {u.id: u for u in db.query(User).filter(User.id.in_(ids)).all()} if ids else {}
     email = lambda uid: users[uid].email if uid in users else None  # noqa: E731
-
-    def blocked(uid: int) -> Optional[str]:
-        row = active_block(db, uid, now)
-        return row.status if row else None
+    # One query each for every account on the page (they had been a few per row).
+    block_of: dict = {}
+    if ids:
+        for uid, status in (db.query(AccountSuspension.user_id, AccountSuspension.status)
+                            .filter(AccountSuspension.user_id.in_(ids), in_force)
+                            .order_by(AccountSuspension.id.desc()).all()):
+            block_of.setdefault(uid, status)  # the newest in force, as active_block reads it
+    blocked = block_of.get
+    paid_ids = paid_accounts(db, [uid for uid, _ in top], users)
+    flagged_ips = {u.signup_ip for u in flagged if u.signup_ip}
+    accounts_from_ip = dict(db.query(User.signup_ip, func.count(User.id)).filter(User.signup_ip.in_(flagged_ips))
+                            .group_by(User.signup_ip).all()) if flagged_ips else {}
 
     free_budget, refunded_budget = cfg.FREE_DAILY_BUDGET_EUR.value, cfg.REFUNDED_DAILY_BUDGET_EUR.value
     spend_rows = []
     for uid, u in top:
-        user = users.get(uid)
-        paid = has_paid(db, user) if user is not None else False
+        paid = uid in paid_ids
         # What the free budget counts, as admit counts it (Spend.free_counted).
         free_eur = u["plans_eur"] if paid else u["free_eur"]
         spend_rows.append({
@@ -815,7 +872,7 @@ def admin_view(db: Session, now: datetime) -> dict:
                      "created_at": _row_time(u.created_at), "flagged_at": _row_time(u.signup_flagged_at),
                      "reason": u.signup_flag_reason, "email_verified": bool(u.email_verified),
                      "credits": u.credits or 0,
-                     "accounts_from_ip": db.query(User.id).filter(User.signup_ip == u.signup_ip).count(),
+                     "accounts_from_ip": accounts_from_ip.get(u.signup_ip, 0),
                      "blocked": blocked(u.id)} for u in flagged],
         "spend": spend_rows,
         "alerts": [{"id": a.id, "user_id": a.user_id, "email": email(a.user_id), "kind": a.kind,

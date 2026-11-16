@@ -198,3 +198,15 @@ test("the build's SCREENSHOT NAMES line never shows in the live tail", () => {
   assert.equal(withoutScreenshotNames('local Shop = {}\nlocal S'), 'local Shop = {}\nlocal S');
   assert.equal(withoutScreenshotNames('print("SCREENSHOT NAMES: x")\n'), 'print("SCREENSHOT NAMES: x")\n');
 });
+
+test('the screenshot cap from /limits is the one the page shrinks to', () => {
+  // The env can lower CAP_SCREENSHOT_BYTES under 5 MB: a 3 MB screenshot that
+  // fits the default had gone up as it was and been refused by the server.
+  const lowered = 2 * MB;
+  assert.equal(shrunkProblem(3 * MB), null);
+  assert.match(shrunkProblem(3 * MB, lowered), /can be up to 2 MB/);
+  assert.match(shrunkProblem(3 * MB, 3_000_000), /can be up to 2\.8 MB/);   // never rounded up to more than it is
+  const shot = { type: 'image/jpeg', width: 1568, height: 1176, size: 3 * MB };
+  assert.equal(shrinkPlan(shot), null);                       // fits 5 MB: sent as it is
+  assert.notEqual(shrinkPlan(shot, lowered), null);           // re-encoded to fit 2 MB
+});

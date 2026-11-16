@@ -710,7 +710,8 @@ class ModelCall(Base):
     runs (a paid stream until its run ends, even after the client left) — or
     "refused", a request the 10-minute window turned away, which the strike
     rule counts. Rate windows and concurrency per user and per IP are read
-    from here, so they hold across restarts, workers and instances. While a
+    from here, so they hold across restarts (an account's own across workers
+    and instances too: abuse_guard locks its row for each admission). While a
     call runs, its process sets `seen_at` every abuse_guard.HEARTBEAT_SECONDS;
     a row with no `ended_at` that it stopped setting for
     abuse_guard.SILENT_AFTER — the process died mid-run — no longer counts as

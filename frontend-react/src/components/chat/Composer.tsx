@@ -168,11 +168,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const cost = p.tiers?.[p.tier]?.credits ?? null;
   const planning = building && p.planOn;
 
+  // The server's input caps in force (GET /limits; the env can lower them).
+  const limits = useLimits();
   // Fix: the pasted code is read as you type; a zip once, when attached.
   const pasted = useMemo<FixSource | FixInputError | null>(() => {
     if (!fixPasting || !fixPaste.trim()) return null;
-    try { return parsePastedFiles(fixPaste, errorText); } catch (e) { return e as FixInputError; }
-  }, [fixPasting, fixPaste, errorText]);
+    try { return parsePastedFiles(fixPaste, errorText, limits.fix_code_bytes); } catch (e) { return e as FixInputError; }
+  }, [fixPasting, fixPaste, errorText, limits.fix_code_bytes]);
   const fixSource: FixSource | null = fixZip ?? (pasted && !(pasted instanceof FixInputError) ? pasted : null);
   const fixProblem = pasted instanceof FixInputError ? pasted.message : null;
   const fixTiers = SCRIPT_TIERS.filter((k) => p.tiers?.[k]?.fix?.length);
@@ -198,11 +200,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
   // The server's input caps (GET /limits): a counter near and over each, and
   // no send while one is over — the server would answer 413 anyway.
-  const limits = useLimits();
   const textCap = converting || fixing ? limits.note_chars : limits.message_chars;
   const textCount = charCount(p.text);
   const textOver = overBy(textCount, textCap) > 0;
-  const codeCount = converting && pasting ? charCount(code ?? '') : 0;
+  // Counted once per change of the code, not on every keystroke in the note:
+  // a pasted resource can be 250,000 characters.
+  const codeCount = useMemo(() => (converting && pasting ? charCount(code ?? '') : 0), [converting, pasting, code]);
   const codeOver = overBy(codeCount, limits.convert_chars) > 0;
   const errorCount = fixing ? charCount(errorText) : 0;
   const errorOver = overBy(errorCount, limits.fix_error_chars) > 0;
@@ -330,7 +333,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     if (!file.name.toLowerCase().endsWith('.zip')) { show('Attach the resource as a .zip.', 'error'); return; }
     setReading(true);
     try {
-      setFixZip(await readFixZip(file, file.name));
+      setFixZip(await readFixZip(file, file.name, limits.fix_code_bytes));
       setFixPasting(false);
     } catch (e) {
       const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
@@ -368,7 +371,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
       const problem = screenshotProblem(file, head);
       if (problem) { refuse(problem); return; }
-      ready = await readyScreenshot(file, sniffImageType(head)!);
+      ready = await readyScreenshot(file, sniffImageType(head)!, limits.screenshot_bytes);
     } catch (e) {
       refuse(e instanceof ScreenshotError ? e.message : "Couldn't read that image.");
       return;
@@ -760,7 +763,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         <p className="chat-hint">
           Fix repairs your own resource from its console error. Only the code (.lua, .js, .html, .css, .json) is sent;
           stream files, images and sounds stay in your zip and come back exactly as they were. Zips up to 20 MB,
-          code up to 250 KB. Asset Escrow (encrypted) resources can't be fixed.
+          code up to {sizeText(limits.fix_code_bytes)}. Asset Escrow (encrypted) resources can't be fixed.
         </p>
       )}
       {fixing && fixSource && !errorOk && <p className="chat-warning">Paste the console error — it's what the fix starts from.</p>}

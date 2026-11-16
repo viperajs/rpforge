@@ -318,6 +318,13 @@ class ConfigTest(unittest.TestCase):
     def test_run_ttl_outlives_the_run_ceiling(self):
         self.assertGreaterEqual(abuse_guard.RUN_TTL.total_seconds(), main.RUN_MAX_SECONDS + 300)
 
+    def test_the_budgets_know_plans_and_cancels_by_their_real_names(self):
+        # Renamed in chat_store or main, the budgets would quietly stop
+        # recognising plans or cancelled runs.
+        import chat_store
+        self.assertEqual(abuse_guard.PLAN_TYPE, chat_store.PLAN_GENERATION_TYPE)
+        self.assertTrue(main._CANCELLED_FAILURE.startswith(abuse_guard.CANCELLED + ":"))
+
     def test_contact_address(self):
         self.assertEqual(cfg.contact_address("mailto:a@b.co"), "a@b.co")
         self.assertEqual(cfg.contact_address("https://x.y/help"), "https://x.y/help")
@@ -452,6 +459,58 @@ class InputCapsTest(GuardBase):
             self.assertEqual(r.status_code, 413)
         self.assertEqual(self.strikes(), [])
         self.assertEqual(self.blocks(), [])
+
+    def test_the_legacy_prompt_builder_keeps_its_4000_character_idea(self):
+        # Its idea was 4,000 characters at most before the guard; the guard's
+        # message cap (6,000) must not widen it.
+        r = self.client.post("/generate/expand-prompt", json={"idea": "i" * 4001})
+        self.assertEqual(r.status_code, 413, r.text)
+        self.assertEqual((r.json()["detail"]["field"], r.json()["detail"]["limit"]), ("message", 4000))
+        self.assertEqual(self.strikes(), [])
+        self.client.post("/generate/expand-prompt", json={"idea": "i" * 8001})  # twice its own cap
+        self.assertEqual([s.limit_value for s in self.strikes()], [4000])
+        self.assert_nothing_ran()
+
+    def test_a_lowered_screenshot_cap_never_reads_as_the_size(self):
+        # 2 MB + 1 byte had read "That image is 2.0 MB — a screenshot can be up to 2.0 MB."
+        with mock.patch.dict(os.environ, {"CAP_SCREENSHOT_BYTES": str(2 * 1024 * 1024)}):
+            r = self.client.post("/uploads/images",
+                                 files={"file": ("shot.png", b"\x89PNG" + b"0" * (2 * 1024 * 1024 - 3), "image/png")})
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"]["message"], "That image is 2.1 MB — a screenshot can be up to 2.0 MB.")
+
+
+class AdmissionLockTest(GuardBase):
+    """Admissions of one account are serialized across workers and instances:
+    the account's row is locked first (Postgres; SQLite has no row locks and
+    runs one process, whose event loop admits one call at a time), and the
+    lock never outlives the admission."""
+
+    def test_the_account_is_locked_on_postgres_before_anything_is_counted(self):
+        from sqlalchemy import event
+        from sqlalchemy.dialects import postgresql
+        self.assertIn("FOR UPDATE", str(abuse_guard._account_lock(7).compile(dialect=postgresql.dialect())))
+        statements = []
+        engine = self.db.get_bind()
+        record = lambda conn, cursor, statement, *a: statements.append(statement)  # noqa: E731
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            abuse_guard.Admission(self.db, None, self.db.get(User, self.uid)).admit("chat:build", "paid")
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        first = statements[0].lower()
+        self.assertTrue(first.startswith("select users.id") and "from users" in first, statements[:2])
+
+    def test_a_refused_admission_ends_its_transaction(self):
+        # A 429 is sent before the request's session closes; on Postgres the
+        # account's row stayed locked meanwhile, and this process's event loop
+        # (which runs every request's database calls) could wait on it.
+        running_call(self.db, self.uid, kind="paid")
+        adm = abuse_guard.Admission(self.db, None, self.db.get(User, self.uid))
+        with self.assertRaises(main.HTTPException) as refused:
+            adm.admit("chat:build", "paid")
+        self.assertEqual(refused.exception.detail["error"], "one_at_a_time")
+        self.assertFalse(self.db.in_transaction())
 
 
 # ── 4. strikes and suspension ───────────────────────────────────────────────
@@ -1064,6 +1123,56 @@ class AdminAbuseTest(GuardBase):
     def test_non_admins_are_refused(self):
         self.current = self.target_id
         self.assertEqual(self.client.get("/admin/abuse").status_code, 403)
+
+    def test_deleting_an_account_deletes_its_guard_records(self):
+        now = datetime.utcnow()
+        self.assertEqual(self.client.post(f"/admin/abuse/users/{self.target_id}/ban",
+                                          json={"reason": "abuse"}).status_code, 200)
+        self.db.add(ModelCall(user_id=self.target_id, ip="192.0.2.1", endpoint="chat:build", kind="paid",
+                              status="admitted", started_at=now, ended_at=now))
+        self.db.add(AbuseStrike(user_id=self.target_id, ip="192.0.2.1", endpoint="chat:build",
+                                reason="oversized_input", created_at=now))
+        self.db.add(AbuseAlert(user_id=self.target_id, kind="suspended", detail="account suspended"))
+        self.db.commit()
+        self.assertEqual(self.client.delete(f"/admin/users/{self.target_id}").status_code, 200)
+        self.db.expire_all()
+        for model in (ModelCall, AbuseStrike, AccountSuspension, AbuseAlert):
+            self.assertEqual(self.db.query(model).filter(model.user_id == self.target_id).count(), 0, model.__name__)
+
+    def test_a_new_account_never_inherits_a_deleted_accounts_ban(self):
+        last = add_user(self.db, email="last@test.io").id           # the newest account: the highest id
+        self.client.post(f"/admin/abuse/users/{last}/ban", json={"reason": "abuse"})
+        self.assertEqual(self.client.delete(f"/admin/users/{last}").status_code, 200)
+        newcomer = add_user(self.db, email="newcomer@test.io")
+        self.assertEqual(newcomer.id, last)                          # SQLite gives the next one the same id
+        self.current = newcomer.id
+        self.assertEqual(self.plan().status_code, 200)
+
+    def test_the_page_costs_the_same_few_queries_however_many_accounts_it_lists(self):
+        from sqlalchemy import event
+
+        def queries_for(n):
+            for i in range(n):
+                uid = add_user(self.db, email=f"many{n}-{i}@test.io", ip=f"198.51.100.{i}").id
+                pay(self.db, uid)
+                add_gen(self.db, uid, "script", eur=0.1, failure="truncated: cut off")
+                self.db.get(User, uid).signup_flagged_at = datetime.utcnow()
+                self.db.add(AccountSuspension(user_id=uid, status="suspended", created_at=datetime.utcnow(),
+                                              ends_at=datetime.utcnow() + timedelta(hours=1)))
+            self.db.commit()
+            count = [0]
+            engine = self.db.get_bind()
+
+            def bump(*a):
+                count[0] += 1
+            event.listen(engine, "before_cursor_execute", bump)
+            try:
+                abuse_guard.admin_view(self.db, datetime.utcnow())
+            finally:
+                event.remove(engine, "before_cursor_execute", bump)
+            return count[0]
+        few, many = queries_for(3), queries_for(15)
+        self.assertEqual(few, many)
 
     def test_unsuspend_ban_and_clear_strikes(self):
         now = datetime.utcnow()
