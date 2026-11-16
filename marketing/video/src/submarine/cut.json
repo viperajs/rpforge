@@ -1,0 +1,49 @@
+{
+ "note": "Written by scripts/submarine/place.mjs from the take: seconds [from, to) of the take play at second `at`, `rate` times faster (pitch kept). The scene cuts are the sentences' first words, as near 0 / 2.5 / 6 / 8.5 / 12 s as the take allows; \"straight\" lands on 16.5 s with no pause before it and the last word ends by 19.93 s. scripts/submarine/audio.mjs cuts the audio from this and src/submarine/timing.ts maps every word through it.",
+ "provisional": true,
+ "duration": 20,
+ "segments": [
+  {
+   "from": 0,
+   "to": 2.585,
+   "at": 0.1,
+   "rate": 1.19,
+   "say": "How do sailors escape a sinking submarine?"
+  },
+  {
+   "from": 2.795,
+   "to": 8.985,
+   "at": 2.392,
+   "rate": 1.19,
+   "say": "One at a time, they climb into a small escape chamber and plug their suit into the ship's air supply."
+  },
+  {
+   "from": 9.195,
+   "to": 11.276,
+   "at": 7.712,
+   "rate": 1.19,
+   "say": "The suit fills up like a balloon."
+  },
+  {
+   "from": 11.486,
+   "to": 16.012,
+   "at": 9.581,
+   "rate": 1.19,
+   "say": "Then the chamber floods, until the pressure inside equals the sea outside."
+  },
+  {
+   "from": 16.222,
+   "to": 19.646,
+   "at": 13.503,
+   "rate": 1.19,
+   "say": "The hatch opens, and the sailor rockets to the surface..."
+  },
+  {
+   "from": 19.996,
+   "to": 24.63,
+   "at": 16.485,
+   "rate": 1.351,
+   "say": "straight to R P Forge, where you describe a Five M script and it gets built."
+  }
+ ]
+}

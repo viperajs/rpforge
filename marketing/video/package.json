@@ -1,0 +1,30 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "description": "RPForge marketing videos made with Remotion. The submarine short: src/submarine/README.md.",
+  "type": "module",
+  "scripts": {
+    "sub:studio": "remotion studio src/submarine/index.ts",
+    "sub:vo": "node scripts/submarine/vo.mjs",
+    "sub:align": "node scripts/submarine/align.mjs",
+    "sub:place": "node scripts/submarine/place.mjs",
+    "sub:audio": "node scripts/submarine/audio.mjs",
+    "sub:render": "node scripts/submarine/render.mjs",
+    "sub:check": "node scripts/submarine/check.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.539",
+    "@remotion/cli": "4.0.539",
+    "@remotion/fonts": "4.0.539",
+    "@remotion/layout-utils": "^4.0.539",
+    "@remotion/renderer": "4.0.539",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.539"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "typescript": "5.6.3"
+  }
+}
