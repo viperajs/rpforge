@@ -111,6 +111,23 @@ authenticator app (Google Authenticator, 1Password, Authy…), enter the code,
 and store the 10 backup codes somewhere safe. Every later visit asks for a
 code; credit grants, trials, admin rights and deletions ask for a fresh one.
 
+## Abuse guard (2026-11-15)
+Nothing to set: every threshold has a default (`backend/abuse_config.py`,
+listed in `backend/.env.example`), and a value set on the service applies after
+the restart that saves it. Worth knowing:
+- The emails about automatic suspensions and paying accounts over their
+  refunded-runs budget go to every admin account's address, or to
+  `ABUSE_ALERT_EMAILS` (comma-separated) when it is set. They need the email
+  provider of Step 7.
+- Blocked accounts and the strikes behind them are in Admin → Abuse
+  (`/admin/abuse`): unsuspend, ban and clear strikes ask for a fresh code.
+- The guard's counters (calls per 10 minutes, calls running, strikes, budgets)
+  are in the database, so they hold across deploys and would hold with more
+  workers or instances. The service runs one instance with one uvicorn worker
+  (`render.yaml`: no `--workers`; uvicorn reads `WEB_CONCURRENCY` when it is
+  set — keep it unset). The older per-minute request limiters are in memory,
+  per process.
+
 ## Ongoing notes
 - **Health check**: the Render service's health check path should be `/health`
   (Settings → Health & Alerts). Once it is, `API_DOCS=0` on the backend turns

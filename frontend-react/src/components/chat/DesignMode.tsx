@@ -21,6 +21,8 @@ import {
   editElement, getUiInfo, readUiJob, redesignUi, restoreUi, undoUi, type UiInfo, type UiJobOutcome, type UiJobResult,
   type UndoResult,
 } from '../../lib/uiEdit';
+import { BLOCK_CODES, PAUSE_CODES, charCount, counterText, counterVisible } from '../../lib/limits';
+import { useLimits } from '../../lib/useLimits';
 
 /** What the files card shows after an edit, a new design, an undo or a restore. */
 export interface UiView { files: ChatFile[]; version: number; verification?: VerificationReport | null }
@@ -36,7 +38,6 @@ type ChatEntry =
 type NewEntry = ChatEntry extends infer E ? (E extends ChatEntry ? Omit<E, 'id'> : never) : never;
 
 const MAX_LOG = 60;
-const NOTE_MAX = 2000;
 const FLASH_MS = 2000;
 const BUSY_POLL_MS = 4000;
 const NO_OPEN_HINT = 'The Lua sends no open event we could read, so the page is shown as it loads. '
@@ -44,6 +45,9 @@ const NO_OPEN_HINT = 'The Lua sends no open event we could read, so the page is 
 const EMPTY_HINT = 'The page showed nothing after its open event, so its hidden parts are shown as they load.';
 const kindLabel = { original: 'Generated', ui_edit: 'Element edit', ui_redesign: 'New design' } as const;
 let ids = 0;
+// Refusals a Retry can't change: too large, or the abuse guard's pause or
+// block (a retry inside the pause only counts against it).
+const NO_RETRY = new Set<string>(['too_large', 'input_too_large', ...PAUSE_CODES, ...BLOCK_CODES]);
 
 const NARROW = '(max-width: 767px)';
 function useNarrow(): boolean {
@@ -80,6 +84,9 @@ export default function DesignMode({ generationId, files, version, resourceName,
   onClose: () => void;
 }) {
   const { show } = useToast();
+  // The server's caps on an edit's words (GET /limits).
+  const limits = useLimits();
+  const caps = { each: limits.ui_instruction_chars, total: limits.ui_instructions_chars };
   const narrow = useNarrow();
   const [d, dispatch] = useReducer(designReducer, undefined, initialDesign);
   const dRef = useRef(d);
@@ -422,7 +429,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
       return;
     }
     // Too large stays too large: no Retry for that.
-    addEntry({ kind: 'failed', what, detail: outcome.message, text, retry: outcome.code !== 'too_large' });
+    addEntry({ kind: 'failed', what, detail: outcome.message, text, retry: !NO_RETRY.has(outcome.code ?? '') });
     if (outcome.code === 'version_changed' && generationId !== null) {
       // Another tab changed it: show the version the server has now.
       try {
@@ -438,7 +445,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
   async function sendEdit() {
     const s = dRef.current;
     if (generationId === null || jobRef.current || !info) return;
-    if (!sendCheck(s.pins, '').ok) return;
+    if (!sendCheck(s.pins, '', caps).ok) return;
     const body = editRequest(s.pins, '', version, price);
     const pin = s.pins[0];
     addEntry({ kind: 'user', text: pin.note.trim(), element: pinChip(pin.element) });
@@ -467,7 +474,8 @@ export default function DesignMode({ generationId, files, version, resourceName,
 
   async function runRedesign(noteText: string) {
     if (generationId === null || jobRef.current || !info) return;
-    const text = noteText.trim().slice(0, NOTE_MAX);
+    const text = noteText.trim();
+    if (charCount(text) > limits.ui_instruction_chars) return;
     dispatch({ type: 'redesign', open: false });
     addEntry({ kind: 'user', text: text ? `New design: ${text}` : 'New design', element: '' });
     setNote('');
@@ -563,7 +571,9 @@ export default function DesignMode({ generationId, files, version, resourceName,
   const pinInput = () => {
     if (!pin || pin.id !== d.activePin || !pin.rect || !fit.scale || pin.status === 'working') return null;
     const box = inputBox(pinPoint(pin.rect, fit), canvas.w, canvas.h);
-    const ready = sendCheck(d.pins, '').ok;
+    const check = sendCheck(d.pins, '', caps);
+    const ready = check.ok;
+    const noteCount = charCount(pin.note);
     return (
       <div className="design-pin-input" style={box} data-design-pin={pin.id}>
         <p className="design-pin-input-head">{pinChip(pin.element)}</p>
@@ -571,7 +581,6 @@ export default function DesignMode({ generationId, files, version, resourceName,
           <textarea
             autoFocus
             rows={2}
-            maxLength={NOTE_MAX}
             value={pin.note}
             placeholder="Describe the change…"
             aria-label="What to change about the picked element"
@@ -590,7 +599,11 @@ export default function DesignMode({ generationId, files, version, resourceName,
         </div>
         <p className="design-pin-input-hint">
           Enter · {price === 0 ? `free (${freeLeft} left)` : creditsText(price)} · Esc cancels
+          {counterVisible(noteCount, caps.each) && (
+            <> · <span className={noteCount > caps.each ? 'text-amber-300' : ''}>{counterText(noteCount, caps.each)}</span></>
+          )}
         </p>
+        {!check.ok && noteCount > caps.each && <p className="design-pin-input-hint text-amber-300">{check.reason}</p>}
       </div>
     );
   };
@@ -837,14 +850,20 @@ export default function DesignMode({ generationId, files, version, resourceName,
         {d.redesignOpen && info && (
           <form className="design-popover" onSubmit={(e) => { e.preventDefault(); void runRedesign(note); }}>
             <label className="design-popover-label" htmlFor="design-style">Style <span className="text-subtle">(optional)</span></label>
-            <input id="design-style" autoFocus maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)}
+            <input id="design-style" autoFocus value={note} onChange={(e) => setNote(e.target.value)}
               placeholder="dark, neon cyan, rounded" />
+            {counterVisible(charCount(note), limits.ui_instruction_chars) && (
+              <p className={`design-popover-note ${charCount(note) > limits.ui_instruction_chars ? 'text-amber-300' : ''}`}>
+                {counterText(charCount(note), limits.ui_instruction_chars)}
+              </p>
+            )}
             <p className="design-popover-note">
               {info.redesign === 'restyle'
                 ? 'This UI is big, so its layout and code stay: the colours, fonts, shapes and icons change.'
                 : 'The whole page (HTML, CSS, JS) is redrawn.'} The Lua stays as it is. Charged only if it passes the checks.
             </p>
-            <button type="submit" className="btn-primary btn-sm btn-block" disabled={busy}>
+            <button type="submit" className="btn-primary btn-sm btn-block"
+                    disabled={busy || charCount(note) > limits.ui_instruction_chars}>
               Generate · {creditsText(info.redesign_credits)}
             </button>
           </form>

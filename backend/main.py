@@ -30,6 +30,8 @@ from models import (
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
     CreditHold, SessionLocal, get_db, create_tables,
 )
+import abuse_config
+import abuse_guard
 import admin_metrics
 import admin_security
 import lockout
@@ -170,17 +172,22 @@ async def _hold_sweeper():
 def _retention_once() -> dict:
     db = SessionLocal()
     try:
-        purged = retention.purge_visits(db, datetime.utcnow())
+        now = datetime.utcnow()
+        purged = retention.purge_visits(db, now)
         if purged["visits"] or purged["events"]:
             logger.info("retention.visits_purged visits=%s events=%s", purged["visits"], purged["events"])
-        return purged
+        abuse = retention.purge_abuse_records(db, now)
+        if any(abuse.values()):
+            logger.info("retention.abuse_purged %s", " ".join(f"{k}={v}" for k, v in abuse.items()))
+        return {**purged, **abuse}
     finally:
         db.close()
 
 
 async def _retention_loop():
-    """Deletes visit records older than retention.VISIT_RETENTION, now and
-    once a day for as long as the app runs."""
+    """Deletes visit records older than retention.VISIT_RETENTION and the
+    abuse guard's old records (retention.purge_abuse_records), now and once a
+    day for as long as the app runs."""
     while True:
         try:
             await run_in_threadpool(_retention_once)
@@ -486,14 +493,42 @@ def _verified_or_403(user: User) -> User:
     return user
 
 
-def require_verified(current_user: User = Depends(_generation_rate_limit)) -> User:
-    """Rate-limited + verified-email gate for credit-consuming generation.
+def require_verified(current_user: User = Depends(_generation_rate_limit), db: Session = Depends(get_db)) -> User:
+    """Rate-limited + verified-email gate for every endpoint that runs a model.
 
     Credits are granted at signup but stay unusable until the email is verified —
     this is the anti-farming control. Existing (pre-verification) users were
     grandfathered to verified by _migrate_security so they are unaffected.
+
+    An account the abuse guard suspended (or an admin banned) gets its 403
+    here, before anything else (abuse_guard.active_block); admins never do.
     """
-    return _verified_or_403(current_user)
+    user = _verified_or_403(current_user)
+    if not user.is_admin:
+        block = abuse_guard.active_block(db, user.id, datetime.utcnow())
+        if block is not None:
+            raise HTTPException(status_code=403, detail=abuse_guard.block_detail(block))
+    return user
+
+
+async def model_admission(request: Request, current_user: User = Depends(require_verified),
+                          db: Session = Depends(get_db)):
+    """The abuse guard's handle for one request to a model endpoint
+    (abuse_guard.Admission): the route checks its inputs and admits the call
+    with it. Runs again once the response has ended — FastAPI 0.142 runs a
+    yield dependency's exit after a streaming body too — and ends the call
+    there, or gives it back when the route refused it with a 4xx; a paid
+    stream ends it with its run instead (_sse_response)."""
+    adm = abuse_guard.Admission(db, request, current_user)
+    try:
+        yield adm
+    except HTTPException as e:
+        adm.finish("refused" if 400 <= e.status_code < 500 else "failed")
+        raise
+    except BaseException:
+        adm.finish("failed")
+        raise
+    adm.finish("ok")
 
 
 # Screenshot uploads: their own per-user/per-IP limit, and only for accounts
@@ -509,7 +544,13 @@ def require_verified_upload(current_user: User = Depends(_image_upload_rate_limi
 
 # Input length caps: every free-text field is bounded so a single request can't
 # be inflated into a huge (and expensive) model call. Short dropdown-style fields
-# get tight caps; long free-text fields get generous but finite ones.
+# get tight caps here. The long ones a user types or pastes into a model call —
+# a message, an edited plan, code to convert or fix, a console error, a note,
+# Design mode's words — are capped by the abuse guard in the route instead
+# (abuse_config.FIELD_CAPS, a 413 in words; twice the cap is a strike), so
+# their schema bound is the body cap (UNCAPPED): an oversized field must reach
+# the route, where a 422 recorded no strike and echoed the input back.
+UNCAPPED = MAX_BODY_BYTES
 
 # Frameworks a request may name. Any case and spacing is accepted and stored as
 # the canonical name; anything else is a 422 — the value goes into the model's
@@ -547,9 +588,6 @@ def _bounded_context(value: dict) -> dict:
 
 
 Context = Annotated[dict, AfterValidator(_bounded_context)]
-
-# The legacy multi-turn chat endpoint: the whole history, not just each message.
-MAX_CHAT_HISTORY_CHARS = 30000
 
 
 class RegisterRequest(BaseModel):
@@ -593,37 +631,31 @@ class BusinessRequest(BaseModel):
     gang_name: Optional[str] = Field(default="", max_length=100)
 
 class ScriptRequest(BaseModel):
-    description: str = Field(max_length=6000)
+    description: str = Field(max_length=UNCAPPED)  # abuse_config CAP_MESSAGE_CHARS
     framework: Framework                       # QBCore | ESX | Qbox | Standalone
-    features: Optional[str] = Field(default="", max_length=2000)  # comma-separated hints
+    features: Optional[str] = Field(default="", max_length=UNCAPPED)  # comma-separated hints; CAP_NOTE_CHARS
     model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
 
-# 250k chars comfortably fits a whole-resource paste (largest real resource on
-# file is ~140k chars) with headroom; a single-file paste is far smaller. The
-# chat Composer (frontend lib/chat.ts MAX_CONVERT_CHARS) refuses more up front.
-MAX_CONVERT_CHARS = 250000
+# The most code a conversion may ever take: the ceiling of abuse_config's
+# CAP_CONVERT_CHARS (the cap in force, which the chat Composer reads from
+# GET /limits and refuses past up front). 250k chars fits a whole-resource
+# paste — the largest real resource on file is ~140k chars.
+MAX_CONVERT_CHARS = abuse_config.CAP_CONVERT_CHARS.ceiling
 
 class ConvertRequest(BaseModel):
-    code: str = Field(max_length=MAX_CONVERT_CHARS)
+    code: str = Field(max_length=UNCAPPED)
     from_framework: Framework
     to_framework: Framework
 
 class ChatMessageReq(BaseModel):
     role: str = Field(max_length=20)           # "user" | "assistant"
-    content: str = Field(max_length=8000)
+    content: str = Field(max_length=UNCAPPED)  # the whole history: CAP_CHAT_HISTORY_CHARS
 
 class ScriptChatRequest(BaseModel):
     framework: Framework
     features: Optional[str] = Field(default="", max_length=2000)
     messages: list[ChatMessageReq] = Field(max_length=40)
     model: str = Field(default="standard", max_length=20)  # tier: "standard" | "advanced"
-
-    @field_validator("messages")
-    @classmethod
-    def _bounded_history(cls, v):
-        if sum(len(m.content) for m in v) > MAX_CHAT_HISTORY_CHARS:
-            raise ValueError(f"the conversation is over {MAX_CHAT_HISTORY_CHARS} characters")
-        return v
 
 class ClassifyRequest(BaseModel):
     description: str = Field(max_length=6000)
@@ -640,13 +672,14 @@ class FromPromptRequest(BaseModel):
     context: Context = {}
 
 class ExpandPromptRequest(BaseModel):
-    idea: str = Field(max_length=4000)
+    idea: str = Field(max_length=UNCAPPED)  # CAP_MESSAGE_CHARS
     framework: Framework = "QBCore"
 
 # An edited plan sent back with a build (~4k tokens). A revision of it gets
 # room to re-write it in full (ai_generator.plan_max_tokens, at most
-# PLAN_MAX_TOKENS). The Plan card counts to it too (lib/plan.ts).
-MAX_PLAN_CHARS = 16000
+# PLAN_MAX_TOKENS). The ceiling of abuse_config's CAP_PLAN_CHARS, the cap in
+# force; the Plan card counts to it too (lib/plan.ts, GET /limits).
+MAX_PLAN_CHARS = abuse_config.CAP_PLAN_CHARS.ceiling
 
 class ConversationCreateRequest(BaseModel):
     framework: Framework = "QBCore"
@@ -659,17 +692,17 @@ class ConversationUpdateRequest(BaseModel):
 # out of their zip (or their paste). fix_input.prepare_fix_files checks it all.
 class FixFileIn(BaseModel):
     name: str = Field(max_length=1000)
-    # Twice the code cap, so a file over it gets prepare_fix_files' 413 naming
-    # the biggest files rather than a bare 422; the 2 MB body cap bounds it all.
-    content: str = Field(max_length=2 * fix_input.MAX_CODE_BYTES)
+    # The body cap, so a file over the code cap gets prepare_fix_files' 413
+    # naming the biggest files (and twice the cap a strike) rather than a 422.
+    content: str = Field(max_length=UNCAPPED)
     encoding: str = Field(default="utf-8", max_length=20)
 
 FIX_ERROR_MIN_CHARS = 10
 
 class ChatSendRequest(BaseModel):
     action: str = Field(max_length=10)                              # plan | build | convert | fix
-    text: Optional[str] = Field(default="", max_length=6000)
-    code: Optional[str] = Field(default="", max_length=MAX_CONVERT_CHARS)  # convert only (paste or unzipped)
+    text: Optional[str] = Field(default="", max_length=UNCAPPED)    # CAP_MESSAGE_CHARS; a note: CAP_NOTE_CHARS
+    code: Optional[str] = Field(default="", max_length=UNCAPPED)    # convert only (paste or unzipped); CAP_CONVERT_CHARS
     from_framework: OptionalFramework = ""                          # convert only
     framework: Framework = "QBCore"                                 # target framework
     model: str = Field(default="standard", max_length=20)           # tier key
@@ -681,17 +714,16 @@ class ChatSendRequest(BaseModel):
     # thread's latest plan as the spec. With Plan off the client sends `text`
     # instead: the description itself is then the spec. On a plan turn it is
     # the plan as it stands in the editor, which the change in `text` revises.
-    # Four times MAX_PLAN_CHARS, so an edit over it gets chat_send's
-    # plan_too_long naming its length rather than a 422 that echoed the whole
-    # plan back; the 2 MB body cap bounds it all.
-    plan: Optional[str] = Field(default="", max_length=4 * MAX_PLAN_CHARS)
+    # CAP_PLAN_CHARS, checked in the route: an edit over it gets a 413 naming
+    # its length rather than a 422 that echoed the whole plan back.
+    plan: Optional[str] = Field(default="", max_length=UNCAPPED)
     # fix: the resource's code files, the names of its other files (assets,
     # SQL… kept as they are, never sent to the model), the console error and
     # where the code came from (the zip's name). `text` is the optional note.
     files: Optional[List[FixFileIn]] = Field(default=None, max_length=1000)
     other_files: Optional[List[Annotated[str, Field(max_length=1000)]]] = Field(
         default=None, max_length=fix_input.MAX_OTHER_FILES + 1)
-    error_text: Optional[str] = Field(default="", max_length=FIX_ERROR_MAX_CHARS)
+    error_text: Optional[str] = Field(default="", max_length=UNCAPPED)  # CAP_FIX_ERROR_CHARS
     source_name: Optional[str] = Field(default="", max_length=200)
     # plan/build: screenshots uploaded to /uploads/images to send with this
     # message (at most image_store.MAX_IMAGES_PER_MESSAGE; checked in the route).
@@ -771,6 +803,10 @@ async def register(
         signup_ip=client_ip(request),
     )
     db.add(user)
+    db.flush()
+    # The SIGNUP_IP_FLAG_ACCOUNTS-th account from one network in a day is
+    # flagged for review: no signup credit when it verifies (abuse_guard).
+    abuse_guard.flag_signup(db, user)
     db.commit()
     db.refresh(user)
     # A lead who left this address on the site has signed up now.
@@ -903,6 +939,7 @@ async def google_auth(
             )
             db.add(user)
             db.flush()
+            abuse_guard.flag_signup(db, user)
             _grant_signup_bonus(db, user.id)
             leads.link_signup(db, user, datetime.utcnow())
         db.commit()
@@ -954,11 +991,15 @@ def _signup_ip_already_rewarded(db: Session, user_id: int) -> bool:
 
 def _grant_signup_bonus(db: Session, user_id: int) -> int:
     """Add SIGNUP_FREE_CREDITS to `credits` with its `signup_bonus` ledger row,
-    unless this user already has one or another account from the same signup IP
-    does (_signup_ip_already_rewarded). Returns the credits granted. The caller
-    commits; the ledger's partial unique index refuses a second row even if two
-    grants race past the check."""
+    unless this user already has one, another account from the same signup IP
+    does (_signup_ip_already_rewarded), or the account was flagged at signup as
+    one of several from its network in a day (abuse_guard.flag_signup).
+    Returns the credits granted. The caller commits; the ledger's partial
+    unique index refuses a second row even if two grants race past the check."""
     if SIGNUP_FREE_CREDITS <= 0:
+        return 0
+    if db.query(User.signup_flagged_at).filter(User.id == user_id).scalar() is not None:
+        logger.info("signup bonus withheld from flagged account user=%s", user_id)
         return 0
     already = (db.query(CreditLedger.id)
                .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON)
@@ -1609,7 +1650,8 @@ def _stream_session(db: Session) -> Session:
 
 def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
                   fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
-                  trial: bool = False, image_count: int = 0) -> "_Relay":
+                  trial: bool = False, image_count: int = 0,
+                  admission: "Optional[abuse_guard.Admission]" = None) -> "_Relay":
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
     ('committed', None), ('done', result) — forwarding chunk/file_start/committed
@@ -1678,9 +1720,14 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
 
     Returns the body (_Relay); nothing runs until it is first read. A body
     closed before that — Starlette cancelled the response before it asked for
-    a first event — releases the hold there, as a cancelled run does."""
+    a first event — releases the hold there, as a cancelled run does.
+
+    `admission` (the abuse guard's, model_admission): the run takes its call
+    over and ends it when the run ends — after the commit point that is later
+    than the response — or when the body was never read."""
     queue: asyncio.Queue = asyncio.Queue()  # SSE strings for the client; then None, or what stopped the run
     committed = False
+    end_call = admission.run_hold() if admission is not None else (lambda: None)
 
     def _finish(gen, error) -> dict:
         if on_finish is None:
@@ -1806,6 +1853,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             try:
                 db.close()
             finally:
+                end_call()  # the abuse guard's call ends with the run (never raises)
                 queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
 
     def abandon(usage=None, stop_reason=None):
@@ -1830,6 +1878,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     def never_started():
         abandon()
         db.close()
+        end_call()
 
     return _Relay(_relay_events(pipeline, queue, lambda: committed, gen_type), never_started)
 
@@ -2046,15 +2095,34 @@ async def gen_business(
     return {"generation_id": gen.id, "result": output}
 
 
+def _legacy_gone() -> None:
+    """410 for the API-only endpoints the site no longer calls, where
+    abuse_config.LEGACY_API retires them (abuse_guard spec, section 8)."""
+    if abuse_config.legacy_api_retired():
+        raise HTTPException(status_code=410, detail={
+            "error": "gone",
+            "message": ("This API endpoint was retired. Use ScriptForge on the site instead: "
+                        "https://www.rpforge.co/scriptforge. Nothing was charged."),
+        })
+
+
+def _legacy_script_sizes(req: "ScriptRequest") -> dict:
+    return {"message": len(req.description.strip()), "note": len((req.features or "").strip())}
+
+
 @app.post("/generate/script", tags=["generate"])
 async def gen_script(
     req: ScriptRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
+    _legacy_gone()
+    adm.check_inputs("legacy:script", _legacy_script_sizes(req))
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    adm.admit("legacy:script", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
     spend = track_spend()  # what the calls cost, whatever happens after them
@@ -2085,18 +2153,22 @@ async def gen_script_stream(
     req: ScriptRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
     """SSE twin of /generate/script — same auth, same tier/credit gate (checked
     up front, before the stream opens), same charge-only-on-usable-output rule.
     Streams the model's text live instead of blocking for the full response."""
+    _legacy_gone()
+    adm.check_inputs("legacy:script", _legacy_script_sizes(req))
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    adm.admit("legacy:script", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
     return _SSEResponse(
         _sse_response(events, _stream_session(db), current_user.id, "script", req.model_dump(), cost,
-                      fallback_model=model, trial=trial))
+                      fallback_model=model, trial=trial, admission=adm))
 
 
 @app.post("/generate/script/chat", tags=["generate"])
@@ -2104,8 +2176,12 @@ async def gen_script_chat(
     req: ScriptChatRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
     """Multi-turn script generator. Counts toward usage ONLY when a full script is returned."""
+    _legacy_gone()
+    adm.check_inputs("legacy:script_chat", {"chat_history": sum(len(m.content) for m in req.messages),
+                                            "note": len((req.features or "").strip())})
     if not req.messages:
         raise HTTPException(status_code=400, detail="messages array is empty")
     if req.messages[-1].role != "user":
@@ -2113,6 +2189,7 @@ async def gen_script_chat(
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    adm.admit("legacy:script_chat", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     spend = track_spend()  # what the calls cost, whatever happens after them
 
@@ -2233,13 +2310,17 @@ async def gen_expand_prompt(
     req: ExpandPromptRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
     """ScriptForge Prompt Builder (the AI Generator UI since 2026-07-09): expand
     a rough idea into a detailed ScriptForge prompt. A real model generation,
     so it follows the standard rule — 1 credit on success, none on failure."""
+    _legacy_gone()
     idea = req.idea.strip()
+    adm.check_inputs("legacy:expand_prompt", {"message": len(idea)})
     if len(idea) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    adm.admit("legacy:expand_prompt", "paid")
     hold = _reserve_credits(db, current_user)
     output: Optional[dict] = None
     spend = track_spend()  # what the call cost, whatever happens after it
@@ -2272,7 +2353,7 @@ def _convert_tier(code: str) -> str:
 
 async def _run_convert(
     db: Session, current_user: User, code: str, from_framework: str, to_framework: str,
-    input_params: dict,
+    input_params: dict, adm: "Optional[abuse_guard.Admission]" = None,
 ) -> tuple:
     """Shared by the paste and zip-upload convert endpoints: pick the tier from
     whether `code` is single- or whole-resource, gate credits at that tier's
@@ -2281,6 +2362,8 @@ async def _run_convert(
     tier = _convert_tier(code)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    if adm is not None:
+        adm.admit("legacy:convert", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
     spend = track_spend()  # what the calls cost, whatever happens after them
@@ -2308,9 +2391,12 @@ async def gen_convert(
     req: ConvertRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
+    _legacy_gone()
+    adm.check_inputs("legacy:convert", {"convert_code": len(req.code.strip())})
     gen, output = await _run_convert(db, current_user, req.code, req.from_framework, req.to_framework,
-                                     req.model_dump())
+                                     req.model_dump(), adm)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -2319,18 +2405,22 @@ async def gen_convert_stream(
     req: ConvertRequest,
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
     """SSE twin of /generate/convert (paste mode only — zip upload stays on the
     non-streaming /generate/convert/zip). Same tier auto-detection and credit
     gate as the non-streaming endpoint, checked before the stream opens."""
+    _legacy_gone()
+    adm.check_inputs("legacy:convert", {"convert_code": len(req.code.strip())})
     tier = _convert_tier(req.code)
     model = tier_model(tier)
     cost = tier_credits(tier)
+    adm.admit("legacy:convert", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
     return _SSEResponse(
         _sse_response(events, _stream_session(db), current_user.id, "convert", req.model_dump(), cost,
-                      fallback_model=model, trial=trial))
+                      fallback_model=model, trial=trial, admission=adm))
 
 
 @app.post("/generate/convert/zip", tags=["generate"])
@@ -2340,11 +2430,13 @@ async def gen_convert_zip(
     to_framework: str = Form(..., max_length=40),
     current_user: User = Depends(require_verified),
     db: Session = Depends(get_db),
+    adm: abuse_guard.Admission = Depends(model_admission),
 ):
     """Whole-resource conversion from an uploaded .zip. Extraction happens
     entirely in memory (zip_extract.extract_zip_files) — same extension
     whitelist and size caps as the deploy companion's filesystem-safety
     boundary, since this is the analogous untrusted-upload surface here."""
+    _legacy_gone()
     try:
         from_framework, to_framework = canonical_framework(from_framework), canonical_framework(to_framework)
     except ValueError as e:
@@ -2356,11 +2448,12 @@ async def gen_convert_zip(
         raise HTTPException(status_code=400, detail=str(e))
 
     code = serialize_files_as_blocks(extracted)
+    adm.check_inputs("legacy:convert", {"convert_code": len(code.strip())})
     input_params = {
         "from_framework": from_framework, "to_framework": to_framework,
         "zip_filename": file.filename, "file_count": len(extracted),
     }
-    gen, output = await _run_convert(db, current_user, code, from_framework, to_framework, input_params)
+    gen, output = await _run_convert(db, current_user, code, from_framework, to_framework, input_params, adm)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -2757,7 +2850,8 @@ def _with_images_done(db: Session, image_ids: "list[int]", on_finish, on_abort):
     return finish, abort
 
 
-def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest):
+def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest,
+               adm: "Optional[abuse_guard.Admission]" = None):
     text = (req.text or "").strip()
     if len(text) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
@@ -2805,6 +2899,8 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         idea = text
         revision = None
         classify_from = None
+    if adm is not None:
+        adm.admit("chat:plan", "free")
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         _set_title_if_new(conv, text)
@@ -2903,7 +2999,8 @@ def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, fro
     }
 
 
-def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str):
+def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str,
+                adm: "Optional[abuse_guard.Admission]" = None):
     plan, record = _build_spec(db, msgs, req)
     if not plan:
         raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
@@ -2970,6 +3067,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         conv.id, tier, size.units, size.needed, size.budget, not text)
             raise HTTPException(status_code=409, detail=_too_large_detail(size, tier, update=bool(existing),
                                                                           from_plan=not text))
+    if adm is not None:
+        adm.admit("chat:build", "paid")
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
         trial = _reserve_credits(db, user, cost, tier=tier)
@@ -3016,7 +3115,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                                                 _chat_on_abort(run_db, pending_id))
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "script", input_params, cost, fallback_model=model,
-                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images)))
+                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images),
+                          admission=adm))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         _release_turn_images(db, new_images, conv.id)
@@ -3024,7 +3124,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
 
 
 def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
-                  tier: Optional[str] = None):
+                  tier: Optional[str] = None, adm: "Optional[abuse_guard.Admission]" = None):
     code = (req.code or "").strip()
     source = (req.from_framework or "").strip()
     if not code:
@@ -3037,6 +3137,8 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     model = tier_model(tier)
     cost = tier_credits(tier)
     _check_expected_cost(req, cost, "conversion")
+    if adm is not None:
+        adm.admit("chat:convert", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
     # See _chat_build's matching comment: anything raised between the reserve
     # and the StreamingResponse existing (here, chat_store.add_message included)
@@ -3056,7 +3158,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial))
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -3076,8 +3178,6 @@ def _fix_precheck(req: ChatSendRequest, tier: str) -> str:
     if len(error_text) < FIX_ERROR_MIN_CHARS:
         _fix_refused(400, "fix_error_missing", "Paste the console error first — the red text from your server "
                                                "console or the F8 console.")
-    if len((req.text or "").strip()) > FIX_NOTE_MAX_CHARS:
-        _fix_refused(400, "fix_note_too_long", f"Keep the note under {FIX_NOTE_MAX_CHARS} characters.")
     return error_text
 
 
@@ -3095,7 +3195,8 @@ def _fix_prepare(req: ChatSendRequest):
     return prepared, detected, why
 
 
-def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str, ready=None):
+def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str, ready=None,
+              adm: "Optional[abuse_guard.Admission]" = None):
     """Fix my script: the user's resource (the code files their browser read
     out of the zip, or a paste) and its console error → a minimal fix. Priced by
     the code's size on the tier (model_tiers.fix_credits); everything that can
@@ -3109,6 +3210,8 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     model = tier_model(tier)
     framework = req.framework
     reason = why if detected == framework else f"picked by the owner; the code looks like {detected}: {why}"
+    if adm is not None:
+        adm.admit("chat:fix", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
     # As in _chat_build: anything raised between the hold and the stream must
     # release the hold by hand.
@@ -3136,7 +3239,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial))
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -3155,9 +3258,25 @@ def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[
                                    "This could not start, so nothing ran. No credits were charged.")
 
 
+def _chat_input_sizes(req: ChatSendRequest) -> "tuple[dict, tuple]":
+    """What a chat turn sends a model, measured for the abuse guard's caps
+    (abuse_config.FIELD_CAPS): characters of the trimmed text, Fix's code in
+    UTF-8 bytes. A fix over the code cap gets fix_input's own 413, which names
+    the biggest files — unless the env lowered the cap under fix_input's."""
+    text = len((req.text or "").strip())
+    if req.action == "convert":
+        return {"convert_code": len((req.code or "").strip()), "note": text}, ()
+    if req.action == "fix":
+        code = sum(len((f.content or "").encode("utf-8")) for f in req.files or [])
+        own = ("fix_code",) if abuse_config.CAP_FIX_CODE_BYTES.value >= fix_input.MAX_CODE_BYTES else ()
+        return {"fix_code": code, "fix_error": len((req.error_text or "").strip()), "note": text}, own
+    return {"message": text, "plan": len((req.plan or "").strip())}, ()
+
+
 @app.post("/chat/conversations/{conversation_id}/message", tags=["chat"])
 async def chat_send(conversation_id: int, req: ChatSendRequest,
-                    current_user: User = Depends(require_verified), db: Session = Depends(get_db)):
+                    current_user: User = Depends(require_verified), db: Session = Depends(get_db),
+                    adm: abuse_guard.Admission = Depends(model_admission)):
     """One chat turn. The client's explicit `action` decides what happens — and
     therefore what it costs: plan (free, daily-capped), build (tier price),
     convert (Standard single-file / Advanced whole-resource) or fix (by code
@@ -3166,20 +3285,15 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
     if req.action not in ("plan", "build", "convert", "fix"):
         raise HTTPException(status_code=400, detail="action must be 'plan', 'build', 'convert' or 'fix'")
+    # Every input over its cap is a 413 before anything else reads it; twice
+    # over is a strike (abuse_guard). A revision may be longer than an edit
+    # can be (plan_max_tokens): it is built as it is, and an edit of it has to
+    # be shortened first.
+    sizes, own_413 = _chat_input_sizes(req)
+    adm.check_inputs(f"chat:{req.action}", sizes, own_413)
     if req.image_ids and req.action not in ("plan", "build"):
         raise HTTPException(status_code=400, detail={
             "error": "bad_images", "message": "Screenshots go with a Generate message. Nothing was charged."})
-    # A revision may be longer than an edit can be (plan_max_tokens): it is
-    # built as it is, and an edit of it has to be shortened first.
-    edit_chars = len((req.plan or "").strip())
-    if req.action in ("plan", "build") and edit_chars > MAX_PLAN_CHARS:
-        raise HTTPException(status_code=400, detail={
-            "error": "plan_too_long",
-            "message": (f"This plan is {edit_chars:,} characters as edited; an edited plan can be at most "
-                        f"{MAX_PLAN_CHARS:,}. Shorten it, or cancel the edit to use the plan as it was "
-                        "written. Nothing was charged."),
-            "limit": MAX_PLAN_CHARS,
-        })
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
@@ -3191,15 +3305,15 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     conv.framework = req.framework
     conv.tier = tier
     if req.action == "plan":
-        return _chat_plan(db, current_user, conv, msgs, req)
+        return _chat_plan(db, current_user, conv, msgs, req, adm)
     if req.action == "build":
-        return _chat_build(db, current_user, conv, msgs, req, tier)
+        return _chat_build(db, current_user, conv, msgs, req, tier, adm)
     if req.action == "fix":
         _fix_precheck(req, tier)
         ready = await run_in_threadpool(_fix_prepare, req)
-        return _chat_fix(db, current_user, conv, req, tier, ready)
+        return _chat_fix(db, current_user, conv, req, tier, ready, adm=adm)
     convert_tier = await run_in_threadpool(_convert_tier, (req.code or "").strip()) if (req.code or "").strip() else None
-    return _chat_convert(db, current_user, conv, req, convert_tier)
+    return _chat_convert(db, current_user, conv, req, convert_tier, adm=adm)
 
 
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
@@ -3232,6 +3346,13 @@ async def upload_image(
     PNG), at most 5 MB. Returns its id and size, never its bytes. Uploading is
     free; the build it goes with is priced as usual."""
     data = await file.read(image_upload.MAX_UPLOAD_BYTES + 1)
+    cap = abuse_config.CAP_SCREENSHOT_BYTES.value
+    if len(data) > cap and cap < image_upload.MAX_UPLOAD_BYTES:
+        # The env lowered the cap under image_upload's own (which says it
+        # itself): a 413 in the same words.
+        raise HTTPException(status_code=413, detail={
+            "error": "bad_image", "message": (f"That image is {len(data) / 1024 / 1024:.1f} MB — a screenshot can "
+                                              f"be up to {cap / 1024 / 1024:.1f} MB.")})
     image_store.purge_expired(db)
     try:
         image = await _process_image_upload(data)
@@ -3322,6 +3443,14 @@ async def get_credits(current_user: User = Depends(get_current_user)):
     return {"credits": current_user.credits or 0, **_trial_balance(current_user), **_sub_balance(current_user)}
 
 
+@app.get("/limits", tags=["generate"])
+async def input_limits():
+    """The input caps every model endpoint enforces (abuse_config.limits), so
+    the page counts to the same numbers (lib/limits.ts) even after the env
+    changed one. Public: the numbers are no secret."""
+    return abuse_config.limits()
+
+
 @app.get("/models/tiers", tags=["generate"])
 async def model_tiers():
     """Public ScriptForge tier catalog so the frontend renders the model selector
@@ -3375,7 +3504,7 @@ class UiPinIn(BaseModel):
     """A pin of Design mode: a picked element and what to change about it
     (empty: the edit's instruction for all of them says)."""
     element: UiElementIn
-    instruction: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+    instruction: str = Field(default="", max_length=UNCAPPED)  # CAP_UI_INSTRUCTION_CHARS, in the route
 
     @field_validator("instruction")
     @classmethod
@@ -3387,7 +3516,7 @@ class UiEditRequest(BaseModel):
     """One element edit: one `element` and its `instruction`, or Design mode's
     `pins` (each with its own words; `instruction` then for all of them) —
     every pin in one model call, one version and one price."""
-    instruction: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+    instruction: str = Field(default="", max_length=UNCAPPED)  # CAP_UI_INSTRUCTION_CHARS, in the route
     element: Optional[UiElementIn] = None
     pins: List[UiPinIn] = Field(default_factory=list, max_length=UI_EDIT_MAX_PINS)
     base_version: int = Field(ge=1)
@@ -3407,9 +3536,11 @@ class UiEditRequest(BaseModel):
         for i, pin in enumerate(self.targets_in(), 1):
             if len(pin.instruction.strip()) < 3 and not general:
                 raise ValueError(f"say what to change about element {i}")
-        if len(self.instruction) + sum(len(p.instruction) for p in self.pins) > UI_EDIT_INSTRUCTIONS_MAX_CHARS:
-            raise ValueError(f"at most {UI_EDIT_INSTRUCTIONS_MAX_CHARS} characters of instructions in all")
         return self
+
+    def words(self) -> "list[str]":
+        """Every instruction the edit sends, for the guard's caps."""
+        return [self.instruction] + [p.instruction for p in self.pins]
 
     def targets_in(self) -> "list[UiPinIn]":
         return self.pins or [UiPinIn(element=self.element)]
@@ -3420,7 +3551,7 @@ class UiEditRequest(BaseModel):
 
 
 class UiRedesignRequest(BaseModel):
-    note: str = Field(default="", max_length=UI_INSTRUCTION_MAX_CHARS)
+    note: str = Field(default="", max_length=UNCAPPED)  # CAP_UI_INSTRUCTION_CHARS, in the route
     base_version: int = Field(ge=1)
     expected_credits: Optional[int] = Field(default=None, ge=0)
 
@@ -3491,7 +3622,7 @@ def _nui_bytes(files: "list[dict]") -> int:
 
 def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, base_version: int,
                expected: Optional[int], run, instruction: str, selector: Optional[str] = None,
-               params: Optional[dict] = None):
+               params: Optional[dict] = None, adm: "Optional[abuse_guard.Admission]" = None):
     """Take the price (a free edit, else a hold) and run `run` — a
     stream_ui_edit / stream_ui_redesign generator — as a paid stream. Every
     refusal comes before anything is taken."""
@@ -3509,11 +3640,18 @@ def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, ba
             ui_versions.give_back_free_edit(db, gen.id)
         _ui_refused(409, "price_changed", f"This now costs {cost} credit{'s' if cost != 1 else ''}. "
                     "Nothing was charged.", credits=cost)
+    if adm is not None:
+        try:
+            adm.admit(f"ui:{job}", "free" if free else "paid")
+        except BaseException:
+            if free:
+                ui_versions.give_back_free_edit(db, gen.id)
+            raise
     hold = _reserve_credits(db, user, cost, tier=UI_TIER) if cost else False
     _UI_JOBS.add(gen.id)
     try:
         return _ui_stream_start(db, user, gen, out, job, kind, free, cost, hold, base_version, run,
-                                instruction, selector, params)
+                                instruction, selector, params, adm)
     except Exception:
         # Nothing is running, so nothing would ever release these: the hold
         # stayed taken and the generation "busy" until the next restart.
@@ -3528,7 +3666,7 @@ def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, ba
 
 def _ui_stream_start(db: Session, user: User, gen: Generation, out: dict, job: str, kind: str, free: bool,
                      cost: int, hold, base_version: int, run, instruction: str, selector: Optional[str],
-                     params: Optional[dict]):
+                     params: Optional[dict], adm: "Optional[abuse_guard.Admission]" = None):
     """The part of _ui_stream after the price is taken: the run's own session,
     its hooks and the response."""
     run_db = _stream_session(db)
@@ -3579,17 +3717,21 @@ def _ui_stream_start(db: Session, user: User, gen: Generation, out: dict, job: s
     input_params = {"generation_id": gen_id, "base_version": base_version, "instruction": instruction,
                     "selector": selector, "framework": framework, "free": free, **(params or {})}
     return _SSEResponse(_sse_response(events(), run_db, user.id, kind, input_params, cost,
-                                      fallback_model=ui_model(), on_finish=on_finish, on_abort=release, trial=hold))
+                                      fallback_model=ui_model(), on_finish=on_finish, on_abort=release, trial=hold,
+                                      admission=adm))
 
 
 @app.post("/generations/{generation_id}/ui/edit", tags=["generate"])
 async def ui_edit_element(generation_id: int, req: UiEditRequest, current_user: User = Depends(require_verified),
-                          db: Session = Depends(get_db)):
+                          db: Session = Depends(get_db), adm: abuse_guard.Admission = Depends(model_admission)):
     """Change the picked element — or every pin of Design mode, in one call
     and at one price (SSE, like a chat build). Only the files that make them
     go to the model (nui_preview.relevant_files); the answer is SEARCH/REPLACE
     edits, checked and retried once (ai_generator.stream_ui_edit).
     UI_EDIT_CREDITS, charged only when the new version is delivered."""
+    words = [w.strip() for w in req.words()]
+    adm.check_inputs("ui:edit", {"ui_instruction": max(len(w) for w in words),
+                                 "ui_instructions": sum(len(w) for w in words)})
     gen, out = _ui_generation(db, current_user, generation_id)
     targets = req.targets()
     try:
@@ -3599,7 +3741,7 @@ async def ui_edit_element(generation_id: int, req: UiEditRequest, current_user: 
     run = stream_ui_edit(out["files"], targets, req.instruction, _ui_framework(gen, out), title=out.get("title") or "")
     return _ui_stream(db, current_user, gen, out, "edit", req.base_version, req.expected_credits, run,
                       _pins_instruction(targets, req.instruction),
-                      ", ".join(t["element"]["selector"] for t in targets))
+                      ", ".join(t["element"]["selector"] for t in targets), adm=adm)
 
 
 def _pins_instruction(targets: "list[dict]", general: str) -> str:
@@ -3614,13 +3756,14 @@ def _pins_instruction(targets: "list[dict]", general: str) -> str:
 
 @app.post("/generations/{generation_id}/ui/redesign", tags=["generate"])
 async def ui_redesign(generation_id: int, req: UiRedesignRequest, current_user: User = Depends(require_verified),
-                      db: Session = Depends(get_db)):
+                      db: Session = Depends(get_db), adm: abuse_guard.Admission = Depends(model_admission)):
     """A new look for the whole NUI page (SSE), the Lua untouched and the
     page's messages and callbacks kept: up to UI_REDESIGN_MAX_CODE_BYTES every
     NUI file is written out again (ai_generator.stream_ui_redesign); a bigger
     UI, up to UI_RESTYLE_MAX_CODE_BYTES, is restyled with SEARCH/REPLACE edits
     (stream_ui_restyle). UI_REDESIGN_CREDITS either way, charged only when
     delivered."""
+    adm.check_inputs("ui:redesign", {"ui_instruction": len(req.note.strip())})
     gen, out = _ui_generation(db, current_user, generation_id)
     files = out["files"]
     size = _nui_bytes(files)
@@ -3632,7 +3775,7 @@ async def ui_redesign(generation_id: int, req: UiRedesignRequest, current_user: 
     stream = stream_ui_redesign if job == "redesign" else stream_ui_restyle
     run = stream(files, req.note, _ui_framework(gen, out), title=out.get("title") or "")
     return _ui_stream(db, current_user, gen, out, "redesign", req.base_version, req.expected_credits, run,
-                      req.note, params={"mode": job})
+                      req.note, params={"mode": job}, adm=adm)
 
 
 @app.post("/generations/{generation_id}/ui/undo", tags=["generate"])
@@ -6393,6 +6536,65 @@ async def admin_delete_user(
     # Their Resend contact goes too (a no-op unless the contact sync is on).
     await resend_contacts.remove_contact(email)
     return {"ok": True}
+
+
+class AbuseActionRequest(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+def _abuse_target(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+@app.get("/admin/abuse", tags=["admin"])
+async def admin_abuse(db: Session = Depends(get_db), _: User = Depends(_require_admin)):
+    """Admin → Abuse: strikes, suspensions, flagged signups, each account's
+    free and refunded spend in the budget window, the emails sent and every
+    threshold in force (abuse_guard.admin_view)."""
+    return abuse_guard.admin_view(db, datetime.utcnow())
+
+
+@app.post("/admin/abuse/users/{user_id}/unsuspend", tags=["admin"])
+async def admin_abuse_unsuspend(user_id: int, req: AbuseActionRequest, request: Request,
+                                db: Session = Depends(get_db), admin: User = Depends(_require_admin_reauth)):
+    """Lift every suspension or ban in force on the account. Its strikes stay
+    (Clear strikes removes them); the ones that led to a suspension are spent."""
+    _abuse_target(db, user_id)
+    lifted = abuse_guard.lift_blocks(db, user_id, admin.id, datetime.utcnow())
+    _log_admin_action(db, request, admin.id, "abuse_unsuspend", target_user_id=user_id, amount=lifted,
+                      reason=req.reason)
+    db.commit()
+    return {"ok": True, "lifted": lifted}
+
+
+@app.post("/admin/abuse/users/{user_id}/ban", tags=["admin"])
+async def admin_abuse_ban(user_id: int, req: AbuseActionRequest, request: Request,
+                          db: Session = Depends(get_db), admin: User = Depends(_require_admin_reauth)):
+    """An admin's ban: no model endpoint until an admin lifts it. Login,
+    history, Deploy and purchases keep working; credits are untouched."""
+    user = _abuse_target(db, user_id)
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="Admin accounts are exempt from the abuse guard.")
+    abuse_guard.ban(db, user_id, admin.id, req.reason, datetime.utcnow())
+    _log_admin_action(db, request, admin.id, "abuse_ban", target_user_id=user_id, reason=req.reason)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/admin/abuse/users/{user_id}/clear-strikes", tags=["admin"])
+async def admin_abuse_clear_strikes(user_id: int, req: AbuseActionRequest, request: Request,
+                                    db: Session = Depends(get_db), admin: User = Depends(_require_admin_reauth)):
+    """Mark every strike of the account cleared: none of them counts toward a
+    suspension any more. A suspension in force stays until Unsuspend."""
+    _abuse_target(db, user_id)
+    cleared = abuse_guard.clear_strikes(db, user_id, admin.id, datetime.utcnow())
+    _log_admin_action(db, request, admin.id, "abuse_clear_strikes", target_user_id=user_id, amount=cleared,
+                      reason=req.reason)
+    db.commit()
+    return {"ok": True, "cleared": cleared}
 
 
 @app.get("/admin/actions", tags=["admin"])

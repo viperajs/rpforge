@@ -194,6 +194,15 @@ test('what a send still needs', () => {
   assert.equal(sendCheck(pinned('x'.repeat(INSTRUCTIONS_MAX), 'bigger'), '').ok, false);
 });
 
+test('sendCheck: each instruction and all of them stay under the server caps (GET /limits)', () => {
+  assert.equal(sendCheck(pinned('x'.repeat(2001)), '').ok, false);
+  assert.equal(sendCheck(pinned('x'.repeat(2000)), '').ok, true);
+  assert.deepEqual(sendCheck(pinned('x'.repeat(100)), '', { each: 50, total: 4000 }),
+    { ok: false, reason: 'Keep each instruction under 50 characters.' });
+  assert.equal(sendCheck(pinned('x'.repeat(100), 'y'.repeat(100)), '', { each: 200, total: 150 }).ok, false);
+  assert.equal(sendCheck(pinned('😀'.repeat(50)), '', { each: 50, total: 4000 }).ok, true);  // code points
+});
+
 test('the toolbar badge and the result line', () => {
   assert.equal(freeEditsBadge(2, 0), 'Element edits: 2 free left');
   assert.equal(freeEditsBadge(0, 1), 'Element edits: 1 credit each');

@@ -508,9 +508,10 @@ class FixEndpointTest(FixEndpointBase):
         self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "not_code"))
 
     def test_a_long_note_is_refused_before_any_hold(self):
+        # The abuse guard's 413 since 2026-11-15 (abuse_config.CAP_NOTE_CHARS).
         r = self.send(text="x" * (model_tiers.FIX_NOTE_MAX_CHARS + 1))
-        self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.json()["detail"]["error"], "fix_note_too_long")
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual((r.json()["detail"]["error"], r.json()["detail"]["field"]), ("input_too_large", "note"))
         self.assertEqual(self.user().credits, 5)
         self.assertEqual(self.messages(), [])
 
@@ -519,7 +520,8 @@ class FixEndpointTest(FixEndpointBase):
             r = self.send(error_text=error)
             self.assertEqual(r.status_code, 400, error)
             self.assertEqual(r.json()["detail"]["error"], "fix_error_missing")
-        self.assertEqual(self.send(error_text="x" * 8001).status_code, 422)
+        r = self.send(error_text="x" * 8001)  # the abuse guard's 413 (abuse_config.CAP_FIX_ERROR_CHARS)
+        self.assertEqual((r.status_code, r.json()["detail"]["field"]), (413, "fix_error"))
 
     def test_a_failed_fix_is_refunded(self):
         r = self.send(FakeClient(response(HALF_ANSWER), response(HALF_ANSWER)))
