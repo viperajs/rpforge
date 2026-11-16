@@ -1063,6 +1063,43 @@ class RemoveBonusTest(_AdminApi):
         self.assertEqual(self.bonus_rows(spent), [("signup_bonus", 1)])
 
 
+class ProductionSessionTest(_Api):
+    """The app's sessions don't autoflush (models.SessionLocal): a flag set on
+    a new Google account after its row was flushed must still reach the
+    credit check, which reads the database."""
+
+    def setUp(self):
+        super().setUp()
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+        from fastapi.testclient import TestClient
+        from models import Base, get_db
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine, autoflush=False)
+
+        def override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+        self.main.app.dependency_overrides[get_db] = override_db
+        self.client = TestClient(self.main.app)
+
+    def test_the_abuse_guards_flag_on_a_new_google_account_withholds_its_credit(self):
+        self.register("one@test.io", ip="198.51.100.4")
+        self.register("two@test.io", ip="198.51.100.4")         # neither verified: no network rule
+        res = self.google("G-third", "third@test.io", ip="198.51.100.4")
+        self.assertEqual(res.status_code, 200, res.text)
+        user = self.row(res.json()["user"]["id"])
+        self.assertIsNotNone(user.signup_flagged_at)            # abuse_guard.flag_signup: the 3rd from one IP
+        self.assertEqual(user.credits, 0)
+        self.assertEqual(user.bonus_withheld_reason, "flagged")
+        self.assertTrue(res.json()["user"]["signup_bonus_withheld"])
+
+
 class BannedAccountEmailsTest(unittest.TestCase):
     """A banned account gets none of the automatic account emails and is never
     offered the product survey — "your credits are waiting" to an account

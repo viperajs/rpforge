@@ -993,6 +993,9 @@ async def google_auth(
             # account is already flagged for a banned account's device or inbox.
             if user.signup_flagged_at is None:
                 abuse_guard.flag_signup(db, user)
+            # The credit check reads the database and the app's sessions don't
+            # autoflush: the flag must be written before it.
+            db.flush()
             _grant_signup_bonus(db, user.id, device=device)
             leads.link_signup(db, user, datetime.utcnow())
             db.commit()
