@@ -35,14 +35,26 @@ export async function alignTake({ src, spoken, outMp3, outJson, meta = {} }) {
     const a = prev ? prev.end : 0, b = next ? next.start : a + 0.3;
     at[i] = { start: a, end: Math.max(a + 0.05, b) };
   }
+  // Two words never share a start: the transcript gives a word it ran into its
+  // neighbour the neighbour's start ("to R" both at 17.35 when "R" comes at 17.45),
+  // so a word that begins before the one before it has ended begins where it ends.
+  for (let i = 1; i < S.length; i++) if (at[i].start < at[i - 1].end) at[i] = { ...at[i], start: Math.min(at[i - 1].end, at[i].end - 0.04) };
   // Across every real pause, the edges move to where the sound stops and starts.
   const db = envelope(src);
+  // Only where the transcript itself leaves a gap (a pause, or a word stamped
+  // late): words it runs together keep its times, since the silence inside a
+  // word ("de-scribe") looks like a pause too. The pause is looked for between
+  // the two words' middles only: next to a short word ("and" in "chamber and
+  // plug") a wider window found the silence before it and gave "plug" the
+  // start of "and". Neither edge may cross the other word.
+  const mid = w => (w.start + w.end) / 2;
   for (let i = 0; i + 1 < S.length; i++) {
-    const p = pauseIn(db, at[i].end - 0.12, at[i + 1].start + 0.12);
+    if (at[i + 1].start - at[i].end < 0.05) continue;
+    const p = pauseIn(db, Math.max(at[i].end - 0.12, mid(at[i])), Math.min(at[i + 1].start + 0.12, mid(at[i + 1])));
     if (!p) continue;
     const rise = riseAfter(db, p.t, at[i + 1].end), fall = fallBefore(db, p.t, at[i].start);
-    if (rise !== null && rise < at[i + 1].end) at[i + 1] = { ...at[i + 1], start: rise };
-    if (fall !== null && fall > at[i].start) at[i] = { ...at[i], end: fall };
+    if (rise !== null && rise < at[i + 1].end && rise >= at[i].end - 0.05) at[i + 1] = { ...at[i + 1], start: rise };
+    if (fall !== null && fall > at[i].start && fall <= at[i + 1].start + 0.05) at[i] = { ...at[i], end: fall };
   }
   const start = new Array(spoken.length).fill(0), end = new Array(spoken.length).fill(0);
   S.forEach((s, i) => {

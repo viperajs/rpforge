@@ -53,7 +53,7 @@ export function waterLevel(t: number) {
 /** 0..1, how far the suit has filled. */
 export const inflation = (t: number) => ease(prog(t, CUE.fillFrom, CUE.fillTo));
 /** The top hatch: the wheel's turn (radians) and how far the lid has swung open (0..1). */
-const wheelTurn = (t: number) => Math.PI * 3 * ease(prog(t, CUE.spinFrom, CUE.open - 0.04));
+const wheelTurn = (t: number) => Math.PI * 2.5 * ease(prog(t, CUE.spinFrom, CUE.open - 0.04));
 const lidOpen = (t: number) => easeOut(prog(t, CUE.open, CUE.open + 0.4));
 /** The lower hatch: how far it has swung shut behind him (0..1). */
 const lowerShut = (t: number) => ease(prog(t, CUE.climbed + 0.2, CUE.climbed + 0.6));
@@ -307,8 +307,10 @@ const HatchLight: React.FC<{ t: number }> = ({ t }) => {
 };
 
 const Hose: React.FC<{ t: number; s: ReturnType<typeof sailorAt> }> = ({ t, s }) => {
-  const g = sailorGeometry(s.pose.inflate);
-  const c = [s.x + g.connector[0], s.y + g.connector[1]];
+  // when the hatch opens he rises off the hose: its end stays where it was and sinks
+  const free = t > CUE.open + 0.05, sc = free ? sailorAt(CUE.open + 0.05) : s;
+  const g = sailorGeometry(sc.pose.inflate);
+  const c = [sc.x + g.connector[0], sc.y + g.connector[1] + (free ? 150 * easeIn(prog(t, CUE.open + 0.05, CUE.open + 0.9)) : 0)];
   const e = s.plugged ? SOCKET : [s.x + s.gloveRight[0], s.y + s.gloveRight[1]];
   const d = `M ${c[0]} ${c[1]} C ${c[0] + 30} ${c[1] + 150}, ${e[0] - 10} ${e[1] + 170}, ${e[0]} ${e[1]}`;
   const flow = clamp((t - CUE.green) / 0.3) * (1 - prog(t, CUE.fillTo, CUE.fillTo + 0.4));

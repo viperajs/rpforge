@@ -7,7 +7,7 @@
 import { cut, we, ws } from './words.mjs';
 
 export const STILLS = () => [
-  ['1-hook', ws(5) + 0.22],                 // "a sinking": the sub tilting, the red light, bubbles, the question
+  ['1-hook', ws(5) + 0.1],                  // "a sinking": the sub tilting, the red light, bubbles, the question
   ['2-chamber', ws(26) + 0.16],             // "air supply": the hose in the valve, its light just green
   ['3-inflate', (ws(33) + we(33)) / 2],     // "like a balloon": the suit and hood filling, the chip near 100%
   ['4-flood', we(45) + 0.04],               // "the sea outside": water over his head, both chips green

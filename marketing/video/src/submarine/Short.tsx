@@ -56,7 +56,7 @@ export const Short: React.FC = () => {
       <Sequence from={at(CUE.plugged - 0.1)} durationInFrames={at(0.6)}><Audio src={SFX('click')} volume={0.45} /></Sequence>
       <Sequence from={at(CUE.fillFrom - 0.06)} durationInFrames={at(1.8)}><Audio src={SFX('hiss')} volume={0.3} /></Sequence>
       <Sequence from={at(CUE.floodFrom - 0.08)} durationInFrames={at(3.4)}><Audio src={SFX('rush')} volume={0.32} /></Sequence>
-      <Sequence from={at(CUE.spinFrom)} durationInFrames={at(0.7)}><Audio src={SFX('ratchet')} volume={0.28} /></Sequence>
+      <Sequence from={at(CUE.spinFrom)} durationInFrames={Math.max(1, at(CUE.open - CUE.spinFrom + 0.04))}><Audio src={SFX('ratchet')} volume={0.28} /></Sequence>
       <Sequence from={at(CUE.open)} durationInFrames={at(1.4)}><Audio src={SFX('clunk')} volume={0.5} /></Sequence>
       <Sequence from={at(CUT.water - 0.05)} durationInFrames={at(2.2)}><Audio src={SFX('whoosh')} volume={0.34} /></Sequence>
       <Sequence from={at(CUE.logo)} durationInFrames={at(1.8)}><Audio src={SFX('low-hit')} volume={0.4} /></Sequence>

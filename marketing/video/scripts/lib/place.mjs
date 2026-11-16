@@ -12,12 +12,13 @@
  *   comes with no pause.
  * - The pivot sentence's first word lands on the pivot. It is split only at
  *   pauses of 0.2 s or more (shorter gaps are the silence inside a word or
- *   between spelled letters), each trimmed to LINK, at one rate that ends its
- *   last word by `lastBy`.
+ *   between spelled letters), each kept at up to PAUSE (never longer than in
+ *   the take: a comma still breathes), at one rate that ends its last word by
+ *   `lastBy`.
  */
 import { pauseIn, quietest } from '../envelope.mjs';
 
-const GAP = 0.12, LINK = 0.03, MIN_PAUSE = 0.2, LEAD = 0.1;
+const GAP = 0.12, PAUSE = 0.18, MIN_PAUSE = 0.2, LEAD = 0.1;
 
 export function placeTake({ words, db, sentences, pivot, lastBy }) {
   const W = words; // [{text, a, b}] the take's spoken words, from words.mjs spokenWords()
@@ -55,8 +56,9 @@ export function placeTake({ words, db, sentences, pivot, lastBy }) {
   }
   const parts = groups.map(([i, j]) => ({ from: W[i].a - 0.02, to: W[j].b + 0.03, say: W.slice(i, j + 1).map(w => w.text).join(' '),
     len: W[j].b + 0.03 - (W[i].a - 0.02), lead: 0.02 }));
-  const rE = Math.max(1, parts.reduce((a, p) => a + p.len, 0) / (lastBy - pivot - (parts.length - 1) * LINK));
+  const links = parts.slice(1).map((p, k) => Math.max(0, Math.min(PAUSE, p.from - parts[k].to)));
+  const rE = Math.max(1, parts.reduce((a, p) => a + p.len, 0) / (lastBy - pivot - links.reduce((a, l) => a + l, 0)));
   let at = pivot - parts[0].lead / rE, lastEnd = 0;
-  for (const p of parts) { lastEnd = put(p, at, rE); at = lastEnd + LINK; }
+  parts.forEach((p, k) => { lastEnd = put(p, at, rE); at = lastEnd + (links[k] ?? 0); });
   return { segments: segs, preRate: rate, pivotRate: rE, lastEnd };
 }

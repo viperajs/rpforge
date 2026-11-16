@@ -34,7 +34,7 @@ export const CUT = {
   inflate: ws(27),  // "The suit fills up like a balloon."
   flood: ws(34),    // "Then the chamber floods…"
   hatch: ws(46),    // "The hatch opens,"
-  water: ws(49),    // "and the sailor rockets to the surface…" (cut to open water)
+  water: ws(51) - 0.04, // "…the sailor rockets to the surface…" (cut to open water; the hatch shot keeps the open hatch a moment)
   brand: ws(56),    // "straight to RPForge" — the pivot, no pause
   end: DURATION,
 };
