@@ -189,6 +189,12 @@ class ConcurrentGenerationTest(_AppCase):
         super().setUp()
         self.uid = self.files.user(credits=3)
         main.app.dependency_overrides[get_current_user] = lambda: self.files.get(User, self.uid)
+        # The balance is what is raced here, not the abuse guard's one paid run
+        # at a time (tests/test_abuse_guard.py covers that).
+        self.guard = mock.patch.dict(os.environ, {"RL_PAID_CONCURRENT": "100", "RL_MODEL_CONCURRENT": "100",
+                                                  "RL_MODEL_MAX": "100"})
+        self.guard.start()
+        self.addCleanup(self.guard.stop)
 
         async def fake_generate(description, framework, features, model=None):
             await asyncio.sleep(0.05)          # hold the request open while the others arrive

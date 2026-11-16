@@ -1,0 +1,719 @@
+"""Abuse guard (2026-11-15): what stands between a request and a model call.
+
+Spec: docs/superpowers/specs/2026-11-15-abuse-guard-design.md. Every
+threshold is in abuse_config. Nothing here charges, refunds or moves a credit:
+the guard only refuses requests, before the hold.
+
+Every model endpoint gets an `Admission` from main.model_admission:
+
+  1. `check_inputs(endpoint, sizes)` first — a capped input over its cap is a
+     413; over STRIKE_OVERSIZE_FACTOR times it, a strike as well.
+  2. `admit(endpoint, kind)` right before the hold — the cancel limit and the
+     budgets, then concurrency and the 10-minute window (429s); a request the
+     window turns away is logged, and every STRIKE_RATE_LIMITED-th one in
+     STRIKE_RATE_WINDOW is a strike.
+  3. main.model_admission ends the call when the response has ended, or gives
+     it back when the route refused with a 4xx after admitting it; a paid
+     stream takes the call over (`run_hold`) and ends it with its run.
+
+Suspension is checked earlier, in main.require_verified (active_block).
+Admins skip everything but the 413. All state is in the database (models:
+ModelCall, AbuseStrike, AccountSuspension, AbuseAlert), so it holds across
+restarts, workers and instances.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from math import ceil
+from typing import Optional
+
+from fastapi import HTTPException
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+import abuse_config as cfg
+import email_sender
+from admin_metrics import USD_TO_EUR
+from model_tiers import usage_cost_usd
+from models import AbuseAlert, AbuseStrike, AccountSuspension, AdminAction, Generation, ModelCall, Purchase, User
+from security import client_ip
+
+logger = logging.getLogger("rpforge.abuse")
+
+PLAN_TYPE = "chat_plan"          # chat_store.PLAN_GENERATION_TYPE: the free Plan step
+CANCELLED = "cancelled"          # main._CANCELLED_FAILURE's category
+# A call with no end stops counting as running after this: main.RUN_MAX_SECONDS
+# (45 minutes, the longest a run may go) plus a margin, for a process that
+# died mid-run. tests/test_abuse_guard.py keeps it above main's ceiling.
+RUN_TTL = timedelta(minutes=50)
+
+BLOCK_CODES = {"suspended": "account_suspended", "banned_pending_review": "account_under_review",
+               "banned": "account_banned"}
+STRIKE_OVERSIZED = "oversized_input"
+STRIKE_RATE = "rate_limited"
+
+
+def utcnow() -> datetime:
+    return datetime.utcnow()
+
+
+def _iso(dt: Optional[datetime]) -> Optional[str]:
+    return dt.isoformat() + "Z" if dt else None
+
+
+def _when(dt: datetime) -> str:
+    return f"{dt:%d %b, %H:%M} UTC"
+
+
+def _wait_text(seconds: float) -> str:
+    """'in 12 minutes', 'in about 3 hours'."""
+    seconds = max(1, int(ceil(seconds)))
+    if seconds < 60:
+        return "in a minute"
+    minutes = ceil(seconds / 60)
+    if minutes < 60:
+        return f"in {minutes} minute{'s' if minutes != 1 else ''}"
+    hours = round(minutes / 60)
+    return f"in about {hours} hour{'s' if hours != 1 else ''}"
+
+
+# ── Spend (rolling window, from generations.token_usage) ─────────────────────
+
+@dataclass
+class Spend:
+    """What a user's runs that charged 0 credits cost in the budget window.
+    free: every one (plans, failed and cancelled runs, free Design edits);
+    refunded: the paid-type ones (failed and cancelled); cancels: the
+    paid-type ones a client left before their code was written. Each list is
+    [(created_at, amount)], oldest first, for when the window frees up."""
+    free: list = field(default_factory=list)
+    refunded: list = field(default_factory=list)
+    cancels: list = field(default_factory=list)
+
+    @property
+    def free_eur(self) -> float:
+        return sum(a for _, a in self.free)
+
+    @property
+    def refunded_eur(self) -> float:
+        return sum(a for _, a in self.refunded)
+
+    @property
+    def cancel_count(self) -> int:
+        return len(self.cancels)
+
+
+def _eur(model: Optional[str], usage_json: Optional[str]) -> float:
+    try:
+        usage = json.loads(usage_json) if usage_json else None
+    except ValueError:
+        return 0.0
+    return usage_cost_usd(model, usage) * USD_TO_EUR
+
+
+def window() -> timedelta:
+    return timedelta(hours=cfg.BUDGET_WINDOW_HOURS.value)
+
+
+def spend(db: Session, user_id: int, now: datetime) -> Spend:
+    """The user's 0-credit generations in the budget window, priced like
+    /admin/costs prices them. Every outcome records its spend (failed, left
+    and cancelled runs included), so this needs no tracking of its own."""
+    out = Spend()
+    rows = (db.query(Generation.created_at, Generation.type, Generation.model, Generation.token_usage,
+                     Generation.failure)
+            .filter(Generation.user_id == user_id, Generation.created_at >= now - window(),
+                    Generation.credits_charged == 0)
+            .order_by(Generation.created_at, Generation.id).all())
+    for created_at, gen_type, model, usage_json, failure in rows:
+        eur = _eur(model, usage_json)
+        out.free.append((created_at, eur))
+        if gen_type != PLAN_TYPE:
+            out.refunded.append((created_at, eur))
+            if (failure or "").startswith(CANCELLED):
+                out.cancels.append((created_at, 1))
+    return out
+
+
+def frees_at(rows: list, limit: float) -> Optional[datetime]:
+    """When the rolling window's total drops under `limit` again: the oldest
+    rows leave it one by one, each a window after it was written. None when
+    it never does (a limit of 0)."""
+    total = sum(a for _, a in rows)
+    for at, amount in rows:
+        total -= amount
+        if total < limit:
+            return at + window()
+    return None
+
+
+def has_paid(db: Session, user: User) -> bool:
+    """An account that paid — a paid pack or plan invoice — or that an admin
+    gave credits to or a tester trial. One that never did is held to the free
+    budget on paid-type runs too (the owner's rule, 2026-11-15)."""
+    if user.trial_granted_at is not None:
+        return True
+    if db.query(Purchase.id).filter(Purchase.user_id == user.id, Purchase.payment_status == "paid").first():
+        return True
+    return db.query(AdminAction.id).filter(
+        AdminAction.target_user_id == user.id, AdminAction.action == "add_credits",
+        AdminAction.amount > 0).first() is not None
+
+
+# ── Suspensions ──────────────────────────────────────────────────────────────
+
+def active_block(db: Session, user_id: int, now: datetime) -> Optional[AccountSuspension]:
+    """The suspension in force: not lifted, and with no end or one ahead."""
+    return (db.query(AccountSuspension)
+            .filter(AccountSuspension.user_id == user_id, AccountSuspension.lifted_at.is_(None),
+                    or_(AccountSuspension.ends_at.is_(None), AccountSuspension.ends_at > now))
+            .order_by(AccountSuspension.id.desc()).first())
+
+
+_WHY = ("because it sent requests the site's own pages never send (input far over the size limit, or many "
+        "requests in a row after being asked to wait)")
+
+
+def block_detail(row: AccountSuspension) -> dict:
+    """The 403 a blocked account gets from every model endpoint."""
+    contact = cfg.ABUSE_CONTACT_URL.value
+    address = cfg.contact_address(contact)
+    if row.status == "suspended":
+        message = (f"Generating is paused on this account until {_when(row.ends_at)}, {_WHY}. You can still "
+                   f"sign in, see your scripts and buy credits, and your credits are kept. If this is a "
+                   f"mistake, write to {address}.")
+    elif row.status == "banned_pending_review":
+        message = (f"Generating is paused on this account until we have reviewed it, {_WHY}. Your credits "
+                   f"are kept. Write to {address} and we'll look at it.")
+    else:
+        message = (f"Generating is turned off on this account. Your credits are kept. Write to {address} "
+                   "if you have questions.")
+    return {"error": BLOCK_CODES.get(row.status, "account_suspended"), "message": message,
+            "until": _iso(row.ends_at), "contact": contact}
+
+
+def _suspend(db: Session, user: User, strikes: "list[AbuseStrike]", now: datetime) -> AccountSuspension:
+    """Strikes enough: 24 hours, or — a second suspension within
+    REPEAT_SUSPENSION_DAYS — until an admin decides. The strikes are spent
+    on it, so the account starts again from none once it is over."""
+    since = now - timedelta(days=cfg.REPEAT_SUSPENSION_DAYS.value)
+    before = db.query(AccountSuspension.id).filter(AccountSuspension.user_id == user.id,
+                                                   AccountSuspension.created_at >= since).first()
+    reasons: dict = {}
+    for s in strikes:
+        key = f"{s.reason} on {s.endpoint}"
+        reasons[key] = reasons.get(key, 0) + 1
+    reason = f"{len(strikes)} strikes in {cfg.STRIKE_WINDOW_HOURS.value} h: " + ", ".join(
+        f"{k} ×{n}" for k, n in reasons.items())
+    if before is not None:
+        row = AccountSuspension(user_id=user.id, status="banned_pending_review", created_at=now,
+                                reason=reason + "; a second suspension within "
+                                f"{cfg.REPEAT_SUSPENSION_DAYS.value} days")
+    else:
+        row = AccountSuspension(user_id=user.id, status="suspended", created_at=now, reason=reason,
+                                ends_at=now + timedelta(hours=cfg.SUSPEND_HOURS.value))
+    db.add(row)
+    db.flush()
+    for s in strikes:
+        s.suspension_id = row.id
+    logger.warning("abuse.suspended user=%s status=%s until=%s reason=%s", user.id, row.status,
+                   _iso(row.ends_at), reason)
+    return row
+
+
+def record_strike(db: Session, user: User, ip: Optional[str], endpoint: str, reason: str,
+                  field_name: Optional[str] = None, size: Optional[int] = None, limit: Optional[int] = None,
+                  now: Optional[datetime] = None) -> Optional[AccountSuspension]:
+    """Log one strike (row + `abuse.strike` line) and suspend the account when
+    STRIKES_TO_SUSPEND unspent ones fall in STRIKE_WINDOW_HOURS. Commits.
+    Returns the suspension it caused, if any. Admins never get one."""
+    if user.is_admin:
+        return None
+    now = now or utcnow()
+    db.add(AbuseStrike(user_id=user.id, ip=ip, endpoint=endpoint, reason=reason, field=field_name,
+                       input_size=size, limit_value=limit, created_at=now))
+    db.flush()
+    logger.warning("abuse.strike user=%s ip=%s endpoint=%s reason=%s field=%s size=%s limit=%s at=%s",
+                   user.id, ip, endpoint, reason, field_name, size, limit, _iso(now))
+    suspension = None
+    if active_block(db, user.id, now) is None:
+        open_strikes = (db.query(AbuseStrike)
+                        .filter(AbuseStrike.user_id == user.id, AbuseStrike.cleared_at.is_(None),
+                                AbuseStrike.suspension_id.is_(None),
+                                AbuseStrike.created_at >= now - timedelta(hours=cfg.STRIKE_WINDOW_HOURS.value))
+                        .order_by(AbuseStrike.id).all())
+        if len(open_strikes) >= cfg.STRIKES_TO_SUSPEND.value:
+            suspension = _suspend(db, user, open_strikes, now)
+    db.commit()
+    if suspension is not None:
+        _alert_suspension(db, user, suspension)
+    return suspension
+
+
+# ── Admin emails ─────────────────────────────────────────────────────────────
+
+_SENDING: "set[asyncio.Task]" = set()
+
+
+def alert_recipients(db: Session) -> "list[str]":
+    listed = [e.strip() for e in cfg.ABUSE_ALERT_EMAILS.value.split(",") if e.strip()]
+    if listed:
+        return listed
+    return [email for (email,) in db.query(User.email).filter(User.is_admin.is_(True)).all() if email]
+
+
+async def _send(recipients: "list[str]", subject: str, text: str) -> None:
+    for to in recipients:
+        if not await email_sender.send_admin_alert(to, subject, text):
+            logger.error("abuse alert not sent to an admin (%s)", subject)
+
+
+def send_alert(db: Session, kind: str, user: User, subject: str, text: str) -> None:
+    """Record the alert and email every recipient, without making the request
+    wait for it. Never raises."""
+    try:
+        recipients = alert_recipients(db)
+        db.add(AbuseAlert(user_id=user.id, kind=kind, detail=subject))
+        db.commit()
+    except Exception:
+        logger.exception("abuse alert not recorded")
+        db.rollback()
+        return
+    if not recipients:
+        logger.error("abuse alert (%s) has nobody to go to: set ABUSE_ALERT_EMAILS", subject)
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is None:
+        try:
+            asyncio.run(_send(recipients, subject, text))
+        except Exception:
+            logger.exception("abuse alert send failed")
+        return
+    task = loop.create_task(_send(recipients, subject, text))
+    _SENDING.add(task)
+    task.add_done_callback(_SENDING.discard)
+
+
+def _alert_suspension(db: Session, user: User, row: AccountSuspension) -> None:
+    what = ("suspended for %s hours" % cfg.SUSPEND_HOURS.value if row.status == "suspended"
+            else "paused until you review it")
+    subject = f"RPForge: account #{user.id} {what}"
+    text = (f"Account #{user.id} ({user.email}) was {what} by the abuse guard at {_when(row.created_at)}.\n\n"
+            f"Why: {row.reason}.\n\n"
+            "Its credits are untouched; it can still sign in. Review it, unsuspend or ban it in "
+            f"Admin → Abuse: {email_sender.admin_link()}\n")
+    send_alert(db, row.status, user, subject, text)
+
+
+def _alert_refunded(db: Session, user: User, sp: Spend, until: Optional[datetime]) -> None:
+    """One email a user per budget window."""
+    since = utcnow() - window()
+    if db.query(AbuseAlert.id).filter(AbuseAlert.user_id == user.id, AbuseAlert.kind == "refunded_budget",
+                                      AbuseAlert.created_at >= since).first():
+        return
+    budget = cfg.REFUNDED_DAILY_BUDGET_EUR.value
+    subject = f"RPForge: refunded runs over budget for account #{user.id}"
+    text = (f"Account #{user.id} ({user.email}) is a paying account whose failed and cancelled runs cost "
+            f"€{sp.refunded_eur:.2f} of API spend in the last {cfg.BUDGET_WINDOW_HOURS.value} hours "
+            f"({len(sp.refunded)} runs, {sp.cancel_count} of them cancelled; the budget is €{budget:.2f}).\n\n"
+            f"New paid runs on it are paused until {_when(until) if until else 'the window frees up'}. No strike, "
+            "credits untouched. Failures are often ours: check Admin → Generations for this account "
+            f"(user:{user.id}). {email_sender.admin_link()}\n")
+    send_alert(db, "refunded_budget", user, subject, text)
+
+
+# ── Calls (model_calls) ──────────────────────────────────────────────────────
+
+def _calls(db: Session, user_id: Optional[int], ip: Optional[str]):
+    q = db.query(ModelCall)
+    if user_id is not None:
+        q = q.filter(ModelCall.user_id == user_id)
+    if ip is not None:
+        q = q.filter(ModelCall.ip == ip)
+    return q
+
+
+def running(db: Session, now: datetime, user_id: Optional[int] = None, ip: Optional[str] = None,
+            kind: Optional[str] = None) -> int:
+    q = _calls(db, user_id, ip).filter(ModelCall.status == "admitted", ModelCall.ended_at.is_(None),
+                                       ModelCall.started_at > now - RUN_TTL)
+    if kind is not None:
+        q = q.filter(ModelCall.kind == kind)
+    return q.count()
+
+
+def started(db: Session, since: datetime, user_id: Optional[int] = None, ip: Optional[str] = None):
+    """The calls admitted since `since`, oldest first (their start times)."""
+    return [t for (t,) in _calls(db, user_id, ip).with_entities(ModelCall.started_at)
+            .filter(ModelCall.status == "admitted", ModelCall.started_at > since)
+            .order_by(ModelCall.started_at).all()]
+
+
+def _end_call(bind, call_id: int, drop: bool = False) -> None:
+    """End (or, for a request refused after admission, delete) one call, in a
+    session of its own: the request's may be closed or failed by then."""
+    s = Session(bind=bind)
+    try:
+        q = s.query(ModelCall).filter(ModelCall.id == call_id)
+        if drop:
+            q.delete(synchronize_session=False)
+        else:
+            q.filter(ModelCall.ended_at.is_(None)).update({ModelCall.ended_at: utcnow()},
+                                                           synchronize_session=False)
+        s.commit()
+    except Exception:
+        logger.exception("model call %s not %s", call_id, "given back" if drop else "ended")
+        s.rollback()
+    finally:
+        s.close()
+
+
+# ── Messages ─────────────────────────────────────────────────────────────────
+
+def _kb(n: int) -> str:
+    return f"{-(-n // 1000):,} KB"
+
+
+def too_large_detail(field_name: str, size: int, cap: int) -> dict:
+    if field_name == "plan":
+        text = (f"This plan is {size:,} characters as edited; an edited plan can be at most {cap:,}. Shorten "
+                "it, or cancel the edit to use the plan as it was written.")
+    elif field_name == "convert_code":
+        text = (f"This code is {size:,} characters — a conversion takes at most {cap:,}. Convert the "
+                "resource in smaller parts.")
+    elif field_name == "fix_code":
+        text = f"The code is {_kb(size)} — a fix takes at most {_kb(cap)} of code."
+    elif field_name == "fix_error":
+        text = (f"The console error is {size:,} characters — paste at most {cap:,}; the first lines are the "
+                "ones that matter.")
+    elif field_name == "note":
+        text = f"The note is {size:,} characters — keep it under {cap:,}."
+    elif field_name == "ui_instruction":
+        text = f"An instruction is {size:,} characters — keep each one under {cap:,}."
+    elif field_name == "ui_instructions":
+        text = f"The instructions are {size:,} characters in all — keep them under {cap:,}."
+    elif field_name == "chat_history":
+        text = f"The conversation is {size:,} characters — at most {cap:,} can be sent."
+    elif field_name == "screenshot":
+        text = f"This screenshot is {_kb(size)} — the limit is {_kb(cap)}."
+    else:
+        text = f"Your message is {size:,} characters — the limit is {cap:,}. Shorten it and send it again."
+    return {"error": "input_too_large", "field": field_name, "size": size, "limit": cap,
+            "message": f"{text} Nothing was charged."}
+
+
+def _refuse(code: str, message: str, retry_at: Optional[datetime], now: datetime, **extra):
+    retry = max(1, int(ceil((retry_at - now).total_seconds()))) if retry_at else None
+    detail = {"error": code, "message": f"{message} Nothing was charged.", "retry_after": retry, **extra}
+    raise HTTPException(status_code=429, detail=detail,
+                        headers={"Retry-After": str(retry)} if retry else None)
+
+
+def _again(retry_at: Optional[datetime], now: datetime) -> str:
+    return f"again {_wait_text((retry_at - now).total_seconds())}" if retry_at else "again later"
+
+
+# ── Admission ────────────────────────────────────────────────────────────────
+
+class Admission:
+    """One request to a model endpoint (main.model_admission builds it)."""
+
+    def __init__(self, db: Session, request, user: User):
+        self.db, self.user = db, user
+        self.ip = client_ip(request) if request is not None else None
+        if self.ip == "unknown":
+            self.ip = None
+        self.exempt = bool(user.is_admin)
+        self.call_id: Optional[int] = None
+        self.held = False
+        self._bind = db.get_bind()
+
+    # 1 ── input caps
+    def check_inputs(self, endpoint: str, sizes: dict, own_413=()) -> None:
+        """`sizes`: {abuse_config.FIELD_CAPS key: size}. Over a cap → 413 (the
+        fields in `own_413` get the endpoint's own 413 instead, which says
+        more); the input furthest over, beyond STRIKE_OVERSIZE_FACTOR × its
+        cap, is a strike. Admins get the 413 without the strike."""
+        worst = over = None
+        for name, size in sizes.items():
+            if not size:
+                continue
+            cap = cfg.FIELD_CAPS[name].value
+            if size <= cap:
+                continue
+            ratio = size / cap
+            if worst is None or ratio > worst[0]:
+                worst = (ratio, name, size, cap)
+            if name not in own_413 and over is None:
+                over = (name, size, cap)
+        if worst is not None and worst[0] > cfg.STRIKE_OVERSIZE_FACTOR.value and not self.exempt:
+            record_strike(self.db, self.user, self.ip, endpoint, STRIKE_OVERSIZED,
+                          field_name=worst[1], size=worst[2], limit=worst[3])
+        if over is not None:
+            logger.info("abuse.too_large user=%s endpoint=%s field=%s size=%s limit=%s",
+                        self.user.id, endpoint, *over)
+            raise HTTPException(status_code=413, detail=too_large_detail(*over))
+
+    # 2 ── budgets, concurrency, window
+    def admit(self, endpoint: str, kind: str) -> None:
+        """Right before the hold: refuse with a 429, or record the call.
+        `kind` "free" (the Plan step, free tools) or "paid" (a run that holds
+        credits). Commits."""
+        if self.exempt:
+            return
+        db, user, now = self.db, self.user, utcnow()
+        sp = spend(db, user.id, now)
+        free_budget = cfg.FREE_DAILY_BUDGET_EUR.value
+        if kind == "paid":
+            cancels = cfg.FREE_CANCELS_PER_DAY.value
+            if sp.cancel_count >= cancels:
+                at = frees_at(sp.cancels, cancels)
+                _refuse("cancel_limit",
+                        f"{sp.cancel_count} runs were cancelled in the last {cfg.BUDGET_WINDOW_HOURS.value} hours "
+                        "before their code was written (closing the tab or losing the connection cancels one). "
+                        f"You can start one {_again(at, now)}.", at, now)
+            if not has_paid(db, user):
+                if sp.free_eur >= free_budget:
+                    at = frees_at(sp.free, free_budget)
+                    _refuse("free_budget",
+                            "Today's free allowance for runs that didn't finish and for plans is used up on "
+                            f"this account. You can start one {_again(at, now)} — or buy credits to keep "
+                            "building now.", at, now)
+            elif sp.refunded_eur >= cfg.REFUNDED_DAILY_BUDGET_EUR.value:
+                at = frees_at(sp.refunded, cfg.REFUNDED_DAILY_BUDGET_EUR.value)
+                _alert_refunded(db, user, sp, at)
+                _refuse("refunded_budget",
+                        "Several of today's runs didn't finish, which usually means a problem on our side. New "
+                        f"runs are paused while we look at it — you can start one {_again(at, now)}. Your "
+                        "credits are untouched.", at, now)
+        elif sp.free_eur >= free_budget:
+            at = frees_at(sp.free, free_budget)
+            _refuse("free_budget",
+                    "Today's free planning allowance is used up. Turn Plan off to generate straight from your "
+                    f"description, or plan {_again(at, now)}.", at, now)
+
+        concurrent = cfg.RL_MODEL_CONCURRENT.value
+        if running(db, now, user_id=user.id) >= concurrent:
+            _refuse("too_many_running", f"{concurrent} of your generations are still running. Start another "
+                    "when one of them finishes.", now + timedelta(seconds=60), now)
+        if kind == "paid" and running(db, now, user_id=user.id, kind="paid") >= cfg.RL_PAID_CONCURRENT.value:
+            _refuse("one_at_a_time", "Another run is still going on your account. Start this one when it "
+                    "finishes.", now + timedelta(seconds=60), now)
+        if self.ip and running(db, now, ip=self.ip) >= concurrent:
+            _refuse("too_many_running", f"{concurrent} generations are already running from your network. "
+                    "Start another when one of them finishes.", now + timedelta(seconds=60), now)
+
+        limit, seconds = cfg.RL_MODEL_MAX.value, cfg.RL_MODEL_WINDOW.value
+        since = now - timedelta(seconds=seconds)
+        for scope, mine in (("you", started(db, since, user_id=user.id)),
+                            ("network", started(db, since, ip=self.ip) if self.ip else [])):
+            if len(mine) >= limit:
+                self._refused(endpoint, kind, now)
+                at = mine[len(mine) - limit] + timedelta(seconds=seconds)
+                who = "You've" if scope == "you" else "Your network has"
+                _refuse("rate_limited", f"{who} started {limit} generations in the last {seconds // 60} minutes. "
+                        f"Try {_again(at, now)}.", at, now)
+
+        row = ModelCall(user_id=user.id, ip=self.ip, endpoint=endpoint, kind=kind, status="admitted",
+                        started_at=now)
+        db.add(row)
+        db.commit()
+        self.call_id = row.id
+
+    def _refused(self, endpoint: str, kind: str, now: datetime) -> None:
+        """Log a request the window turned away; every STRIKE_RATE_LIMITED-th
+        one in STRIKE_RATE_WINDOW since the last such strike is a strike."""
+        db, user = self.db, self.user
+        db.add(ModelCall(user_id=user.id, ip=self.ip, endpoint=endpoint, kind=kind, status="refused",
+                         started_at=now, ended_at=now))
+        db.commit()
+        last = (db.query(AbuseStrike.created_at)
+                .filter(AbuseStrike.user_id == user.id, AbuseStrike.reason == STRIKE_RATE)
+                .order_by(AbuseStrike.created_at.desc()).first())
+        since = now - timedelta(seconds=cfg.STRIKE_RATE_WINDOW.value)
+        if last is not None and last[0] > since:
+            since = last[0]
+        refused = (db.query(ModelCall).filter(ModelCall.user_id == user.id, ModelCall.status == "refused",
+                                              ModelCall.started_at > since).count())
+        if refused >= cfg.STRIKE_RATE_LIMITED.value:
+            record_strike(db, user, self.ip, endpoint, STRIKE_RATE, size=refused,
+                          limit=cfg.STRIKE_RATE_LIMITED.value, now=now)
+
+    # 3 ── the end of the call
+    def run_hold(self):
+        """A paid stream takes the call over (main._sse_response): returns the
+        function its run calls once, when it ends."""
+        self.held = True
+        call_id, bind, done = self.call_id, self._bind, []
+
+        def end() -> None:
+            if call_id is None or done:
+                return
+            done.append(True)
+            _end_call(bind, call_id)
+        return end
+
+    def finish(self, outcome: str) -> None:
+        """The response has ended (main.model_admission). `outcome`:
+        "refused" — the endpoint refused the request after admitting it (a
+        4xx), so it never ran and its call is given back; "failed" — the
+        route raised, so no response (and no run) exists to end the call;
+        "ok" — ended here, unless a paid run took it over (run_hold)."""
+        if self.call_id is None:
+            return
+        if outcome == "refused":
+            _end_call(self._bind, self.call_id, drop=True)
+        elif outcome == "failed" or not self.held:
+            _end_call(self._bind, self.call_id)
+
+
+# ── Multi-account ────────────────────────────────────────────────────────────
+
+def flag_signup(db: Session, user: User, now: Optional[datetime] = None) -> bool:
+    """Flag a new account that is at least the SIGNUP_IP_FLAG_ACCOUNTS-th
+    created from its signup IP in SIGNUP_IP_FLAG_HOURS, itself counted: no
+    signup credit (main._grant_signup_bonus) and a row in Admin → Abuse.
+    Never blocks the signup. 'unknown' and missing IPs never match. Call it
+    once the new row is flushed (it counts itself); the caller commits."""
+    ip = user.signup_ip
+    if not ip or ip == "unknown":
+        return False
+    now = now or utcnow()
+    hours = cfg.SIGNUP_IP_FLAG_HOURS.value
+    count = (db.query(User.id).filter(User.signup_ip == ip,
+                                      User.created_at >= now - timedelta(hours=hours)).count())
+    if count < cfg.SIGNUP_IP_FLAG_ACCOUNTS.value:
+        return False
+    user.signup_flagged_at = now
+    user.signup_flag_reason = f"{count} accounts created from its signup IP within {hours} hours"
+    logger.warning("abuse.signup_flagged user=%s accounts_from_ip=%s", user.id, count)
+    return True
+
+
+# ── Admin ────────────────────────────────────────────────────────────────────
+
+REVIEW_DAYS = 30  # how far back Admin → Abuse lists strikes, blocks, flags and alerts
+
+
+def lift_blocks(db: Session, user_id: int, admin_id: int, now: datetime) -> int:
+    """Lift every suspension or ban in force on the account. The caller commits."""
+    return (db.query(AccountSuspension)
+            .filter(AccountSuspension.user_id == user_id, AccountSuspension.lifted_at.is_(None),
+                    or_(AccountSuspension.ends_at.is_(None), AccountSuspension.ends_at > now))
+            .update({AccountSuspension.lifted_at: now, AccountSuspension.lifted_by: admin_id},
+                    synchronize_session=False))
+
+
+def ban(db: Session, user_id: int, admin_id: int, reason: str, now: datetime) -> AccountSuspension:
+    """An admin's ban, replacing whatever was in force. The caller commits."""
+    lift_blocks(db, user_id, admin_id, now)
+    row = AccountSuspension(user_id=user_id, status="banned", reason=(reason or "").strip() or "banned by an admin",
+                            created_at=now, created_by=admin_id)
+    db.add(row)
+    logger.warning("abuse.banned user=%s by=%s", user_id, admin_id)
+    return row
+
+
+def clear_strikes(db: Session, user_id: int, admin_id: int, now: datetime) -> int:
+    """Clear every strike of the account. The caller commits."""
+    return (db.query(AbuseStrike).filter(AbuseStrike.user_id == user_id, AbuseStrike.cleared_at.is_(None))
+            .update({AbuseStrike.cleared_at: now, AbuseStrike.cleared_by: admin_id}, synchronize_session=False))
+
+
+def _row_time(dt: Optional[datetime]) -> Optional[str]:
+    return _iso(dt)
+
+
+def admin_view(db: Session, now: datetime) -> dict:
+    """Everything Admin → Abuse shows (main.admin_abuse)."""
+    since = now - timedelta(days=REVIEW_DAYS)
+    strikes = (db.query(AbuseStrike).filter(AbuseStrike.created_at >= since)
+               .order_by(AbuseStrike.id.desc()).limit(200).all())
+    in_force = AccountSuspension.lifted_at.is_(None) & or_(AccountSuspension.ends_at.is_(None),
+                                                           AccountSuspension.ends_at > now)
+    blocks = (db.query(AccountSuspension).filter(or_(AccountSuspension.created_at >= since, in_force))
+              .order_by(AccountSuspension.id.desc()).limit(100).all())
+    flagged = (db.query(User).filter(User.signup_flagged_at.isnot(None), User.signup_flagged_at >= since)
+               .order_by(User.signup_flagged_at.desc()).limit(100).all())
+    alerts = (db.query(AbuseAlert).filter(AbuseAlert.created_at >= since)
+              .order_by(AbuseAlert.id.desc()).limit(100).all())
+
+    per_user: dict = {}
+    rows = (db.query(Generation.user_id, Generation.type, Generation.model, Generation.token_usage,
+                     Generation.failure)
+            .filter(Generation.created_at >= now - window(), Generation.credits_charged == 0).all())
+    for user_id, gen_type, model, usage_json, failure in rows:
+        u = per_user.setdefault(user_id, {"free_eur": 0.0, "refunded_eur": 0.0, "plans": 0, "failed": 0,
+                                          "cancels": 0})
+        eur = _eur(model, usage_json)
+        u["free_eur"] += eur
+        if gen_type == PLAN_TYPE:
+            u["plans"] += 1
+        else:
+            u["refunded_eur"] += eur
+            if (failure or "").startswith(CANCELLED):
+                u["cancels"] += 1
+            else:
+                u["failed"] += 1
+    top = sorted(per_user.items(), key=lambda kv: kv[1]["free_eur"], reverse=True)[:50]
+
+    ids = ({s.user_id for s in strikes} | {b.user_id for b in blocks} | {u.id for u in flagged}
+           | {a.user_id for a in alerts} | {uid for uid, _ in top})
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(ids)).all()} if ids else {}
+    email = lambda uid: users[uid].email if uid in users else None  # noqa: E731
+
+    def blocked(uid: int) -> Optional[str]:
+        row = active_block(db, uid, now)
+        return row.status if row else None
+
+    free_budget, refunded_budget = cfg.FREE_DAILY_BUDGET_EUR.value, cfg.REFUNDED_DAILY_BUDGET_EUR.value
+    spend_rows = []
+    for uid, u in top:
+        user = users.get(uid)
+        paid = has_paid(db, user) if user is not None else False
+        spend_rows.append({
+            "user_id": uid, "email": email(uid), "has_paid": paid,
+            "free_eur": round(u["free_eur"], 4), "refunded_eur": round(u["refunded_eur"], 4),
+            "plans": u["plans"], "failed": u["failed"], "cancels": u["cancels"],
+            "free_over": u["free_eur"] >= free_budget,
+            "refunded_over": paid and u["refunded_eur"] >= refunded_budget,
+            "cancels_over": u["cancels"] >= cfg.FREE_CANCELS_PER_DAY.value,
+            "blocked": blocked(uid),
+        })
+    open_since = now - timedelta(hours=cfg.STRIKE_WINDOW_HOURS.value)
+    return {
+        "now": _iso(now),
+        "settings": cfg.settings(),
+        "summary": {
+            "open_strikes": sum(1 for s in strikes if s.created_at >= open_since and s.cleared_at is None
+                                and s.suspension_id is None),
+            "blocked": len({b.user_id for b in blocks if b.lifted_at is None
+                            and (b.ends_at is None or b.ends_at > now)}),
+            "flagged": len(flagged),
+            "over_budget": sum(1 for r in spend_rows if r["free_over"] or r["refunded_over"] or r["cancels_over"]),
+        },
+        "strikes": [{"id": s.id, "user_id": s.user_id, "email": email(s.user_id), "ip": s.ip,
+                     "endpoint": s.endpoint, "reason": s.reason, "field": s.field, "size": s.input_size,
+                     "limit": s.limit_value, "created_at": _row_time(s.created_at),
+                     "suspension_id": s.suspension_id, "cleared_at": _row_time(s.cleared_at)} for s in strikes],
+        "blocks": [{"id": b.id, "user_id": b.user_id, "email": email(b.user_id), "status": b.status,
+                    "reason": b.reason, "created_at": _row_time(b.created_at), "ends_at": _row_time(b.ends_at),
+                    "automatic": b.created_by is None, "lifted_at": _row_time(b.lifted_at),
+                    "active": b.lifted_at is None and (b.ends_at is None or b.ends_at > now)} for b in blocks],
+        "flagged": [{"user_id": u.id, "email": u.email, "signup_ip": u.signup_ip,
+                     "created_at": _row_time(u.created_at), "flagged_at": _row_time(u.signup_flagged_at),
+                     "reason": u.signup_flag_reason, "email_verified": bool(u.email_verified),
+                     "credits": u.credits or 0,
+                     "accounts_from_ip": db.query(User.id).filter(User.signup_ip == u.signup_ip).count(),
+                     "blocked": blocked(u.id)} for u in flagged],
+        "spend": spend_rows,
+        "alerts": [{"id": a.id, "user_id": a.user_id, "email": email(a.user_id), "kind": a.kind,
+                    "detail": a.detail, "created_at": _row_time(a.created_at)} for a in alerts],
+    }

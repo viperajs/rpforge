@@ -11,6 +11,7 @@ import {
   MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
 } from '../../lib/scriptforge';
 import { scrollKey, streamStatus } from '../../lib/turn';
+import { useLimits } from '../../lib/useLimits';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
@@ -177,8 +178,10 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
   // own "Framework:" line decides, as on the server.
   const edited = editor && draft.trim() !== body ? joinPlan(draft, tail, head) : undefined;
   const planFw = actions ? planFrameworkConflict(m.framework, actions.framework, edited) : null;
-  // An edit goes back whole, and the server takes at most MAX_PLAN_CHARS of it.
-  const over = planEditOverBy(edited);
+  // An edit goes back whole, and the server takes at most its plan cap of it
+  // (GET /limits plan_chars, at most MAX_PLAN_CHARS).
+  const planCap = useLimits().plan_chars;
+  const over = planEditOverBy(edited, planCap);
   // The page sends the edit with a change typed below; a card that stops being
   // the active plan, or leaves the page, takes it back.
   const onEdit = actions?.onEdit;
@@ -222,7 +225,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
               <p className="notice notice-warn mb-3" role="alert">
                 <Icon name="warning" />
                 <span>
-                  An edited plan can be at most {MAX_PLAN_CHARS.toLocaleString('en-US')} characters, and this one
+                  An edited plan can be at most {planCap.toLocaleString('en-US')} characters, and this one
                   is {over.toLocaleString('en-US')} over. Shorten it, or Cancel to generate the plan as it was written.
                 </span>
               </p>

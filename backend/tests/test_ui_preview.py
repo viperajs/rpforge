@@ -768,11 +768,14 @@ class UiEndpointTest(UiEndpointBase):
             {"pins": [], "instruction": "make it red"},                             # nothing picked
             {"pins": [pin, {"element": TITLE, "instruction": ""}]},                 # pin 2 says nothing
             {"pins": [pin] * 6},                                                     # past UI_EDIT_MAX_PINS
-            {"pins": [{"element": CLOSE_BUTTON, "instruction": "x" * 2000}] * 2, "instruction": "y" * 10},
         ]
         for body in bad:
             r = self.post("edit", {**body, "base_version": 1, "expected_credits": 0})
             self.assertEqual(r.status_code, 422, body.keys())
+        # Too many words in all: the abuse guard's 413 (CAP_UI_INSTRUCTIONS_CHARS).
+        r = self.post("edit", {"pins": [{"element": CLOSE_BUTTON, "instruction": "x" * 2000}] * 2,
+                               "instruction": "y" * 10, "base_version": 1, "expected_credits": 0})
+        self.assertEqual((r.status_code, r.json()["detail"]["field"]), (413, "ui_instructions"))
         self.assertEqual(self.info()["free_edits_left"], 2)
         self.assertEqual(self.billing_rows(), [])
         # A pin without words is fine when the instruction is for all of them.

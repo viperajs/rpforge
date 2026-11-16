@@ -173,7 +173,9 @@ const MANIFEST_NAMES = new Set(['fxmanifest.lua', '__resource.lua']);
 // Keep a whole-resource paste well under what a single Advanced-tier Claude
 // call can usefully convert in one go — the Composer refuses to attach more
 // than this and tells the user why, rather than sending it and letting the
-// model truncate. Same cap as backend main.MAX_CONVERT_CHARS.
+// model truncate. The ceiling of backend abuse_config.CAP_CONVERT_CHARS
+// (main.MAX_CONVERT_CHARS); the cap in force comes from GET /limits
+// (lib/limits.ts convert_chars).
 export const MAX_CONVERT_CHARS = 250000;
 
 const baseName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
@@ -212,7 +214,8 @@ export function resourceRootPrefix(names: string[]): string {
 export const CONVERT_MAX_ZIP_BYTES = 20 * 1024 * 1024;
 export const CONVERT_ENTRY_MAX_BYTES = 1024 * 1024;
 
-export async function zipToBlocks(file: Blob): Promise<{ code: string; count: number; tooLarge: boolean }> {
+export async function zipToBlocks(file: Blob, maxChars: number = MAX_CONVERT_CHARS):
+  Promise<{ code: string; count: number; tooLarge: boolean }> {
   if (file.size > CONVERT_MAX_ZIP_BYTES) return { code: '', count: 0, tooLarge: true };
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const entries = Object.values(zip.files).filter((f) => !f.dir
@@ -241,10 +244,10 @@ export async function zipToBlocks(file: Blob): Promise<{ code: string; count: nu
     const block = `=== ${name} ===\n${decoder.decode(bytes)}`;
     blocks.push(block);
     chars += block.length + 2;
-    if (chars - 2 > MAX_CONVERT_CHARS) return { code: '', count: files.length, tooLarge: true };
+    if (chars - 2 > maxChars) return { code: '', count: files.length, tooLarge: true };
   }
   const code = blocks.join('\n\n');
-  return { code, count: blocks.length, tooLarge: code.length > MAX_CONVERT_CHARS };
+  return { code, count: blocks.length, tooLarge: code.length > maxChars };
 }
 
 export { convertTier, countFileBlocks } from './convertBlocks.ts';

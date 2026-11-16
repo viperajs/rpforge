@@ -997,6 +997,9 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .mode-toggle button[aria-pressed="true"] { color: #fff; background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .chat-warning { margin-top: 6px; font-size: 0.75rem; color: #fcd34d; }
 .chat-hint { margin-top: 6px; font-size: 0.72rem; color: var(--subtle); }
+/* A capped field's character count (lib/limits.ts): from 80 % of the cap, amber past it. */
+.chat-counter { margin-top: 4px; font-size: 0.72rem; color: var(--subtle); text-align: right; font-variant-numeric: tabular-nums; }
+.chat-counter.is-over { color: #fcd34d; }
 
 /* The result panel: the picked result at full height beside the thread. */
 .chat-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surface); }

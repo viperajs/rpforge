@@ -100,9 +100,12 @@ class User(Base):
     # banned_device, banned_email, flagged): the Account page says so.
     bonus_withheld_at = Column(DateTime, nullable=True)
     bonus_withheld_reason = Column(String, nullable=True)
-    # Flagged for review at signup (a banned account's device id or canonical
-    # email): no signup credit, a badge in Admin → Users. The same two columns
-    # as PR #55's multi-account flag, so the two merge into one.
+    # Flagged for review at signup: the abuse guard's multi-account flag
+    # (2026-11-15, _migrate_abuse_guard — the SIGNUP_IP_FLAG_ACCOUNTS-th or
+    # later account from its signup IP in SIGNUP_IP_FLAG_HOURS, listed in
+    # Admin → Abuse) and anti-farming's (2026-11-16: a banned account's device
+    # id or inbox, main._flag_new_account; a badge in Admin → Users). Either
+    # way no signup credit (main._bonus_block_reason) and signup itself goes on.
     signup_flagged_at = Column(DateTime, nullable=True)
     signup_flag_reason = Column(String, nullable=True)
     # An admin's ban (POST /admin/users/{id}/ban): auth.get_current_user, the
@@ -701,6 +704,103 @@ class UserEmail(Base):
     __table_args__ = (Index("uq_user_emails_once", "user_id", "kind", "key", unique=True),)
 
 
+class ModelCall(Base):
+    """One request to an endpoint that runs a model (abuse_guard, 2026-11-15):
+    `status` "admitted" — it passed the guard; `ended_at` stays NULL while it
+    runs (a paid stream until its run ends, even after the client left) — or
+    "refused", a request the 10-minute window turned away, which the strike
+    rule counts. Rate windows and concurrency per user and per IP are read
+    from here, so they hold across restarts, workers and instances. A row with
+    no `ended_at` stops counting as running after main.RUN_MAX_SECONDS plus a
+    margin (a process that died mid-run). Deleted after
+    retention.MODEL_CALL_RETENTION. Brand-new table — created by create_all."""
+    __tablename__ = "model_calls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    ip = Column(String, nullable=True, index=True)
+    endpoint = Column(String, nullable=False)
+    kind = Column(String, nullable=False)                  # free | paid
+    status = Column(String, nullable=False, default="admitted")  # admitted | refused
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    ended_at = Column(DateTime, nullable=True)
+
+
+class AbuseStrike(Base):
+    """A request only a client that bypasses the site's own pages can send
+    (abuse_guard): an input over STRIKE_OVERSIZE_FACTOR times its cap, or the
+    STRIKE_RATE_LIMITED-th request the rate window refused. Who, from where,
+    which endpoint, how big against what cap, and when. `suspension_id` is the
+    suspension it led to (a strike counts toward one suspension only);
+    `cleared_at`/`cleared_by` an admin's Clear strikes. Brand-new table."""
+    __tablename__ = "abuse_strikes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    ip = Column(String, nullable=True)
+    endpoint = Column(String, nullable=False)
+    reason = Column(String, nullable=False)                # oversized_input | rate_limited
+    field = Column(String, nullable=True)                  # the capped input, for oversized_input
+    input_size = Column(Integer, nullable=True)
+    limit_value = Column(Integer, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    suspension_id = Column(Integer, nullable=True)
+    cleared_at = Column(DateTime, nullable=True)
+    cleared_by = Column(Integer, nullable=True)
+
+
+class AccountSuspension(Base):
+    """An account that may not run models (abuse_guard): `suspended` until
+    `ends_at` (automatic, SUSPEND_HOURS), `banned_pending_review` (automatic, a
+    second suspension within REPEAT_SUSPENSION_DAYS) or `banned` (an admin's),
+    both with no end until an admin lifts them. `created_by` NULL = automatic.
+    Login, history, Deploy and purchases are unaffected; credits are never
+    touched. The active one is the newest with `lifted_at` NULL whose `ends_at`
+    is NULL or still ahead. Brand-new table — created by create_all."""
+    __tablename__ = "account_suspensions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    status = Column(String, nullable=False)                # suspended | banned_pending_review | banned
+    reason = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ends_at = Column(DateTime, nullable=True)
+    created_by = Column(Integer, nullable=True)
+    lifted_at = Column(DateTime, nullable=True)
+    lifted_by = Column(Integer, nullable=True)
+
+
+class AbuseAlert(Base):
+    """An email the abuse guard sent the admins: an automatic suspension, or a
+    paying account over REFUNDED_DAILY_BUDGET_EUR (one a user per budget
+    window — this row is what says one went out). Brand-new table."""
+    __tablename__ = "abuse_alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String, nullable=False)                  # suspended | banned_pending_review | refunded_budget
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+def _migrate_abuse_guard(target_engine):
+    """Additive migration (2026-11-15): the multi-account flag on a
+    pre-existing users table (`signup_flagged_at`, `signup_flag_reason`), each
+    only if absent; existing accounts read NULL, never flagged. The guard's
+    own tables are new and come from create_all."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("users")]
+    with target_engine.begin() as conn:
+        if "signup_flagged_at" not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN signup_flagged_at TIMESTAMP"))
+        if "signup_flag_reason" not in columns:
+            conn.execute(text("ALTER TABLE users ADD COLUMN signup_flag_reason VARCHAR"))
+
+
 def _migrate_google(target_engine):
     """One-time additive migration: add `google_sub` to a pre-existing users
     table. Idempotent — added only if absent. Note: SQLite cannot DROP the
@@ -744,6 +844,7 @@ def create_tables():
     _migrate_lifecycle_emails(engine)
     _migrate_pack_promos(engine)
     _migrate_generation_versions(engine)
+    _migrate_abuse_guard(engine)
     _migrate_anti_farming(engine)
 
 

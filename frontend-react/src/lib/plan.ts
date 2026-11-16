@@ -94,9 +94,9 @@ export const MAX_PLAN_CHARS = 16000;
  * or when there is no edit), counted as the server counts: stripped, in code
  * points. The card says so and keeps Generate off; its textarea had a
  * maxLength of 15000 that stopped all typing in a longer plan without a word. */
-export function planEditOverBy(edited?: string | null): number {
+export function planEditOverBy(edited?: string | null, cap: number = MAX_PLAN_CHARS): number {
   if (!edited) return 0;
-  return Math.max(0, Array.from(edited.trim()).length - MAX_PLAN_CHARS);
+  return Math.max(0, Array.from(edited.trim()).length - cap);
 }
 
 /** A plan turn sent from the composer. While the active plan is being edited

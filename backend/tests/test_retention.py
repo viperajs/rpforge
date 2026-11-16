@@ -134,7 +134,9 @@ class RetentionJobTest(unittest.TestCase):
         db.commit()
         with mock.patch.object(main, "SessionLocal", sessionmaker(bind=db.get_bind())), \
                 self.assertLogs("rpforge", level="INFO") as logs:
-            self.assertEqual(main._retention_once(), {"visits": 1, "events": 0})
+            purged = main._retention_once()
+        # The abuse guard's records are purged in the same pass (its own keys).
+        self.assertEqual({k: purged[k] for k in ("visits", "events")}, {"visits": 1, "events": 0})
         db.expire_all()
         self.assertEqual([s.id for s in db.query(SiteSession)], ["new"])
         self.assertIn("retention.visits_purged visits=1 events=0", "\n".join(logs.output))

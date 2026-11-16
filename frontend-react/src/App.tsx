@@ -70,6 +70,8 @@ export default function App() {
             <Route path="/fix"          element={<Navigate to="/scriptforge?mode=fix" replace />} />
             <Route path="/dashboard"    element={<Dashboard />} />
             <Route path="/admin"        element={<Admin />} />
+            {/* Admin → Abuse has an address of its own (the abuse guard's emails link to it). */}
+            <Route path="/admin/abuse"  element={<Navigate to="/admin?tab=abuse" replace />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/feedback" element={<Feedback />} />
             <Route path="/email-updates" element={<EmailUpdates />} />

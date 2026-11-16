@@ -282,10 +282,13 @@ class InputCapTest(unittest.TestCase):
     def tearDown(self):
         self.main.app.dependency_overrides.clear()
 
-    def test_description_over_cap_rejected_422(self):
-        huge = "a" * 6001  # ScriptRequest.description cap is 6000
+    def test_description_over_cap_rejected_413(self):
+        # The abuse guard's cap (abuse_config.CAP_MESSAGE_CHARS, at most 6000),
+        # checked before the hold: it never reaches the model.
+        huge = "a" * 6001
         r = self.client.post("/generate/script", json={"description": huge, "framework": "QBCore"})
-        self.assertEqual(r.status_code, 422)  # pydantic validation, never reaches the model
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"]["error"], "input_too_large")
 
 
 class ErrorHygieneTest(unittest.TestCase):

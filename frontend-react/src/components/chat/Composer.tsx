@@ -6,11 +6,13 @@ import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
-import { convertTier, countFileBlocks, MAX_CONVERT_CHARS, zipToBlocks } from '../../lib/chat';
+import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
+import { charCount, counterText, counterVisible, overBy } from '../../lib/limits';
+import { useLimits } from '../../lib/useLimits';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
 import { tierTitle } from '../../lib/tierStrengths';
 import {
-  FIX_ERROR_MAX_CHARS, FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
+  FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
   readFixZip, sizeText, type FixSource,
 } from '../../lib/fix';
 import {
@@ -62,6 +64,9 @@ interface Props {
   paidLocked: boolean;
   /** Send is blocked on credits (the page shows why above the composer). */
   blocked: boolean;
+  /** The abuse guard paused or blocked sending (the page says why above the
+   * composer, and until when): the send button stays disabled. */
+  guardLocked?: boolean;
   /** Each resolves true once the server accepted the turn; false gives the
    * user their input back (sign-in needed, too few credits, plan limit…). */
   onSend: (text: string, imageIds: number[]) => Promise<boolean>;
@@ -191,11 +196,23 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     lastDetected.current = fw;
   }, [detected?.framework, onFramework]);
 
+  // The server's input caps (GET /limits): a counter near and over each, and
+  // no send while one is over — the server would answer 413 anyway.
+  const limits = useLimits();
+  const textCap = converting || fixing ? limits.note_chars : limits.message_chars;
+  const textCount = charCount(p.text);
+  const textOver = overBy(textCount, textCap) > 0;
+  const codeCount = converting && pasting ? charCount(code ?? '') : 0;
+  const codeOver = overBy(codeCount, limits.convert_chars) > 0;
+  const errorCount = fixing ? charCount(errorText) : 0;
+  const errorOver = overBy(errorCount, limits.fix_error_chars) > 0;
+  const overCap = textOver || codeOver || errorOver;
+
   const shotsReady = shots.every((s) => s.id !== null);
   const shotsTextOk = !shots.length || p.text.trim().length >= SCREENSHOT_TEXT_MIN_CHARS;
   const errorOk = errorText.trim().length >= FIX_ERROR_MIN_CHARS;
 
-  const canSend = !p.busy && (converting
+  const canSend = !p.busy && !overCap && !p.guardLocked && (converting
     ? hasCode && !!from && from !== p.framework && !p.paidLocked && convertCost !== null && !p.blocked
     : fixing
       ? !!fixSource && errorOk && fixCost !== null && !p.paidLocked && !p.blocked && !reading
@@ -292,14 +309,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   async function onFile(file: File) {
     try {
       if (file.name.toLowerCase().endsWith('.zip')) {
-        const { code: blocks, count, tooLarge } = await zipToBlocks(file);
-        if (tooLarge) { show(`That resource is too large to convert in one go (max ${MAX_CONVERT_CHARS.toLocaleString()} characters).`, 'error'); return; }
+        const { code: blocks, count, tooLarge } = await zipToBlocks(file, limits.convert_chars);
+        if (tooLarge) { show(`That resource is too large to convert in one go (max ${limits.convert_chars.toLocaleString('en-US')} characters).`, 'error'); return; }
         if (!count) { show('No supported code files found in that zip.', 'error'); return; }
         setCode(blocks);
         setCodeLabel(`${file.name} · ${count} ${count === 1 ? 'file' : 'files'}`);
       } else {
         const text = await file.text();
-        if (text.length > MAX_CONVERT_CHARS) { show('That file is too large to convert.', 'error'); return; }
+        if (charCount(text) > limits.convert_chars) { show(`That file is too large to convert (max ${limits.convert_chars.toLocaleString('en-US')} characters).`, 'error'); return; }
         setCode(text);
         setCodeLabel(file.name);
       }
@@ -552,15 +569,22 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
       {converting && (
         pasting ? (
-          <textarea
-            className="chat-paste"
-            rows={6}
-            maxLength={MAX_CONVERT_CHARS}
-            placeholder="-- paste one file here"
-            value={code ?? ''}
-            onChange={(e) => { setCode(e.target.value); setCodeLabel('Pasted code'); }}
-            aria-label="Paste code"
-          />
+          <>
+            <textarea
+              className="chat-paste"
+              rows={6}
+              placeholder="-- paste one file here"
+              value={code ?? ''}
+              onChange={(e) => { setCode(e.target.value); setCodeLabel('Pasted code'); }}
+              aria-label="Paste code"
+              aria-describedby={counterVisible(codeCount, limits.convert_chars) ? 'paste-counter' : undefined}
+            />
+            {counterVisible(codeCount, limits.convert_chars) && (
+              <p id="paste-counter" className={`chat-counter ${codeOver ? 'is-over' : ''}`} aria-live="polite">
+                {counterText(codeCount, limits.convert_chars)}{codeOver ? ' — shorten the code to convert it' : ''}
+              </p>
+            )}
+          </>
         ) : hasCode ? (
           <div className="chat-attachment">
             <Icon name="archive" /> <span className="truncate flex-1">{codeLabel}</span>
@@ -626,11 +650,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             className="chat-paste chat-error-input"
             rows={fixLayout.errorRows}
             value={errorText}
-            maxLength={FIX_ERROR_MAX_CHARS}
             placeholder="Paste the console error — the red text from your server console or F8 (required)"
             aria-label="Console error"
+            aria-describedby={counterVisible(errorCount, limits.fix_error_chars) ? 'error-counter' : undefined}
             onChange={(e) => setErrorText(e.target.value)}
           />
+          {counterVisible(errorCount, limits.fix_error_chars) && (
+            <p id="error-counter" className={`chat-counter ${errorOver ? 'is-over' : ''}`} aria-live="polite">
+              {counterText(errorCount, limits.fix_error_chars)}{errorOver ? ' — the first lines of the error are the ones that matter' : ''}
+            </p>
+          )}
         </>
       )}
       <input ref={fixFileRef} type="file" accept=".zip,application/zip" className="hidden" onChange={(e) => {
@@ -672,9 +701,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         rows={rows}
         className="chat-input"
         value={p.text}
-        maxLength={converting || fixing ? 2000 : 6000}
         placeholder={placeholder}
         aria-label={converting ? 'Note for the conversion' : fixing ? 'Note for the fix' : 'Message'}
+        aria-describedby={counterVisible(textCount, textCap) ? 'message-counter' : undefined}
         onChange={(e) => p.onText(e.target.value)}
         onPaste={onPaste}
         onKeyDown={(e) => {
@@ -684,6 +713,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           }
         }}
       />
+
+      {counterVisible(textCount, textCap) && (
+        <p id="message-counter" className={`chat-counter ${textOver ? 'is-over' : ''}`} aria-live="polite">
+          {counterText(textCount, textCap)}{textOver ? (converting || fixing ? ' — shorten the note to send it' : ' — shorten the message to send it') : ''}
+        </p>
+      )}
 
       <div className="chat-composer-bar">
         <div className="flex flex-wrap items-center gap-2">
@@ -710,7 +745,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             </button>
           )}
         </div>
-        <button type="submit" className="btn-primary btn-sm" disabled={!canSend}>
+        <button type="submit" className="btn-primary btn-sm" disabled={!canSend}
+                title={overCap ? 'Over the size limit — shorten it to send' : undefined}>
           {sendLabel}
         </button>
       </div>

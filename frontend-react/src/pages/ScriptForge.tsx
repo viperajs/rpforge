@@ -26,6 +26,7 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import { sizeWarningFrom, sizeWarningShown, type SizeWarning } from '../lib/sizeWarning';
+import { guardRefusal, stillRefused, waitText, type GuardRefusal } from '../lib/limits';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
@@ -106,6 +107,18 @@ export default function ScriptForge() {
   // above the composer, with "Build anyway" (lib/sizeWarning).
   const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  // The abuse guard's pause (a 429, until its Retry-After) or block (a 403):
+  // sending and a plan's Generate stay disabled meanwhile, so a person
+  // clicking never collects the strikes a script would (lib/limits.ts).
+  const [guard, setGuard] = useState<GuardRefusal | null>(null);
+  const [guardClock, setGuardClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!guard || guard.until === null) return;
+    const wait = Math.min(Math.max(0, guard.until - Date.now()) + 250, 2 ** 31 - 1);
+    const timer = window.setTimeout(() => setGuardClock(Date.now()), wait);
+    return () => window.clearTimeout(timer);
+  }, [guard]);
+  const guardLocked = stillRefused(guard, guardClock);
   const confirmLarge = useRef(false);
   // The active plan as the user is editing it, if they changed it: a change
   // typed with Plan on revises it (lib/plan.ts planTurn).
@@ -315,6 +328,8 @@ export default function ScriptForge() {
     } catch (e) {
       refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
+      const guardSaid = e instanceof ApiError ? guardRefusal(e.status, detail, Date.now()) : null;
+      if (guardSaid) { setGuard(guardSaid); setGuardClock(Date.now()); }
       // Too big for one generation on this tier: said above the composer, which
       // has the message back, rather than in the thread.
       const size = e instanceof ApiError && e.status === 409 && body.action === 'build'
@@ -444,6 +459,16 @@ export default function ScriptForge() {
         {biggerTier && tiers?.[biggerTier] && (
           <>{' · '}<button type="button" className="link" onClick={() => setTier(biggerTier as Tier)}>Use {tiers[biggerTier].label}</button></>
         )}
+      </span>
+    </div>
+  ) : null;
+  const guardNote = guard && guardLocked ? (
+    <div className={`notice ${guard.kind === 'blocked' ? 'notice-error' : 'notice-warn'}`} role="status">
+      <Icon name={guard.kind === 'blocked' ? 'lock' : 'warning'} />
+      <span>
+        {guard.kind === 'blocked'
+          ? <>{guard.message}{guard.contact && <>{' '}<a className="link" href={guard.contact}>Email us</a></>}</>
+          : <>Sending is paused — you can send again {waitText(guard.until, Date.now())}. The message above says why.</>}
       </span>
     </div>
   ) : null;
@@ -595,7 +620,7 @@ export default function ScriptForge() {
                   framework,
                   onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
                   generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
-                  canGenerate: controls.canGenerate,
+                  canGenerate: controls.canGenerate && !guardLocked,
                   canEdit: controls.canEdit,
                   onGenerate: generateFromPlan,
                   onEdit: onPlanEdit,
@@ -616,6 +641,7 @@ export default function ScriptForge() {
                 the fold, and only a grey button showed. */}
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
+            {guardNote && !busy && <div className="mx-auto mb-2 max-w-[800px]">{guardNote}</div>}
             <Composer
               ref={composerRef}
               key={composerKey}
@@ -636,6 +662,7 @@ export default function ScriptForge() {
               busy={busy || loadingThread}
               paidLocked={running}
               blocked={mode === 'build' ? !planOn && short : outOfCredits}
+              guardLocked={guardLocked}
               onSend={send}
               onConvert={convert}
               onFix={fix}

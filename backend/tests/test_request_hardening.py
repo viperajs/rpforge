@@ -210,9 +210,11 @@ class FieldBoundsTest(_Case):
         self.assertEqual(r.status_code, 422)
 
     def test_chat_history_total_is_bounded(self):
+        # The abuse guard's cap since 2026-11-15 (abuse_config.CAP_CHAT_HISTORY_CHARS).
         msgs = [{"role": "user", "content": "x" * 7000} for _ in range(10)]
         r = self.client.post("/generate/script/chat", json={"framework": "QBCore", "messages": msgs})
-        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"]["field"], "chat_history")
 
     def test_verification_token_is_bounded(self):
         self.assertEqual(self.client.get("/auth/verify", params={"token": "x" * 5000}).status_code, 422)
