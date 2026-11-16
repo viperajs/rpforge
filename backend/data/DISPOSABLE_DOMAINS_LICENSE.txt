@@ -1,0 +1,38 @@
+disposable_domains.txt is domains.txt from
+https://github.com/disposable/disposable-email-domains
+at commit e417abad79a74e3685f0359e6a7ac2f1ae8aa25c (2026-11-15), unchanged
+(sha256 5c2bc87fa47998167b22713ea1ac2528e05353211742300a04279e8a70632f1e).
+It is the list of disposable providers only: the repository's "strict" lists
+also name free mailbox providers and alias services, which this one does not.
+
+To update: download domains.txt from the repository's default branch over this
+file, update the commit and checksum above, and run
+`python3 tests/test_anti_farming.py` (it checks that no domain in
+disposable_allowlist.txt is blocked).
+
+disposable_allowlist.txt and disposable_extra.txt are RP Forge's own.
+
+The list's licence:
+
+MIT License
+
+Copyright (c) 2017 Andrei Simionescu
+Copyright (c) 2017 Stefan Meinecke, greenSec GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

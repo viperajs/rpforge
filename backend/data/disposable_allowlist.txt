@@ -1,0 +1,39 @@
+# Never treated as disposable, whatever the vendored list says (security.py).
+# A safety net: none of these is in disposable_domains.txt today. One domain a
+# line; a line starting with # is a comment. A subdomain of one of these is
+# allowed too.
+gmail.com
+googlemail.com
+outlook.com
+hotmail.com
+hotmail.co.uk
+live.com
+live.co.uk
+msn.com
+yahoo.com
+yahoo.co.uk
+yahoo.de
+yahoo.fr
+ymail.com
+icloud.com
+me.com
+mac.com
+aol.com
+proton.me
+protonmail.com
+pm.me
+tutanota.com
+tuta.io
+zoho.com
+fastmail.com
+gmx.com
+gmx.net
+gmx.de
+web.de
+t-online.de
+yandex.ru
+yandex.com
+mail.ru
+abv.bg
+mail.bg
+dir.bg

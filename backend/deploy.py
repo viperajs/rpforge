@@ -29,7 +29,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
-from models import get_db, DeployServer, DeployPairCode
+from models import get_db, DeployServer, DeployPairCode, User
 from resource_name import SLUG_MAX_LEN, slugify_resource, truncate_at_word_boundary
 
 # Pairing codes are short and human-typable (entered in a FiveM server console),
@@ -177,6 +177,11 @@ def get_deploy_server(
     server = db.query(DeployServer).filter(DeployServer.token_hash == token_hash).first()
     if server is None or not hmac.compare_digest(server.token_hash, token_hash):
         raise exc
+    # A banned account's servers stop pulling too (auth.get_current_user
+    # refuses its web sessions the same way).
+    if db.query(User.banned_at).filter(User.id == server.user_id).scalar() is not None:
+        from auth import account_banned_error
+        raise account_banned_error()
     return server
 
 

@@ -10,4 +10,4 @@
  * - anything else: dist/404.html, which Vercel serves with a 404 status. */
 export const PUBLIC_PATHS = ['/', '/scriptforge', '/pricing', '/fivem-script-checker', '/terms', '/refund-policy', '/privacy'] as const;
 
-export const APP_PATHS = ['/dashboard', '/admin', '/reset-password', '/feedback', '/email-updates', '/generator', '/converter', '/fix'] as const;
+export const APP_PATHS = ['/dashboard', '/admin', '/reset-password', '/feedback', '/email-updates', '/verify-email', '/generator', '/converter', '/fix'] as const;

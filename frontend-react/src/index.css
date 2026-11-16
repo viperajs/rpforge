@@ -459,6 +459,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     max-width: 420px;
     box-shadow: 0 24px 80px rgba(0,0,0,0.7);
   }
+  /* Admin → Users → Review: a table of linked accounts needs the room. */
+  .modal-box.modal-box-wide { max-width: 920px; max-height: calc(100vh - 2rem); overflow-y: auto; }
 
   /* Script code display */
   pre.hljs-pre { margin: 0; padding: 16px; overflow-x: auto; font-size: 0.8rem; line-height: 1.6; }

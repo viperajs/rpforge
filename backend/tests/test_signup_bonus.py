@@ -207,24 +207,30 @@ class SignupBonusEndpointTest(unittest.TestCase):
         self.assertEqual(self._state(second), (0, True, []))
 
     def test_different_ips_each_get_the_bonus(self):
+        """Each verifies from its own network too: since 2026-11-16 the network
+        an account verifies from counts like its signup network
+        (tests/test_anti_farming.py)."""
         first = self._register("first@gmail.com")
         second = self._register("second@gmail.com")
         self._set_ip(first, "78.154.15.11")
         self._set_ip(second, "93.123.4.5")
-        for uid in (first, second):
-            self.client.post("/auth/verify", params={"token": create_email_token(uid)})
+        for uid, ip in ((first, "78.154.15.11"), (second, "93.123.4.5")):
+            with patch.object(self.main, "client_ip", return_value=ip):
+                self.client.post("/auth/verify", params={"token": create_email_token(uid)})
             self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
 
     def test_unknown_or_missing_ip_never_blocks(self):
         """'unknown' (no peer address) and NULL (accounts from before the
-        column existed) are not a network — they must not share one bonus."""
+        column existed) are not a network — they must not share one bonus.
+        (Verified with no address either: the verify network counts too.)"""
         for ip in ("unknown", None):
             a = self._register(f"a-{ip}@gmail.com")
             b = self._register(f"b-{ip}@gmail.com")
             self._set_ip(a, ip)
             self._set_ip(b, ip)
             for uid in (a, b):
-                self.client.post("/auth/verify", params={"token": create_email_token(uid)})
+                with patch.object(self.main, "client_ip", return_value="unknown"):
+                    self.client.post("/auth/verify", params={"token": create_email_token(uid)})
                 self.assertEqual(self._state(uid), (1, True, [("signup_bonus", 1)]))
 
     def test_unverified_account_on_the_ip_does_not_block_the_first_to_verify(self):

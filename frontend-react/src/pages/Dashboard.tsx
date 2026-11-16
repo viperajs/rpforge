@@ -18,6 +18,7 @@ import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } f
 import { fetchAllPages } from '../lib/history';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { GenerationFeedback } from '../lib/feedback';
+import { BONUS_WITHHELD_MESSAGE, showsBonusWithheld } from '../lib/antiFarming';
 import type { Generation } from '../types';
 
 const TYPE_ICONS: Record<string, ReactNode> = {
@@ -184,6 +185,9 @@ export default function Dashboard() {
             )}
             {trial && <p className="mt-1 text-sm text-sky-400">{trialText(t, trial)} · {t('credits.trialStandardOnly')}</p>}
             <p className="mt-2 text-sm text-subtle">Pack credits never expire. Failed generations are never charged.</p>
+            {showsBonusWithheld(user, trial ? null : credits) && (
+              <p className="notice notice-warn mt-3 text-sm" role="status">{BONUS_WITHHELD_MESSAGE}</p>
+            )}
           </div>
           <Link to="/pricing" className="btn-outline self-start sm:self-center">Buy credits</Link>
         </div>

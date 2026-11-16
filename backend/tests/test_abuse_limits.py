@@ -359,7 +359,7 @@ class ProbeHeaderCorsTest(unittest.TestCase):
     the page sends one request with a made-up address in it, cross-origin, so
     the header's name has to be among the ones the browser may send."""
 
-    BASE = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"]
+    BASE = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session", "X-Device-Id"]
 
     def test_the_configured_header_may_be_sent_by_the_page(self):
         self.assertEqual(main._cors_allowed_headers("cf-connecting-ip"), self.BASE + ["cf-connecting-ip"])

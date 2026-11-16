@@ -3,8 +3,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
+import UserReview, { StatusBadges } from './UserReview';
 import { adminFetch } from '../../lib/admin';
 import { changesOwnBalance, num } from '../../lib/adminFormat';
+import { bonusText } from '../../lib/antiFarming';
 import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
@@ -18,12 +20,14 @@ const TRIAL_DEFAULT_DAYS = '7';
 const TRIAL_MAX_DAYS = 30;
 
 /** Admin → Users: every account, with credit corrections, tester trials,
- * admin rights and deletion. */
+ * admin rights, deletion, and a review of the accounts linked to it (ban,
+ * ban + linked, unban, remove bonus — UserReview). */
 export default function UsersTab({ meId }: { meId?: number }) {
   const { show } = useToast();
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [reviewing, setReviewing] = useState<AdminUser | null>(null);
 
   async function load() {
     try {
@@ -88,7 +92,8 @@ export default function UsersTab({ meId }: { meId?: number }) {
                 <th className="num"><span>Credits <Hint text="Paid balance (packs, signup bonus, admin grants). A tester trial is a separate bucket: Standard only, and it expires." /></span></th>
                 <th className="num"><span>Generations <Hint text="Lifetime count of generations this account started, failed ones included." /></span></th>
                 <th>Joined</th>
-                <th>Role</th>
+                <th><span>Free credit <Hint text="The signup credit: given, withheld (another account on this network or device already had it, or the account was flagged), or taken back by an admin." /></span></th>
+                <th>Status</th>
                 <th className="num">Actions</th>
               </tr>
             </thead>
@@ -107,9 +112,19 @@ export default function UsersTab({ meId }: { meId?: number }) {
                   </td>
                   <td className="num">{num(u.generations_used)}</td>
                   <td className="whitespace-nowrap">{formatShortDate(u.created_at)}</td>
-                  <td>{u.is_admin ? <span className="badge badge-amber">Admin</span> : <span className="text-subtle">User</span>}</td>
+                  <td className="whitespace-nowrap">
+                    <span className={u.bonus === 'withheld' ? 'text-amber-300' : u.bonus === 'granted' ? 'text-ink' : 'text-subtle'}>
+                      {bonusText(u.bonus, u.bonus_withheld_reason)}
+                    </span>
+                    {u.paid && <div className="sub">paid</div>}
+                  </td>
+                  <td>
+                    <StatusBadges account={{ banned_at: u.banned_at, flagged: u.signup_flagged_at ? (u.signup_flag_reason || 'flagged') : null,
+                                             is_admin: u.is_admin, email_verified: u.email_verified }} />
+                  </td>
                   <td>
                     <div className="flex flex-wrap justify-end gap-2">
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => setReviewing(u)}>Review</button>
                       <button type="button" className="btn-ghost btn-sm" onClick={() => setEditing(u)}>Credits</button>
                       {u.id !== meId && (
                         <>
@@ -129,6 +144,9 @@ export default function UsersTab({ meId }: { meId?: number }) {
           </table>
         </div>
       )}
+      <AnimatePresence>
+        {reviewing && <UserReview user={reviewing} meId={meId} onClose={() => setReviewing(null)} onChanged={() => void load()} />}
+      </AnimatePresence>
       <AnimatePresence>
         {editing && <CreditsModal user={editing} onClose={() => setEditing(null)} onDone={() => {
           // The admin's own row: the navbar badge shows that balance too.

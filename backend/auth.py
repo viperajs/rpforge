@@ -223,7 +223,22 @@ async def get_current_user(
         raise exc
     if token_version != (user.token_version or 0):
         raise exc
+    # An admin's ban (POST /admin/users/{id}/ban) closes every signed-in
+    # route at once, tokens issued before it included.
+    if user.banned_at is not None:
+        raise account_banned_error()
     return user
+
+
+# What a banned account gets from every signed-in route, the sign-in and
+# verification routes and the deploy companion. The page signs out on this
+# error code. (Not PR #55's "account_banned": that one stops model calls only
+# and must not sign anyone out.)
+ACCOUNT_BANNED_DETAIL = {"error": "banned", "message": "Account suspended"}
+
+
+def account_banned_error() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(ACCOUNT_BANNED_DETAIL))
 
 
 def optional_user_id(authorization: Optional[str]) -> Optional[int]:
