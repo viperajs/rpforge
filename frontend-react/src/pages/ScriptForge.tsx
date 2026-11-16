@@ -26,7 +26,12 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import { sizeWarningFrom, sizeWarningShown, type SizeWarning } from '../lib/sizeWarning';
-import { guardRefusal, stillRefused, waitText, type GuardRefusal } from '../lib/limits';
+import {
+  NO_GUARD, guardFor, guardRefusal, nextGuardEnd, pauseText, withRefusal, type GuardState,
+} from '../lib/limits';
+import { useLimits } from '../lib/useLimits';
+import { planEditTooLong } from '../lib/plan';
+import { useToast } from '../lib/toast';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
 } from '../lib/turn';
@@ -107,18 +112,25 @@ export default function ScriptForge() {
   // above the composer, with "Build anyway" (lib/sizeWarning).
   const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  // The abuse guard's pause (a 429, until its Retry-After) or block (a 403):
-  // sending and a plan's Generate stay disabled meanwhile, so a person
-  // clicking never collects the strikes a script would (lib/limits.ts).
-  const [guard, setGuard] = useState<GuardRefusal | null>(null);
+  // The abuse guard's pauses (a 429, until its Retry-After) and blocks (a 403),
+  // one for plans and one for paid runs (lib/limits.ts): what a refusal stops
+  // stays disabled meanwhile, so a person clicking never collects the strikes
+  // a script would, and what it doesn't stop stays open.
+  const [guard, setGuard] = useState<GuardState>(NO_GUARD);
   const [guardClock, setGuardClock] = useState(() => Date.now());
   useEffect(() => {
-    if (!guard || guard.until === null) return;
-    const wait = Math.min(Math.max(0, guard.until - Date.now()) + 250, 2 ** 31 - 1);
+    const end = nextGuardEnd(guard, Date.now());
+    if (end === null) return;
+    const wait = Math.min(Math.max(0, end - Date.now()) + 250, 2 ** 31 - 1);
     const timer = window.setTimeout(() => setGuardClock(Date.now()), wait);
     return () => window.clearTimeout(timer);
-  }, [guard]);
-  const guardLocked = stillRefused(guard, guardClock);
+  }, [guard, guardClock]);
+  const planGuard = guardFor(guard, 'free', guardClock);
+  const paidGuard = guardFor(guard, 'paid', guardClock);
+  // What the composer's send starts: a plan (Plan on, in Generate mode) or a paid run.
+  const sendGuard = mode === 'build' && planOn ? planGuard : paidGuard;
+  const limits = useLimits();
+  const { show } = useToast();
   const confirmLarge = useRef(false);
   // The active plan as the user is editing it, if they changed it: a change
   // typed with Plan on revises it (lib/plan.ts planTurn).
@@ -329,7 +341,7 @@ export default function ScriptForge() {
       refused = e instanceof ApiError;
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       const guardSaid = e instanceof ApiError ? guardRefusal(e.status, detail, Date.now()) : null;
-      if (guardSaid) { setGuard(guardSaid); setGuardClock(Date.now()); }
+      if (guardSaid) { setGuard((g) => withRefusal(g, guardSaid)); setGuardClock(Date.now()); }
       // Too big for one generation on this tier: said above the composer, which
       // has the message back, rather than in the thread.
       const size = e instanceof ApiError && e.status === 409 && body.action === 'build'
@@ -398,6 +410,12 @@ export default function ScriptForge() {
     };
     const shots = imageIds.length ? ` + ${imageIds.length} screenshot${imageIds.length === 1 ? '' : 's'}` : '';
     if (planOn) {
+      // The turn would carry the card's unsent edit: never one over the cap.
+      const tooLong = planEditTooLong(planEdit.current, limits.plan_chars);
+      if (tooLong) {
+        show(tooLong, 'error');
+        return Promise.resolve(false);
+      }
       return run({ ...planTurn(message, planEdit.current), ...images },
         { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
@@ -462,13 +480,15 @@ export default function ScriptForge() {
       </span>
     </div>
   ) : null;
-  const guardNote = guard && guardLocked ? (
-    <div className={`notice ${guard.kind === 'blocked' ? 'notice-error' : 'notice-warn'}`} role="status">
-      <Icon name={guard.kind === 'blocked' ? 'lock' : 'warning'} />
+  // Why send is off — or, with send open, why a plan card's Generate is.
+  const shownGuard = sendGuard ?? paidGuard;
+  const guardNote = shownGuard ? (
+    <div className={`notice ${shownGuard.kind === 'blocked' ? 'notice-error' : 'notice-warn'}`} role="status">
+      <Icon name={shownGuard.kind === 'blocked' ? 'lock' : 'warning'} />
       <span>
-        {guard.kind === 'blocked'
-          ? <>{guard.message}{guard.contact && <>{' '}<a className="link" href={guard.contact}>Email us</a></>}</>
-          : <>Sending is paused — you can send again {waitText(guard.until, Date.now())}. The message above says why.</>}
+        {shownGuard.kind === 'blocked'
+          ? <>{shownGuard.message}{shownGuard.contact && <>{' '}<a className="link" href={shownGuard.contact}>Email us</a></>}</>
+          : pauseText(shownGuard, Date.now())}
       </span>
     </div>
   ) : null;
@@ -620,7 +640,7 @@ export default function ScriptForge() {
                   framework,
                   onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
                   generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
-                  canGenerate: controls.canGenerate && !guardLocked,
+                  canGenerate: controls.canGenerate && !paidGuard,
                   canEdit: controls.canEdit,
                   onGenerate: generateFromPlan,
                   onEdit: onPlanEdit,
@@ -662,7 +682,7 @@ export default function ScriptForge() {
               busy={busy || loadingThread}
               paidLocked={running}
               blocked={mode === 'build' ? !planOn && short : outOfCredits}
-              guardLocked={guardLocked}
+              guardLocked={sendGuard !== null}
               onSend={send}
               onConvert={convert}
               onFix={fix}

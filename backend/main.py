@@ -539,6 +539,7 @@ async def model_admission(request: Request, current_user: User = Depends(require
     there, or gives it back when the route refused it with a 4xx; a paid
     stream ends it with its run instead (_sse_response)."""
     adm = abuse_guard.Admission(db, request, current_user)
+    adm.beats = True  # this dependency always ends the call, so its heartbeat stops
     try:
         yield adm
     except HTTPException as e:

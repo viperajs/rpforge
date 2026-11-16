@@ -78,14 +78,24 @@ export const PAUSE_CODES = ['rate_limited', 'too_many_running', 'one_at_a_time',
 /** A 403: the account may not run models until its end (or an admin). */
 export const BLOCK_CODES = ['account_suspended', 'account_under_review', 'account_banned'] as const;
 
+/** Which requests a refusal stops, as the server says in `scope`: plans
+ * ("free"), the runs that hold credits — builds, conversions, fixes ("paid") —
+ * or both ("all"). A free-budget pause of a paying account's plans had locked
+ * its builds too, for up to a day. */
+export type GuardScope = 'all' | 'free' | 'paid';
+export type GuardKind = 'free' | 'paid';
+const SCOPES: readonly string[] = ['all', 'free', 'paid'];
+
 export type GuardRefusal =
-  | { kind: 'paused'; code: string; message: string; until: number }
-  | { kind: 'blocked'; code: string; message: string; until: number | null; contact: string | null };
+  | { kind: 'paused'; code: string; message: string; until: number; scope: GuardScope }
+  | { kind: 'blocked'; code: string; message: string; until: number | null; contact: string | null; scope: 'all' };
 
 const DEFAULT_PAUSE_SECONDS = 60;
 
 /** The guard's refusal in an API error's `detail`, or null for anything else.
- * `now` in ms; a pause lasts its `retry_after` seconds (60 when missing). */
+ * `now` in ms; a pause lasts its `retry_after` seconds (60 when missing) and
+ * stops what its `scope` names (both kinds when it names none we know); a
+ * block stops both. */
 export function guardRefusal(status: number, detail: unknown, now: number): GuardRefusal | null {
   if (!detail || typeof detail !== 'object') return null;
   const d = detail as Record<string, unknown>;
@@ -93,14 +103,52 @@ export function guardRefusal(status: number, detail: unknown, now: number): Guar
   const message = typeof d.message === 'string' ? d.message : '';
   if (status === 429 && (PAUSE_CODES as readonly string[]).includes(code)) {
     const seconds = typeof d.retry_after === 'number' && d.retry_after > 0 ? d.retry_after : DEFAULT_PAUSE_SECONDS;
-    return { kind: 'paused', code, message, until: now + seconds * 1000 };
+    const scope = typeof d.scope === 'string' && SCOPES.includes(d.scope) ? d.scope as GuardScope : 'all';
+    return { kind: 'paused', code, message, until: now + seconds * 1000, scope };
   }
   if (status === 403 && (BLOCK_CODES as readonly string[]).includes(code)) {
     const until = typeof d.until === 'string' ? Date.parse(d.until) : NaN;
     const contact = typeof d.contact === 'string' && /^(mailto:|https:\/\/)/i.test(d.contact) ? d.contact : null;
-    return { kind: 'blocked', code, message, until: Number.isNaN(until) ? null : until, contact };
+    return { kind: 'blocked', code, message, until: Number.isNaN(until) ? null : until, contact, scope: 'all' };
   }
   return null;
+}
+
+/** The refusals in force, one for each kind of request. */
+export interface GuardState { free: GuardRefusal | null; paid: GuardRefusal | null }
+export const NO_GUARD: GuardState = { free: null, paid: null };
+
+/** The state after a refusal: it takes the place of every kind its scope stops. */
+export function withRefusal(state: GuardState, refusal: GuardRefusal): GuardState {
+  return {
+    free: refusal.scope === 'paid' ? state.free : refusal,
+    paid: refusal.scope === 'free' ? state.paid : refusal,
+  };
+}
+
+/** The refusal that stops this kind of request at `now`, if any. */
+export function guardFor(state: GuardState, kind: GuardKind, now: number): GuardRefusal | null {
+  const refusal = state[kind];
+  return stillRefused(refusal, now) ? refusal : null;
+}
+
+/** When the next refusal in force ends — the page looks again then — or null
+ * (none, or only a block that lasts until an admin lifts it). */
+export function nextGuardEnd(state: GuardState, now: number): number | null {
+  const ends = [state.free, state.paid].flatMap((r) => (r && r.until !== null && r.until > now ? [r.until] : []));
+  return ends.length ? Math.min(...ends) : null;
+}
+
+/** The line above the composer while a pause is in force. */
+export function pauseText(refusal: GuardRefusal, now: number): string {
+  const wait = waitText(refusal.until ?? now, now);
+  if (refusal.scope === 'free') {
+    return `Planning is paused — you can plan again ${wait}. Turn Plan off to build straight from your description.`;
+  }
+  if (refusal.scope === 'paid') {
+    return `Builds, conversions and fixes are paused — you can start one again ${wait}. The message above says why.`;
+  }
+  return `Sending is paused — you can send again ${wait}. The message above says why.`;
 }
 
 /** Whether a refusal still stops sending at `now`. A block with no end lasts

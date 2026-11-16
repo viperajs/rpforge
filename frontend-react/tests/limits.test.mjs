@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_LIMITS, charCount, contactText, counterText, counterVisible, guardRefusal, overBy, parseLimits,
-  stillRefused, waitText,
+  DEFAULT_LIMITS, NO_GUARD, charCount, contactText, counterText, counterVisible, guardFor, guardRefusal, nextGuardEnd,
+  overBy, parseLimits, pauseText, stillRefused, waitText, withRefusal,
 } from '../src/lib/limits.ts';
 
 test('charCount counts code points of the trimmed text, as the server does', () => {
@@ -35,7 +35,7 @@ test('guardRefusal: a 429 from the guard pauses sending for its retry_after', ()
   const r = guardRefusal(429, { error: 'rate_limited', message: 'Try again in 4 minutes. Nothing was charged.',
     retry_after: 240 }, now);
   assert.deepEqual(r, { kind: 'paused', code: 'rate_limited', message: 'Try again in 4 minutes. Nothing was charged.',
-    until: now + 240_000 });
+    until: now + 240_000, scope: 'all' });
   assert.equal(guardRefusal(429, { error: 'one_at_a_time', message: 'x' }, now).until, now + 60_000);
   for (const code of ['too_many_running', 'free_budget', 'refunded_budget', 'cancel_limit']) {
     assert.equal(guardRefusal(429, { error: code, message: 'x', retry_after: 5 }, now).kind, 'paused');
@@ -76,4 +76,64 @@ test('contactText and waitText', () => {
   assert.equal(waitText(30_000, 0), 'in a minute');
   assert.equal(waitText(12 * 60_000, 0), 'in 12 minutes');
   assert.equal(waitText(3 * 3600_000, 0), 'in about 3 hours');
+});
+
+// ── which requests a refusal stops (the server's `scope`) ───────────────────
+
+const pause = (code, retry, scope) => guardRefusal(429, { error: code, message: code, retry_after: retry,
+  ...(scope ? { scope } : {}) }, 0);
+
+test('guardRefusal keeps the scope the server sent; none, or one it does not know, stops both kinds', () => {
+  assert.equal(pause('free_budget', 5, 'free').scope, 'free');
+  assert.equal(pause('one_at_a_time', 5, 'paid').scope, 'paid');
+  assert.equal(pause('rate_limited', 5).scope, 'all');
+  assert.equal(pause('rate_limited', 5, 'everything').scope, 'all');
+  assert.equal(guardRefusal(403, { error: 'account_suspended', message: 'x', until: null, scope: 'free' }, 0).scope,
+    'all');  // a block stops everything, whatever it says
+});
+
+test('a plan paused by the free budget leaves builds open; a paid pause leaves plans open', () => {
+  const plans = pause('free_budget', 3600, 'free');
+  let g = withRefusal(NO_GUARD, plans);
+  assert.equal(guardFor(g, 'free', 0), plans);
+  assert.equal(guardFor(g, 'paid', 0), null);
+  const runs = pause('one_at_a_time', 60, 'paid');
+  g = withRefusal(g, runs);
+  assert.equal(guardFor(g, 'free', 0), plans);         // still paused
+  assert.equal(guardFor(g, 'paid', 0), runs);
+  assert.equal(guardFor(g, 'paid', 60_000), null);     // over at its own end
+  assert.equal(guardFor(g, 'free', 60_000), plans);
+});
+
+test('a pause of everything, and a block, stop both kinds', () => {
+  const all = pause('rate_limited', 240);
+  const g = withRefusal(NO_GUARD, all);
+  assert.equal(guardFor(g, 'free', 0), all);
+  assert.equal(guardFor(g, 'paid', 0), all);
+  const block = guardRefusal(403, { error: 'account_banned', message: 'x', until: null }, 0);
+  const b = withRefusal(withRefusal(NO_GUARD, pause('free_budget', 60, 'free')), block);
+  assert.equal(guardFor(b, 'free', 1e15), block);
+  assert.equal(guardFor(b, 'paid', 1e15), block);
+});
+
+test('nextGuardEnd: the soonest end still ahead; a block without an end needs no timer', () => {
+  const g = withRefusal(withRefusal(NO_GUARD, pause('one_at_a_time', 60, 'paid')), pause('free_budget', 3600, 'free'));
+  assert.equal(nextGuardEnd(g, 0), 60_000);
+  assert.equal(nextGuardEnd(g, 60_000), 3_600_000);
+  assert.equal(nextGuardEnd(g, 3_600_000), null);
+  assert.equal(nextGuardEnd(NO_GUARD, 0), null);
+  const block = guardRefusal(403, { error: 'account_under_review', message: '', until: null }, 0);
+  assert.equal(nextGuardEnd(withRefusal(NO_GUARD, block), 0), null);
+});
+
+test('pauseText says what is paused and when it opens again', () => {
+  const plans = pauseText(pause('free_budget', 2 * 3600, 'free'), 0);
+  assert.match(plans, /plan again in about 2 hours/);
+  assert.match(plans, /Plan off/);                      // the way that still works
+  const runs = pauseText(pause('one_at_a_time', 60, 'paid'), 0);
+  assert.match(runs, /^Builds, conversions and fixes are paused/);
+  assert.match(runs, /in 1 minute/);
+  assert.doesNotMatch(runs, /Plan off/);
+  const all = pauseText(pause('rate_limited', 240), 0);
+  assert.match(all, /^Sending is paused — you can send again in 4 minutes/);
 });

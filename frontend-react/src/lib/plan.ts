@@ -99,6 +99,17 @@ export function planEditOverBy(edited?: string | null, cap: number = MAX_PLAN_CH
   return Math.max(0, Array.from(edited.trim()).length - cap);
 }
 
+/** Why a plan turn can't carry the card's unsent edit — it is over the cap the
+ * server allows an edited plan (twice over is a strike there) — or null when
+ * it fits. The card keeps its own Generate off; this is for a change typed in
+ * the composer with Plan on, which had sent the edit unchecked. */
+export function planEditTooLong(edited: string | null | undefined, cap: number = MAX_PLAN_CHARS): string | null {
+  const over = planEditOverBy(edited, cap);
+  if (!over) return null;
+  return `The plan you are editing is ${(cap + over).toLocaleString('en-US')} characters — an edited plan can be at `
+    + `most ${cap.toLocaleString('en-US')}. Shorten it or cancel the edit, then send your change.`;
+}
+
 /** A plan turn sent from the composer. While the active plan is being edited
  * the edit goes with it: the server revises the edit (and records it) rather
  * than the stored plan, which dropped the edit without a word. */

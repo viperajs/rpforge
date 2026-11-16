@@ -57,11 +57,14 @@ def when(v):
 
 
 def pct(values, p):
+    """The nearest-rank percentile: the value at rank ⌈p/100 · n⌉. (It had
+    been round(p/100 · n + 0.5), which Python rounds half to even: one rank
+    too high whenever p/100 · n is odd — p99 of 100 values was the maximum.)"""
     if not values:
         return None
     s = sorted(values)
-    k = max(0, min(len(s) - 1, int(round(p / 100.0 * len(s) + 0.5)) - 1))
-    return s[k]
+    rank = -(-p * len(s) // 100)  # ⌈p · n / 100⌉ without a float to round
+    return s[max(0, min(len(s) - 1, rank - 1))]
 
 
 out = []
@@ -90,7 +93,12 @@ def money_dist(label, values):
 
 
 admins = {r["id"] for r in rows("SELECT id FROM users WHERE is_admin")}
-paying = {r["user_id"] for r in rows("SELECT DISTINCT user_id FROM purchases WHERE payment_status = 'paid'")}
+# The accounts the guard treats as paying (abuse_guard.has_paid): a paid pack
+# or plan invoice, a tester trial, or credits an admin added.
+paying = ({r["user_id"] for r in rows("SELECT DISTINCT user_id FROM purchases WHERE payment_status = 'paid'")}
+          | {r["id"] for r in rows("SELECT id FROM users WHERE trial_granted_at IS NOT NULL")}
+          | {r["target_user_id"] for r in rows("SELECT DISTINCT target_user_id FROM admin_actions "
+                                               "WHERE action = 'add_credits' AND amount > 0")})
 users = rows("SELECT id, signup_ip, created_at FROM users")
 gens = rows("SELECT id, user_id, type, input_params, model, token_usage, credits_charged, created_at, "
             "CASE WHEN output IS NULL THEN 0 ELSE 1 END AS delivered FROM generations ORDER BY created_at")
@@ -234,14 +242,15 @@ money_dist("Plans + failed runs", list(worst_all.values()))
 money_dist("Plans only", list(worst_plans.values()))
 money_dist("Failed runs only", list(worst_fails.values()))
 line()
-line("Users whose worst 24 hours went over a budget (plans + failed runs / plans only):")
+line("Users whose worst 24 hours went over a budget, counted as the guard counts them: an account that never "
+     "paid by its plans and failed runs, a paying one by its plans only (its failed runs are on the refunded "
+     "budget, section 7):")
 line()
-line("| Budget | all users | paying users | all users, plans only |")
-line("|---|---|---|---|")
+line("| Budget | never-paid accounts | paying accounts |")
+line("|---|---|---|")
 for b in (0.10, 0.20, 0.30, 0.50, 1.00, 2.00):
-    over = [u for u, v in worst_all.items() if v > b]
-    line(f"| €{b:.2f} | {len(over)} | {len([u for u in over if u in paying])} | "
-         f"{len([u for u, v in worst_plans.items() if v > b])} |")
+    line(f"| €{b:.2f} | {len([u for u, v in worst_all.items() if u not in paying and v > b])} | "
+         f"{len([u for u, v in worst_plans.items() if u in paying and v > b])} |")
 line()
 rows_per_day = defaultdict(int)
 for g in gens:
