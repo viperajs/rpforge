@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
 import { apiFetch } from './api';
+import { deviceHeaders } from './device';
 import { endAdminSession } from './admin';
 import { trackEvent } from './presence';
 
@@ -10,6 +11,9 @@ export interface User {
   generations_used: number;
   is_admin: boolean;
   email_verified?: boolean;
+  /** The signup credit was withheld (a network or device that already had
+   * one): the Account page says lib/antiFarming BONUS_WITHHELD_MESSAGE. */
+  signup_bonus_withheld?: boolean;
   created_at: string | null;
 }
 
@@ -55,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string): Promise<User> => {
     const data = await apiFetch<{ access_token: string; user: User }>('/auth/login', {
       method: 'POST',
+      headers: deviceHeaders(),
       body: JSON.stringify({ email, password }),
     });
     persist(data.access_token, data.user);
@@ -65,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (email: string, password: string): Promise<User> => {
     const data = await apiFetch<{ access_token: string; user: User }>('/auth/register', {
       method: 'POST',
+      headers: deviceHeaders(),
       body: JSON.stringify({ email, password }),
     });
     persist(data.access_token, data.user);
@@ -75,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithGoogle = useCallback(async (credential: string): Promise<User> => {
     const data = await apiFetch<{ access_token: string; user: User }>('/auth/google', {
       method: 'POST',
+      headers: deviceHeaders(),
       body: JSON.stringify({ credential }),
     });
     persist(data.access_token, data.user);

@@ -1,3 +1,5 @@
+import { signsOutOnBan } from './antiFarming.ts';
+
 // `?.`: node's test runner imports this file without Vite's env.
 export const API_BASE =
   (import.meta.env?.VITE_API_URL as string | undefined) ?? 'http://localhost:8000';
@@ -45,8 +47,15 @@ export class ApiError extends Error {
   }
 }
 
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('rpforge_token');
+function loginToken(): string | null {
+  try {
+    return localStorage.getItem('rpforge_token');
+  } catch {
+    return null; // storage is unavailable: signed out
+  }
+}
+
+function authHeaders(token: string | null = loginToken()): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -64,7 +73,17 @@ function validationMessage(detail: any[]): string {
   return why.length ? `The request was refused: ${why.join('; ')}.` : '';
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
+// Called when a request sent as the signed-in account answers that the
+// account is banned (a 403 `banned` from every signed-in route): App's
+// BannedWatcher signs the visitor out and says so (antiFarming.signsOutOnBan).
+const bannedListeners = new Set<() => void>();
+
+export function onAccountBanned(listener: () => void): () => void {
+  bannedListeners.add(listener);
+  return () => { bannedListeners.delete(listener); };
+}
+
+async function handleResponse<T>(res: Response, path = '', sentToken: string | null = null): Promise<T> {
   let body: any = null;
   try {
     body = await res.json();
@@ -73,6 +92,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
   }
 
   if (!res.ok) {
+    if (signsOutOnBan(path, res.status, body, sentToken, loginToken())) bannedListeners.forEach((listener) => listener());
     const message =
       (Array.isArray(body?.detail) && validationMessage(body.detail)) ||
       (body && (body.detail?.message || body.detail)) ||
@@ -91,26 +111,28 @@ export async function apiFetch<T = any>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
+  const token = loginToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...authHeaders(),
+      ...authHeaders(token),
       ...(init.headers || {}),
     },
   });
-  return handleResponse<T>(res);
+  return handleResponse<T>(res, path, token);
 }
 
 /** Like apiFetch, but for multipart/form-data bodies (e.g. a zip upload) — no
  * Content-Type header is set so the browser fills in the multipart boundary. */
 export async function apiFetchForm<T = any>(path: string, formData: FormData): Promise<T> {
+  const token = loginToken();
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
-    headers: { ...authHeaders() },
+    headers: { ...authHeaders(token) },
     body: formData,
   });
-  return handleResponse<T>(res);
+  return handleResponse<T>(res, path, token);
 }
 
 /** One event from an SSE stream endpoint — `type` plus whatever fields that
@@ -131,15 +153,16 @@ export interface SSEEvent {
  * before the first event (a network error, not an ApiError). `signal` leaves
  * the stream: the server sees the client go, and the read rejects (AbortError). */
 export async function* streamSSE(path: string, body: any, onOpen?: () => void, signal?: AbortSignal): AsyncGenerator<SSEEvent> {
+  const token = loginToken();
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify(body),
     signal,
   });
 
   if (!res.ok) {
-    await handleResponse(res); // always throws for a non-ok response
+    await handleResponse(res, path, token); // always throws for a non-ok response
     return;
   }
   onOpen?.();

@@ -15,6 +15,7 @@ import asyncio
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -49,7 +50,7 @@ from auth import (
     reset_token_is_current,
     create_email_token, verify_email_token,
     create_password_reset_token, verify_password_reset_token,
-    verify_google_id_token, password_problem, password_message, optional_user_id,
+    verify_google_id_token, password_problem, password_message, optional_user_id, account_banned_error,
 )
 from deploy import (
     create_pair_code, consume_pair_code, generate_deploy_token, hash_deploy_token,
@@ -81,7 +82,8 @@ from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
                      SUBSCRIPTION_PLAN)
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT, SUBSCRIPTION_CONSENT_TEXT
-from security import is_valid_email, is_disposable_email, normalize_email, client_ip, connection_report
+from security import (is_valid_email, is_disposable_email, normalize_email, canonical_email, email_domain,
+                      network_key, device_id, client_ip, connection_report)
 import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
@@ -107,6 +109,21 @@ from model_tiers import (
 # bucket below (User.trial_credits).
 SIGNUP_FREE_CREDITS = 1
 SIGNUP_BONUS_REASON = "signup_bonus"
+# An admin's POST /admin/users/{id}/remove-bonus: the negative ledger row.
+BONUS_REVOKED_REASON = "bonus_revoked"
+
+# Anti-farming (2026-11-16; spec docs/superpowers/specs/2026-11-16-anti-farming-design.md).
+# What the verify page and the Account page say when the signup credit was
+# withheld — the same sentence is in frontend-react/src/lib/antiFarming.ts
+# (tests/test_anti_farming.py keeps them equal).
+BONUS_WITHHELD_MESSAGE = ("The free credit was already claimed from this network or device. "
+                          "You can still buy credits.")
+# New accounts (password or Google) one network may make in a rolling window
+# before the next is refused with a 429. A network is security.network_key:
+# an IPv4 address, or an IPv6 /64.
+SIGNUP_NETWORK_MAX = int(os.getenv("SIGNUP_NETWORK_MAX", "3"))
+SIGNUP_NETWORK_WINDOW_HOURS = int(os.getenv("SIGNUP_NETWORK_WINDOW_HOURS", "24"))
+ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
 
 # Tester trial (POST /admin/grant-trial): an admin gives one user, once, a
 # separate bucket of Standard-only credits that expires. Defaults and the caps
@@ -439,13 +456,15 @@ async def security_headers(request: Request, call_next):
 def _cors_allowed_headers(client_ip_header: Optional[str]) -> "list[str]":
     """The request headers a browser page may send us cross-origin.
     X-Admin-Session is the admin panel's 2FA session (see _require_admin).
+    X-Device-Id is the page's device id on sign-up, sign-in and verification
+    (security.device_id; the signup-credit rule reads it).
     The header named by CLIENT_IP_HEADER joins them so Admin → Security can
     test it: the page sends one request with a made-up address in it and
     shows whether the server believed it (security.client_ip trusts that
     header for every per-IP limit, which is only right while the proxy in
     front of us overwrites it). Letting our own pages send it changes nothing
     for anyone else — a client that is not a browser sends what it likes."""
-    allowed = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session"]
+    allowed = ["Authorization", "Content-Type", "Stripe-Signature", "X-Admin-Session", "X-Device-Id"]
     name = (client_ip_header or "").strip().lower()
     if re.fullmatch(r"[a-z0-9-]+", name):
         allowed.append(name)
@@ -791,22 +810,42 @@ async def register(
     problem = password_problem(req.password)
     if problem:
         raise HTTPException(status_code=400, detail=password_message(problem))
+    password_hash = await run_in_threadpool(hash_password, req.password)
+    # Nothing awaits from here to the commit, so two signups sent at the same
+    # moment can't both pass the checks below (the address, its inbox, the
+    # network's cap): the second one sees the first one's row.
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=400, detail="Email already registered")
+    # Another address of an inbox that already has a verified account
+    # (johndoe@ / john.doe+x@gmail.com): one account per person. An unverified
+    # one blocks nobody — anyone can register someone else's alias, only the
+    # inbox's owner can verify it. The address itself is kept as typed.
+    if _verified_inbox_account(db, email) is not None:
+        raise HTTPException(status_code=400, detail=ACCOUNT_EXISTS_MESSAGE)
+    ip, device, now = client_ip(request), device_id(request), datetime.utcnow()
+    _check_signup_network(db, ip, now)
 
     user = User(
         email=email,
-        password_hash=await run_in_threadpool(hash_password, req.password),
+        password_hash=password_hash,
         generations_used=0,
         # Nothing at signup: the free credits come with email verification
         # (_verify_and_grant) — this is the anti-farming gate.
         credits=0,
         email_verified=False,
-        signup_ip=client_ip(request),
+        signup_ip=ip,
+        signup_device=device,
+        last_device=device,
+        last_device_at=now if device else None,
     )
+    _flag_new_account(db, user, device, now)
     db.add(user)
     db.flush()
     # The SIGNUP_IP_FLAG_ACCOUNTS-th account from one network in a day is
-    # flagged for review: no signup credit when it verifies (abuse_guard).
-    abuse_guard.flag_signup(db, user)
+    # flagged for review: no signup credit when it verifies (abuse_guard) —
+    # unless it is already flagged for a banned account's device or inbox.
+    if user.signup_flagged_at is None:
+        abuse_guard.flag_signup(db, user)
     db.commit()
     db.refresh(user)
     # A lead who left this address on the site has signed up now.
@@ -853,13 +892,16 @@ async def login(
     5 from one network or 20 from anywhere within 15 minutes (lockout.py) —
     and while locked even the right password is refused. An email without an
     account is treated exactly the same, so neither the answer nor its timing
-    tells whether an account exists."""
+    tells whether an account exists. Any spelling of the account's inbox signs
+    in (_account_by_address), so the failures are counted against the inbox
+    (its canonical address): johndoe+1@, j.ohndoe@… share one count."""
     email = normalize_email(req.email)
+    inbox = canonical_email(email)
     ip = client_ip(request)
-    subject = lockout.login_subject(email, ip)
+    subject = lockout.login_subject(inbox, ip)
     now = lockout.now()
     wait = max(lockout.retry_after(db, "login_ip", subject, now, lockout.LOGIN_IP_RULES),
-               lockout.retry_after(db, "login", email, now, lockout.LOGIN_EMAIL_RULES))
+               lockout.retry_after(db, "login", inbox, now, lockout.LOGIN_EMAIL_RULES))
     if wait:
         raise HTTPException(status_code=429, headers={"Retry-After": str(wait)}, detail={
             "error": "locked",
@@ -869,8 +911,8 @@ async def login(
         })
     # Counted as failed before the check below yields to other requests; a
     # right password takes it back.
-    held = lockout.count_attempt(db, [("login_ip", subject), ("login", email)], ip, now)
-    user = db.query(User).filter(User.email == email).first()
+    held = lockout.count_attempt(db, [("login_ip", subject), ("login", inbox)], ip, now)
+    user = _account_by_address(db, email)
     # bcrypt is CPU-bound and blocks the event loop; run it off-thread so a slow
     # verify (Render's shared CPU) can't stall every other request in flight.
     password_ok = await run_in_threadpool(
@@ -879,6 +921,11 @@ async def login(
         raise HTTPException(status_code=401, detail="Invalid email or password")
     lockout.forget(db, held)
     lockout.clear_failures(db, "login_ip", subject)
+    # Only someone with the password learns the account is banned.
+    if user.banned_at is not None:
+        db.commit()
+        raise account_banned_error()
+    _seen_device(db, user.id, device_id(request))
     db.commit()
 
     token = access_token_for(user)
@@ -904,50 +951,82 @@ async def google_auth(
 
     sub = str(claims.get("sub"))
     email = normalize_email(claims.get("email") or "")
+    device = device_id(request)
 
-    user = db.query(User).filter(User.google_sub == sub).first()
+    user = _google_account(db, sub, email)
     if user is None:
-        user = db.query(User).filter(User.email == email).first()
-        if user is not None:
-            # An account with this email already exists → link it. When its
-            # address was never confirmed, whoever made it never proved the
-            # inbox was theirs, and Google has just proved it is this person's:
-            # the password set at signup stops working and every token issued
-            # for the row dies with it. Until 2026-11-09 the row was linked as
-            # it was, so someone who registered a stranger's address and waited
-            # kept a working password to the account its owner then used. The
-            # owner of a row that is theirs after all sets a password again
-            # through "Forgot password".
-            if not user.email_verified:
-                user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
-                user.token_version = (user.token_version or 0) + 1
-                logger.info("google sign-in took over unverified account user=%s", user.id)
-            user.google_sub = sub
-        else:
-            # Brand-new Google-only account. Store a bcrypt sentinel of a random
-            # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
-            # verify_password can never accept it (no real password exists).
+        # Brand-new Google-only account. Store a bcrypt sentinel of a random
+        # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
+        # verify_password can never accept it (no real password exists).
+        sentinel = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
+        # Nothing awaits from here to the commit: a sign-in sent at the same
+        # moment (a double click) finds this one's row, and two new accounts
+        # from one network can't both pass its cap.
+        user = _google_account(db, sub, email)
+        if user is None:
             # Google has already verified the address, so the account starts
-            # out verified and gets the signup bonus right away.
+            # out verified (from this request's network) and gets the signup
+            # bonus right away — under the same rules as a verification.
+            # Another spelling of an inbox that has a verified account is that
+            # account for Gmail (_google_account found it); elsewhere `+` may
+            # be part of another mailbox, so it is refused, never linked.
+            if _verified_inbox_account(db, email) is not None:
+                raise HTTPException(status_code=400, detail=ACCOUNT_EXISTS_MESSAGE)
+            ip, now = client_ip(request), datetime.utcnow()
+            _check_signup_network(db, ip, now)
             user = User(
                 email=email,
-                password_hash=await run_in_threadpool(hash_password, secrets.token_urlsafe(32)),
+                password_hash=sentinel,
                 google_sub=sub,
                 credits=0,
                 email_verified=True,
-                signup_ip=client_ip(request),
+                signup_ip=ip,
+                verify_ip=ip,
+                signup_device=device,
+                last_device=device,
+                last_device_at=now if device else None,
             )
+            _flag_new_account(db, user, device, now)
             db.add(user)
             db.flush()
-            abuse_guard.flag_signup(db, user)
-            _grant_signup_bonus(db, user.id)
+            # The abuse guard's several-accounts-from-one-IP flag, unless the
+            # account is already flagged for a banned account's device or inbox.
+            if user.signup_flagged_at is None:
+                abuse_guard.flag_signup(db, user)
+            # The credit check reads the database and the app's sessions don't
+            # autoflush: the flag must be written before it.
+            db.flush()
+            _grant_signup_bonus(db, user.id, device=device)
             leads.link_signup(db, user, datetime.utcnow())
+            db.commit()
+            db.refresh(user)
+    if user.banned_at is not None:
+        raise account_banned_error()
+    if user.google_sub != sub:
+        # An account with this email already exists → link it. When its
+        # address was never confirmed, whoever made it never proved the
+        # inbox was theirs, and Google has just proved it is this person's:
+        # the password set at signup stops working and every token issued
+        # for the row dies with it. Until 2026-11-09 the row was linked as
+        # it was, so someone who registered a stranger's address and waited
+        # kept a working password to the account its owner then used. The
+        # owner of a row that is theirs after all sets a password again
+        # through "Forgot password". (A row found by another spelling of a
+        # Gmail inbox is always a verified one.)
+        if not user.email_verified:
+            user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
+            user.token_version = (user.token_version or 0) + 1
+            logger.info("google sign-in took over unverified account user=%s", user.id)
+        user.google_sub = sub
         db.commit()
         db.refresh(user)
 
     # A verified Google claim proves this address only, not a different stored email.
     if normalize_email(user.email) == email and not user.email_verified:
-        _verify_and_grant(db, user)
+        _verify_and_grant(db, user, ip=client_ip(request), device=device)
+        db.commit()
+        db.refresh(user)
+    elif _seen_device(db, user.id, device):
         db.commit()
         db.refresh(user)
 
@@ -972,39 +1051,184 @@ async def resend_verification(current_user: User = Depends(get_current_user)):
     return {"ok": True, "email_verified": False}
 
 
-def _signup_ip_already_rewarded(db: Session, user_id: int) -> bool:
-    """True when another account that signed up from this user's IP already got
-    the signup bonus — one free credit per network, so a second email from the
-    same place can still sign up and buy, just not farm the bonus. 'unknown'
-    and NULL (accounts older than the column) are not a network and never match.
-    Deleting the rewarded account deletes its ledger row and frees the IP."""
-    ip = db.query(User.signup_ip).filter(User.id == user_id).scalar()
-    if not ip or ip == "unknown":
+def _check_signup_network(db: Session, ip: str, now: datetime) -> None:
+    """429 when the request's network (security.network_key: an IPv4 address,
+    an IPv6 /64) already made SIGNUP_NETWORK_MAX accounts — password or
+    Google — in the last SIGNUP_NETWORK_WINDOW_HOURS, saying when the next one
+    can be made: once enough of them are older than the window. Deleted
+    accounts don't count; no network ('unknown') is never limited. Signing in
+    to an existing account is never limited here."""
+    net = network_key(ip)
+    if not net or SIGNUP_NETWORK_MAX <= 0:
+        return
+    window = timedelta(hours=SIGNUP_NETWORK_WINDOW_HOURS)
+    made = [r[0] for r in db.query(User.created_at)
+            .filter(User.signup_net == net, User.created_at >= now - window)
+            .order_by(User.created_at.asc()).all()]
+    if len(made) < SIGNUP_NETWORK_MAX:
+        return
+    wait = max(1, math.ceil((made[len(made) - SIGNUP_NETWORK_MAX] + window - now).total_seconds()))
+    hours, minutes = math.ceil(wait / 3600), math.ceil(wait / 60)
+    when = f"{hours} hour{'s' if hours != 1 else ''}" if wait >= 3600 else f"{minutes} minute{'s' if minutes != 1 else ''}"
+    logger.info("signup refused: network limit net=%s accounts=%s", net, len(made))
+    raise HTTPException(status_code=429, headers={"Retry-After": str(wait)}, detail={
+        "error": "signup_network_limit",
+        "message": f"Too many new accounts from this network today. Try again in {when}.",
+        "retry_after": wait,
+    })
+
+
+def _verified_inbox_account(db: Session, email: str) -> Optional[User]:
+    """A verified account on the same inbox as `email` (its canonical form),
+    the exact address included — what a new account on that inbox is refused
+    for. An unverified one is nobody's yet: anyone can register a stranger's
+    alias, only the inbox's owner can verify it."""
+    return (db.query(User).filter(User.email_canonical == canonical_email(email), User.email_verified.is_(True))
+            .order_by(User.id).first())
+
+
+def _account_by_address(db: Session, email: str) -> Optional[User]:
+    """The account an address signs in to (password sign-in, password reset):
+    the row with exactly this address, else the one row on the same inbox
+    (another spelling: John.Doe@ / johndoe+x@gmail.com). Two or more rows on
+    one inbox (aliases from before 2026-11-16): none — each one signs in with
+    its own address."""
+    user = db.query(User).filter(User.email == email).first()
+    if user is not None:
+        return user
+    rows = db.query(User).filter(User.email_canonical == canonical_email(email)).limit(2).all()
+    return rows[0] if len(rows) == 1 else None
+
+
+def _google_account(db: Session, sub: str, email: str) -> Optional[User]:
+    """The account a Google sign-in belongs to: the one linked to this Google
+    id, else the one with exactly this address, else — for a Gmail address,
+    whose dots and +tags Gmail delivers to one inbox, which Google has just
+    proved is this person's — a verified account on the same inbox."""
+    user = db.query(User).filter(User.google_sub == sub).first()
+    if user is None:
+        user = db.query(User).filter(User.email == email).first()
+    if user is None and email_domain(email) in ("gmail.com", "googlemail.com"):
+        user = _verified_inbox_account(db, email)
+    return user
+
+
+def _seen_device(db: Session, user_id: int, device: Optional[str]) -> bool:
+    """Remember the device id a sign-in or verification came from. The caller
+    commits. False when the request carried none."""
+    if not device:
         return False
-    return (db.query(CreditLedger.id)
-            .join(User, User.id == CreditLedger.user_id)
-            .filter(CreditLedger.reason == SIGNUP_BONUS_REASON,
-                    User.signup_ip == ip,
-                    User.id != user_id)
-            .first()) is not None
+    db.query(User).filter(User.id == user_id).update(
+        {User.last_device: device, User.last_device_at: datetime.utcnow()}, synchronize_session=False)
+    return True
 
 
-def _grant_signup_bonus(db: Session, user_id: int) -> int:
+def _banned_device(db: Session, devices: "list[str]", exclude_id: Optional[int] = None) -> bool:
+    """True when a banned account has one of `devices` as its signup or last
+    device id."""
+    devices = [d for d in devices if d]
+    if not devices:
+        return False
+    query = db.query(User.id).filter(User.banned_at.isnot(None),
+                                     or_(User.signup_device.in_(devices), User.last_device.in_(devices)))
+    if exclude_id is not None:
+        query = query.filter(User.id != exclude_id)
+    return query.first() is not None
+
+
+def _flag_new_account(db: Session, user: User, device: Optional[str], now: datetime) -> None:
+    """A new account on a banned account's device id or inbox is flagged for
+    review in Admin → Users and gets no signup credit. Signup itself goes on.
+    (A banned account that verified its inbox doesn't get this far: register
+    and a new Google account refuse an inbox with a verified account.)"""
+    reason = None
+    if _banned_device(db, [device] if device else []):
+        reason = "banned_device"
+    elif db.query(User.id).filter(User.banned_at.isnot(None),
+                                  User.email_canonical == canonical_email(user.email)).first():
+        reason = "banned_email"
+    if reason:
+        user.signup_flagged_at = now
+        user.signup_flag_reason = reason
+
+
+def _rewarded_accounts(db: Session):
+    """Accounts that got the signup credit (a later bonus_revoked keeps them
+    here: taking the credit back must not free their network or device)."""
+    return (db.query(User.id).join(CreditLedger, CreditLedger.user_id == User.id)
+            .filter(CreditLedger.reason == SIGNUP_BONUS_REASON))
+
+
+def _bonus_block_reason(db: Session, user_id: int, device: Optional[str] = None) -> Optional[str]:
+    """Why this account gets no signup credit, or None (the spec's sections
+    3-4). In order:
+    - `flagged`: flagged at signup (a banned account's device id);
+    - `banned_email` / `banned_device`: a banned account has its canonical
+      email, or one of its device ids;
+    - `email`: an account that got the credit is on the same inbox (aliases
+      from before the canonical column, or one registered while the other
+      was still unverified);
+    - `device`: an account that got the credit has one of its device ids;
+    - `network`: an account that got the credit has this one's signup or
+      verify network as its own signup or verify network.
+    Its device ids are its signup and last ones and `device` (the verifying
+    request's). 'unknown' and NULL are never a network, nor a missing device
+    id a device. A shared network or device only costs the credit — never
+    the account, a sign-in or a purchase."""
+    me = (db.query(User.email_canonical, User.signup_net, User.verify_net, User.signup_device,
+                   User.last_device, User.signup_flagged_at)
+          .filter(User.id == user_id).one_or_none())
+    if me is None:
+        return None
+    if me.signup_flagged_at is not None:
+        return "flagged"
+    others = User.id != user_id
+    if me.email_canonical and (db.query(User.id).filter(
+            others, User.banned_at.isnot(None), User.email_canonical == me.email_canonical).first()):
+        return "banned_email"
+    devices = sorted({d for d in (me.signup_device, me.last_device, device) if d})
+    if devices and _banned_device(db, devices, exclude_id=user_id):
+        return "banned_device"
+    if me.email_canonical and _rewarded_accounts(db).filter(
+            others, User.email_canonical == me.email_canonical).first():
+        return "email"
+    if devices:
+        same_device = or_(User.signup_device.in_(devices), User.last_device.in_(devices))
+        if _rewarded_accounts(db).filter(others, same_device).first():
+            return "device"
+    nets = sorted({n for n in (me.signup_net, me.verify_net) if n})
+    if nets and _rewarded_accounts(db).filter(
+            others, or_(User.signup_net.in_(nets), User.verify_net.in_(nets))).first():
+        return "network"
+    return None
+
+
+def _grant_signup_bonus(db: Session, user_id: int, device: Optional[str] = None) -> int:
     """Add SIGNUP_FREE_CREDITS to `credits` with its `signup_bonus` ledger row,
-    unless this user already has one, another account from the same signup IP
-    does (_signup_ip_already_rewarded), or the account was flagged at signup as
-    one of several from its network in a day (abuse_guard.flag_signup).
-    Returns the credits granted. The caller commits; the ledger's partial
-    unique index refuses a second row even if two grants race past the check."""
+    unless this user already has one or _bonus_block_reason withholds it —
+    a flag at signup (abuse_guard.flag_signup's several accounts from one IP
+    in a day, or a banned account's device or inbox), or an inbox, device or
+    network that already had one — then the account records when and why (the
+    verify and Account pages say BONUS_WITHHELD_MESSAGE), and a banned
+    account's device or email also flags it. Returns the credits granted. The
+    caller commits; the ledger's partial unique index refuses a second row
+    even if two grants race past the check."""
     if SIGNUP_FREE_CREDITS <= 0:
-        return 0
-    if db.query(User.signup_flagged_at).filter(User.id == user_id).scalar() is not None:
-        logger.info("signup bonus withheld from flagged account user=%s", user_id)
         return 0
     already = (db.query(CreditLedger.id)
                .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON)
                .first())
-    if already or _signup_ip_already_rewarded(db, user_id):
+    if already:
+        return 0
+    reason = _bonus_block_reason(db, user_id, device)
+    if reason:
+        now = datetime.utcnow()
+        db.query(User).filter(User.id == user_id).update(
+            {User.bonus_withheld_at: now, User.bonus_withheld_reason: reason}, synchronize_session=False)
+        if reason in ("banned_device", "banned_email"):
+            db.query(User).filter(User.id == user_id, User.signup_flagged_at.is_(None)).update(
+                {User.signup_flagged_at: now, User.signup_flag_reason: reason}, synchronize_session=False)
+        logger.info("signup bonus withheld user=%s reason=%s", user_id, reason)
         return 0
     db.add(CreditLedger(user_id=user_id, delta=SIGNUP_FREE_CREDITS, reason=SIGNUP_BONUS_REASON))
     db.query(User).filter(User.id == user_id).update(
@@ -1012,31 +1236,45 @@ def _grant_signup_bonus(db: Session, user_id: int) -> int:
     return SIGNUP_FREE_CREDITS
 
 
-def _verify_and_grant(db: Session, user: User) -> int:
+def _verify_and_grant(db: Session, user: User, ip: Optional[str] = None, device: Optional[str] = None) -> int:
     """Mark `user` verified and, if this call is what verified them, grant the
     signup bonus. The conditional UPDATE is the gate (as in _reserve_credits):
     when the link is opened twice at once, only one request flips the row, so
     only one grants. Re-verifying an already-verified account grants nothing.
-    The caller commits. Returns the credits granted."""
+    The verifying request's IP (`verify_ip`, its network) and device id are
+    stored in the same UPDATE, so the bonus rule reads them. The caller
+    commits. Returns the credits granted."""
+    values = {User.email_verified: True}
+    if ip is not None:
+        values[User.verify_ip] = ip
+        values[User.verify_net] = network_key(ip)      # a bulk UPDATE skips the model's validator
+    if device:
+        values[User.last_device] = device
+        values[User.last_device_at] = datetime.utcnow()
     flipped = (db.query(User)
                .filter(User.id == user.id, User.email_verified.is_(False))
-               .update({User.email_verified: True}, synchronize_session=False))
-    return _grant_signup_bonus(db, user.id) if flipped else 0
+               .update(values, synchronize_session=False))
+    return _grant_signup_bonus(db, user.id, device=device) if flipped else 0
 
 
-def _apply_verification(token: str, db: Session) -> Optional[int]:
-    """Mark the token's account verified. Returns the signup-bonus credits this
-    granted (0 if the account was already verified), or None for an
-    invalid/expired token or unknown user."""
+def _apply_verification(token: str, db: Session, ip: Optional[str] = None,
+                        device: Optional[str] = None) -> "Optional[tuple[int, bool]]":
+    """Mark the token's account verified. Returns (the signup-bonus credits
+    this granted — 0 if the account was already verified —, whether the
+    account's bonus was withheld), or None for an invalid/expired token or
+    unknown user. A banned account is refused (403)."""
     user_id = verify_email_token(token)
     if user_id is None:
         return None
     user = db.query(User).filter(User.id == user_id).first()
     if user is None:
         return None
-    granted = _verify_and_grant(db, user)
+    if user.banned_at is not None:
+        raise account_banned_error()
+    granted = _verify_and_grant(db, user, ip=ip, device=device)
     db.commit()
-    return granted
+    withheld = db.query(User.bonus_withheld_at).filter(User.id == user_id).scalar() is not None
+    return granted, withheld
 
 
 _VERIFY_FAILED_PAGE = ("<h1>Verification failed</h1>"
@@ -1045,11 +1283,13 @@ _VERIFY_FAILED_PAGE = ("<h1>Verification failed</h1>"
 
 @app.get("/auth/verify", tags=["auth"], response_class=HTMLResponse)
 async def verify_email_page(token: str = Query(..., max_length=2000)):
-    """Where the link in the verification email lands: a page with one button.
-    Opening the link changes nothing — the button's POST does. Until
-    2026-11-09 the GET itself verified, so a mail scanner that opens every
-    link in a message confirmed an address its owner never saw the email for
-    (and with it an account someone else had registered on that address)."""
+    """Where the link in the verification email lands when APP_FRONTEND_URL
+    is not set, and where links sent before 2026-11-16 land (newer ones open
+    the frontend's /verify-email page): a page with one button. Opening the
+    link changes nothing — the button's POST does. Until 2026-11-09 the GET
+    itself verified, so a mail scanner that opens every link in a message
+    confirmed an address its owner never saw the email for (and with it an
+    account someone else had registered on that address)."""
     if verify_email_token(token) is None:
         return HTMLResponse(_VERIFY_FAILED_PAGE, status_code=400)
     return HTMLResponse(
@@ -1063,26 +1303,46 @@ async def verify_email_page(token: str = Query(..., max_length=2000)):
 
 
 @app.post("/auth/verify/confirm", tags=["auth"], response_class=HTMLResponse)
-async def verify_email_confirm(token: str = Form(..., max_length=2000), db: Session = Depends(get_db)):
-    """The confirm button of the page above."""
-    granted = _apply_verification(token, db)
-    if granted is None:
+async def verify_email_confirm(request: Request, token: str = Form(..., max_length=2000),
+                               db: Session = Depends(get_db)):
+    """The confirm button of the page above. It can't carry the page's device
+    id (another origin's storage), so only the network is recorded."""
+    try:
+        result = _apply_verification(token, db, ip=client_ip(request))
+    except HTTPException as e:
+        if e.status_code != 403:
+            raise
+        return HTMLResponse("<h1>Account suspended</h1>", status_code=403)
+    if result is None:
         return HTMLResponse(_VERIFY_FAILED_PAGE, status_code=400)
+    granted, withheld = result
     bonus = f"<p>{granted} free credit{'' if granted == 1 else 's'} added to your balance.</p>" if granted else ""
+    note = f"<p>{html.escape(BONUS_WITHHELD_MESSAGE)}</p>" if withheld else ""
     return HTMLResponse(
         "<h1>Email verified ✓</h1>"
-        f"{bonus}"
+        f"{bonus}{note}"
         "<p>Your RP Forge credits are now active. You can close this tab and sign in.</p>"
     )
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(max_length=2000)
+
+
 @app.post("/auth/verify", tags=["auth"])
-async def verify_email(token: str = Query(..., max_length=2000), db: Session = Depends(get_db)):
-    """Programmatic verification (used by the frontend / API clients)."""
-    granted = _apply_verification(token, db)
-    if granted is None:
+async def verify_email(request: Request, token: Optional[str] = Query(None, max_length=2000),
+                       body: Optional[VerifyEmailRequest] = None, db: Session = Depends(get_db)):
+    """Programmatic verification: the frontend's /verify-email page sends the
+    token in the JSON body (never in a backend URL) with its X-Device-Id; API
+    clients may still send ?token=. `bonus_withheld` and `message` say when
+    the account's signup credit was withheld (BONUS_WITHHELD_MESSAGE)."""
+    value = (body.token if body is not None else None) or token
+    result = _apply_verification(value, db, ip=client_ip(request), device=device_id(request)) if value else None
+    if result is None:
         raise HTTPException(status_code=400, detail="Invalid or expired verification link")
-    return {"ok": True, "email_verified": True, "signup_bonus": granted}
+    granted, withheld = result
+    return {"ok": True, "email_verified": True, "signup_bonus": granted, "bonus_withheld": withheld,
+            "message": BONUS_WITHHELD_MESSAGE if withheld else None}
 
 
 @app.post("/auth/forgot-password", tags=["auth"])
@@ -1098,11 +1358,14 @@ async def forgot_password(
     account this doubles as a "set your first password" path — harmless, since it
     requires control of the inbox — and closes the no-password gap.)"""
     email = normalize_email(req.email)
-    user = db.query(User).filter(User.email == email).first()
+    # Any spelling of the account's inbox finds it; the link still goes to the
+    # address the account has, never to the one typed here.
+    user = _account_by_address(db, email)
     if user:
-        # A few per address per hour, from any network: a flood of reset
-        # emails can't be aimed at someone's inbox. The answer stays the same.
-        allowed, _retry = rate_limit.forgot_email_limiter.check(f"email:{email}")
+        # A few per inbox per hour, from any network and however it is spelt:
+        # a flood of reset emails can't be aimed at someone's inbox. The answer
+        # stays the same.
+        allowed, _retry = rate_limit.forgot_email_limiter.check(f"email:{canonical_email(email)}")
         if allowed:
             # Sent after the answer has gone out: waiting for the mail provider
             # here made a registered address answer measurably later than an
@@ -1138,7 +1401,7 @@ async def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db
     # Whoever held a login token for this account before the reset is out.
     user.token_version = (user.token_version or 0) + 1
     # The link proved the inbox: a sign-in lockout on this email ends here.
-    lockout.clear_login_failures(db, normalize_email(user.email))
+    lockout.clear_login_failures(db, canonical_email(user.email))
     db.commit()
     return {"ok": True}
 
@@ -1203,6 +1466,9 @@ def _user_dict(user: User) -> dict:
         "generations_used": user.generations_used,
         "is_admin": user.is_admin,
         "email_verified": bool(user.email_verified),
+        # The signup credit was withheld (a network or device that already
+        # had one): the Account page says BONUS_WITHHELD_MESSAGE.
+        "signup_bonus_withheld": user.bonus_withheld_at is not None,
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
 
@@ -5986,12 +6252,38 @@ async def admin_profit(
     )
 
 
+def _bonus_states(db: Session, ids: "Optional[list[int]]" = None) -> "tuple[dict[int, str], set[int]]":
+    """For each user: `granted`, `revoked` (granted, then taken back by an
+    admin) or absent; and the users with a paid purchase or plan invoice.
+    `ids` narrows both to a few accounts; without it, every account (the user
+    list: one pass over each table instead of an IN list as long as it)."""
+    bonus = db.query(CreditLedger.user_id, CreditLedger.reason).filter(
+        CreditLedger.reason.in_((SIGNUP_BONUS_REASON, BONUS_REVOKED_REASON)))
+    buyers = db.query(Purchase.user_id).filter(Purchase.payment_status == "paid")
+    if ids is not None:
+        if not ids:
+            return {}, set()
+        bonus = bonus.filter(CreditLedger.user_id.in_(ids))
+        buyers = buyers.filter(Purchase.user_id.in_(ids))
+    states: dict = {}
+    for user_id, reason in bonus.all():
+        if reason == BONUS_REVOKED_REASON or states.get(user_id) != "revoked":
+            states[user_id] = "revoked" if reason == BONUS_REVOKED_REASON else "granted"
+    return states, {r[0] for r in buyers.distinct()}
+
+
+def _bonus_label(user: User, states: dict) -> str:
+    """granted | revoked | withheld | none — the signup credit as Admin shows it."""
+    return states.get(user.id) or ("withheld" if user.bonus_withheld_at is not None else "none")
+
+
 @app.get("/admin/users", tags=["admin"])
 async def admin_list_users(
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
     users = db.query(User).order_by(User.created_at.desc()).all()
+    states, paid = _bonus_states(db)
     return [
         {
             "id": u.id,
@@ -6004,9 +6296,290 @@ async def admin_list_users(
             "generations_used": u.generations_used,
             "is_admin": u.is_admin,
             "created_at": u.created_at.isoformat() if u.created_at else None,
+            # Anti-farming (2026-11-16): verified or not, the signup credit, a
+            # payment, the signup flag and an admin's ban.
+            "email_verified": bool(u.email_verified),
+            "bonus": _bonus_label(u, states),
+            "bonus_withheld_reason": u.bonus_withheld_reason,
+            "paid": u.id in paid,
+            "signup_flagged_at": _iso(u.signup_flagged_at),
+            "signup_flag_reason": u.signup_flag_reason,
+            "banned_at": _iso(u.banned_at),
+            "ban_reason": u.ban_reason,
         }
         for u in users
     ]
+
+
+# Linked accounts listed per kind of link (a busy shared network could link
+# hundreds; the panel says when the list was cut).
+LINKED_ACCOUNTS_MAX = 200
+
+
+def _linked_accounts(db: Session, user: User) -> "tuple[dict[int, set[str]], bool]":
+    """Accounts linked to `user`, each with why: `email` (the same canonical
+    email), `network` (a signup or verify network of theirs is one of its
+    own) or `device` (a signup or last device id of theirs is one of its
+    own). Never `user` itself. Also whether a kind hit LINKED_ACCOUNTS_MAX."""
+    links: dict = {}
+    cut = False
+    nets = sorted({n for n in (user.signup_net, user.verify_net) if n})
+    devices = sorted({d for d in (user.signup_device, user.last_device) if d})
+    checks = []
+    if user.email_canonical:
+        checks.append(("email", User.email_canonical == user.email_canonical))
+    if nets:
+        checks.append(("network", or_(User.signup_net.in_(nets), User.verify_net.in_(nets))))
+    if devices:
+        checks.append(("device", or_(User.signup_device.in_(devices), User.last_device.in_(devices))))
+    for why, condition in checks:
+        ids = [r[0] for r in db.query(User.id).filter(User.id != user.id, condition)
+               .order_by(User.id.desc()).limit(LINKED_ACCOUNTS_MAX + 1)]
+        cut = cut or len(ids) > LINKED_ACCOUNTS_MAX
+        for user_id in ids[:LINKED_ACCOUNTS_MAX]:
+            links.setdefault(user_id, set()).add(why)
+    return links, cut
+
+
+def _admin_account(u: User, states: dict, paid: set, used: dict) -> dict:
+    return {
+        "id": u.id,
+        "email": u.email,
+        "created_at": _iso(u.created_at),
+        "credits": u.credits or 0,
+        "credits_used": int(used.get(u.id) or 0),
+        "bonus": _bonus_label(u, states),
+        "bonus_withheld_reason": u.bonus_withheld_reason,
+        "paid": u.id in paid,
+        "email_verified": bool(u.email_verified),
+        "is_admin": bool(u.is_admin),
+        "flagged": (u.signup_flag_reason or "flagged") if u.signup_flagged_at is not None else None,
+        "banned_at": _iso(u.banned_at),
+        "ban_reason": u.ban_reason,
+    }
+
+
+@app.get("/admin/users/{user_id}/linked", tags=["admin"])
+async def admin_linked_accounts(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """The user's review panel: the account (with where it signed up and
+    verified from, and its device ids) and every account linked to it by its
+    canonical email, a network or a device id — created date, the signup
+    credit, credits used, paid or not, banned, flagged — for Ban and Ban +
+    linked."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    links, cut = _linked_accounts(db, user)
+    others = db.query(User).filter(User.id.in_(list(links))).all() if links else []
+    ids = [user.id] + [o.id for o in others]
+    states, paid = _bonus_states(db, ids)
+    used = dict(db.query(Generation.user_id, func.coalesce(func.sum(Generation.credits_charged), 0))
+                .filter(Generation.user_id.in_(ids)).group_by(Generation.user_id).all())
+    accounts = sorted((dict(_admin_account(o, states, paid, used), reasons=sorted(links[o.id])) for o in others),
+                      key=lambda a: a["created_at"] or "", reverse=True)
+    return {
+        "user": dict(_admin_account(user, states, paid, used),
+                     signup_ip=user.signup_ip, verify_ip=user.verify_ip,
+                     signup_device=user.signup_device, last_device=user.last_device,
+                     last_device_at=_iso(user.last_device_at)),
+        "linked": accounts,
+        "truncated": cut,
+    }
+
+
+class BanRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    # "Ban + linked": the linked accounts the admin's dialog listed — each
+    # must be in the user's linked list now (_linked_accounts).
+    linked_ids: List[int] = Field(default_factory=list, max_length=LINKED_ACCOUNTS_MAX * 3)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v):
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("Write why (at least 3 characters)")
+        return v
+
+
+class AdminReasonRequest(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+async def _close_checkouts_of(db: Session, user_ids: "list[int]") -> None:
+    """Close the banned accounts' checkouts that could still be paid — a plan's
+    or a pack's, opened in the last day (Stripe's sessions last 24 hours) — so
+    nothing is bought after the ban that the account could neither use nor
+    cancel. Best effort, like admin_delete_user's: a failure is logged."""
+    since = datetime.utcnow() - timedelta(hours=24)
+    sessions = [r[0] for r in db.query(Subscription.stripe_checkout_session_id).filter(
+        Subscription.user_id.in_(user_ids), Subscription.status == "pending",
+        Subscription.stripe_checkout_session_id.isnot(None), Subscription.created_at >= since)]
+    sessions += [r[0] for r in db.query(Purchase.stripe_session_id).filter(
+        Purchase.user_id.in_(user_ids), Purchase.payment_status == "pending",
+        Purchase.stripe_session_id.isnot(None), Purchase.created_at >= since)]
+    for session_id in sessions:
+        try:
+            await run_in_threadpool(stripe_handler.expire_checkout, session_id)
+        except Exception:
+            logger.exception("ban: could not close checkout %s", session_id)
+
+
+async def _end_plans_of(db: Session, user_ids: "list[int]") -> "tuple[list[int], list[int]]":
+    """A banned account must never be charged again: each live monthly plan
+    of theirs is set to end at its period end, like the user's own Cancel
+    (its credits last until then). Returns (users whose plan was set to end,
+    users whose plan Stripe could not be told about — the admin cancels those
+    in Stripe by hand)."""
+    ended, failed = [], []
+    for sub in (db.query(Subscription)
+                .filter(Subscription.user_id.in_(user_ids), Subscription.stripe_subscription_id.isnot(None),
+                        Subscription.status.in_(_LIVE), Subscription.cancel_at_period_end.is_(False)).all()):
+        try:
+            await run_in_threadpool(stripe_handler.set_cancel_at_period_end, sub.stripe_subscription_id, True)
+        except Exception:
+            logger.exception("ban: could not set plan %s of user %s to end", sub.stripe_subscription_id, sub.user_id)
+            failed.append(sub.user_id)
+            continue
+        db.query(Subscription).filter(Subscription.id == sub.id).update(
+            {Subscription.cancel_at_period_end: True, Subscription.full_rollover_months_left: 0,
+             Subscription.updated_at: datetime.utcnow()}, synchronize_session=False)
+        db.commit()
+        ended.append(sub.user_id)
+    return ended, failed
+
+
+@app.post("/admin/users/{user_id}/ban", tags=["admin"])
+async def admin_ban_user(
+    user_id: int,
+    req: BanRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(_require_admin_reauth),
+):
+    """Ban the account and, for "Ban + linked", the linked accounts the admin
+    saw (`linked_ids`, each checked against the account's linked list now).
+    Never an admin or the admin themself — the whole request is refused and
+    nothing changes. From then on every signed-in route, the sign-in routes
+    and the account's deploy servers answer 403 "Account suspended". Each
+    ban is a `ban_user` row in the audit log; a live plan is set to end and an
+    open checkout is closed."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    extra = [i for i in dict.fromkeys(req.linked_ids) if i != user_id]
+    if extra:
+        links, _cut = _linked_accounts(db, user)
+        not_linked = [i for i in extra if i not in links]
+        if not_linked:
+            raise HTTPException(status_code=400, detail={
+                "error": "not_linked", "ids": not_linked,
+                "message": "Some of those accounts are not linked to this one. Reload the panel and try again."})
+    targets = db.query(User).filter(User.id.in_([user_id] + extra)).all()
+    for target in targets:
+        if target.id == current_admin.id:
+            raise HTTPException(status_code=400, detail="You can't ban yourself")
+        if target.is_admin:
+            raise HTTPException(status_code=400, detail=f"{target.email} is an admin. Remove admin rights first.")
+    now = datetime.utcnow()
+    banned, already = [], []
+    for target in targets:
+        if target.banned_at is not None:
+            already.append(target.id)
+            continue
+        target.banned_at = now
+        target.ban_reason = req.reason
+        banned.append(target.id)
+        _log_admin_action(db, request, current_admin.id, "ban_user", target_user_id=target.id, reason=req.reason)
+    db.commit()
+    await _close_checkouts_of(db, banned)
+    ended, failed = await _end_plans_of(db, banned)
+    logger.info("admin %s banned users=%s", current_admin.id, banned)
+    return {"ok": True, "banned": banned, "already_banned": already,
+            "plans_cancelled": ended, "plans_not_cancelled": failed}
+
+
+@app.post("/admin/users/{user_id}/unban", tags=["admin"])
+async def admin_unban_user(
+    user_id: int,
+    req: AdminReasonRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(_require_admin_reauth),
+):
+    """Lift a ban. A plan the ban set to end stays so (the user can resume it
+    from Account until its period ends)."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.banned_at is None:
+        raise HTTPException(status_code=409, detail={"error": "not_banned", "message": "This account isn't banned."})
+    user.banned_at = None
+    user.ban_reason = None
+    _log_admin_action(db, request, current_admin.id, "unban_user", target_user_id=user.id, reason=req.reason)
+    db.commit()
+    return {"ok": True, "user_id": user_id}
+
+
+@app.post("/admin/users/{user_id}/remove-bonus", tags=["admin"])
+async def admin_remove_bonus(
+    user_id: int,
+    req: AdminReasonRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(_require_admin_reauth),
+):
+    """Take back what is left of an account's signup credit — for accounts
+    that never paid and only lived on the bonus. A `bonus_revoked` ledger row
+    with the negative delta (once per user: a partial unique index), one
+    conditional UPDATE that never takes the balance below zero, and a
+    `remove_bonus` audit row. The account still counts as rewarded for the
+    network and device rules. Refused (409) when it paid, was given credits by
+    an admin, never got the bonus, already lost it, or has spent it."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    granted = (db.query(CreditLedger.delta)
+               .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON).scalar())
+    if not granted:
+        raise HTTPException(status_code=409, detail={"error": "no_bonus",
+                                                     "message": "This account never got the free credit."})
+    if db.query(CreditLedger.id).filter(CreditLedger.user_id == user_id,
+                                        CreditLedger.reason == BONUS_REVOKED_REASON).first():
+        raise HTTPException(status_code=409, detail={"error": "already_revoked",
+                                                     "message": "The free credit was already removed."})
+    if db.query(Purchase.id).filter(Purchase.user_id == user_id, Purchase.payment_status == "paid").first():
+        raise HTTPException(status_code=409, detail={
+            "error": "paid", "message": "This account has paid. Use a credit correction instead."})
+    # The balance can't tell the bonus from an admin's grant: such an account
+    # is corrected with a credit correction, which says how much.
+    if db.query(AdminAction.id).filter(AdminAction.target_user_id == user_id, AdminAction.action == "add_credits",
+                                       AdminAction.amount > 0).first():
+        raise HTTPException(status_code=409, detail={
+            "error": "admin_credits",
+            "message": "An admin gave this account credits. Use a credit correction instead."})
+    take = min(int(granted), user.credits or 0)
+    taken = take > 0 and (db.query(User).filter(User.id == user_id, User.credits >= take)
+                          .update({User.credits: User.credits - take}, synchronize_session=False))
+    if not taken:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={
+            "error": "bonus_spent", "message": "The free credit was already spent, so there is nothing to take back."})
+    db.add(CreditLedger(user_id=user_id, delta=-take, reason=BONUS_REVOKED_REASON))
+    _log_admin_action(db, request, current_admin.id, "remove_bonus", target_user_id=user_id, amount=-take,
+                      reason=req.reason)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"error": "already_revoked",
+                                                     "message": "The free credit was already removed."})
+    balance = db.query(User.credits).filter(User.id == user_id).scalar()
+    return {"ok": True, "user_id": user_id, "removed": take, "credits": balance}
 
 
 # The verification report's retry flag, read in SQL so a list or the overview

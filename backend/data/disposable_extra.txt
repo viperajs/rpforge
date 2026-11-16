@@ -1,0 +1,6 @@
+# Treated as disposable on top of disposable_domains.txt (security.py): alias
+# services the old hardcoded list blocked and the vendored list does not name.
+# One domain a line; a line starting with # is a comment. A subdomain of one of
+# these is blocked too (anything@name.33mail.com).
+33mail.com
+burnermail.io

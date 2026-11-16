@@ -248,10 +248,12 @@ def record_survey_answer(db: Session, survey_id: int, usefulness: int, purchase_
 
 def survey_ineligibility(db: Session, user: User) -> Optional[str]:
     """Why `user` can't be sent the product survey, or None if they can: it goes
-    once to a verified, non-admin user with at least one usable generation who
-    hasn't stopped the account emails (it is one of them)."""
+    once to a verified, non-admin, non-banned user with at least one usable
+    generation who hasn't stopped the account emails (it is one of them)."""
     if user.is_admin:
         return "admin"
+    if user.banned_at is not None:
+        return "banned"
     if not user.email_verified:
         return "unverified"
     if _usable(db.query(Generation.id)).filter(Generation.user_id == user.id).first() is None:
@@ -281,6 +283,7 @@ def eligible_survey_users(db: Session) -> "list[dict]":
         .filter(User.email_verified.is_(True),
                 User.is_admin.isnot(True),   # a NULL is_admin is not an admin, as above
                 User.email_opt_out_at.is_(None),
+                User.banned_at.is_(None),
                 User.id.notin_(select(ProductSurvey.user_id)))
         .order_by(activity.c.last_generation_at.desc(), User.id.desc())
         .all()

@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router';
 import { trackPage } from './lib/presence';
-import { AuthProvider } from './lib/auth';
+import { AuthProvider, useAuth } from './lib/auth';
+import { onAccountBanned } from './lib/api';
+import { ACCOUNT_SUSPENDED_TEXT } from './lib/antiFarming';
 import { I18nProvider } from './lib/i18n';
-import { ToastProvider } from './lib/toast';
+import { ToastProvider, useToast } from './lib/toast';
 import { RouteSeo } from './lib/seo';
 import Layout from './components/Layout';
 import Home from './pages/Home';
@@ -15,6 +17,7 @@ import Legal from './pages/Legal';
 import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
 import EmailUpdates from './pages/EmailUpdates';
+import VerifyEmail from './pages/VerifyEmail';
 import Landing from './pages/Landing';
 import ScriptChecker from './pages/ScriptChecker';
 import NotFound from './pages/NotFound';
@@ -32,6 +35,22 @@ function PageTracker() {
   return null;
 }
 
+/** A banned account (an admin's ban: every signed-in route answers 403
+ * account_banned) is signed out at its first request, with a word why. A
+ * sign-in attempt that is refused says so in its own form instead. */
+function BannedWatcher() {
+  const { logout } = useAuth();
+  const { show } = useToast();
+  useEffect(() => onAccountBanned(() => {
+    let signedIn = false;
+    try { signedIn = Boolean(localStorage.getItem('rpforge_token')); } catch { /* storage is unavailable */ }
+    if (!signedIn) return;
+    logout();
+    show(ACCOUNT_SUSPENDED_TEXT, 'error');
+  }), [logout, show]);
+  return null;
+}
+
 export default function App() {
   return (
     <I18nProvider>
@@ -39,6 +58,7 @@ export default function App() {
       <ToastProvider>
         <RouteSeo />
         <PageTracker />
+        <BannedWatcher />
         <Layout>
           <Routes>
             <Route path="/"             element={<Home />} />
@@ -55,6 +75,7 @@ export default function App() {
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/feedback" element={<Feedback />} />
             <Route path="/email-updates" element={<EmailUpdates />} />
+            <Route path="/verify-email" element={<VerifyEmail />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />

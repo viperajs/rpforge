@@ -10,7 +10,7 @@
   ],
   "rewrites": [
     { "source": "/:page(scriptforge|pricing|terms|refund-policy|privacy|qbcore-script-generator|esx-script-generator|qbox-script-generator|fivem-framework-converter|fivem-script-checker)", "destination": "/:page/index.html" },
-    { "source": "/(dashboard|admin|admin/abuse|reset-password|feedback|email-updates|generator|converter|fix)", "destination": "/app.html" }
+    { "source": "/(dashboard|admin|admin/abuse|reset-password|feedback|email-updates|verify-email|generator|converter|fix)", "destination": "/app.html" }
   ],
   "headers": [
     {

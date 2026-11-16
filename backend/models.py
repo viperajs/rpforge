@@ -1,8 +1,10 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, LargeBinary, create_engine, text
-from sqlalchemy.orm import declarative_base, deferred, sessionmaker
+from sqlalchemy.orm import declarative_base, deferred, sessionmaker, validates
 from datetime import datetime
 import os
 from dotenv import load_dotenv
+
+from security import canonical_email, network_key
 
 load_dotenv()
 
@@ -77,13 +79,54 @@ class User(Base):
     # stopped them (a link in one of them, the Account switch, or a lead
     # unsubscribe for the same address). NULL = they may be sent.
     email_opt_out_at = Column(DateTime, nullable=True)
-    # Multi-account flag (abuse_guard, 2026-11-15; _migrate_abuse_guard): set
-    # at signup when this account was the SIGNUP_IP_FLAG_ACCOUNTS-th or later
-    # from its signup IP in SIGNUP_IP_FLAG_HOURS. It gets no signup credit
-    # (main._grant_signup_bonus) and is listed in Admin → Abuse. Signup itself
-    # is never blocked.
+    # Anti-farming (2026-11-16, _migrate_anti_farming; spec
+    # docs/superpowers/specs/2026-11-16-anti-farming-design.md). The first
+    # three are derived — set by the validators below whenever `email`,
+    # `signup_ip` or `verify_ip` is — so every path that makes a user fills
+    # them. `email_canonical` is security.canonical_email (one inbox, one
+    # account: register and a new Google account refuse one that exists; not
+    # unique in the database, which may already hold aliases). The networks
+    # are security.network_key (IPv4 exact, IPv6 its /64; NULL never matches).
+    email_canonical = Column(String, nullable=True, index=True)
+    signup_net = Column(String, nullable=True, index=True)
+    verify_ip = Column(String, nullable=True)          # the request that verified the email
+    verify_net = Column(String, nullable=True, index=True)
+    # The page's random device id (X-Device-Id, lib/device.ts) at signup, and
+    # the last one seen at a sign-in or verification.
+    signup_device = Column(String, nullable=True, index=True)
+    last_device = Column(String, nullable=True, index=True)
+    last_device_at = Column(DateTime, nullable=True)
+    # When verification withheld the signup credit and why (network, device,
+    # banned_device, banned_email, flagged): the Account page says so.
+    bonus_withheld_at = Column(DateTime, nullable=True)
+    bonus_withheld_reason = Column(String, nullable=True)
+    # Flagged for review at signup: the abuse guard's multi-account flag
+    # (2026-11-15, _migrate_abuse_guard — the SIGNUP_IP_FLAG_ACCOUNTS-th or
+    # later account from its signup IP in SIGNUP_IP_FLAG_HOURS, listed in
+    # Admin → Abuse) and anti-farming's (2026-11-16: a banned account's device
+    # id or inbox, main._flag_new_account; a badge in Admin → Users). Either
+    # way no signup credit (main._bonus_block_reason) and signup itself goes on.
     signup_flagged_at = Column(DateTime, nullable=True)
     signup_flag_reason = Column(String, nullable=True)
+    # An admin's ban (POST /admin/users/{id}/ban): auth.get_current_user, the
+    # sign-in routes and the deploy companion refuse the account with a 403.
+    banned_at = Column(DateTime, nullable=True)
+    ban_reason = Column(Text, nullable=True)
+
+    @validates("email")
+    def _set_email_canonical(self, _key, value):
+        self.email_canonical = canonical_email(value) if value else None
+        return value
+
+    @validates("signup_ip")
+    def _set_signup_net(self, _key, value):
+        self.signup_net = network_key(value)
+        return value
+
+    @validates("verify_ip")
+    def _set_verify_net(self, _key, value):
+        self.verify_net = network_key(value)
+        return value
 
 
 class StripeEvent(Base):
@@ -241,22 +284,28 @@ class Lead(Base):
 class CreditLedger(Base):
     """Credits granted outside a purchase or an admin action — those keep their
     own records (`purchases`, `launch_bonuses`, `admin_actions`), as generation
-    charges do (`generations.credits_charged`). Today the only reason is
-    `signup_bonus`: SIGNUP_FREE_CREDITS on first email verification. The partial
-    unique index makes that one once per user in the database itself, not just
-    in code. Brand-new table — created by create_all, no migration."""
+    charges do (`generations.credits_charged`). Reasons: `signup_bonus`
+    (SIGNUP_FREE_CREDITS on first email verification), `bonus_revoked` (an
+    admin took back what was left of it — a negative delta, 2026-11-16) and a
+    payment reversal's `refund` / `dispute`. The partial unique indexes make the
+    bonus and its revocation once per user in the database itself, not just in
+    code. The table came from create_all; the second index from
+    _migrate_anti_farming."""
     __tablename__ = "credit_ledger"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
-    delta = Column(Integer, nullable=False)        # credits added to users.credits
-    reason = Column(String, nullable=False)        # signup_bonus
+    delta = Column(Integer, nullable=False)        # credits added to users.credits (negative: removed)
+    reason = Column(String, nullable=False)        # signup_bonus | bonus_revoked | refund | dispute
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (
         Index("uq_credit_ledger_signup_bonus", "user_id", unique=True,
               sqlite_where=text("reason = 'signup_bonus'"),
               postgresql_where=text("reason = 'signup_bonus'")),
+        Index("uq_credit_ledger_bonus_revoked", "user_id", unique=True,
+              sqlite_where=text("reason = 'bonus_revoked'"),
+              postgresql_where=text("reason = 'bonus_revoked'")),
     )
 
 
@@ -796,6 +845,69 @@ def create_tables():
     _migrate_pack_promos(engine)
     _migrate_generation_versions(engine)
     _migrate_abuse_guard(engine)
+    _migrate_anti_farming(engine)
+
+
+# _migrate_anti_farming's columns on a pre-existing users table, and their
+# indexes (create_all names a new table's `index=True` columns the same way).
+_ANTI_FARMING_COLUMNS = (
+    ("email_canonical", "VARCHAR"),
+    ("signup_net", "VARCHAR"),
+    ("verify_ip", "VARCHAR"),
+    ("verify_net", "VARCHAR"),
+    ("signup_device", "VARCHAR"),
+    ("last_device", "VARCHAR"),
+    ("last_device_at", "TIMESTAMP"),
+    ("bonus_withheld_at", "TIMESTAMP"),
+    ("bonus_withheld_reason", "VARCHAR"),
+    ("signup_flagged_at", "TIMESTAMP"),
+    ("signup_flag_reason", "VARCHAR"),
+    ("banned_at", "TIMESTAMP"),
+    ("ban_reason", "TEXT"),
+)
+_ANTI_FARMING_INDEXES = ("email_canonical", "signup_net", "verify_net", "signup_device", "last_device")
+
+
+def _migrate_anti_farming(target_engine):
+    """Additive migration (2026-11-16) for the anti-farming rules and the ban:
+    the users columns in _ANTI_FARMING_COLUMNS and their indexes, each only if
+    absent, and the partial unique index that makes `bonus_revoked` once per
+    user. `email_canonical` and `signup_net` are backfilled for rows that have
+    none, computed in Python by the same functions the model uses
+    (security.canonical_email / network_key), so it is the same on Postgres and
+    SQLite; a second run finds nothing to fill. `signup_flagged_at` /
+    `signup_flag_reason` are PR #55's column names: whichever migration runs
+    first adds them and the other skips them. Old accounts are not re-judged —
+    no one loses a bonus they have."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    tables = inspector.get_table_names()
+    if "users" in tables:
+        columns = {c["name"] for c in inspector.get_columns("users")}
+        with target_engine.begin() as conn:
+            for name, sql_type in _ANTI_FARMING_COLUMNS:
+                if name not in columns:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {sql_type}"))
+            for column in _ANTI_FARMING_INDEXES:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_users_{column} ON users ({column})"))
+            rows = conn.execute(text(
+                "SELECT id, email, email_canonical, signup_ip, signup_net FROM users "
+                "WHERE email_canonical IS NULL OR (signup_net IS NULL AND signup_ip IS NOT NULL "
+                "AND signup_ip <> '' AND LOWER(signup_ip) <> 'unknown')")).fetchall()
+            fills = []
+            for row in rows:
+                canonical = row.email_canonical or (canonical_email(row.email) if row.email else None)
+                net = row.signup_net or network_key(row.signup_ip)
+                if (canonical, net) != (row.email_canonical, row.signup_net):
+                    fills.append({"id": row.id, "canonical": canonical, "net": net})
+            if fills:
+                conn.execute(text("UPDATE users SET email_canonical = :canonical, signup_net = :net WHERE id = :id"),
+                             fills)
+    if "credit_ledger" in tables:
+        with target_engine.begin() as conn:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_ledger_bonus_revoked "
+                              "ON credit_ledger (user_id) WHERE reason = 'bonus_revoked'"))
 
 
 def _migrate_generation_versions(target_engine):

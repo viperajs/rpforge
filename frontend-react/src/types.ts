@@ -67,6 +67,45 @@ export interface AdminUser {
   generations_used: number;
   is_admin: boolean;
   created_at: string | null;
+  // Anti-farming (2026-11-16): verified or not, the signup credit, a
+  // payment, the signup flag and an admin's ban (backend main.admin_list_users).
+  email_verified: boolean;
+  bonus: 'granted' | 'revoked' | 'withheld' | 'none';
+  bonus_withheld_reason: string | null;
+  paid: boolean;
+  signup_flagged_at: string | null;
+  signup_flag_reason: string | null;
+  banned_at: string | null;
+  ban_reason: string | null;
+}
+
+/** One account in Admin → Users → Review (backend main.admin_linked_accounts). */
+export interface AdminAccount {
+  id: number;
+  email: string;
+  created_at: string | null;
+  credits: number;
+  credits_used: number;
+  bonus: AdminUser['bonus'];
+  bonus_withheld_reason: string | null;
+  paid: boolean;
+  email_verified: boolean;
+  is_admin: boolean;
+  flagged: string | null;
+  banned_at: string | null;
+  ban_reason: string | null;
+}
+
+export interface AdminLinkedAccounts {
+  user: AdminAccount & {
+    signup_ip: string | null;
+    verify_ip: string | null;
+    signup_device: string | null;
+    last_device: string | null;
+    last_device_at: string | null;
+  };
+  linked: (AdminAccount & { reasons: ('email' | 'network' | 'device')[] })[];
+  truncated: boolean;
 }
 
 export interface EngagementPeriod {

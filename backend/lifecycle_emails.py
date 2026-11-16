@@ -126,8 +126,10 @@ def _stamp(dt: Optional[datetime]) -> str:
 
 
 def _eligible() -> list:
-    # A NULL is_admin is not an admin (as in feedback_store).
-    return [User.email_verified.is_(True), User.is_admin.isnot(True), User.email_opt_out_at.is_(None)]
+    # A NULL is_admin is not an admin (as in feedback_store). A banned account
+    # (main.admin_ban_user) can't sign in, so nothing here is for it.
+    return [User.email_verified.is_(True), User.is_admin.isnot(True), User.email_opt_out_at.is_(None),
+            User.banned_at.is_(None)]
 
 
 def _balance(now: datetime):

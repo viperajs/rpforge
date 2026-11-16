@@ -31,6 +31,14 @@ def _base_url() -> str:
 
 
 def verification_link(token: str) -> str:
+    """The frontend's /verify-email page when APP_FRONTEND_URL is set (as in
+    production): its confirm button's request carries the page's device id
+    (X-Device-Id), which the signup-credit rule reads. Without it, the
+    backend's own page (GET /auth/verify), which keeps working for links
+    already sent."""
+    frontend = os.getenv("APP_FRONTEND_URL", "").strip().rstrip("/")
+    if frontend:
+        return f"{frontend}/verify-email?token={token}"
     return f"{_base_url()}/auth/verify?token={token}"
 
 
@@ -39,8 +47,8 @@ def _frontend_url() -> str:
 
 
 def reset_link(token: str) -> str:
-    # Points at the FRONTEND form (user types a new password there), unlike the
-    # verification link which lands on a backend HTML page.
+    # Points at the FRONTEND form (the user types a new password there), like
+    # the verification link whenever APP_FRONTEND_URL is set.
     return f"{_frontend_url()}/reset-password?token={token}"
 
 
