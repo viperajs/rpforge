@@ -51,7 +51,7 @@ export const Diagram: React.FC<{ t: number }> = ({ t }) => {
   const seat = along(f);
   const over = f >= F_FIN, overAt = over ? CUT.diagram + 0.05 + (CUE.tail - CUT.diagram - 0.05) * F_FIN : Infinity;
   const marker = easeOut(prog(t, overAt, overAt + 0.3));
-  const done = easeOut(prog(t, CUE.tail, CUE.tail + 0.3)), pulse = bump(t, CUE.tail, 4);
+  const done = easeOut(prog(t, CUE.tail - 0.12, CUE.tail + 0.18)), pulse = bump(t, CUE.tail - 0.12, 4);
   const scroll = (t * 160) % 80;
   const zoom = lerp(0.9, 0.95, ease(prog(t, CUT.diagram, CUT.descent)));
   const d = `M ${SAMPLES.map(p => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L ')}`;

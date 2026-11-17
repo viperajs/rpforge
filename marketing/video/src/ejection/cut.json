@@ -1,63 +1,69 @@
 {
  "note": "Written by scripts/ejection/place.mjs from the take: seconds [from, to) of the take play at second `at`, `rate` times faster (pitch kept). The scene cuts are the sentences' first words, as near 0 / 2.5 / 5 / 7.5 / 11 s as the take allows; \"straight\" lands on 16.5 s with no pause before it and the last word ends by 19.93 s; the sentence before the pivot breathes at its commas to keep its own start. scripts/ejection/audio.mjs cuts the audio from this and src/ejection/timing.ts maps every word through it.",
- "provisional": true,
  "duration": 20,
  "segments": [
   {
-   "from": 0,
-   "to": 2.412,
+   "from": 0.05,
+   "to": 2.06,
    "at": 0.1,
    "rate": 1,
    "say": "How does a fighter pilot escape a falling jet?"
   },
   {
-   "from": 2.568,
-   "to": 4.917,
-   "at": 2.632,
+   "from": 2.4,
+   "to": 4.14,
+   "at": 2.47,
    "rate": 1,
    "say": "The pilot pulls a handle between their knees."
   },
   {
-   "from": 5.073,
-   "to": 6.229,
-   "at": 5.102,
+   "from": 4.29,
+   "to": 5.41,
+   "at": 4.96,
    "rate": 1,
    "say": "The canopy blows off."
   },
   {
-   "from": 6.385,
-   "to": 9.941,
+   "from": 5.68,
+   "to": 9.25,
    "at": 7.45,
    "rate": 1,
    "say": "A rocket under the seat fires, throwing the pilot clear of the tail."
   },
   {
-   "from": 10.097,
-   "to": 11.753,
-   "at": 11.126,
+   "from": 9.5,
+   "to": 11.26,
+   "at": 11.14,
    "rate": 1,
    "say": "A small chute steadies the fall,"
   },
   {
-   "from": 11.82,
-   "to": 12.85,
-   "at": 13.307,
+   "from": 11.47,
+   "to": 12.48,
+   "at": 13.46,
    "rate": 1,
    "say": "the seat drops away,"
   },
   {
-   "from": 12.917,
-   "to": 14.436,
-   "at": 14.861,
+   "from": 12.69,
+   "to": 14.04,
+   "at": 15.03,
    "rate": 1,
    "say": "and the main parachute opens..."
   },
   {
-   "from": 14.714,
-   "to": 18.615,
-   "at": 16.482,
-   "rate": 1.137,
-   "say": "straight to R P Forge, where you describe a Five M script and it gets built."
+   "from": 14.26,
+   "to": 15.32,
+   "at": 16.48,
+   "rate": 1,
+   "say": "straight to R P Forge,"
+  },
+  {
+   "from": 15.47,
+   "to": 17.45,
+   "at": 17.69,
+   "rate": 1,
+   "say": "where you describe a Five M script and it gets built."
   }
  ]
 }
