@@ -1,0 +1,30 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "description": "RPForge marketing videos made with Remotion. The ejection short: src/ejection/README.md.",
+  "type": "module",
+  "scripts": {
+    "ej:studio": "remotion studio src/ejection/index.ts",
+    "ej:vo": "node scripts/ejection/vo.mjs",
+    "ej:align": "node scripts/ejection/align.mjs",
+    "ej:place": "node scripts/ejection/place.mjs",
+    "ej:audio": "node scripts/ejection/audio.mjs",
+    "ej:render": "node scripts/ejection/render.mjs",
+    "ej:check": "node scripts/ejection/check.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.539",
+    "@remotion/cli": "4.0.539",
+    "@remotion/fonts": "4.0.539",
+    "@remotion/layout-utils": "^4.0.539",
+    "@remotion/renderer": "4.0.539",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.539"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "typescript": "5.6.3"
+  }
+}
