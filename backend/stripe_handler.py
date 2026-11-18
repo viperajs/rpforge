@@ -219,3 +219,20 @@ def refund_invoice(invoice_id: str) -> Optional[str]:
         return None
     args = {"payment_intent": pi} if pi else {"charge": charge}
     return stripe.Refund.create(**args, idempotency_key=f"rpforge-refund-{invoice_id}").id
+
+
+def payment_intent_invoice(payment_intent_id: str) -> Optional[str]:
+    """The id of the invoice a payment intent paid — a plan's month — or None:
+    a pack's checkout has none, and a payment intent Stripe doesn't know isn't
+    ours. A refund or dispute names its payment intent; a plan's Purchase may
+    have been stored without one (the invoice.paid payload carries it only in
+    some API versions), and is then found by its invoice. Read in the
+    library's API version, where a payment intent still names its invoice."""
+    try:
+        intent = stripe.PaymentIntent.retrieve(payment_intent_id)
+    except stripe.error.InvalidRequestError as e:
+        if getattr(e, "code", None) == "resource_missing":
+            return None
+        raise
+    invoice = intent.get("invoice")
+    return invoice.get("id") if isinstance(invoice, dict) else (invoice or None)

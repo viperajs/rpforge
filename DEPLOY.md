@@ -190,7 +190,13 @@ the restart that saves it. Worth knowing:
   bank, takes its credits back automatically (what is left of them, never below
   zero) once the webhook endpoint sends `charge.refunded` and
   `charge.dispute.created` (Step 6). A partial refund changes nothing — adjust
-  the balance in the admin panel. A plan's refunded invoice is only marked.
+  the balance in the admin panel. A plan's invoice refunded in full, or
+  disputed: when it is the invoice of the month the account is in, what is
+  left of that month's credits is removed, and the new-buyer bonus it came
+  with too; an older invoice leaves the current month alone. A refund never
+  cancels the plan — cancel it in Stripe yourself if it should not renew. A
+  dispute cancels it at Stripe at once (if that fails the log says
+  `stripe.dispute: subscription … could not be cancelled` — cancel it by hand).
 - **Credits held by a killed process**: every hold writes `credits.hold` to the
   log and every release `credits.release`; a kept one ends in
   `generation.billed`. After a crash or a forced redeploy mid-build, a

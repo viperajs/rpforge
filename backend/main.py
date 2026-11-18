@@ -5437,7 +5437,7 @@ async def _apply_stripe_event(db: Session, event: dict) -> bool:
                 "customer.subscription.deleted"):
         return _apply_subscription_update(db, event)
     if kind in ("charge.refunded", "charge.dispute.created"):
-        return _apply_payment_reversal(db, event)
+        return await _apply_payment_reversal(db, event)
     return False
 
 
@@ -5445,19 +5445,101 @@ REFUND_REASON = "refund"
 DISPUTE_REASON = "dispute"
 
 
-def _apply_payment_reversal(db: Session, event: dict) -> bool:
-    """A pack payment that went back to the buyer — refunded in full, or
-    disputed with the card's bank — takes its credits back: what the purchase
-    granted (bonuses included), or what is left of them in `credits`, never
-    below zero. The purchase stops being `paid` (so revenue and profit drop
-    it) and a negative `credit_ledger` row says what was removed and why.
-    Until 2026-11-09 neither event was handled: a pack could be spent and
-    charged back with no trace on the account.
+async def _reversed_purchase(db: Session, obj: dict, payment_intent: str) -> Optional[Purchase]:
+    """The Purchase a refunded charge or a dispute is about: the one with its
+    payment intent, else — a plan's month — the one with its invoice. A plan's
+    Purchase is stored with the payment intent its invoice.paid payload named,
+    and that payload names one only in some shapes (`payment_intent` in the
+    library's API version, `payments` — included on request — in the
+    account's), so it can be missing; looked up by payment intent alone, such
+    a reversal found nothing and changed nothing. The invoice is the charge's
+    own `invoice` where the event has it, else Stripe is asked which invoice
+    the payment intent paid (a failure there raises: a 500, so Stripe sends
+    the event again). The payment intent is then kept on the row."""
+    purchase = db.query(Purchase).filter_by(stripe_payment_intent_id=payment_intent).first()
+    if purchase is not None:
+        return purchase
+    invoice_id = obj.get("invoice")
+    if isinstance(invoice_id, dict):
+        invoice_id = invoice_id.get("id")
+    if not invoice_id:
+        invoice_id = await run_in_threadpool(stripe_handler.payment_intent_invoice, payment_intent)
+    if not invoice_id or not isinstance(invoice_id, str):
+        return None
+    purchase = db.query(Purchase).filter_by(stripe_invoice_id=invoice_id).first()
+    if purchase is not None and not purchase.stripe_payment_intent_id:
+        purchase.stripe_payment_intent_id = payment_intent
+    return purchase
+
+
+def _is_current_plan_invoice(db: Session, purchase: Purchase, user: User, now: datetime) -> bool:
+    """Whether `purchase` paid for the plan period the user is in: the bucket
+    hasn't expired, and it is the newest plan invoice that granted credits
+    (each grant replaces the bucket and its end, _grant_subscription_credits)."""
+    if user.sub_expires_at is None or user.sub_expires_at <= now:
+        return False
+    newest = (db.query(Purchase.id)
+              .filter(Purchase.user_id == user.id, Purchase.pack == "subscription",
+                      Purchase.granted_at.isnot(None))
+              .order_by(Purchase.granted_at.desc(), Purchase.purchased_at.desc(), Purchase.created_at.desc())
+              .first())
+    return newest is not None and newest[0] == purchase.id
+
+
+async def _end_disputed_plan(db: Session, user_id: int, now: datetime) -> None:
+    """A disputed plan invoice ends the plan: no renewal is charged to a card
+    whose holder is charging one back. Every live plan of the account (there
+    is one) loses its rollover perk, as on any cancellation, and is cancelled
+    at Stripe at once. Stripe failing is logged for the owner to cancel by
+    hand and never undoes the reversal, which is committed already; the plan
+    then stays as Stripe has it."""
+    rows = (db.query(Subscription)
+            .filter(Subscription.user_id == user_id, Subscription.status.in_(_LIVE),
+                    Subscription.stripe_subscription_id.isnot(None)).all())
+    for row in rows:
+        row.full_rollover_months_left = 0
+        try:
+            await run_in_threadpool(stripe_handler.cancel_now, row.stripe_subscription_id)
+        except Exception:
+            logger.exception("stripe.dispute: subscription %s of user %s could not be cancelled at Stripe — "
+                             "cancel it by hand", row.stripe_subscription_id, user_id)
+        else:
+            row.status = "canceled"
+            row.canceled_at = row.canceled_at or now
+            logger.warning("stripe.dispute: subscription %s of user %s cancelled", row.stripe_subscription_id,
+                           user_id)
+        row.updated_at = now
+    if rows:
+        db.commit()
+
+
+async def _apply_payment_reversal(db: Session, event: dict) -> bool:
+    """A payment that went back to the buyer — refunded in full, or disputed
+    with the card's bank — takes its credits back, never below zero. The
+    purchase stops being `paid` (so revenue and profit drop it) and negative
+    `credit_ledger` rows say what was removed and why. Until 2026-11-09
+    neither event was handled: a pack could be spent and charged back with no
+    trace on the account.
+
+    A pack: what the purchase granted (bonuses included), or what is left of
+    it in `credits`.
+
+    A plan's invoice (2026-11-18; until then it was only marked, and up to 500
+    credits stayed spendable until the period ended): the new-buyer bonus it
+    granted comes out of `credits` like a pack's, and when it is the invoice
+    of the period the account is in, what is left of that period's credits is
+    removed — `sub_credits` and `sub_carry_credits` to 0 in one UPDATE. An
+    older invoice leaves the current month, which another invoice paid for,
+    alone. A refund leaves the plan itself to Stripe (the owner refunds with
+    or without cancelling); a dispute also cancels it (_end_disputed_plan).
+    Credits a running build holds at that moment are out of the bucket
+    already: delivered, they were spent before the reversal; failed, the hold
+    goes back to the bucket it came from, so at most one run's price returns
+    after the strip, until the period ends.
 
     Once per purchase (a dispute after a refund finds it no longer paid) and
     once per event. A partial refund is logged and changes nothing — the owner
-    decides those by hand. A plan's invoice is only marked: its credits sit in
-    the monthly bucket and end with the period."""
+    decides those by hand."""
     event_id = event.get("id")
     obj = _event_obj(event)
     disputed = event.get("type") == "charge.dispute.created"
@@ -5470,12 +5552,16 @@ def _apply_payment_reversal(db: Session, event: dict) -> bool:
         logger.warning("stripe.partial_refund payment_intent=%s refunded=%s of %s: credits unchanged",
                        payment_intent, obj.get("amount_refunded"), obj.get("amount"))
         return False
-    purchase = db.query(Purchase).filter_by(stripe_payment_intent_id=payment_intent).first()
+    purchase = await _reversed_purchase(db, obj, payment_intent)
     if purchase is None:
+        db.rollback()
         logger.warning("stripe.reversal_without_purchase type=%s payment_intent=%s",
                        event.get("type"), payment_intent)
         return False
     status_now = "disputed" if disputed else "refunded"
+    reason = DISPUTE_REASON if disputed else REFUND_REASON
+    plan = purchase.pack == "subscription"
+    now = datetime.utcnow()
     try:
         claimed = db.query(Purchase).filter(
             Purchase.id == purchase.id, Purchase.payment_status == "paid",
@@ -5483,26 +5569,37 @@ def _apply_payment_reversal(db: Session, event: dict) -> bool:
         if not claimed:
             db.rollback()
             return False
-        taken = 0
+        taken = plan_taken = 0
         granted = purchase.credits_granted or 0
-        if purchase.pack != "subscription" and granted > 0:
-            user = db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
-            if user is not None:
-                taken = min(granted, max(0, user.credits or 0))
-                if taken:
-                    # One statement, so a charge racing this can't be overwritten.
-                    db.query(User).filter_by(id=user.id).update(
-                        {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
-                        synchronize_session=False)
-                    db.add(CreditLedger(user_id=user.id, delta=-taken,
-                                        reason=DISPUTE_REASON if disputed else REFUND_REASON))
+        # Out of `credits`: a pack's whole grant; of a plan's invoice only the
+        # new-buyer bonus (the month itself sits in the plan's bucket).
+        from_credits = (purchase.bonus_credits or 0) if plan else granted
+        user = (db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
+                if granted > 0 else None)
+        if user is not None:
+            taken = min(from_credits, max(0, user.credits or 0))
+            if taken:
+                # One statement, so a charge racing this can't be overwritten.
+                db.query(User).filter_by(id=user.id).update(
+                    {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
+                    synchronize_session=False)
+                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason))
+            if plan and _is_current_plan_invoice(db, purchase, user, now):
+                plan_taken = max(0, user.sub_credits or 0) + max(0, user.sub_carry_credits or 0)
+                db.query(User).filter(User.id == user.id, User.sub_expires_at > now).update(
+                    {User.sub_credits: 0, User.sub_carry_credits: 0}, synchronize_session=False)
+                if plan_taken:
+                    db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason))
         db.add(StripeEvent(id=event_id))
         db.commit()
     except IntegrityError:
         db.rollback()
         return False
-    logger.warning("stripe.payment_reversed type=%s purchase=%s user=%s granted=%s removed=%s",
-                   event.get("type"), purchase.id, purchase.user_id, granted, taken)
+    logger.warning("stripe.payment_reversed type=%s purchase=%s user=%s pack=%s granted=%s removed=%s "
+                   "plan_credits_removed=%s", event.get("type"), purchase.id, purchase.user_id, purchase.pack,
+                   granted, taken, plan_taken)
+    if plan and disputed:
+        await _end_disputed_plan(db, purchase.user_id, now)
     return True
 
 

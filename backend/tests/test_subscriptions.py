@@ -29,8 +29,8 @@ import pricing
 import rate_limit
 import subscriptions
 from legal import REFUND_POLICY_VERSION, TERMS_VERSION
-from models import (Base, LaunchBonus, Lead, Purchase, StripeEvent, Subscription, User, get_db,
-                    _migrate_subscriptions)
+from models import (Base, CreditHold, CreditLedger, Generation, LaunchBonus, Lead, Purchase, StripeEvent,
+                    Subscription, User, get_db, _migrate_subscriptions)
 from subscriptions import SubHold
 from test_credits import make_session, make_user, checkout_event
 
@@ -324,6 +324,7 @@ class StripeStub:
         self.calls = []
         self.fail = set()
         self.perks = []          # (sub_ref, promo, full_rollover_months) of every checkout opened
+        self.invoices = {}       # payment intent → the invoice it paid, as Stripe would answer
 
     def _rec(self, name, *args):
         self.calls.append((name,) + args)
@@ -350,6 +351,8 @@ class StripeStub:
                 patch("stripe_handler.set_cancel_at_period_end",
                       side_effect=lambda sid, flag: stub._rec("cancel_at_period_end", sid, flag)),
                 patch("stripe_handler.cancel_now", side_effect=lambda sid: stub._rec("cancel_now", sid)),
+                patch("stripe_handler.payment_intent_invoice",
+                      side_effect=lambda pi: stub._rec("invoice_of", pi) or stub.invoices.get(pi)),
                 patch("stripe_handler.refund_invoice", side_effect=lambda iid: stub._rec("refund", iid) or "re_1")]
 
     def names(self):
@@ -829,6 +832,227 @@ class SignedWebhookTest(ApiBase):
         self.assertEqual(self.post(json.dumps(self.evt).encode(), secret="whsec_wrong").status_code, 400)
         self.db.expire_all()
         self.assertEqual(self.db.query(User).filter(User.id == self.user.id).one().sub_credits, 0)
+
+
+# ─── A plan invoice refunded or disputed ──────────────────────────────────────
+
+class PlanReversalTest(ApiBase):
+    """A refunded or disputed plan invoice (security review 2026-11-18,
+    finding 5): until then it was only marked, and up to 500 credits — and the
+    new-buyer bonus that came with it — stayed spendable until the period
+    ended. A reversed invoice of the CURRENT period strips what is left of
+    that period's credits; only a dispute also ends the plan."""
+
+    def setUp(self):
+        super().setUp()
+        self.start = datetime.utcnow().replace(microsecond=0) - timedelta(hours=1)
+        self.end = self.start + timedelta(days=30)
+        self.row = make_row(self.db, self.user, 100, status="pending", id="ref_A",
+                            stripe_checkout_session_id="cs_ref_A")
+
+    def pay(self, **kw):
+        self.assertTrue(apply(self.db, invoice_event(self.user.id, "ref_A", 100, 3200, self.start, self.end, **kw)))
+
+    def renew(self):
+        """The second month, paid at its start: in_2 is the current period's invoice from here on."""
+        self.second_end = self.end + timedelta(days=30)
+        event = invoice_event(self.user.id, "ref_A", 100, 3200, self.end, self.second_end, event_id="evt_r1",
+                              invoice_id="in_2", reason="subscription_cycle")
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(minutes=5)
+            self.assertTrue(apply(self.db, event))
+
+    def refund(self, pi="pi_in_1", event_id="evt_refund", refunded=True, **extra):
+        return {"id": event_id, "type": "charge.refunded", "data": {"object": {
+            "id": "ch_1", "payment_intent": pi, "refunded": refunded, "amount": 3200,
+            "amount_refunded": 3200 if refunded else 500, **extra}}}
+
+    def dispute(self, pi="pi_in_1", event_id="evt_dispute"):
+        return {"id": event_id, "type": "charge.dispute.created", "data": {"object": {
+            "id": "dp_1", "charge": "ch_1", "payment_intent": pi, "amount": 3200}}}
+
+    def left(self, carry=None, fresh=None, credits=None):
+        """Set (when given) and read (carried, this month's, pack credits)."""
+        changes = {col: v for col, v in ((User.sub_carry_credits, carry), (User.sub_credits, fresh),
+                                         (User.credits, credits)) if v is not None}
+        if changes:
+            self.db.query(User).filter(User.id == self.user.id).update(changes)
+            self.db.commit()
+        return balance(self.db, self.user)
+
+    def purchase(self, invoice="in_1"):
+        self.db.expire_all()
+        return self.db.query(Purchase).filter(Purchase.stripe_invoice_id == invoice).one()
+
+    def ledger(self):
+        return [(r.delta, r.reason) for r in self.db.query(CreditLedger).order_by(CreditLedger.id)]
+
+    def plan(self):
+        self.db.refresh(self.row)
+        return self.row
+
+    def test_a_refund_of_this_periods_invoice_strips_what_is_left_of_it(self):
+        self.pay()
+        self.left(carry=5, fresh=70, credits=4)          # 30 spent; 4 pack credits of the user's own
+        self.assertTrue(apply(self.db, self.refund()))
+        self.assertEqual(self.left(), (0, 0, 4))         # the period's credits are gone, the pack's are not
+        self.assertEqual(self.purchase().payment_status, "refunded")
+        self.assertEqual(self.ledger(), [(-75, main.REFUND_REASON)])
+        self.assertEqual(main._spendable(self.db.get(User, self.user.id)), 4)
+        # A refund leaves the plan itself to Stripe: nothing is cancelled here.
+        self.assertEqual(self.plan().status, "active")
+        self.assertNotIn("cancel_now", self.stripe.names())
+        self.assertNotIn("invoice_of", self.stripe.names())   # found by its payment intent
+
+    def test_the_new_buyer_bonus_that_came_with_the_invoice_goes_back_too(self):
+        main.LAUNCH_BONUS_LIMIT = 10
+        self.pay()
+        self.assertEqual((self.left(), self.purchase().bonus_credits), ((0, 100, 3), 3))
+        self.left(credits=2)                              # one of the three bonus credits is spent
+        self.assertTrue(apply(self.db, self.refund()))
+        self.assertEqual(self.left(), (0, 0, 0))          # what is left of it, never below zero
+        self.assertEqual(sorted(self.ledger()), [(-100, main.REFUND_REASON), (-2, main.REFUND_REASON)])
+
+    def test_an_older_invoice_leaves_this_months_credits_alone(self):
+        self.pay()
+        self.renew()
+        before = self.left()
+        self.assertEqual(before[1], 100)
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(days=1)
+            self.assertTrue(apply(self.db, self.refund()))      # last month's invoice
+        self.assertEqual(self.left(), before)
+        self.assertEqual((self.purchase("in_1").payment_status, self.purchase("in_2").payment_status),
+                         ("refunded", "paid"))
+        self.assertEqual(self.ledger(), [])
+        # This month's own invoice still strips.
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(days=1)
+            self.assertTrue(apply(self.db, self.refund(pi="pi_in_2", event_id="evt_refund_2")))
+        self.assertEqual(self.left()[:2], (0, 0))
+
+    def test_a_period_that_is_over_has_nothing_to_strip(self):
+        self.pay()
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(days=2)
+            self.assertTrue(apply(self.db, self.refund()))
+        self.assertEqual(self.left(), (0, 100, 0))        # expired credits, ignored everywhere already
+        self.assertEqual(self.ledger(), [])
+        self.assertEqual(self.purchase().payment_status, "refunded")
+
+    def test_the_same_event_twice_changes_things_once(self):
+        self.pay()
+        event = self.refund()
+        self.assertTrue(apply(self.db, event))
+        self.left(fresh=9)                                 # as if a renewal had granted since
+        self.assertFalse(apply(self.db, event))                               # Stripe's retry
+        self.assertFalse(apply(self.db, self.refund(event_id="evt_refund_b")))   # another event, same payment
+        self.assertFalse(apply(self.db, self.dispute()))                      # a dispute after the refund
+        self.assertEqual(self.left(), (0, 9, 0))
+        self.assertEqual(self.ledger(), [(-100, main.REFUND_REASON)])
+        self.assertNotIn("cancel_now", self.stripe.names())
+
+    def test_a_partial_refund_changes_nothing(self):
+        self.pay()
+        self.assertFalse(apply(self.db, self.refund(refunded=False)))
+        self.assertEqual((self.left(), self.purchase().payment_status), ((0, 100, 0), "paid"))
+
+    def test_a_dispute_also_cancels_the_plan_and_ends_the_perk(self):
+        self.pay()
+        self.row.full_rollover_months_left = 3
+        self.db.commit()
+        self.left(fresh=40)
+        self.assertTrue(apply(self.db, self.dispute()))
+        self.assertEqual(self.left(), (0, 0, 0))
+        self.assertEqual(self.purchase().payment_status, "disputed")
+        self.assertEqual(self.ledger(), [(-40, main.DISPUTE_REASON)])
+        self.assertIn(("cancel_now", "sub_1"), self.stripe.calls)
+        plan = self.plan()
+        self.assertEqual((plan.status, plan.full_rollover_months_left), ("canceled", 0))
+        self.assertIsNotNone(plan.canceled_at)
+
+    def test_a_dispute_of_an_older_invoice_ends_the_plan_and_keeps_the_paid_month(self):
+        self.pay()
+        self.renew()
+        before = self.left()
+        with patch("main.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = self.end + timedelta(days=1)
+            self.assertTrue(apply(self.db, self.dispute()))
+        self.assertEqual((self.left(), before[1]), (before, 100))
+        self.assertIn(("cancel_now", "sub_1"), self.stripe.calls)
+        self.assertEqual(self.plan().status, "canceled")
+
+    def test_stripe_failing_to_cancel_never_blocks_the_dispute(self):
+        self.pay()
+        self.row.full_rollover_months_left = 3
+        self.db.commit()
+        self.stripe.fail.add("cancel_now")
+        with self.assertLogs("rpforge", "ERROR") as logs:
+            self.assertTrue(apply(self.db, self.dispute()))
+        self.assertTrue(any("sub_1" in line for line in logs.output), logs.output)
+        self.assertEqual(self.left(), (0, 0, 0))
+        self.assertEqual(self.purchase().payment_status, "disputed")
+        plan = self.plan()
+        self.assertEqual((plan.status, plan.full_rollover_months_left), ("active", 0))   # Stripe still has it
+
+    def test_an_invoice_stored_without_its_payment_intent_is_found_by_the_invoice(self):
+        # invoice.paid in the account's API version names its payment intent
+        # only when the payload carries `payments`, which Stripe includes on
+        # request; without it the Purchase has none, and a reversal that
+        # looked it up by payment intent alone found nothing.
+        event = invoice_event(self.user.id, "ref_A", 100, 3200, self.start, self.end)
+        del event["data"]["object"]["payments"]
+        self.assertTrue(apply(self.db, event))
+        self.assertIsNone(self.purchase().stripe_payment_intent_id)
+
+        # The charge names its invoice (the library's API version): no call to Stripe.
+        self.assertTrue(apply(self.db, self.refund(pi="pi_live", invoice="in_1")))
+        self.assertEqual((self.left(), self.purchase().payment_status), ((0, 0, 0), "refunded"))
+        self.assertNotIn("invoice_of", self.stripe.names())
+
+    def test_a_dispute_names_no_invoice_so_stripe_is_asked_which_one_it_paid(self):
+        event = invoice_event(self.user.id, "ref_A", 100, 3200, self.start, self.end)
+        del event["data"]["object"]["payments"]
+        self.assertTrue(apply(self.db, event))
+        self.stripe.invoices["pi_live"] = "in_1"
+        self.assertTrue(apply(self.db, self.dispute(pi="pi_live")))
+        self.assertIn(("invoice_of", "pi_live"), self.stripe.calls)
+        self.assertEqual((self.left(), self.purchase().payment_status), ((0, 0, 0), "disputed"))
+        self.assertEqual(self.purchase().stripe_payment_intent_id, "pi_live")   # learned for next time
+
+    def test_a_payment_that_is_not_ours_changes_nothing(self):
+        self.pay()
+        self.assertFalse(apply(self.db, self.refund(pi="pi_someone_else")))
+        self.assertIn(("invoice_of", "pi_someone_else"), self.stripe.calls)
+        self.assertEqual((self.left(), self.purchase().payment_status), ((0, 100, 0), "paid"))
+
+    def test_if_stripe_cannot_say_which_invoice_the_event_is_retried(self):
+        self.pay()
+        self.stripe.fail.add("invoice_of")
+        with self.assertRaises(RuntimeError):
+            apply(self.db, self.dispute(pi="pi_unknown"))
+        self.assertEqual(self.db.query(StripeEvent).filter(StripeEvent.id == "evt_dispute").count(), 0)
+
+    def test_credits_a_running_build_holds_at_that_moment(self):
+        # What happens, stated: a hold is credits already taken out of the
+        # bucket, so the strip does not see them. A build that is delivered
+        # keeps its hold — those credits were spent before the reversal. A
+        # build that fails gives its hold back to the bucket it came from, so
+        # at most one run's price returns after the strip, until the period ends.
+        self.pay()
+        user = self.db.get(User, self.user.id)
+        delivered = main._reserve_credits(self.db, user, 8, tier="pro")
+        failed = main._reserve_credits(self.db, user, 8, tier="pro")
+        self.assertEqual(self.left(), (0, 84, 0))
+        self.assertTrue(apply(self.db, self.refund()))
+        self.assertEqual(self.left(), (0, 0, 0))
+        self.assertEqual(self.ledger(), [(-84, main.REFUND_REASON)])
+
+        gen = main._save_generation(self.db, user, "script", {}, {"files": [1]}, credits_cost=8, trial=delivered)
+        self.assertEqual((gen.credits_charged, self.left()), (8, (0, 0, 0)))
+        main._save_generation(self.db, user, "script", {}, None, credits_cost=8, trial=failed)
+        self.assertEqual(self.left(), (0, 8, 0))
+        self.assertEqual(sorted(h.status for h in self.db.query(CreditHold)), ["kept", "released"])
 
 
 # ─── New-buyer bonus ──────────────────────────────────────────────────────────

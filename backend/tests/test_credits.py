@@ -233,12 +233,18 @@ class PaymentReversalTest(unittest.TestCase):
     event was handled, so a pack could be spent and charged back)."""
 
     def setUp(self):
+        from unittest import mock
         self._old_limit = main.LAUNCH_BONUS_LIMIT
         main.LAUNCH_BONUS_LIMIT = 0
         self.db, _ = make_session()
         self.user = make_user(self.db, credits=3)
         self.assertTrue(main._apply_credit_purchase(self.db, checkout_event(self.user.id, 10, event_id="evt_buy")))
         self.assertEqual(self.credits(), 13)
+        # A payment intent no Purchase has is looked up at Stripe (it may be a
+        # plan's invoice): answered here, never by the real API.
+        self.invoice_of = mock.patch("stripe_handler.payment_intent_invoice", return_value=None)
+        self.asked = self.invoice_of.start()
+        self.addCleanup(self.invoice_of.stop)
 
     def tearDown(self):
         main.LAUNCH_BONUS_LIMIT = self._old_limit
@@ -299,6 +305,11 @@ class PaymentReversalTest(unittest.TestCase):
         event["data"]["object"]["payment_intent"] = "pi_someone_else"
         self.assertFalse(self.run_event(event))
         self.assertEqual(self.credits(), 13)
+        self.asked.assert_called_once_with("pi_someone_else")
+
+    def test_a_packs_reversal_never_asks_stripe(self):
+        self.assertTrue(self.run_event(self.refund()))
+        self.asked.assert_not_called()
 
 
 class WebhookEndpointTest(unittest.TestCase):
