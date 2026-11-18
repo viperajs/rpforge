@@ -2815,7 +2815,9 @@ async def gen_convert_zip(
         raise HTTPException(status_code=422, detail=str(e))
     data = await file.read()
     try:
-        extracted = extract_zip_files(data)
+        # In a worker thread: reading a zip is CPU work on the upload's bytes,
+        # and on the event loop every other request waited for it.
+        extracted = await run_in_threadpool(extract_zip_files, data)
     except ZipExtractionError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -6058,7 +6060,7 @@ async def checker_check_zip(file: UploadFile = File(...), db: Session = Depends(
     resource's name."""
     data = await file.read()
     try:
-        extracted = extract_zip(data, script_checker.ZIP_LIMITS)
+        extracted = await run_in_threadpool(extract_zip, data, script_checker.ZIP_LIMITS)
     except ZipExtractionError as e:
         _checker_refused(e)
     return await _run_check(db, "zip", extracted.files, all_names=extracted.names,

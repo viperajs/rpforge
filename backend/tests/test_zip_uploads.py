@@ -14,10 +14,12 @@ Covers:
 
 Run directly:  python3 tests/test_zip_uploads.py
 """
+import asyncio
 import io
 import os
 import struct
 import sys
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -114,6 +116,89 @@ class EntryTest(unittest.TestCase):
     def test_binaries_and_nested_zips_are_skipped_not_read(self):
         files = extract_zip_files(make_zip([("a.lua", b"x"), ("tool.exe", b"MZ"), ("inner.zip", b"PK")]))
         self.assertEqual([f["name"] for f in files], ["a.lua"])
+
+
+def directory_only(entries: int, declared=None, comment: bytes = b"", front: bytes = b"") -> bytes:
+    """A zip that is all table of contents: `entries` central-directory
+    records with no file behind them, and an end record that says there are
+    `declared` (its own count unless given). What an upload meant to keep the
+    reader busy looks like: 200,000 records fit under the upload cap."""
+    records = []
+    for i in range(entries):
+        name = b"f%07d" % i
+        records.append(struct.pack("<4s4B4HL2L5H2L", b"PK\x01\x02", 20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 0,
+                                   len(name), 0, 0, 0, 0, 0, 0) + name)
+    directory = b"".join(records)
+    count = entries if declared is None else declared
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, min(count, 0xFFFF), min(count, 0xFFFF), len(directory),
+                      len(front), len(comment)) + comment
+    return front + directory + end
+
+
+class CentralDirectoryTest(unittest.TestCase):
+    """The standard library reads a zip's whole table of contents when the
+    archive is opened, however long, and takes the number of entries from the
+    table's size, not from the count the archive states. The entry cap was
+    checked after that: 200,000 records took seconds of the event loop before
+    being refused (2026-11-18). The table is now walked first, no further
+    than one record past the cap."""
+
+    def refused_unparsed(self, data, limit_text):
+        with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError("the table of contents was parsed")):
+            started = time.perf_counter()
+            with self.assertRaisesRegex(ZipExtractionError, limit_text):
+                extract_zip_files(data)
+            return time.perf_counter() - started
+
+    def test_a_table_over_the_cap_is_refused_before_it_is_parsed(self):
+        data = directory_only(200_000)
+        self.assertLess(len(data), zip_extract.MAX_ZIP_BYTES)
+        took = self.refused_unparsed(data, f"more than {zip_extract.MAX_ENTRIES} entries")
+        self.assertLess(took, 0.5, f"{took:.2f} s")
+
+    def test_a_count_that_lies_is_not_believed(self):
+        # The end record says one entry; the table holds 200,000 and that is what would be read.
+        for declared in (1, 0, zip_extract.MAX_ENTRIES):
+            took = self.refused_unparsed(directory_only(200_000, declared=declared), "entries")
+            self.assertLess(took, 0.5, f"declared {declared}: {took:.2f} s")
+
+    def test_the_archives_own_count_over_the_cap_is_enough(self):
+        self.refused_unparsed(directory_only(3, declared=zip_extract.MAX_ENTRIES + 1), "entries")
+
+    def test_a_smaller_cap_is_walked_no_further(self):
+        limits = zip_extract.Limits(max_entries=50)
+        with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError("parsed")):
+            with self.assertRaisesRegex(ZipExtractionError, "more than 50 entries"):
+                zip_extract.extract_zip(directory_only(51), limits)
+
+    def test_zips_as_tools_write_them_are_read_as_before(self):
+        at_cap = [(f"img/{i}.png", b"") for i in range(zip_extract.MAX_ENTRIES - 1)] + [("a.lua", b"print(1)")]
+        self.assertEqual([f["name"] for f in extract_zip_files(make_zip(at_cap, zipfile.ZIP_STORED))], ["a.lua"])
+        plain = make_zip([("res/fxmanifest.lua", b"fx_version 'cerulean'"), ("res/client.lua", b"print(1)")])
+        expected = [f["name"] for f in extract_zip_files(plain)]
+        # With an archive comment, and with bytes in front of the archive (a self-extracting stub).
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.comment = b"made by a tool " * 40
+            zf.writestr("res/fxmanifest.lua", b"fx_version 'cerulean'")
+            zf.writestr("res/client.lua", b"print(1)")
+        self.assertEqual([f["name"] for f in extract_zip_files(buf.getvalue())], expected)
+        self.assertEqual([f["name"] for f in extract_zip_files(b"#!stub\n" * 100 + plain)], expected)
+        # A zip64 archive (a tool that always writes the 64-bit records).
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            with zf.open(zipfile.ZipInfo("res/fxmanifest.lua"), "w", force_zip64=True) as fh:
+                fh.write(b"fx_version 'cerulean'")
+            with zf.open(zipfile.ZipInfo("res/client.lua"), "w", force_zip64=True) as fh:
+                fh.write(b"print(1)")
+        self.assertEqual([f["name"] for f in extract_zip_files(buf.getvalue())], expected)
+
+    def test_a_table_that_is_not_one_is_still_just_a_bad_zip(self):
+        broken = directory_only(5)
+        broken = broken[:10] + b"XXXX" + broken[14:]
+        for data in (broken, b"PK\x05\x06" + b"\xff" * 18, directory_only(0), b"PK\x05\x06" + b"\0" * 18):
+            with self.assertRaises(ZipExtractionError):
+                extract_zip_files(data)
 
 
 class BombTest(unittest.TestCase):
@@ -219,6 +304,27 @@ class UploadEndpointTest(unittest.TestCase):
 
     def test_framework_fields_are_checked(self):
         self.assertEqual(self.upload(make_zip([("a.lua", b"x")]), to="Not-A-Framework").status_code, 422)
+
+    def test_the_zip_is_read_off_the_event_loop(self):
+        # Reading a zip is CPU work on bytes: done on the event loop, every
+        # other request waited for it.
+        seen = []
+
+        def reader(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                seen.append("on the event loop")
+            except RuntimeError:
+                seen.append("in a worker thread")
+            raise ZipExtractionError("stop here")
+
+        with mock.patch.object(main, "extract_zip_files", reader), mock.patch.object(main, "extract_zip", reader):
+            self.assertEqual(self.upload(make_zip([("a.lua", b"x")])).status_code, 400)
+            rate_limit.checker_limiter.reset()
+            r = self.client.post("/checker/check/zip", files={"file": ("r.zip", make_zip([("a.lua", b"x")]), "application/zip")})
+            self.assertEqual(r.status_code, 400)
+        self.assertEqual(seen, ["in a worker thread", "in a worker thread"])
+        self.assertEqual(self.credits(), 10)
 
     def test_nothing_is_written_to_disk(self):
         with mock.patch("builtins.open", side_effect=AssertionError("no file writes")), \
