@@ -6860,11 +6860,17 @@ def _black_friday_summary(db: Session) -> dict:
     }
 
 
+def _typed_id(text: str) -> Optional[int]:
+    """A row id typed into an admin search box, or None: ASCII digits, few
+    enough to be an id. Never `str.isdigit`, which is true for '²' (int()
+    raises on it) and for other scripts' digits (int() reads them)."""
+    text = text.strip()
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 12 else None
+
+
 def _user_id_query(needle: str) -> Optional[int]:
     """'user:42' → 42 (the admin lists' way to search one account by id)."""
-    if needle.lower().startswith("user:") and needle[5:].strip().isdigit():
-        return int(needle[5:].strip())
-    return None
+    return _typed_id(needle[5:]) if needle.lower().startswith("user:") else None
 
 
 _GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix",
@@ -6919,12 +6925,14 @@ async def admin_generations(
         query = query.filter(Generation.output.isnot(None))
     needle = (q or "").strip()
     user_id = _user_id_query(needle)
-    if needle.startswith("#") and needle[1:].isdigit():
-        query = query.filter(Generation.id == int(needle[1:]))
+    row_id = _typed_id(needle[1:]) if needle.startswith("#") else None
+    either = _typed_id(needle)
+    if row_id is not None:
+        query = query.filter(Generation.id == row_id)
     elif user_id is not None:
         query = query.filter(Generation.user_id == user_id)
-    elif needle.isdigit():
-        query = query.filter(or_(Generation.id == int(needle), Generation.user_id == int(needle)))
+    elif either is not None:
+        query = query.filter(or_(Generation.id == either, Generation.user_id == either))
     elif needle:
         query = query.filter(User.email.icontains(needle, autoescape=True))
     rows = (query.order_by(Generation.created_at.desc(), Generation.id.desc())

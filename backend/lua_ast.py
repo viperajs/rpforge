@@ -81,6 +81,13 @@ def _long_bracket_level(src: str, i: int) -> int:
     return -1
 
 
+def _is_digit(c: str) -> bool:
+    """A digit as Lua reads one: 0-9. Not `str.isdigit`, which is true for
+    '²' and for other scripts' digits — the tokenizer then went looking for a
+    number that was not there."""
+    return "0" <= c <= "9"
+
+
 def tokenize(src: str, keep_comments: bool = False) -> "list[Token]":
     """Lua 5.4 + CfxLua tokens. Comments are dropped unless `keep_comments`
     (then they come back as type 'comment', for line-preserving rewrites)."""
@@ -160,7 +167,7 @@ def tokenize(src: str, keep_comments: bool = False) -> "list[Token]":
             continue
 
         # -- numbers
-        if c.isdigit() or (c == "." and i + 1 < n and src[i + 1].isdigit()):
+        if _is_digit(c) or (c == "." and i + 1 < n and _is_digit(src[i + 1])):
             m = _NUMBER_RE.match(src, i)
             end = m.end()
             if end < n and (src[end].isalnum() or src[end] in "_."):
@@ -233,7 +240,7 @@ def tokenize(src: str, keep_comments: bool = False) -> "list[Token]":
                             raise err("hexadecimal digit expected", j)
                         out.append(chr(int(hx, 16)))
                         j += 4
-                    elif e.isdigit():
+                    elif _is_digit(e):
                         m = re.match(r"[0-9]{1,3}", src[j + 1:j + 4])
                         val = int(m.group())
                         if val > 255:

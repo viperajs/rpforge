@@ -66,6 +66,11 @@ class TotpTest(unittest.TestCase):
         for d in (-3, -2, 2, 3):
             self.assertIsNone(sec.verify_totp(RFC_SECRET, sec.totp_at(RFC_SECRET, step + d), now, None))
 
+    def test_digits_that_are_not_ascii_are_a_wrong_code_not_a_crash(self):
+        # '²'.isdigit() is true, and hmac.compare_digest refuses a non-ASCII string.
+        for code in ("²²²²²²", "١٢٣٤٥٦", "１２３４５６", "12345²"):
+            self.assertIsNone(sec.verify_totp(RFC_SECRET, code, 1234567890, None), code)
+
     def test_a_used_step_cannot_be_replayed(self):
         now = 1234567890
         step = now // 30

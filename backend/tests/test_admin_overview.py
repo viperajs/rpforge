@@ -509,6 +509,15 @@ class GenerationListTest(EndpointTestCase):
     def test_search_by_user_id(self):
         self.assertEqual(self.ids(f"/admin/generations?q=user:{self.bob.id}"), [self.b1.id])
 
+    def test_a_search_that_only_looks_like_a_number_is_no_crash(self):
+        # str.isdigit is true for '²' and for other scripts' digits; int('²') raises.
+        from urllib.parse import quote
+        for q in ("²", "#²", "user:²", "user:١", "#٣", "９", "user: ²", "9" * 40, "#" + "9" * 40, "user:" + "9" * 40):
+            for path in ("/admin/generations", "/admin/payments"):
+                r = self.client.get(f"{path}?q={quote(q)}")
+                self.assertEqual(r.status_code, 200, f"{path} {q!r}: {r.text[:120]}")
+                self.assertEqual(r.json()["items"], [])
+
     def test_filters(self):
         self.assertEqual(self.ids("/admin/generations?status=failed"), [self.b1.id])
         self.assertEqual(self.ids("/admin/generations?type=chat_plan"), [self.p1.id])

@@ -288,6 +288,13 @@ class RuleUiAssetTest(_RuleCase):
         self.quiet(sc.check(res(manifest=self.manifest("files { 'html/index.html' }"))))
 
 
+class OddTextTest(unittest.TestCase):
+    def test_a_file_with_digits_of_another_script_is_checked_not_crashed(self):
+        for src in ("x = ²\n", "local a = ٣ + 1\n", 'x = "\\²"\n'):
+            result = sc.check(res(client=src))
+            self.assertEqual([(f["rule"], f["file"]) for f in result["findings"]], [("lua-syntax-error", "client.lua")], src)
+
+
 class RuleLuaSyntaxTest(_RuleCase):
     RULE = "lua-syntax-error"
 
