@@ -311,6 +311,44 @@ class DependencyFloorTest(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (2026, 10, 19))
 
 
+class ProductionBlueprintTest(unittest.TestCase):
+    """render.yaml is what a new production service is made from. Two things
+    it left to their defaults (2026-11-18): the interactive API reference was
+    public (/docs, /redoc, /openapi.json — every route and schema of the
+    backend), and the legacy API-only endpoints were on."""
+
+    ROOT = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
+
+    def env(self):
+        with open(os.path.join(self.ROOT, "render.yaml"), encoding="utf-8") as fh:
+            text = fh.read()
+        import re
+        return dict(re.findall(r"- key: (\w+)\s*\n(?:\s*#[^\n]*\n)*\s*value: ([^\n#]+)", text))
+
+    def test_the_api_reference_is_off_and_the_legacy_api_is_retired(self):
+        import abuse_config
+        env = self.env()
+        # Quoted, so YAML reads text: a bare 0 is a number and a bare off is false.
+        self.assertEqual(env.get("API_DOCS", "").strip(), '"0"')
+        self.assertEqual(env.get("LEGACY_API", "").strip(), '"off"')
+        self.assertEqual(env.get("RPFORGE_ENV", "").strip(), "production")
+        # …and the backend reads those values as off and retired.
+        self.assertIn('os.getenv("API_DOCS", "1").strip().lower() not in ("0", "off", "false", "no")',
+                      open(os.path.join(self.ROOT, "backend", "main.py"), encoding="utf-8").read())
+        with mock.patch.dict(os.environ, {"LEGACY_API": "off", "RPFORGE_ENV": "development"}):
+            self.assertTrue(abuse_config.legacy_api_retired())
+
+    def test_the_health_check_does_not_need_the_api_reference(self):
+        with open(os.path.join(self.ROOT, "render.yaml"), encoding="utf-8") as fh:
+            self.assertIn("healthCheckPath: /health", fh.read())
+
+    def test_the_deploy_guide_says_the_same(self):
+        with open(os.path.join(self.ROOT, "DEPLOY.md"), encoding="utf-8") as fh:
+            guide = fh.read()
+        self.assertIn("`API_DOCS` = `0`", guide)
+        self.assertIn("`LEGACY_API` = `off`", guide)
+
+
 class CheckoutUrlTest(_Case):
     def body(self, success, cancel):
         pack = CREDIT_PACKS["starter"]
