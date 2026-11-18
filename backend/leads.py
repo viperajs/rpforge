@@ -386,7 +386,7 @@ def compose(kind: str, f: Facts, links: dict) -> "tuple[str, str]":
         body = (
             "Hi,\n\n"
             "Someone, hopefully you, asked for RPForge updates at this address.\n"
-            "To confirm, open this link (it works for 7 days):\n\n"
+            "To confirm, open this link and press \"Confirm subscription\" (it works for 7 days):\n\n"
             f"{links['confirm']}\n\n"
             "If you didn't ask for this, ignore this email. We won't send you updates unless you confirm."
             + _footer(f, links["unsubscribe"], "You're getting this because this address was entered on rpforge.co.")
