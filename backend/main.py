@@ -4753,6 +4753,13 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
 
     user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
+        # The account was deleted while its checkout was open, and the checkout
+        # was paid: nobody can receive these credits. Said out loud, as a
+        # plan's invoice for a deleted account is, so the payment is refunded
+        # by hand — until 2026-11-18 this returned False and nothing more.
+        logger.error("checkout session %s (payment intent %s, %s credits, %s %s) paid for a deleted account "
+                     "#%s: nothing granted — refund it in Stripe", session_id, session_obj.get("payment_intent"),
+                     credits, session_obj.get("amount_total"), session_obj.get("currency"), user_id)
         return False
     purchase_id = meta.get("purchase_id")
     purchase = db.query(Purchase).filter_by(id=purchase_id).first() if purchase_id else (

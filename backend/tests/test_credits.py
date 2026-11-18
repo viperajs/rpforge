@@ -225,7 +225,24 @@ class ApplyCreditPurchaseTest(unittest.TestCase):
 
     def test_unknown_user_ignored(self):
         db, _ = make_session()
-        self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
+        with self.assertLogs("rpforge", "ERROR") as logs:
+            self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
+        # A pack paid for an account that is gone (deleted while its checkout
+        # was open) granted nothing and said nothing: the money stayed taken
+        # with no trace. It is logged for a refund by hand, as a plan's is.
+        line, = logs.output
+        self.assertIn("deleted account", line)
+        self.assertIn("999", line)
+        self.assertIn("cs_evt_1", line)
+        self.assertIn("pi_evt_1", line)
+        self.assertIn("refund", line.lower())
+
+    def test_an_event_that_is_not_a_paid_pack_logs_nothing(self):
+        db, _ = make_session()
+        unpaid = checkout_event(999, 10)
+        unpaid["data"]["object"]["payment_status"] = "unpaid"
+        with self.assertNoLogs("rpforge", "ERROR"):
+            self.assertFalse(main._apply_credit_purchase(db, unpaid))
 
 
 class PaymentReversalTest(unittest.TestCase):
