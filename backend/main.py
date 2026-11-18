@@ -11,7 +11,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 from contextlib import asynccontextmanager
 import asyncio
 import io
@@ -6222,9 +6222,7 @@ def _require_admin(
             {AdminSession.last_seen_at: now}, synchronize_session=False)
     request.state.admin_session = session
     if request.method == "GET":
-        query = request.scope.get("query_string", b"").decode("latin-1")
-        line = f"GET {_route_path(request)}" + (f"?{query}" if query else "")
-        _log_admin_action(db, request, current_user.id, "view", reason=line[:500])
+        _log_admin_action(db, request, current_user.id, "view", reason=_audit_request_line(request)[:500])
     db.commit()
     return current_user
 
@@ -6267,6 +6265,29 @@ class ToggleAdminRequest(BaseModel):
 
 class SurveySendRequest(BaseModel):
     user_ids: List[int] = Field(min_length=1, max_length=feedback_store.SURVEY_SEND_MAX)
+
+
+# The query parameters an audit "view" row keeps the value of: the admin
+# lists' own controls. Anything else — the search box (`q`) first of all —
+# is recorded as asked, never with what was typed: a search is an email, a
+# name or an id of someone, and the audit log is kept for good (until
+# 2026-11-18 the whole query string was stored, so the address of an account
+# that was deleted since stayed in every row that had searched for it).
+_AUDIT_QUERY_VALUES = frozenset({"days", "limit", "offset", "status", "kind", "type"})
+
+
+def _audit_request_line(request: Request) -> str:
+    """"GET /admin/generations?q=…&status=failed" — the page and its filters."""
+    line = f"GET {_route_path(request)}"
+    query = request.scope.get("query_string", b"").decode("latin-1")
+    if not query:
+        return line
+    parts = []
+    for name, value in parse_qsl(query, keep_blank_values=True)[:20]:
+        name = name[:40]
+        keep = name in _AUDIT_QUERY_VALUES and len(value) <= 40
+        parts.append(f"{name}={value if keep else '…'}")
+    return f"{line}?{'&'.join(parts)}"
 
 
 def _log_admin_action(
@@ -6646,10 +6667,11 @@ class AdminReasonRequest(BaseModel):
 
 
 async def _close_checkouts_of(db: Session, user_ids: "list[int]") -> None:
-    """Close the banned accounts' checkouts that could still be paid — a plan's
-    or a pack's, opened in the last day (Stripe's sessions last 24 hours) — so
-    nothing is bought after the ban that the account could neither use nor
-    cancel. Best effort, like admin_delete_user's: a failure is logged."""
+    """Close the accounts' checkouts that could still be paid — a plan's or a
+    pack's, opened in the last day (Stripe's sessions last 24 hours) — so
+    nothing is bought after a ban that the account could neither use nor
+    cancel, nor after a deletion for an account that no longer exists. Best
+    effort: a failure is logged."""
     since = datetime.utcnow() - timedelta(hours=24)
     sessions = [r[0] for r in db.query(Subscription.stripe_checkout_session_id).filter(
         Subscription.user_id.in_(user_ids), Subscription.status == "pending",
@@ -6661,7 +6683,7 @@ async def _close_checkouts_of(db: Session, user_ids: "list[int]") -> None:
         try:
             await run_in_threadpool(stripe_handler.expire_checkout, session_id)
         except Exception:
-            logger.exception("ban: could not close checkout %s", session_id)
+            logger.exception("could not close checkout %s", session_id)
 
 
 async def _end_plans_of(db: Session, user_ids: "list[int]") -> "tuple[list[int], list[int]]":
@@ -7303,11 +7325,15 @@ async def admin_delete_user(
             logger.exception("could not cancel subscription %s of user %s", sub.stripe_subscription_id, user_id)
             raise HTTPException(status_code=502, detail="Couldn't cancel this user's Stripe subscription, "
                                                         "so nothing was deleted. Try again.")
-    # An open checkout could still be paid after the account is gone: close it.
-    for sub in db.query(Subscription).filter(Subscription.user_id == user_id,
-                                             Subscription.status == "pending",
-                                             Subscription.stripe_checkout_session_id.isnot(None)).all():
-        await run_in_threadpool(stripe_handler.expire_checkout, sub.stripe_checkout_session_id)
+    # An open checkout could still be paid after the account is gone: close
+    # it — a plan's or a pack's (a pack's stayed open until 2026-11-18, and
+    # paid then it charged a card for an account that no longer exists).
+    await _close_checkouts_of(db, [user_id])
+    # The Stripe Customer goes once the account is gone (below): its email and
+    # saved cards are the account's data; Stripe keeps the payments.
+    customers = {user.stripe_customer_id} | {
+        r[0] for r in db.query(Subscription.stripe_customer_id).filter(Subscription.user_id == user_id)}
+    customers.discard(None)
     # Their subscription rows go (a reused id must not inherit a plan); the paid
     # months stay as Purchase rows like every payment. A plan paid after this
     # anyway is cancelled and refunded by the webhook. Their leads go too.
@@ -7355,6 +7381,14 @@ async def admin_delete_user(
     db.commit()
     # Their Resend contact goes too (a no-op unless the contact sync is on).
     await resend_contacts.remove_contact(email)
+    # And their Stripe Customer, now that no plan is left on it. Best effort:
+    # the account is gone either way, and a failure is logged for the owner.
+    for customer_id in sorted(customers):
+        try:
+            await run_in_threadpool(stripe_handler.delete_customer, customer_id)
+        except Exception:
+            logger.exception("deleted user %s: could not delete Stripe customer %s — delete it in Stripe",
+                             user_id, customer_id)
     return {"ok": True}
 
 

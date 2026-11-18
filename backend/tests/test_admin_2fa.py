@@ -501,9 +501,25 @@ class AuditTest(AdminTwoFactorTestCase):
 
     def test_views_are_logged_too(self):
         _, token, _ = self.enroll()
-        self.client.get("/admin/payments?q=bob", headers=self.auth(self.admin, token))
+        session = self.auth(self.admin, token)
+        self.client.get("/admin/payments?q=bob", headers=session)
         views = self.actions("view")
-        self.assertEqual(views[-1].reason, "GET /admin/payments?q=bob")
+        # The page and its filters, never what was typed into its search box
+        # (2026-11-18: emails searched for stayed in the audit log for good,
+        # a deleted account's included).
+        self.assertEqual(views[-1].reason, "GET /admin/payments?q=…")
+        r = self.client.get("/admin/generations?q=alice%40shop.io&status=failed&limit=20&offset=0", headers=session)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.actions("view")[-1].reason, "GET /admin/generations?q=…&status=failed&limit=20&offset=0")
+        self.client.get("/admin/generations?q=user:42&note=alice@shop.io&type=fix", headers=session)
+        self.assertEqual(self.actions("view")[-1].reason, "GET /admin/generations?q=…&note=…&type=fix")
+        self.assertEqual(self.client.get("/admin/overview?days=7", headers=session).status_code, 200)
+        self.assertEqual(self.actions("view")[-1].reason, "GET /admin/overview?days=7")
+        self.client.get("/admin/generations?q=" + "x" * 150 + "&status=ok&limit=5", headers=session)
+        self.assertEqual(self.actions("view")[-1].reason, "GET /admin/generations?q=…&status=ok&limit=5")
+        for row in self.actions("view"):
+            self.assertNotIn("alice", row.reason)
+            self.assertNotIn("bob", row.reason)
 
     def test_audit_list_shows_ip_and_actor_email(self):
         _, token, _ = self.enroll()

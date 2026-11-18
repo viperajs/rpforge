@@ -353,7 +353,9 @@ class StripeStub:
                 patch("stripe_handler.cancel_now", side_effect=lambda sid: stub._rec("cancel_now", sid)),
                 patch("stripe_handler.payment_intent_invoice",
                       side_effect=lambda pi: stub._rec("invoice_of", pi) or stub.invoices.get(pi)),
-                patch("stripe_handler.refund_invoice", side_effect=lambda iid: stub._rec("refund", iid) or "re_1")]
+                patch("stripe_handler.refund_invoice", side_effect=lambda iid: stub._rec("refund", iid) or "re_1"),
+                patch("stripe_handler.delete_customer",
+                      side_effect=lambda cid: stub._rec("delete_customer", cid) or True)]
 
     def names(self):
         return [c[0] for c in self.calls]
@@ -1191,6 +1193,56 @@ class DeleteUserTest(ApiBase):
         self.assertEqual(r.status_code, 502)
         self.assertIsNotNone(self.db.query(User).filter(User.id == self.user.id).first())
         self.assertEqual(self.db.query(Subscription).count(), 1)
+        self.assertNotIn("delete_customer", self.stripe.names())
+
+    def pack_checkout(self, session_id, status="pending", age=timedelta(minutes=5), user=None):
+        self.db.add(Purchase(id=f"p_{session_id}", user_id=(user or self.user).id, stripe_session_id=session_id,
+                             pack="starter", credits_purchased=10, amount=499, currency="eur",
+                             payment_status=status, created_at=datetime.utcnow() - age))
+        self.db.commit()
+
+    def test_an_open_pack_checkout_is_closed_too(self):
+        # A pack's checkout stayed open for the rest of its 24 hours: paid
+        # then, it charged a card for an account that no longer exists
+        # (2026-11-18; a ban already closed them).
+        self.pack_checkout("cs_pack_open")
+        self.pack_checkout("cs_pack_paid", status="paid")
+        self.pack_checkout("cs_pack_old", age=timedelta(days=2))          # Stripe closed it a day ago
+        self.pack_checkout("cs_someone_elses", user=self.admin)
+        r = self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        closed = [c[1] for c in self.stripe.calls if c[0] == "expire"]
+        self.assertEqual(closed, ["cs_pack_open"])
+        self.assertEqual(self.db.query(Purchase).count(), 4)             # the payment record stays
+
+    def test_the_stripe_customer_goes_after_the_plan_is_cancelled(self):
+        self.user.stripe_customer_id = "cus_live"
+        self.db.query(Subscription).filter(Subscription.id == "ref_live").update({Subscription.stripe_customer_id: "cus_live"})
+        make_row(self.db, self.user, 20, status="canceled", sub_id="sub_old", id="ref_old", stripe_customer_id="cus_old")
+        self.db.commit()
+        r = self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        names = self.stripe.names()
+        self.assertLess(names.index("cancel_now"), names.index("delete_customer"))
+        self.assertEqual(sorted(c[1] for c in self.stripe.calls if c[0] == "delete_customer"), ["cus_live", "cus_old"])
+
+    def test_stripe_refusing_those_never_stops_the_deletion(self):
+        self.user.stripe_customer_id = "cus_live"
+        self.db.commit()
+        self.pack_checkout("cs_pack_open")
+        self.stripe.fail.update({"delete_customer", "expire"})
+        with self.assertLogs("rpforge", "ERROR") as logs:
+            r = self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(self.db.query(User).filter(User.id == self.user.id).first())
+        said = "\n".join(logs.output)
+        self.assertIn("cus_live", said)
+        self.assertIn("cs_pack_open", said)
+
+    def test_an_account_without_a_stripe_customer_asks_stripe_nothing_about_one(self):
+        r = self.client.delete(f"/admin/users/{self.user.id}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("delete_customer", self.stripe.names())
 
 
 class MigrationTest(unittest.TestCase):

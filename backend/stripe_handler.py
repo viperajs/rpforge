@@ -236,3 +236,17 @@ def payment_intent_invoice(payment_intent_id: str) -> Optional[str]:
         raise
     invoice = intent.get("invoice")
     return invoice.get("id") if isinstance(invoice, dict) else (invoice or None)
+
+
+def delete_customer(customer_id: str) -> bool:
+    """Delete a Customer whose account was deleted: Stripe forgets its email
+    and saved cards and keeps the payments it made. False when Stripe no
+    longer has it. Its subscriptions must be cancelled first (cancel_now) —
+    deleting a customer ends them without a final say."""
+    try:
+        stripe.Customer.delete(customer_id)
+        return True
+    except stripe.error.InvalidRequestError as e:
+        if getattr(e, "code", None) == "resource_missing":
+            return False
+        raise
