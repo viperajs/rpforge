@@ -1,0 +1,4 @@
+node_modules/
+# The renders and review stills are committed: the root .gitignore ignores out/.
+!out/
+.env.local

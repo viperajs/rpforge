@@ -1,0 +1,27 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "description": "RPForge marketing videos made with Remotion. The \"Why wait?\" ad: src/whywait/README.md.",
+  "type": "module",
+  "scripts": {
+    "ww:studio": "remotion studio src/whywait/index.ts",
+    "ww:audio": "node scripts/whywait/track.mjs",
+    "ww:render": "node scripts/whywait/render.mjs",
+    "ww:check": "node scripts/whywait/check.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.539",
+    "@remotion/cli": "4.0.539",
+    "@remotion/fonts": "4.0.539",
+    "@remotion/layout-utils": "^4.0.539",
+    "@remotion/renderer": "4.0.539",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.539"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "typescript": "5.6.3"
+  }
+}
