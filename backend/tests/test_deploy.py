@@ -223,6 +223,50 @@ class DeployWebFlowTest(unittest.TestCase):
         self.assertEqual(srv.token_hash, deploy.hash_deploy_token(token))
         self.assertNotEqual(srv.token_hash, token)
 
+    def test_the_companion_never_prints_or_logs_its_deploy_token(self):
+        # After pairing it printed `set rpforge_deploy_token "<the token>"` to
+        # the server console, which txAdmin shows live and keeps in its logs —
+        # the one credential that reaches this account's deployments
+        # (2026-11-18). Nothing here runs server.lua (only a FiveM server
+        # can), so this reads it: no call that writes to the console or the
+        # log file is handed the token.
+        import lua_ast
+        from lua_ast import walk
+        path = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "companion", "rpforge_deploy", "server.lua")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        tree = lua_ast.parse(source)
+        secret = {"Token", "deploy_token", "fromConvar", "cached"}
+        writers = {"print", "log", "Trace", "error", "warn"}
+
+        def mentions(node):
+            # Whether it is set (`Token ~= nil`, `not Token`) says nothing of what it is.
+            if node.kind == "BinOp" and node.op in ("==", "~="):
+                return None
+            if node.kind == "UnOp" and node.op == "not":
+                return None
+            if node.kind == "Name" and node.name in secret:
+                return node.name
+            if node.kind == "Index" and getattr(node.key, "kind", "") == "String" and node.key.value in secret:
+                return node.key.value
+            for child in lua_ast.iter_children(node):
+                found = mentions(child)
+                if found:
+                    return found
+            return None
+
+        calls = [n for n in walk(tree) if n.kind == "Call" and lua_ast.final_name(n) in writers]
+        self.assertGreater(len(calls), 10)                       # the reader finds the file's prints and logs
+        for call in calls:
+            for arg in call.args:
+                self.assertIsNone(mentions(arg), f"server.lua:{call.line} writes the deploy token out")
+        # What it says instead: where the token is, and how to move it.
+        pairing = source[source.index("local function pair("):source.index("-- ── commands")]
+        self.assertIn(".rpforge_token", pairing)
+        self.assertIn("rpforge_deploy_token", pairing)
+        zf = zipfile.ZipFile(io.BytesIO(self.client.get("/deploy/companion.zip").content))
+        self.assertEqual(zf.read("rpforge_deploy/server.lua").decode(), source)   # what a server owner downloads
+
     def test_companion_zip_bakes_in_public_url(self):
         os.environ["APP_BASE_URL"] = "https://api.example.com"
         try:

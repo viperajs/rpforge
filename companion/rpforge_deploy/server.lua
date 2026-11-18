@@ -343,9 +343,14 @@ local function pair(code)
     Token = data.deploy_token
     -- Cache for restart survival (this file is gitignored, never committed).
     SaveResourceFile(RES, '.rpforge_token', Token, -1)
-    log('paired successfully. Deploy token cached.')
-    print('[rpforge_deploy] For production, add this to server.cfg:')
-    print('[rpforge_deploy]     set rpforge_deploy_token "' .. Token .. '"')
+    -- The token itself is never printed or logged: the console is shown live
+    -- (txAdmin) and kept in log files, and whoever reads it could queue
+    -- deployments to this server's account. Say where it is instead.
+    log('paired successfully. The deploy token is cached in resources/' .. RES .. '/.rpforge_token.')
+    print('[rpforge_deploy] Nothing else is needed: the token is read from that file on every start.')
+    print('[rpforge_deploy] To keep it in server.cfg instead, open .rpforge_token, copy its one line into')
+    print('[rpforge_deploy]     set rpforge_deploy_token "<the text of .rpforge_token>"')
+    print('[rpforge_deploy] and delete the file. Treat it like a password.')
 end
 
 -- ── commands ────────────────────────────────────────────────────────────────

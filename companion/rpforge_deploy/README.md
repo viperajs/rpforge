@@ -28,8 +28,11 @@ into its own resource folder, and (once you've done the manual step) the
    (Only add `set rpforge_api_url "..."` if you built this from source instead
    of downloading it, or need to point at a different backend.)
 
-4. Start the server and pair it (below). Once paired, add the printed
-   `set rpforge_deploy_token "..."` line to `server.cfg` for production.
+4. Start the server and pair it (below). Pairing caches the deploy token in
+   `.rpforge_token` inside this resource, which is all it needs. To keep it in
+   `server.cfg` instead, copy that file's one line into
+   `set rpforge_deploy_token "..."` and delete the file. The token is never
+   printed to the console: treat it like a password.
 
 ## Why deploys aren't fully automatic
 
@@ -71,8 +74,10 @@ move + `ensure` is left to you.
    rpforge_pair ABCD-2345
    ```
 
-3. The companion exchanges the code for a long-lived **deploy token**, caches it
-   locally (in the gitignored `.rpforge_token`), and prints the `server.cfg` line.
+3. The companion exchanges the code for a long-lived **deploy token** and caches it
+   locally (in the gitignored `.rpforge_token`). It says where the token is and how
+   to move it to `server.cfg`; it never prints the token itself, because a server
+   console is shown live and kept in logs.
 
 Your server now appears under Paired servers with a last-seen indicator.
 
