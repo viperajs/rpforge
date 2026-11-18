@@ -242,6 +242,59 @@ class FieldBoundsTest(_Case):
         self.assertIn("input", r.json()["detail"][0])
 
 
+class DevServerBindTest(unittest.TestCase):
+    """`python3 main.py` and `python ai/serve.py` are how the stack is run on
+    a developer's machine. Both listened on every interface (0.0.0.0): the API
+    with the developer's database and keys, and the model server — which
+    answers any origin — were open to the whole network they were on, a café's
+    included (2026-11-18). They listen on this machine only unless asked;
+    production starts uvicorn itself (render.yaml) and is not affected."""
+
+    ROOT = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
+
+    def uvicorn_hosts(self, path):
+        """The `host=` of every uvicorn.run call in a file, as source text."""
+        import ast
+        with open(os.path.join(self.ROOT, path), encoding="utf-8") as fh:
+            source = fh.read()
+        hosts = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "uvicorn.run":
+                hosts += [ast.unparse(k.value) for k in node.keywords if k.arg == "host"]
+        return hosts
+
+    def test_the_api_listens_on_this_machine_unless_asked(self):
+        self.assertEqual(main.dev_server_address([]), ("127.0.0.1", 8000))
+        self.assertEqual(main.dev_server_address(["--host", "0.0.0.0"]), ("0.0.0.0", 8000))
+        self.assertEqual(main.dev_server_address(["--port", "8010"]), ("127.0.0.1", 8010))
+        hosts = self.uvicorn_hosts("backend/main.py")
+        self.assertEqual(len(hosts), 1)
+        self.assertNotIn("0.0.0.0", hosts[0])
+
+    def test_the_model_server_listens_on_this_machine_unless_asked(self):
+        hosts = self.uvicorn_hosts("ai/serve.py")
+        self.assertEqual(hosts, ["args.host"])
+        with open(os.path.join(self.ROOT, "ai", "serve.py"), encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertRegex(source, r'add_argument\("--host",\s*default="127\.0\.0\.1"')
+        self.assertNotIn('"0.0.0.0"', source.split("# ─── Args")[0])
+
+    def test_no_other_script_of_ours_binds_every_interface(self):
+        import glob
+        for path in glob.glob(os.path.join(self.ROOT, "backend", "**", "*.py"), recursive=True) + \
+                glob.glob(os.path.join(self.ROOT, "ai", "*.py")) + glob.glob(os.path.join(self.ROOT, "tools", "*.py")):
+            if os.sep + ".venv" + os.sep in path or os.sep + "venv" + os.sep in path or path.endswith("test_request_hardening.py"):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for number, line in enumerate(fh, 1):
+                    if "0.0.0.0" in line and "host=" in line.replace(" ", ""):
+                        self.fail(f"{os.path.relpath(path, self.ROOT)}:{number} binds every interface: {line.strip()}")
+
+    def test_production_starts_uvicorn_itself(self):
+        with open(os.path.join(self.ROOT, "render.yaml"), encoding="utf-8") as fh:
+            self.assertIn("startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT", fh.read())
+
+
 class CheckoutUrlTest(_Case):
     def body(self, success, cancel):
         pack = CREDIT_PACKS["starter"]

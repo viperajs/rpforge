@@ -7812,6 +7812,24 @@ async def admin_connection(request: Request, _: User = Depends(_require_admin)):
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────
 
+def dev_server_address(argv: "list[str]") -> "tuple[str, int]":
+    """Where `python3 main.py` listens: this machine only (127.0.0.1:8000)
+    unless --host / --port say otherwise. It listened on every interface
+    until 2026-11-18 — a development API, with its database and keys, open to
+    whatever network the laptop was on. `--host 0.0.0.0` is for the rare case
+    another device has to reach it (a phone on the same Wi-Fi). Production
+    starts uvicorn itself (render.yaml) and never runs this."""
+    import argparse
+    parser = argparse.ArgumentParser(description="Run the RP Forge backend for development.")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on (default: this machine only; 0.0.0.0 for every interface)")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+    return args.host, args.port
+
+
 if __name__ == "__main__":
+    import sys
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    _host, _port = dev_server_address(sys.argv[1:])
+    uvicorn.run("main:app", host=_host, port=_port, reload=True)
