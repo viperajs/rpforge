@@ -215,11 +215,13 @@ export function summaryText(result: CheckResult): string {
 }
 
 /** What the page says when a check could not run. Our own sentences and the
- * server's (a 400's reason, a 429's wait) — never the files. */
+ * server's (a 400's reason, a 429's wait, a 503 `busy` — checks take turns on
+ * the server) — never the files. */
 export function checkErrorMessage(status: number | null, body: any): string {
   const server = typeof body?.detail?.message === 'string' ? body.detail.message : null;
   if (status === 429) return server ?? 'Too many checks from this network. Try again in an hour.';
   if (status === 400 && server) return server;
+  if (status === 503 && server && body?.detail?.error === 'busy') return server;
   if (status === 413) return `That upload is too large. The checker takes zips up to ${sizeText(MAX_ZIP_BYTES)}.`;
   if (status === 422) return 'The request was refused. Check the file names and try again.';
   if (status === null) return 'Could not reach the checker. Check your connection and try again.';

@@ -188,6 +188,24 @@ copy against `backend/script_checker.py`'s ids; the page copy free of hype
 words. `routes.test.mjs` already ties the route to vercel.json, the sitemap and
 App.tsx.
 
+## Bounds (added 2026-11-18)
+
+The security review of 2026-11-18 (finding 6) found that one anonymous request could occupy the server.
+Since then a check is bounded in what it costs and says — `script_checker.py`'s constants are the numbers:
+
+- each rule lists its first `MAX_FINDINGS_PER_RULE` findings; the counts are what was found and a note says
+  how many are not listed;
+- the manifest's first `MAX_MANIFEST_ENTRIES` path entries and the page's first `MAX_PAGE_REFS` assets are
+  judged, with a note when there were more;
+- `check()` stops `CHECK_BUDGET_SECONDS` after it started, with a note and what it had found;
+- patterns are built once and never matched by backtracking (`_glob_matcher`, `_slow_match`); the HTML
+  readers and `Manifest.role_of` read their input once;
+- checks run one at a time (`main.CHECKER_SLOTS`); one that waits `CHECKER_WAIT_SECONDS` for its turn is
+  answered 503 `busy`;
+- text that is not valid UTF-8 (a lone surrogate) is a 400 `bad_input`.
+
+Nothing a rule decides changed: the 20 calibration resources give byte for byte the results they gave.
+
 ## Out of scope
 
 Saving results, sharing links, the taint rules, NUI contract rules that need

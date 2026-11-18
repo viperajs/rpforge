@@ -16,11 +16,16 @@ Covers:
 
 Run directly:  python3 tests/test_script_checker.py
 """
+import asyncio
 import io
+import json
 import os
+import random
 import re
 import struct
+import subprocess
 import sys
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -833,6 +838,21 @@ class PasteEndpointTest(_Api):
         r = self.client.post("/checker/check", json={"files": []})
         self.assertEqual(r.status_code, 422)
 
+    def test_text_that_is_not_valid_unicode_is_bad_input_not_a_crash(self):
+        # A lone surrogate is valid JSON ("\\ud800") and no valid text: the
+        # Lua compiler, and the response itself, could not encode it — a 500.
+        for files in ([{"name": "fxmanifest.lua", "content": MANIFEST}, {"name": "client.lua", "content": "print('\ud800')"}],
+                      [{"name": "fxmanifest.lua", "content": MANIFEST + "-- \udfff\n"}],
+                      [{"name": "fxmanifest.lua", "content": MANIFEST}, {"name": "cl\ud83dient.lua", "content": "print(1)"}]):
+            r = self.client.post("/checker/check", content=json.dumps({"files": files}),
+                                 headers={"Content-Type": "application/json"})
+            self.assertEqual(r.status_code, 400, r.text)
+            self.assertEqual(r.json()["detail"]["error"], "bad_input")
+            self.assertIn("UTF-8", r.json()["detail"]["message"])
+        # A real astral character is fine.
+        ok = self.paste([{"name": "fxmanifest.lua", "content": MANIFEST}, {"name": "client.lua", "content": "print('\U0001F600')"}])
+        self.assertEqual(ok.status_code, 200, ok.text)
+
     def test_no_ai_call_and_nothing_stored_but_counters(self):
         fake = mock.Mock(name="anthropic")
         with mock.patch.object(ai_generator, "_anthropic_client", fake), \
@@ -1020,6 +1040,12 @@ class CheckCostTest(unittest.TestCase):
         ("a.js", "/*"), ("a.js", "'"), ("a.js", "`"),
         ("c.lua", 'local a = "\\x6c\\x6f\\x61\\x64"'), ("c.lua", "PerformHttpRequest(u, cb)"),
         ("fxmanifest.lua", "server_script" + " " * 100 + "--[["), ("fxmanifest.lua", "server_script '.a/b.js'"),
+        # 2026-11-18: tags that never close (each was read to the end of the file), a declaration counted
+        # from the top of the file every time, and entries and assets by the tens of thousands
+        ("a.html", "<script"), ("a.html", "<script src='x"), ("a.html", "<link rel=stylesheet href='a.css'"),
+        ("a.html", "<input"), ("a.html", "<input type='text"), ("a.html", "<input type=hidden"),
+        ("a.html", "<script src='a.js'></script>"), ("a.html", "<script src='b.js'></script><input type=hidden>"),
+        ("c.lua", "local ESX = 1"), ("fxmanifest.lua", "files { 'a/*/b*.js', 'x.js' }"),
     )
 
     def test_one_long_line_is_read_once(self):
@@ -1036,6 +1062,164 @@ class CheckCostTest(unittest.TestCase):
             took = time.perf_counter() - started
             self.assertLess(took, self.BOUND, f"{name}: {took:.1f} s")
             self.assertLessEqual(len(result["findings"]), 12, name)   # a crafted file is reported a few times, not 25,000
+
+    PAGE_MANIFEST = "fx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'\nclient_script 'c.lua'\n"
+
+    def timed(self, files, zip_mode=True, **kw):
+        # What the work costs, whatever the machine: the check's own clock
+        # (BudgetTest) is set far off, so a slow runner still runs every rule.
+        kw.setdefault("budget_seconds", 120)
+        started = time.perf_counter()
+        result = sc.check(files, all_names=[f["name"] for f in files] if zip_mode else None, resource_name="res", **kw)
+        return result, time.perf_counter() - started
+
+    def per_rule(self, result):
+        counts = {}
+        for f in result["findings"]:
+            counts[f["rule"]] = counts.get(f["rule"], 0) + 1
+        return counts
+
+    def test_a_megabyte_manifest_with_a_megabyte_page_finishes_within_the_bound(self):
+        # Security review 2026-11-18: every asset of the page was tried against
+        # every files { } entry, the entry's pattern compiled again each time.
+        # 26 KB took 6 s; the caps allow a megabyte of each.
+        page = "".join(f'<script src="s{i:06d}.js"></script>' for i in range(34000))
+        entries = {
+            "patterns": ",".join(f"'a/**/x{i:06d}*.js'" for i in range(52000)),
+            "names": ",".join(f"'html/x{i:06d}.js'" for i in range(60000)),
+            "the page's own": ",".join(f"'html/s{i:06d}.js'" for i in range(34000)) + ",'html/index.html'",
+        }
+        for label, listed in entries.items():
+            for zip_mode in (True, False):
+                with self.subTest(entries=label, zip=zip_mode):
+                    manifest = self.PAGE_MANIFEST + "files {" + listed + "}\n"
+                    self.assertGreater(len(manifest) + len(page), 1_900_000 if label != "the page's own" else 1_500_000)
+                    files = [{"name": "fxmanifest.lua", "content": manifest}, {"name": "html/index.html", "content": page},
+                             {"name": "c.lua", "content": ""}]
+                    result, took = self.timed(files, zip_mode)
+                    self.assertLess(took, self.BOUND, f"{took:.1f} s")
+                    self.assertLessEqual(max(self.per_rule(result).values(), default=0), sc.MAX_FINDINGS_PER_RULE)
+                    self.assertLess(len(json.dumps(result)), 100_000)
+                    self.assertTrue(any("fxmanifest.lua names" in n for n in result["notes"]), result["notes"])
+        # 26 KB, as the review sent it: everything is judged, in a blink.
+        manifest = self.PAGE_MANIFEST + "files {" + ",".join(f"'a/**/x{i}*.js'" for i in range(700)) + "}\n"
+        page = "".join(f'<script src="s{i}.js"></script>' for i in range(450))
+        result, took = self.timed([{"name": "fxmanifest.lua", "content": manifest},
+                                   {"name": "html/index.html", "content": page}, {"name": "c.lua", "content": ""}])
+        self.assertLess(took, 1.5, f"{took:.2f} s")
+        self.assertEqual(result["errors"], 451)          # the page and its 450 scripts, all counted
+        self.assertEqual(result["warnings"], 700)
+
+    def test_a_hundred_thousand_patterns_are_a_few_findings_and_a_small_response(self):
+        # A 243 KB zip had come back as 117,761 findings in a 28 MB response.
+        for label, entry in (("patterns", "'p{}/*.lua'"), ("missing files", "'m{}.lua'")):
+            with self.subTest(entries=label):
+                manifest = self.PAGE_MANIFEST + "client_scripts {" + ",".join(entry.format(i) for i in range(100_000)) + "}\n"
+                files = [{"name": "fxmanifest.lua", "content": manifest}, {"name": "html/index.html", "content": "<p></p>"},
+                         {"name": "c.lua", "content": ""}]
+                result, took = self.timed(files)
+                self.assertLess(took, self.BOUND, f"{took:.1f} s")
+                self.assertLessEqual(max(self.per_rule(result).values()), sc.MAX_FINDINGS_PER_RULE)
+                self.assertLessEqual(len(result["findings"]), 2 * sc.MAX_FINDINGS_PER_RULE + 2)
+                self.assertLess(len(json.dumps(result)), 40_000)
+                # …and the result says what it left out.
+                # (100,000 of them, the ui_page and the client script)
+                self.assertTrue(any("100,002" in n and f"{sc.MAX_MANIFEST_ENTRIES:,}" in n for n in result["notes"]),
+                                result["notes"])
+                self.assertTrue(any(f"{sc.MAX_MANIFEST_ENTRIES - 2 - sc.MAX_FINDINGS_PER_RULE:,} more" in n
+                                    for n in result["notes"]), result["notes"])
+
+    def test_no_rule_lists_its_findings_without_end(self):
+        client = lambda line, n: [{"name": "fxmanifest.lua", "content": self.PAGE_MANIFEST},   # noqa: E731
+                                  {"name": "c.lua", "content": line * n}]
+        cases = {
+            "lua-duplicate-framework-local": client("local ESX = 1\n", 70000),      # a megabyte: counted in one pass
+            "lua-restricted-library": client("io.open('a')\n", 3000),
+            "lua-package-library": client("x = package.path\n", 3000),
+            "save-resource-file-other-resource": client("SaveResourceFile('other', 'a', 'b', -1)\n", 3000),
+            "filesystem-permission-at-runtime": client("ExecuteCommand('add_filesystem_permission a write b')\n", 3000),
+            "framework-wrong-export": client("local a = exports['es_extended']:GetCoreObject()\n", 3000),
+            "manifest-undeclared-dependency": [{"name": "fxmanifest.lua", "content": self.PAGE_MANIFEST},
+                                               {"name": "c.lua", "content": "".join(f"exports['r{i}']:f()\n" for i in range(3000))}],
+            "manifest-ui-asset-not-listed": [
+                {"name": "fxmanifest.lua", "content": self.PAGE_MANIFEST + "files {'html/index.html'}\n"},
+                {"name": "html/index.html", "content": "".join(f'<script src="s{i}.js"></script>' for i in range(300))},
+                {"name": "c.lua", "content": ""}],
+        }
+        cap = sc.MAX_FINDINGS_PER_RULE
+        for rule, files in cases.items():
+            with self.subTest(rule=rule):
+                result, took = self.timed(files, zip_mode=False)
+                self.assertLess(took, self.BOUND, f"{took:.1f} s")
+                shown = self.per_rule(result)
+                self.assertEqual(shown.get(rule), cap)
+                self.assertLess(len(json.dumps(result)), 60_000)
+                # The counts are what was found, the list is its first lines, and a note says so.
+                total = result[{"error": "errors", "warning": "warnings", "note": "minor"}[sc.RULES[rule]["severity"]]]
+                note = next(n for n in result["notes"] if sc.RULES[rule]["title"] in n)
+                times, more = (int(x.replace(",", "")) for x in re.findall(r"([\d,]+) (?:times|more)", note))
+                self.assertGreaterEqual(times, 299)
+                self.assertEqual(more, times - cap)
+                self.assertGreaterEqual(total, times)       # with whatever else of that severity the files have
+                lines = [f["line"] for f in result["findings"] if f["rule"] == rule and f["line"]]
+                self.assertEqual(lines, sorted(lines))
+                if lines:
+                    self.assertLessEqual(lines[0], 2)   # the first ones, not any twenty-five
+
+    def test_a_manifest_of_a_hundred_thousand_scripts_with_fifty_files(self):
+        # Every Lua file's role was looked up by trying it against every script
+        # entry, each compiled as a pattern on the way: a megabyte of entries
+        # and the fifty files a zip may hold took minutes.
+        for label, entry in (("names", "'s{}.lua'"), ("patterns", "'d{}/*.lua'")):
+            with self.subTest(entries=label):
+                manifest = ("fx_version 'cerulean'\ngame 'gta5'\nclient_scripts {"
+                            + ",".join(entry.format(i) for i in range(100_000)) + "}\nserver_script 'sv/*.lua'\n")
+                files = [{"name": "fxmanifest.lua", "content": manifest}]
+                files += [{"name": f"s{i}.lua", "content": "io.open('a')\n"} for i in range(40)]
+                files += [{"name": f"sv/m{i}.lua", "content": "io.open('a')\n"} for i in range(9)]
+                result, took = self.timed(files)
+                self.assertLess(took, self.BOUND, f"{took:.1f} s")
+                # The roles are still read: io.* is reported in the client scripts, never in the server's.
+                where = {f["file"] for f in result["findings"] if f["rule"] == "lua-restricted-library"}
+                self.assertFalse(any(name.startswith("sv/") for name in where), where)
+                if label == "names":
+                    self.assertTrue(where and all(name.startswith("s") for name in where), where)
+
+    def test_a_path_a_megabyte_long_is_quoted_short(self):
+        manifest = self.PAGE_MANIFEST + "client_script '" + "a" * 900_000 + ".lua'\nfiles { '" + "b/" * 200_000 + "*.js' }\n"
+        result, took = self.timed([{"name": "fxmanifest.lua", "content": manifest}, {"name": "c.lua", "content": ""}])
+        self.assertLess(took, self.BOUND)
+        self.assertLess(len(json.dumps(result)), 20_000)
+        for f in result["findings"]:
+            self.assertLessEqual(len(f["message"]), sc.MAX_MESSAGE_CHARS + 1, f["rule"])
+
+    def test_a_pattern_of_many_wildcards_is_matched_in_linear_time(self):
+        # As a regular expression, '*a*a*a…' against a name of a's tries every
+        # way to split it: thirty stars never finished. Run apart, so that a
+        # return of that ends this test and not the whole run.
+        code = (
+            "import sys, time; sys.path.insert(0, sys.argv[1]); import script_checker as sc\n"
+            "stars = '*a' * 30 + '!'\n"
+            "dirs = '**/' * 2 + '**a/' * 25 + 'x'\n"
+            "name = 'a' * 250 + '.js'\n"
+            "deep = '/'.join(['a'] * 120) + '/b.js'\n"
+            "man = \"fx_version 'cerulean'\\ngame 'gta5'\\nui_page 'html/index.html'\\n\"\n"
+            "man += 'files { \\'html/index.html\\', \\'html/' + stars + '\\', \\'' + dirs + '\\' }\\n'\n"
+            "man += 'client_scripts { \\'' + stars + '\\', \\'' + dirs + '\\' }\\n'\n"
+            "page = '<script src=\"' + name + '\"></script><script src=\"' + deep + '\"></script>'\n"
+            "files = [{'name': 'fxmanifest.lua', 'content': man}, {'name': 'html/index.html', 'content': page}, {'name': name, 'content': ''}, {'name': deep, 'content': ''}]\n"
+            "t = time.perf_counter(); r = sc.check(files, all_names=[f['name'] for f in files], resource_name='res')\n"
+            "print(round(time.perf_counter() - t, 2), sorted({f['rule'] for f in r['findings']}))\n"
+        )
+        try:
+            done = subprocess.run([sys.executable, "-c", code, str(HERE.parent)], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("matching a pattern of many wildcards did not finish in a minute")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        took, rules = done.stdout.split(" ", 1)
+        self.assertLess(float(took), 5.0, done.stdout)
+        self.assertIn("manifest-pattern-matches-nothing", rules)
+        self.assertIn("manifest-ui-asset-not-listed", rules)
 
     def test_the_backdoor_scans_alone_stay_linear(self):
         # Token-dense megabytes, where the checker's other rules already take seconds: the scans on their own.
@@ -1093,6 +1277,224 @@ class CheckCostTest(unittest.TestCase):
         self.assertEqual(script_validator._GAME_ANY_RE.search("game ( 'rdr3' )").group(1), "rdr3")
         self.assertTrue(script_validator._GAME_GTA5_RE.search("game\t'gta5'"))
         self.assertTrue(sc._FX_VERSION_RE.search("fx_version ( 'cerulean' )"))
+
+
+class GlobMatchTest(unittest.TestCase):
+    """The manifest's patterns are matched as they always were — the rule is
+    FXServer's, spelled as a regular expression in sc._glob_regex — by a
+    matcher that cannot be made to backtrack: patterns of up to two wildcards
+    still run as that expression, longer ones through sc._slow_match."""
+
+    def test_the_linear_matcher_agrees_with_the_expression(self):
+        rng = random.Random(20261118)
+        pattern_parts = ["a", "b", "/", "*", "**", "**/", "?", ".", "A", "*/", "/**"]
+        name_parts = ["a", "b", "/", ".", "A", "ab", "/a"]
+        checked = matched = 0
+        for _ in range(30000):
+            pattern = "".join(rng.choice(pattern_parts) for _ in range(rng.randint(1, 8)))
+            name = "".join(rng.choice(name_parts) for _ in range(rng.randint(0, 7)))
+            expected = sc._glob_regex(pattern).match(name) is not None
+            self.assertEqual(sc._slow_match(sc._glob_tokens(pattern), name), expected, (pattern, name))
+            self.assertEqual(sc._glob_matcher(pattern)(name), expected, (pattern, name))
+            checked += 1
+            matched += expected
+        self.assertGreater(matched, checked // 20)      # the sample is not all misses
+        self.assertLess(matched, checked - checked // 20)
+
+    def test_what_real_manifests_write(self):
+        cases = [("html/**", "html/a/b.js", True), ("html/**", "html", False), ("web/dist/**/*", "web/dist/index.html", True),
+                 ("web/build/**/*.*", "web/build/assets/x.css", True), ("web/build/**/*.*", "web/build/noext", False),
+                 ("client/*.lua", "client/main.lua", True), ("client/*.lua", "client/sub/main.lua", False),
+                 ("locales/??.lua", "locales/en.lua", True), ("HTML/Index.html", "html/index.html", True),
+                 ("data/[a].json", "data/[a].json", True), ("stream/**/*.ytd", "stream/cars/a/b.ytd", True)]
+        for pattern, name, expected in cases:
+            self.assertEqual(sc._matches(pattern, name), expected, (pattern, name))
+
+    def test_a_pattern_of_many_wildcards_takes_no_longer_than_its_length_times_the_names(self):
+        started = time.perf_counter()
+        self.assertFalse(sc._matches("*a" * 40 + "!", "a" * 280))
+        self.assertTrue(sc._matches("**/" + "*a" * 40 + "*", "x/y/" + "a" * 280))
+        self.assertLess(time.perf_counter() - started, 1.0)
+
+
+class LinearReadersTest(unittest.TestCase):
+    """The two HTML readers rewritten on 2026-11-18 find what the expressions
+    they replace found. Those read a tag that never closes to the end of the
+    file, once for every such tag."""
+
+    OLD_TAG = re.compile(r"<(script|link|img)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+    OLD_INPUT = re.compile(
+        r"<input\b(?![^>]*\btype\s*=\s*['\"]?(?:checkbox|radio|range|button|submit|reset|hidden|color|file|image)\b)"
+        r"[^>]*>|<textarea\b|contenteditable\s*=\s*['\"]?(?:true|plaintext-only)|"
+        r"createElement\(\s*['\"](?:input|textarea)['\"]\s*\)", re.I)
+    PARTS = ["<input", "<INPUT ", " type=", "'hidden'", "\"text\"", "checkbox", " type = \"radio\"", ">", "<", " ", "\n", "x",
+             "<textarea", "contenteditable", "=", "true", "'plaintext-only'", "createElement(", "'input'", ")", "<script", "<link",
+             "<img", " src='a.js'", " href=\"b.css\"", " rel=stylesheet", "</script>", "types", "<inputs", "type=hiddenx"]
+
+    def samples(self, n=20000):
+        rng = random.Random(1811)
+        for _ in range(n):
+            yield "".join(rng.choice(self.PARTS) for _ in range(rng.randint(0, 14)))
+
+    def test_the_first_text_field(self):
+        import security_scan
+        hits = 0
+        for text in self.samples():
+            old = self.OLD_INPUT.search(text)
+            self.assertEqual(security_scan.text_input_offset(text), old.start() if old else None, text)
+            hits += old is not None
+        self.assertGreater(hits, 2000)
+
+    def test_the_tags_a_page_loads_files_with(self):
+        hits = 0
+        for text in self.samples():
+            old = [(m.group(1), m.group(0)) for m in self.OLD_TAG.finditer(text)]
+            self.assertEqual(list(sc._html_tags(text)), old, text)
+            hits += bool(old)
+        self.assertGreater(hits, 2000)
+
+
+class FindingCapTest(unittest.TestCase):
+    def test_under_the_cap_nothing_changes_and_no_note_is_written(self):
+        lua = "".join(f"SaveResourceFile('other{i}', 'a', 'b', -1)\n" for i in range(sc.MAX_FINDINGS_PER_RULE))
+        result = sc.check(res(server=lua), resource_name="res")
+        hits = [f for f in result["findings"] if f["rule"] == "save-resource-file-other-resource"]
+        self.assertEqual(len(hits), sc.MAX_FINDINGS_PER_RULE)
+        self.assertEqual(result["notes"], [])
+        self.assertEqual(result["errors"], sc.MAX_FINDINGS_PER_RULE)
+
+    def test_one_over_the_cap(self):
+        lua = "".join(f"SaveResourceFile('other{i}', 'a', 'b', -1)\n" for i in range(sc.MAX_FINDINGS_PER_RULE + 1))
+        result = sc.check(res(server=lua), resource_name="res")
+        hits = [f for f in result["findings"] if f["rule"] == "save-resource-file-other-resource"]
+        self.assertEqual([h["line"] for h in hits], list(range(1, sc.MAX_FINDINGS_PER_RULE + 1)))
+        self.assertEqual(result["errors"], sc.MAX_FINDINGS_PER_RULE + 1)
+        self.assertEqual(len(result["notes"]), 1)
+        self.assertIn("1 more", result["notes"][0])
+        self.assertIn(sc.RULES["save-resource-file-other-resource"]["title"], result["notes"][0])
+
+    def test_the_cap_is_above_anything_the_official_resources_have(self):
+        # The most any rule reports on the 20 resources the checker was
+        # calibrated on is 5 (qbx_police's optional exports).
+        self.assertGreaterEqual(sc.MAX_FINDINGS_PER_RULE, 20)
+        self.assertGreaterEqual(sc.MAX_MANIFEST_ENTRIES, 1000)
+        self.assertGreaterEqual(sc.MAX_PAGE_REFS, 300)
+
+
+class BudgetTest(unittest.TestCase):
+    """check() looks at the clock between its rules and stops when its time is
+    up, saying so — whatever a file does to one rule, the rest of the server
+    waits no longer than that."""
+
+    FILES = res(client="io.open('a')\n", manifest="fx_version 'cerulean'\ngame 'gtav'\nclient_script 'client.lua'\n")
+
+    def clock(self, step):
+        now = [0.0]
+
+        def tick():
+            now[0] += step
+            return now[0]
+        return tick
+
+    def test_with_time_to_spare_every_rule_runs_and_nothing_is_said(self):
+        result = sc.check(self.FILES, clock=self.clock(0.0001))
+        self.assertEqual(sorted(rules_of(result)), ["lua-restricted-library", "manifest-game-invalid"])
+        self.assertEqual(result["notes"], [])
+        self.assertEqual(sc.check(self.FILES)["notes"], [])     # the real clock, the real budget
+
+    def test_out_of_time_it_stops_and_says_so(self):
+        result = sc.check(self.FILES, budget_seconds=5, clock=self.clock(2.0))
+        note = result["notes"][-1]
+        self.assertIn("stopped after 5 seconds", note)
+        self.assertIn("before", note)
+        self.assertLess(len(rules_of(result)), 2)               # a rule that had no time left did not run
+        for key in ("framework", "framework_reason", "errors", "warnings", "minor", "findings", "checked", "notes"):
+            self.assertIn(key, result)
+        self.assertEqual(result["checked"], [f["name"] for f in self.FILES])
+
+    def test_a_rule_already_running_is_never_cut_off_midway(self):
+        # Only whole rules are skipped: what is listed is complete for the rules that ran.
+        ran = []
+        real = sc._rule_syntax
+
+        def syntax(files):
+            ran.append("syntax")
+            return real(files)
+        with mock.patch.object(sc, "_rule_syntax", syntax):
+            sc.check(self.FILES, budget_seconds=5, clock=self.clock(2.0))
+            sc.check(self.FILES, budget_seconds=5, clock=self.clock(0.01))
+        self.assertEqual(ran, ["syntax"])
+
+    def test_the_budget_is_a_few_seconds(self):
+        self.assertLessEqual(sc.CHECK_BUDGET_SECONDS, 10)
+        self.assertGreaterEqual(sc.CHECK_BUDGET_SECONDS, 3)     # the largest official resource takes about one
+
+
+class CheckSlotTest(unittest.TestCase):
+    """Checks run one at a time, apart from everything else: the thread pool
+    they ran on is the one every request's database work uses."""
+
+    FILES = [{"name": "fxmanifest.lua", "content": MANIFEST}]
+
+    def setUp(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+
+    def run_checks(self, n, seconds, wait):
+        running = most = 0
+        real = sc.check
+
+        def slow(files, **kw):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            time.sleep(seconds)
+            running -= 1
+            return real(files, **kw)
+
+        async def many():
+            return await asyncio.gather(*(main._run_check(self.db, "paste", self.FILES) for _ in range(n)),
+                                        return_exceptions=True)
+
+        with mock.patch.object(sc, "check", slow), mock.patch.object(main, "CHECKER_WAIT_SECONDS", wait), \
+                mock.patch.object(main, "_checker_slots", asyncio.Semaphore(main.CHECKER_SLOTS)):
+            return asyncio.run(many()), most
+
+    def test_checks_run_one_at_a_time(self):
+        done, most = self.run_checks(4, 0.05, wait=5)
+        self.assertEqual([type(d) for d in done], [dict] * 4)
+        self.assertLessEqual(main.CHECKER_SLOTS, 2)
+        self.assertEqual(most, main.CHECKER_SLOTS)
+
+    def test_a_check_that_waits_too_long_for_its_turn_is_told_the_checker_is_busy(self):
+        done, most = self.run_checks(3, 0.4, wait=0.1)
+        refused = [d for d in done if not isinstance(d, dict)]
+        self.assertEqual(len(refused), 3 - main.CHECKER_SLOTS)
+        for e in refused:
+            self.assertEqual(e.status_code, 503)
+            self.assertEqual(e.detail["error"], "busy")
+            self.assertEqual(e.detail["message"], "The checker is busy right now — try again in a minute.")
+            self.assertEqual(e.detail["message"].count("."), 1)        # one sentence
+            self.assertIn("Retry-After", e.headers)
+        self.assertEqual(most, main.CHECKER_SLOTS)
+        # Nothing was counted for a check that never ran, and the slot is free again.
+        self.assertEqual(checker_stats.snapshot(self.db)["checks"], main.CHECKER_SLOTS)
+        again, _ = self.run_checks(1, 0, wait=0.1)
+        self.assertIsInstance(again[0], dict)
+
+    def test_the_slot_is_given_back_when_a_check_raises(self):
+        async def broken_then_fine():
+            with mock.patch.object(sc, "check", side_effect=RuntimeError("boom")):
+                try:
+                    await main._run_check(self.db, "paste", self.FILES)
+                except RuntimeError:
+                    pass
+            return await main._run_check(self.db, "paste", self.FILES)
+
+        with mock.patch.object(main, "_checker_slots", asyncio.Semaphore(main.CHECKER_SLOTS)), \
+                mock.patch.object(main, "CHECKER_WAIT_SECONDS", 0.2):
+            self.assertIsInstance(asyncio.run(broken_then_fine()), dict)
 
 
 class ManifestScanTest(unittest.TestCase):

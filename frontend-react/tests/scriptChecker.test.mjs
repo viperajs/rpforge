@@ -171,6 +171,11 @@ test('checkErrorMessage: the server sentence for a 400 or 429, our own for the r
   assert.match(checkErrorMessage(422, { detail: [{ msg: 'x' }] }), /refused/);
   assert.match(checkErrorMessage(null, null), /Could not reach/);
   assert.match(checkErrorMessage(500, { detail: 'boom' }), /could not run/);
+  // Checks take turns on the server; one that waited too long for its turn is told so, in the server's words.
+  assert.equal(checkErrorMessage(503, { detail: { error: 'busy', message: 'The checker is busy right now — try again in a minute.' } }),
+    'The checker is busy right now — try again in a minute.');
+  assert.match(checkErrorMessage(503, { detail: 'Service Unavailable' }), /could not run/);
+  assert.match(checkErrorMessage(503, { detail: { error: 'other', message: 'server.lua exploded' } }), /could not run/);
   // Never the server's raw detail for a 500 (it could name a file).
   assert.ok(!checkErrorMessage(500, { detail: 'server.lua exploded' }).includes('server.lua'));
 });

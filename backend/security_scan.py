@@ -668,6 +668,7 @@ class Manifest:
         self.games: "list[tuple[str, int]]" = []      # (value, line)
         self.has_ui_page = False
         self.ui_page: Optional[str] = None
+        self._roles: "Optional[tuple[dict, list]]" = None   # role_of's index, built on first use
         m = _NAME_DIRECTIVE_RE.search(self.content)
         self.name: Optional[str] = m.group(1) if m else None
         # `provide 'qb-core'`: other names this resource answers to (qbx_core's qb bridge).
@@ -691,9 +692,43 @@ class Manifest:
                 self.has_ui_page = True
                 self.ui_page = self.ui_page or (values[0] if values else None)
 
+    # How many script entries with a wildcard are read for roles. A manifest
+    # has a handful; past this the rest are not patterns anyone wrote by hand,
+    # and a file only they would place is placed by its name (_guess_role).
+    MAX_ROLE_PATTERNS = 2000
+
+    def _role_index(self) -> "tuple[dict, list]":
+        """(plain entry, lower-cased → its roles; [(match as written, match
+        lower-cased, role)] for the entries with a wildcard), built once. An
+        entry is what fnmatch reads it as: a name without `*`, `?` or `[`
+        matches only itself."""
+        if self._roles is None:
+            names: "dict[str, set[str]]" = {}
+            globs: "list[tuple]" = []
+            seen: "set[tuple[str, str]]" = set()
+            for pattern, role in self.patterns:
+                if (pattern, role) in seen:
+                    continue
+                seen.add((pattern, role))
+                if not any(c in pattern for c in "*?["):
+                    names.setdefault(pattern.lower(), set()).add(role)
+                elif len(globs) < self.MAX_ROLE_PATTERNS:
+                    globs.append((re.compile(fnmatch.translate(pattern)).match,
+                                  re.compile(fnmatch.translate(pattern.lower())).match, role))
+            self._roles = (names, globs)
+        return self._roles
+
     def role_of(self, name: str) -> Optional[str]:
-        roles = {role for pattern, role in self.patterns
-                 if fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(name.lower(), pattern.lower())}
+        """The role the manifest gives a file: every script entry that names
+        it, exactly or by pattern, in either spelling of its case. Until
+        2026-11-18 each call tried the name against every entry with fnmatch,
+        which compiled each entry as a pattern, twice, for every file."""
+        names, globs = self._role_index()
+        lowered = name.lower()
+        roles = set(names.get(lowered, ()))
+        for as_written, in_lower_case, role in globs:
+            if role not in roles and (as_written(name) or in_lower_case(lowered)):
+                roles.add(role)
         if not roles:
             return None
         if "shared" in roles or roles == {"client", "server"}:
@@ -2577,12 +2612,48 @@ def _sql_tainted_findings(a: _Analysis) -> "list[dict]":
 
 # ─── text rules: manifest, NUI, webhooks, framework ─────────────────────────
 
-_TEXT_INPUT_RE = re.compile(
-    r"<input\b(?![^>]*\btype\s*=\s*['\"]?(?:checkbox|radio|range|button|submit|reset|hidden|color|file|image)\b)"
-    r"[^>]*>|<textarea\b|contenteditable\s*=\s*['\"]?(?:true|plaintext-only)|"
+# Where a page takes typed text: an <input> that is not a checkbox, button or
+# other non-text type, a <textarea>, a contenteditable element, or one a
+# script creates. Until 2026-11-18 this was one expression,
+#
+#   <input\b(?![^>]*\btype\s*=\s*['"]?(?:checkbox|…)\b)[^>]*>|<textarea\b|…
+#
+# which read every <input that never closes to the end of the file, twice:
+# 8,000 lines of `<input type='text` took 8 s and a megabyte of them minutes,
+# on the public Script Checker and on every paid build's verification.
+# text_input_offset finds what it found, reading the file once.
+_TEXT_ENTRY_RE = re.compile(
+    r"<input\b|<textarea\b|contenteditable\s*=\s*['\"]?(?:true|plaintext-only)|"
     r"createElement\(\s*['\"](?:input|textarea)['\"]\s*\)",
     re.I,
 )
+_NON_TEXT_TYPE_RE = re.compile(
+    r"\btype\s*=\s*['\"]?(?:checkbox|radio|range|button|submit|reset|hidden|color|file|image)\b", re.I)
+
+
+def text_input_offset(content: str) -> Optional[int]:
+    """Where the first text field of a page starts, or None."""
+    tag_end = -1          # the '>' that closes the <input tags being looked at
+    last_type = -1        # where the last non-text type= before it starts
+    unclosed = False      # no '>' from here on: no later <input is a tag
+    for m in _TEXT_ENTRY_RE.finditer(content):
+        if m.end() - m.start() != 6 or content[m.start() + 1:m.end()].lower() != "input":
+            return m.start()
+        if unclosed:
+            continue
+        if m.end() > tag_end:
+            tag_end = content.find(">", m.end())
+            if tag_end == -1:
+                unclosed = True
+                continue
+            last_type = -1
+            for t in _NON_TEXT_TYPE_RE.finditer(content, m.end(), tag_end):
+                last_type = t.start()
+        if last_type < m.end():
+            return m.start()
+    return None
+
+
 _WEBHOOK_RE = re.compile(r"https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+", re.I)
 # innerHTML/outerHTML, insertAdjacentHTML, document.write, and jQuery's HTML-
 # parsing methods. DOM Element.append/prepend take text, not HTML, so they only
@@ -2899,9 +2970,9 @@ def _nui_findings(files: "list[dict]", lua_files: "list[LuaFile]") -> "list[dict
     inputs = []
     for f in web:
         content = f.get("content") or ""
-        m = _TEXT_INPUT_RE.search(content)
-        if m:
-            inputs.append((f["name"], _line_of(content, m.start())))
+        at = text_input_offset(content)
+        if at is not None:
+            inputs.append((f["name"], _line_of(content, at)))
     if inputs:
         focus_calls = []
         for lf in lua_files:

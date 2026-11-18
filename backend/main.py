@@ -1,6 +1,8 @@
 import html
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query, BackgroundTasks
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
@@ -250,6 +252,30 @@ _API_DOCS = os.getenv("API_DOCS", "1").strip().lower() not in ("0", "off", "fals
 app = FastAPI(title="RP Forge API", version="1.0.0", lifespan=lifespan,
               docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
               openapi_url="/openapi.json" if _API_DOCS else None)
+
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_error(request: Request, exc: RequestValidationError):
+    """A request body that fails its schema: FastAPI's own 422, except for
+    text that is not text. JSON can spell a lone surrogate ("\\ud800") and
+    UTF-8 cannot: the 422 quotes the input it refused, could not be encoded,
+    and the request ended as a 500 — on any endpoint with a bounded string.
+    Such a 422 now names the field without quoting it, and the Script
+    Checker, whose input is files, answers as it does for any file it cannot
+    read: a 400 `bad_input` in one sentence."""
+    errors = exc.errors()
+    not_text = any(e.get("type") == "string_unicode" for e in errors)
+    if not_text and _route_path(request) == "/checker/check":
+        return JSONResponse(status_code=400, content={"detail": {
+            "error": "bad_input", "message": f"A file {script_checker.NOT_TEXT}"}})
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": str(e.get("type")), "loc": [part if isinstance(part, int) else str(part) for part in e.get("loc", ())],
+             "msg": str(e.get("msg"))} for e in errors]})
+
 
 # Localhost dev origins are only allowed outside production. In production
 # (RPFORGE_ENV != "development") CORS is restricted to the explicit CORS_ORIGINS
@@ -5927,8 +5953,31 @@ def _checker_refused(e: Exception):
     raise HTTPException(status_code=400, detail={"error": "bad_input", "message": str(e)})
 
 
+# A check is CPU work for up to script_checker.CHECK_BUDGET_SECONDS, on a page
+# anyone can post to. Until 2026-11-18 it ran on the shared thread pool with
+# no limit on how many ran at once — the pool every request's database work
+# uses — so a handful of crafted checks occupied the whole server. Checks now
+# take turns (the per-IP limit bounds how many wait, not how many run), and
+# one that would wait longer than CHECKER_WAIT_SECONDS for its turn is told
+# the checker is busy instead of holding a connection open.
+CHECKER_SLOTS = 1
+CHECKER_WAIT_SECONDS = 20.0
+_checker_slots = asyncio.Semaphore(CHECKER_SLOTS)
+
+
 async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None) -> dict:
-    result = await run_in_threadpool(script_checker.check, files, all_names=all_names, resource_name=resource_name)
+    try:
+        await asyncio.wait_for(_checker_slots.acquire(), CHECKER_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=503, headers={"Retry-After": "60"}, detail={
+            "error": "busy", "message": "The checker is busy right now — try again in a minute."})
+    try:
+        # The thread is waited for even if the request is cancelled, so the
+        # slot is free only when the check has really ended.
+        result = await run_in_threadpool(script_checker.check, files, all_names=all_names,
+                                         resource_name=resource_name)
+    finally:
+        _checker_slots.release()
     keys = {"checks": 1, f"checks:{mode}": 1}
     for rule in {f["rule"] for f in result["findings"]}:
         keys[f"rule:{rule}"] = 1

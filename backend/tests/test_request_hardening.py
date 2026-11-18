@@ -223,6 +223,24 @@ class FieldBoundsTest(_Case):
     def test_chat_list_paging_is_clamped(self):
         self.assertEqual(self.client.get("/chat/conversations?limit=100000&offset=-5").status_code, 200)
 
+    def test_text_that_is_not_valid_unicode_is_a_422_that_does_not_quote_it(self):
+        # JSON can spell a lone surrogate; the 422 that refused it quoted the
+        # input, could not be encoded, and the request ended as a 500.
+        import json
+        for path, body in (("/auth/login", {"email": "a\ud800@x.io", "password": "pw"}),
+                           ("/leads", {"email": "b\udfff@x.io", "consent": False}),
+                           ("/generate/build-prompt", {"description": "a gang \ud800", "content_type": "lore"})):
+            with self.subTest(path=path):
+                r = self.client.post(path, content=json.dumps(body), headers={"Content-Type": "application/json"})
+                self.assertEqual(r.status_code, 422, r.text)
+                detail = r.json()["detail"]
+                self.assertEqual(detail[0]["type"], "string_unicode")
+                self.assertEqual(set(detail[0]), {"type", "loc", "msg"})
+        # Any other refusal is FastAPI's own 422, as before.
+        r = self.client.post("/auth/login", json={"email": "a@x.io"})
+        self.assertEqual((r.status_code, r.json()["detail"][0]["type"]), (422, "missing"))
+        self.assertIn("input", r.json()["detail"][0])
+
 
 class CheckoutUrlTest(_Case):
     def body(self, success, cancel):
