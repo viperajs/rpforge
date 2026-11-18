@@ -20,6 +20,7 @@ from typing import Iterable, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from models import AuthFailure
+from security import network_key
 
 KEEP_DAYS = 2
 
@@ -35,7 +36,11 @@ def now() -> datetime:
 
 
 def login_subject(email: str, ip: str) -> str:
-    return f"{email}|{ip}"
+    """Who the per-network lock counts: the email from this network — an
+    IPv4 address, an IPv6 /64 (security.network_key). By the whole IPv6
+    address, five guesses were five from every address of a /64 (2026-11-18).
+    The failure rows themselves keep the address (`ip`)."""
+    return f"{email}|{network_key(ip) or ip}"
 
 
 def clear_login_failures(db: Session, email: str) -> None:

@@ -382,7 +382,7 @@ async def api_rate_limit(request: Request, call_next):
     specific login/signup/generation limits. Looked up on rate_limit at call
     time so tests can swap the limiter."""
     if request.method != "OPTIONS" and _route_path(request) not in _RATE_LIMIT_EXEMPT:
-        ok, retry = rate_limit.api_limiter.check(f"ip:{client_ip(request)}")
+        ok, retry = rate_limit.api_limiter.check(rate_limit.ip_key(request))
         if not ok:
             return JSONResponse(status_code=429, headers={"Retry-After": str(retry)},
                                 content={"detail": f"Too many requests. Try again in {retry}s."})
