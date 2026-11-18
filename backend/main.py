@@ -1007,20 +1007,27 @@ async def google_auth(
     if user.banned_at is not None:
         raise account_banned_error()
     if user.google_sub != sub:
-        # An account with this email already exists → link it. When its
-        # address was never confirmed, whoever made it never proved the
-        # inbox was theirs, and Google has just proved it is this person's:
-        # the password set at signup stops working and every token issued
-        # for the row dies with it. Until 2026-11-09 the row was linked as
-        # it was, so someone who registered a stranger's address and waited
-        # kept a working password to the account its owner then used. The
-        # owner of a row that is theirs after all sets a password again
-        # through "Forgot password". (A row found by another spelling of a
-        # Gmail inbox is always a verified one.)
-        if not user.email_verified:
-            user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
-            user.token_version = (user.token_version or 0) + 1
+        # An account with this email already exists → link it, and whatever
+        # signed in to the row until now stops working: the password is
+        # replaced by a random one and every token issued for the row dies
+        # (token_version). Google has just proved the inbox is this
+        # person's; nothing proves the row's password ever was. Someone
+        # who registers a stranger's address keeps the password they chose
+        # — until 2026-11-09 through any link, and until 2026-11-18 still
+        # when the row was verified: the stranger presses the link in the
+        # verification email they were sent, then signs in with Google,
+        # and the attacker's password and 7-day token went on working on
+        # the account its owner now used. So the first link always resets,
+        # verified or not. The owner of a row that was theirs all along
+        # sets a password again through "Forgot password". A later Google
+        # sign-in finds the row linked and changes nothing.
+        taken_over = not user.email_verified
+        user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
+        user.token_version = (user.token_version or 0) + 1
+        if taken_over:
             logger.info("google sign-in took over unverified account user=%s", user.id)
+        else:
+            logger.info("google sign-in linked account user=%s: its password and sessions were reset", user.id)
         user.google_sub = sub
         db.commit()
         db.refresh(user)
