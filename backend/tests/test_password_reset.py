@@ -73,10 +73,13 @@ class AdminPasswordScriptTest(unittest.TestCase):
             db.commit()
 
     def run_script(self, *args, typed="A-new-passw0rd\nA-new-passw0rd\n"):
+        # In a session of its own: getpass asks the terminal the suite was
+        # started from before it reads its input, so run from a shell these
+        # tests printed the prompt there and waited out their minute.
         backend = os.path.join(os.path.dirname(__file__), os.pardir)
         return self.subprocess.run([sys.executable, "reset_admin_password.py", *args], cwd=backend, input=typed,
                                    env={**os.environ, "DATABASE_URL": self.url}, capture_output=True, text=True,
-                                   timeout=60)
+                                   timeout=60, start_new_session=True)
 
     def state(self):
         from models import AdminSession, AuthFailure
