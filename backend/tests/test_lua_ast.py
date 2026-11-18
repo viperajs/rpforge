@@ -70,6 +70,18 @@ INVALID = {
 
 
 class ParserTest(unittest.TestCase):
+    def test_a_digit_lua_does_not_know_is_a_syntax_error_not_a_crash(self):
+        # str.isdigit is true for '²' and for other scripts' digits, which no
+        # number starts with in Lua: the tokenizer went on to read a number,
+        # found none and raised AttributeError — a 500 on the public checker.
+        for src in ("x = ²", "local a = ٣ + 1", 'x = "\\²"', "x = .²", "return １"):
+            with self.subTest(src=src):
+                with self.assertRaises(lua_ast.LuaSyntaxError):
+                    lua_ast.tokenize(src)
+                with self.assertRaises(lua_ast.LuaSyntaxError):
+                    lua_ast.parse(src)
+        self.assertEqual([t.value for t in lua_ast.tokenize('x = "a²"') if t.type == "str"], ["a²"])   # inside a string it is text
+
     def test_valid_programs_parse(self):
         for name, src in VALID.items():
             with self.subTest(name):

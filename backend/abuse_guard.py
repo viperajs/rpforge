@@ -44,7 +44,7 @@ from chat_store import PLAN_GENERATION_TYPE
 from admin_metrics import USD_TO_EUR
 from model_tiers import usage_cost_usd
 from models import AbuseAlert, AbuseStrike, AccountSuspension, AdminAction, Generation, ModelCall, Purchase, User
-from security import client_ip
+from security import client_ip, network_key
 
 logger = logging.getLogger("rpforge.abuse")
 
@@ -504,6 +504,12 @@ class Admission:
         self.ip = client_ip(request) if request is not None else None
         if self.ip == "unknown":
             self.ip = None
+        # What the per-network window and concurrency count by, and what the
+        # call's row stores: an IPv4 address, an IPv6 /64 (a home line can
+        # send every request from another address of its /64 — by the whole
+        # address each had a window of its own, 2026-11-18). A strike is
+        # evidence and keeps the address itself.
+        self.net = network_key(self.ip)
         self.exempt = bool(user.is_admin)
         self.call_id: Optional[int] = None
         self.held = False
@@ -627,14 +633,14 @@ class Admission:
         if kind == "paid" and running(db, now, user_id=user.id, kind="paid") >= cfg.RL_PAID_CONCURRENT.value:
             _refuse("one_at_a_time", "Another run is still going on your account. Start this one when it "
                     "finishes.", now + timedelta(seconds=60), now, scope="paid")
-        if self.ip and running(db, now, ip=self.ip) >= concurrent:
+        if self.net and running(db, now, ip=self.net) >= concurrent:
             _refuse("too_many_running", f"{concurrent} generations are already running from your network. "
                     "Start another when one of them finishes.", now + timedelta(seconds=60), now, scope="all")
 
         limit, seconds = cfg.RL_MODEL_MAX.value, cfg.RL_MODEL_WINDOW.value
         since = now - timedelta(seconds=seconds)
         for scope, mine in (("you", started(db, since, user_id=user.id)),
-                            ("network", started(db, since, ip=self.ip) if self.ip else [])):
+                            ("network", started(db, since, ip=self.net) if self.net else [])):
             if len(mine) >= limit:
                 self._refused(endpoint, kind, now)
                 at = mine[len(mine) - limit] + timedelta(seconds=seconds)
@@ -642,7 +648,7 @@ class Admission:
                 _refuse("rate_limited", f"{who} started {limit} generations in the last {seconds // 60} minutes. "
                         f"Try {_again(at, now)}.", at, now, scope="all")
 
-        row = ModelCall(user_id=user.id, ip=self.ip, endpoint=endpoint, kind=kind, status="admitted",
+        row = ModelCall(user_id=user.id, ip=self.net, endpoint=endpoint, kind=kind, status="admitted",
                         started_at=now, seen_at=now)
         db.add(row)
         db.commit()
@@ -652,7 +658,7 @@ class Admission:
         """Log a request the window turned away; every STRIKE_RATE_LIMITED-th
         one in STRIKE_RATE_WINDOW since the last such strike is a strike."""
         db, user = self.db, self.user
-        db.add(ModelCall(user_id=user.id, ip=self.ip, endpoint=endpoint, kind=kind, status="refused",
+        db.add(ModelCall(user_id=user.id, ip=self.net, endpoint=endpoint, kind=kind, status="refused",
                          started_at=now, ended_at=now))
         db.commit()
         last = (db.query(AbuseStrike.created_at)
@@ -734,8 +740,11 @@ def flag_signup(db: Session, user: User, now: Optional[datetime] = None) -> bool
         return False
     now = now or utcnow()
     hours = cfg.SIGNUP_IP_FLAG_HOURS.value
-    count = (db.query(User.id).filter(User.signup_ip == ip,
-                                      User.created_at >= now - timedelta(hours=hours)).count())
+    # By network (users.signup_net: an IPv4 address, an IPv6 /64), as every
+    # other per-IP count is since 2026-11-18.
+    net = user.signup_net or network_key(ip)
+    same = User.signup_net == net if net else User.signup_ip == ip
+    count = db.query(User.id).filter(same, User.created_at >= now - timedelta(hours=hours)).count()
     if count < cfg.SIGNUP_IP_FLAG_ACCOUNTS.value:
         return False
     user.signup_flagged_at = now

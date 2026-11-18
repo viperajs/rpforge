@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import stat
+import struct
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -125,6 +126,46 @@ def _strip_common_prefix(names: "list[str]") -> "dict[str, str]":
     return {n: n[len(prefix):] if prefix and n.startswith(prefix) else n for n in names}
 
 
+_CENTRAL_RECORD = b"PK\x01\x02"
+_CENTRAL_RECORD_BYTES = 46
+
+
+def _more_entries_than(data: bytes, limit: int) -> bool:
+    """Whether the zip's table of contents holds more than `limit` entries,
+    found without reading it: the count its end record states, then the
+    records themselves, walked no further than one past the limit.
+
+    zipfile.ZipFile reads the whole central directory when it opens an
+    archive, and takes its length from the directory's size — the stated
+    count is not consulted — so the entry cap, checked on what it returned,
+    came after 200,000 records had been parsed (seconds, for an upload of
+    11 MB; 2026-11-18). This reads the same end record zipfile will
+    (zipfile._EndRecData, zip64 included) and the same bytes it would walk. A
+    zip it cannot place answers False: zipfile then says what is wrong with it."""
+    try:
+        end = zipfile._EndRecData(io.BytesIO(data))
+        if not end:
+            return False
+        if end[zipfile._ECD_ENTRIES_TOTAL] > limit:
+            return True
+        size = end[zipfile._ECD_SIZE]
+        start = end[zipfile._ECD_LOCATION] - size
+        if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
+            start -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
+    except (AttributeError, IndexError, TypeError, OSError, struct.error):
+        return False
+    if start < 0 or size < 0:
+        return False
+    pos, stop, count = start, min(start + size, len(data)), 0
+    while pos + _CENTRAL_RECORD_BYTES <= stop and data[pos:pos + 4] == _CENTRAL_RECORD:
+        count += 1
+        if count > limit:
+            return True
+        name, extra, comment = struct.unpack_from("<HHH", data, pos + 28)
+        pos += _CENTRAL_RECORD_BYTES + name + extra + comment
+    return False
+
+
 def extract_zip(data: bytes, limits: Limits = CONVERT_LIMITS) -> Extracted:
     """Extract a resource .zip: its code files as [{name, content}] text, plus
     every file name it carried and the root folder that wrapped them.
@@ -137,6 +178,8 @@ def extract_zip(data: bytes, limits: Limits = CONVERT_LIMITS) -> Extracted:
         raise ZipExtractionError(
             f"zip is {len(data)} bytes (over the {limits.max_zip_bytes}-byte limit)"
         )
+    if _more_entries_than(data, limits.max_entries):
+        raise ZipExtractionError(f"zip has more than {limits.max_entries} entries")
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
         entries = zf.infolist()

@@ -134,14 +134,27 @@ class LocalModelGateTest(unittest.TestCase):
         fake.assert_not_called()
 
     def test_scriptforge_is_not_behind_the_gate(self):
+        # ScriptForge runs on the Claude API, never the local model. Its
+        # API-only endpoint is retired in production since 2026-11-18
+        # (abuse_config.RETIRE_LEGACY_IN_PRODUCTION), so it is asked for here.
         patch = environment(env="production")
         self.addCleanup(patch.stop)
+        os.environ["LEGACY_API"] = "on"
         result = {"title": "t", "framework": "QBCore", "model": "claude-sonnet-5-5", "usage": {},
                   "files": [{"name": "client.lua", "language": "lua", "content": "print(1)"}]}
         r, fake = self.call("/generate/script", "generate_script", {"description": "a hud", "framework": "QBCore"},
                             result)
         self.assertEqual(r.status_code, 200, r.text)
         fake.assert_called_once()
+
+    def test_a_retired_scriptforge_endpoint_says_gone_not_that_the_local_model_is_missing(self):
+        patch = environment(env="production")
+        self.addCleanup(patch.stop)
+        os.environ.pop("LEGACY_API", None)
+        r, fake = self.call("/generate/script", "generate_script", {"description": "a hud", "framework": "QBCore"},
+                            {})
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (410, "gone"))
+        fake.assert_not_called()
 
     def test_the_rule_itself(self):
         cases = [(("production", None), False), (("production", ""), False), (("production", "http://x:1"), True),

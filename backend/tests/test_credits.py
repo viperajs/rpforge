@@ -225,7 +225,24 @@ class ApplyCreditPurchaseTest(unittest.TestCase):
 
     def test_unknown_user_ignored(self):
         db, _ = make_session()
-        self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
+        with self.assertLogs("rpforge", "ERROR") as logs:
+            self.assertFalse(main._apply_credit_purchase(db, checkout_event(999, 10)))
+        # A pack paid for an account that is gone (deleted while its checkout
+        # was open) granted nothing and said nothing: the money stayed taken
+        # with no trace. It is logged for a refund by hand, as a plan's is.
+        line, = logs.output
+        self.assertIn("deleted account", line)
+        self.assertIn("999", line)
+        self.assertIn("cs_evt_1", line)
+        self.assertIn("pi_evt_1", line)
+        self.assertIn("refund", line.lower())
+
+    def test_an_event_that_is_not_a_paid_pack_logs_nothing(self):
+        db, _ = make_session()
+        unpaid = checkout_event(999, 10)
+        unpaid["data"]["object"]["payment_status"] = "unpaid"
+        with self.assertNoLogs("rpforge", "ERROR"):
+            self.assertFalse(main._apply_credit_purchase(db, unpaid))
 
 
 class PaymentReversalTest(unittest.TestCase):
@@ -233,12 +250,18 @@ class PaymentReversalTest(unittest.TestCase):
     event was handled, so a pack could be spent and charged back)."""
 
     def setUp(self):
+        from unittest import mock
         self._old_limit = main.LAUNCH_BONUS_LIMIT
         main.LAUNCH_BONUS_LIMIT = 0
         self.db, _ = make_session()
         self.user = make_user(self.db, credits=3)
         self.assertTrue(main._apply_credit_purchase(self.db, checkout_event(self.user.id, 10, event_id="evt_buy")))
         self.assertEqual(self.credits(), 13)
+        # A payment intent no Purchase has is looked up at Stripe (it may be a
+        # plan's invoice): answered here, never by the real API.
+        self.invoice_of = mock.patch("stripe_handler.payment_intent_invoice", return_value=None)
+        self.asked = self.invoice_of.start()
+        self.addCleanup(self.invoice_of.stop)
 
     def tearDown(self):
         main.LAUNCH_BONUS_LIMIT = self._old_limit
@@ -299,6 +322,11 @@ class PaymentReversalTest(unittest.TestCase):
         event["data"]["object"]["payment_intent"] = "pi_someone_else"
         self.assertFalse(self.run_event(event))
         self.assertEqual(self.credits(), 13)
+        self.asked.assert_called_once_with("pi_someone_else")
+
+    def test_a_packs_reversal_never_asks_stripe(self):
+        self.assertTrue(self.run_event(self.refund()))
+        self.asked.assert_not_called()
 
 
 class WebhookEndpointTest(unittest.TestCase):

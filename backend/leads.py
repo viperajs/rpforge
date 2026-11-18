@@ -113,12 +113,26 @@ def make_token(purpose: str, lead: Lead) -> str:
     return f"{lead.id}.{_mac(purpose, lead.id, lead.email, extra)}"
 
 
+def token_parts(token: Optional[str]) -> "Optional[tuple[int, str]]":
+    """(record id, signature) of an "<id>.<32-character signature>" token, or
+    None for anything else. ASCII only, both halves: `str.isdigit` is true for
+    digits `int` cannot read ('²') and for other scripts' digits ('١' is 1),
+    and hmac.compare_digest refuses to compare a string with a non-ASCII
+    character — until 2026-11-18 each of those was a 500 on the routes these
+    links open."""
+    head, _, mac = (token or "").partition(".")
+    if not (head.isascii() and head.isdecimal()) or len(head) > 12 or len(mac) != 32 or not mac.isascii():
+        return None
+    return int(head), mac
+
+
 def lead_for_token(db: Session, purpose: str, token: str) -> Optional[Lead]:
     """The lead a token was made for, or None for a forged, mangled or stale one."""
-    head, _, mac = (token or "").partition(".")
-    if not head.isdigit() or len(mac) != 32 or len(head) > 12:
+    parts = token_parts(token)
+    if parts is None:
         return None
-    lead = db.query(Lead).filter(Lead.id == int(head)).first()
+    lead_id, mac = parts
+    lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if lead is None:
         return None
     extra = _stamp(lead.confirm_sent_at) if purpose == "confirm" else ""
@@ -372,7 +386,7 @@ def compose(kind: str, f: Facts, links: dict) -> "tuple[str, str]":
         body = (
             "Hi,\n\n"
             "Someone, hopefully you, asked for RPForge updates at this address.\n"
-            "To confirm, open this link (it works for 7 days):\n\n"
+            "To confirm, open this link and press \"Confirm subscription\" (it works for 7 days):\n\n"
             f"{links['confirm']}\n\n"
             "If you didn't ask for this, ignore this email. We won't send you updates unless you confirm."
             + _footer(f, links["unsubscribe"], "You're getting this because this address was entered on rpforge.co.")

@@ -265,6 +265,69 @@ class UnsubscribeTest(LeadBase):
             self.assertIsNotNone(leads.lead_for_token(self.db, "unsubscribe", token))
 
 
+class MangledTokenTest(LeadBase):
+    """A token that is not one — cut by a mail client, typed, sent by a
+    scanner — is refused like a forged one. Three shapes ended as a 500
+    (2026-11-18): digits `str.isdigit` accepts and `int` does not ('²'),
+    digits both accept in another script ('١' read as lead 1), and a
+    signature with a non-ASCII character, which hmac.compare_digest refuses
+    to compare."""
+
+    def setUp(self):
+        super().setUp()
+        import lifecycle_emails
+        self.lifecycle = lifecycle_emails
+        self.lead_row = self.captured()                     # lead 1
+        self.user = make_user(self.db, email="fan@test.io")  # user 1
+        mac, user_mac = leads.make_token("unsubscribe", self.lead_row).split(".")[1], \
+            lifecycle_emails.make_token(self.user).split(".")[1]
+        self.tokens = [
+            "²." + "a" * 32,                 # isdigit, not an int
+            "²³." + mac,
+            "١." + mac,                      # an Arabic-Indic 1: int() reads it as lead 1, with its real signature
+            "１." + user_mac,                # a full-width 1, with user 1's real signature
+            "1." + "é" * 32,                 # the right record, a signature that is not ASCII
+            "1." + mac[:31] + "ü",
+            "1." + "\u0131" * 32,
+            "-1." + mac, "+1." + mac, "1_0." + mac, " 1." + mac, "1." + mac + "é", "1.", ".", "1", "∞.∞",
+        ]
+
+    def test_the_parsers_refuse_them(self):
+        for token in self.tokens:
+            with self.subTest(token=token):
+                for purpose in ("confirm", "unsubscribe", "key"):
+                    self.assertIsNone(leads.lead_for_token(self.db, purpose, token))
+                self.assertIsNone(self.lifecycle.user_for_token(self.db, token))
+
+    def test_every_lead_and_unsubscribe_route_answers_them_with_a_4xx(self):
+        from urllib.parse import quote
+        for token in self.tokens:
+            with self.subTest(token=token):
+                for limiter in (rate_limit.lead_link_limiter, rate_limit.api_limiter, rate_limit.heartbeat_limiter):
+                    limiter.reset()
+                answers = {
+                    "/leads/confirm": self.client.post("/leads/confirm", json={"token": token}),
+                    "/leads/unsubscribe": self.client.post("/leads/unsubscribe", json={"token": token}),
+                    "/leads/unsubscribe/one-click": self.client.post(f"/leads/unsubscribe/one-click?t={quote(token)}"),
+                    "/emails/unsubscribe": self.client.post("/emails/unsubscribe", json={"token": token}),
+                    "/emails/unsubscribe/one-click": self.client.post(f"/emails/unsubscribe/one-click?t={quote(token)}"),
+                }
+                for path, r in answers.items():
+                    self.assertIn(r.status_code, (400, 422), f"{path}: {r.status_code} {r.text[:120]}")
+                # The pricing ping never says whether its key was one.
+                seen = self.client.post("/leads/seen-pricing", json={"key": token})
+                self.assertEqual(seen.status_code, 204, seen.text)
+        self.assertEqual(self.lead().status, "subscribed")
+        self.assertIsNone(self.lead().viewed_pricing_at)
+        self.db.refresh(self.user)
+        self.assertIsNone(self.user.email_opt_out_at)
+
+    def test_real_tokens_still_work(self):
+        self.assertEqual(leads.lead_for_token(self.db, "unsubscribe", leads.make_token("unsubscribe", self.lead_row)).id,
+                         self.lead_row.id)
+        self.assertEqual(self.lifecycle.user_for_token(self.db, self.lifecycle.make_token(self.user)).id, self.user.id)
+
+
 # ─── The funnel ───────────────────────────────────────────────────────────────
 
 class FunnelTest(LeadBase):

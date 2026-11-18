@@ -119,19 +119,68 @@ class GoogleEndpointTest(unittest.TestCase):
         self.assertEqual(rows[0].credits, 5)    # existing credits untouched
         db.close()
 
-    def test_a_verified_accounts_password_survives_the_link(self):
+    def test_the_first_google_link_of_a_verified_account_resets_its_password_and_sessions(self):
+        """Security review 2026-11-18: an attacker registers the victim's
+        address with a password of their own; the victim presses the link in
+        the verification email, so the row is verified, and later signs in
+        with Google. Linked as it was — only a never-verified row was reset —
+        the attacker's password and 7-day login token kept working."""
         import auth
         db = self.Session()
-        db.add(User(email="kept@gmail.com", password_hash=auth.hash_password("pw123456"),
-                    credits=0, email_verified=True))
+        row = User(email="victim2@gmail.com", password_hash=auth.hash_password("attacker1"),
+                   credits=4, email_verified=True)
+        db.add(row); db.commit()
+        attacker_token = auth.access_token_for(row)
+        db.close()
+        me = lambda t: self.client.get("/auth/me", headers={"Authorization": f"Bearer {t}"}).status_code
+        login = lambda: self.client.post("/auth/login", json={"email": "victim2@gmail.com",
+                                                              "password": "attacker1"}).status_code
+        self.assertEqual((me(attacker_token), login()), (200, 200))
+
+        claims = {"sub": "G7", "email": "victim2@gmail.com", "email_verified": True}
+        with self._patch_verify(claims), self.assertLogs("rpforge", "INFO") as logs:
+            r = self.client.post("/auth/google", json={"credential": "tok"})
+        self.assertEqual(r.status_code, 200, r.text)
+        owner_token = r.json()["access_token"]
+        self.assertTrue(any("google sign-in linked" in line and "user=1" in line for line in logs.output), logs.output)
+
+        self.assertEqual(me(attacker_token), 401)     # the earlier login token is dead
+        self.assertEqual(login(), 401)                # and so is the earlier password
+        self.assertEqual(me(owner_token), 200)
+        db = self.Session()
+        u = db.query(User).filter(User.email == "victim2@gmail.com").one()
+        self.assertEqual((u.google_sub, u.token_version, u.credits, u.email_verified), ("G7", 1, 4, True))
+        self.assertFalse(auth.verify_password("attacker1", u.password_hash))
+        first_hash = u.password_hash
+        db.close()
+
+        # A second Google sign-in changes nothing: same password hash, same
+        # token version, and the token from the first one still works.
+        with self._patch_verify(claims):
+            again = self.client.post("/auth/google", json={"credential": "tok"})
+        self.assertEqual(again.status_code, 200, again.text)
+        db = self.Session()
+        u = db.query(User).filter(User.email == "victim2@gmail.com").one()
+        self.assertEqual((u.password_hash, u.token_version, u.google_sub), (first_hash, 1, "G7"))
+        db.close()
+        self.assertEqual((me(owner_token), me(again.json()["access_token"])), (200, 200))
+
+    def test_the_owner_of_a_linked_account_sets_a_password_again_with_forgot_password(self):
+        import auth
+        db = self.Session()
+        db.add(User(email="mine@gmail.com", password_hash=auth.hash_password("pw123456"), credits=0,
+                    email_verified=True))
         db.commit(); db.close()
-        with self._patch_verify({"sub": "G7", "email": "kept@gmail.com", "email_verified": True}):
+        with self._patch_verify({"sub": "G9", "email": "mine@gmail.com", "email_verified": True}):
             self.client.post("/auth/google", json={"credential": "tok"})
         db = self.Session()
-        u = db.query(User).filter(User.email == "kept@gmail.com").first()
-        self.assertTrue(auth.verify_password("pw123456", u.password_hash))
-        self.assertEqual(u.token_version, 0)
+        u = db.query(User).filter(User.email == "mine@gmail.com").one()
+        link = auth.create_password_reset_token(u.id, u.password_hash)
         db.close()
+        r = self.client.post("/auth/reset-password", json={"token": link, "new_password": "A-new-passw0rd!"})
+        self.assertEqual(r.status_code, 200, r.text)
+        ok = self.client.post("/auth/login", json={"email": "mine@gmail.com", "password": "A-new-passw0rd!"})
+        self.assertEqual(ok.status_code, 200, ok.text)
 
     def test_a_never_verified_account_is_taken_over_not_shared(self):
         """Someone registers a stranger's address with a password and never

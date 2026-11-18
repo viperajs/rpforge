@@ -34,6 +34,100 @@ class ResetTokenTest(unittest.TestCase):
         self.assertIsNone(auth.verify_password_reset_token("not-a-jwt"))
 
 
+class AdminPasswordScriptTest(unittest.TestCase):
+    """backend/reset_admin_password.py, run on the server's shell when an
+    admin is locked out. It only replaced the hash (2026-11-18): every login
+    token issued before kept working, open admin sessions stayed open, a
+    login lockout stayed in force, six characters were enough, and the
+    password could be passed as an argument — into the shell history."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        from datetime import datetime
+        import auth
+        from models import AdminSession, AuthFailure
+        self.subprocess = subprocess
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.url = f"sqlite:///{self.tmp.name}/admin.db"
+        engine = create_engine(self.url)
+        Base.metadata.create_all(engine)
+        self.Session = sessionmaker(bind=engine)
+        self.addCleanup(engine.dispose)
+        with self.Session() as db:
+            admin = User(email="owner@rpforge.co", password_hash=auth.hash_password("old-pass-123"), is_admin=True,
+                         email_verified=True, token_version=3)
+            other = User(email="someone@else.io", password_hash=auth.hash_password("their-pass-1"), email_verified=True)
+            db.add_all([admin, other])
+            db.commit()
+            self.uid, self.other = admin.id, other.id
+            self.old_token = auth.access_token_for(admin)
+            now = datetime.utcnow()
+            db.add_all([AdminSession(user_id=admin.id, token_hash="a", last_seen_at=now),
+                        AdminSession(user_id=other.id, token_hash="b", last_seen_at=now),
+                        AuthFailure(kind="login", subject="owner@rpforge.co", ip="203.0.113.7", created_at=now),
+                        AuthFailure(kind="login_ip", subject="owner@rpforge.co|203.0.113.7", ip="203.0.113.7", created_at=now),
+                        AuthFailure(kind="admin_password", subject=str(admin.id), ip="203.0.113.7", created_at=now),
+                        AuthFailure(kind="login", subject="someone@else.io", ip="203.0.113.7", created_at=now)])
+            db.commit()
+
+    def run_script(self, *args, typed="A-new-passw0rd\nA-new-passw0rd\n"):
+        # In a session of its own: getpass asks the terminal the suite was
+        # started from before it reads its input, so run from a shell these
+        # tests printed the prompt there and waited out their minute.
+        backend = os.path.join(os.path.dirname(__file__), os.pardir)
+        return self.subprocess.run([sys.executable, "reset_admin_password.py", *args], cwd=backend, input=typed,
+                                   env={**os.environ, "DATABASE_URL": self.url}, capture_output=True, text=True,
+                                   timeout=60, start_new_session=True)
+
+    def state(self):
+        from models import AdminSession, AuthFailure
+        with self.Session() as db:
+            u = db.get(User, self.uid)
+            return {"hash": u.password_hash, "version": u.token_version,
+                    "sessions": sorted(r.user_id for r in db.query(AdminSession)),
+                    "failures": sorted((r.kind, r.subject) for r in db.query(AuthFailure))}
+
+    def test_it_signs_every_old_session_out_and_lifts_the_lockout(self):
+        import auth
+        from models import AdminAction
+        out = self.run_script("--email", "OWNER@rpforge.co")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        after = self.state()
+        self.assertTrue(auth.verify_password("A-new-passw0rd", after["hash"]))
+        self.assertEqual(after["version"], 4)                           # tokens issued before are dead
+        self.assertEqual(after["sessions"], [self.other])               # the account's admin sessions are gone
+        self.assertEqual(after["failures"], [("login", "someone@else.io")])
+        self.assertNotIn("A-new-passw0rd", out.stdout + out.stderr)
+        with self.Session() as db:
+            self.assertEqual(db.query(AdminAction).filter_by(action="password_reset_cli", target_user_id=self.uid).count(), 1)
+            # get_current_user refuses the old token: its version is the old one.
+            self.assertNotEqual(auth.jwt.decode(self.old_token, auth.JWT_SECRET, algorithms=[auth.ALGORITHM])["tv"],
+                                db.get(User, self.uid).token_version)
+
+    def test_a_weak_password_or_a_mistyped_one_changes_nothing(self):
+        before = self.state()
+        for typed in ("short1\nshort1\n", "nodigitshere\nnodigitshere\n", "12345678901\n12345678901\n",
+                      "A-new-passw0rd\nA-new-passw0rD\n", "\n\n"):
+            out = self.run_script("--email", "owner@rpforge.co", typed=typed)
+            self.assertNotEqual(out.returncode, 0, typed)
+            self.assertEqual(self.state(), before, typed)
+
+    def test_the_password_is_never_an_argument(self):
+        before = self.state()
+        out = self.run_script("--email", "owner@rpforge.co", "--password", "A-new-passw0rd")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.state(), before)
+        self.assertNotIn("--password", self.run_script("--help").stdout)
+
+    def test_an_unknown_account_and_no_account_named(self):
+        before = self.state()
+        self.assertNotEqual(self.run_script("--email", "nobody@rpforge.co").returncode, 0)
+        self.assertNotEqual(self.run_script().returncode, 0)             # no default account to reset by accident
+        self.assertEqual(self.state(), before)
+
+
 class ForgotLimiterTest(unittest.TestCase):
     def test_limiter_exists_and_denies_after_max(self):
         from rate_limit import forgot_limiter

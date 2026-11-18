@@ -44,7 +44,11 @@ On the `rpforge-backend` service → **Environment**, set:
 | `STRIPE_WEBHOOK_SECRET` | fill in Step 6 |
 
 `DATABASE_URL`, `JWT_SECRET`, `RPFORGE_ENV`, `APP_BASE_URL`, `CORS_ORIGINS`,
-`EMAIL_PROVIDER` are set automatically by the blueprint.
+`EMAIL_PROVIDER` are set automatically by the blueprint, and so are
+`API_DOCS` = `0` (no public `/docs`, `/redoc` or `/openapi.json`) and
+`LEGACY_API` = `off` (the API-only endpoints the site no longer calls answer
+410). A service made before 2026-11-18 does not have those two: add them by
+hand under **Environment**, and check that its health check path is `/health`.
 
 ## Step 5 — Confirm the URLs match
 Once deployed, your real URLs are on each service's page. They must agree:
@@ -132,9 +136,17 @@ the restart that saves it. Worth knowing:
   per process.
 
 ## Ongoing notes
-- **Health check**: the Render service's health check path should be `/health`
-  (Settings → Health & Alerts). Once it is, `API_DOCS=0` on the backend turns
-  off the public `/docs`, `/redoc` and `/openapi.json`.
+- **Health check**: the Render service's health check path must be `/health`
+  (Settings → Health & Alerts): `API_DOCS=0`, which the blueprint sets, turns
+  off the public `/docs`, `/redoc` and `/openapi.json`, so a health check
+  still pointed at `/docs` would fail every deploy. After a deploy,
+  `curl -s -o /dev/null -w "%{http_code}" https://<your-backend>/docs` must
+  print `404`, and the same for `/openapi.json`.
+- **Legacy API**: `LEGACY_API=off` (the blueprint's value, and the code's own
+  default in production) retires `/generate/script`, `/generate/script/stream`,
+  `/generate/script/chat`, `/generate/convert`, `/convert/stream`,
+  `/generate/convert/zip` and `/generate/expand-prompt` — each answers 410.
+  The site calls none of them. `LEGACY_API=on` brings them back.
 - **Deploys while a build is running**: set the service's **Max shutdown
   delay** to 300 seconds (Settings → Deploy; `maxShutdownDelaySeconds` in
   `render.yaml`). A deploy then lets open builds run for up to five minutes
@@ -190,7 +202,13 @@ the restart that saves it. Worth knowing:
   bank, takes its credits back automatically (what is left of them, never below
   zero) once the webhook endpoint sends `charge.refunded` and
   `charge.dispute.created` (Step 6). A partial refund changes nothing — adjust
-  the balance in the admin panel. A plan's refunded invoice is only marked.
+  the balance in the admin panel. A plan's invoice refunded in full, or
+  disputed: when it is the invoice of the month the account is in, what is
+  left of that month's credits is removed, and the new-buyer bonus it came
+  with too; an older invoice leaves the current month alone. A refund never
+  cancels the plan — cancel it in Stripe yourself if it should not renew. A
+  dispute cancels it at Stripe at once (if that fails the log says
+  `stripe.dispute: subscription … could not be cancelled` — cancel it by hand).
 - **Credits held by a killed process**: every hold writes `credits.hold` to the
   log and every release `credits.release`; a kept one ends in
   `generation.billed`. After a crash or a forced redeploy mid-build, a

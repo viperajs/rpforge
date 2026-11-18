@@ -44,8 +44,26 @@ export function forgetLeadKey(store: Pick<Storage, 'removeItem'> | null): void {
   }
 }
 
+export type EmailLinkAction = 'confirm' | 'unsubscribe' | 'stop';
+export type EmailLink = { action: EmailLinkAction; token: string };
+
+/** Whether a link does its work when its page is opened. Unsubscribing does —
+ * it must never take a second step. Confirming a subscription does not: a
+ * mail scanner that opens the link and runs the page would subscribe the
+ * address for whoever typed it, so that takes a button press. */
+export function actsOnLoad(action: EmailLinkAction): boolean {
+  return action !== 'confirm';
+}
+
+/** What /email-updates shows first: the button for a confirmation link, the
+ * spinner for a link that is already at work, "this link doesn't work" for none. */
+export function firstView(link: EmailLink | null): 'ask' | 'working' | 'invalid' {
+  if (!link) return 'invalid';
+  return actsOnLoad(link.action) ? 'working' : 'ask';
+}
+
 /** /email-updates?confirm=…, ?unsubscribe=… (lead emails) or ?stop=… (account emails): which link this is. */
-export function emailLink(params: URLSearchParams, state: unknown): { action: 'confirm' | 'unsubscribe' | 'stop'; token: string } | null {
+export function emailLink(params: URLSearchParams, state: unknown): EmailLink | null {
   const fromState = state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
   for (const action of ['confirm', 'unsubscribe', 'stop'] as const) {
     const token = params.get(action) || (typeof fromState[action] === 'string' ? fromState[action] as string : '');

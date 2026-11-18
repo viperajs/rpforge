@@ -287,7 +287,9 @@ class CreditLedger(Base):
     charges do (`generations.credits_charged`). Reasons: `signup_bonus`
     (SIGNUP_FREE_CREDITS on first email verification), `bonus_revoked` (an
     admin took back what was left of it — a negative delta, 2026-11-16) and a
-    payment reversal's `refund` / `dispute`. The partial unique indexes make the
+    payment reversal's `refund` / `dispute` (a reversed plan invoice writes up
+    to two: the bonus taken out of `credits`, and what was left of the month in
+    the plan's bucket). The partial unique indexes make the
     bonus and its revocation once per user in the database itself, not just in
     code. The table came from create_all; the second index from
     _migrate_anti_farming."""
@@ -295,7 +297,7 @@ class CreditLedger(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
-    delta = Column(Integer, nullable=False)        # credits added to users.credits (negative: removed)
+    delta = Column(Integer, nullable=False)        # credits added (negative: removed) — users.credits, or the plan's bucket
     reason = Column(String, nullable=False)        # signup_bonus | bonus_revoked | refund | dispute
     created_at = Column(DateTime, default=datetime.utcnow)
 

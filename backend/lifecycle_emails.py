@@ -82,10 +82,11 @@ def make_token(user: User) -> str:
 
 def user_for_token(db: Session, token: str) -> Optional[User]:
     """The user an unsubscribe token was made for, or None for a forged or mangled one."""
-    head, _, mac = (token or "").partition(".")
-    if not head.isdigit() or len(head) > 12 or len(mac) != 32:
+    parts = leads.token_parts(token)
+    if parts is None:
         return None
-    user = db.query(User).filter(User.id == int(head)).first()
+    user_id, mac = parts
+    user = db.query(User).filter(User.id == user_id).first()
     if user is None or not hmac.compare_digest(mac, leads.sign(TOKEN_PURPOSE, user.id, user.email)):
         return None
     return user

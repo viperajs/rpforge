@@ -1496,5 +1496,61 @@ end)""", "ESX")
         self.assertIn(("purchase-without-balance-check", "high"), found)
 
 
+class ManifestRoleTest(unittest.TestCase):
+    """Manifest.role_of reads a file's role off the script entries. It tried
+    the name against every entry with fnmatch — each entry compiled as a
+    pattern, twice — for every file (2026-11-18: a megabyte of entries and
+    fifty files took minutes). Plain names are looked up now and patterns
+    built once; what it answers has not changed."""
+
+    @staticmethod
+    def old_role_of(manifest, name):
+        import fnmatch
+        roles = {role for pattern, role in manifest.patterns
+                 if fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(name.lower(), pattern.lower())}
+        if not roles:
+            return None
+        if "shared" in roles or roles == {"client", "server"}:
+            return "shared"
+        return roles.pop()
+
+    def test_answers_what_trying_every_entry_answered(self):
+        import random
+        rng = random.Random(1118)
+        parts = ["a", "b", "/", "*", "?", ".lua", "A", "client", "Server", "[ab]", "[", "**/", "sv_"]
+        directives = ["client_script", "server_scripts", "shared_script", "client_scripts", "server_script"]
+        checked = answered = 0
+        for _ in range(1500):
+            entries = []
+            for _ in range(rng.randint(1, 6)):
+                pattern = "".join(rng.choice(parts) for _ in range(rng.randint(1, 5)))
+                entries.append(f"{rng.choice(directives)} {{ '{pattern}' }}")
+            manifest = ss.Manifest("fx_version 'cerulean'\n" + "\n".join(entries) + "\n")
+            for _ in range(12):
+                name = "".join(rng.choice(["a", "b", "/", ".lua", "A", "client", "server", "sv_", "x"])
+                               for _ in range(rng.randint(1, 5)))
+                expected = self.old_role_of(manifest, name)
+                self.assertEqual(manifest.role_of(name), expected, (entries, name))
+                checked += 1
+                answered += expected is not None
+        self.assertGreater(answered, checked // 20)
+
+    def test_what_manifests_write(self):
+        m = ss.Manifest("client_scripts { 'client/*.lua', 'Config.lua' }\nserver_script 'server/main.lua'\n"
+                        "shared_script '@ox_lib/init.lua'\nserver_scripts { 'config.lua' }\n")
+        self.assertEqual([m.role_of(n) for n in ("client/main.lua", "CLIENT/Main.lua", "server/main.lua",
+                                                 "config.lua", "other.lua")],
+                         ["client", "client", "server", "shared", None])
+
+    def test_many_entries_and_many_files_take_one_pass(self):
+        import time
+        content = "client_scripts {" + ",".join(f"'c{i}.lua','d{i}/*.lua'" for i in range(30000)) + "}\n"
+        started = time.perf_counter()
+        m = ss.Manifest(content)
+        roles = [m.role_of(f"c{i}.lua") for i in range(300)] + [m.role_of(f"d{i}/x.lua") for i in range(300)]
+        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertEqual(set(roles[:300]), {"client"})
+
+
 if __name__ == "__main__":
     unittest.main()

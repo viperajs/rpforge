@@ -1,6 +1,8 @@
 import html
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query, BackgroundTasks
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.concurrency import run_in_threadpool
@@ -9,7 +11,7 @@ from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 from contextlib import asynccontextmanager
 import asyncio
 import io
@@ -251,6 +253,30 @@ app = FastAPI(title="RP Forge API", version="1.0.0", lifespan=lifespan,
               docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
               openapi_url="/openapi.json" if _API_DOCS else None)
 
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_error(request: Request, exc: RequestValidationError):
+    """A request body that fails its schema: FastAPI's own 422, except for
+    text that is not text. JSON can spell a lone surrogate ("\\ud800") and
+    UTF-8 cannot: the 422 quotes the input it refused, could not be encoded,
+    and the request ended as a 500 — on any endpoint with a bounded string.
+    Such a 422 now names the field without quoting it, and the Script
+    Checker, whose input is files, answers as it does for any file it cannot
+    read: a 400 `bad_input` in one sentence."""
+    errors = exc.errors()
+    not_text = any(e.get("type") == "string_unicode" for e in errors)
+    if not_text and _route_path(request) == "/checker/check":
+        return JSONResponse(status_code=400, content={"detail": {
+            "error": "bad_input", "message": f"A file {script_checker.NOT_TEXT}"}})
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": str(e.get("type")), "loc": [part if isinstance(part, int) else str(part) for part in e.get("loc", ())],
+             "msg": str(e.get("msg"))} for e in errors]})
+
+
 # Localhost dev origins are only allowed outside production. In production
 # (RPFORGE_ENV != "development") CORS is restricted to the explicit CORS_ORIGINS
 # domains — no hardcoded localhost, no wildcard.
@@ -356,7 +382,7 @@ async def api_rate_limit(request: Request, call_next):
     specific login/signup/generation limits. Looked up on rate_limit at call
     time so tests can swap the limiter."""
     if request.method != "OPTIONS" and _route_path(request) not in _RATE_LIMIT_EXEMPT:
-        ok, retry = rate_limit.api_limiter.check(f"ip:{client_ip(request)}")
+        ok, retry = rate_limit.api_limiter.check(rate_limit.ip_key(request))
         if not ok:
             return JSONResponse(status_code=429, headers={"Retry-After": str(retry)},
                                 content={"detail": f"Too many requests. Try again in {retry}s."})
@@ -861,7 +887,12 @@ async def register(
     # body and self-verify, bypassing the whole email gate. When no email
     # provider is configured the link is logged server-side (dev only).
     verify_token = create_email_token(user.id)
+    counted = _count_verification_email(db, user.id, now, first=True)   # the first of the day's five
+    db.refresh(user)
     emailed = await send_verification_email(user.email, verify_token)
+    if not emailed:
+        _uncount_verification_email(db, counted)
+        db.refresh(user)
     logger.info("verification email sent=%s for user %s", emailed, user.id)
 
     token = access_token_for(user)
@@ -1007,20 +1038,27 @@ async def google_auth(
     if user.banned_at is not None:
         raise account_banned_error()
     if user.google_sub != sub:
-        # An account with this email already exists → link it. When its
-        # address was never confirmed, whoever made it never proved the
-        # inbox was theirs, and Google has just proved it is this person's:
-        # the password set at signup stops working and every token issued
-        # for the row dies with it. Until 2026-11-09 the row was linked as
-        # it was, so someone who registered a stranger's address and waited
-        # kept a working password to the account its owner then used. The
-        # owner of a row that is theirs after all sets a password again
-        # through "Forgot password". (A row found by another spelling of a
-        # Gmail inbox is always a verified one.)
-        if not user.email_verified:
-            user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
-            user.token_version = (user.token_version or 0) + 1
+        # An account with this email already exists → link it, and whatever
+        # signed in to the row until now stops working: the password is
+        # replaced by a random one and every token issued for the row dies
+        # (token_version). Google has just proved the inbox is this
+        # person's; nothing proves the row's password ever was. Someone
+        # who registers a stranger's address keeps the password they chose
+        # — until 2026-11-09 through any link, and until 2026-11-18 still
+        # when the row was verified: the stranger presses the link in the
+        # verification email they were sent, then signs in with Google,
+        # and the attacker's password and 7-day token went on working on
+        # the account its owner now used. So the first link always resets,
+        # verified or not. The owner of a row that was theirs all along
+        # sets a password again through "Forgot password". A later Google
+        # sign-in finds the row linked and changes nothing.
+        taken_over = not user.email_verified
+        user.password_hash = await run_in_threadpool(hash_password, secrets.token_urlsafe(32))
+        user.token_version = (user.token_version or 0) + 1
+        if taken_over:
             logger.info("google sign-in took over unverified account user=%s", user.id)
+        else:
+            logger.info("google sign-in linked account user=%s: its password and sessions were reset", user.id)
         user.google_sub = sub
         db.commit()
         db.refresh(user)
@@ -1040,17 +1078,57 @@ async def google_auth(
 
 verification_resend_limiter = RateLimiter(1, 60, "verification-email")
 
+# How many verification emails one account is sent in any 24 hours, the one at
+# registration included (2026-11-18). The limit above — one a minute, in
+# memory — was the only one: 1,440 emails a day to an address whose owner
+# may never have asked for the account, and a restart forgot even that. The
+# count is in the database (auth_failures rows of this kind, as the sign-in
+# lockouts are, which keep themselves for lockout.KEEP_DAYS), so it holds
+# across restarts and instances.
+VERIFICATION_EMAILS_PER_DAY = 5
+VERIFY_EMAIL_KIND = "verify_email"
+_VERIFY_EMAIL_RULES = [(VERIFICATION_EMAILS_PER_DAY, timedelta(hours=24))]
+
+
+def _count_verification_email(db: Session, user_id: int, now: datetime, first: bool = False) -> int:
+    """Count one verification email about to go to `user_id` and commit, so a
+    burst sent at once is counted before any of it is sent. Returns the row's
+    id, for _uncount_verification_email if the send fails. `first`: the one
+    at registration — an id SQLite hands out again starts from nothing. The
+    row is the account and the time, nothing else (no address)."""
+    if first:
+        lockout.clear_failures(db, VERIFY_EMAIL_KIND, str(user_id))
+    row = lockout.record_failure(db, VERIFY_EMAIL_KIND, str(user_id), None, now)
+    db.flush()
+    row_id = row.id
+    db.commit()
+    return row_id
+
+
+def _uncount_verification_email(db: Session, row_id: int) -> None:
+    lockout.forget(db, [row_id])
+    db.commit()
+
 
 @app.post("/auth/resend-verification", tags=["auth"])
-async def resend_verification(current_user: User = Depends(get_current_user)):
+async def resend_verification(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if current_user.email_verified:
         return {"ok": True, "email_verified": True}
     allowed, retry = verification_resend_limiter.check(str(current_user.id))
     if not allowed:
         raise HTTPException(429, detail="Wait before requesting another verification email.",
                             headers={"Retry-After": str(retry)})
-    sent = await send_verification_email(current_user.email, create_email_token(current_user.id))
+    now = datetime.utcnow()
+    wait = lockout.retry_after(db, VERIFY_EMAIL_KIND, str(current_user.id), now, _VERIFY_EMAIL_RULES)
+    if wait:
+        raise HTTPException(429, headers={"Retry-After": str(wait)}, detail=(
+            f"That's {VERIFICATION_EMAILS_PER_DAY} verification emails in 24 hours. Check your inbox and "
+            "spam folder, or try again later."))
+    email, user_id = current_user.email, current_user.id
+    counted = _count_verification_email(db, user_id, now)
+    sent = await send_verification_email(email, create_email_token(user_id))
     if not sent:
+        _uncount_verification_email(db, counted)   # nothing went out: it is not one of the five
         raise HTTPException(503, detail="Verification email could not be sent. Please try again later.")
     return {"ok": True, "email_verified": False}
 
@@ -1733,6 +1811,8 @@ _FAILURE_CATEGORIES = (
 )
 _CANCELLED_FAILURE = ("cancelled: the run stopped before it finished — the client left before the code was "
                       "written, or the server shut down. Nothing was charged.")
+# /generate/script/chat's answer without a resource: 0 credits, its cost on record.
+_QUESTION_FAILURE = "question: the model answered in words instead of writing a resource. Nothing was charged."
 
 
 def _failure_record(e: Optional[BaseException] = None, reason: str = "") -> str:
@@ -1946,8 +2026,16 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     chat thread shows it on reload). Refunding that too gave code away: read
     the whole first draft, disconnect during the checks, pay nothing. For the
     same reason the newest chunk is held back until the next one arrives or
-    the commit point is reached: no client holds the complete first draft of a
-    run that leaving would still refund.
+    the commit point is reached, so no client holds the LAST chunk of a first
+    draft that leaving would still refund. That is all it withholds: a client
+    that leaves before the commit point keeps everything written up to the
+    newest chunk, and one that asked for a filler file last keeps every real
+    file, refunded (security review 2026-11-18, finding 3 — left open on
+    purpose, the commit point was not moved). What bounds it is the abuse
+    guard: abuse_config.FREE_CANCELS_PER_DAY, and the budgets, which since
+    that date see what such a run cost — a call cut short is recorded with an
+    estimate of the output it had streamed (ai_generator._Call.usage), where
+    only message_start's input tokens had been counted.
 
     `db` is the run's own session (_stream_session), never the request's:
     FastAPI closes get_db's session once the response has ended, in a worker
@@ -2510,8 +2598,22 @@ async def gen_script_chat(
             "credits_charged": gen.credits_charged,
         }
 
-    # Question — not a chargeable generation, so release the hold taken at the gate.
-    _refund_credits(db, current_user, cost, trial=trial)
+    # A question: an answer that is no resource. Nothing is charged, but the
+    # model was called like for any other answer, so it is recorded with what
+    # it spent, as an unusable answer is: the hold is released and the 0-credit
+    # row carries the usage, which the abuse guard's budgets, /admin/costs and
+    # /admin/profit price (until 2026-11-18 the hold was refunded and nothing
+    # was written — a model call no budget saw and no cost table held). The
+    # overview counts it as a failed run of its tier; the reason says what it
+    # was. The answer's own text is not stored.
+    _save_generation(
+        db, current_user, "script",
+        {"framework": req.framework, "features": req.features or "",
+         "messages": [m.model_dump() for m in req.messages], "model": tier},
+        None, credits_cost=cost, model=output.get("model") or model,
+        usage=spend.usage() or output.get("usage"), trial=trial, stop_reason=spend.stop_reason(),
+        failure=_QUESTION_FAILURE,
+    )
     return {
         "type": "question",
         "text": output.get("text", ""),
@@ -2713,7 +2815,9 @@ async def gen_convert_zip(
         raise HTTPException(status_code=422, detail=str(e))
     data = await file.read()
     try:
-        extracted = extract_zip_files(data)
+        # In a worker thread: reading a zip is CPU work on the upload's bytes,
+        # and on the event loop every other request waited for it.
+        extracted = await run_in_threadpool(extract_zip_files, data)
     except ZipExtractionError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -4651,6 +4755,13 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
 
     user = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not user:
+        # The account was deleted while its checkout was open, and the checkout
+        # was paid: nobody can receive these credits. Said out loud, as a
+        # plan's invoice for a deleted account is, so the payment is refunded
+        # by hand — until 2026-11-18 this returned False and nothing more.
+        logger.error("checkout session %s (payment intent %s, %s credits, %s %s) paid for a deleted account "
+                     "#%s: nothing granted — refund it in Stripe", session_id, session_obj.get("payment_intent"),
+                     credits, session_obj.get("amount_total"), session_obj.get("currency"), user_id)
         return False
     purchase_id = meta.get("purchase_id")
     purchase = db.query(Purchase).filter_by(id=purchase_id).first() if purchase_id else (
@@ -5406,7 +5517,7 @@ async def _apply_stripe_event(db: Session, event: dict) -> bool:
                 "customer.subscription.deleted"):
         return _apply_subscription_update(db, event)
     if kind in ("charge.refunded", "charge.dispute.created"):
-        return _apply_payment_reversal(db, event)
+        return await _apply_payment_reversal(db, event)
     return False
 
 
@@ -5414,19 +5525,101 @@ REFUND_REASON = "refund"
 DISPUTE_REASON = "dispute"
 
 
-def _apply_payment_reversal(db: Session, event: dict) -> bool:
-    """A pack payment that went back to the buyer — refunded in full, or
-    disputed with the card's bank — takes its credits back: what the purchase
-    granted (bonuses included), or what is left of them in `credits`, never
-    below zero. The purchase stops being `paid` (so revenue and profit drop
-    it) and a negative `credit_ledger` row says what was removed and why.
-    Until 2026-11-09 neither event was handled: a pack could be spent and
-    charged back with no trace on the account.
+async def _reversed_purchase(db: Session, obj: dict, payment_intent: str) -> Optional[Purchase]:
+    """The Purchase a refunded charge or a dispute is about: the one with its
+    payment intent, else — a plan's month — the one with its invoice. A plan's
+    Purchase is stored with the payment intent its invoice.paid payload named,
+    and that payload names one only in some shapes (`payment_intent` in the
+    library's API version, `payments` — included on request — in the
+    account's), so it can be missing; looked up by payment intent alone, such
+    a reversal found nothing and changed nothing. The invoice is the charge's
+    own `invoice` where the event has it, else Stripe is asked which invoice
+    the payment intent paid (a failure there raises: a 500, so Stripe sends
+    the event again). The payment intent is then kept on the row."""
+    purchase = db.query(Purchase).filter_by(stripe_payment_intent_id=payment_intent).first()
+    if purchase is not None:
+        return purchase
+    invoice_id = obj.get("invoice")
+    if isinstance(invoice_id, dict):
+        invoice_id = invoice_id.get("id")
+    if not invoice_id:
+        invoice_id = await run_in_threadpool(stripe_handler.payment_intent_invoice, payment_intent)
+    if not invoice_id or not isinstance(invoice_id, str):
+        return None
+    purchase = db.query(Purchase).filter_by(stripe_invoice_id=invoice_id).first()
+    if purchase is not None and not purchase.stripe_payment_intent_id:
+        purchase.stripe_payment_intent_id = payment_intent
+    return purchase
+
+
+def _is_current_plan_invoice(db: Session, purchase: Purchase, user: User, now: datetime) -> bool:
+    """Whether `purchase` paid for the plan period the user is in: the bucket
+    hasn't expired, and it is the newest plan invoice that granted credits
+    (each grant replaces the bucket and its end, _grant_subscription_credits)."""
+    if user.sub_expires_at is None or user.sub_expires_at <= now:
+        return False
+    newest = (db.query(Purchase.id)
+              .filter(Purchase.user_id == user.id, Purchase.pack == "subscription",
+                      Purchase.granted_at.isnot(None))
+              .order_by(Purchase.granted_at.desc(), Purchase.purchased_at.desc(), Purchase.created_at.desc())
+              .first())
+    return newest is not None and newest[0] == purchase.id
+
+
+async def _end_disputed_plan(db: Session, user_id: int, now: datetime) -> None:
+    """A disputed plan invoice ends the plan: no renewal is charged to a card
+    whose holder is charging one back. Every live plan of the account (there
+    is one) loses its rollover perk, as on any cancellation, and is cancelled
+    at Stripe at once. Stripe failing is logged for the owner to cancel by
+    hand and never undoes the reversal, which is committed already; the plan
+    then stays as Stripe has it."""
+    rows = (db.query(Subscription)
+            .filter(Subscription.user_id == user_id, Subscription.status.in_(_LIVE),
+                    Subscription.stripe_subscription_id.isnot(None)).all())
+    for row in rows:
+        row.full_rollover_months_left = 0
+        try:
+            await run_in_threadpool(stripe_handler.cancel_now, row.stripe_subscription_id)
+        except Exception:
+            logger.exception("stripe.dispute: subscription %s of user %s could not be cancelled at Stripe — "
+                             "cancel it by hand", row.stripe_subscription_id, user_id)
+        else:
+            row.status = "canceled"
+            row.canceled_at = row.canceled_at or now
+            logger.warning("stripe.dispute: subscription %s of user %s cancelled", row.stripe_subscription_id,
+                           user_id)
+        row.updated_at = now
+    if rows:
+        db.commit()
+
+
+async def _apply_payment_reversal(db: Session, event: dict) -> bool:
+    """A payment that went back to the buyer — refunded in full, or disputed
+    with the card's bank — takes its credits back, never below zero. The
+    purchase stops being `paid` (so revenue and profit drop it) and negative
+    `credit_ledger` rows say what was removed and why. Until 2026-11-09
+    neither event was handled: a pack could be spent and charged back with no
+    trace on the account.
+
+    A pack: what the purchase granted (bonuses included), or what is left of
+    it in `credits`.
+
+    A plan's invoice (2026-11-18; until then it was only marked, and up to 500
+    credits stayed spendable until the period ended): the new-buyer bonus it
+    granted comes out of `credits` like a pack's, and when it is the invoice
+    of the period the account is in, what is left of that period's credits is
+    removed — `sub_credits` and `sub_carry_credits` to 0 in one UPDATE. An
+    older invoice leaves the current month, which another invoice paid for,
+    alone. A refund leaves the plan itself to Stripe (the owner refunds with
+    or without cancelling); a dispute also cancels it (_end_disputed_plan).
+    Credits a running build holds at that moment are out of the bucket
+    already: delivered, they were spent before the reversal; failed, the hold
+    goes back to the bucket it came from, so at most one run's price returns
+    after the strip, until the period ends.
 
     Once per purchase (a dispute after a refund finds it no longer paid) and
     once per event. A partial refund is logged and changes nothing — the owner
-    decides those by hand. A plan's invoice is only marked: its credits sit in
-    the monthly bucket and end with the period."""
+    decides those by hand."""
     event_id = event.get("id")
     obj = _event_obj(event)
     disputed = event.get("type") == "charge.dispute.created"
@@ -5439,12 +5632,16 @@ def _apply_payment_reversal(db: Session, event: dict) -> bool:
         logger.warning("stripe.partial_refund payment_intent=%s refunded=%s of %s: credits unchanged",
                        payment_intent, obj.get("amount_refunded"), obj.get("amount"))
         return False
-    purchase = db.query(Purchase).filter_by(stripe_payment_intent_id=payment_intent).first()
+    purchase = await _reversed_purchase(db, obj, payment_intent)
     if purchase is None:
+        db.rollback()
         logger.warning("stripe.reversal_without_purchase type=%s payment_intent=%s",
                        event.get("type"), payment_intent)
         return False
     status_now = "disputed" if disputed else "refunded"
+    reason = DISPUTE_REASON if disputed else REFUND_REASON
+    plan = purchase.pack == "subscription"
+    now = datetime.utcnow()
     try:
         claimed = db.query(Purchase).filter(
             Purchase.id == purchase.id, Purchase.payment_status == "paid",
@@ -5452,26 +5649,37 @@ def _apply_payment_reversal(db: Session, event: dict) -> bool:
         if not claimed:
             db.rollback()
             return False
-        taken = 0
+        taken = plan_taken = 0
         granted = purchase.credits_granted or 0
-        if purchase.pack != "subscription" and granted > 0:
-            user = db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
-            if user is not None:
-                taken = min(granted, max(0, user.credits or 0))
-                if taken:
-                    # One statement, so a charge racing this can't be overwritten.
-                    db.query(User).filter_by(id=user.id).update(
-                        {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
-                        synchronize_session=False)
-                    db.add(CreditLedger(user_id=user.id, delta=-taken,
-                                        reason=DISPUTE_REASON if disputed else REFUND_REASON))
+        # Out of `credits`: a pack's whole grant; of a plan's invoice only the
+        # new-buyer bonus (the month itself sits in the plan's bucket).
+        from_credits = (purchase.bonus_credits or 0) if plan else granted
+        user = (db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
+                if granted > 0 else None)
+        if user is not None:
+            taken = min(from_credits, max(0, user.credits or 0))
+            if taken:
+                # One statement, so a charge racing this can't be overwritten.
+                db.query(User).filter_by(id=user.id).update(
+                    {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
+                    synchronize_session=False)
+                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason))
+            if plan and _is_current_plan_invoice(db, purchase, user, now):
+                plan_taken = max(0, user.sub_credits or 0) + max(0, user.sub_carry_credits or 0)
+                db.query(User).filter(User.id == user.id, User.sub_expires_at > now).update(
+                    {User.sub_credits: 0, User.sub_carry_credits: 0}, synchronize_session=False)
+                if plan_taken:
+                    db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason))
         db.add(StripeEvent(id=event_id))
         db.commit()
     except IntegrityError:
         db.rollback()
         return False
-    logger.warning("stripe.payment_reversed type=%s purchase=%s user=%s granted=%s removed=%s",
-                   event.get("type"), purchase.id, purchase.user_id, granted, taken)
+    logger.warning("stripe.payment_reversed type=%s purchase=%s user=%s pack=%s granted=%s removed=%s "
+                   "plan_credits_removed=%s", event.get("type"), purchase.id, purchase.user_id, purchase.pack,
+                   granted, taken, plan_taken)
+    if plan and disputed:
+        await _end_disputed_plan(db, purchase.user_id, now)
     return True
 
 
@@ -5631,7 +5839,7 @@ async def lead_seen_pricing(
 ):
     """The pricing page was opened: the lead the browser's key names, and a
     signed-in account's own lead. Only the first view counts."""
-    leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization))
+    leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization, db))
     return None
 
 
@@ -5724,7 +5932,7 @@ async def analytics_heartbeat(
     time-on-site figures. Works signed out; a valid access token only links the
     visit to the account. Stores no IP or user agent."""
     now = datetime.utcnow()
-    user_id = optional_user_id(authorization)
+    user_id = optional_user_id(authorization, db)
     path = admin_metrics.clean_path(req.path)
     row = db.query(SiteSession).filter(SiteSession.id == req.session_id).first()
     last_page = None
@@ -5799,8 +6007,31 @@ def _checker_refused(e: Exception):
     raise HTTPException(status_code=400, detail={"error": "bad_input", "message": str(e)})
 
 
+# A check is CPU work for up to script_checker.CHECK_BUDGET_SECONDS, on a page
+# anyone can post to. Until 2026-11-18 it ran on the shared thread pool with
+# no limit on how many ran at once — the pool every request's database work
+# uses — so a handful of crafted checks occupied the whole server. Checks now
+# take turns (the per-IP limit bounds how many wait, not how many run), and
+# one that would wait longer than CHECKER_WAIT_SECONDS for its turn is told
+# the checker is busy instead of holding a connection open.
+CHECKER_SLOTS = 1
+CHECKER_WAIT_SECONDS = 20.0
+_checker_slots = asyncio.Semaphore(CHECKER_SLOTS)
+
+
 async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None) -> dict:
-    result = await run_in_threadpool(script_checker.check, files, all_names=all_names, resource_name=resource_name)
+    try:
+        await asyncio.wait_for(_checker_slots.acquire(), CHECKER_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=503, headers={"Retry-After": "60"}, detail={
+            "error": "busy", "message": "The checker is busy right now — try again in a minute."})
+    try:
+        # The thread is waited for even if the request is cancelled, so the
+        # slot is free only when the check has really ended.
+        result = await run_in_threadpool(script_checker.check, files, all_names=all_names,
+                                         resource_name=resource_name)
+    finally:
+        _checker_slots.release()
     keys = {"checks": 1, f"checks:{mode}": 1}
     for rule in {f["rule"] for f in result["findings"]}:
         keys[f"rule:{rule}"] = 1
@@ -5829,7 +6060,7 @@ async def checker_check_zip(file: UploadFile = File(...), db: Session = Depends(
     resource's name."""
     data = await file.read()
     try:
-        extracted = extract_zip(data, script_checker.ZIP_LIMITS)
+        extracted = await run_in_threadpool(extract_zip, data, script_checker.ZIP_LIMITS)
     except ZipExtractionError as e:
         _checker_refused(e)
     return await _run_check(db, "zip", extracted.files, all_names=extracted.names,
@@ -5993,9 +6224,7 @@ def _require_admin(
             {AdminSession.last_seen_at: now}, synchronize_session=False)
     request.state.admin_session = session
     if request.method == "GET":
-        query = request.scope.get("query_string", b"").decode("latin-1")
-        line = f"GET {_route_path(request)}" + (f"?{query}" if query else "")
-        _log_admin_action(db, request, current_user.id, "view", reason=line[:500])
+        _log_admin_action(db, request, current_user.id, "view", reason=_audit_request_line(request)[:500])
     db.commit()
     return current_user
 
@@ -6038,6 +6267,29 @@ class ToggleAdminRequest(BaseModel):
 
 class SurveySendRequest(BaseModel):
     user_ids: List[int] = Field(min_length=1, max_length=feedback_store.SURVEY_SEND_MAX)
+
+
+# The query parameters an audit "view" row keeps the value of: the admin
+# lists' own controls. Anything else — the search box (`q`) first of all —
+# is recorded as asked, never with what was typed: a search is an email, a
+# name or an id of someone, and the audit log is kept for good (until
+# 2026-11-18 the whole query string was stored, so the address of an account
+# that was deleted since stayed in every row that had searched for it).
+_AUDIT_QUERY_VALUES = frozenset({"days", "limit", "offset", "status", "kind", "type"})
+
+
+def _audit_request_line(request: Request) -> str:
+    """"GET /admin/generations?q=…&status=failed" — the page and its filters."""
+    line = f"GET {_route_path(request)}"
+    query = request.scope.get("query_string", b"").decode("latin-1")
+    if not query:
+        return line
+    parts = []
+    for name, value in parse_qsl(query, keep_blank_values=True)[:20]:
+        name = name[:40]
+        keep = name in _AUDIT_QUERY_VALUES and len(value) <= 40
+        parts.append(f"{name}={value if keep else '…'}")
+    return f"{line}?{'&'.join(parts)}"
 
 
 def _log_admin_action(
@@ -6417,10 +6669,11 @@ class AdminReasonRequest(BaseModel):
 
 
 async def _close_checkouts_of(db: Session, user_ids: "list[int]") -> None:
-    """Close the banned accounts' checkouts that could still be paid — a plan's
-    or a pack's, opened in the last day (Stripe's sessions last 24 hours) — so
-    nothing is bought after the ban that the account could neither use nor
-    cancel. Best effort, like admin_delete_user's: a failure is logged."""
+    """Close the accounts' checkouts that could still be paid — a plan's or a
+    pack's, opened in the last day (Stripe's sessions last 24 hours) — so
+    nothing is bought after a ban that the account could neither use nor
+    cancel, nor after a deletion for an account that no longer exists. Best
+    effort: a failure is logged."""
     since = datetime.utcnow() - timedelta(hours=24)
     sessions = [r[0] for r in db.query(Subscription.stripe_checkout_session_id).filter(
         Subscription.user_id.in_(user_ids), Subscription.status == "pending",
@@ -6432,7 +6685,7 @@ async def _close_checkouts_of(db: Session, user_ids: "list[int]") -> None:
         try:
             await run_in_threadpool(stripe_handler.expire_checkout, session_id)
         except Exception:
-            logger.exception("ban: could not close checkout %s", session_id)
+            logger.exception("could not close checkout %s", session_id)
 
 
 async def _end_plans_of(db: Session, user_ids: "list[int]") -> "tuple[list[int], list[int]]":
@@ -6683,11 +6936,17 @@ def _black_friday_summary(db: Session) -> dict:
     }
 
 
+def _typed_id(text: str) -> Optional[int]:
+    """A row id typed into an admin search box, or None: ASCII digits, few
+    enough to be an id. Never `str.isdigit`, which is true for '²' (int()
+    raises on it) and for other scripts' digits (int() reads them)."""
+    text = text.strip()
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 12 else None
+
+
 def _user_id_query(needle: str) -> Optional[int]:
     """'user:42' → 42 (the admin lists' way to search one account by id)."""
-    if needle.lower().startswith("user:") and needle[5:].strip().isdigit():
-        return int(needle[5:].strip())
-    return None
+    return _typed_id(needle[5:]) if needle.lower().startswith("user:") else None
 
 
 _GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix",
@@ -6742,12 +7001,14 @@ async def admin_generations(
         query = query.filter(Generation.output.isnot(None))
     needle = (q or "").strip()
     user_id = _user_id_query(needle)
-    if needle.startswith("#") and needle[1:].isdigit():
-        query = query.filter(Generation.id == int(needle[1:]))
+    row_id = _typed_id(needle[1:]) if needle.startswith("#") else None
+    either = _typed_id(needle)
+    if row_id is not None:
+        query = query.filter(Generation.id == row_id)
     elif user_id is not None:
         query = query.filter(Generation.user_id == user_id)
-    elif needle.isdigit():
-        query = query.filter(or_(Generation.id == int(needle), Generation.user_id == int(needle)))
+    elif either is not None:
+        query = query.filter(or_(Generation.id == either, Generation.user_id == either))
     elif needle:
         query = query.filter(User.email.icontains(needle, autoescape=True))
     rows = (query.order_by(Generation.created_at.desc(), Generation.id.desc())
@@ -7066,11 +7327,15 @@ async def admin_delete_user(
             logger.exception("could not cancel subscription %s of user %s", sub.stripe_subscription_id, user_id)
             raise HTTPException(status_code=502, detail="Couldn't cancel this user's Stripe subscription, "
                                                         "so nothing was deleted. Try again.")
-    # An open checkout could still be paid after the account is gone: close it.
-    for sub in db.query(Subscription).filter(Subscription.user_id == user_id,
-                                             Subscription.status == "pending",
-                                             Subscription.stripe_checkout_session_id.isnot(None)).all():
-        await run_in_threadpool(stripe_handler.expire_checkout, sub.stripe_checkout_session_id)
+    # An open checkout could still be paid after the account is gone: close
+    # it — a plan's or a pack's (a pack's stayed open until 2026-11-18, and
+    # paid then it charged a card for an account that no longer exists).
+    await _close_checkouts_of(db, [user_id])
+    # The Stripe Customer goes once the account is gone (below): its email and
+    # saved cards are the account's data; Stripe keeps the payments.
+    customers = {user.stripe_customer_id} | {
+        r[0] for r in db.query(Subscription.stripe_customer_id).filter(Subscription.user_id == user_id)}
+    customers.discard(None)
     # Their subscription rows go (a reused id must not inherit a plan); the paid
     # months stay as Purchase rows like every payment. A plan paid after this
     # anyway is cancelled and refunded by the webhook. Their leads go too.
@@ -7118,6 +7383,14 @@ async def admin_delete_user(
     db.commit()
     # Their Resend contact goes too (a no-op unless the contact sync is on).
     await resend_contacts.remove_contact(email)
+    # And their Stripe Customer, now that no plan is left on it. Best effort:
+    # the account is gone either way, and a failure is logged for the owner.
+    for customer_id in sorted(customers):
+        try:
+            await run_in_threadpool(stripe_handler.delete_customer, customer_id)
+        except Exception:
+            logger.exception("deleted user %s: could not delete Stripe customer %s — delete it in Stripe",
+                             user_id, customer_id)
     return {"ok": True}
 
 
@@ -7541,6 +7814,24 @@ async def admin_connection(request: Request, _: User = Depends(_require_admin)):
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────
 
+def dev_server_address(argv: "list[str]") -> "tuple[str, int]":
+    """Where `python3 main.py` listens: this machine only (127.0.0.1:8000)
+    unless --host / --port say otherwise. It listened on every interface
+    until 2026-11-18 — a development API, with its database and keys, open to
+    whatever network the laptop was on. `--host 0.0.0.0` is for the rare case
+    another device has to reach it (a phone on the same Wi-Fi). Production
+    starts uvicorn itself (render.yaml) and never runs this."""
+    import argparse
+    parser = argparse.ArgumentParser(description="Run the RP Forge backend for development.")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on (default: this machine only; 0.0.0.0 for every interface)")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+    return args.host, args.port
+
+
 if __name__ == "__main__":
+    import sys
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    _host, _port = dev_server_address(sys.argv[1:])
+    uvicorn.run("main:app", host=_host, port=_port, reload=True)

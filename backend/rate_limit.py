@@ -20,7 +20,7 @@ from typing import Dict, Tuple
 
 from fastapi import Depends, HTTPException, Request, status
 
-from security import client_ip
+from security import client_ip, network_key
 
 
 class RateLimiter:
@@ -122,6 +122,17 @@ lead_link_limiter = RateLimiter(_int_env("RL_LEAD_LINK_MAX", 30), _int_env("RL_L
 checker_limiter = RateLimiter(_int_env("RL_CHECKER_MAX", 30), _int_env("RL_CHECKER_WINDOW", 3600), "checker")
 
 
+def ip_key(request) -> str:
+    """What a per-IP limit counts a request under: its network
+    (security.network_key) — an IPv4 address itself, an IPv6 address's /64.
+    A home line or a phone is handed a whole /64 and can send every request
+    from another address in it; keyed on the address, each of those had a
+    budget of its own (2026-11-18). Every limiter here, the API ceiling in
+    main and the login lockout count by this; what is stored as a record of
+    who did something (the audit log, signup_ip, a strike) keeps the address."""
+    return f"ip:{network_key(client_ip(request)) or 'unknown'}"
+
+
 def _deny(retry_after: int, scope: str):
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -131,55 +142,55 @@ def _deny(retry_after: int, scope: str):
 
 
 def limit_login(request: Request) -> None:
-    ok, retry = login_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = login_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "login attempts")
 
 
 def limit_register(request: Request) -> None:
-    ok, retry = register_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = register_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "signups")
 
 
 def limit_forgot_password(request: Request) -> None:
-    ok, retry = forgot_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = forgot_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "password-reset requests")
 
 
 def limit_deploy_exchange(request: Request) -> None:
-    ok, retry = deploy_exchange_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = deploy_exchange_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "pairing attempts")
 
 
 def limit_deploy_companion(request: Request) -> None:
-    ok, retry = deploy_companion_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = deploy_companion_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "companion downloads")
 
 
 def limit_heartbeat(request: Request) -> None:
-    ok, retry = heartbeat_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = heartbeat_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "heartbeats")
 
 
 def limit_survey(request: Request) -> None:
-    ok, retry = survey_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = survey_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "survey requests")
 
 
 def limit_leads(request: Request) -> None:
-    ok, retry = lead_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = lead_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "email sign-ups")
 
 
 def limit_lead_links(request: Request) -> None:
-    ok, retry = lead_link_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = lead_link_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "email links")
 
@@ -187,7 +198,7 @@ def limit_lead_links(request: Request) -> None:
 def limit_checker(request: Request) -> None:
     """Looked up on the module at call time, so a test can swap the limiter."""
     limiter = sys.modules[__name__].checker_limiter
-    ok, retry = limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = limiter.check(ip_key(request))
     if not ok:
         minutes = max(1, -(-retry // 60))
         raise HTTPException(
@@ -200,7 +211,7 @@ def limit_checker(request: Request) -> None:
 
 
 def limit_admin_2fa(request: Request) -> None:
-    ok, retry = admin_2fa_limiter.check(f"ip:{client_ip(request)}")
+    ok, retry = admin_2fa_limiter.check(ip_key(request))
     if not ok:
         _deny(retry, "two-factor attempts")
 
@@ -231,7 +242,7 @@ def make_generation_limiter():
         ok, retry = generate_user_limiter.check(f"user:{current_user.id}")
         if not ok:
             _deny(retry, "generations")
-        ok, retry = generate_ip_limiter.check(f"ip:{client_ip(request)}")
+        ok, retry = generate_ip_limiter.check(ip_key(request))
         if not ok:
             _deny(retry, "generations from this network")
         return current_user
@@ -248,7 +259,7 @@ def make_image_upload_limiter():
         ok, retry = image_upload_user_limiter.check(f"user:{current_user.id}")
         if not ok:
             _deny(retry, "screenshot uploads")
-        ok, retry = image_upload_ip_limiter.check(f"ip:{client_ip(request)}")
+        ok, retry = image_upload_ip_limiter.check(ip_key(request))
         if not ok:
             _deny(retry, "screenshot uploads from this network")
         return current_user

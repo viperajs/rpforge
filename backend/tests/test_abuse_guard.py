@@ -336,8 +336,12 @@ class ConfigTest(unittest.TestCase):
             self.assertFalse(cfg.legacy_api_retired())
         with mock.patch.dict(os.environ, {"LEGACY_API": "", "RPFORGE_ENV": "development"}):
             self.assertFalse(cfg.legacy_api_retired())
+        # Unset: retired in production (2026-11-18 — they were on, and one of
+        # them answered for free), on everywhere else.
         with mock.patch.dict(os.environ, {"LEGACY_API": "", "RPFORGE_ENV": "production"}):
-            self.assertEqual(cfg.legacy_api_retired(), cfg.RETIRE_LEGACY_IN_PRODUCTION)
+            self.assertTrue(cfg.legacy_api_retired())
+        with mock.patch.dict(os.environ, {"LEGACY_API": "", "RPFORGE_ENV": "Production "}):
+            self.assertTrue(cfg.legacy_api_retired())
 
 
 class FrontendParityTest(unittest.TestCase):
@@ -967,6 +971,141 @@ class BudgetTest(GuardBase):
         rows = [(now - timedelta(hours=20), 0.2), (now - timedelta(hours=10), 0.2)]
         self.assertEqual(abuse_guard.frees_at(rows, 0.3), rows[0][0] + timedelta(hours=24))
         self.assertIsNone(abuse_guard.frees_at([], 0.0))
+
+
+class LegacyQuestionTest(GuardBase):
+    """/generate/script/chat where it stays on (development, LEGACY_API=on):
+    an answer that is no resource — a "question" — called the model like any
+    other. Until 2026-11-18 its hold was refunded and nothing was written: no
+    row, so nothing on the budgets and nothing in /admin/costs, and an account
+    that kept its one credit got answers of up to a whole output budget free."""
+
+    QUESTION = {"framework": "QBCore", "messages": [{"role": "user", "content": "What is the capital of France?"}]}
+
+    def ask(self, eur=0.12):
+        usage = usage_for(eur)
+        self.models["chat_script"].side_effect = None
+        self.models["chat_script"].return_value = {"type": "question", "text": "Paris.", "usage": usage,
+                                                   "model": SONNET}
+        return self.client.post("/generate/script/chat", json=self.QUESTION), usage
+
+    def rows(self):
+        self.db.expire_all()
+        return self.db.query(Generation).filter(Generation.user_id == self.uid).all()
+
+    def test_a_question_charges_nothing_and_is_on_record_with_what_it_cost(self):
+        r, usage = self.ask()
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual((body["type"], body["text"], body["credits_charged"]), ("question", "Paris.", 0))
+        self.assertEqual(self.credits(), 50)
+        self.assertEqual(self.db.query(CreditHold).filter(CreditHold.status == "held").count(), 0)
+        self.assertEqual([h.status for h in self.db.query(CreditHold).all()], ["released"])
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row.type, row.output, row.credits_charged, row.model), ("script", None, 0, SONNET))
+        self.assertEqual(json.loads(row.token_usage), usage)
+        self.assertTrue(row.failure.startswith("question:"), row.failure)
+        self.assertNotIn("Paris", row.failure)  # the answer itself is never stored
+
+    def test_questions_move_the_budget_of_an_account_that_never_paid(self):
+        now = abuse_guard.utcnow()
+        self.assertEqual(abuse_guard.spend(self.db, self.uid, now).free_eur, 0)
+        self.ask(eur=0.20)
+        sp = abuse_guard.spend(self.db, self.uid, abuse_guard.utcnow())
+        self.assertAlmostEqual(sp.free_eur, 0.20, places=2)
+        r, _ = self.ask(eur=0.20)           # 0.20 < the 0.30 budget: this one still runs
+        self.assertEqual(r.status_code, 200, r.text)
+        calls = self.models["chat_script"].await_count
+        r, _ = self.ask()                   # 0.40 spent: the budget stops the third
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (429, "free_budget"))
+        self.assertEqual(self.models["chat_script"].await_count, calls)
+        self.assertEqual(len(self.rows()), 2)
+        self.assertEqual(self.credits(), 50)
+
+    def test_questions_move_a_paying_accounts_refunded_budget(self):
+        pay(self.db, self.uid)
+        self.ask(eur=1.60)
+        self.ask(eur=1.60)
+        sp = abuse_guard.spend(self.db, self.uid, abuse_guard.utcnow())
+        self.assertAlmostEqual(sp.refunded_eur, 3.20, places=1)
+        self.assertEqual(sp.cancel_count, 0)   # a question is not a run someone left
+        r, _ = self.ask()
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (429, "refunded_budget"))
+
+    def test_a_question_is_a_failed_run_in_the_admins_numbers_with_its_cost(self):
+        # Chosen, not accidental: it is a run of a paid type that delivered no
+        # resource, so the overview counts it as failed and prices it there —
+        # the reason on its row says it was a question.
+        self.ask(eur=0.12)
+        facts = main._generation_facts(self.db, datetime.utcnow() - timedelta(days=1))
+        out = main.admin_metrics.overview([], facts, [], datetime.utcnow(), days=1)
+        self.assertEqual((out["reliability"]["attempts"], out["reliability"]["failed"]), (1, 1))
+        self.assertEqual([s["key"] for s in out["cost_split"]], ["failed"])
+        self.assertGreater(out["cost_split"][0]["cost_eur"], 0.1)
+
+
+class LegacyRetiredTest(GuardBase):
+    """Production has no legacy API unless LEGACY_API=on asks for it: the site
+    calls none of these, and each was a way to reach a model outside the chat."""
+
+    ROUTES = {
+        "gen_script": ("/generate/script", {"json": {"description": "a shop", "framework": "QBCore"}}),
+        "gen_script_stream": ("/generate/script/stream", {"json": {"description": "a shop", "framework": "QBCore"}}),
+        "gen_script_chat": ("/generate/script/chat", {"json": {
+            "framework": "QBCore", "messages": [{"role": "user", "content": "hi"}]}}),
+        "gen_expand_prompt": ("/generate/expand-prompt", {"json": {"idea": "a shop"}}),
+        "gen_convert": ("/generate/convert", {"json": {"code": "print(1)", "from_framework": "ESX",
+                                                        "to_framework": "QBCore"}}),
+        "gen_convert_stream": ("/convert/stream", {"json": {"code": "print(1)", "from_framework": "ESX",
+                                                             "to_framework": "QBCore"}}),
+        "gen_convert_zip": ("/generate/convert/zip", {
+            "files": {"file": ("r.zip", b"PK\x05\x06" + b"\0" * 18, "application/zip")},
+            "data": {"from_framework": "ESX", "to_framework": "QBCore"}}),
+    }
+
+    def production(self):
+        env = mock.patch.dict(os.environ, {"RPFORGE_ENV": "production"})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("LEGACY_API", None)
+
+    def test_the_list_is_every_route_behind_the_switch(self):
+        tree = ast.parse((ROOT / "backend" / "main.py").read_text())
+        gated = {node.name for node in ast.walk(tree)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name != "_legacy_gone"
+                 and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "_legacy_gone"
+                         for c in ast.walk(node))}
+        self.assertEqual(gated, set(self.ROUTES))
+        paths = {r.path: r.endpoint.__name__ for r in main.app.routes if hasattr(r, "endpoint")}
+        for name, (path, _) in self.ROUTES.items():
+            self.assertEqual(paths[path], name)
+
+    def test_every_legacy_route_answers_410_in_production(self):
+        self.assertTrue(cfg.RETIRE_LEGACY_IN_PRODUCTION)
+        self.production()
+        for name, (path, kwargs) in self.ROUTES.items():
+            with self.subTest(route=name):
+                r = self.client.post(path, **kwargs)
+                self.assertEqual(r.status_code, 410, r.text)
+                self.assertEqual(r.json()["detail"]["error"], "gone")
+                self.assertIn("Nothing was charged", r.json()["detail"]["message"])
+        self.assert_nothing_ran()
+        self.assertEqual(self.credits(), 50)
+        self.assertEqual(self.db.query(Generation).count(), 0)
+        self.assertEqual(self.db.query(ModelCall).count(), 0)
+
+    def test_the_chat_is_untouched_in_production(self):
+        self.production()
+        self.assertEqual(self.plan().status_code, 200)
+        self.assertEqual(self.build().status_code, 200)
+
+    def test_legacy_api_on_keeps_them_in_production(self):
+        self.production()
+        with mock.patch.dict(os.environ, {"LEGACY_API": "on"}):
+            r = self.client.post("/generate/script/stream", json={"description": "a shop", "framework": "QBCore"})
+        self.assertEqual(r.status_code, 200, r.text)
 
 
 class FailedBuildsNoStrikeTest(GuardBase):

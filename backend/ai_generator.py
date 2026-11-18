@@ -1078,6 +1078,17 @@ def _add_usage(total: dict, more: dict) -> dict:
 # run; every call made in that task is counted in it from the moment the API
 # accepted it.
 
+# A call that never reached its last event has no output count from the API
+# (message_start reports the input side and a token of output; the real count
+# comes with message_delta, at the end). Its output is estimated from what it
+# had streamed: this many characters a token — on the low side for code, so
+# the estimate leans high. The usage says how many of its output tokens are
+# that estimate, in ESTIMATED_OUTPUT_KEY (a count, so it adds up across a
+# run's calls like every other field; pricing reads the fields it knows).
+CHARS_PER_OUTPUT_TOKEN = 3
+ESTIMATED_OUTPUT_KEY = "estimated_output_tokens"
+
+
 class _Call:
     """One Claude call: the SDK stream while it runs, its final message once it ended."""
 
@@ -1087,14 +1098,39 @@ class _Call:
     def usage(self) -> dict:
         if self.resp is not None:
             return _usage_dict(self.resp.usage)
-        # Cut short (an error mid-stream, a cancelled task) or still running:
-        # what the API has reported — message_start's input and cache tokens.
-        # Its output count only arrives with the last event, so the output a
-        # cut-short call wrote is missing here. Nothing before message_start.
+        # Cut short (an error mid-stream, a cancelled task, a client that left
+        # before the commit point) or still running. Nothing before message_start.
         try:
-            return _usage_dict(self.stream.current_message_snapshot.usage)
+            snapshot = self.stream.current_message_snapshot
+            usage = _usage_dict(snapshot.usage)
         except (AssertionError, AttributeError):
             return {}
+        # The call was still billed for what it wrote. Until 2026-11-18 only
+        # message_start's counts were recorded, so a draft read nearly whole
+        # and left before the commit point cost nothing on the abuse guard's
+        # budgets or in /admin/costs. Once the API's last event is in, the
+        # snapshot holds the real count and nothing is added.
+        if getattr(snapshot, "stop_reason", None) is None:
+            estimate = -(-self._streamed_chars(snapshot) // CHARS_PER_OUTPUT_TOKEN)
+            if estimate:
+                usage["output_tokens"] += estimate
+                usage[ESTIMATED_OUTPUT_KEY] = estimate
+        return usage
+
+    @staticmethod
+    def _streamed_chars(snapshot) -> int:
+        """The characters the call has written so far — the SDK's own running
+        record of it: the snapshot grows with every text and thinking delta,
+        whoever reads the stream (text_stream, or get_final_message alone).
+        A floor for thinking: where the API only summarises it, the summary is
+        what arrives, and the whole of it is billed."""
+        chars = 0
+        for block in getattr(snapshot, "content", None) or ():
+            for part in ("text", "thinking"):
+                value = getattr(block, part, None)
+                if isinstance(value, str):
+                    chars += len(value)
+        return chars
 
     def stop_reason(self) -> str:
         return (self.resp.stop_reason or "none") if self.resp is not None else "interrupted"

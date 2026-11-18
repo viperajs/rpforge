@@ -70,6 +70,17 @@ services:
       # admin turns 2FA on (see backend/.env.example).
       - key: ADMIN_MFA_KEY
         generateValue: true
+      # The interactive API reference (/docs, /redoc, /openapi.json) lists every
+      # route and schema of the backend: off in production. The health check
+      # above is /health, which needs none of it.
+      - key: API_DOCS
+        value: "0"
+      # The API-only endpoints the site no longer calls (/generate/script*,
+      # /generate/convert*, /convert/stream, /generate/expand-prompt) answer
+      # 410. Also the code's own default in production since 2026-11-18; said
+      # here so it never depends on RPFORGE_ENV being spelled right.
+      - key: LEGACY_API
+        value: "off"
       # --- secrets: pasted on first apply -------------------------------------
       - key: ANTHROPIC_API_KEY
         sync: false

@@ -376,6 +376,85 @@ class SingleUseTokenTest(unittest.TestCase):
         self.assertEqual(self.bearer(create_access_token({"sub": self.uid})), 200)
 
 
+class OptionalUserTest(unittest.TestCase):
+    """auth.optional_user_id: who a signed-out-friendly endpoint (the visit
+    heartbeat, the pricing-view ping) takes a request to be from. It trusted
+    any validly signed access token — one for a deleted account, one from
+    before a password reset, a banned account's — which get_current_user
+    refuses (2026-11-18)."""
+
+    def setUp(self):
+        self.client, self.Session, self.main = _client_and_session()
+        from rate_limit import heartbeat_limiter, api_limiter
+        heartbeat_limiter.reset()
+        api_limiter.reset()
+        self.db = self.Session()
+        self.user = User(email="visitor@gmail.com", password_hash="x", credits=0, email_verified=True, token_version=2)
+        self.db.add(self.user)
+        self.db.commit()
+        self.uid = self.user.id
+
+    def tearDown(self):
+        self.db.close()
+        self.main.app.dependency_overrides.clear()
+
+    def who(self, token):
+        import auth
+        return auth.optional_user_id(f"Bearer {token}" if token is not None else None, self.db)
+
+    def test_a_live_token_names_its_account(self):
+        import auth
+        self.assertEqual(self.who(auth.access_token_for(self.user)), self.uid)
+        self.assertEqual(auth.optional_user_id("bearer " + auth.access_token_for(self.user), self.db), self.uid)
+
+    def test_what_get_current_user_refuses_is_nobody(self):
+        import auth
+        live = auth.access_token_for(self.user)
+        cases = {
+            "an account that does not exist": auth.create_access_token({"sub": self.uid + 500}),
+            "a token from before a password reset": auth.create_access_token({"sub": self.uid, "tv": 1}),
+            "a token with no version on an account that has one": auth.create_access_token({"sub": self.uid}),
+            "a verification link": auth.create_email_token(self.uid),
+            "a reset link": auth.create_password_reset_token(self.uid),
+            "a version that is not a number": auth.create_access_token({"sub": self.uid, "tv": "two"}),
+            "no subject": auth.jwt.encode({"tv": 2}, auth.JWT_SECRET, algorithm=auth.ALGORITHM),
+            "a subject that is not an id": auth.jwt.encode({"sub": "me", "tv": 2}, auth.JWT_SECRET, algorithm=auth.ALGORITHM),
+            "garbage": "not.a.token",
+        }
+        for label, token in cases.items():
+            self.assertIsNone(self.who(token), label)
+            self.assertEqual(self.client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code, 401, label)
+        self.assertIsNone(self.who(None))
+        self.assertIsNone(auth.optional_user_id("Basic abc", self.db))
+        # A banned account's own live token.
+        from datetime import datetime
+        self.user.banned_at = datetime.utcnow()
+        self.db.commit()
+        self.assertIsNone(self.who(live))
+        self.assertEqual(self.client.get("/auth/me", headers={"Authorization": f"Bearer {live}"}).status_code, 403)
+
+    def test_a_dead_token_links_no_visit_and_marks_no_lead(self):
+        import auth
+        from models import Lead, SiteSession
+        self.db.add(Lead(email="visitor@gmail.com", status="subscribed", user_id=self.uid))
+        self.db.commit()
+        dead = auth.create_access_token({"sub": self.uid, "tv": 1})     # reset since
+        headers = {"Authorization": f"Bearer {dead}"}
+        r = self.client.post("/analytics/heartbeat", json={"session_id": "s" * 24, "path": "/pricing"}, headers=headers)
+        self.assertEqual(r.status_code, 204, r.text)
+        self.assertEqual(self.client.post("/leads/seen-pricing", json={}, headers=headers).status_code, 204)
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(SiteSession).one().user_id)
+        self.assertIsNone(self.db.query(Lead).one().viewed_pricing_at)
+        # The account's live token does both.
+        live = {"Authorization": f"Bearer {auth.access_token_for(self.user)}"}
+        self.client.post("/analytics/heartbeat", json={"session_id": "s" * 24, "path": "/pricing"}, headers=live)
+        self.client.post("/leads/seen-pricing", json={}, headers=live)
+        self.db.expire_all()
+        self.assertEqual(self.db.query(SiteSession).one().user_id, self.uid)
+        self.assertIsNotNone(self.db.query(Lead).one().viewed_pricing_at)
+
+
 class AdminAuditTest(unittest.TestCase):
     def setUp(self):
         self.client, self.Session, self.main = _client_and_session()

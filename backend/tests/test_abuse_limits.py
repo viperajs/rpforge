@@ -294,6 +294,127 @@ class ApiRateLimitTest(_ApiCase):
         self.assertEqual(self.get("/credits/packs").status_code, 200)
 
 
+class Ipv6NetworkTest(_ApiCase):
+    """A home line or a phone is handed a whole IPv6 /64 and can send every
+    request from another address in it. Limits keyed on the address gave each
+    of those a budget of its own (security review 2026-11-18): the limiters,
+    the login lockout and the abuse guard count a /64 as one network now
+    (security.network_key, as the signup rules already did). What is stored
+    as a record of who did something stays the whole address."""
+
+    NET = "2001:db8:aa:1"          # one /64
+    OTHER = "2001:db8:aa:2"        # another
+
+    def addr(self, n, net=None):
+        return f"{net or self.NET}::{n:x}"
+
+    def test_the_key_of_a_request(self):
+        key = lambda ip: rate_limit.ip_key(fake_request({"CF-Connecting-IP": ip}))   # noqa: E731
+        self.assertEqual(key(self.addr(1)), key(self.addr(0xffff)))
+        self.assertEqual(key(self.NET + ":dead:beef:1:2"), key(self.addr(1)))
+        self.assertNotEqual(key(self.addr(1)), key(self.addr(1, self.OTHER)))
+        self.assertEqual(key("203.0.113.7"), "ip:203.0.113.7")                        # an IPv4 address is itself
+        self.assertEqual(key("::ffff:203.0.113.7"), key("203.0.113.7"))
+        self.assertNotEqual(key("203.0.113.7"), key("203.0.113.8"))
+        self.assertEqual(rate_limit.ip_key(SimpleNamespace(headers={}, client=None)), "ip:unknown")
+
+    def test_every_per_ip_limiter_is_keyed_on_the_network(self):
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(rate_limit))
+        raw = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "client_ip"]
+        home = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "ip_key")
+        self.assertTrue(all(home.lineno <= line <= home.end_lineno for line in raw),
+                        f"rate_limit.py reads client_ip outside ip_key (lines {raw}): key limits with ip_key(request)")
+        # Each one, driven: its limit is reached across addresses of one /64.
+        deps = {
+            "login": rate_limit.limit_login, "register": rate_limit.limit_register,
+            "forgot": rate_limit.limit_forgot_password, "deploy_exchange": rate_limit.limit_deploy_exchange,
+            "deploy_companion": rate_limit.limit_deploy_companion, "heartbeat": rate_limit.limit_heartbeat,
+            "survey": rate_limit.limit_survey, "leads": rate_limit.limit_leads,
+            "lead_links": rate_limit.limit_lead_links, "checker": rate_limit.limit_checker,
+            "admin_2fa": rate_limit.limit_admin_2fa,
+        }
+        limiters = {"login": "login_limiter", "register": "register_limiter", "forgot": "forgot_limiter",
+                    "deploy_exchange": "deploy_exchange_limiter", "deploy_companion": "deploy_companion_limiter",
+                    "heartbeat": "heartbeat_limiter", "survey": "survey_limiter", "leads": "lead_limiter",
+                    "lead_links": "lead_link_limiter", "checker": "checker_limiter", "admin_2fa": "admin_2fa_limiter"}
+        for name, dep in deps.items():
+            with self.subTest(limiter=name):
+                limiter = getattr(rate_limit, limiters[name])
+                limiter.reset()
+                for i in range(limiter.limit):
+                    dep(fake_request({"CF-Connecting-IP": self.addr(i + 1)}))
+                with self.assertRaises(main.HTTPException) as refused:
+                    dep(fake_request({"CF-Connecting-IP": self.addr(0xabcd)}))
+                self.assertEqual(refused.exception.status_code, 429)
+                dep(fake_request({"CF-Connecting-IP": self.addr(1, self.OTHER)}))    # another network: its own budget
+                limiter.reset()
+        user = self.user("gen@gmail.com", credits=5)
+        for make, limiter in ((rate_limit.make_generation_limiter, rate_limit.generate_ip_limiter),
+                              (rate_limit.make_image_upload_limiter, rate_limit.image_upload_ip_limiter)):
+            dep = make()
+            limiter.reset()
+            for i in range(limiter.limit):
+                # a user of its own each time: only the network's count can refuse
+                dep(fake_request({"CF-Connecting-IP": self.addr(i + 1)}), SimpleNamespace(id=10_000 + i))
+            with self.assertRaises(main.HTTPException):
+                dep(fake_request({"CF-Connecting-IP": self.addr(0xabcd)}), SimpleNamespace(id=99_999))
+            limiter.reset()
+        self.assertIsNotNone(user)
+
+    def test_the_api_ceiling(self):
+        real = rate_limit.api_limiter
+        rate_limit.api_limiter = RateLimiter(3, 60, "api")
+        try:
+            get = lambda ip: self.client.get("/credits/packs", headers={"CF-Connecting-IP": ip}).status_code   # noqa: E731
+            self.assertEqual([get(self.addr(i)) for i in (1, 2, 3)], [200, 200, 200])
+            self.assertEqual(get(self.addr(4)), 429)                    # a fresh address, the same network
+            self.assertEqual(get(self.addr(1, self.OTHER)), 200)
+        finally:
+            rate_limit.api_limiter = real
+
+    def test_the_login_lockout(self):
+        self.user("player@gmail.com")
+        login = lambda ip, pw: self.client.post("/auth/login", json={"email": "player@gmail.com", "password": pw},   # noqa: E731
+                                                headers={"CF-Connecting-IP": ip})
+        for i in range(5):
+            self.assertEqual(login(self.addr(i + 1), "nope-nope-1").status_code, 401)
+        r = login(self.addr(0x99), PASSWORD)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (429, "locked"))
+        self.assertEqual(login(self.addr(1, self.OTHER), PASSWORD).status_code, 200)
+        # The failure rows keep the address they came from; only the lock's subject is the network.
+        rows = self.db.query(AuthFailure).filter_by(kind="login_ip").all()
+        self.assertEqual(sorted(r.ip for r in rows)[:2], sorted(self.addr(i + 1) for i in range(5))[:2])
+        self.assertEqual({r.subject for r in rows}, {lockout.login_subject("player@gmail.com", self.addr(77))})
+
+    def test_the_abuse_guards_network_window_and_what_it_stores(self):
+        import abuse_config
+        import abuse_guard
+        from models import AbuseStrike, ModelCall
+        limit = abuse_config.RL_MODEL_MAX.value
+        users = [self.user(f"u{i}@gmail.com") for i in range(limit + 2)]
+        for i in range(limit):
+            adm = abuse_guard.Admission(self.db, fake_request({"CF-Connecting-IP": self.addr(i + 1)}), users[i])
+            adm.admit("test", "free")
+            adm.finish("ok")
+        with self.assertRaises(main.HTTPException) as refused:
+            abuse_guard.Admission(self.db, fake_request({"CF-Connecting-IP": self.addr(0x500)}), users[limit]).admit("test", "free")
+        self.assertEqual((refused.exception.status_code, refused.exception.detail["error"]), (429, "rate_limited"))
+        self.assertIn("network", refused.exception.detail["message"])
+        other = abuse_guard.Admission(self.db, fake_request({"CF-Connecting-IP": self.addr(1, self.OTHER)}), users[limit + 1])
+        other.admit("test", "free")
+        other.finish("ok")
+        # The rate record holds the network it is counted by …
+        self.assertEqual({c.ip for c in self.db.query(ModelCall).filter(ModelCall.user_id == users[0].id)},
+                         {security.network_key(self.addr(1))})
+        # … a strike, which is evidence, the address itself.
+        adm = abuse_guard.Admission(self.db, fake_request({"CF-Connecting-IP": self.addr(0x42)}), users[0])
+        with self.assertRaises(main.HTTPException):
+            adm.check_inputs("test", {"message": 3 * abuse_config.CAP_MESSAGE_CHARS.value})
+        self.assertEqual([s.ip for s in self.db.query(AbuseStrike).all()], [self.addr(0x42)])
+
+
 class GenerationRouteLimitTest(_ApiCase):
     """plan, build, convert and the direct generate/convert endpoints all share
     the per-user generation limit, checked before any credit is held."""

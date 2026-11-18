@@ -36,7 +36,7 @@ from auth import get_current_user
 import ai_generator
 import main
 from stream_client import (FIRST_DRAFT, FULL_TEXT, FINAL_USAGE, START_USAGE, FakeAnthropic, FakeMessageStream,
-                           Pipeline, asgi_post, leave, settle, sse_events, text_of)
+                           Pipeline, asgi_post, cut_short, leave, settle, sse_events, text_of)
 
 
 def make_session():
@@ -875,10 +875,37 @@ class SpendRecordedTest(unittest.TestCase):
         self.assertEqual(len(runs), 2)
         self.assertEqual(self.recorded(), doubled(FINAL_USAGE))
 
-    def test_a_call_cut_short_records_what_the_api_reported(self):
+    def test_a_call_cut_short_records_what_the_api_reported_and_what_it_had_written(self):
+        # The API reports a call's output count with its last event only. One
+        # that never got there had its output priced at nothing; it is
+        # estimated from what was streamed, and the usage says how much of it.
         client = FakeAnthropic(FakeMessageStream(RESOURCE, error=RuntimeError("overloaded mid-stream")))
         self.run_stream(client, self.build)
-        self.assertEqual(self.recorded(), START_USAGE)
+        usage = self.recorded()
+        self.assertEqual(usage, cut_short(RESOURCE))
+        self.assertEqual(usage["estimated_output_tokens"], -(-len(RESOURCE[0] + RESOURCE[1]) // 3))
+        self.assertEqual(usage["output_tokens"], START_USAGE["output_tokens"] + usage["estimated_output_tokens"])
+
+    def test_a_finished_call_is_exact_and_carries_no_estimate(self):
+        client = FakeAnthropic(FakeMessageStream(RESOURCE))
+        events = parse_sse("".join(self.run_stream(client, self.build)))
+        self.assertEqual(events[-1]["type"], "done")
+        usage = json.loads(self.db.query(Generation).one().token_usage)
+        self.assertEqual(usage, FINAL_USAGE)
+        self.assertNotIn("estimated_output_tokens", usage)
+
+    def test_a_call_whose_last_event_arrived_is_never_estimated_on_top(self):
+        # Cancelled between the API's last event and our reading of the final
+        # message: the snapshot already holds the real output count.
+        stream = FakeMessageStream(RESOURCE)
+        stream.current_message_snapshot = mock.Mock(
+            usage=mock.Mock(**FINAL_USAGE), stop_reason="end_turn",
+            content=[mock.Mock(type="text", text="x" * 9000, thinking=None)])
+        self.assertEqual(ai_generator._Call(stream).usage(), FINAL_USAGE)
+
+    def test_nothing_is_estimated_before_the_call_wrote_anything(self):
+        self.assertEqual(ai_generator._Call(FakeMessageStream(RESOURCE)).usage(), START_USAGE)
+        self.assertEqual(ai_generator._Call(mock.Mock(spec=[])).usage(), {})   # not even message_start
 
     def test_a_retry_cut_short_is_counted_in_the_refused_build(self):
         client = FakeAnthropic(FakeMessageStream(NO_MANIFEST),
@@ -894,7 +921,49 @@ class SpendRecordedTest(unittest.TestCase):
                 client = FakeAnthropic(FakeMessageStream(RESOURCE, pause=pause))
                 self.run_stream(client, self.build, until=lambda r: text_of(r) != "", how=how, pause=pause)
                 self.assertEqual(self.aborted, [True])
-                self.assertEqual(self.recorded(), START_USAGE)
+                self.assertEqual(self.recorded(), cut_short(RESOURCE))
+
+    def test_a_build_left_before_the_commit_point_is_priced_with_the_output_it_streamed(self):
+        # Security review 2026-11-18, finding 3: a client can read nearly a
+        # whole first draft and leave before the commit point — refunded, and
+        # until now recorded with message_start's input tokens only, so the
+        # draft's output cost nothing on the abuse guard's budgets, in
+        # /admin/costs or in /admin/profit. Thinking is output too.
+        import abuse_guard
+        import admin_metrics
+        from model_tiers import PRICING, usage_cost_usd
+        draft = ["=== fxmanifest.lua ===\n", "local x = 1\n" * 5000, "=== client.lua ===\n", "print('hi')\n"]
+        thinking = "weighing the request " * 400
+        pause = asyncio.Event()
+        client = FakeAnthropic(FakeMessageStream(draft, pause=pause, thinking=thinking))
+        self.run_stream(client, self.build, until=lambda r: text_of(r) != "", pause=pause)
+        usage = self.recorded()
+        estimate = -(-(len(thinking) + len(draft[0]) + len(draft[1])) // 3)
+        self.assertEqual(usage, cut_short(draft, thinking))
+        self.assertEqual(usage["estimated_output_tokens"], estimate)
+        self.assertGreater(estimate, 20_000)
+
+        gen = self.db.query(Generation).one()
+        self.assertTrue(gen.failure.startswith("cancelled"))
+        priced = usage_cost_usd(STANDARD, usage)
+        unseen = usage_cost_usd(STANDARD, START_USAGE)   # what the row was priced at before
+        self.assertAlmostEqual(priced - unseen, estimate * PRICING[STANDARD]["output"] / 1_000_000, places=9)
+
+        # The guard's budgets for the account move by that price.
+        sp = abuse_guard.spend(self.db, self.user_id, abuse_guard.utcnow())
+        self.assertAlmostEqual(sp.free_eur, priced * abuse_guard.USD_TO_EUR, places=9)
+        self.assertAlmostEqual(sp.refunded_eur, priced * abuse_guard.USD_TO_EUR, places=9)
+        self.assertEqual(sp.cancel_count, 1)
+        self.assertGreater(sp.free_eur - unseen * abuse_guard.USD_TO_EUR, 0.15,
+                           "the draft's output is most of what the run cost")
+
+        # And so do the admin's cost table and overview.
+        row, = admin_metrics.cost_table([(gen.id, gen.type, gen.model, usage, 0, True, 0)], 0.36)
+        self.assertAlmostEqual(row["usd_cost"], priced, places=4)
+        self.assertEqual(row["output_tokens"], usage["output_tokens"])
+        fact, = main._generation_facts(self.db, gen.created_at)
+        out = admin_metrics.overview([], [fact], [], abuse_guard.utcnow(), days=1)
+        self.assertAlmostEqual(out["periods"][0]["api_cost_eur"], priced * admin_metrics.USD_TO_EUR, places=3)
 
     def test_a_run_stopped_at_the_run_ceiling_records_what_was_spent(self):
         # main.RUN_MAX_SECONDS stops a run that goes on too long: its model
@@ -909,7 +978,7 @@ class SpendRecordedTest(unittest.TestCase):
         with mock.patch.object(main, "RUN_MAX_SECONDS", 0.05), self.assertLogs("rpforge", "INFO") as logs:
             events = parse_sse("".join(self.run_stream(client, slow_build)))
         self.assertEqual(events[-1]["type"], "error")
-        self.assertEqual(self.recorded(), START_USAGE)
+        self.assertEqual(self.recorded(), cut_short(RESOURCE))
         self.assertEqual(self.aborted, [], "a failure the user is told about, not a cancelled run")
         billed = [line for line in logs.output if "generation.billed" in line]
         self.assertEqual(len(billed), 1)
@@ -925,6 +994,108 @@ class SpendRecordedTest(unittest.TestCase):
         self.assertEqual(len(billed), 1)
         self.assertIn("stop_reason=end_turn,interrupted", billed[0])
         self.assertIn("cache_write=10000", billed[0])
+
+
+def _sse_bytes(event: dict) -> bytes:
+    return f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+
+
+class SdkSnapshotTest(unittest.TestCase):
+    """The estimate reads the SDK's own running record of a call — its
+    current_message_snapshot, which grows with every text and thinking delta.
+    This drives the real `anthropic` client over a transport that answers
+    from memory (no network), so an SDK that stops keeping that record fails
+    here, not silently in production."""
+
+    THINKING = "the user wants a shop; " * 30
+    TEXT = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\n", "game 'gta5'\n"]
+    START = {"input_tokens": 1200, "output_tokens": 1, "cache_read_input_tokens": 30000,
+             "cache_creation_input_tokens": 5000}
+
+    def events(self, finish):
+        message = {"id": "msg_1", "type": "message", "role": "assistant", "model": STANDARD, "content": [],
+                   "stop_reason": None, "stop_sequence": None, "usage": self.START}
+        yield {"type": "message_start", "message": message}
+        yield {"type": "content_block_start", "index": 0,
+               "content_block": {"type": "thinking", "thinking": "", "signature": ""}}
+        yield {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": self.THINKING}}
+        yield {"type": "content_block_stop", "index": 0}
+        yield {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}
+        for text in self.TEXT:
+            yield {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": text}}
+        if finish:
+            yield {"type": "content_block_stop", "index": 1}
+            yield {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                   "usage": {"output_tokens": 6000}}
+            yield {"type": "message_stop"}
+
+    def client(self, finish):
+        import anthropic
+        import httpx2 as httpx   # the SDK's own HTTP library
+        test = self
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for event in test.events(finish):
+                    yield _sse_bytes(event)
+                    await asyncio.sleep(0)
+                if not finish:
+                    await asyncio.Event().wait()   # the model is still writing
+
+        def answer(request):
+            test.assertEqual(request.url.path, "/v1/messages")
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Body())
+
+        return anthropic.AsyncAnthropic(api_key="sk-ant-test", max_retries=0,
+                                        http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+
+    def run_call(self, finish, read):
+        """One call through `read(spend, written)` — a coroutine that returns
+        when it has what it needs, the call then being cancelled if it is
+        still running. Returns the Spend."""
+        async def scenario():
+            spend = ai_generator.track_spend()
+            task = asyncio.ensure_future(read())
+            for _ in range(2000):
+                if task.done() or self.written(spend) >= len("".join(self.TEXT)):
+                    break
+                await asyncio.sleep(0.001)
+            if not finish:
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return spend
+
+        with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=self.client(finish)):
+            return asyncio.run(scenario())
+
+    @staticmethod
+    def written(spend):
+        try:
+            blocks = spend.calls[0].stream.current_message_snapshot.content
+        except (IndexError, AssertionError, AttributeError):
+            return 0
+        return sum(len(getattr(b, "text", "") or "") for b in blocks)
+
+    async def streamed(self):
+        async for _ in ai_generator._claude_stream([{"role": "user", "content": "a shop"}], model=STANDARD):
+            pass
+
+    async def completed(self):
+        await ai_generator._claude_complete([{"role": "user", "content": "a shop"}], model=STANDARD)
+
+    def test_a_cancelled_stream_is_estimated_from_its_text_and_its_thinking(self):
+        for read in (self.streamed, self.completed):   # the build's stream, and a call nobody reads delta by delta
+            with self.subTest(read=read.__name__):
+                spend = self.run_call(False, read)
+                estimate = -(-(len(self.THINKING) + len("".join(self.TEXT))) // 3)
+                self.assertEqual(spend.usage(), {**self.START, "output_tokens": 1 + estimate,
+                                                 "estimated_output_tokens": estimate})
+                self.assertEqual(spend.stop_reason(), "interrupted")
+
+    def test_a_call_that_ended_is_what_the_api_counted(self):
+        spend = self.run_call(True, self.streamed)
+        self.assertEqual(spend.usage(), {**self.START, "output_tokens": 6000})
+        self.assertEqual(spend.stop_reason(), "end_turn")
 
 
 class FailureRecordedTest(unittest.TestCase):

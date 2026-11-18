@@ -155,8 +155,11 @@ ABUSE_ALERT_EMAILS = Setting("ABUSE_ALERT_EMAILS", "", kind=str, doc="Who gets t
 # "off" answers 410. Unset: RETIRE_LEGACY_IN_PRODUCTION decides where
 # RPFORGE_ENV is "production"; everywhere else they stay on.
 LEGACY_API = Setting("LEGACY_API", "", kind=str, doc="Legacy API endpoints: on | off")
-# Set from the usage report (backend/tools/abuse_usage_report.py, section 8).
-RETIRE_LEGACY_IN_PRODUCTION = False
+# Retired in production since 2026-11-18 (security review, finding 2): the
+# site calls none of them, and /generate/script/chat answered a "question"
+# with its hold refunded and nothing on record — a free model call.
+# LEGACY_API=on brings them back.
+RETIRE_LEGACY_IN_PRODUCTION = True
 
 ALL = [v for v in list(globals().values()) if isinstance(v, Setting)]
 

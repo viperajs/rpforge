@@ -39,6 +39,10 @@ parser.add_argument("--device",    default="auto",
     help="Device for inference")
 parser.add_argument("--port",      type=int, default=8001,
     help="Port to serve on")
+parser.add_argument("--host",      default="127.0.0.1",
+    help="Address to listen on. This machine only by default: the server has no "
+         "login and answers any origin. Use 0.0.0.0 only when the backend runs "
+         "on another machine.")
 args = parser.parse_args()
 
 # ─── System prompts ───────────────────────────────────────────────────────────
@@ -864,6 +868,6 @@ if __name__ == "__main__":
     print(f"  RP Forge Local AI Server")
     print(f"  Model  : {args.model}")
     print(f"  Backend: {'Ollama' if args.ollama else 'HuggingFace'}")
-    print(f"  Port   : {args.port}")
+    print(f"  Listen : {args.host}:{args.port}")
     print(f"{'='*60}\n")
-    uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="info")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")

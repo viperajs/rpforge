@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { emailLink, forgetLeadKey, isEmail, LEAD_CONSENT_TEXT, LEAD_KEY_STORAGE, leadThanks, readLeadKey, saveLeadKey } from '../src/lib/leads.ts';
+import { actsOnLoad, emailLink, firstView, forgetLeadKey, isEmail, LEAD_CONSENT_TEXT, LEAD_KEY_STORAGE, leadThanks, readLeadKey, saveLeadKey } from '../src/lib/leads.ts';
 
 const LEADS_PY = readFileSync(new URL('../../backend/leads.py', import.meta.url), 'utf8');
 const FORM = readFileSync(new URL('../src/components/LeadCapture.tsx', import.meta.url), 'utf8');
@@ -57,4 +57,29 @@ test('the thanks says what happens next, and nothing is emailed without the box'
   assert.match(leadThanks(false), /won't email you/);
   assert.equal(isEmail(' a@b.co '), true);
   assert.equal(isEmail('a@b'), false);
+});
+
+test('a confirmation link subscribes on a button press, never by being opened', () => {
+  // A mail scanner that opens a link and runs its page had confirmed the
+  // subscription for whoever typed the address (2026-11-18). Unsubscribing
+  // must stay one step: both of its links act when the page loads.
+  assert.equal(actsOnLoad('confirm'), false);
+  assert.equal(actsOnLoad('unsubscribe'), true);
+  assert.equal(actsOnLoad('stop'), true);
+  assert.equal(firstView({ action: 'confirm', token: '1.abc' }), 'ask');
+  assert.equal(firstView({ action: 'unsubscribe', token: '1.abc' }), 'working');
+  assert.equal(firstView({ action: 'stop', token: '1.abc' }), 'working');
+  assert.equal(firstView(null), 'invalid');
+
+  const page = readFileSync(new URL('../src/pages/EmailUpdates.tsx', import.meta.url), 'utf8');
+  // The effect that runs on load starts nothing for a confirmation link …
+  const onLoad = page.slice(page.indexOf('// on load'), page.indexOf('// on the button'));
+  assert.ok(onLoad.includes('actsOnLoad(link.action)'), 'the load effect asks actsOnLoad');
+  assert.ok(!onLoad.includes('confirmLead'), 'confirmLead is not called from the load effect');
+  // … and the only call of confirmLead is in the button's handler.
+  assert.equal(page.split('confirmLead(').length - 1, 1);
+  const onButton = page.slice(page.indexOf('// on the button'));
+  assert.ok(onButton.includes('confirmLead(link.token)'));
+  assert.match(page, /<button[^>]*onClick=\{confirm\}/);
+  assert.ok(page.includes("view === 'ask'"));
 });

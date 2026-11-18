@@ -9,7 +9,7 @@
     point at a different backend:
 
         set rpforge_api_url "https://api.your-rpforge-host.com"   # override only if needed
-        set rpforge_deploy_token "..."                            # from /rpforge_pair (or paste after pairing)
+        set rpforge_deploy_token "..."                            # optional: the text of .rpforge_token after pairing
         set rpforge_poll_interval 30                              # seconds between polls (min 10)
 
     The deploy token can also be obtained at runtime with the console command

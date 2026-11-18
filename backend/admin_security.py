@@ -91,7 +91,9 @@ def verify_totp(secret_b32: str, code: Optional[str], now: float, last_step: Opt
     """The step `code` matches within ±WINDOW of `now`, or None. A step at or
     before `last_step` (already used) never matches, so a code can't be replayed."""
     typed = "".join((code or "").split())
-    if len(typed) != DIGITS or not typed.isdigit():
+    # ASCII digits only: '²'.isdigit() is true, and compare_digest refuses a
+    # string with a non-ASCII character (a 500 where a wrong code belongs).
+    if len(typed) != DIGITS or not (typed.isascii() and typed.isdecimal()):
         return None
     current = int(now // PERIOD)
     matched = None
