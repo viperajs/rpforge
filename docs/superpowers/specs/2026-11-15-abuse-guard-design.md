@@ -206,6 +206,11 @@ admins used them, they answer 410 in production (`RPFORGE_ENV` not `development`
 of being guarded; otherwise they are guarded like the chat. Until the report has been run they stay
 guarded (`RETIRE_LEGACY_IN_PRODUCTION = False`); `LEGACY_API=off` retires them at once.
 
+**2026-11-18:** retired in production (`RETIRE_LEGACY_IN_PRODUCTION = True`) after the security review found
+that a `/generate/script/chat` answer without a resource (a "question") refunded its hold and stored nothing —
+a model call outside every budget. `LEGACY_API=on` brings the endpoints back; a question is then a 0-credit
+`script` row with its token usage, counted by the budgets like any run that delivered nothing.
+
 ## 9. Production
 
 `render.yaml`: one Starter instance, `uvicorn main:app` without `--workers` (one worker

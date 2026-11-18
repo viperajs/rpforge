@@ -1733,6 +1733,8 @@ _FAILURE_CATEGORIES = (
 )
 _CANCELLED_FAILURE = ("cancelled: the run stopped before it finished — the client left before the code was "
                       "written, or the server shut down. Nothing was charged.")
+# /generate/script/chat's answer without a resource: 0 credits, its cost on record.
+_QUESTION_FAILURE = "question: the model answered in words instead of writing a resource. Nothing was charged."
 
 
 def _failure_record(e: Optional[BaseException] = None, reason: str = "") -> str:
@@ -2510,8 +2512,22 @@ async def gen_script_chat(
             "credits_charged": gen.credits_charged,
         }
 
-    # Question — not a chargeable generation, so release the hold taken at the gate.
-    _refund_credits(db, current_user, cost, trial=trial)
+    # A question: an answer that is no resource. Nothing is charged, but the
+    # model was called like for any other answer, so it is recorded with what
+    # it spent, as an unusable answer is: the hold is released and the 0-credit
+    # row carries the usage, which the abuse guard's budgets, /admin/costs and
+    # /admin/profit price (until 2026-11-18 the hold was refunded and nothing
+    # was written — a model call no budget saw and no cost table held). The
+    # overview counts it as a failed run of its tier; the reason says what it
+    # was. The answer's own text is not stored.
+    _save_generation(
+        db, current_user, "script",
+        {"framework": req.framework, "features": req.features or "",
+         "messages": [m.model_dump() for m in req.messages], "model": tier},
+        None, credits_cost=cost, model=output.get("model") or model,
+        usage=spend.usage() or output.get("usage"), trial=trial, stop_reason=spend.stop_reason(),
+        failure=_QUESTION_FAILURE,
+    )
     return {
         "type": "question",
         "text": output.get("text", ""),

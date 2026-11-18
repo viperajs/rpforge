@@ -371,8 +371,8 @@ line()
 # ── 8. Legacy API-only endpoints ──────────────────────────────────────────────
 line("## 8. Legacy API-only endpoints (the site never calls them)")
 line()
-line("Told apart by what each one stores. A `/generate/script/chat` answer that was a question stores nothing, "
-     "so those calls are not on record.")
+line("Told apart by what each one stores. A `/generate/script/chat` answer that was a question stored nothing until "
+     "2026-11-18, so earlier ones are not on record; since then it is a 0-credit row like a failed run.")
 line()
 now = datetime.now(timezone.utc).replace(tzinfo=None)
 
