@@ -508,7 +508,7 @@ class SseOnFinishTest(unittest.TestCase):
 from fastapi.testclient import TestClient
 from models import get_db
 from auth import get_current_user
-from stream_client import (FINAL_USAGE, FULL_TEXT, START_USAGE, FakeAnthropic, FakeMessageStream, Pipeline, leave,
+from stream_client import (FINAL_USAGE, FULL_TEXT, START_USAGE, FakeAnthropic, FakeMessageStream, Pipeline, cut_short, leave,
                            settle, text_of)
 
 
@@ -1290,17 +1290,30 @@ class PlanSpendTest(ChatEndpointBase):
                     # Recorded once the response has ended — not whenever the
                     # garbage collector gets to a plan Starlette left
                     # suspended mid-send (2026-10-10).
-                    self.assertEqual(self.plan_row()[1], START_USAGE)
+                    self.assertEqual(self.plan_row()[1], cut_short(written))
                     pause.set()
                     await settle()
 
-                client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"], pause=pause))
+                # Most of a plan, read and left: its output is estimated from
+                # what was streamed (2026-11-18 — it had cost nothing on record).
+                plan = ["Shop: three stations, a clerk and a till. " * 200, "PLAN ", "MORE"]
+                # A client that stops reading mid-send leaves the planner at
+                # its first chunk; one cancelled while waiting, at its second.
+                written = plan[:1] if how == "send" else plan[:2]
+                client = FakeAnthropic(FakeMessageStream(plan, pause=pause))
                 with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
                     asyncio.run(scenario())
                 gen, usage = self.plan_row()
                 self.assertIsNone(gen.output)
                 self.assertEqual(gen.model, ai_generator.PLAN_MODEL)
-                self.assertEqual(usage, START_USAGE)
+                self.assertEqual(usage, cut_short(written))
+                self.assertGreater(usage["estimated_output_tokens"], 2500)
+                # The free budget of the account moves by its price.
+                priced = main.usage_cost_usd(gen.model, usage) * main.abuse_guard.USD_TO_EUR
+                before = main.usage_cost_usd(gen.model, START_USAGE) * main.abuse_guard.USD_TO_EUR
+                sp = main.abuse_guard.spend(self.db, self.user_id, main.abuse_guard.utcnow())
+                self.assertAlmostEqual(sum(a for _, a in sp.plans), priced, places=9)
+                self.assertGreater(priced - before, 0.03)
 
     def test_a_plan_call_broken_off_records_what_the_api_reported(self):
         client = FakeAnthropic(FakeMessageStream(["PLAN ", "TEXT ", "MORE"],
@@ -1308,7 +1321,7 @@ class PlanSpendTest(ChatEndpointBase):
         with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
             ev = self.events(self.send(action="plan", text="drug lab"))
         self.assertEqual(ev[-1]["type"], "error")
-        self.assertEqual(self.plan_row()[1], START_USAGE)
+        self.assertEqual(self.plan_row()[1], cut_short(["PLAN ", "TEXT ", "MORE"]))
 
     def test_an_empty_plan_records_its_usage(self):
         async def empty_plan(idea, framework, previous_plan=None, revision=None, classify_from=None):

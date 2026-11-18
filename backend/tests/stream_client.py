@@ -97,12 +97,19 @@ class FakeMessageStream:
     writes `chunks`; with `pause` (an asyncio.Event) it waits after the second
     one, with `error` it raises it there — a model call cut short. A caller
     that only awaits the final message (a correction retry) gets the error
-    from that."""
+    from that.
 
-    def __init__(self, chunks, stop_reason="end_turn", pause=None, error=None, usage=None):
+    Like the SDK's, the snapshot grows with every delta: its content holds
+    what the call has written so far — `thinking` (a thinking block, written
+    before the first text) and the text read up to now — while its usage stays
+    message_start's until the call ends."""
+
+    def __init__(self, chunks, stop_reason="end_turn", pause=None, error=None, usage=None, thinking=""):
         self.chunks, self.stop_reason, self.pause, self.error = list(chunks), stop_reason, pause, error
         self.usage = usage or FINAL_USAGE
-        self.current_message_snapshot = SimpleNamespace(usage=SimpleNamespace(**START_USAGE), stop_reason=None)
+        self.thinking = thinking
+        self.current_message_snapshot = SimpleNamespace(usage=SimpleNamespace(**START_USAGE), stop_reason=None,
+                                                        content=[])
 
     async def __aenter__(self):
         return self
@@ -113,7 +120,13 @@ class FakeMessageStream:
     @property
     def text_stream(self):
         async def chunks():
+            content = self.current_message_snapshot.content
+            if self.thinking:
+                content.append(SimpleNamespace(type="thinking", thinking=self.thinking))
+            text = SimpleNamespace(type="text", text="")
+            content.append(text)
             for i, chunk in enumerate(self.chunks):
+                text.text += chunk
                 yield chunk
                 if i == 1 and self.pause is not None:
                     await self.pause.wait()
@@ -128,6 +141,17 @@ class FakeMessageStream:
         self.current_message_snapshot.stop_reason = self.stop_reason
         return SimpleNamespace(content=[SimpleNamespace(type="text", text="".join(self.chunks))],
                                stop_reason=self.stop_reason, usage=SimpleNamespace(**self.usage))
+
+
+def cut_short(chunks, thinking="", usage=None):
+    """What a call that stopped after its second chunk records: message_start's
+    counts plus an estimate of the output it had written by then — its
+    thinking and the text of those two chunks, three characters a token."""
+    usage = dict(usage or START_USAGE)
+    estimate = -(-(len(thinking) + sum(len(c) for c in chunks[:2])) // 3)
+    usage["output_tokens"] += estimate
+    usage["estimated_output_tokens"] = estimate
+    return usage
 
 
 class FakeAnthropic:

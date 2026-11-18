@@ -1948,8 +1948,16 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     chat thread shows it on reload). Refunding that too gave code away: read
     the whole first draft, disconnect during the checks, pay nothing. For the
     same reason the newest chunk is held back until the next one arrives or
-    the commit point is reached: no client holds the complete first draft of a
-    run that leaving would still refund.
+    the commit point is reached, so no client holds the LAST chunk of a first
+    draft that leaving would still refund. That is all it withholds: a client
+    that leaves before the commit point keeps everything written up to the
+    newest chunk, and one that asked for a filler file last keeps every real
+    file, refunded (security review 2026-11-18, finding 3 — left open on
+    purpose, the commit point was not moved). What bounds it is the abuse
+    guard: abuse_config.FREE_CANCELS_PER_DAY, and the budgets, which since
+    that date see what such a run cost — a call cut short is recorded with an
+    estimate of the output it had streamed (ai_generator._Call.usage), where
+    only message_start's input tokens had been counted.
 
     `db` is the run's own session (_stream_session), never the request's:
     FastAPI closes get_db's session once the response has ended, in a worker

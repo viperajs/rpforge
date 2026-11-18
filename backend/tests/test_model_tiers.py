@@ -33,7 +33,7 @@ import model_tiers
 import ai_generator
 import main
 from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT, current_price_cents
-from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, leave, settle, text_of
+from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, cut_short, leave, settle, text_of
 
 
 def make_session():
@@ -705,7 +705,10 @@ class AdminCostsTest(unittest.TestCase):
 
     def test_builds_that_failed_or_lost_their_client_count_their_spend(self):
         # One build broke off mid-call, one was left before its code was
-        # written: neither was charged, both cost what the API reported.
+        # written: neither was charged, both cost what the API reported plus
+        # the output they had streamed by then — estimated, since the API
+        # counts a call's output with its last event only (until 2026-11-18
+        # that output was priced at nothing here and in /admin/profit).
         model = model_tiers.tier_model("standard")
         self.admin.credits = 2
         self.db.commit()
@@ -726,7 +729,9 @@ class AdminCostsTest(unittest.TestCase):
             await run()
             await run(until=lambda r: text_of(r) != "")
 
-        chunks = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\n", "=== client.lua ===\n", "print(1)\n"]
+        chunks = ["=== fxmanifest.lua ===\n", "fx_version 'cerulean'\n" + "-- a line of the draft\n" * 4000,
+                  "=== client.lua ===\n", "print(1)\n"]
+        spent = cut_short(chunks)
         client = FakeAnthropic(FakeMessageStream(chunks, error=RuntimeError("overloaded mid-stream")),
                                FakeMessageStream(chunks, pause=pause))
         # Its own loop: asyncio.run would leave none behind for the get_event_loop() tests.
@@ -739,8 +744,14 @@ class AdminCostsTest(unittest.TestCase):
         std = {t["tier"]: t for t in self.client.get("/admin/costs").json()["tiers"]}["standard"]
         self.assertEqual((std["generations"], std["failures"], std["credits_charged"]), (2, 2, 0))
         self.assertEqual(std["input_tokens"], 2 * START_USAGE["input_tokens"])
-        self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, START_USAGE), places=4)
-        self.assertGreater(std["usd_cost"], 0)
+        self.assertEqual(std["output_tokens"], 2 * spent["output_tokens"])
+        self.assertGreater(spent["estimated_output_tokens"], 30_000)
+        self.assertAlmostEqual(std["usd_cost"], 2 * model_tiers.usage_cost_usd(model, spent), places=4)
+        self.assertGreater(std["usd_cost"], 10 * 2 * model_tiers.usage_cost_usd(model, START_USAGE))
+        profit = {t["tier"]: t for t in self.client.get("/admin/profit").json()["tiers"]}["standard"]
+        self.assertAlmostEqual(profit["ai_cost_eur"],
+                               2 * model_tiers.usage_cost_usd(model, spent) * admin_metrics.USD_TO_EUR, places=2)
+        self.assertGreater(profit["ai_cost_eur"], 0.5)
 
     def test_prompt_builder_calls_have_a_row_of_their_own(self):
         # The old Prompt Builder (type script_prompt) runs on the planner's
