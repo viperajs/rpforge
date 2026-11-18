@@ -887,7 +887,12 @@ async def register(
     # body and self-verify, bypassing the whole email gate. When no email
     # provider is configured the link is logged server-side (dev only).
     verify_token = create_email_token(user.id)
+    counted = _count_verification_email(db, user.id, now, first=True)   # the first of the day's five
+    db.refresh(user)
     emailed = await send_verification_email(user.email, verify_token)
+    if not emailed:
+        _uncount_verification_email(db, counted)
+        db.refresh(user)
     logger.info("verification email sent=%s for user %s", emailed, user.id)
 
     token = access_token_for(user)
@@ -1073,17 +1078,57 @@ async def google_auth(
 
 verification_resend_limiter = RateLimiter(1, 60, "verification-email")
 
+# How many verification emails one account is sent in any 24 hours, the one at
+# registration included (2026-11-18). The limit above — one a minute, in
+# memory — was the only one: 1,440 emails a day to an address whose owner
+# may never have asked for the account, and a restart forgot even that. The
+# count is in the database (auth_failures rows of this kind, as the sign-in
+# lockouts are, which keep themselves for lockout.KEEP_DAYS), so it holds
+# across restarts and instances.
+VERIFICATION_EMAILS_PER_DAY = 5
+VERIFY_EMAIL_KIND = "verify_email"
+_VERIFY_EMAIL_RULES = [(VERIFICATION_EMAILS_PER_DAY, timedelta(hours=24))]
+
+
+def _count_verification_email(db: Session, user_id: int, now: datetime, first: bool = False) -> int:
+    """Count one verification email about to go to `user_id` and commit, so a
+    burst sent at once is counted before any of it is sent. Returns the row's
+    id, for _uncount_verification_email if the send fails. `first`: the one
+    at registration — an id SQLite hands out again starts from nothing. The
+    row is the account and the time, nothing else (no address)."""
+    if first:
+        lockout.clear_failures(db, VERIFY_EMAIL_KIND, str(user_id))
+    row = lockout.record_failure(db, VERIFY_EMAIL_KIND, str(user_id), None, now)
+    db.flush()
+    row_id = row.id
+    db.commit()
+    return row_id
+
+
+def _uncount_verification_email(db: Session, row_id: int) -> None:
+    lockout.forget(db, [row_id])
+    db.commit()
+
 
 @app.post("/auth/resend-verification", tags=["auth"])
-async def resend_verification(current_user: User = Depends(get_current_user)):
+async def resend_verification(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if current_user.email_verified:
         return {"ok": True, "email_verified": True}
     allowed, retry = verification_resend_limiter.check(str(current_user.id))
     if not allowed:
         raise HTTPException(429, detail="Wait before requesting another verification email.",
                             headers={"Retry-After": str(retry)})
-    sent = await send_verification_email(current_user.email, create_email_token(current_user.id))
+    now = datetime.utcnow()
+    wait = lockout.retry_after(db, VERIFY_EMAIL_KIND, str(current_user.id), now, _VERIFY_EMAIL_RULES)
+    if wait:
+        raise HTTPException(429, headers={"Retry-After": str(wait)}, detail=(
+            f"That's {VERIFICATION_EMAILS_PER_DAY} verification emails in 24 hours. Check your inbox and "
+            "spam folder, or try again later."))
+    email, user_id = current_user.email, current_user.id
+    counted = _count_verification_email(db, user_id, now)
+    sent = await send_verification_email(email, create_email_token(user_id))
     if not sent:
+        _uncount_verification_email(db, counted)   # nothing went out: it is not one of the five
         raise HTTPException(503, detail="Verification email could not be sent. Please try again later.")
     return {"ok": True, "email_verified": False}
 
