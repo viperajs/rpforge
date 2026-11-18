@@ -5830,7 +5830,7 @@ async def lead_seen_pricing(
 ):
     """The pricing page was opened: the lead the browser's key names, and a
     signed-in account's own lead. Only the first view counts."""
-    leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization))
+    leads.mark_pricing_viewed(db, datetime.utcnow(), key=req.key, user_id=optional_user_id(authorization, db))
     return None
 
 
@@ -5923,7 +5923,7 @@ async def analytics_heartbeat(
     time-on-site figures. Works signed out; a valid access token only links the
     visit to the account. Stores no IP or user agent."""
     now = datetime.utcnow()
-    user_id = optional_user_id(authorization)
+    user_id = optional_user_id(authorization, db)
     path = admin_metrics.clean_path(req.path)
     row = db.query(SiteSession).filter(SiteSession.id == req.session_id).first()
     last_page = None

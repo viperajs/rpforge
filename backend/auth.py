@@ -241,10 +241,13 @@ def account_banned_error() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(ACCOUNT_BANNED_DETAIL))
 
 
-def optional_user_id(authorization: Optional[str]) -> Optional[int]:
-    """User id from an `Authorization: Bearer …` header if it holds a valid
-    access token, else None — for endpoints that also serve signed-out
-    visitors. Never raises. Single-purpose tokens (email/reset links) don't count."""
+def optional_user_id(authorization: Optional[str], db: Session) -> Optional[int]:
+    """The id of the account an `Authorization: Bearer …` header signs in,
+    else None — for endpoints that also serve signed-out visitors (the visit
+    heartbeat, the pricing-view ping). Never raises. It answers what
+    get_current_user would accept, no more: until 2026-11-18 any validly
+    signed access token counted — one for an account since deleted, one from
+    before a password reset (token_version), a banned account's."""
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
     try:
@@ -252,11 +255,16 @@ def optional_user_id(authorization: Optional[str]) -> Optional[int]:
     except JWTError:
         return None
     if payload.get("purpose"):
-        return None
+        return None   # an email or reset link is never a login
     try:
-        return int(payload.get("sub"))
+        user_id = int(payload.get("sub"))
+        token_version = int(payload.get("tv") or 0)
     except (TypeError, ValueError):
         return None
+    row = db.query(User.token_version, User.banned_at).filter(User.id == user_id).first()
+    if row is None or token_version != (row.token_version or 0) or row.banned_at is not None:
+        return None
+    return user_id
 
 
 def verify_google_id_token(credential: str) -> Optional[dict]:
