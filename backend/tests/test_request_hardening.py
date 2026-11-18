@@ -295,6 +295,22 @@ class DevServerBindTest(unittest.TestCase):
             self.assertIn("startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT", fh.read())
 
 
+class DependencyFloorTest(unittest.TestCase):
+    def test_certifi_has_a_floor_past_its_advisory(self):
+        # certifi is nobody's direct import here: httpx, stripe, anthropic and
+        # google-auth bring it, at whatever version the installer picks, and it
+        # is the list of authorities every outgoing TLS connection trusts.
+        # GHSA-6q48-6c7w-9gw2 is fixed in 2026.10.19.
+        path = os.path.join(os.path.dirname(__file__), os.pardir, "requirements.txt")
+        with open(path, encoding="utf-8") as fh:
+            lines = [line.strip() for line in fh if line.strip() and not line.startswith("#")]
+        floors = [line for line in lines if line.lower().startswith("certifi")]
+        self.assertEqual(len(floors), 1, floors)
+        operator, version = floors[0][len("certifi"):][:2], floors[0][len("certifi") + 2:]
+        self.assertIn(operator, (">=", "=="))
+        self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (2026, 10, 19))
+
+
 class CheckoutUrlTest(_Case):
     def body(self, success, cancel):
         pack = CREDIT_PACKS["starter"]
