@@ -8,7 +8,8 @@
      the site's storage, cookies and session are out of reach), and this policy
      — not the site's, which only runs scripts by hash — governs what the page
      may do: run its own inline code and styles, nothing from the network.
-     vercel.json sends the same policy as a header, with frame-ancestors. -->
+     vercel.json sends the same policy as a header, with the two directives a
+     <meta> cannot carry: frame-ancestors 'self' and sandbox allow-scripts. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="robots" content="noindex">
 <title>UI preview</title>
@@ -16,12 +17,18 @@
 <body>
 <script>
   // Waits for the assembled page from the parent, then writes it into this same
-  // document (so this policy stays in force). Only the parent may render.
+  // document (so this policy stays in force). Only the parent may render, and
+  // only when the parent is a page of this same site: whoever frames this file
+  // is its parent, so the source check alone let any other site write a page of
+  // its own here. In the sandboxed frame self.origin is "null", but
+  // location.origin is still the site's and event.origin the sender's. This
+  // check holds whatever headers the host sends; never loosen it.
   (function () {
     var parentWin = window.parent;
     if (parentWin === window) return;
     window.addEventListener('message', function (event) {
       if (event.source !== parentWin) return;
+      if (event.origin !== location.origin) return;   // only our own site may render
       var data = event.data;
       if (!data || data.rpforge !== 'render' || typeof data.html !== 'string') return;
       document.open();

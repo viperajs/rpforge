@@ -467,17 +467,89 @@ test('the frame has its own strict policy: inline code only, no network', () => 
   assert.ok(!shellCsp.includes('http'));
 });
 
-test('vercel.json sends the frame the same policy, framed by the site only', () => {
-  const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+/** The rule that sends the site-wide headers (X-Frame-Options: DENY), as a pattern over a whole path. */
+const siteHeaders = vercel.headers.find((h) => h.headers.some((x) => x.key === 'X-Frame-Options' && x.value === 'DENY'));
+const sitePattern = new RegExp(`^${siteHeaders.source}$`);
+
+test('vercel.json sends the frame the same policy, framed by the site only and sandboxed', () => {
   const own = vercel.headers.find((h) => h.source === '/nui-preview.html');
   const header = Object.fromEntries(own.headers.map((h) => [h.key, h.value]));
-  assert.equal(header['Content-Security-Policy'], `${shellCsp}; frame-ancestors 'self'`);
+  // The two directives a <meta> cannot carry. `sandbox` keeps the document's
+  // origin opaque however it is opened, also without the frame's attribute.
+  assert.equal(header['Content-Security-Policy'], `${shellCsp}; frame-ancestors 'self'; sandbox allow-scripts`);
   assert.equal(header['X-Frame-Options'], 'SAMEORIGIN');
   // The site-wide DENY never reaches it (both would be sent otherwise).
-  const site = vercel.headers.find((h) => h.headers.some((x) => x.key === 'X-Frame-Options' && x.value === 'DENY'));
-  const sitePattern = new RegExp(`^${site.source}$`);
   assert.ok(!sitePattern.test('/nui-preview.html'));
   assert.ok(sitePattern.test('/scriptforge'));
+});
+
+test('only the exact preview path is spared the site-wide headers', () => {
+  // The exclusion had no end anchor: /nui-preview.html/ (served as the shell,
+  // with a 200) and the 404s beside it matched neither rule and went out with
+  // no headers at all — any site could frame the shell without a sandbox.
+  for (const path of ['/nui-preview.html/', '/nui-preview.htmlx', '/nui-preview.html/x', '/nui-preview.html.map']) {
+    assert.ok(sitePattern.test(path), path);
+  }
+  assert.ok(!sitePattern.test('/nui-preview.html'));
+  // Exactly one rule for every path: never both, never neither.
+  const own = new RegExp(`^${vercel.headers.find((h) => h.source === '/nui-preview.html').source.replace('.', '\\.')}$`);
+  for (const path of ['/', '/scriptforge', '/nui-preview.html', '/nui-preview.html/', '/nui-preview.htmlx', '/x/nui-preview.html']) {
+    assert.equal(Number(sitePattern.test(path)) + Number(own.test(path)), 1, path);
+  }
+  assert.equal(vercel.trailingSlash, undefined);
+});
+
+// ─── the shell's own script ──────────────────────────────────────────────────
+
+const shellScript = /<script>([\s\S]*?)<\/script>/.exec(shell)[1];
+
+/** The shell's script run in a frame served from `site`: what it wrote into
+ *  its document, what it told its parent, and a way to post a message to it. */
+function runShell(site, { framed = true } = {}) {
+  const parent = { sent: [], postMessage(msg) { this.sent.push(structuredClone(msg)); } };
+  const written = [];
+  const win = new EventTarget();
+  win.parent = framed ? parent : win;
+  win.location = { origin: site };
+  const document = { open() {}, write(html) { written.push(html); }, close() {} };
+  vm.runInNewContext(shellScript, { window: win, document, location: win.location });
+  const post = (data, origin, source = parent) => {
+    const event = new Event('message');
+    Object.assign(event, { data, origin, source });
+    win.dispatchEvent(event);
+  };
+  return { parent, written, post };
+}
+
+test('the shell renders only what its own site posts', () => {
+  const site = 'https://www.rpforge.co';
+  const { parent, written, post } = runShell(site);
+  assert.deepEqual(parent.sent, [{ rpforge: 'ready' }]);
+  // A page on another site that frames the shell is its parent too, so the
+  // source check alone let it write a page of its own into the site's origin.
+  post({ rpforge: 'render', html: '<script>stolen()</script>' }, 'https://evil.example');
+  post({ rpforge: 'render', html: '<script>stolen()</script>' }, 'https://www.rpforge.co.evil.example');
+  post({ rpforge: 'render', html: '<script>stolen()</script>' }, 'null');   // a sandboxed or data: parent
+  assert.deepEqual(written, []);
+  // The site's own page (Design mode) is accepted: in the sandboxed frame
+  // location.origin is still the site's, and event.origin the parent's.
+  post({ rpforge: 'render', html: '<p>shop</p>' }, site);
+  assert.deepEqual(written, ['<p>shop</p>']);
+});
+
+test('the shell still takes a render from its parent only, and nothing else', () => {
+  const site = 'https://www.rpforge.co';
+  const { written, post } = runShell(site);
+  post({ rpforge: 'render', html: '<p>x</p>' }, site, { postMessage() {} });   // a sibling frame of the site
+  post({ rpforge: 'event', html: '<p>x</p>' }, site);
+  post({ rpforge: 'render', html: 7 }, site);
+  post(null, site);
+  assert.deepEqual(written, []);
+  // Opened as a page of its own it listens to no one.
+  const top = runShell(site, { framed: false });
+  top.post({ rpforge: 'render', html: '<p>x</p>' }, site, top.parent);
+  assert.deepEqual(top.written, []);
 });
 
 test('the site may frame its own preview, and still runs no inline script', () => {
