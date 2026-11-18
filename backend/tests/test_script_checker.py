@@ -1140,7 +1140,7 @@ class CheckCostTest(unittest.TestCase):
         client = lambda line, n: [{"name": "fxmanifest.lua", "content": self.PAGE_MANIFEST},   # noqa: E731
                                   {"name": "c.lua", "content": line * n}]
         cases = {
-            "lua-duplicate-framework-local": client("local ESX = 1\n", 70000),      # a megabyte: counted in one pass
+            "lua-duplicate-framework-local": client("local ESX = 1\n", 3000),
             "lua-restricted-library": client("io.open('a')\n", 3000),
             "lua-package-library": client("x = package.path\n", 3000),
             "save-resource-file-other-resource": client("SaveResourceFile('other', 'a', 'b', -1)\n", 3000),
@@ -1172,6 +1172,20 @@ class CheckCostTest(unittest.TestCase):
                 self.assertEqual(lines, sorted(lines))
                 if lines:
                     self.assertLessEqual(lines[0], 2)   # the first ones, not any twenty-five
+
+    def test_a_megabyte_of_one_declaration_is_counted_in_one_pass(self):
+        # Each repeat's line number was counted from the top of the file: a
+        # megabyte of them took this rule 11 s on a laptop, 0.04 s now. The
+        # rule on its own, like the backdoor scans below: a whole check of a
+        # megabyte of Lua is linear too, but its other rules take 4 s of a
+        # laptop, which leaves a slower machine nothing under the bound.
+        files = [{"name": "c.lua", "content": "local ESX = 1\n" * 70000}]
+        started = time.perf_counter()
+        found = sc._rule_duplicate_local(files)
+        took = time.perf_counter() - started
+        self.assertLess(took, 2.0, f"{took:.1f} s")
+        self.assertEqual(len(found), 69999)
+        self.assertEqual([f["line"] for f in found[:3]] + [found[-1]["line"]], [2, 3, 4, 70000])
 
     def test_a_manifest_of_a_hundred_thousand_scripts_with_fifty_files(self):
         # Every Lua file's role was looked up by trying it against every script
