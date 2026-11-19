@@ -1,9 +1,10 @@
-// Burned-in captions: heavy white type with a dark outline, one word after
-// another. Lines are given one by one (no automatic wrapping), so what a line
+// Burned-in captions: heavy white type with a dark outline. Each word lands on
+// its own frame (its cue), so with the voice-over the words arrive as they are
+// spoken. Lines are given one by one (no automatic wrapping), so what a line
 // holds and where it breaks is decided here and checked on the stills.
 // *Stars* mark the words drawn in the accent colour.
 import React from 'react';
-import {interpolate, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {interpolate, interpolateColors, random, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {COLORS, FONT_DISPLAY, SAFE, SAFE_WIDTH} from '../theme';
 
 type Word = {text: string; accent: boolean};
@@ -24,19 +25,26 @@ export const outline = (size: number): React.CSSProperties => ({
   textShadow: `0 ${Math.round(size * 0.07)}px ${Math.round(size * 0.3)}px rgba(0, 0, 0, 0.75)`,
 });
 
+const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
+
 type CaptionProps = {
   lines: string[];
   // The band of the frame the caption is centred in (inside the safe area).
   top: number;
   bottom: number;
   size?: number;
-  // Frames the caption is on screen; it fades over the last few.
-  duration?: number;
-  // Frames between one word and the next.
-  stagger?: number;
-  // Start with every word already in place (the first frame of the short).
-  instant?: boolean;
   weight?: number;
+  // The frame each word lands on, counted like useCurrentFrame() counts here.
+  // Without cues the words follow each other two frames apart.
+  cues?: number[];
+  // The frame the caption starts to leave on.
+  until?: number;
+  // pop: a word appears on its cue. pulse: every word is there from the first
+  // frame and swells on its cue (the hook has to read on frame 0).
+  // still: no motion (the cover).
+  mode?: 'pop' | 'pulse' | 'still';
+  // Degrees the whole block leans.
+  tilt?: number;
 };
 
 export const Caption: React.FC<CaptionProps> = ({
@@ -44,17 +52,21 @@ export const Caption: React.FC<CaptionProps> = ({
   top,
   bottom,
   size = 88,
-  duration,
-  stagger = 2,
-  instant = false,
   weight = 800,
+  cues,
+  until,
+  mode = 'pop',
+  tilt = 0,
 }) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
-  const exit = duration === undefined ? 1 : interpolate(frame, [duration - 5, duration - 1], [1, 0], {
+  const leave = until === undefined ? 0 : interpolate(frame, [until, until + 5], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
+  const parsed = lines.map(parseLine);
+  const total = parsed.reduce((n, words) => n + words.length, 0);
+  const cueOf = (i: number): number => cues?.[i] ?? i * 2;
 
   let index = 0;
   return (
@@ -69,7 +81,9 @@ export const Caption: React.FC<CaptionProps> = ({
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: exit,
+        opacity: 1 - leave,
+        transform: `translateY(${-34 * leave}px) rotate(${tilt}deg) scale(${1 - 0.06 * leave})`,
+        filter: leave > 0 ? `blur(${leave * 8}px)` : undefined,
         fontFamily: FONT_DISPLAY,
         fontWeight: weight,
         fontSize: size,
@@ -80,25 +94,45 @@ export const Caption: React.FC<CaptionProps> = ({
         ...outline(size),
       }}
     >
-      {lines.map((line, l) => (
+      {parsed.map((words, l) => (
         <div key={l} style={{whiteSpace: 'nowrap'}}>
-          {parseLine(line).map((word, w) => {
-            const at = index++ * stagger;
-            const pop = instant
-              ? 1
-              : spring({frame: frame - at, fps, config: {damping: 14, stiffness: 220, mass: 0.6}});
+          {words.map((word, w) => {
+            const i = index++;
+            const cue = cueOf(i);
+            const next = i + 1 < total ? cueOf(i + 1) : cue + 14;
+            const t = frame - cue;
+            // While a word is the one being said it stands a little taller.
+            const spoken = clamp01(t / 3) * (1 - clamp01((frame - next) / 4));
+            let opacity = 1;
+            let transform = 'none';
+            let color: string = word.accent ? COLORS.accent : COLORS.text;
+            if (mode === 'pop') {
+              const pop = spring({frame: t, fps, config: {damping: 10, stiffness: 240, mass: 0.55}});
+              const lean = (random(`lean-${word.text}-${i}`) - 0.5) * 16;
+              opacity = clamp01(t / 2);
+              transform = `translateY(${(1 - pop) * 46}px) rotate(${(1 - pop) * lean}deg) scale(${
+                (0.55 + 0.45 * pop) * (1 + 0.07 * spoken)
+              })`;
+              if (word.accent) {
+                // An accent word lands white-hot and cools to the accent colour.
+                color = interpolateColors(t, [0, 9], ['#fff3d6', COLORS.accent]);
+              }
+            } else if (mode === 'pulse') {
+              const swell = interpolate(t, [0, 3, 10], [0, 1, 0], {
+                extrapolateLeft: 'clamp',
+                extrapolateRight: 'clamp',
+              });
+              transform = `scale(${1 + 0.13 * swell}) translateY(${-8 * swell}px)`;
+            }
             return (
               <span
                 key={w}
                 style={{
                   display: 'inline-block',
-                  marginRight: w === parseLine(line).length - 1 ? 0 : '0.26em',
-                  color: word.accent ? COLORS.accent : COLORS.text,
-                  opacity: instant ? 1 : interpolate(frame - at, [0, 3], [0, 1], {
-                    extrapolateLeft: 'clamp',
-                    extrapolateRight: 'clamp',
-                  }),
-                  transform: `translateY(${(1 - pop) * 26}px) scale(${0.86 + 0.14 * pop})`,
+                  marginRight: w === words.length - 1 ? 0 : '0.26em',
+                  color,
+                  opacity,
+                  transform,
                 }}
               >
                 {word.text}

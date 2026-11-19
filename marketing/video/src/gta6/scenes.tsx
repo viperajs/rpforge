@@ -1,5 +1,6 @@
 // The six scenes of the short. Each one is drawn inside a <Sequence>, so
-// useCurrentFrame() counts from the scene's own first frame.
+// useCurrentFrame() counts from the scene's own first frame; `from` is that
+// frame on the short's timeline, used to place the caption cues.
 import React from 'react';
 import {
   AbsoluteFill,
@@ -7,13 +8,14 @@ import {
   OffthreadVideo,
   Sequence,
   interpolate,
-  random,
+  interpolateColors,
   spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
 import {Caption, outline} from '../components/Caption';
+import {Shine, Shockwave, Sparks, shake} from '../components/fx';
 import {
   ClockIcon,
   CoinsIcon,
@@ -30,41 +32,74 @@ import {
   END,
   FILES,
   FILES_CAPTION,
+  FPS,
   HOOK,
-  JOB_CAPTION,
+  JOB,
   PLAN_CAPTIONS,
   PLAN_PLACEHOLDER,
-  PLAYERS_CAPTION,
+  PLAYERS,
+  cueFrames,
 } from './copy';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
+const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
+const easeOut = (n: number): number => 1 - Math.pow(1 - clamp01(n), 3);
 
 // Where the picture of a scene sits, and where its caption does. Both are
 // inside the safe area; the caption band ends above the bottom 20%.
 const STAGE_TOP = 222;
-const STAGE_BOTTOM = 1092;
+const STAGE_MID = 650;
 const CAPTION_TOP = 1120;
 const CAPTION_BOTTOM = 1506;
 const CARD_WIDTH = 860;
 
-const useInOut = (duration: number, delay = 0) => {
+type SceneProps = {from: number; duration: number};
+
+const useScene = (duration: number) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
-  const enter = spring({frame: frame - delay, fps, config: {damping: 17, stiffness: 150, mass: 0.7}});
-  const exit = interpolate(frame, [duration - 6, duration - 1], [1, 0], clamp);
+  const enter = spring({frame, fps, config: {damping: 15, stiffness: 140, mass: 0.75}});
+  const exit = interpolate(frame, [duration - 6, duration - 1], [0, 1], clamp);
   return {frame, fps, enter, exit};
+};
+
+// The picture of a scene: it rises in out of a blur, leaning back, and leaves
+// upwards. Everything inside moves with it, in 3D.
+const Stage: React.FC<{
+  enter: number;
+  exit: number;
+  rotateX?: number;
+  rotateY?: number;
+  lift?: number;
+  children: React.ReactNode;
+}> = ({enter, exit, rotateX = 0, rotateY = 0, lift = 0, children}) => {
+  const e = clamp01(enter);
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        transformOrigin: `${SAFE_CENTER_X}px ${STAGE_MID}px`,
+        transform: `perspective(1700px) translateY(${(1 - enter) * 190 - exit * 120 + lift}px) scale(${
+          0.84 + 0.16 * enter - exit * 0.08
+        }) rotateX(${rotateX + (1 - e) * 16}deg) rotateY(${rotateY}deg)`,
+        opacity: clamp01(enter * 1.6) * (1 - exit),
+        filter: e < 1 || exit > 0 ? `blur(${(1 - e) * 10 + exit * 12}px)` : undefined,
+      }}
+    >
+      {children}
+    </div>
+  );
 };
 
 const Card: React.FC<{
   top: number;
   height: number;
   width?: number;
-  enter: number;
-  exit: number;
   accent?: boolean;
   children: React.ReactNode;
   style?: React.CSSProperties;
-}> = ({top, height, width = CARD_WIDTH, enter, exit, accent = false, children, style}) => (
+}> = ({top, height, width = CARD_WIDTH, accent = false, children, style}) => (
   <div
     style={{
       position: 'absolute',
@@ -74,12 +109,10 @@ const Card: React.FC<{
       height,
       borderRadius: 36,
       background: 'linear-gradient(180deg, rgba(24, 24, 34, 0.96), rgba(13, 13, 19, 0.96))',
-      border: accent ? '3px solid rgba(249, 115, 22, 0.7)' : '2px solid rgba(255, 255, 255, 0.12)',
+      border: accent ? '3px solid rgba(249, 115, 22, 0.75)' : '2px solid rgba(255, 255, 255, 0.12)',
       boxShadow: accent
-        ? '0 50px 140px -30px rgba(249, 115, 22, 0.55), 0 30px 80px rgba(0, 0, 0, 0.7)'
+        ? '0 50px 140px -30px rgba(249, 115, 22, 0.6), 0 30px 80px rgba(0, 0, 0, 0.7)'
         : '0 40px 110px rgba(0, 0, 0, 0.75)',
-      opacity: Math.min(1, enter * 1.4) * exit,
-      transform: `translateY(${(1 - enter) * 90}px) scale(${0.94 + 0.06 * enter - (1 - exit) * 0.04})`,
       overflow: 'hidden',
       ...style,
     }}
@@ -95,124 +128,220 @@ const Bar: React.FC<{width: number; height?: number; color: string; style?: Reac
   style,
 }) => <div style={{width, height, borderRadius: height / 2, background: color, ...style}} />;
 
-/* ─────────────────────────────────────────── 0.0–2.0 s: the hook */
+/* ─────────────────────────────────────────── the hook */
 
-export const HookScene: React.FC<{duration: number}> = ({duration}) => (
-  <AbsoluteFill>
-    <Caption lines={[HOOK.first]} top={360} bottom={520} size={132} weight={900} duration={duration} instant />
-    <Sequence from={16} layout="none">
-      <Caption lines={[HOOK.second]} top={520} bottom={680} size={132} weight={900} duration={duration - 16} />
-    </Sequence>
-  </AbsoluteFill>
-);
+// "GTA 6 is out." is on screen from the very first frame. "Not on PC." hits on
+// the beat the voice says it: the frame shakes, a ring opens and (in the
+// backdrop) the windows go dark.
+export const hookImpactFrame = (from: number): number => cueFrames(HOOK.second.cues, from)[0];
 
-/* ─────────────────────────────────────────── 2.0–4.5 s: the player list */
-
-const SLOTS = 8;
-const STILL_ONLINE = [1, 5];
-const AVATARS = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f97316', '#f472b6', '#60a5fa', '#34d399'];
-
-export const PlayersScene: React.FC<{duration: number}> = ({duration}) => {
-  const {frame, enter, exit} = useInOut(duration);
+export const HookScene: React.FC<SceneProps> = ({from, duration}) => {
+  const frame = useCurrentFrame();
+  const impact = hookImpactFrame(from);
+  const jolt = shake(frame, impact, 20, 12);
+  // The line opens a little larger and settles. It stays inside the safe area
+  // even at its largest, on frame 0.
+  const settle = 1 + 0.09 * Math.pow(1 - clamp01(frame / 9), 3);
+  const flash = interpolate(frame, [impact, impact + 1, impact + 6], [0, 0.2, 0], clamp);
+  const bar = easeOut((frame - impact - 8) / 8);
+  const until = duration - 6;
+  const leave = interpolate(frame, [until, until + 5], [0, 1], clamp);
   return (
     <AbsoluteFill>
-      <Card top={STAGE_TOP + 8} height={846} enter={enter} exit={exit}>
+      <AbsoluteFill style={{background: '#fff', opacity: flash}} />
+      <AbsoluteFill style={{transform: `translate(${jolt.x}px, ${jolt.y}px)`}}>
+        <Shockwave x={SAFE_CENTER_X} y={610} at={impact} size={1500} length={18} width={14} />
         <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 22,
-            height: 112,
-            padding: '0 40px',
-            borderBottom: `2px solid ${COLORS.line}`,
+            position: 'absolute',
+            inset: 0,
+            transformOrigin: `${SAFE_CENTER_X}px 440px`,
+            transform: `scale(${settle})`,
           }}
         >
-          <PeopleIcon size={54} color={COLORS.muted} strokeWidth={1.9} />
-          <Bar width={250} height={24} color="#3a3a48" />
-          <div style={{flex: 1}} />
-          <Bar width={96} height={24} color="#2a2a36" />
+          <Caption
+            lines={HOOK.first.lines}
+            cues={cueFrames(HOOK.first.cues, from)}
+            top={356}
+            bottom={520}
+            size={126}
+            weight={900}
+            until={until}
+            mode="pulse"
+          />
         </div>
-        {new Array(SLOTS).fill(0).map((_, i) => {
-          const stays = STILL_ONLINE.includes(i);
-          // One by one the slots go grey, in no particular order.
-          const leavesAt = 5 + random(`leave-${i}`) * 20;
-          const on = stays ? 1 : interpolate(frame, [leavesAt, leavesAt + 5], [1, 0], clamp);
-          const nameWidth = 190 + random(`name-${i}`) * 230;
-          return (
-            <div
-              key={i}
-              style={{
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 26,
-                height: 90,
-                padding: '0 40px',
-                borderBottom: i === SLOTS - 1 ? 'none' : `1px solid ${COLORS.line}`,
-              }}
-            >
-              <div
-                style={{
-                  position: 'relative',
-                  width: 58,
-                  height: 58,
-                  borderRadius: 29,
-                  background: '#22222c',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    borderRadius: 29,
-                    background: AVATARS[i],
-                    opacity: on,
-                  }}
-                />
-                <PersonIcon
-                  size={36}
-                  color={on > 0.5 ? '#0b0b10' : '#3d3d4b'}
-                  strokeWidth={2.2}
-                  style={{position: 'relative'}}
-                />
-              </div>
-              <div style={{position: 'relative', height: 24, width: nameWidth}}>
-                <Bar width={nameWidth} height={24} color="#272732" style={{position: 'absolute'}} />
-                <Bar width={nameWidth} height={24} color="#e6e6ee" style={{position: 'absolute', opacity: on}} />
-              </div>
-              <div style={{flex: 1}} />
-              <div
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  border: '3px solid #353542',
-                  background: `rgba(52, 211, 153, ${on})`,
-                  borderColor: on > 0.5 ? COLORS.ok : '#353542',
-                  boxShadow: `0 0 ${22 * on}px rgba(52, 211, 153, ${0.8 * on})`,
-                }}
-              />
-            </div>
-          );
-        })}
-      </Card>
-      <Sequence from={4} layout="none">
         <Caption
-          lines={PLAYERS_CAPTION}
-          top={CAPTION_TOP}
-          bottom={CAPTION_BOTTOM}
-          size={108}
-          duration={duration - 4}
+          lines={HOOK.second.lines}
+          cues={cueFrames(HOOK.second.cues, from)}
+          top={520}
+          bottom={700}
+          size={146}
+          weight={900}
+          until={until}
+          tilt={-3}
         />
-      </Sequence>
+        {/* The line under the punchline, struck in one stroke. */}
+        <div
+          style={{
+            position: 'absolute',
+            left: SAFE_CENTER_X - 330,
+            top: 706,
+            width: 660 * bar,
+            height: 16,
+            borderRadius: 8,
+            background: `linear-gradient(90deg, ${COLORS.accent2}, ${COLORS.accent}, #fbbf24)`,
+            boxShadow: '0 0 34px rgba(249, 115, 22, 0.8)',
+            transform: 'rotate(-3deg)',
+            transformOrigin: '0 50%',
+            opacity: 1 - leave,
+          }}
+        />
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 };
 
-/* ─────────────────────────────────────────── 4.5–8.0 s: one job card */
+/* ─────────────────────────────────────────── the player list */
+
+const SLOTS = 8;
+const STILL_ONLINE = [1, 5];
+const LEAVE_ORDER = [3, 6, 0, 7, 2, 4];
+const AVATARS = ['#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f97316', '#f472b6', '#60a5fa', '#34d399'];
+const NAME_WIDTHS = [300, 395, 388, 258, 330, 214, 292, 386];
+
+export const PlayersScene: React.FC<SceneProps> = ({from, duration}) => {
+  const {frame, enter, exit} = useScene(duration);
+  const quietFrom = Math.round(PLAYERS.quietFrom * FPS) - from;
+  const quietTo = Math.round(PLAYERS.quietTo * FPS) - from;
+  // Two slots are already empty early on; the others go grey, one by one,
+  // while the voice says the city went quiet.
+  const leaveAt = (slot: number): number => {
+    const k = LEAVE_ORDER.indexOf(slot);
+    if (k < 2) return 16 + k * 20;
+    return quietFrom + ((k - 2) / (LEAVE_ORDER.length - 3)) * (quietTo - quietFrom);
+  };
+  const online = (slot: number): number =>
+    STILL_ONLINE.includes(slot) ? 1 : 1 - clamp01((frame - leaveAt(slot)) / 6);
+  const filled = new Array(SLOTS).fill(0).reduce((sum: number, _, i) => sum + online(i), 0) / SLOTS;
+
+  return (
+    <AbsoluteFill>
+      <Stage enter={enter} exit={exit} rotateX={3} rotateY={Math.sin(frame / 34) * 2.6} lift={Math.sin(frame / 22) * 5}>
+        <Card top={STAGE_TOP + 8} height={846}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 22,
+              height: 112,
+              padding: '0 40px',
+              borderBottom: `2px solid ${COLORS.line}`,
+            }}
+          >
+            <PeopleIcon size={54} color={COLORS.muted} strokeWidth={1.9} />
+            <Bar width={210} height={24} color="#3a3a48" />
+            <div style={{flex: 1}} />
+            {/* How full the server is, as a bar: it drains as players leave. */}
+            <div style={{width: 250, height: 22, borderRadius: 11, background: '#22222c', overflow: 'hidden'}}>
+              <div
+                style={{
+                  width: `${filled * 100}%`,
+                  height: '100%',
+                  borderRadius: 11,
+                  background: interpolateColors(filled, [0.25, 0.6, 1], [COLORS.accent2, '#fbbf24', COLORS.ok]),
+                }}
+              />
+            </div>
+          </div>
+          {new Array(SLOTS).fill(0).map((_, i) => {
+            const on = online(i);
+            const stays = STILL_ONLINE.includes(i);
+            const t = stays ? -1 : frame - leaveAt(i);
+            const flash = t >= 0 ? interpolate(t, [0, 2, 10], [0, 0.26, 0], clamp) : 0;
+            const jolt = t >= 0 && t < 9 ? Math.sin(t * 2.4) * 7 * (1 - t / 9) : 0;
+            const ping = ((frame + i * 9) % 34) / 34;
+            const nameWidth = NAME_WIDTHS[i];
+            return (
+              <div
+                key={i}
+                style={{
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 26,
+                  height: 90,
+                  padding: '0 40px',
+                  borderBottom: i === SLOTS - 1 ? 'none' : `1px solid ${COLORS.line}`,
+                  background: `rgba(239, 68, 68, ${flash})`,
+                  transform: `translateX(${jolt}px)`,
+                }}
+              >
+                <div
+                  style={{
+                    position: 'relative',
+                    width: 58,
+                    height: 58,
+                    borderRadius: 29,
+                    background: '#22222c',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transform: `scale(${0.84 + 0.16 * on})`,
+                  }}
+                >
+                  <div style={{position: 'absolute', inset: 0, borderRadius: 29, background: AVATARS[i], opacity: on}} />
+                  <PersonIcon
+                    size={36}
+                    color={on > 0.5 ? '#0b0b10' : '#3d3d4b'}
+                    strokeWidth={2.2}
+                    style={{position: 'relative'}}
+                  />
+                </div>
+                <div style={{position: 'relative', height: 24, width: nameWidth}}>
+                  <Bar width={nameWidth} height={24} color="#272732" style={{position: 'absolute'}} />
+                  <Bar width={nameWidth} height={24} color="#e6e6ee" style={{position: 'absolute', opacity: on}} />
+                </div>
+                <div style={{flex: 1}} />
+                <div style={{position: 'relative', width: 24, height: 24}}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: 12,
+                      border: `3px solid ${COLORS.ok}`,
+                      opacity: on * (1 - ping) * 0.9,
+                      transform: `scale(${1 + ping * 1.9})`,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: 12,
+                      border: `3px solid ${on > 0.5 ? COLORS.ok : '#353542'}`,
+                      background: `rgba(52, 211, 153, ${on})`,
+                      boxShadow: `0 0 ${22 * on}px rgba(52, 211, 153, ${0.8 * on})`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </Card>
+      </Stage>
+      <Caption
+        lines={PLAYERS.caption.lines}
+        cues={cueFrames(PLAYERS.caption.cues, from)}
+        top={CAPTION_TOP}
+        bottom={CAPTION_BOTTOM}
+        size={108}
+        until={duration - 6}
+      />
+    </AbsoluteFill>
+  );
+};
+
+/* ─────────────────────────────────────────── one job card */
 
 const JOB_ROWS: Array<{Icon: typeof ClockIcon; width: number}> = [
   {Icon: ClockIcon, width: 300},
@@ -220,16 +349,28 @@ const JOB_ROWS: Array<{Icon: typeof ClockIcon; width: number}> = [
   {Icon: CoinsIcon, width: 250},
 ];
 
-export const JobScene: React.FC<{duration: number}> = ({duration}) => {
-  const {frame, fps, enter, exit} = useInOut(duration);
-  const tile = spring({frame: frame - 6, fps, config: {damping: 11, stiffness: 170, mass: 0.7}});
-  const badge = spring({frame: frame - 16, fps, config: {damping: 10, stiffness: 200, mass: 0.6}});
-  const float = Math.sin(frame / 18) * 6;
+export const JobScene: React.FC<SceneProps> = ({from, duration}) => {
+  const {frame, fps, exit} = useScene(duration);
+  // The card swings in like a door and overshoots a little.
+  const swing = spring({frame, fps, config: {damping: 12, stiffness: 120, mass: 0.8}});
+  const tile = spring({frame: frame - 5, fps, config: {damping: 9, stiffness: 190, mass: 0.7}});
+  const badge = spring({frame: frame - 13, fps, config: {damping: 9, stiffness: 210, mass: 0.6}});
+  // Two quick turns of the wrench, then it rests.
+  const turn = frame < 34 ? Math.sin((frame - 8) / 2.6) * 26 * Math.pow(1 - clamp01((frame - 8) / 26), 1.5) : 0;
   const width = 700;
+  const cardTop = STAGE_TOP + 10;
+  const tileY = cardTop + 62 + 125;
   return (
     <AbsoluteFill>
-      <div style={{position: 'absolute', inset: 0, transform: `translateY(${float}px)`}}>
-        <Card top={STAGE_TOP + 10} height={858} width={width} enter={enter} exit={exit} accent>
+      <Shockwave x={SAFE_CENTER_X} y={tileY} at={4} size={1300} length={18} />
+      <Stage
+        enter={swing}
+        exit={exit}
+        rotateX={2}
+        rotateY={(1 - swing) * -78 + Math.sin(frame / 20) * 3.5}
+        lift={Math.sin(frame / 16) * 7}
+      >
+        <Card top={cardTop} height={858} width={width} accent>
           <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 62}}>
             <div
               style={{
@@ -237,39 +378,30 @@ export const JobScene: React.FC<{duration: number}> = ({duration}) => {
                 height: 250,
                 borderRadius: 60,
                 background: `linear-gradient(135deg, ${COLORS.accent2}, ${COLORS.accent} 55%, #fbbf24)`,
-                boxShadow: '0 30px 80px -10px rgba(249, 115, 22, 0.7)',
+                boxShadow: `0 30px ${80 + 30 * Math.sin(frame / 7)}px -10px rgba(249, 115, 22, 0.8)`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                transform: `scale(${0.4 + 0.6 * tile})`,
-                opacity: Math.min(1, tile * 1.5),
+                transform: `scale(${0.3 + 0.7 * tile})`,
+                opacity: clamp01(tile * 1.5),
               }}
             >
               <WrenchIcon
                 size={150}
                 color="#ffffff"
                 strokeWidth={2}
-                style={{transform: `rotate(${(1 - tile) * -70 + Math.sin(frame / 9) * 4}deg)`}}
+                style={{transform: `rotate(${(1 - clamp01(tile)) * -120 + turn}deg)`}}
               />
             </div>
-            <Bar width={360} height={34} color="#ececf4" style={{marginTop: 54}} />
-            <Bar width={230} height={20} color="#4a4a5a" style={{marginTop: 22}} />
+            <Bar width={360 * easeOut((frame - 10) / 10)} height={34} color="#ececf4" style={{marginTop: 54}} />
+            <Bar width={230 * easeOut((frame - 14) / 10)} height={20} color="#4a4a5a" style={{marginTop: 22}} />
           </div>
           <div style={{margin: '48px 54px 0', borderTop: `2px solid ${COLORS.line}`, paddingTop: 34}}>
             {JOB_ROWS.map(({Icon, width: w}, i) => {
-              const row = spring({frame: frame - 14 - i * 4, fps, config: {damping: 16, stiffness: 160}});
+              const at = 18 + i * 6;
+              const pop = spring({frame: frame - at, fps, config: {damping: 10, stiffness: 220, mass: 0.6}});
               return (
-                <div
-                  key={i}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 28,
-                    height: 96,
-                    opacity: row,
-                    transform: `translateX(${(1 - row) * -40}px)`,
-                  }}
-                >
+                <div key={i} style={{display: 'flex', alignItems: 'center', gap: 28, height: 96}}>
                   <div
                     style={{
                       width: 70,
@@ -280,22 +412,24 @@ export const JobScene: React.FC<{duration: number}> = ({duration}) => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      transform: `scale(${pop})`,
                     }}
                   >
                     <Icon size={40} color={COLORS.accent} strokeWidth={2} />
                   </div>
-                  <Bar width={w} height={24} color="#3c3c4a" />
+                  <Bar width={w * easeOut((frame - at - 2) / 12)} height={24} color="#4a4a5c" />
                 </div>
               );
             })}
           </div>
+          <Shine from={22} to={44} />
         </Card>
         {/* The "new" mark on the card's corner. */}
         <div
           style={{
             position: 'absolute',
             left: SAFE_CENTER_X + width / 2 - 62,
-            top: STAGE_TOP + 10 - 34,
+            top: cardTop - 34,
             width: 100,
             height: 100,
             borderRadius: 50,
@@ -304,239 +438,287 @@ export const JobScene: React.FC<{duration: number}> = ({duration}) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            transform: `scale(${badge}) rotate(${(1 - badge) * -90}deg)`,
-            opacity: exit,
+            transform: `scale(${badge}) rotate(${(1 - badge) * -180}deg)`,
           }}
         >
           <PlusIcon size={62} color={COLORS.accent} strokeWidth={3.4} />
         </div>
-      </div>
-      <Sequence from={5} layout="none">
-        <Caption lines={JOB_CAPTION} top={CAPTION_TOP} bottom={CAPTION_BOTTOM} size={94} duration={duration - 5} />
-      </Sequence>
+      </Stage>
+      <Sparks x={SAFE_CENTER_X} y={tileY} at={6} seed="job" count={26} power={520} life={28} />
+      <Caption
+        lines={JOB.caption.lines}
+        cues={cueFrames(JOB.caption.cues, from)}
+        top={CAPTION_TOP}
+        bottom={CAPTION_BOTTOM}
+        size={94}
+        until={duration - 6}
+      />
     </AbsoluteFill>
   );
 };
 
-/* ─────────────────────────────────────────── 8.0–15.0 s: the Plan step */
+/* ─────────────────────────────────────────── the Plan step */
 
 // The real screen recording when assets/rec/plan-step.mp4 is there, a grey
 // labelled placeholder when it is not. The product's UI is never drawn here.
-export const PlanScene: React.FC<{duration: number; recording: string | null}> = ({duration, recording}) => {
-  const {frame, enter, exit} = useInOut(duration);
-  const each = duration / PLAN_CAPTIONS.length;
-  const current = Math.min(PLAN_CAPTIONS.length - 1, Math.floor(frame / each));
+export const PlanScene: React.FC<SceneProps & {recording: string | null}> = ({from, duration, recording}) => {
+  const {frame, enter, exit} = useScene(duration);
+  const starts = PLAN_CAPTIONS.map((c) => Math.max(0, Math.round(c.from * FPS) - from));
   const top = STAGE_TOP - 6;
   const height = 842;
+  // The recording itself is never turned, only eased in.
+  const drift = recording ? 0 : Math.sin(frame / 30) * 1.6;
   return (
     <AbsoluteFill>
-      {recording ? (
-        // The recording keeps its own shape: as large as the stage allows, no
-        // bars around it, nothing drawn over it.
-        <div
-          style={{
-            position: 'absolute',
-            left: SAFE_CENTER_X - CARD_WIDTH / 2,
-            top,
-            width: CARD_WIDTH,
-            height,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: Math.min(1, enter * 1.4) * exit,
-            transform: `translateY(${(1 - enter) * 90}px) scale(${0.94 + 0.06 * enter - (1 - exit) * 0.04})`,
-          }}
-        >
-          <OffthreadVideo
-            src={recording}
-            muted
-            style={{
-              display: 'block',
-              maxWidth: '100%',
-              maxHeight: '100%',
-              borderRadius: 28,
-              border: '3px solid rgba(255, 255, 255, 0.22)',
-              boxShadow: '0 40px 110px rgba(0, 0, 0, 0.75)',
-              background: '#0b0b10',
-            }}
-          />
-        </div>
-      ) : (
-        <Card
-          top={top}
-          height={height}
-          enter={enter}
-          exit={exit}
-          style={{background: '#8b9099', border: '3px solid rgba(255, 255, 255, 0.22)'}}
-        >
+      <Stage enter={enter} exit={exit} rotateY={drift} lift={Math.sin(frame / 24) * 5}>
+        {recording ? (
+          // The recording keeps its own shape: as large as the stage allows, no
+          // bars around it, nothing drawn over it.
           <div
             style={{
-              width: '100%',
-              height: '100%',
+              position: 'absolute',
+              left: SAFE_CENTER_X - CARD_WIDTH / 2,
+              top,
+              width: CARD_WIDTH,
+              height,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              background:
-                'repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 36px, rgba(0, 0, 0, 0.05) 36px 72px)',
-              fontFamily: FONT_MONO,
-              fontWeight: 700,
-              fontSize: 54,
-              color: '#15161b',
-              textAlign: 'center',
-              whiteSpace: 'nowrap',
             }}
           >
-            {PLAN_PLACEHOLDER}
+            <OffthreadVideo
+              src={recording}
+              muted
+              style={{
+                display: 'block',
+                maxWidth: '100%',
+                maxHeight: '100%',
+                borderRadius: 28,
+                border: '3px solid rgba(255, 255, 255, 0.22)',
+                boxShadow: '0 40px 110px rgba(0, 0, 0, 0.75)',
+                background: '#0b0b10',
+              }}
+            />
           </div>
-        </Card>
-      )}
-      {/* Three pips: which of the three captions is up. */}
-      <div
-        style={{
-          position: 'absolute',
-          left: SAFE.left,
-          width: SAFE_WIDTH,
-          top: top + height + 30,
-          display: 'flex',
-          justifyContent: 'center',
-          gap: 16,
-          opacity: enter * exit,
-        }}
-      >
-        {PLAN_CAPTIONS.map((_, i) => {
-          const fill = interpolate(frame, [i * each, (i + 1) * each], [0, 1], clamp);
-          return (
+        ) : (
+          <Card top={top} height={height} style={{background: '#8b9099', border: '3px solid rgba(255, 255, 255, 0.22)'}}>
             <div
-              key={i}
-              style={{width: 120, height: 10, borderRadius: 5, background: 'rgba(255, 255, 255, 0.2)', overflow: 'hidden'}}
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background:
+                  'repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 36px, rgba(0, 0, 0, 0.05) 36px 72px)',
+                fontFamily: FONT_MONO,
+                fontWeight: 700,
+                fontSize: 54,
+                color: '#15161b',
+                textAlign: 'center',
+                whiteSpace: 'nowrap',
+              }}
             >
-              <div
-                style={{
-                  width: `${(i < current ? 1 : fill) * 100}%`,
-                  height: '100%',
-                  borderRadius: 5,
-                  background: COLORS.accent,
-                }}
-              />
+              {PLAN_PLACEHOLDER}
             </div>
-          );
-        })}
-      </div>
-      {PLAN_CAPTIONS.map((lines, i) => (
-        <Sequence key={i} from={Math.round(i * each) + (i === 0 ? 5 : 0)} durationInFrames={Math.round(each)} layout="none">
-          <Caption
-            lines={lines}
-            top={CAPTION_TOP + 56}
-            bottom={CAPTION_BOTTOM}
-            size={98}
-            duration={Math.round(each) - (i === 0 ? 5 : 0)}
-          />
-        </Sequence>
-      ))}
-    </AbsoluteFill>
-  );
-};
-
-/* ─────────────────────────────────────────── 15.0–18.0 s: the files */
-
-const FILE_COLORS: Record<string, string> = {lua: '#60a5fa', html: COLORS.accent, md: '#a1a1aa'};
-const TYPE_EVERY = 10;
-const TYPE_FOR = 8;
-
-export const FilesScene: React.FC<{duration: number}> = ({duration}) => {
-  const {frame, enter, exit} = useInOut(duration);
-  const typing = Math.min(FILES.length - 1, Math.max(0, Math.floor((frame - 3) / TYPE_EVERY)));
-  return (
-    <AbsoluteFill>
-      <Card top={STAGE_TOP} height={856} enter={enter} exit={exit}>
+          </Card>
+        )}
+        {/* Three pips: which of the three captions is up. */}
         <div
           style={{
+            position: 'absolute',
+            left: SAFE.left,
+            width: SAFE_WIDTH,
+            top: top + height + 30,
             display: 'flex',
-            alignItems: 'center',
-            gap: 22,
-            height: 112,
-            padding: '0 40px',
-            borderBottom: `2px solid ${COLORS.line}`,
+            justifyContent: 'center',
+            gap: 16,
           }}
         >
-          <FolderIcon size={56} color={COLORS.accent} strokeWidth={1.9} />
-          <Bar width={300} height={26} color="#3a3a48" />
-        </div>
-        <div style={{padding: '14px 40px 0'}}>
-          {FILES.map((name, i) => {
-            const start = 3 + i * TYPE_EVERY;
-            const shown = Math.round(interpolate(frame, [start, start + TYPE_FOR], [0, name.length], clamp));
-            const started = frame >= start;
-            const caret = i === typing && started && (shown < name.length || Math.floor(frame / 8) % 2 === 0);
-            const ext = name.split('.').pop() ?? '';
+          {PLAN_CAPTIONS.map((_, i) => {
+            const start = starts[i];
+            const end = i + 1 < starts.length ? starts[i + 1] : duration;
+            const fill = clamp01((frame - start) / (end - start));
+            const active = frame >= start && frame < end;
             return (
-              <div key={name} style={{display: 'flex', alignItems: 'center', gap: 26, height: 118}}>
-                <FileIcon
-                  size={60}
-                  color={FILE_COLORS[ext] ?? COLORS.muted}
-                  strokeWidth={1.8}
-                  style={{opacity: started ? 1 : 0.12}}
-                />
-                <div
-                  style={{
-                    fontFamily: FONT_MONO,
-                    fontWeight: 700,
-                    fontSize: 56,
-                    lineHeight: 1,
-                    color: COLORS.text,
-                    whiteSpace: 'pre',
-                    display: 'flex',
-                    alignItems: 'center',
-                  }}
-                >
-                  {name.slice(0, shown)}
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      width: 26,
-                      height: 58,
-                      marginLeft: 6,
-                      background: COLORS.accent,
-                      opacity: caret ? 1 : 0,
-                    }}
-                  />
-                </div>
+              <div
+                key={i}
+                style={{
+                  width: active ? 150 : 110,
+                  height: 10,
+                  borderRadius: 5,
+                  background: 'rgba(255, 255, 255, 0.2)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div style={{width: `${fill * 100}%`, height: '100%', borderRadius: 5, background: COLORS.accent}} />
               </div>
             );
           })}
         </div>
-      </Card>
-      <Sequence from={5} layout="none">
-        <Caption
-          lines={FILES_CAPTION}
-          top={CAPTION_TOP}
-          bottom={CAPTION_BOTTOM}
-          size={100}
-          duration={duration - 5}
-        />
-      </Sequence>
+      </Stage>
+      {PLAN_CAPTIONS.map((caption, i) => {
+        const start = starts[i];
+        const end = i + 1 < starts.length ? starts[i + 1] : duration;
+        return (
+          <Sequence key={i} from={start} durationInFrames={end - start} layout="none">
+            <Caption
+              lines={caption.lines}
+              cues={cueFrames(caption.cues, from + start)}
+              top={CAPTION_TOP + 56}
+              bottom={CAPTION_BOTTOM}
+              size={98}
+              until={end - start - 5}
+            />
+          </Sequence>
+        );
+      })}
     </AbsoluteFill>
   );
 };
 
-/* ─────────────────────────────────────────── 18.0–20.0 s: the end card */
+/* ─────────────────────────────────────────── the files */
+
+const FILE_COLORS: Record<string, string> = {lua: '#60a5fa', html: COLORS.accent, md: '#a1a1aa'};
+const TYPE_EVERY = 6;
+const TYPE_FOR = 5;
+const ROW_HEIGHT = 118;
+
+export const FilesScene: React.FC<SceneProps> = ({from, duration}) => {
+  const {frame, fps, enter, exit} = useScene(duration);
+  const startOf = (i: number): number => 3 + i * TYPE_EVERY;
+  const typing = Math.min(FILES.length - 1, Math.max(0, Math.floor((frame - 3) / TYPE_EVERY)));
+  const written = clamp01((frame - 3) / (TYPE_EVERY * (FILES.length - 1) + TYPE_FOR));
+  const lastDone = startOf(FILES.length - 1) + TYPE_FOR;
+  return (
+    <AbsoluteFill>
+      <Stage enter={enter} exit={exit} rotateX={2} rotateY={Math.sin(frame / 26) * -2.4} lift={Math.sin(frame / 20) * 4}>
+        <Card top={STAGE_TOP} height={856}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 22,
+              height: 112,
+              padding: '0 40px',
+              borderBottom: `2px solid ${COLORS.line}`,
+            }}
+          >
+            <FolderIcon size={56} color={COLORS.accent} strokeWidth={1.9} />
+            <Bar width={300} height={26} color="#3a3a48" />
+            <div style={{flex: 1}} />
+            {/* How much of the resource is written. */}
+            <div style={{width: 170, height: 14, borderRadius: 7, background: '#22222c', overflow: 'hidden'}}>
+              <div
+                style={{
+                  width: `${written * 100}%`,
+                  height: '100%',
+                  borderRadius: 7,
+                  background: `linear-gradient(90deg, ${COLORS.accent2}, ${COLORS.accent}, #fbbf24)`,
+                }}
+              />
+            </div>
+          </div>
+          <div style={{position: 'relative', padding: '14px 40px 0'}}>
+            {FILES.map((name, i) => {
+              const t = frame - startOf(i);
+              const shown = Math.round(interpolate(t, [0, TYPE_FOR], [0, name.length], clamp));
+              const started = t >= 0;
+              const slide = spring({frame: t, fps, config: {damping: 14, stiffness: 220, mass: 0.5}});
+              const caret = i === typing && started && (shown < name.length || Math.floor(frame / 6) % 2 === 0);
+              // A short glow when a name is complete.
+              const done = interpolate(t, [TYPE_FOR, TYPE_FOR + 2, TYPE_FOR + 12], [0, 1, 0], clamp);
+              const ext = name.split('.').pop() ?? '';
+              return (
+                <div
+                  key={name}
+                  style={{
+                    position: 'relative',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 26,
+                    height: ROW_HEIGHT,
+                    margin: '0 -18px',
+                    padding: '0 18px',
+                    borderRadius: 18,
+                    background: `rgba(249, 115, 22, ${0.16 * done})`,
+                  }}
+                >
+                  <FileIcon
+                    size={60}
+                    color={FILE_COLORS[ext] ?? COLORS.muted}
+                    strokeWidth={1.8}
+                    style={{
+                      opacity: started ? 1 : 0.1,
+                      transform: `scale(${started ? 0.5 + 0.5 * slide : 1})`,
+                    }}
+                  />
+                  <div
+                    style={{
+                      fontFamily: FONT_MONO,
+                      fontWeight: 700,
+                      fontSize: 56,
+                      lineHeight: 1,
+                      color: COLORS.text,
+                      whiteSpace: 'pre',
+                      display: 'flex',
+                      alignItems: 'center',
+                      transform: `translateX(${started ? (1 - slide) * -26 : 0}px)`,
+                    }}
+                  >
+                    {name.slice(0, shown)}
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        width: 26,
+                        height: 58,
+                        marginLeft: 6,
+                        background: COLORS.accent,
+                        boxShadow: '0 0 22px rgba(249, 115, 22, 0.9)',
+                        opacity: caret ? 1 : 0,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <Shine from={lastDone + 2} to={lastDone + 20} opacity={0.12} />
+        </Card>
+      </Stage>
+      <Caption
+        lines={FILES_CAPTION.lines}
+        cues={cueFrames(FILES_CAPTION.cues, from)}
+        top={CAPTION_TOP}
+        bottom={CAPTION_BOTTOM}
+        size={100}
+        until={duration - 6}
+      />
+    </AbsoluteFill>
+  );
+};
+
+/* ─────────────────────────────────────────── the end card */
 
 export const EndScene: React.FC = () => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
-  const mark = spring({frame, fps, config: {damping: 13, stiffness: 150, mass: 0.7}});
-  const url = spring({frame: frame - 4, fps, config: {damping: 14, stiffness: 170, mass: 0.7}});
-  const line = interpolate(frame, [12, 20], [0, 1], clamp);
-  const rule = interpolate(frame, [8, 20], [0, 1], clamp);
+  const mark = spring({frame, fps, config: {damping: 10, stiffness: 150, mass: 0.8}});
+  const line = spring({frame: frame - 24, fps, config: {damping: 16, stiffness: 150}});
+  const rule = easeOut((frame - 16) / 12);
+  const glow = 0.85 + 0.15 * Math.sin(frame / 6);
+  const markY = SAFE.top + (SAFE.bottom - SAFE.top) / 2 - 190;
   return (
     <AbsoluteFill>
       <AbsoluteFill
         style={{
           background:
-            'radial-gradient(900px 760px at 47% 44%, rgba(249, 115, 22, 0.3), rgba(249, 115, 22, 0.06) 55%, rgba(7, 7, 11, 0) 75%)',
-          opacity: mark,
+            'radial-gradient(900px 760px at 47% 44%, rgba(249, 115, 22, 0.34), rgba(249, 115, 22, 0.07) 55%, rgba(7, 7, 11, 0) 75%)',
+          opacity: clamp01(mark) * glow,
         }}
       />
+      <Shockwave x={SAFE_CENTER_X} y={markY} at={2} size={1500} length={20} width={12} />
+      <Sparks x={SAFE_CENTER_X} y={markY} at={3} seed="end" count={30} power={620} life={30} />
       <div
         style={{
           position: 'absolute',
@@ -550,6 +732,7 @@ export const EndScene: React.FC = () => {
           justifyContent: 'center',
           fontFamily: FONT_DISPLAY,
           textAlign: 'center',
+          transform: `scale(${1 + 0.035 * clamp01(frame / 60)})`,
         }}
       >
         <Img
@@ -557,11 +740,12 @@ export const EndScene: React.FC = () => {
           style={{
             width: 300,
             height: 'auto',
-            opacity: mark,
-            transform: `scale(${0.7 + 0.3 * mark})`,
-            filter: 'drop-shadow(0 24px 50px rgba(249, 115, 22, 0.45))',
+            opacity: clamp01(mark * 1.5),
+            transform: `scale(${0.3 + 0.7 * mark}) rotate(${(1 - clamp01(mark)) * -14}deg)`,
+            filter: `drop-shadow(0 24px ${50 * glow}px rgba(249, 115, 22, 0.55))`,
           }}
         />
+        {/* The address rises letter by letter. */}
         <div
           style={{
             marginTop: 70,
@@ -570,12 +754,25 @@ export const EndScene: React.FC = () => {
             lineHeight: 1,
             letterSpacing: '-0.03em',
             color: COLORS.text,
-            opacity: Math.min(1, url * 1.4),
-            transform: `translateY(${(1 - url) * 50}px) scale(${0.9 + 0.1 * url})`,
+            whiteSpace: 'nowrap',
             ...outline(64),
           }}
         >
-          {END.url}
+          {END.url.split('').map((letter, i) => {
+            const rise = spring({frame: frame - 6 - i * 1.4, fps, config: {damping: 11, stiffness: 210, mass: 0.6}});
+            return (
+              <span
+                key={i}
+                style={{
+                  display: 'inline-block',
+                  opacity: clamp01(rise * 1.6),
+                  transform: `translateY(${(1 - rise) * 90}px) scale(${0.7 + 0.3 * rise})`,
+                }}
+              >
+                {letter}
+              </span>
+            );
+          })}
         </div>
         <div
           style={{
@@ -584,6 +781,7 @@ export const EndScene: React.FC = () => {
             height: 10,
             borderRadius: 5,
             background: `linear-gradient(90deg, ${COLORS.accent2}, ${COLORS.accent}, #fbbf24)`,
+            boxShadow: `0 0 ${26 * glow}px rgba(249, 115, 22, 0.75)`,
           }}
         />
         <div
@@ -593,7 +791,8 @@ export const EndScene: React.FC = () => {
             fontSize: 45,
             lineHeight: 1.2,
             color: '#e4e4ec',
-            opacity: line,
+            opacity: clamp01(line),
+            transform: `translateY(${(1 - line) * 26}px)`,
             whiteSpace: 'nowrap',
             textShadow: '0 4px 18px rgba(0, 0, 0, 0.9)',
           }}

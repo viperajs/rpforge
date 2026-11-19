@@ -2,7 +2,7 @@
 // out/frames/gta6-quiet-city/. With --guide the parts of the frame Shorts
 // covers with its own UI are tinted, into out/frames/gta6-quiet-city-guide/.
 //
-//   node scripts/stills.mjs            # 1, 3, 6, 10, 16 and 19 s
+//   node scripts/stills.mjs            # one still per caption
 //   node scripts/stills.mjs --guide
 //   node scripts/stills.mjs 0 8.5 12   # other moments, in seconds
 import path from 'node:path';
@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const guide = args.includes('--guide');
 const asked = args.filter((a) => a !== '--guide').map(Number).filter((n) => Number.isFinite(n));
-const seconds = asked.length ? asked : [1, 3, 6, 10, 16, 19];
+const seconds = asked.length ? asked : [1, 3, 6, 9.8, 12, 13.9, 15.4, 17.4, 19];
 
 const id = 'Gta6QuietCity';
 const inputProps = {showSafeArea: guide};
