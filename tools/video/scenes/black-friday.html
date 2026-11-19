@@ -1,0 +1,421 @@
+<!doctype html>
+<!--
+  RP Forge Black Friday short — 1080x1920, rendered frame by frame by ../frames.js.
+
+  Like promo.html, nothing here animates on its own: window.render(t) draws
+  frame t and nothing else does, so the output is the same on every run.
+  render() is async because two parts of the picture are footage: it waits for
+  that frame's image to be decoded before frames.js takes the screenshot.
+
+  Footage, as frames extracted by ../black-friday.sh into ../bin/frames/black-friday/:
+    forge/  promo/higgsfield/forge-anvil.mp4 — AI-generated (Higgsfield, Kling 3.0),
+            720x1280, 24 fps. The hammer lands on frame 21 (0.875 s).
+    heist/  frontend-react/public/showcase/heist-ingame.mp4 from 3.0 s on, the
+            centre 810x720, 30 fps — the owner's real in-game footage.
+
+  Every number on screen is backend/pricing.py's: CREDIT_PACKS' regular prices,
+  BLACK_FRIDAY_BONUS (Starter +2, Builder +10), the window (27–30 November,
+  Europe/Sofia) and the plan's rollover perk (100% for 3 months, normally 50%).
+  Change that file and this copy together. No strikethrough and no "was" price:
+  the price is the same, the credits are more.
+
+  Timeline (seconds; the beat starts at 1.3 and every landing after it sits on
+  its 120 bpm grid — 1.3, 1.8, 2.3 … — until the end card's slower pulse):
+    0.00–4.30   HOOK    hammer hits the anvil, "BLACK FRIDAY" lands with it
+    4.30–9.30   OFFER   Starter 10 → 12, Builder 50 → 60, same price
+    9.30–13.80  PROOF   three cuts of the in-game heist
+    13.80–16.80 PLAN    monthly plan: unused credits roll over 100%
+    16.80–20.50 END     logo, dates, rpforge.co
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+.scene{position:absolute;inset:0}
+.display{font-family:Outfit,Inter,sans-serif;font-weight:900;letter-spacing:-.035em;line-height:.92}
+.grad{background:linear-gradient(135deg,#f97316 0%,#ef4444 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.center{left:0;right:0;text-align:center}
+.kicker{display:inline-flex;align-items:center;gap:14px;background:rgba(249,115,22,.1);border:2px solid rgba(249,115,22,.28);
+  color:#fb923c;border-radius:999px;padding:12px 28px;font-family:Outfit;font-weight:800;font-size:26px;letter-spacing:.18em;text-transform:uppercase}
+.kicker i{width:12px;height:12px;border-radius:50%;background:#fb923c;display:block}
+.card{background:#0d0d13;border:2px solid rgba(255,255,255,.08);border-radius:36px;box-shadow:0 40px 120px rgba(0,0,0,.6)}
+
+/* ---------- the forge clip: HOOK and END draw into the same canvas ---------- */
+#forge{left:0;top:0}
+
+/* ---------- HOOK ---------- */
+#hookShade{inset:0;background:linear-gradient(180deg,rgba(7,7,11,.82) 0%,rgba(7,7,11,.45) 30%,rgba(7,7,11,0) 50%)}
+#hookFloor{inset:0;background:linear-gradient(180deg,rgba(7,7,11,0) 60%,rgba(7,7,11,.86) 76%,rgba(7,7,11,.94) 100%)}
+#hKicker .kicker{background:rgba(7,7,11,.55)}
+.slam{left:0;right:0;text-align:center;font-size:232px;text-shadow:0 10px 60px rgba(0,0,0,.85)}
+.slam .r,.slam .b{position:absolute;left:0;right:0;top:0;mix-blend-mode:screen}
+.slam .grad{text-shadow:none;filter:drop-shadow(0 10px 40px rgba(0,0,0,.85))}
+.slam .r{color:#ff2a2a}.slam .b{color:#22d3ee}
+.date{display:inline-block;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:24px;padding:18px 44px;
+  font-family:Outfit;font-weight:900;font-size:60px;letter-spacing:.03em;text-transform:uppercase;box-shadow:0 20px 70px rgba(239,68,68,.45)}
+#hLine{font-family:Outfit;font-weight:800;font-size:82px;line-height:1.04;letter-spacing:-.02em;text-shadow:0 6px 40px rgba(0,0,0,.9)}
+#hSub{font-size:46px;font-weight:600;color:#fdba74;text-shadow:0 4px 30px rgba(0,0,0,.9)}
+#flash{inset:0;background:radial-gradient(60% 40% at 50% 56%,#fff7ed 0%,#f97316 45%,rgba(239,68,68,0) 100%);mix-blend-mode:screen}
+#wipe{top:-400px;height:2800px;width:1700px;left:0;background:linear-gradient(90deg,#ef4444,#f97316 45%,#fdba74 50%,#f97316 55%,#07070b 56%);transform-origin:center}
+
+/* ---------- shared background for the product scenes ---------- */
+#bg{inset:0;background:#07070b}
+#bgGlow{width:1500px;height:1500px;left:-210px;top:260px;border-radius:50%;
+  background:radial-gradient(circle,rgba(249,115,22,.16) 0%,rgba(239,68,68,.05) 38%,transparent 65%)}
+#grid{inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+  background-size:72px 72px;-webkit-mask-image:radial-gradient(60% 45% at 50% 45%,#000 0%,transparent 100%)}
+.dot{border-radius:50%;background:#f97316}
+
+/* ---------- OFFER ---------- */
+.pack{left:60px;right:60px;height:350px;padding:0 56px;display:flex;align-items:center;justify-content:space-between}
+.pk-name{font-family:Outfit;font-weight:800;font-size:66px;letter-spacing:-.02em}
+.pk-price{font-size:46px;font-weight:600;margin-top:8px}
+.pk-price span{color:#71717a;font-weight:500;font-size:32px;margin-left:12px}
+.pk-bonus{display:inline-block;margin-top:28px;background:rgba(249,115,22,.14);border:2px solid rgba(249,115,22,.5);color:#fdba74;
+  border-radius:999px;padding:12px 28px;font-family:Outfit;font-weight:800;font-size:36px;transform-origin:left center}
+.pk-r{text-align:right}
+.pk-num{font-size:210px;line-height:.9;display:inline-block;transform-origin:right center}
+.pk-cr{font-size:34px;color:#a1a1aa;font-weight:600;letter-spacing:.14em;text-transform:uppercase;margin-top:6px}
+#oFoot{font-size:38px;color:#a1a1aa;font-weight:500}
+#oFoot b{color:#f0f0f5;font-weight:600}
+
+/* ---------- PROOF ---------- */
+#screen{left:40px;top:540px;width:1000px;height:889px;border-radius:36px;overflow:hidden;border:2px solid rgba(255,255,255,.14);
+  box-shadow:0 0 140px rgba(249,115,22,.2),0 40px 120px rgba(0,0,0,.65);background:#05060a}
+#heist{display:block}
+#rec{left:24px;top:24px;display:flex;align-items:center;gap:14px;background:rgba(7,7,11,.72);border:2px solid rgba(255,255,255,.12);
+  border-radius:999px;padding:12px 24px;font-size:28px;font-weight:700}
+#rec i{width:16px;height:16px;border-radius:50%;background:#ef4444;display:block}
+#stage{right:24px;top:24px;background:rgba(7,7,11,.78);border:2px solid rgba(249,115,22,.4);border-radius:999px;padding:8px 26px;
+  font-family:Outfit;font-weight:800;font-size:34px}
+#stage b{color:#fb923c;margin-right:16px}
+.chip{display:inline-block;border:2px solid rgba(255,255,255,.12);background:#13131a;border-radius:20px;padding:16px 30px;
+  font-family:Outfit;font-size:38px;font-weight:800;margin:0 10px}
+
+/* ---------- PLAN ---------- */
+#mPct{font-size:300px}
+#bar{left:90px;top:1080px;width:900px;height:44px;border-radius:999px;background:#1c1c26}
+#barFill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#f97316,#ef4444)}
+#barTick{position:absolute;left:448px;top:-14px;width:4px;height:72px;background:#f0f0f5;border-radius:2px}
+#barLbl{font-size:32px;font-weight:600;color:#a1a1aa}
+#mSub{font-family:Outfit;font-weight:800;font-size:64px;letter-spacing:-.01em}
+#mBy{font-size:40px;color:#a1a1aa;font-weight:500}
+
+/* ---------- END ---------- */
+#endShade{inset:0;background:radial-gradient(80% 60% at 50% 42%,rgba(7,7,11,.6) 0%,rgba(7,7,11,.92) 100%)}
+#logo{width:620px;left:230px;top:420px}
+#eTag{font-family:Outfit;font-weight:800;font-size:50px;letter-spacing:.01em}
+#eTag2{font-size:42px;color:#a1a1aa;font-weight:500}
+#cta{left:0;right:0;top:1230px;text-align:center}
+#cta span{display:inline-flex;align-items:center;gap:20px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;border-radius:28px;
+  padding:34px 64px;font-family:Outfit;font-weight:800;font-size:60px;letter-spacing:-.01em}
+</style>
+
+<canvas class="abs" id="forge" width="1080" height="1920"></canvas>
+
+<!-- ======================= HOOK ======================= -->
+<div class="scene" id="hook">
+  <div class="abs" id="hookShade"></div>
+  <div class="abs" id="hookFloor"></div>
+  <div class="abs center" id="hKicker" style="top:170px"><span class="kicker"><i></i>RP Forge</span></div>
+  <div class="abs display slam" id="slam1" style="top:300px"></div>
+  <div class="abs display slam" id="slam2" style="top:512px"></div>
+  <div class="abs center" id="hDate" style="top:800px"><span class="date">27 – 30 November</span></div>
+  <div class="abs center" id="hLine" style="top:1330px">Bonus credits<br>on every pack.</div>
+  <div class="abs center" id="hSub" style="top:1526px">Same price.</div>
+  <div class="abs" id="flash"></div>
+</div>
+
+<!-- ======================= PRODUCT SCENES ======================= -->
+<div class="scene" id="product">
+  <div class="abs" id="bg"></div>
+  <div class="abs" id="bgGlow"></div>
+  <div class="abs" id="grid"></div>
+  <div id="dots"></div>
+
+  <!-- OFFER -->
+  <div class="scene" id="offer">
+    <div class="abs center" id="oKicker" style="top:190px"><span class="kicker"><i></i>Black Friday · 27–30 Nov</span></div>
+    <div class="abs center display" id="oHead" style="top:290px;font-size:124px">Same price.<br><span class="grad">More credits.</span></div>
+    <div class="abs card pack" id="p1" style="top:620px">
+      <div><div class="pk-name">Starter</div><div class="pk-price">€4.99<span>one-time</span></div>
+        <div class="pk-bonus" id="b1">+2 bonus credits</div></div>
+      <div class="pk-r"><div class="display pk-num" id="n1">10</div><div class="pk-cr">credits</div></div>
+    </div>
+    <div class="abs card pack" id="p2" style="top:1010px">
+      <div><div class="pk-name">Builder</div><div class="pk-price">€19.99<span>one-time</span></div>
+        <div class="pk-bonus" id="b2">+10 bonus credits</div></div>
+      <div class="pk-r"><div class="display pk-num" id="n2">50</div><div class="pk-cr">credits</div></div>
+    </div>
+    <div class="abs center" id="oFoot" style="top:1420px">One-time packs. <b>Pack credits never expire.</b></div>
+  </div>
+
+  <!-- PROOF -->
+  <div class="scene" id="proof">
+    <div class="abs center" id="rKicker" style="top:170px"><span class="kicker"><i></i>Built with RP Forge</span></div>
+    <div class="abs center display" id="rHead" style="top:268px;font-size:104px">Credits become<br><span class="grad">working scripts.</span></div>
+    <div class="abs" id="screen">
+      <canvas id="heist" width="1000" height="889"></canvas>
+      <div class="abs" id="rec"><i></i>Real in-game footage</div>
+      <div class="abs" id="stage"></div>
+    </div>
+    <div class="abs center" id="rChips" style="top:1474px"><span class="chip">QBCore</span><span class="chip">ESX</span><span class="chip">Qbox</span></div>
+  </div>
+
+  <!-- PLAN -->
+  <div class="scene" id="plan">
+    <div class="abs center" id="mKicker" style="top:380px"><span class="kicker"><i></i>Monthly plan · Black Friday</span></div>
+    <div class="abs center display" id="mHead" style="top:476px;font-size:116px">Unused credits<br>roll over</div>
+    <div class="abs center display" id="mPct" style="top:724px"></div>
+    <div class="abs" id="bar"><div id="barFill"></div><div id="barTick"></div></div>
+    <div class="abs center" id="barLbl" style="top:1150px">normally 50%</div>
+    <div class="abs center" id="mSub" style="top:1250px">for your first 3 months</div>
+    <div class="abs center" id="mBy" style="top:1346px">Start a plan by 30 November</div>
+  </div>
+</div>
+
+<!-- ======================= END ======================= -->
+<div class="scene" id="end">
+  <div class="abs" id="endShade"></div>
+  <img class="abs" id="logo" src="../../../promo/logo/mark.png">
+  <div class="abs center display" id="eName" style="top:790px;font-size:150px">RP <span class="grad">FORGE</span></div>
+  <div class="abs center" id="eTag" style="top:980px">Black Friday · 27 – 30 November</div>
+  <div class="abs center" id="eTag2" style="top:1058px">Bonus credits on every pack</div>
+  <div class="abs" id="cta"><span>rpforge.co
+    <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+</div>
+
+<!-- The wipe sits above everything so it can cover the cut from HOOK to OFFER. -->
+<div class="abs" id="wipe"></div>
+
+<script src="lib.js"></script>
+<script>
+window.SCENE = { width: 1080, height: 1920, duration: 20.5, fps: 30 };
+
+// ---------- timeline ----------
+const CLIP_START = 0.35;                 // the hook starts this far into the forge clip
+const T_HIT = 0.875 - CLIP_START;        // …so the hammer lands at 0.525 s
+const HOOK_END = 4.3, OFFER_END = 9.3, PROOF_END = 13.8, END_T = 16.8;
+
+// ---------- footage ----------
+const FRAMES = '../bin/frames/black-friday/';
+const FORGE_FPS = 24, FORGE_LAST = 121;               // forge/0001.jpg … 0121.jpg
+const HEIST_FPS = 30, HEIST_FROM = 3.0, HEIST_LAST = 300;   // heist/0001.jpg is 3.0 s of the source
+// Three cuts of the heist, 1.5 s each: [seconds into the source, what is on screen,
+// where its minigame panel sits in the 1000x889 frame (x, y), the height it is moved to].
+// The panel is a small part of a 720p night scene, so each cut is shown CUT_ZOOM
+// times closer, on the panel — unreadable on a phone otherwise.
+const CUTS = [[3.2, 'Pin tumbler', 500, 444, 444], [7.6, 'Thermite weld', 500, 444, 444], [10.6, 'Bag the cash', 500, 700, 600]];
+const CUT_LEN = 1.5, CUT_ZOOM = 1.6;
+
+const cache = new Map();
+async function frame(dir, n) {
+  const key = dir + '/' + String(n).padStart(4, '0') + '.jpg';
+  let im = cache.get(key);
+  if (!im) {
+    im = new Image(); im.src = FRAMES + key; cache.set(key, im);
+    if (cache.size > 6) cache.delete(cache.keys().next().value);
+  }
+  try { await im.decode(); }
+  catch (e) { throw new Error('no frame ' + key + ' — run tools/video/black-friday.sh, which extracts them'); }
+  return im;
+}
+const forgeFrame = clipT => frame('forge', clamp(Math.floor(clipT * FORGE_FPS + 1e-6) + 1, 1, FORGE_LAST));
+const heistFrame = srcT => frame('heist', clamp(Math.round((srcT - HEIST_FROM) * HEIST_FPS) + 1, 1, HEIST_LAST));
+
+const fg = $('forge'), fctx = fg.getContext('2d');
+const hc = $('heist'), hctx = hc.getContext('2d');
+// Draws a frame over the whole canvas, scaled by s, with its point (fx, fy)
+// placed at (tx, ty) — the same point by default, i.e. a zoom about it.
+function cover(ctx, im, W, H, s, fx, fy, tx = fx, ty = fy) {
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(im, tx - fx * s, ty - fy * s, W * s, H * s);
+}
+
+// ---------- HOOK: the two words ----------
+const SLAMS = [['slam1', 'BLACK', T_HIT, ''], ['slam2', 'FRIDAY', T_HIT + .14, 'grad']];
+for (const [id, txt, , cls] of SLAMS)
+  $(id).innerHTML = `<span class="r">${txt}</span><span class="b">${txt}</span><span class="${cls}" style="position:relative">${txt}</span>`;
+
+// ---------- OFFER: when each pack lands and its count runs ----------
+const P1_IN = 4.8, P1_BONUS = 5.8, P2_IN = 6.3, P2_BONUS = 7.3, P2_STEP = .13;
+const count1 = t => (t < 5.55 ? 10 : t < P1_BONUS ? 11 : 12);
+const count2 = t => 50 + 2 * clamp(Math.floor((t - (P2_BONUS - 5 * P2_STEP)) / P2_STEP + 1e-6), 0, 5);
+
+// ---------- PLAN ----------
+const FILL_A = 14.5, FILL_B = 15.3;
+
+// ---------- END ----------
+const CTA_T = 17.8;
+
+// ---------- ambient embers ----------
+const DOTS = Array.from({ length: 22 }, (_, i) => ({ x: hash(i + 1) * 1080, y: hash(i + 40) * 1920, r: 4 + hash(i + 80) * 8,
+  sp: 20 + hash(i + 120) * 50, ph: hash(i + 160) * 6.28, o: .12 + hash(i + 200) * .35 }));
+$('dots').innerHTML = DOTS.map((_, i) => `<div class="abs dot" id="d${i}"></div>`).join('');
+
+// ---------- sound cues (read by sfx.js) ----------
+window.SFX = [
+  { t: 0.0, k: 'riser', d: T_HIT }, { t: T_HIT, k: 'impact' }, { t: T_HIT, k: 'anvil' }, { t: T_HIT + .14, k: 'thump' },
+  { t: 1.3, k: 'pop' }, { t: 1.8, k: 'whoosh' }, { t: 2.3, k: 'stamp' },
+  { t: 3.85, k: 'riser', d: .45 }, { t: HOOK_END - .02, k: 'whoosh' },
+  { t: P1_IN, k: 'thump' }, { t: 5.55, k: 'blip', n: 0 }, { t: P1_BONUS, k: 'blip', n: 1 }, { t: P1_BONUS, k: 'pop' },
+  { t: P2_IN, k: 'thump' },
+  ...Array.from({ length: 5 }, (_, i) => ({ t: P2_BONUS - (4 - i) * P2_STEP, k: 'blip', n: i })), { t: P2_BONUS, k: 'pop' },
+  { t: OFFER_END, k: 'whoosh' }, { t: OFFER_END + CUT_LEN, k: 'stamp' }, { t: OFFER_END + 2 * CUT_LEN, k: 'stamp' },
+  { t: PROOF_END, k: 'whoosh' }, { t: FILL_B - .55, k: 'riser', d: .55 }, { t: FILL_B, k: 'chime' }, { t: FILL_B, k: 'thump' },
+  { t: END_T, k: 'anvil' }, { t: END_T, k: 'hit' }, { t: CTA_T, k: 'pop' },
+  // The beat comes in once the anvil has rung out; the end card gets it at half speed.
+  { k: 'beat', t: 1.3, end: END_T, bpm: 120 }, { k: 'beat', t: CTA_T + .5, end: 20.3, bpm: 60 },
+];
+
+// =====================================================================
+window.render = async function (t) {
+  const inHook = t < HOOK_END + .02, inEnd = t >= END_T;
+  fg.style.display = inHook || inEnd ? 'block' : 'none';
+
+  // ---------------- HOOK 0–4.3 ----------------
+  if (show($('hook'), t, 0, HOOK_END + .02)) {
+    const since = t - T_HIT;                                   // seconds since the hammer landed
+    const kick = since >= 0 ? Math.exp(-since * 7) : 0;
+    const sx = noise(t * 30, 1) * 34 * kick, sy = noise(t * 30, 2) * 34 * kick;
+    // Slow push-in on the ingot, a jolt on the hit, and the whole frame gets sucked into the wipe.
+    const zoom = 1.02 + t * .012 + .05 * kick + easeInCubic(prog(t, 3.9, HOOK_END)) * .3;
+    cover(fctx, await forgeFrame(CLIP_START + t), 1080, 1920, zoom, 540, 1090);
+    style(fg, { transform: `translate(${sx}px,${sy}px)`, filter: 'none' });
+    style($('hook'), { transform: `translate(${sx * .6}px,${sy * .6}px)` });
+    style($('flash'), { opacity: since >= 0 ? .75 * Math.exp(-since * 9) : 0 });
+
+    const k = easeOutExpo(prog(t, 0, .3));
+    style($('hKicker'), { opacity: .4 + .6 * k });
+    for (const [id, , t0] of SLAMS) {
+      const el = $(id), p = prog(t, t0, t0 + .24);
+      if (t < t0) { el.style.opacity = 0; continue; }
+      // Chromatic split: wide on impact, closing fast.
+      const split = 26 * (1 - easeOutCubic(prog(t, t0, t0 + .35)));
+      style(el, { opacity: 1, transform: `scale(${lerp(2.3, 1, easeOutBack(p, 1.3))})` });
+      style(el.children[0], { transform: `translateX(${-split}px)`, opacity: .85 });
+      style(el.children[1], { transform: `translateX(${split}px)`, opacity: .85 });
+    }
+    const d = prog(t, 1.3, 1.65);
+    style($('hDate'), { opacity: clamp(d * 3), transform: `scale(${t < 1.3 ? 0 : lerp(.4, 1, easeOutBack(d, 2.2))}) rotate(${lerp(-6, -2, easeOutCubic(d))}deg)` });
+    const l = easeOutCubic(prog(t, 1.8, 2.25));
+    style($('hookFloor'), { opacity: l });
+    style($('hLine'), { opacity: l, transform: `translateY(${(1 - l) * 70}px)` });
+    const s = prog(t, 2.3, 2.55);
+    style($('hSub'), { opacity: clamp(s * 3), transform: `scale(${lerp(1.5, 1, easeOutCubic(s))})` });
+  }
+
+  // ---------------- WIPE 4.0–4.6 ----------------
+  // A diagonal band of brand orange crosses the frame; the cut from the forge
+  // to the offer happens behind its solid middle at 4.3 s.
+  {
+    const p = prog(t, HOOK_END - .3, HOOK_END + .3);
+    style($('wipe'), { display: p > 0 && p < 1 ? 'block' : 'none', transform: `translateX(${lerp(-1900, 1300, easeInOut(p))}px) rotate(14deg)` });
+  }
+
+  // ---------------- PRODUCT BACKGROUND ----------------
+  if (show($('product'), t, HOOK_END, END_T)) {
+    style($('bgGlow'), { transform: `translate(${noise(t * .4, 9) * 60}px,${noise(t * .4, 10) * 80}px) scale(${1 + .06 * Math.sin(t * 1.3)})` });
+    DOTS.forEach((dt, i) => {
+      const y = ((dt.y - t * dt.sp) % 1920 + 1920) % 1920;
+      style($('d' + i), { left: dt.x + Math.sin(t * .8 + dt.ph) * 20 + 'px', top: y + 'px', width: dt.r + 'px', height: dt.r + 'px',
+        opacity: dt.o * (.6 + .4 * Math.sin(t * 2 + dt.ph)) });
+    });
+  }
+
+  // ---------------- OFFER 4.3–9.3 ----------------
+  if (show($('offer'), t, HOOK_END, OFFER_END)) {
+    const out = easeInCubic(prog(t, OFFER_END - .3, OFFER_END));     // exit: rise and fade
+    style($('offer'), { transform: `translateY(${-out * 220}px) scale(${1 - out * .06})`, opacity: 1 - out });
+    const k = easeOutExpo(prog(t, 4.4, 4.8));
+    style($('oKicker'), { opacity: k, transform: `translateY(${(1 - k) * 30}px)` });
+    const h = prog(t, HOOK_END, 4.7);
+    style($('oHead'), { opacity: clamp(h * 3), transform: `scale(${lerp(1.35, 1, easeOutBack(h, 1.4))})` });
+
+    [['p1', 'n1', 'b1', P1_IN, P1_BONUS, count1(t), -1], ['p2', 'n2', 'b2', P2_IN, P2_BONUS, count2(t), 1]]
+      .forEach(([card, num, bonus, a, done, value, side]) => {
+        const p = prog(t, a, a + .38);
+        style($(card), { opacity: t < a ? 0 : Math.min(1, p * 2.5),
+          transform: `translateX(${side * (1 - easeOutBack(p, 1.2)) * 1100}px) rotate(${side * (1 - easeOutCubic(p)) * 6}deg)` });
+        // The count is plain while it runs and takes the brand gradient, with a punch, when the bonus is in.
+        const el = $(num), punch = prog(t, done, done + .3);
+        el.textContent = value;
+        el.className = 'display pk-num' + (t >= done ? ' grad' : '');
+        el.style.transform = `scale(${t >= done ? lerp(1.28, 1, easeOutCubic(punch)) : 1})`;
+        const b = prog(t, done, done + .3);
+        style($(bonus), { opacity: t < done ? 0 : clamp(b * 3), transform: `scale(${t < done ? 0 : lerp(.4, 1, easeOutBack(b, 2.2))})` });
+      });
+    const f = easeOutCubic(prog(t, 7.8, 8.2));
+    style($('oFoot'), { opacity: f, transform: `translateY(${(1 - f) * 40}px)` });
+  }
+
+  // ---------------- PROOF 9.3–13.8 ----------------
+  if (show($('proof'), t, OFFER_END, PROOF_END)) {
+    const inn = easeOutCubic(prog(t, OFFER_END, OFFER_END + .4)), out = easeInCubic(prog(t, PROOF_END - .3, PROOF_END));
+    style($('proof'), { opacity: inn * (1 - out), transform: `translateY(${(1 - inn) * 200 - out * 120}px) scale(${1 - out * .06})` });
+
+    const i = clamp(Math.floor((t - OFFER_END) / CUT_LEN + 1e-6), 0, CUTS.length - 1);
+    const cutT = OFFER_END + i * CUT_LEN, local = t - cutT;
+    // Each cut punches in and then keeps drifting closer.
+    const zoom = CUT_ZOOM * (1 + .06 * (1 - easeOutCubic(prog(t, cutT, cutT + .3))) + .03 * local / CUT_LEN);
+    const [src, , fx, fy, ty] = CUTS[i];
+    // The footage is a night scene: lifted a little so the minigame reads on a phone.
+    hctx.filter = 'brightness(1.4) saturate(1.1)';
+    cover(hctx, await heistFrame(src + local), 1000, 889, zoom, fx, fy, 500, ty);
+    $('stage').innerHTML = `<b>${i + 1} / ${CUTS.length}</b>${CUTS[i][1]}`;
+    const sp = prog(t, cutT, cutT + .25);
+    style($('stage'), { opacity: clamp(sp * 3), transform: `translateY(${(1 - easeOutCubic(sp)) * -30}px)` });
+    style($('rec').firstElementChild, { opacity: Math.floor(t * 2) % 2 ? 1 : .25 });
+
+    [...$('rChips').children].forEach((c, n) => {
+      const a = OFFER_END + .7 + n * .15, p = prog(t, a, a + .3);
+      style(c, { opacity: t < a ? 0 : clamp(p * 3), transform: `scale(${t < a ? 0 : lerp(.4, 1, easeOutBack(p, 2.2))})` });
+    });
+  }
+
+  // ---------------- PLAN 13.8–16.8 ----------------
+  if (show($('plan'), t, PROOF_END, END_T)) {
+    const inn = easeOutCubic(prog(t, PROOF_END, PROOF_END + .35)), out = easeInCubic(prog(t, END_T - .2, END_T));
+    style($('plan'), { opacity: inn, transform: `translateY(${(1 - inn) * 160}px) scale(${1 + out * .25})` });
+    const fill = easeInOut(prog(t, FILL_A, FILL_B)), full = t >= FILL_B;
+    const pct = Math.round(lerp(50, 100, fill));
+    const el = $('mPct'), punch = prog(t, FILL_B, FILL_B + .35);
+    el.textContent = pct + '%';
+    el.className = 'abs center display' + (full ? ' grad' : '');
+    style(el, { opacity: easeOutCubic(prog(t, 14.1, 14.4)), color: '#a1a1aa', transform: `scale(${full ? lerp(1.22, 1, easeOutCubic(punch)) : 1})` });
+    const b = easeOutCubic(prog(t, 14.1, 14.4));
+    style($('bar'), { opacity: b });
+    style($('barFill'), { width: pct * 9 + 'px', boxShadow: `0 0 ${full ? 50 : 20}px rgba(249,115,22,${full ? .6 : .3})` });
+    style($('barLbl'), { opacity: b });
+    const s = easeOutCubic(prog(t, 15.5, 15.85));
+    style($('mSub'), { opacity: s, transform: `translateY(${(1 - s) * 50}px)` });
+    const y = easeOutCubic(prog(t, 15.8, 16.15));
+    style($('mBy'), { opacity: y, transform: `translateY(${(1 - y) * 40}px)` });
+  }
+
+  // ---------------- END 16.8–20.5 ----------------
+  if (show($('end'), t, END_T, 99)) {
+    // The forge again, slowed and out of focus: the ingot glows behind the logo.
+    const hit = Math.exp(-(t - END_T) * 6);
+    cover(fctx, await forgeFrame(2.6 + (t - END_T) * .6), 1080, 1920, 1.1 + .05 * hit, 540, 1090);
+    style(fg, { transform: 'none', filter: 'blur(9px)' });
+    style($('endShade'), { opacity: 1 - .5 * hit });
+    const l = prog(t, END_T + .05, END_T + .55);
+    style($('logo'), { opacity: clamp(l * 2), transform: `scale(${lerp(.3, 1, easeOutBack(l, 1.6))}) rotate(${lerp(-18, 0, easeOutCubic(l))}deg)` });
+    const n = easeOutExpo(prog(t, END_T + .3, END_T + .8));
+    style($('eName'), { opacity: n, transform: `translateY(${(1 - n) * 70}px)`, letterSpacing: `${lerp(.12, -.035, n)}em` });
+    const g = easeOutCubic(prog(t, END_T + .7, END_T + 1.05));
+    style($('eTag'), { opacity: g, transform: `translateY(${(1 - g) * 40}px)` });
+    const g2 = easeOutCubic(prog(t, END_T + .9, END_T + 1.25));
+    style($('eTag2'), { opacity: g2, transform: `translateY(${(1 - g2) * 40}px)` });
+    // The button lands on the grid, then swells once a second, on each kick of the slow beat.
+    const c = prog(t, CTA_T, CTA_T + .4), since = t - (CTA_T + .5);
+    const pulse = since >= 0 ? Math.exp(-(since % 1) * 3.5) : 0;
+    style($('cta'), { opacity: clamp(c * 2), transform: `scale(${t < CTA_T ? 0 : lerp(.5, 1, easeOutBack(c, 2)) * (1 + pulse * .04)})` });
+    style($('cta').firstElementChild, { boxShadow: `0 0 ${30 + pulse * 50}px rgba(249,115,22,${.35 + pulse * .35})` });
+  }
+};
+</script>

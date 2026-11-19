@@ -133,7 +133,11 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `black-friday.sh` builds the Black Friday short
+  (`scenes/black-friday.html` → `promo/shorts-v2/black-friday-short.mp4`): an
+  AI-generated hook shot (`promo/higgsfield/`, Higgsfield) and the real in-game
+  heist footage, extracted to frames the scene's async `render(t)` reads by
+  time; its numbers are `pricing.py`'s Black Friday ones — change them together.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

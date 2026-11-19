@@ -25,6 +25,10 @@ const VOICES = {
   hit: { len: 2.6, fn: x => {
     const ph = 2 * Math.PI * (42 * x + 100 * (1 - Math.exp(-x * 18)) / 18);
     return .9 * Math.sin(ph) * env(x, .002, .9) + .35 * rnd() * env(x, .001, .12); } },
+  // Чук върху наковалня: нехармонични частични тонове (звънят и заглъхват с
+  // различна скорост) + кратък шумов удар. За Black Friday сцената.
+  anvil: { len: 1.6, fn: x => [[640, .16, .40], [1180, .30, .32], [2390, .22, .22], [3710, .16, .14], [5230, .10, .09]]
+    .reduce((s, [f, a, d]) => s + a * Math.sin(2 * Math.PI * f * x) * env(x, .0008, d), 0) + .5 * rnd() * env(x, .0005, .012) },
   stamp: { len: .35, fn: x => .7 * Math.sin(2 * Math.PI * 90 * x) * env(x, .001, .07) + .45 * rnd() * env(x, .001, .03) },
   thump: { len: .6, fn: x => {
     const ph = 2 * Math.PI * (55 * x + 90 * (1 - Math.exp(-x * 30)) / 30);
