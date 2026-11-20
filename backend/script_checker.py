@@ -27,7 +27,9 @@ each), a `_rule_<name>` function returning findings through `finding()`,
 its call in `check()`, a `Rule…Test` class with `test_fires` and
 `test_quiet` in the test suite (RulePairTest refuses a rule without both),
 and its copy in frontend-react/src/lib/checkerRules.ts (CatalogTest keeps
-the ids equal).
+the ids equal). The public API reports the catalog's version: bump
+checker_api.CHECKER_VERSION and update the pin in
+tests/test_checker_api.py's ApiVersionTest.
 """
 from __future__ import annotations
 
@@ -294,10 +296,11 @@ def _clean_name(name: str) -> str:
     return name
 
 
-def validate_paste(files: "list[dict]") -> "list[dict]":
+def validate_paste(files: "list[dict]", extensions: "frozenset[str]" = CODE_EXTENSIONS) -> "list[dict]":
     """The pasted files, names cleaned, or CheckInputError with the reason:
-    a path that leaves the folder, a non-code extension, too many files, a
-    file or the total over the caps, the same name twice."""
+    a path that leaves the folder, an extension not in `extensions` (the
+    page's CODE_EXTENSIONS; the public API passes its own), too many files,
+    a file or the total over the caps, the same name twice."""
     if not files:
         raise CheckInputError("Add at least one file.")
     if len(files) > MAX_FILES:
@@ -311,9 +314,9 @@ def validate_paste(files: "list[dict]") -> "list[dict]":
             raise CheckInputError(f"A file name {NOT_TEXT}")
         if not name or len(name) > MAX_PATH_CHARS or not zip_extract._is_safe_member_name(name) or name.endswith("/"):
             raise CheckInputError(f"'{name or '?'}' is not a file path inside the resource folder.")
-        if _ext(name) not in CODE_EXTENSIONS:
+        if _ext(name) not in extensions:
             raise CheckInputError(
-                f"'{name}' is not a code file. The checker reads {', '.join('.' + e for e in sorted(CODE_EXTENSIONS))}.")
+                f"'{name}' is not a code file. The checker reads {', '.join('.' + e for e in sorted(extensions))}.")
         if name.lower() in seen:
             raise CheckInputError(f"'{name}' is listed twice.")
         seen.add(name.lower())
@@ -921,6 +924,11 @@ def _rule_filesystem_permission(lua: "list[_Parsed]") -> "list[dict]":
     return out
 
 
+# TypeScript is read like the JavaScript it compiles to: a loader is the same
+# call whatever types surround it. Only the public API accepts .ts files.
+_JS_EXTENSIONS = ("js", "ts")
+
+
 def _rule_backdoors(files: "list[dict]", lua: "list[_Parsed]") -> "list[dict]":
     """Downloaded text that is run, and a loader's names hidden in encoded
     text (backdoor_scan), in every Lua and JavaScript file whatever its role:
@@ -932,7 +940,7 @@ def _rule_backdoors(files: "list[dict]", lua: "list[_Parsed]") -> "list[dict]":
         for f in backdoor_scan.lua_hidden_loader(p.name, p.content):
             out.append(finding("backdoor-hidden-loader", f["file"], f["line"], f["message"]))
     for f in files:
-        if _ext(f["name"]) != "js":
+        if _ext(f["name"]) not in _JS_EXTENSIONS:
             continue
         for hit in backdoor_scan.js_remote_code(f["name"], f["content"]):
             out.append(finding("backdoor-remote-code", hit["file"], hit["line"], hit["message"]))
@@ -1087,6 +1095,21 @@ def _reused_findings(files: "list[dict]", resource_name: Optional[str]) -> "list
 
 # ─── the check ───────────────────────────────────────────────────────────────
 
+_LONE_CR_RE = re.compile(r"\r(?!\n)")
+
+
+def _plain_text(content: str) -> str:
+    """A file as the rules read it: without a leading byte-order mark and
+    with a lone carriage return made a line feed. Neither moves a line: the
+    mark is no character of the first line, and Lua, JavaScript and editors
+    all end a line at a lone CR. Read as they were, a manifest saved with a
+    mark had no fx_version (its first line began with the mark), and one
+    with CR line endings was a single line with no game in it."""
+    if content.startswith("\ufeff"):
+        content = content[1:]
+    return _LONE_CR_RE.sub("\n", content) if "\r" in content else content
+
+
 def _order(f: dict):
     file = (f["file"] or "").lower()
     return (_SEVERITY_RANK[f["severity"]], file != "fxmanifest.lua", file, f["line"] or 0, f["rule"])
@@ -1138,7 +1161,8 @@ def check(files: "list[dict]", *, all_names: "Optional[Iterable[str]]" = None,
     MAX_PAGE_REFS assets are judged, and the check stops `budget_seconds`
     after it started, saying so, with what it had found. `clock` is the
     seconds it reads (the tests pass their own)."""
-    files = [{"name": _clean_name(f.get("name") or ""), "content": f.get("content") or ""} for f in files or []]
+    files = [{"name": _clean_name(f.get("name") or ""), "content": _plain_text(f.get("content") or "")}
+             for f in files or []]
     budget = _Budget(budget_seconds, clock)
     notes: "list[str]" = []
     found = _Found()
