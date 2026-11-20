@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import { ApiError } from '../lib/api';
 import { checkFiles, checkZip, recordCta } from '../lib/checkerApi';
+import { EDITOR_LINK_LABEL, EDITOR_PATH } from '../lib/checkerEditor';
 import { CHECKER_RULES } from '../lib/checkerRules';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import {
@@ -56,6 +57,16 @@ function BackdoorCheck({ result }: { result: CheckResult }) {
   );
 }
 
+/** "Run this check from your editor →": under the intro and under every
+ * result. A click is counted like the tools' links (target "editor"). */
+function EditorLink({ className }: { className: string }) {
+  return (
+    <p className={className}>
+      <Link to={EDITOR_PATH} className="link" onClick={() => recordCta('editor')}>{EDITOR_LINK_LABEL} →</Link>
+    </p>
+  );
+}
+
 type Mode = 'paste' | 'zip';
 interface Row extends PastedFile { id: number }
 
@@ -77,7 +88,13 @@ export default function ScriptChecker() {
   const [result, setResult] = useState<CheckResult | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { window.scrollTo(0, 0); }, []);
+  // A link to a section (#checker-rules, from the editor page and the
+  // extension's README) lands on it; any other arrival starts at the top.
+  useEffect(() => {
+    const target = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+    if (target) target.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, []);
   useEffect(() => {
     if (result) resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [result]);
@@ -123,6 +140,7 @@ export default function ScriptChecker() {
             package use, NUI text fields without focus, and ESX, QBCore or Qbox mix-ups. No account, no AI, and your
             code is checked in memory and not kept.
           </p>
+          <EditorLink className="mt-4 text-sm" />
         </div>
       </header>
 
@@ -274,6 +292,7 @@ export default function ScriptChecker() {
                 ))}
               </div>
             </div>
+            <EditorLink className="mt-4 text-sm" />
           </section>
         )}
 
@@ -296,7 +315,7 @@ export default function ScriptChecker() {
         </section>
 
         <section aria-labelledby="checker-rules">
-          <h2 id="checker-rules" className="h-section">What it checks</h2>
+          <h2 id="checker-rules" className="h-section scroll-mt-24">What it checks</h2>
           <p className="mt-4 text-muted">Every rule, with what it looks for. An error stops the resource or a part of it from working; a warning is something worth a look; a note is shown collapsed and not counted, because official resources have those too.</p>
           <dl className="mt-6 flex flex-col gap-4">
             {CHECKER_RULES.map((r) => (

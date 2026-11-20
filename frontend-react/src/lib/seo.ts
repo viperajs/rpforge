@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
+import { EDITOR_PATH, EDITOR_SEO } from './checkerEditor';
 import { LANDING_PAGES } from './landingPages';
 import { SALE_NAME } from './halloween';
 
@@ -131,6 +132,8 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       'Paste or upload a FiveM resource and get fxmanifest, Lua sandbox, NUI focus and framework problems listed by file and line. Free, no account, code not kept.',
     path: '/fivem-script-checker',
   },
+  // The checker from an editor (pages/CheckerEditor.tsx, lib/checkerEditor.ts).
+  [EDITOR_PATH]: { ...EDITOR_SEO, path: EDITOR_PATH },
   '/terms': {
     title: 'Terms of Service | RP Forge',
     description:
