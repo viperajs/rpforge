@@ -19,7 +19,7 @@ The rules and their wording are the web checker's. The machine-readable schema i
 | Extensions | `.lua` `.js` `.ts` `.html` `.json` `.sql` (`fxmanifest.lua` and `__resource.lua` are `.lua`) |
 | Rate | 30 checks an hour per network, shared with the web checker |
 
-Every other extension is refused with a 400 that names the file, so leave out images, `.css`, `server.cfg` and `.env`. Send one resource per check, with paths relative to its folder (`fxmanifest.lua`, `client/main.lua`). A path may use `/` or `\`, but `..` and absolute paths are refused. If every file sits under one folder that holds the only `fxmanifest.lua` (`my-shop/fxmanifest.lua`), the check reads the resource from that folder and still reports your paths.
+Every other extension is refused with a 400 that names the file, so leave out images, `.css`, `server.cfg` and `.env`. Send one resource per check, with paths relative to its folder (`fxmanifest.lua`, `client/main.lua`). A path may use `/` or `\`, but `..` and absolute paths are refused. If every file sits under one folder that holds the only `fxmanifest.lua` (`my-shop/fxmanifest.lua`), the check reads the resource from that folder and still reports your paths. That folder's name is then taken as the resource's name. Two rules need the name when the manifest does not give one itself (`name 'my-shop'`): without it `save-resource-file-other-resource` is skipped, and a resource's own `exports['my-shop']` is reported by `manifest-undeclared-dependency`. Send a whole resource this way, as RPForge's own clients do.
 
 The rate limit counts by network: an IPv4 address, or an IPv6 /64.
 
@@ -155,7 +155,7 @@ It does not count against the 30 checks an hour.
 
 ## Errors
 
-Every answer under `/api/v1` that is not a 200 has this body (except the `304` above, which has none):
+Every answer under `/api/v1` that is not a 200 has this body, with three exceptions. The `304` above has no body. A path with a trailing slash (`/api/v1/check/`) is answered with a `307` to the same path without it, also with no body; most clients follow it, and a POST keeps its body. And a CORS preflight (`OPTIONS`) from an origin that is not allowed gets a `400` whose body is the plain text `Disallowed CORS origin`: a browser page on another site cannot call the API, and a client that is not a browser never sends a preflight.
 
 ```json
 {"error": {"code": "bad_input", "message": "'html/style.css' is not a code file. The checker reads .html, .js, .json, .lua, .sql, .ts."}}
@@ -171,6 +171,8 @@ Every answer under `/api/v1` that is not a 200 has this body (except the `304` a
 | 429 | `rate_limited` | 30 checks an hour from this network, or the API's overall per-network limit |
 | 500 | `internal_error` | The check failed on our side |
 | 503 | `busy` | The checker is busy with other checks |
+
+Checks run one at a time, the web page's among them. A check sent here that cannot start within 2 seconds is answered with the 503 instead of waiting in line, so retry it after `Retry-After`.
 
 A 429 or 503 carries `Retry-After` in seconds:
 

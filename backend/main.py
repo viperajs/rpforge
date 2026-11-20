@@ -6048,15 +6048,27 @@ def _checker_refused(e: Exception):
 # take turns (the per-IP limit bounds how many wait, not how many run), and
 # one that would wait longer than CHECKER_WAIT_SECONDS for its turn is told
 # the checker is busy instead of holding a connection open.
+#
+# The turn is shared with the public API, the line for it is not: an API
+# check waits CHECKER_API_WAIT_SECONDS and is then told the same "busy".
+# With one 20-second line (until 2026-11-20) eight parallel 2 MB API checks
+# from one network stood ahead of a visitor's web check, which waited its
+# whole 20 seconds and got the 503. Now every API check ahead of a web check
+# has either started within those 2 seconds or left, so the web check waits
+# for at most that plus one check's budget. A script can retry; a person on
+# the page should not have to.
 CHECKER_SLOTS = 1
 CHECKER_WAIT_SECONDS = 20.0
+CHECKER_API_WAIT_SECONDS = 2.0
 _checker_slots = asyncio.Semaphore(CHECKER_SLOTS)
 
 
 async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None,
-                     counters: "Optional[dict[str, int]]" = None) -> dict:
+                     counters: "Optional[dict[str, int]]" = None, wait: Optional[float] = None) -> dict:
+    """`wait`: how long this check may stand in line for its turn (the web
+    checker's CHECKER_WAIT_SECONDS when not given)."""
     try:
-        await asyncio.wait_for(_checker_slots.acquire(), CHECKER_WAIT_SECONDS)
+        await asyncio.wait_for(_checker_slots.acquire(), CHECKER_WAIT_SECONDS if wait is None else wait)
     except asyncio.TimeoutError:
         raise HTTPException(status_code=503, headers={"Retry-After": "60"}, detail={
             "error": "busy", "message": "The checker is busy right now — try again in a minute."})
@@ -6114,7 +6126,9 @@ async def checker_cta(req: CheckerCtaRequest, db: Session = Depends(get_db), _: 
 #
 # The same checker for a local MCP server and a VS Code extension: the same
 # rules (script_checker.check through _run_check), the same per-IP bucket
-# (limit_checker), the same caps, nothing of the submission kept. The shape,
+# (limit_checker), the same caps, nothing of the submission kept — and a
+# shorter wait for a turn (CHECKER_API_WAIT_SECONDS), so a burst of API
+# checks never holds up the page's. The shape,
 # its versioning and every refusal's {"error": {"code", "message"}} are in
 # checker_api.py; docs/api/checker-v1.md is the reference.
 
@@ -6137,7 +6151,7 @@ async def api_v1_check(req: checker_api.CheckRequest, db: Session = Depends(get_
                     client, version, len(sent))
         _checker_refused(e)
     result = await _run_check(db, "api", files, resource_name=resource_name,
-                              counters={f"api:{client}": 1})
+                              counters={f"api:{client}": 1}, wait=CHECKER_API_WAIT_SECONDS)
     body = checker_api.to_response(result, originals)
     logger.info("checker.api.check client=%s client_version=%s files=%d bytes=%d errors=%d warnings=%d "
                 "info=%d duration_ms=%d rules=%s", client, version, len(files),
