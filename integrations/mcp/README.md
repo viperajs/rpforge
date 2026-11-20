@@ -47,45 +47,45 @@ The answer starts with the counts, then lists the findings file by file:
 RPForge Script Checker: 1 error, 0 warnings, 0 info (framework: QBCore).
 Checked 7 files in /home/me/server/resources/[shops]/corner_shop.
 
-fxmanifest.lua:2 [error] manifest-game-invalid — game 'gtav' is not a game FXServer knows. Hint: Use game 'gta5' for FiveM.
+fxmanifest.lua:2 [error] manifest-game-invalid — game 'gtav' is not a valid FiveM game name — use 'gta5'. Hint: Use game 'gta5' for FiveM.
 
-Not sent (4):
+Not sent (5):
 - .env (environment file)
 - server.cfg (server config)
-- 2 files of types the checker does not read: README.md, html/logo.png
+- 3 files of types the checker does not read: README.md, html/logo.png, html/style.css
 
 Static check only: the code was not run and is not stored. A clean result is not a security guarantee.
 ```
 
-Each tool also returns the checker's JSON answer as `structuredContent` (for `check_resource`, with the files it sent and the ones it did not).
+Each tool also returns the checker's JSON answer as `structuredContent`. For `check_resource` it also holds the files that were sent and, of the ones that were not, the same ones the text names (`skipped`), with how many there were in all (`skipped_total`) and of each kind (`skipped_by_reason`).
 
 ## What is sent
 
-Each check makes one request to the RPForge checker (`https://www.rpforge.co`, or `RPFORGE_API_URL`) with:
+Each check makes one request to the RPForge checker (`https://rpforge.onrender.com`, or `RPFORGE_API_URL`) with:
 
-- each file's path inside the resource and its text: `fxmanifest.lua` or `__resource.lua`, and the `.lua`, `.js`, `.ts`, `.html`, `.json` and `.sql` files;
+- each file's path and its text: `fxmanifest.lua` or `__resource.lua`, and the `.lua`, `.js`, `.ts`, `.html`, `.json` and `.sql` files. `check_resource` sends the paths under the resource folder's own name (`corner_shop/client/main.lua`), which is how the checker learns what the resource is called; nothing of the path above that folder is sent;
 - the framework, `auto` unless you pick one;
 - the client's name, `mcp`, and this package's version.
 
 Nothing else: no account, no folder path outside the resource, no usage data. The package collects no telemetry and makes no request you did not ask for.
 
-Files are sent as they are. Anything written in them, such as a Discord webhook URL in `config.lua`, goes with them: take it out first if it should not leave your machine.
+Files are sent as they are (text that is not UTF-8 is read as windows-1252). Anything written in them, such as a Discord webhook URL in `config.lua`, goes with them: take it out first if it should not leave your machine.
 
 ## What is never sent
 
 - `server.cfg`, in any folder
 - `.env` and `.env.*` files
 - `*.key` and `*.pem` files
-- any file that sets `sv_licenseKey` or `rcon_password`, such as `set rcon_password …` or `SetConvar('sv_licenseKey', …)`. A file that only reads them with `GetConvar` is sent.
-- the `node_modules`, `.git`, `dist` and `stream` folders, which are not even read
-- links (not followed), files that are not UTF-8 text, and every other file type: images, sounds, models, `.md`, `.cfg` and so on
+- any file that names `sv_licenseKey` or `rcon_password` anywhere but in a `GetConvar` read — `set rcon_password …`, `SetConvar('sv_licenseKey', …)`, a table key, a comment — and any file that holds a `cfxk_` license key. A file that only reads them with `GetConvar('sv_licenseKey', …)` is sent.
+- the `node_modules`, `.git` and `stream` folders, which are not even read. A `dist` folder is read like any other: a manifest can run a built script from it.
+- links (not followed), UTF-16 and binary files, files and folders with a control character, `===`, `:` or `\` in their name, and every other file type: images, sounds, models, `.md`, `.cfg` and so on
 
-`check_resource` lists every file it did not send, with the reason. `check_code` refuses a file named like a secret, or one that sets either value, and sends nothing.
+`check_resource` says what it did not send and why: up to ten names of each kind, and how many more there are. `check_code` refuses a file named like a secret, or one with such content, and sends nothing.
 
 ## Limits
 
-- One resource per check: the folder that holds `fxmanifest.lua`. A folder with no manifest of its own whose subfolders hold resources (a `resources/` folder) is refused; check them one at a time.
-- Up to 50 files and 2 MB of code per check. A file over 1 MB is not sent and is listed as such.
+- One resource per check: the folder that holds `fxmanifest.lua`. A folder with no `fxmanifest.lua` (or `__resource.lua`) at its top is refused, and no file in it is read. When its subfolders hold resources (a `resources/` folder), the answer says so; check them one at a time.
+- Up to 50 files and 2 MB of code per check. A resource over that is told it is too large for one check; its files can still be checked one at a time with `check_code`. A file over 1 MB is not sent and is listed as such.
 - The limits are checked before anything is sent.
 
 ## Rate limit
@@ -94,7 +94,7 @@ The free checker takes a limited number of checks an hour from one IP address (c
 
 ## Configuration
 
-`RPFORGE_API_URL` sets the checker's address (default `https://www.rpforge.co`), for example to try a local backend:
+`RPFORGE_API_URL` sets the checker's address (default `https://rpforge.onrender.com`), for example to try a local backend:
 
 ```sh
 claude mcp add rpforge -e RPFORGE_API_URL=http://localhost:8000 -- npx -y rpforge-mcp

@@ -1,7 +1,9 @@
 import { CheckerApiError, CheckerError, CheckerLimitError, CheckerNetworkError, CheckerRateLimitError } from "./errors.js";
-import { LIMITS, ONE_RESOURCE, checkLimits, formatBytes, utf8Bytes } from "./limits.js";
+import { FEWER_FILES, LIMITS, checkLimits, formatBytes, utf8Bytes } from "./limits.js";
+import { sendableFolderName } from "./names.js";
 import {
   FRAMEWORKS,
+  MANIFEST_NAMES,
   type CheckOptions,
   type CheckResult,
   type Finding,
@@ -13,7 +15,13 @@ import {
   type Summary,
 } from "./types.js";
 
-export const DEFAULT_BASE_URL = "https://www.rpforge.co";
+/**
+ * Where the checker API is served: the backend's own address. The one place
+ * it is written (the editor extension's rpforge.apiUrl default is tested
+ * against it). Decided 2026-11-20: the website's address answers 404 for
+ * /api/v1, which made every tool of a freshly installed client fail.
+ */
+export const DEFAULT_BASE_URL = "https://rpforge.onrender.com";
 export const BASE_URL_ENV = "RPFORGE_API_URL";
 export const DEFAULT_TIMEOUT_MS = 60_000;
 export const CHECK_PATH = "/api/v1/check";
@@ -46,7 +54,7 @@ function severity(value: unknown): Severity {
 
 /**
  * The API origin, without a trailing slash: `explicit`, else env
- * RPFORGE_API_URL, else https://www.rpforge.co.
+ * RPFORGE_API_URL, else DEFAULT_BASE_URL.
  */
 export function resolveBaseUrl(explicit?: string): string {
   const fromEnv = typeof process === "undefined" ? undefined : process.env[BASE_URL_ENV]?.trim();
@@ -136,7 +144,10 @@ function errorFor(status: number, headers: Headers, json: unknown, base: string)
     }
     return new CheckerRateLimitError("busy", status, body.message ?? `The checker is busy. ${tryAgainIn(retry)}`, retry);
   }
-  if (status === 404 && body.code === null) {
+  // Any 404 that is not the API's own: an HTML page, or another site's JSON
+  // ({"error": {"code": "404", "message": "The page could not be found"}},
+  // which used to be passed on as the whole explanation).
+  if (status === 404 && body.code !== "not_found") {
     return new CheckerApiError(
       status,
       "not_found",
@@ -147,7 +158,7 @@ function errorFor(status: number, headers: Headers, json: unknown, base: string)
     return new CheckerApiError(
       status,
       body.code ?? "payload_too_large",
-      body.message ?? `The request is too large for the checker. ${ONE_RESOURCE}`,
+      body.message ?? `The request is too large for the checker. ${FEWER_FILES}`,
     );
   }
   return new CheckerApiError(status, body.code ?? `http_${status}`, body.message ?? `The RPForge checker answered HTTP ${status}.`);
@@ -288,10 +299,34 @@ export function parseRules(json: unknown): Rule[] {
 }
 
 /**
+ * "my_shop/" when the paths can be sent under the resource folder's name, else
+ * "". The API reads a resource from the folder that holds its only manifest
+ * and takes that folder as the resource's name; with no manifest, or more
+ * than one, a prefix would only move client/ and server/ out of first place.
+ */
+function folderPrefix(files: readonly ResourceFile[], name: string | undefined): string {
+  if (name === undefined || !sendableFolderName(name)) return "";
+  const manifests = files.filter((f) => MANIFEST_NAMES.includes((f.path.split("/").pop() ?? "").toLowerCase()));
+  if (manifests.length !== 1 || manifests[0]?.path.includes("/")) return "";
+  const prefix = `${name}/`;
+  return files.some((f) => prefix.length + f.path.length > LIMITS.maxPathChars) ? "" : prefix;
+}
+
+/** The answer with the folder's name taken off its findings' paths again. */
+function withoutPrefix(json: unknown, prefix: string): unknown {
+  if (!prefix || !isObject(json) || !Array.isArray(json.findings)) return json;
+  const findings = json.findings.map((f: unknown) =>
+    isObject(f) && typeof f.file === "string" && f.file.startsWith(prefix) ? { ...f, file: f.file.slice(prefix.length) } : f,
+  );
+  return { ...json, findings };
+}
+
+/**
  * Runs the checker on `files` (POSIX paths relative to the resource folder).
  * The limits are checked first, so nothing is sent when they are not met.
- * Sends the files, the framework hint and, when given, the client's name and
- * version — nothing else.
+ * Sends the files — under the resource folder's name when `resourceName` is
+ * given — the framework hint and, when given, the client's name and version;
+ * nothing else. The findings name the paths as they are in `files`.
  */
 export async function check(files: readonly ResourceFile[], opts: CheckOptions = {}): Promise<CheckResult> {
   const framework = opts.framework ?? "auto";
@@ -299,8 +334,9 @@ export async function check(files: readonly ResourceFile[], opts: CheckOptions =
     throw new CheckerError("bad_input", `framework must be one of ${FRAMEWORKS.join(", ")}.`);
   }
   checkLimits(files);
+  const prefix = folderPrefix(files, opts.resourceName);
   const payload: Json = {
-    files: files.map((f) => ({ path: f.path, content: f.content })),
+    files: files.map((f) => ({ path: prefix + f.path, content: f.content })),
     framework,
   };
   if (opts.client) payload.client = opts.client;
@@ -313,7 +349,7 @@ export async function check(files: readonly ResourceFile[], opts: CheckOptions =
       `These files take ${formatBytes(size)} once packed into a request (quotes, backslashes and control characters take extra room); the checker takes up to ${formatBytes(LIMITS.maxBodyBytes)} per request. Check fewer files at a time.`,
     );
   }
-  return parseCheckResult(await request("POST", CHECK_PATH, body, opts));
+  return parseCheckResult(withoutPrefix(await request("POST", CHECK_PATH, body, opts), prefix));
 }
 
 /** The checker's rule catalog. */

@@ -147,14 +147,27 @@ test("what is sent: the client's own lists, nothing added and nothing left out",
     assert.ok(SECRETS.includes(inSource), `secrets.ts still has ${inSource}`);
     assert.ok(text.includes(onPage), `the page names ${onPage}`);
   }
-  // Never sent, by content (secrets.ts SETTING).
-  const settings = /const SETTING = String\.raw`\(\?:([^)`]+)\)`/.exec(SECRETS)[1].split('|');
-  assert.deepEqual(settings, ['sv_licenseKey', 'rcon_password']);
-  for (const s of settings) assert.ok(text.includes(s), s);
-  // Folders that are not even read (collect.ts SKIPPED_FOLDERS).
+  // Never sent, by content (secrets.ts MENTION, READ_BEFORE, LICENSE_KEY):
+  // a file that names either convar anywhere but in a GetConvar read, or
+  // holds a license key. "Sets" was the old, narrower rule.
+  const convars = /const MENTION = \/([^/]+)\/gi;/.exec(SECRETS)[1].split('|');
+  assert.deepEqual(convars, ['sv_licenseKey', 'rcon_password']);
+  for (const s of convars) assert.ok(text.includes(s), s);
+  assert.match(SECRETS, /const READ_BEFORE = \/\\bGetConvar/);
+  assert.match(SECRETS, /const LICENSE_KEY = \/\\bcfxk_/);
+  assert.match(text, /names sv_licenseKey or rcon_password anywhere but in a GetConvar read, or holds a cfxk_ license key/);
+  assert.doesNotMatch(text, /\bsets sv_licenseKey/);
+  // Folders that are not even read (collect.ts SKIPPED_FOLDERS): exactly
+  // these. A dist folder is read — a manifest can run a built script from it.
   const folders = stringList(COLLECT, 'SKIPPED_FOLDERS');
-  assert.ok(folders.length >= 4);
+  assert.deepEqual(folders, ['node_modules', '.git', 'stream']);
   for (const f of folders) assert.ok(EDITOR_PAGE.sent.never.at(-1).includes(f), f);
+  assert.doesNotMatch(text, /\bdist\b/);
+  // The folder's name goes with the paths (api.ts folderPrefix); what was
+  // left out is said, not promised file by file (the MCP answer names ten of a kind).
+  assert.match(read('../../integrations/checker-client/src/api.ts'), /function folderPrefix\(/);
+  assert.match(EDITOR_PAGE.sent.intro, /and the folder's own name/);
+  assert.doesNotMatch(text, /Every file left out is listed/);
   // Read, never run, not stored — both READMEs say so.
   assert.match(MCP_README, /the code is read, never run, and it is not stored/);
   assert.match(VSCODE_README, /nothing is executed or stored/);

@@ -11,6 +11,7 @@ export class CheckerError extends Error {
 
 export type LimitCode =
   | "not_a_folder"
+  | "no_manifest"
   | "several_resources"
   | "too_many_entries"
   | "no_files"

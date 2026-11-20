@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -95,9 +96,21 @@ afterEach(() => {
 });
 
 describe("resolveBaseUrl", () => {
-  it("defaults to www.rpforge.co", () => {
-    expect(resolveBaseUrl()).toBe("https://www.rpforge.co");
-    expect(DEFAULT_BASE_URL).toBe("https://www.rpforge.co");
+  it("defaults to the address that serves /api/v1", () => {
+    // decided 2026-11-20: www.rpforge.co answers 404 for /api/v1
+    expect(DEFAULT_BASE_URL).toBe("https://rpforge.onrender.com");
+    expect(resolveBaseUrl()).toBe(DEFAULT_BASE_URL);
+  });
+
+  it("names the default in one place", () => {
+    const src = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+    const host = new URL(DEFAULT_BASE_URL).host;
+    for (const name of readdirSync(new URL("../src/", import.meta.url))) {
+      const mentions = src(name).split(host).length - 1;
+      expect(mentions, `${name} names ${host}`).toBe(name === "api.ts" ? 1 : 0);
+      expect(src(name), `${name} names the old default`).not.toContain("www.rpforge.co");
+    }
+    expect(readFileSync(new URL("../README.md", import.meta.url), "utf8")).toContain(`else \`${DEFAULT_BASE_URL}\``);
   });
 
   it("takes RPFORGE_API_URL, and an explicit URL over it", () => {
@@ -121,7 +134,7 @@ describe("check", () => {
     await check(FILES, { fetch: fake.fetch, framework: "qbcore", client: "mcp", clientVersion: "0.1.0" });
     expect(fake.calls).toHaveLength(1);
     const call = fake.calls[0]!;
-    expect(call.url).toBe("https://www.rpforge.co/api/v1/check");
+    expect(call.url).toBe("https://rpforge.onrender.com/api/v1/check");
     expect(call.init.method).toBe("POST");
     expect((call.init.headers as Record<string, string>)["content-type"]).toBe("application/json");
     expect(JSON.parse(call.init.body as string)).toEqual({
@@ -182,7 +195,7 @@ describe("check", () => {
     const tooMany = await rejection(check(many, { fetch: fake.fetch }));
     expect(tooMany).toBeInstanceOf(CheckerLimitError);
     expect((tooMany as CheckerLimitError).code).toBe("too_many_files");
-    expect((tooMany as Error).message).toContain("Check one resource at a time");
+    expect((tooMany as Error).message).toBe("That is 51 code files; the checker takes up to 50 per check. Check fewer files at a time.");
 
     const heavy = [
       { path: "a.lua", content: "x".repeat(999_000) },
@@ -191,7 +204,9 @@ describe("check", () => {
     ];
     const tooLarge = await rejection(check(heavy, { fetch: fake.fetch }));
     expect((tooLarge as CheckerLimitError).code).toBe("too_large");
-    expect((tooLarge as Error).message).toContain("Check one resource at a time");
+    expect((tooLarge as Error).message).toBe(
+      "These files add up to 2.1 MB of code; the checker takes up to 2 MB per check. Check fewer files at a time.",
+    );
 
     const big = await rejection(check([{ path: "a.lua", content: "x".repeat(1_000_001) }], { fetch: fake.fetch }));
     expect((big as CheckerLimitError).code).toBe("file_too_large");
@@ -258,7 +273,25 @@ describe("check", () => {
     const fake = fakeFetch(404, "<!doctype html><title>Not found</title>", { "content-type": "text/html" });
     const err = (await rejection(check(FILES, { fetch: fake.fetch }))) as CheckerApiError;
     expect(err.code).toBe("not_found");
-    expect(err.message).toBe("There is no RPForge checker API at https://www.rpforge.co (HTTP 404). Set RPFORGE_API_URL to the API's address.");
+    expect(err.message).toBe("There is no RPForge checker API at https://rpforge.onrender.com (HTTP 404). Set RPFORGE_API_URL to the API's address.");
+  });
+
+  it("says so for another site's own 404 too, whatever code it carries", async () => {
+    // www.rpforge.co's answer for /api/v1: a JSON error that is not the API's
+    const site = { error: { code: "404", message: "The page could not be found" } };
+    for (const body of [site, { error: "NOT_FOUND" }, { detail: "Not Found" }, { message: "no such route" }]) {
+      const fake = fakeFetch(404, body);
+      const err = (await rejection(listRules({ fetch: fake.fetch, baseUrl: "https://www.example.test" }))) as CheckerApiError;
+      expect(err.code).toBe("not_found");
+      expect(err.message).toBe("There is no RPForge checker API at https://www.example.test (HTTP 404). Set RPFORGE_API_URL to the API's address.");
+    }
+  });
+
+  it("passes the API's own not_found: the address is right, the path is not", async () => {
+    const own = { error: { code: "not_found", message: "There is no such endpoint. The API has POST /api/v1/check, GET /api/v1/rules and GET /api/v1/check/health." } };
+    const err = (await rejection(check(FILES, { fetch: fakeFetch(404, own).fetch }))) as CheckerApiError;
+    expect(err.code).toBe("not_found");
+    expect(err.message).toBe(own.error.message);
   });
 
   it("refuses a 200 that is not a result", async () => {
@@ -275,7 +308,7 @@ describe("check", () => {
     const err = (await rejection(check(FILES, { fetch: failing }))) as CheckerNetworkError;
     expect(err).toBeInstanceOf(CheckerNetworkError);
     expect(err.code).toBe("network");
-    expect(err.message).toBe("Could not reach the RPForge checker at https://www.rpforge.co (ENOTFOUND). Check the internet connection.");
+    expect(err.message).toBe("Could not reach the RPForge checker at https://rpforge.onrender.com (ENOTFOUND). Check the internet connection.");
   });
 
   it("gives up after the timeout", async () => {
@@ -323,7 +356,7 @@ describe("listRules", () => {
     ];
     const fake = fakeFetch(200, raw);
     const got = await listRules({ fetch: fake.fetch });
-    expect(fake.calls[0]!.url).toBe("https://www.rpforge.co/api/v1/rules");
+    expect(fake.calls[0]!.url).toBe("https://rpforge.onrender.com/api/v1/rules");
     expect(fake.calls[0]!.init.method).toBe("GET");
     expect(fake.calls[0]!.init.body).toBeUndefined();
     expect(got.rules).toEqual([

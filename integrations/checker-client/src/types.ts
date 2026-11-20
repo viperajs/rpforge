@@ -15,18 +15,25 @@ export interface ResourceFile {
   content: string;
 }
 
+/** The files that make a folder a resource. Both are .lua files. */
+export const MANIFEST_NAMES: readonly string[] = ["fxmanifest.lua", "__resource.lua"];
+
 /**
  * Why a file or folder was not sent.
- * - secret: server.cfg, .env files, key/certificate files, or a file that sets
- *   sv_licenseKey or rcon_password. Never sent.
- * - folder: node_modules, .git, dist and stream folders, which are not read at all.
+ * - secret: server.cfg, .env files, key/certificate files, or a file that
+ *   names sv_licenseKey or rcon_password other than in a GetConvar read, or
+ *   holds a cfxk_ license key. Never sent.
+ * - folder: node_modules, .git and stream folders, which are not read at all.
  * - file-type: not a type the checker reads.
  * - too-large: over the checker's per-file limit.
  * - symlink: links are not followed.
- * - not-utf8: the file is not UTF-8 text.
+ * - not-utf8: UTF-16 or binary. Other text that is not UTF-8 is read as
+ *   windows-1252 and sent.
+ * - name: a name the API refuses a whole check for: a control character,
+ *   "===", ":" or "\" in it, or a path over 300 characters.
  * - unreadable: the file or folder could not be read.
  */
-export type SkipReason = "secret" | "folder" | "file-type" | "too-large" | "symlink" | "not-utf8" | "unreadable";
+export type SkipReason = "secret" | "folder" | "file-type" | "too-large" | "symlink" | "not-utf8" | "name" | "unreadable";
 
 export interface SkippedFile {
   /** POSIX path relative to the resource folder; folders end with "/". */
@@ -39,7 +46,9 @@ export interface SkippedFile {
 export interface CollectedResource {
   /** The resource folder, absolute. */
   dir: string;
-  /** What would be sent, in a stable order. Content is the file's text with its line breaks as they are (a UTF-8 BOM is dropped). */
+  /** The folder's own name: the resource's name on a server. Pass it to check() as `resourceName`. */
+  name: string;
+  /** What would be sent, in a stable order. Content is the file's text with its line breaks as they are (a UTF-8 BOM is dropped; text that is not UTF-8 is read as windows-1252). */
   files: ResourceFile[];
   /** Everything that is not sent, with the reason. */
   skipped: SkippedFile[];
@@ -76,7 +85,7 @@ export interface CheckResult {
   summary: Summary;
   findings: Finding[];
   notes: string[];
-  /** The API's JSON answer as it came. */
+  /** The API's JSON answer as it came, its findings' paths relative to the resource like `findings`. */
   raw: unknown;
 }
 
@@ -96,7 +105,7 @@ export interface RulesResult {
 }
 
 export interface RequestOptions {
-  /** The API's origin. Default: env RPFORGE_API_URL, else https://www.rpforge.co. */
+  /** The API's origin. Default: env RPFORGE_API_URL, else DEFAULT_BASE_URL (api.ts). */
   baseUrl?: string;
   /** Milliseconds before a request is given up. Default 60000. */
   timeoutMs?: number;
@@ -110,4 +119,13 @@ export interface CheckOptions extends RequestOptions {
   client?: ClientName;
   /** At most 64 characters are sent. */
   clientVersion?: string;
+  /**
+   * The resource folder's name (collectResource's `name`). The paths are then
+   * sent under it — my_shop/fxmanifest.lua — which is how the API learns the
+   * resource's name: SaveResourceFile into another resource is found, and the
+   * resource's own exports are not reported as a missing dependency. The
+   * findings still name the paths as given. Left out when the files do not
+   * hold exactly one manifest, at the top, or the API would refuse the name.
+   */
+  resourceName?: string;
 }
