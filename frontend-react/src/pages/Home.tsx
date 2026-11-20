@@ -12,7 +12,7 @@ import Tools from '../components/home/Tools';
 import { apiFetch } from '../lib/api';
 import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, type PackKey, type TierCosts } from '../lib/catalog';
 import { useT } from '../lib/i18n';
-import { LANDING_LINK_LABELS } from '../lib/landingPages';
+import { LANDING_LINK_LABELS, OX_STACK_LINE } from '../lib/landingPages';
 import { PrerenderCatalog } from '../lib/prerenderCatalog';
 import { creditsText, useTiers } from '../lib/scriptforge';
 
@@ -123,6 +123,7 @@ export default function Home() {
                 </span>
               ))}
             </p>
+            <p className="mt-2 text-sm text-subtle">{OX_STACK_LINE}</p>
           </div>
         </div>
       </section>

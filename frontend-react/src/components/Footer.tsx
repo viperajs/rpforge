@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import BrandMark from './BrandMark';
 import { EDITOR_PATH } from '../lib/checkerEditor';
+import { GUIDE_LINK_LABELS, GUIDE_PAGES } from '../lib/guidePages';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import { SOCIAL_PROFILES, type SocialLabel } from '../lib/socials';
 
@@ -34,8 +35,11 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
     ],
   },
   {
-    title: 'Generators',
-    links: LANDING_PAGES.map((p) => ({ to: p.path, label: LANDING_LINK_LABELS[p.path] })),
+    title: 'Generators and guides',
+    links: [
+      ...LANDING_PAGES.map((p) => ({ to: p.path, label: LANDING_LINK_LABELS[p.path] })),
+      ...GUIDE_PAGES.map((p) => ({ to: p.path, label: GUIDE_LINK_LABELS[p.path] })),
+    ],
   },
   {
     title: 'Legal',

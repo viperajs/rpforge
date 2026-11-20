@@ -12,7 +12,7 @@
  */
 
 /** Date the page copy last changed. The sitemap's <lastmod> must match it. */
-export const LANDING_LASTMOD = '2026-10-24';
+export const LANDING_LASTMOD = '2026-11-20';
 
 export interface LandingSection {
   heading: string;
@@ -36,6 +36,8 @@ export interface LandingPage {
   /** The page's one <h1>. */
   h1: string;
   lead: string;
+  /** One plain line under the lead: the libraries a generated script can use. */
+  stackNote?: string;
   sections: LandingSection[];
   example: {
     heading: string;
@@ -53,7 +55,7 @@ export interface LandingPage {
   table?: LandingTable;
   faq: { q: string; a: string }[];
   cta: { heading: string; body: string; label: string; to: string };
-  /** Other landing pages linked at the bottom. */
+  /** Other public pages linked at the bottom (lib/pageLinks.ts has their labels). */
   related: string[];
 }
 
@@ -253,6 +255,16 @@ const ESX_CONVERT_INPUT = `ESX.RegisterServerCallback('coffee_counter:buy', func
         if not xPlayer.canCarryItem(Config.Item, 1) then code = 'cannot_carry'; break end
     -- … the rest of the purchase skipped …`;
 
+/** The ox libraries a generated script can use, on every framework: the Qbox
+ * build profile is written on ox_lib and ox_inventory (backend/script_prompt.py),
+ * a build that needs a target or a database is given ox_target and oxmysql
+ * (ai/prompts/scriptforge_system.md, ai/prompt_builder_spec.py), and a
+ * QBCore or ESX build uses ox_inventory or ox_target when the description
+ * names them. The home page shows the same line. */
+export const OX_LIBRARIES = ['ox_lib', 'ox_target', 'ox_inventory', 'oxmysql'] as const;
+export const OX_STACK_LINE =
+  'Generated scripts can use the ox stack: ox_lib, ox_target, ox_inventory and oxmysql.';
+
 const BENCHMARK_NOTE =
   'from our benchmark run of 2026-10-03, where the same description went through the production ScriptForge pipeline. Copied as it came out, comments included';
 
@@ -266,6 +278,7 @@ export const LANDING_PAGES: LandingPage[] = [
     h1: 'QBCore script generator for FiveM',
     lead:
       'Describe the resource you want for your QBCore server and ScriptForge writes the whole thing — fxmanifest.lua, client and server Lua, config and any NUI page — against the qb-core API, then checks it before you download it.',
+    stackNote: OX_STACK_LINE,
     sections: [
       {
         heading: 'What it does',
@@ -337,7 +350,7 @@ export const LANDING_PAGES: LandingPage[] = [
       label: 'Open ScriptForge',
       to: '/scriptforge',
     },
-    related: ['/esx-script-generator', '/qbox-script-generator', '/fivem-framework-converter'],
+    related: ['/esx-script-generator', '/qbox-script-generator', '/fivem-framework-converter', '/qbcore-vs-qbox'],
   },
   {
     path: '/esx-script-generator',
@@ -348,6 +361,7 @@ export const LANDING_PAGES: LandingPage[] = [
     h1: 'ESX script generator for FiveM',
     lead:
       'Write what your ESX resource should do and ScriptForge builds every file for es_extended — manifest, client, server, config and NUI — then compiles and checks the result before you download it.',
+    stackNote: OX_STACK_LINE,
     sections: [
       {
         heading: 'From a description to a resource',
@@ -431,6 +445,7 @@ export const LANDING_PAGES: LandingPage[] = [
     h1: 'Qbox script generator for FiveM',
     lead:
       'Qbox is not QBCore with a new name. ScriptForge writes Qbox resources the Qbox way — qbx_core exports, ox_lib and ox_inventory — and delivers every file with a README and the results of its checks.',
+    stackNote: OX_STACK_LINE,
     sections: [
       {
         heading: 'How it works',
@@ -442,7 +457,7 @@ export const LANDING_PAGES: LandingPage[] = [
       {
         heading: 'Native Qbox, not the QBCore bridge',
         paragraphs: [
-          "qbx_core still answers old QBCore calls through a compatibility bridge, but that bridge is deprecated. Every Qbox build is given a framework profile, checked against qbx_core, ox_lib and ox_inventory's source, that keeps the code off it. Some of its rules:",
+          "qbx_core still answers old QBCore calls through a compatibility bridge, but many of that bridge's functions are marked deprecated in qbx_core's source. Every Qbox build is given a framework profile, checked against qbx_core, ox_lib and ox_inventory's source, that keeps the code off it. Some of its rules:",
         ],
         bullets: [
           'Get players from exports.qbx_core:GetPlayer(source) with a nil check, and pass the source as a number — a string is read as a citizenid.',
@@ -503,7 +518,7 @@ export const LANDING_PAGES: LandingPage[] = [
       label: 'Open ScriptForge',
       to: '/scriptforge',
     },
-    related: ['/qbcore-script-generator', '/esx-script-generator', '/fivem-framework-converter'],
+    related: ['/qbcore-script-generator', '/esx-script-generator', '/fivem-framework-converter', '/qbcore-vs-qbox'],
   },
   {
     path: '/fivem-framework-converter',
@@ -597,7 +612,7 @@ export const LANDING_PAGES: LandingPage[] = [
       label: 'Convert a script',
       to: '/scriptforge?mode=convert',
     },
-    related: ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator'],
+    related: ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator', '/qbcore-vs-qbox'],
   },
 ];
 

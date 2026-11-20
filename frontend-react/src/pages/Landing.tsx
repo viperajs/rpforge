@@ -1,30 +1,10 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router';
-import hljs from 'highlight.js/lib/core';
-import lua from 'highlight.js/lib/languages/lua';
 import Icon from '../components/Icon';
 import LeadCapture from '../components/LeadCapture';
-import { LANDING_BY_PATH, LANDING_LINK_LABELS, type LandingPage } from '../lib/landingPages';
-
-if (!hljs.getLanguage('lua')) hljs.registerLanguage('lua', lua);
-
-/** Highlighted once at render, not in an effect, so the prerendered HTML
- * (prerender.ts) already carries the colours and the client renders the same
- * markup. highlight.js escapes the code itself. */
-function LuaBlock({ file, code }: { file: string; code: string }) {
-  const html = hljs.highlight(code, { language: 'lua' }).value;
-  return (
-    <div className="result">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <Icon name="code" />
-        <span className="mono truncate text-xs text-subtle">{file}</span>
-      </div>
-      <div className="max-h-[32rem] overflow-y-auto bg-[#111827]">
-        <pre className="hljs-pre"><code className="hljs language-lua" dangerouslySetInnerHTML={{ __html: html }} /></pre>
-      </div>
-    </div>
-  );
-}
+import LuaBlock from '../components/LuaBlock';
+import { type LandingPage } from '../lib/landingPages';
+import { PAGE_LINK_LABELS } from '../lib/pageLinks';
 
 /** A public SEO landing page (lib/landingPages.ts). Plain markup, no motion:
  * the build prerenders it, and the raw HTML must show everything. Title,
@@ -45,6 +25,7 @@ export default function Landing({ page }: { page: LandingPage }) {
           <div className="eyebrow mb-4">{page.eyebrow}</div>
           <h1 className="h-page">{page.h1}</h1>
           <p className="lead mt-5">{page.lead}</p>
+          {page.stackNote && <p className="mt-4 text-sm text-subtle">{page.stackNote}</p>}
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link to={page.cta.to} className="btn-primary btn-lg"><Icon name="sparkles" /> {page.cta.label}</Link>
             <Link to="/pricing" className="btn-outline btn-lg">See pricing</Link>
@@ -128,8 +109,8 @@ export default function Landing({ page }: { page: LandingPage }) {
         <nav aria-label="Related pages">
           <div className="field-label mb-3">Related</div>
           <ul className="flex flex-wrap gap-x-6 gap-y-2">
-            {page.related.filter((p) => LANDING_BY_PATH[p]).map((p) => (
-              <li key={p}><Link to={p} className="link">{LANDING_LINK_LABELS[p]}</Link></li>
+            {page.related.filter((p) => PAGE_LINK_LABELS[p]).map((p) => (
+              <li key={p}><Link to={p} className="link">{PAGE_LINK_LABELS[p]}</Link></li>
             ))}
           </ul>
         </nav>

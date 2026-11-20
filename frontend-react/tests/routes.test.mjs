@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { APP_PATHS, PUBLIC_PATHS } from '../src/lib/routes.ts';
 import { LANDING_PAGES } from '../src/lib/landingPages.ts';
+import { GUIDE_PAGES } from '../src/lib/guidePages.ts';
 import { rewriteFor } from '../prerender.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const { rewrites } = JSON.parse(read('../vercel.json'));
-const PRERENDERED = [...PUBLIC_PATHS, ...LANDING_PAGES.map((p) => p.path)];
+const PRERENDERED = [...PUBLIC_PATHS, ...LANDING_PAGES.map((p) => p.path), ...GUIDE_PAGES.map((p) => p.path)];
 
 test('vercel.json gives every public page its prerendered file and every app page the shell', () => {
   for (const path of PRERENDERED) {
@@ -31,6 +32,7 @@ test("every route App.tsx declares is a public or an app page", () => {
     assert.ok([...PUBLIC_PATHS, ...APP_PATHS].includes(path), `${path} has no entry in lib/routes.ts`);
   }
   assert.match(app, /LANDING_PAGES\.map\(\(p\) => <Route key=\{p\.path\} path=\{p\.path\}/);
+  assert.match(app, /GUIDE_PAGES\.map\(\(p\) => <Route key=\{p\.path\} path=\{p\.path\}/);
 });
 
 test('the sitemap lists exactly the prerendered pages, robots.txt points at it', () => {

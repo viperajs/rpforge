@@ -3,6 +3,7 @@ import { useLocation } from 'react-router';
 import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
 import { EDITOR_PATH, EDITOR_SEO } from './checkerEditor';
+import { GUIDE_PAGES } from './guidePages';
 import { LANDING_PAGES } from './landingPages';
 import { SALE_NAME } from './halloween';
 
@@ -169,6 +170,8 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   },
   // Public landing pages: the same title/description the build prerenders.
   ...Object.fromEntries(LANDING_PAGES.map((p) => [p.path, { title: p.title, description: p.description, path: p.path }])),
+  // Public guides (lib/guidePages.ts), prerendered like the landing pages.
+  ...Object.fromEntries(GUIDE_PAGES.map((p) => [p.path, { title: p.title, description: p.description, path: p.path }])),
   // Only reachable from the one-time survey email.
   '/feedback': {
     title: 'Feedback | RP Forge',

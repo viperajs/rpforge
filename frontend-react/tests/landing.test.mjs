@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LANDING_LASTMOD, LANDING_LINK_LABELS, LANDING_PAGES, faqJsonLd, landingText } from '../src/lib/landingPages.ts';
+import { LANDING_LASTMOD, LANDING_LINK_LABELS, LANDING_PAGES, OX_LIBRARIES, OX_STACK_LINE, faqJsonLd, landingText } from '../src/lib/landingPages.ts';
+import { GUIDE_LINK_LABELS } from '../src/lib/guidePages.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const PATHS = ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator', '/fivem-framework-converter'];
+const GENERATORS = PATHS.slice(0, 3);
+// What a landing page may link to under Related: the other landing pages and the guides.
+const LINKABLE = [...PATHS, ...Object.keys(GUIDE_LINK_LABELS)];
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
 const everyString = (p) => JSON.stringify(p);
 
@@ -38,8 +42,42 @@ test('a prompt, a Lua sample, an FAQ and a CTA into ScriptForge on every page', 
     assert.ok(p.example.code.split('\n').length >= 10, p.path);
     assert.ok(p.faq.length >= 4, p.path);
     assert.match(p.cta.to, /^\/scriptforge(\?|$)/, p.path);
-    for (const r of p.related) assert.ok(PATHS.includes(r) && r !== p.path, `${p.path} → ${r}`);
+    for (const r of p.related) assert.ok(LINKABLE.includes(r) && r !== p.path, `${p.path} → ${r}`);
   }
+});
+
+// The ox line (2026-11-20): one plain sentence naming the four libraries, the
+// same on the home page and the three generator pages, and no <title> changed
+// for it.
+test('the generator pages and the home page name the ox stack in one line', () => {
+  assert.deepEqual([...OX_LIBRARIES], ['ox_lib', 'ox_target', 'ox_inventory', 'oxmysql']);
+  for (const lib of OX_LIBRARIES) assert.ok(OX_STACK_LINE.includes(lib), lib);
+  assert.ok(!OX_STACK_LINE.includes('\n') && OX_STACK_LINE.length <= 100, 'one short line');
+  for (const p of LANDING_PAGES) {
+    assert.equal(p.stackNote, GENERATORS.includes(p.path) ? OX_STACK_LINE : undefined, p.path);
+  }
+  assert.match(read('../src/pages/Landing.tsx'), /\{page\.stackNote && <p[^>]*>\{page\.stackNote\}<\/p>\}/);
+  assert.match(read('../src/pages/Home.tsx'), /<p[^>]*>\{OX_STACK_LINE\}<\/p>/);
+  assert.deepEqual(LANDING_PAGES.map((p) => p.title), [
+    'QBCore Script Generator — AI FiveM Scripts | RP Forge',
+    'ESX Script Generator — AI FiveM Scripts | RP Forge',
+    'Qbox Script Generator for qbx_core | RP Forge',
+    'FiveM Framework Converter — QBCore, ESX & Qbox | RP Forge',
+  ]);
+});
+
+// Every library the line names is one the product really writes for: the Qbox
+// build profile, the system prompt's stack and the build prompt's integrations.
+test('each ox library in the line is in the prompts the builds get', () => {
+  const profile = read('../../backend/script_prompt.py');
+  const system = read('../../ai/prompts/scriptforge_system.md');
+  const generator = read('../../backend/ai_generator.py');
+  assert.match(profile, /ox_lib \('@ox_lib\/init\.lua' first in/);
+  assert.match(profile, /Items \(ox_inventory\)/);
+  assert.match(system, /\*\*Stack:\*\* `ox_lib`, `ox_inventory`, `oxmysql`, `ox_target`\./);
+  assert.match(generator, /"ox_target": "Use ox_target for world interactions/);
+  assert.match(generator, /"ox_inventory":\s+"Use ox_inventory for item management/);
+  assert.match(system, /'@oxmysql\/lib\/MySQL\.lua'/);
 });
 
 // The samples are presented as real ScriptForge output: every line must come
