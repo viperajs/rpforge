@@ -1,6 +1,7 @@
 // What both the development smoke test and the installed-.vsix test check,
 // inside a real editor window opened on a copy of test/fixtures/workspace.
 import * as assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { DOCS, MockApi } from './mockApi';
@@ -16,7 +17,45 @@ interface Outcome {
   warnings?: number;
   diagnostics?: number;
   retryAfterSeconds?: number | null;
+  reason?: string;
+  code?: string;
+  message?: string;
 }
+
+export interface ScenarioOptions {
+  /** True where the test shares the extension's `vscode` object (the
+   * development build): the notifications it shows can then be read. An
+   * installed extension has a `vscode` of its own. */
+  noticesReadable: boolean;
+}
+
+/** Records the text of every notification instead of showing it. */
+function recordNotices(): { shown: string[]; restore: () => void } {
+  const shown: string[] = [];
+  const target = vscode.window as unknown as Record<string, unknown>;
+  const names = ['showErrorMessage', 'showWarningMessage', 'showInformationMessage'];
+  const originals = names.map((n) => target[n]);
+  try {
+    for (const n of names) {
+      target[n] = (message: unknown) => {
+        shown.push(String(message));
+        return Promise.resolve(undefined);
+      };
+    }
+  } catch {
+    // a frozen API object: nothing is recorded, and the caller sees that
+  }
+  const restore = () => names.forEach((n, i) => {
+    try {
+      target[n] = originals[i];
+    } catch {
+      // frozen
+    }
+  });
+  return { shown, restore };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(what: string, ok: () => boolean, ms = 15_000): Promise<void> {
   const until = Date.now() + ms;
@@ -37,7 +76,7 @@ function codeOf(d: vscode.Diagnostic): { value: string; target?: string } {
   return { value: String(d.code) };
 }
 
-export async function runScenario(): Promise<void> {
+export async function runScenario(options: ScenarioOptions): Promise<void> {
   const step = (name: string) => console.log(`  ✓ ${name}`);
   const extension = vscode.extensions.getExtension(EXTENSION_ID);
   assert.ok(extension, `${EXTENSION_ID} is installed`);
@@ -66,9 +105,12 @@ export async function runScenario(): Promise<void> {
     assert.equal(request.client, 'vscode');
     assert.equal(request.framework, 'auto');
     assert.equal(request.client_version, extension.packageJSON.version);
+    // Under the folder's name: that is how the checker learns what the resource is called.
+    const inside = ['client/main.lua', 'fxmanifest.lua', 'html/index.html', 'server/main.lua'];
     const paths = request.files.map((f) => f.path).sort();
-    assert.deepEqual(paths, ['client/main.lua', 'fxmanifest.lua', 'html/index.html', 'server/main.lua']);
-    assert.ok(!paths.includes('server.cfg') && !paths.some((p) => p.endsWith('.css')));
+    assert.deepEqual(paths, inside.map((p) => `rpforge_sample/${p}`));
+    assert.ok(!paths.some((p) => p.endsWith('server.cfg') || p.endsWith('.css')));
+    assert.deepEqual(outcome.sent?.slice().sort(), inside);
     assert.ok(outcome.skipped?.some((s) => s.path === 'server.cfg'), 'server.cfg is listed as not sent');
     assert.equal(outcome.errors, 1);
     assert.equal(outcome.warnings, 1);
@@ -136,16 +178,92 @@ export async function runScenario(): Promise<void> {
     await rpforge().update('checkOnSave', undefined, vscode.ConfigurationTarget.Global);
     step('checks the resource again on save when rpforge.checkOnSave is on');
 
+    // ── File names that read as links, and names the checker refuses ──────
+    // A notification turns [label](command:…) into a link that runs the
+    // command. ":" cannot be in a Windows file name.
+    if (process.platform !== 'win32') {
+      const link = '[Show details](command:workbench.action.showCommands)';
+      const loose = path.join(folder.uri.fsPath, 'loose');
+      const odd = path.join(folder.uri.fsPath, 'rpforge_odd');
+      mkdirSync(loose);
+      mkdirSync(path.join(odd, 'client'), { recursive: true });
+      writeFileSync(path.join(loose, `${link}.lua`), "print('loose')\n");
+      writeFileSync(path.join(odd, 'fxmanifest.lua'), "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client/main.lua'\n");
+      writeFileSync(path.join(odd, 'client', 'main.lua'), "print('odd')\n");
+      writeFileSync(path.join(odd, 'client', `${link}.txt`), 'notes\n');
+      writeFileSync(path.join(odd, 'client', `x===${link}.lua`), "print('odd')\n");
+
+      const notices = recordNotices();
+      try {
+        // "No fxmanifest.lua in or above <name>"
+        outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(path.join(loose, `${link}.lua`)));
+        assert.equal(outcome.status, 'not_sent', JSON.stringify(outcome));
+        // "<name> is not checked"
+        outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkFile', vscode.Uri.file(path.join(odd, 'client', `${link}.txt`)));
+        assert.equal(outcome.status, 'failed', JSON.stringify(outcome));
+        assert.equal(outcome.code, 'not_checked_type');
+        // the API's 400 for the name
+        const before400 = api.requests.length;
+        outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkFile', vscode.Uri.file(path.join(odd, 'client', `x===${link}.lua`)));
+        assert.equal(outcome.status, 'failed', JSON.stringify(outcome));
+        assert.equal(outcome.code, 'bad_input');
+        assert.equal(api.requests.length, before400 + 1);
+      } finally {
+        notices.restore();
+      }
+      if (options.noticesReadable) {
+        assert.equal(notices.shown.length, 3, JSON.stringify(notices.shown));
+        for (const text of notices.shown) {
+          assert.ok(!text.includes(']('), `a notification holds a link: ${text}`);
+          assert.ok(text.includes('[Show details] (command:workbench.action.showCommands)'), text);
+        }
+        step('shows a file name that reads as a command link as plain words, in all three messages');
+      } else {
+        console.log('  - the notifications of an installed extension cannot be read from here (the development smoke test reads them)');
+      }
+
+      // The resource itself: the name the API would refuse the whole check
+      // for is left out and listed, and the rest is checked.
+      outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(odd));
+      assert.equal(outcome.status, 'checked', JSON.stringify(outcome));
+      assert.deepEqual(api.requests[api.requests.length - 1].files.map((f) => f.path), ['rpforge_odd/fxmanifest.lua', 'rpforge_odd/client/main.lua']);
+      // (":" is refused too, so the .txt is listed for its name before its type)
+      assert.deepEqual(outcome.skipped?.filter((s) => s.reason === 'name').map((s) => s.path),
+        [`client/${link}.txt`, `client/x===${link}.lua`]);
+      step('leaves a file whose name the checker refuses out of the resource check, and lists it');
+    }
+
     // ── Rate limited ──────────────────────────────────────────────────────
-    api.rateLimitSeconds = 600;
+    api.rateLimit = { retryAfter: 2 };
     outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(root));
     assert.equal(outcome.status, 'waiting', JSON.stringify(outcome));
-    assert.equal(outcome.retryAfterSeconds, 600);
-    const sent = api.requests.length;
+    assert.equal(outcome.retryAfterSeconds, 2);
+    let sent = api.requests.length;
     outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(root));
     assert.equal(outcome.status, 'waiting');
     assert.equal(api.requests.length, sent, 'no request is sent while the wait lasts');
     step('waits out a 429 without sending again');
+
+    // ── A 429 that does not say how long ──────────────────────────────────
+    await sleep(2300);
+    api.rateLimit = { retryAfter: null };
+    outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(root));
+    assert.equal(api.requests.length, sent + 1, 'the two-second wait is over, so the check is sent');
+    assert.equal(outcome.status, 'waiting', JSON.stringify(outcome));
+    assert.equal(outcome.retryAfterSeconds, 60);
+    sent = api.requests.length;
+    outcome = await vscode.commands.executeCommand<Outcome>('rpforge.checkResource', vscode.Uri.file(root));
+    assert.equal(outcome.status, 'waiting');
+    assert.equal(api.requests.length, sent, 'no request is sent during the default wait');
+    // … and not on a save either, which is where it sent again and again.
+    await rpforge().update('checkOnSave', true, vscode.ConfigurationTarget.Global);
+    const saved = await vscode.window.showTextDocument(server);
+    await saved.edit((e) => e.insert(new vscode.Position(0, 0), '-- saved again\n'));
+    await saved.document.save();
+    await sleep(2500);
+    await rpforge().update('checkOnSave', undefined, vscode.ConfigurationTarget.Global);
+    assert.equal(api.requests.length, sent, 'a save during the default wait sends nothing');
+    step('waits a minute after a 429 with no Retry-After: no check on a command or on save');
   } finally {
     await api.stop();
   }

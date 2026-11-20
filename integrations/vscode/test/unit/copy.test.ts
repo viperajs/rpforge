@@ -3,7 +3,7 @@
 // package fields the stores read.
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { noticeText } from '../../src/notice';
 
@@ -58,6 +58,37 @@ test('the commands and settings the brief asks for', () => {
   assert.equal(props['rpforge.framework'].default, 'auto');
   assert.ok(String(props['rpforge.apiUrl'].default).startsWith('https://'));
   assert.deepEqual(pkg.activationEvents.filter((e: string) => e.startsWith('workspaceContains')), ['workspaceContains:**/fxmanifest.lua']);
+});
+
+test('rpforge.apiUrl defaults to the address the shared client uses', () => {
+  // One constant: integrations/checker-client/src/api.ts DEFAULT_BASE_URL.
+  const api = readFileSync(path.join(DIR, '..', 'checker-client', 'src', 'api.ts'), 'utf8');
+  const constant = /export const DEFAULT_BASE_URL = "([^"]+)";/.exec(api);
+  assert.ok(constant, 'checker-client names its default');
+  assert.equal(contributes.configuration.properties['rpforge.apiUrl'].default, constant[1]);
+  assert.equal(constant[1], 'https://rpforge.onrender.com');
+  // The website's address is never the API's.
+  for (const name of readdirSync(path.join(DIR, 'src'))) {
+    assert.equal(read(path.join('src', name)).includes('www.rpforge.co/api'), false, name);
+  }
+});
+
+test('the README says what leaves the machine, and nothing the API cannot find', () => {
+  const readme = COPY.README;
+  // manifest-file-missing needs the whole file list, which is never sent.
+  assert.doesNotMatch(readme, /files it lists that are not there/);
+  for (const sent of ['the framework setting', "the extension's name (`vscode`)", 'its version']) assert.ok(readme.includes(sent), sent);
+  assert.match(readme, /Anything written in them, such as a webhook URL in `config\.lua`, is sent with them/);
+  // The folders that are not read: checker-client's own list, dist not in it.
+  const collect = readFileSync(path.join(DIR, '..', 'checker-client', 'src', 'collect.ts'), 'utf8');
+  const folders = /SKIPPED_FOLDERS: readonly string\[\] = \[([^\]]+)\]/.exec(collect);
+  assert.ok(folders, 'collect.ts lists the folders it does not read');
+  const names = [...folders[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(names, ['node_modules', '.git', 'stream']);
+  for (const name of names) assert.ok(readme.includes(`\`${name}\``), name);
+  assert.doesNotMatch(readme, /`dist`,? (and|or) `stream`/);
+  assert.doesNotMatch(readme, /\bsets `sv_licenseKey`/);
+  assert.match(readme, /names `sv_licenseKey` or `rcon_password` anywhere but in a `GetConvar` read/);
 });
 
 test('package fields for the Marketplace and Open VSX', () => {

@@ -9,22 +9,38 @@ export interface Received { files: SentFile[]; framework?: string; client?: stri
 
 export const DOCS = 'https://www.rpforge.co/fivem-script-checker';
 
-/** The fixture's findings: lines are 1-based, as the API sends them. */
+/** The folder the resource was sent under ("rpforge_sample/"), or "": as the
+ * API reads it, the folder of the only manifest when every path is inside it. */
+export function sentUnder(paths: string[]): string {
+  const manifests = paths.filter((p) => /(^|\/)(fxmanifest|__resource)\.lua$/i.test(p));
+  if (manifests.length !== 1 || !manifests[0].includes('/')) return '';
+  const prefix = manifests[0].slice(0, manifests[0].lastIndexOf('/') + 1);
+  return paths.every((p) => p.startsWith(prefix)) ? prefix : '';
+}
+
+/** A path the API refuses the whole check for (zip_extract._is_safe_member_name). */
+function refusedPath(path: string): boolean {
+  return path.includes('===') || path.includes(':') || /[\u0000-\u001f\u007f]/.test(path);
+}
+
+/** The fixture's findings: lines are 1-based and every file is named as it
+ * was sent, as the API does. */
 export function answerFor(body: Received): unknown {
-  const paths = new Set(body.files.map((f) => f.path));
+  const under = sentUnder(body.files.map((f) => f.path));
+  const paths = new Set(body.files.map((f) => f.path.slice(under.length)));
   const findings: unknown[] = [];
-  if (paths.has('client/main.lua')) {
-    const text = body.files.find((f) => f.path === 'client/main.lua')!.content;
-    const line = text.split(/\r\n|\r|\n/).findIndex((l) => l.includes('io.open')) + 1;
+  const client = body.files.find((f) => f.path === `${under}client/main.lua`);
+  const line = client ? client.content.split(/\r\n|\r|\n/).findIndex((l) => l.includes('io.open')) + 1 : 0;
+  if (line > 0) {
     findings.push({
-      rule_id: 'lua-restricted-library', severity: 'error', file: 'client/main.lua', line, column: null,
+      rule_id: 'lua-restricted-library', severity: 'error', file: `${under}client/main.lua`, line, column: null,
       message: 'io is not available in client scripts.', hint: 'Use LoadResourceFile instead.',
       docs_url: `${DOCS}#lua-restricted-library`,
     });
   }
   if (paths.has('server/main.lua')) {
     findings.push({
-      rule_id: 'fixture-warning', severity: 'warning', file: 'server/main.lua', line: 5, column: null,
+      rule_id: 'fixture-warning', severity: 'warning', file: `${under}server/main.lua`, line: 5, column: null,
       message: 'A warning on line 5.', hint: null, docs_url: `${DOCS}#fixture-warning`,
     });
   }
@@ -44,8 +60,9 @@ export function answerFor(body: Received): unknown {
 
 export class MockApi {
   readonly requests: Received[] = [];
-  /** When set, every check answers 429 with this Retry-After. */
-  rateLimitSeconds: number | null = null;
+  /** When set, every check answers 429: with this Retry-After, or with no
+   * such header when `retryAfter` is null. */
+  rateLimit: { retryAfter: number | null } | null = null;
   private server = http.createServer((req, res) => this.handle(req, res));
 
   async start(): Promise<string> {
@@ -72,9 +89,14 @@ export class MockApi {
       }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Received;
       this.requests.push(body);
-      if (this.rateLimitSeconds !== null) {
+      if (this.rateLimit !== null) {
         send(429, { error: { code: 'rate_limited', message: "You've run 30 checks in the last hour. Try again in 10 minutes." } },
-          { 'retry-after': String(this.rateLimitSeconds) });
+          this.rateLimit.retryAfter === null ? {} : { 'retry-after': String(this.rateLimit.retryAfter) });
+        return;
+      }
+      const refused = body.files.find((f) => refusedPath(f.path));
+      if (refused) {
+        send(400, { error: { code: 'bad_input', message: `'${refused.path}' is not a file path inside the resource folder.` } });
         return;
       }
       send(200, answerFor(body));

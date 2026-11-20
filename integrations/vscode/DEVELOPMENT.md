@@ -9,12 +9,16 @@ From `integrations/` (an npm workspace with `checker-client` and `mcp`):
 ```bash
 npm ci
 npm run typecheck              # every workspace, this one included
-npm run test:unit -w vscode    # node --test: line mapping, status words, notice, copy
+npm run test:unit -w vscode    # node --test: line mapping, status words, notice, notification text, copy
 npm run test:smoke -w vscode   # the development build in VS Code 1.90 against a mocked API
 npm run test:installed -w vscode   # packages the .vsix, installs it with code --install-extension, same scenario
 ```
 
 The editor tests download VS Code into `vscode/.vscode-test/` the first time (about 130 MB). `VSCODE_TEST_VERSION=stable` runs them on the newest release instead of 1.90, the lowest version `engines.vscode` allows. To run the installed test in another VS Code-based editor, point `RPFORGE_EDITOR` at its executable and `RPFORGE_EDITOR_CLI` at its command-line tool, e.g. on macOS `…/Contents/MacOS/<App>` and `…/Contents/Resources/app/bin/<cli>`; it installs into a throwaway profile and never touches your own.
+
+From a shell that an editor's extension host started (an assistant's terminal, for one), unset `ELECTRON_RUN_AS_NODE` first — `env -u ELECTRON_RUN_AS_NODE npm run test:smoke -w vscode`. With it set, the downloaded editor starts as plain Node.js and the run ends with `Cannot find module '…/workspace'`.
+
+Every notification's text goes through `plainText` (`src/notify.ts`): the editor turns `[label](command:…)` in a notification into a link that runs the command, and the messages carry file names. `test/unit/notify.test.ts` fails on a `show*Message` call that does not, and the smoke test reads the three messages a hostile file name reaches (the installed test cannot: an installed extension has a `vscode` object of its own).
 
 Against a real checker on this machine (a backend started from this repo, `uvicorn main:app --port 8000`):
 

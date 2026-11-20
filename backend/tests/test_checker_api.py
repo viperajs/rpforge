@@ -20,16 +20,21 @@ Covers:
 
 Run directly:  python3 tests/test_checker_api.py
 """
+import asyncio
+import io
 import json
 import os
 import re
 import sys
+import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
@@ -177,6 +182,77 @@ class HappyPathTest(_Api):
                         {"path": "web/index.html", "content": "<!doctype html><p>hi</p>\n"},
                         {"path": "data/items.json", "content": "{\"a\": 1}\n"}])
         self.assertEqual(body["findings"], [])
+
+
+class ClientParityTest(_Api):
+    """A resource checked from an editor gets what the web page's zip upload
+    gets. integrations/checker-client/test/fixtures/my_shop.json is one the zip
+    upload reports three errors in; on 2026-11-20 the clients sent it without
+    its dist folder, without its windows-1252 file and without the folder's
+    name, and the answer was 0 errors and one false note. The client's own
+    tests (test/parity.test.ts) pin the request it sends for the fixture now;
+    this builds that request and the zip from the same file."""
+
+    FIXTURE = REPO / "integrations" / "checker-client" / "test" / "fixtures" / "my_shop.json"
+    # Rules that need the zip's whole file list, which a client does not send.
+    ZIP_ONLY = {"manifest-file-missing", "manifest-pattern-matches-nothing"}
+    ORDER = ["fxmanifest.lua", "client/legacy.lua", "dist/server.js", "server/main.lua"]    # as collectResource sends them
+
+    def setUp(self):
+        super().setUp()
+        self.shop = json.loads(self.FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(self.shop["files"]), sorted(self.ORDER))
+
+    def by_zip(self) -> dict:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path, f in self.shop["files"].items():
+                zf.writestr(f"{self.shop['name']}/{path}", f["text"].encode(f["encoding"]))
+        r = self.client.post("/checker/check/zip", files={"file": ("my_shop.zip", buf.getvalue(), "application/zip")})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def by_client(self, under_folder=True) -> dict:
+        prefix = f"{self.shop['name']}/" if under_folder else ""
+        return self.ok([{"path": prefix + path, "content": self.shop["files"][path]["text"]} for path in self.ORDER],
+                       client="mcp", client_version="0.1.0")
+
+    def test_the_fixture_is_what_the_review_used(self):
+        self.assertEqual(self.shop["name"], "my_shop")
+        self.assertEqual(self.shop["files"]["client/legacy.lua"]["encoding"], "windows-1252")
+        with self.assertRaises(UnicodeDecodeError):         # not UTF-8 on disk: the old client skipped it
+            self.shop["files"]["client/legacy.lua"]["text"].encode("windows-1252").decode("utf-8")
+        self.assertIn("dist/server.js", self.shop["files"]["fxmanifest.lua"]["text"])
+
+    def test_the_zip_upload_finds_three_errors(self):
+        web = self.by_zip()
+        self.assertEqual((web["errors"], web["warnings"], web["minor"]), (3, 0, 0))
+        self.assertEqual(sorted((f["rule"], f["file"], f["line"]) for f in web["findings"]),
+                         [("backdoor-remote-code", "client/legacy.lua", 2),
+                          ("backdoor-remote-code", "dist/server.js", 2),
+                          ("save-resource-file-other-resource", "server/main.lua", 1)])
+
+    def test_the_clients_request_finds_what_the_zip_upload_finds(self):
+        web, api = self.by_zip(), self.by_client()
+        name = self.shop["name"] + "/"
+        from_zip = [(f["rule"], checker_api.SEVERITY[f["severity"]], f["file"], f["line"], f["message"], f["fix"])
+                    for f in web["findings"] if f["rule"] not in self.ZIP_ONLY]
+        from_client = [(f["rule_id"], f["severity"], f["file"].removeprefix(name), f["line"], f["message"], f["hint"])
+                       for f in api["findings"]]
+        self.assertEqual(sorted(from_client), sorted(from_zip))
+        self.assertEqual(len(from_client), 3)
+        self.assertEqual(api["summary"], {"errors": 3, "warnings": 0, "info": 0})
+        self.assertEqual(api["framework"], web["framework"])
+        self.assertEqual(api["notes"], web["notes"])
+        # every path comes back as it was sent, so the client can take the folder off again
+        self.assertTrue(all(f["file"].startswith(name) for f in api["findings"]), api["findings"])
+
+    def test_without_the_folders_name_the_api_cannot_find_it(self):
+        # what the clients sent until 2026-11-20, had they sent every file: the
+        # write into another resource is missed and the resource's own export
+        # is reported as an undeclared dependency
+        rules = sorted(f["rule_id"] for f in self.by_client(under_folder=False)["findings"])
+        self.assertEqual(rules, ["backdoor-remote-code", "backdoor-remote-code", "manifest-undeclared-dependency"])
 
 
 class BackdoorTest(_Api):
@@ -372,12 +448,81 @@ class EnvelopeTest(_Api):
             self.assertEqual((web.status_code, web.text), (500, "Internal Server Error"))
 
     def test_a_busy_checker_is_a_503_with_retry_after(self):
-        # no free turn: the check waits CHECKER_WAIT_SECONDS and is told so
+        # no free turn: the check waits CHECKER_API_WAIT_SECONDS and is told so
         with mock.patch.object(main, "_checker_slots", main.asyncio.Semaphore(0)), \
-                mock.patch.object(main, "CHECKER_WAIT_SECONDS", 0.05):
+                mock.patch.object(main, "CHECKER_API_WAIT_SECONDS", 0.05):
             r = self.check([{"path": "a.lua", "content": "print(1)"}])
         self.refused(r, 503, "busy")
         self.assertEqual(r.headers["Retry-After"], "60")
+
+
+class QueueTest(_Api):
+    """API checks and web checks take the same turn, but never the same
+    queue: on 2026-11-20 eight parallel 2 MB API checks from one network made
+    a web check wait its whole 20 seconds and get a 503."""
+
+    CHECK_SECONDS = 1.0      # stands for the 5 s a 2 MB check may take
+    WEB_WAIT = 3.5           # … and for the web checker's 20 s: under four checks long
+    API_WAIT = 0.4           # … and for the API's 2 s: under half a check
+
+    def run_burst(self, api_checks=8):
+        """`api_checks` API checks at once, then one web check while they are
+        all running or waiting — real requests through the app, the checks in
+        real worker threads. [(status, seconds, response)] for the API checks,
+        and the same triple for the web check."""
+        real = sc.check
+
+        def slow(files, **kw):
+            time.sleep(self.CHECK_SECONDS)
+            return real(files, **kw)
+
+        async def post(http, path, body):
+            started = time.monotonic()
+            r = await http.post(path, json=body)
+            return r.status_code, time.monotonic() - started, r
+
+        async def burst():
+            api_body = {"files": [{"path": "a.lua", "content": "print(1)"}]}
+            web_body = {"files": [{"name": "a.lua", "content": "print(1)"}]}
+            transport = httpx.ASGITransport(app=main.app)
+            with mock.patch.object(main, "_checker_slots", asyncio.Semaphore(main.CHECKER_SLOTS)):
+                async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+                    api = [asyncio.ensure_future(post(http, "/api/v1/check", api_body)) for _ in range(api_checks)]
+                    await asyncio.sleep(self.API_WAIT / 4)       # every API check is in line first
+                    web = await post(http, "/checker/check", web_body)
+                    return await asyncio.gather(*api), web
+
+        with mock.patch.object(sc, "check", slow), \
+                mock.patch.object(main, "CHECKER_WAIT_SECONDS", self.WEB_WAIT), \
+                mock.patch.object(main, "CHECKER_API_WAIT_SECONDS", self.API_WAIT, create=True):
+            return asyncio.run(burst())
+
+    def test_a_burst_of_api_checks_does_not_starve_a_web_check(self):
+        _api, (web_status, web_seconds, web) = self.run_burst()
+        self.assertEqual(web_status, 200, web.text)
+        # it waited for the check that was running, never for the line behind it
+        self.assertLess(web_seconds, 3 * self.CHECK_SECONDS)
+        self.assertLess(web_seconds, self.WEB_WAIT)
+
+    def test_an_api_check_that_cannot_start_soon_is_told_busy(self):
+        api, _web = self.run_burst()
+        self.assertEqual({status for status, _, _ in api}, {200, 503})
+        self.assertGreaterEqual(sum(status == 200 for status, _, _ in api), main.CHECKER_SLOTS)
+        busy = [(seconds, r) for status, seconds, r in api if status == 503]
+        self.assertGreaterEqual(len(busy), 8 - 2 * main.CHECKER_SLOTS)
+        for seconds, r in busy:
+            self.refused(r, 503, "busy")
+            self.assertEqual(r.headers["Retry-After"], "60")
+            self.assertLess(seconds, self.CHECK_SECONDS)        # told after the short wait, not the web one
+
+    def test_the_waits(self):
+        self.assertEqual(main.CHECKER_WAIT_SECONDS, 20.0)       # the web checker's wait is unchanged
+        self.assertGreaterEqual(main.CHECKER_API_WAIT_SECONDS, 1.0)
+        self.assertLessEqual(main.CHECKER_API_WAIT_SECONDS, 2.5)
+        # The longest a web check waits: every API check ahead of it has
+        # started within the API wait, and the last of those runs its budget.
+        worst = main.CHECKER_API_WAIT_SECONDS + sc.CHECK_BUDGET_SECONDS * main.CHECKER_SLOTS
+        self.assertLess(worst, main.CHECKER_WAIT_SECONDS / 2)
 
 
 class RulesTest(_Api):
@@ -532,6 +677,50 @@ class DocTest(_Api):
         self.assertEqual(body["findings"], [])
         for rule in ("manifest-file-missing", "manifest-pattern-matches-nothing"):
             self.assertIn(f"`{rule}`", doc)
+
+    def test_the_two_answers_that_are_not_the_error_body_are_named(self):
+        # "Every answer that is not a 200 has this body" was said without them.
+        doc = DOC.read_text()
+        slash = self.client.post("/api/v1/check/", json={"files": [{"path": "a.lua", "content": "print(1)"}]},
+                                 follow_redirects=False)
+        self.assertEqual((slash.status_code, slash.content), (307, b""))
+        self.assertTrue(slash.headers["location"].endswith("/api/v1/check"), slash.headers["location"])
+        followed = self.client.post("/api/v1/check/", json={"files": [{"path": "a.lua", "content": "print(1)"}]})
+        self.assertEqual(followed.status_code, 200, followed.text)       # a POST keeps its body through the 307
+        preflight = self.client.options("/api/v1/check", headers={"Origin": "https://elsewhere.example",
+                                                                   "Access-Control-Request-Method": "POST"})
+        self.assertEqual((preflight.status_code, preflight.text), (400, "Disallowed CORS origin"))
+        for needle in ("`/api/v1/check/`", "`307`", "CORS preflight (`OPTIONS`)", "`400`", "`Disallowed CORS origin`",
+                       "with three exceptions"):
+            self.assertIn(needle, doc)
+        # and those are all: a refusal by a route, the router or a middleware has the body
+        for r in (self.client.get("/api/v1/nope"), self.client.get("/api/v1/check"), self.check([]),
+                  self.client.post("/api/v1/check", content=b"{", headers={"Content-Type": "application/json"}),
+                  self.client.post("/api/v1/check", json={"files": []}, headers={"Origin": "https://elsewhere.example"})):
+            self.assertEqual(set(r.json()), {"error"}, r.text)
+
+    def test_the_reference_says_how_long_an_api_check_waits_and_what_a_folder_name_does(self):
+        doc = DOC.read_text()
+        self.assertEqual(main.CHECKER_API_WAIT_SECONDS, 2.0)
+        self.assertIn("cannot start within 2 seconds is answered with the 503", doc)
+        self.assertIn("That folder's name is then taken as the resource's name", doc)
+        for rule in ("save-resource-file-other-resource", "manifest-undeclared-dependency"):
+            self.assertIn(f"`{rule}`", doc)
+
+    def test_the_mcp_readmes_sample_answer_is_one_the_checker_gives(self):
+        # The README once showed "game 'gtav' is not a game FXServer knows", a
+        # message no version of the checker printed. Its sample finding is
+        # held to the API's real answer for the same manifest line.
+        readme = (REPO / "integrations" / "mcp" / "README.md").read_text(encoding="utf-8")
+        sample = re.search(r"^fxmanifest\.lua:2 \[error\] .*$", readme, re.MULTILINE)
+        self.assertIsNotNone(sample, "the README shows a finding on fxmanifest.lua:2")
+        body = self.ok([{"path": "fxmanifest.lua", "content": "fx_version 'cerulean'\ngame 'gtav'\n"}])
+        (f,) = body["findings"]
+
+        def sentence(text):          # integrations/mcp/src/format.ts sentence()
+            return text if text.endswith((".", "!", "?", "…")) else text + "."
+        self.assertEqual(sample.group(0), f"{f['file']}:{f['line']} [{f['severity']}] {f['rule_id']} — "
+                                          f"{sentence(f['message'])} Hint: {sentence(f['hint'])}")
 
     def test_the_curl_examples_answer_as_documented(self):
         doc = DOC.read_text()

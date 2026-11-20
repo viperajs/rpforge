@@ -104,7 +104,7 @@ export const EDITOR_PAGE = {
     intro: `${MCP_PACKAGE} is a small MCP server that gives the assistant the checker as a tool. It needs Node.js 18 or newer. Add it with one command:`,
     ask: 'Then ask for a check in your own words, for example:',
     after:
-      'The answer starts with the counts, then lists each finding by file and line with a hint on how to fix it, then the files that were not sent.',
+      'The answer starts with the counts, then lists each finding by file and line with a hint on how to fix it, then says what was not sent.',
     npmLabel: `${MCP_PACKAGE} on npm`,
   },
 
@@ -119,16 +119,16 @@ export const EDITOR_PAGE = {
   sent: {
     heading: 'What is sent',
     intro:
-      "Only the resource's code files: fxmanifest.lua and its .lua, .js, .ts, .html, .json and .sql files, with their paths inside the resource folder. Never sent:",
+      "Only the resource's code files: fxmanifest.lua and its .lua, .js, .ts, .html, .json and .sql files, with their paths inside the resource folder and the folder's own name. Never sent:",
     never: [
       'server.cfg, in any folder',
       '.env and .env.* files',
       '*.key and *.pem files',
-      'any file that sets sv_licenseKey or rcon_password',
-      'the node_modules, .git, dist and stream folders, and images, sounds and every other file type',
+      'any file that names sv_licenseKey or rcon_password anywhere but in a GetConvar read, or holds a cfxk_ license key',
+      'the node_modules, .git and stream folders, and images, sounds and every other file type',
     ],
     after: [
-      'Every file left out is listed with the reason. The checker reads the files and answers: the code is never run, and it is not stored. Neither client collects usage data.',
+      'The answer says what was left out and why. The checker reads the files and answers: the code is never run, and it is not stored. Neither client collects usage data.',
       'Files are sent as they are written. A webhook URL in config.lua goes with the file, so take it out first if it should not leave your machine.',
     ],
   },

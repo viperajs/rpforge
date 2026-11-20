@@ -7,7 +7,7 @@ Check a FiveM resource from your editor. The extension sends the resource's code
      ![RPForge Script Checker](https://…/demo.gif) — an https address, the
      Marketplace does not show images from a private repository. -->
 
-The checks are fixed rules, the same ones as on the website: the manifest (`fx_version`, `game`, files it lists that are not there, UI files missing from `files`), Lua that does not compile, client code that uses `io` or `package`, framework exports that do not exist, mixed frameworks, NUI input without focus, and patterns that load remote code or hide a loader. The [full list](https://www.rpforge.co/fivem-script-checker#checker-rules) is on the checker's page.
+The checks are fixed rules, the same ones as on the website: the manifest (`fx_version`, `game`, UI files missing from `files`), Lua that does not compile, client code that uses `io` or `package`, framework exports that do not exist, mixed frameworks, NUI input without focus, and patterns that load remote code or hide a loader. The [full list](https://www.rpforge.co/fivem-script-checker#checker-rules) is on the checker's page.
 
 ## Use it
 
@@ -25,10 +25,20 @@ The status bar shows the last result — `RPForge: 2 errors, 3 warnings`, `RPFor
 
 ## What is sent
 
-Only the resource's code files: `fxmanifest.lua` and its `.lua`, `.js`, `.ts`, `.html`, `.json` and `.sql` files, with their paths inside the resource folder. Never sent:
+Each check makes one request to the checker with:
 
-- `server.cfg`, `.env` and `.env.*` files, `*.key` and `*.pem` files, and any file that sets `sv_licenseKey` or `rcon_password`;
-- `node_modules`, `.git`, `dist` and `stream` folders, images, sounds, fonts and other non-code files.
+- the resource's code files: `fxmanifest.lua` and its `.lua`, `.js`, `.ts`, `.html`, `.json` and `.sql` files, each with its path inside the resource. A resource check sends the paths under the resource folder's own name (`corner_shop/client/main.lua`), which is how the checker learns what the resource is called;
+- the framework setting, `auto` unless you change it;
+- the extension's name (`vscode`) and its version.
+
+Nothing else: no account, no path above the resource folder, no usage data.
+
+Files are sent as they are written. Anything written in them, such as a webhook URL in `config.lua`, is sent with them: take it out first if it should not leave your machine.
+
+Never sent:
+
+- `server.cfg`, `.env` and `.env.*` files, `*.key` and `*.pem` files, any file that names `sv_licenseKey` or `rcon_password` anywhere but in a `GetConvar` read, and any file that holds a `cfxk_` license key;
+- `node_modules`, `.git` and `stream` folders, images, sounds, fonts and other non-code files.
 
 The first time, the extension asks before anything is sent. The checker reads the files and answers; nothing is executed or stored. The extension collects no telemetry.
 

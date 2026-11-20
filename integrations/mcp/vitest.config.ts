@@ -1,8 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-// The tests run on the client's source; the build compiles it into
-// dist/checker-client, which package.json's "#checker-client" import points at.
+// "#checker-client" is the shared client's TypeScript source, here, in
+// tsconfig.json's paths and in esbuild.mjs, which bundles it into dist/index.js.
 export default defineConfig({
   resolve: {
     alias: {

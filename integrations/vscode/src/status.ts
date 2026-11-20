@@ -30,8 +30,17 @@ export function minutesLeft(seconds: number): number {
   return Math.max(1, Math.ceil(seconds / 60));
 }
 
+/** How long to hold back after a 429 or a busy 503 that does not say. */
+export const DEFAULT_WAIT_SECONDS = 60;
+
+/** The wait after a refusal: its Retry-After, else a minute. Never no wait
+ * at all — without one, every save sent the resource again. */
+export function waitSeconds(retryAfterSeconds: number | null): number {
+  return retryAfterSeconds === null ? DEFAULT_WAIT_SECONDS : retryAfterSeconds;
+}
+
 /** "RPForge: rate limited, retry in 12 min" ("RPForge: checker busy, …" for a
- * 503). Without a Retry-After, no time is promised. */
+ * 503). Without a time, none is promised. */
 export function waitStatus(kind: 'rate_limited' | 'busy', secondsLeft: number | null): string {
   const what = kind === 'busy' ? 'checker busy' : 'rate limited';
   if (secondsLeft === null) return `RPForge: ${what}`;

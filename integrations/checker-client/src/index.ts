@@ -12,7 +12,7 @@ export {
   resolveBaseUrl,
   tryAgainIn,
 } from "./api.js";
-export { CHECKED_EXTENSIONS, MANIFEST_NAMES, MAX_ENTRIES, SKIPPED_FOLDERS, collectResource } from "./collect.js";
+export { CHECKED_EXTENSIONS, MAX_ENTRIES, SKIPPED_FOLDERS, collectResource } from "./collect.js";
 export {
   CheckerApiError,
   CheckerError,
@@ -21,9 +21,10 @@ export {
   CheckerRateLimitError,
   type LimitCode,
 } from "./errors.js";
-export { LIMITS, ONE_RESOURCE, checkLimits, formatBytes, utf8Bytes } from "./limits.js";
-export { secretByName, secretReason, setsServerSecret } from "./secrets.js";
-export { FRAMEWORKS } from "./types.js";
+export { FEWER_FILES, LIMITS, ONE_RESOURCE, TOO_LARGE_FOR_ONE_CHECK, checkLimits, formatBytes, utf8Bytes } from "./limits.js";
+export { refusedName, sendableFolderName } from "./names.js";
+export { HOLDS_KEY, NAMES_SECRET, secretByName, secretReason, serverSecret } from "./secrets.js";
+export { FRAMEWORKS, MANIFEST_NAMES } from "./types.js";
 export type {
   CheckOptions,
   CheckResult,

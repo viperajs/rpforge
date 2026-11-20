@@ -14,5 +14,5 @@ export async function run(): Promise<void> {
   const relative = path.relative(path.resolve(extensionsDir), path.resolve(extension.extensionPath));
   assert.ok(relative && !relative.startsWith('..'), `${extension.extensionPath} is the installed copy`);
   console.log(`  ✓ loaded from ${extension.extensionPath}`);
-  await runScenario();
+  await runScenario({ noticesReadable: false });
 }
