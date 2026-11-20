@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { countsText, minutesLeft, resultStatus, summaryLine, waitStatus } from '../../src/status';
+import { DEFAULT_WAIT_SECONDS, countsText, minutesLeft, resultStatus, summaryLine, waitSeconds, waitStatus } from '../../src/status';
 import { displayHost, isLoopback, noticeNeeded, noticeText } from '../../src/notice';
 import { isInside, relativePath } from '../../src/resource';
 import * as path from 'node:path';
@@ -23,6 +23,17 @@ test('status bar: rate limited, in whole minutes rounded up', () => {
   assert.equal(waitStatus('busy', 60), 'RPForge: checker busy, retry in 1 min');
   assert.equal(waitStatus('rate_limited', null), 'RPForge: rate limited');
   assert.equal(minutesLeft(0), 1);
+});
+
+test('a wait with no Retry-After is a minute, never no wait at all', () => {
+  // Without one, a 429 used to set no wait: with check-on-save on, every
+  // save sent the resource again.
+  assert.equal(DEFAULT_WAIT_SECONDS, 60);
+  assert.equal(waitSeconds(null), 60);
+  assert.equal(waitSeconds(600), 600);
+  assert.equal(waitSeconds(1), 1);
+  assert.equal(waitSeconds(0), 0);
+  assert.equal(waitStatus('rate_limited', waitSeconds(null)), 'RPForge: rate limited, retry in 1 min');
 });
 
 test('output summary counts information findings too', () => {

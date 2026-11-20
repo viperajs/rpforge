@@ -22,8 +22,9 @@ import {
 } from '@rpforge/checker-client';
 import { groupByPath, placeFindings, type Placed } from './mapping';
 import { displayHost, noticeNeeded, noticeText } from './notice';
+import { plainText } from './notify';
 import { MANIFEST, findResourceRoot, isInside, relativePath } from './resource';
-import { resultStatus, summaryLine, waitStatus } from './status';
+import { resultStatus, summaryLine, waitSeconds, waitStatus } from './status';
 
 const FRAMEWORKS = ['auto', 'qbcore', 'qbox', 'esx', 'standalone'] as const;
 type Framework = (typeof FRAMEWORKS)[number];
@@ -203,7 +204,7 @@ class Checker implements vscode.Disposable {
     const roots = await this.resourceFolders();
     if (roots.length === 1) return roots[0];
     if (roots.length === 0) {
-      void vscode.window.showErrorMessage(`Open a file of a FiveM resource (a folder with ${MANIFEST}) first.`);
+      void vscode.window.showErrorMessage(plainText(`Open a file of a FiveM resource (a folder with ${MANIFEST}) first.`));
       return undefined;
     }
     const picked = await vscode.window.showQuickPick(
@@ -213,8 +214,10 @@ class Checker implements vscode.Disposable {
     return picked?.root;
   }
 
+  /** `message` may hold a file's name: it is shown through plainText, like
+   * every notification (a name can read as a command link). */
   private refuse(message: string): Outcome {
-    void vscode.window.showErrorMessage(message);
+    void vscode.window.showErrorMessage(plainText(message));
     return { status: 'not_sent', reason: message };
   }
 
@@ -252,14 +255,9 @@ class Checker implements vscode.Disposable {
     this.status.tooltip = tooltip;
   }
 
-  private startWait(code: 'rate_limited' | 'busy', seconds: number | null, message: string): void {
+  private startWait(code: 'rate_limited' | 'busy', seconds: number, message: string): void {
     if (this.waitTimer) clearInterval(this.waitTimer);
     this.waitTimer = undefined;
-    if (seconds === null) {
-      this.wait = undefined;
-      this.setStatus(waitStatus(code, null), message);
-      return;
-    }
     this.wait = { until: Date.now() + seconds * 1000, code };
     const tick = () => {
       const left = this.wait ? (this.wait.until - Date.now()) / 1000 : 0;
@@ -313,7 +311,7 @@ class Checker implements vscode.Disposable {
   private async noticeAccepted(apiUrl: string): Promise<boolean> {
     const acknowledged = this.context.globalState.get<string[]>(NOTICE_KEY, []);
     if (!noticeNeeded(apiUrl, acknowledged)) return true;
-    const choice = await vscode.window.showInformationMessage(noticeText(apiUrl), 'OK', 'Settings');
+    const choice = await vscode.window.showInformationMessage(plainText(noticeText(apiUrl)), 'OK', 'Settings');
     if (choice === 'OK') {
       await this.context.globalState.update(NOTICE_KEY, [...acknowledged, displayHost(apiUrl)]);
       return true;
@@ -333,7 +331,7 @@ class Checker implements vscode.Disposable {
     if (this.wait && this.wait.until > Date.now()) {
       const seconds = Math.ceil((this.wait.until - Date.now()) / 1000);
       const message = `${waitStatus(this.wait.code, seconds)}.`;
-      if (loud) void vscode.window.showWarningMessage(message);
+      if (loud) void vscode.window.showWarningMessage(plainText(message));
       return { status: 'waiting', code: this.wait.code, retryAfterSeconds: seconds, message };
     }
     if (!(await this.noticeAccepted(apiUrl))) return { status: 'not_sent', reason: 'notice not accepted' };
@@ -346,12 +344,15 @@ class Checker implements vscode.Disposable {
     this.setStatus('$(sync~spin) RPForge: checking…', `Checking ${labelOf(target)}`);
     this.output.appendLine(`[${time()}] Checking ${target.kind === 'resource' ? target.root : target.file} at ${apiUrl} (framework: ${framework})`);
     try {
-      const { files, skipped, fallback } = await this.collect(target);
+      const { files, skipped, fallback, name } = await this.collect(target);
       const result = await check(files, {
         framework,
         baseUrl: apiUrl,
         client: 'vscode',
         clientVersion: String(this.context.extension.packageJSON.version ?? ''),
+        // The folder's name, which the paths are sent under: the checker
+        // then knows what the resource is called. One file has no folder.
+        resourceName: name,
         signal: controller.signal,
       });
       if (generation !== this.generation) return { status: 'not_sent', reason: 'results cleared' };
@@ -381,7 +382,7 @@ class Checker implements vscode.Disposable {
   /** What is sent: the resource as checker-client collects it, with the text
    * of any unsaved editor in place of the file on disk (the lines then match
    * what is on screen); or the one file. */
-  private async collect(target: Target): Promise<{ files: ResourceFile[]; skipped: SkippedFile[]; fallback: string }> {
+  private async collect(target: Target): Promise<{ files: ResourceFile[]; skipped: SkippedFile[]; fallback: string; name?: string }> {
     if (target.kind === 'file') {
       const rel = relativePath(target.root, target.file);
       if (!CHECKED_EXTENSIONS.includes(path.extname(rel).toLowerCase())) {
@@ -410,7 +411,7 @@ class Checker implements vscode.Disposable {
       else files.push({ path: f.path, content });
     }
     const manifest = files.find((f) => f.path === MANIFEST);
-    return { files, skipped, fallback: manifest ? manifest.path : files[0]?.path ?? MANIFEST };
+    return { files, skipped, fallback: manifest ? manifest.path : files[0]?.path ?? MANIFEST, name: collected.name };
   }
 
   /** Replaces the target's diagnostics with the result's. */
@@ -455,10 +456,13 @@ class Checker implements vscode.Disposable {
   private failed(e: unknown, loud: boolean): Outcome {
     if (e instanceof CheckerRateLimitError) {
       const code = e.code === 'busy' ? 'busy' : 'rate_limited';
-      this.startWait(code, e.retryAfterSeconds, e.message);
+      // A refusal that does not say how long still starts a wait: with none,
+      // every save sent the resource again.
+      const seconds = waitSeconds(e.retryAfterSeconds);
+      this.startWait(code, seconds, e.message);
       this.output.appendLine(`  ${e.message}`);
-      if (loud) void vscode.window.showWarningMessage(e.message);
-      return { status: 'waiting', code, retryAfterSeconds: e.retryAfterSeconds, message: e.message };
+      if (loud) void vscode.window.showWarningMessage(plainText(e.message));
+      return { status: 'waiting', code, retryAfterSeconds: seconds, message: e.message };
     }
     const code = e instanceof CheckerError ? e.code : 'error';
     const message = e instanceof Error ? e.message : String(e);
@@ -466,7 +470,7 @@ class Checker implements vscode.Disposable {
     this.lastText = 'RPForge: not checked';
     this.lastTooltip = `${message}\nClick to try again.`;
     if (!this.wait) this.setIdle();
-    if (loud) void vscode.window.showErrorMessage(`RPForge: ${message}`);
+    if (loud) void vscode.window.showErrorMessage(plainText(`RPForge: ${message}`));
     return { status: 'failed', code, message };
   }
 }

@@ -4,5 +4,5 @@ import { runScenario } from './scenario';
 
 export async function run(): Promise<void> {
   console.log('RPForge Script Checker — smoke test (development build)');
-  await runScenario();
+  await runScenario({ noticesReadable: true });
 }
