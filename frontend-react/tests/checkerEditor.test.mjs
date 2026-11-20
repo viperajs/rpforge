@@ -85,9 +85,8 @@ test("VS Code: three steps that end in the extension's own command", () => {
   assert.match(VSCODE_README, /The first time, the extension asks before anything is sent\./);
   assert.match(EDITOR_PAGE.vscode.after, /Problems panel/);
   assert.match(EDITOR_PAGE.vscode.after, /asks before anything is sent/);
-  // A placeholder until there is a real capture of the Problems panel.
-  assert.match(EDITOR_PAGE.vscode.screenshot, /^Screenshot: .*Problems panel$/);
-  assert.match(PAGE, /role="img"\s+aria-label=\{p\.vscode\.screenshot\}/);
+  // No screenshot placeholder: the page shows a picture only when there is a real one.
+  assert.doesNotMatch(PAGE + JSON.stringify(EDITOR_PAGE), /placeholder|Screenshot:/i);
 });
 
 test("Claude Code: the MCP README's command and the brief's example request, in copy boxes", () => {
