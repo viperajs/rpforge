@@ -1,0 +1,159 @@
+{
+  "name": "rpforge-script-checker",
+  "displayName": "RPForge Script Checker",
+  "description": "Runs the free RPForge Script Checker on the open FiveM resource and lists what it finds in the Problems panel.",
+  "version": "0.1.0",
+  "publisher": "rpforge",
+  "license": "MIT",
+  "pricing": "Free",
+  "icon": "media/icon.png",
+  "homepage": "https://www.rpforge.co/fivem-script-checker",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/viperajs/rpforge.git",
+    "directory": "integrations/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/viperajs/rpforge/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "fivem",
+    "fxmanifest",
+    "lua",
+    "qbcore",
+    "qbox",
+    "esx",
+    "cfx"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/fxmanifest.lua",
+    "onCommand:rpforge.checkResource",
+    "onCommand:rpforge.checkFile",
+    "onCommand:rpforge.clearResults"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In a workspace you have not trusted, only your user settings can turn on checking on save.",
+      "restrictedConfigurations": [
+        "rpforge.checkOnSave"
+      ]
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "rpforge.checkResource",
+        "title": "Check this resource",
+        "category": "RPForge"
+      },
+      {
+        "command": "rpforge.checkFile",
+        "title": "Check file",
+        "category": "RPForge"
+      },
+      {
+        "command": "rpforge.clearResults",
+        "title": "Clear results",
+        "category": "RPForge"
+      },
+      {
+        "command": "rpforge.rerun",
+        "title": "Run the last check again",
+        "category": "RPForge"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "rpforge.checkFile",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "rpforge.rerun",
+          "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "rpforge.checkResource",
+          "when": "explorerResourceIsFolder && resourcePath in rpforge.resourceFolders",
+          "group": "rpforge@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "RPForge Script Checker",
+      "properties": {
+        "rpforge.checkOnSave": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Check the resource again each time one of its files is saved. Off by default: the checker allows 30 checks an hour per network."
+        },
+        "rpforge.framework": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "qbcore",
+            "qbox",
+            "esx",
+            "standalone"
+          ],
+          "enumDescriptions": [
+            "Read the framework from the resource.",
+            "QBCore",
+            "Qbox",
+            "ESX",
+            "No framework"
+          ],
+          "default": "auto",
+          "description": "The framework the resource is written for."
+        },
+        "rpforge.apiUrl": {
+          "type": "string",
+          "default": "https://rpforge.onrender.com",
+          "pattern": "^https?://[^\\s/]+",
+          "patternErrorMessage": "An http:// or https:// address.",
+          "scope": "application",
+          "markdownDescription": "Where the checker runs. Only your user settings can change it, never a workspace's."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run typecheck && npm run build:prod",
+    "build": "node esbuild.mjs",
+    "build:prod": "node esbuild.mjs --production",
+    "typecheck": "tsc -p . --noEmit",
+    "compile-tests": "tsc -p tsconfig.test.json",
+    "test:unit": "npm run compile-tests && node --test \"out/test/unit/*.test.js\"",
+    "test:smoke": "npm run build && npm run compile-tests && node out/test/runSmoke.js",
+    "test:installed": "npm run package && npm run compile-tests && node out/test/runInstalled.js",
+    "test:live": "npm run build && npm run compile-tests && node out/test/runLive.js",
+    "test": "npm run test:unit && npm run test:smoke",
+    "package": "vsce package --no-dependencies",
+    "publish:vsce": "vsce publish --no-dependencies",
+    "publish:ovsx": "ovsx publish --no-dependencies"
+  },
+  "devDependencies": {
+    "@rpforge/checker-client": "*",
+    "@types/node": "20.19.43",
+    "@types/vscode": "1.90.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "0.28.2",
+    "ovsx": "1.3.0",
+    "typescript": "5.9.3"
+  }
+}

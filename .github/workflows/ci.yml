@@ -80,6 +80,29 @@ jobs:
       - name: Smoke on Node 18
         run: node --version && npm run smoke
 
+  # The VS Code extension inside a real editor (its type-check and unit tests
+  # run in the integrations job above): the development build, then the
+  # packaged .vsix installed with code --install-extension, both in VS Code
+  # 1.90 — the lowest version engines.vscode allows — against a mocked API.
+  vscode-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integrations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: integrations/package-lock.json
+      - run: npm ci
+      - name: Smoke test (development build)
+        run: xvfb-run -a npm run test:smoke -w vscode
+      - name: The packaged .vsix, installed
+        run: xvfb-run -a npm run test:installed -w vscode
+
   claims:
     runs-on: ubuntu-latest
     timeout-minutes: 5

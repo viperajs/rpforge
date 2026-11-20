@@ -1,0 +1,9 @@
+{
+  "name": "rpforge-e2e-harness",
+  "displayName": "RPForge e2e test harness",
+  "description": "Hosts the installed-.vsix test; holds no code of its own.",
+  "version": "0.0.0",
+  "publisher": "rpforge-test",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" }
+}
