@@ -91,7 +91,6 @@ export const EDITOR_PAGE = {
     ],
     after:
       'The findings land in the Problems panel, each on its file and line, with the rule id as a link to what the rule means. The first time, the extension asks before anything is sent.',
-    screenshot: 'Screenshot: findings in the Problems panel',
   },
 
   openVsx: {

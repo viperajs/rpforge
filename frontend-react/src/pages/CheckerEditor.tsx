@@ -59,17 +59,6 @@ export default function CheckerEditor() {
             ))}
           </ol>
           <p className="mt-6 text-muted leading-relaxed">{p.vscode.after}</p>
-          {/* Placeholder until the extension is published: replace with a real
-              capture of the Problems panel (an <img> with width and height). */}
-          <figure className="mt-6">
-            <div
-              role="img"
-              aria-label={p.vscode.screenshot}
-              className="flex aspect-[16/7] items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong bg-surface px-4 text-center text-sm text-subtle"
-            >
-              <Icon name="image" /> {p.vscode.screenshot}
-            </div>
-          </figure>
         </section>
 
         <section aria-labelledby="editor-openvsx">
