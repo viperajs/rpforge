@@ -3,7 +3,8 @@
 `checks` (every check run), `checks:paste` / `checks:zip` / `checks:api` (the
 public API, checker_api), `api:<client>` (an API check by client: mcp,
 vscode, web or other), `rule:<id>` (the checks in which a rule fired, once
-per check) and `cta:<target>` (clicks on the "Fix or convert it" links). No code, no file name, no IP, no timestamp
+per check) and `cta:<target>` (clicks on the "Fix or convert it" links, and
+`cta:editor` on "Run this check from your editor"). No code, no file name, no IP, no timestamp
 per check — a counter is all the admin panel needs and all the Privacy
 Policy has to explain.
 """
@@ -17,7 +18,7 @@ from models import CheckerStat
 
 _MODES = ("paste", "zip", "api")
 _API_CLIENTS = ("mcp", "vscode", "web", "other")
-_CTA_TARGETS = ("fix", "convert", "generate")
+_CTA_TARGETS = ("fix", "convert", "generate", "editor")
 
 
 def _insert(db: Session, key: str, n: int) -> None:

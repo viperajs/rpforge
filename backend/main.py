@@ -6034,7 +6034,7 @@ class CheckerRequest(BaseModel):
 
 
 class CheckerCtaRequest(BaseModel):
-    target: Literal["fix", "convert", "generate"]
+    target: Literal["fix", "convert", "generate", "editor"]
 
 
 def _checker_refused(e: Exception):
@@ -6104,7 +6104,8 @@ async def checker_check_zip(file: UploadFile = File(...), db: Session = Depends(
 
 @app.post("/checker/cta", status_code=204, tags=["checker"])
 async def checker_cta(req: CheckerCtaRequest, db: Session = Depends(get_db), _: None = Depends(limit_heartbeat)):
-    """A click on one of the links under a result — a counter, nothing else."""
+    """A click on one of the checker page's links (the tools under a result, the
+    editor page) — a counter, nothing else."""
     checker_stats.bump(db, {f"cta:{req.target}": 1})
     return None
 

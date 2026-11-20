@@ -228,7 +228,8 @@ export function checkErrorMessage(status: number | null, body: any): string {
   return 'The check could not run. Try again in a moment.';
 }
 
-export type CtaTarget = 'fix' | 'convert' | 'generate';
+/** `editor`: the link to /fivem-script-checker-editor (lib/checkerEditor.ts). */
+export type CtaTarget = 'fix' | 'convert' | 'generate' | 'editor';
 
 export const CTA_LINKS: { target: CtaTarget; label: string; to: string; note: string }[] = [
   { target: 'fix', label: 'Fix it with RPForge', to: '/scriptforge?mode=fix', note: 'Upload the zip with the console error and get the edits back as a diff.' },

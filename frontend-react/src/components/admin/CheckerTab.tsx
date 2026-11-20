@@ -9,7 +9,7 @@ interface CheckerAnswer {
   checks: number;
   by_mode: { paste: number; zip: number };
   rules: { id: string; title: string; severity: 'error' | 'warning' | 'note'; count: number }[];
-  cta: { fix: number; convert: number; generate: number };
+  cta: { fix: number; convert: number; generate: number; editor: number };
 }
 
 /** Admin → Checker: the free Script Checker's counters (backend
@@ -32,12 +32,13 @@ export default function CheckerTab() {
     ['Zips', data.by_mode.zip, 'Checks of an uploaded zip.'],
     ['Fix clicks', data.cta.fix, 'Clicks on "Fix it with RPForge" under a result.'],
     ['Convert clicks', data.cta.convert, 'Clicks on "Convert it" under a result.'],
+    ['Editor clicks', data.cta.editor ?? 0, 'Clicks on "Run this check from your editor", under the intro and under a result.'],
   ];
   const clicks = data.cta.fix + data.cta.convert + data.cta.generate;
 
   return (
     <div className="mt-6 space-y-6">
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {tiles.map(([label, n, hint]) => (
           <div key={label} className="kpi">
             <div className="kpi-label">{label} <Hint text={hint} /></div>

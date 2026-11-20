@@ -919,9 +919,12 @@ class PasteEndpointTest(_Api):
         self.assertEqual(self.client.post("/checker/cta", json={"target": "fix"}).status_code, 204)
         self.assertEqual(self.client.post("/checker/cta", json={"target": "fix"}).status_code, 204)
         self.assertEqual(self.client.post("/checker/cta", json={"target": "convert"}).status_code, 204)
+        # "Run this check from your editor": the link to /fivem-script-checker-editor.
+        self.assertEqual(self.client.post("/checker/cta", json={"target": "editor"}).status_code, 204)
         self.assertEqual(self.client.post("/checker/cta", json={"target": "delete-db"}).status_code, 422)
         stats = {s.key: s.count for s in self.db.query(CheckerStat).all()}
-        self.assertEqual((stats["cta:fix"], stats["cta:convert"]), (2, 1))
+        self.assertEqual((stats["cta:fix"], stats["cta:convert"], stats["cta:editor"]), (2, 1, 1))
+        self.assertNotIn("cta:delete-db", stats)
 
 
 class ZipEndpointTest(_Api):
@@ -1011,7 +1014,7 @@ class AdminTest(_Api):
         by_id = {x["id"]: x for x in body["rules"]}
         self.assertEqual(by_id["manifest-game-invalid"]["count"], 1)
         self.assertEqual(by_id["framework-mixed"]["count"], 0)
-        self.assertEqual(body["cta"], {"fix": 0, "convert": 1, "generate": 0})
+        self.assertEqual(body["cta"], {"fix": 0, "convert": 1, "generate": 0, "editor": 0})
 
 
 class StatsTest(unittest.TestCase):

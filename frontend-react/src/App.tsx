@@ -20,6 +20,7 @@ import EmailUpdates from './pages/EmailUpdates';
 import VerifyEmail from './pages/VerifyEmail';
 import Landing from './pages/Landing';
 import ScriptChecker from './pages/ScriptChecker';
+import CheckerEditor from './pages/CheckerEditor';
 import NotFound from './pages/NotFound';
 import { LANDING_PAGES } from './lib/landingPages';
 
@@ -81,6 +82,8 @@ export default function App() {
             <Route path="/privacy" element={<Legal page="privacy" />} />
             {/* The free Script Checker: public, no credits, prerendered like the landing pages. */}
             <Route path="/fivem-script-checker" element={<ScriptChecker />} />
+            {/* The same checker from VS Code, Cursor and Claude Code: how to install the clients. */}
+            <Route path="/fivem-script-checker-editor" element={<CheckerEditor />} />
             {/* Public SEO pages, prerendered at build time (prerender.ts). */}
             {LANDING_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Landing page={p} />} />)}
             <Route path="*"             element={<NotFound />} />
