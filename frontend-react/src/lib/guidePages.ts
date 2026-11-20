@@ -119,7 +119,7 @@ export const GUIDE_PAGES: GuidePage[] = [
           },
           {
             kind: 'p',
-            text: 'Keep the line `setr qbx:enableBridge "true"` in `server.cfg`: it is what switches the bridge on. Rewriting a script for Qbox is optional, and QBCore calls and Qbox calls can sit side by side in one resource.',
+            text: 'The bridge is on by default and stays on unless `server.cfg` sets `qbx:enablebridge` to `"false"`. The `server.cfg` in the Qbox docs sets it to `"true"`. Rewriting a script for Qbox is optional, and QBCore calls and Qbox calls can sit side by side in one resource.',
           },
         ],
       },
