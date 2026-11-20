@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import App from './App';
 import { BUILD_CATALOG } from './lib/buildCatalog';
+import { GUIDE_PAGES, guideJsonLd } from './lib/guidePages';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';
 import { PrerenderCatalog } from './lib/prerenderCatalog';
 import { PUBLIC_PATHS } from './lib/routes';
@@ -41,6 +42,12 @@ export const routes = [
     title: p.title,
     description: p.description,
     jsonLd: [site, faqJsonLd(p)],
+  })),
+  ...GUIDE_PAGES.map((p) => ({
+    path: p.path,
+    title: p.title,
+    description: p.description,
+    jsonLd: [site, guideJsonLd(p, SITE_URL)],
   })),
 ];
 

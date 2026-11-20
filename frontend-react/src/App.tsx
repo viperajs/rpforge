@@ -18,10 +18,12 @@ import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
 import EmailUpdates from './pages/EmailUpdates';
 import VerifyEmail from './pages/VerifyEmail';
+import Guide from './pages/Guide';
 import Landing from './pages/Landing';
 import ScriptChecker from './pages/ScriptChecker';
 import NotFound from './pages/NotFound';
 import { LANDING_PAGES } from './lib/landingPages';
+import { GUIDE_PAGES } from './lib/guidePages';
 
 /** Starts a new journey step on every page change (lib/presence.ts). The first
  * page is already covered by startPresence's opening heartbeat. */
@@ -83,6 +85,8 @@ export default function App() {
             <Route path="/fivem-script-checker" element={<ScriptChecker />} />
             {/* Public SEO pages, prerendered at build time (prerender.ts). */}
             {LANDING_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Landing page={p} />} />)}
+            {/* Public guides, prerendered the same way (lib/guidePages.ts). */}
+            {GUIDE_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Guide page={p} />} />)}
             <Route path="*"             element={<NotFound />} />
           </Routes>
         </Layout>
