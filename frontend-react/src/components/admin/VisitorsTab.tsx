@@ -13,6 +13,7 @@ const PAGE_NAMES: Record<string, string> = {
   '/': 'Home',
   '/pricing': 'Pricing',
   '/fivem-script-checker': 'Script checker',
+  '/for-script-sellers': 'For script sellers',
   '/scriptforge': 'ScriptForge',
   '/generator': 'ScriptForge',
   '/dashboard': 'Account',

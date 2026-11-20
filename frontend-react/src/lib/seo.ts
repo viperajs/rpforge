@@ -3,6 +3,7 @@ import { useLocation } from 'react-router';
 import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
 import { LANDING_PAGES } from './landingPages';
+import { SELLERS_PATH, SELLERS_SEO } from './sellersPage';
 import { SALE_NAME } from './halloween';
 
 /**
@@ -131,6 +132,8 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       'Paste or upload a FiveM resource and get fxmanifest, Lua sandbox, NUI focus and framework problems listed by file and line. Free, no account, code not kept.',
     path: '/fivem-script-checker',
   },
+  // For script sellers (pages/ForScriptSellers.tsx): head tags from lib/sellersPage.ts.
+  [SELLERS_PATH]: { ...SELLERS_SEO, path: SELLERS_PATH },
   '/terms': {
     title: 'Terms of Service | RP Forge',
     description:
