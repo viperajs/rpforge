@@ -1,0 +1,19 @@
+{
+  "name": "rpforge-integrations",
+  "private": true,
+  "description": "Local clients for the free RPForge Script Checker: a shared checker client, the rpforge-mcp server and the VS Code extension.",
+  "workspaces": [
+    "checker-client",
+    "mcp",
+    "vscode"
+  ],
+  "scripts": {
+    "build": "npm run build -w checker-client -w mcp",
+    "test": "npm test -w checker-client -w mcp && npm run test:unit -w vscode",
+    "typecheck": "npm run typecheck -w checker-client -w mcp -w vscode",
+    "smoke": "npm run smoke -w mcp"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

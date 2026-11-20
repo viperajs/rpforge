@@ -57,6 +57,52 @@ jobs:
       - run: npm run build     # tsc -b, vite build, prerender (reads ../backend/pricing.py)
       - run: npm test
 
+  integrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: integrations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: integrations/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck   # also builds rpforge-mcp (dist/)
+      - run: npm test
+      - run: npm run smoke       # the built server over stdio, against a local stand-in API
+      - uses: actions/setup-node@v4   # the oldest Node rpforge-mcp supports (engines >= 18)
+        with:
+          node-version: "18"
+      - name: Smoke on Node 18
+        run: node --version && npm run smoke
+
+  # The VS Code extension inside a real editor (its type-check and unit tests
+  # run in the integrations job above): the development build, then the
+  # packaged .vsix installed with code --install-extension, both in VS Code
+  # 1.90 — the lowest version engines.vscode allows — against a mocked API.
+  vscode-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integrations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: integrations/package-lock.json
+      - run: npm ci
+      - name: Smoke test (development build)
+        run: xvfb-run -a npm run test:smoke -w vscode
+      - name: The packaged .vsix, installed
+        run: xvfb-run -a npm run test:installed -w vscode
+
   claims:
     runs-on: ubuntu-latest
     timeout-minutes: 5

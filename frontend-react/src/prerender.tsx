@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import App from './App';
 import { BUILD_CATALOG } from './lib/buildCatalog';
+import { EDITOR_PATH, editorFaqJsonLd } from './lib/checkerEditor';
 import { GUIDE_PAGES, guideJsonLd } from './lib/guidePages';
 import { LANDING_PAGES, faqJsonLd } from './lib/landingPages';
 import { PrerenderCatalog } from './lib/prerenderCatalog';
@@ -33,8 +34,10 @@ export const routes = [
   ...PUBLIC_PATHS.map((path) => {
     const seo = ROUTE_SEO[path];
     if (!seo?.description) throw new Error(`prerender: ROUTE_SEO has no description for ${path}`);
-    // The Script Checker's FAQ rides along as FAQPage data, like a landing page's.
-    const jsonLd = path === CHECKER_PATH ? [site, checkerFaqJsonLd()] : [site];
+    // The Script Checker's FAQ rides along as FAQPage data, like a landing
+    // page's; so does its editor page's.
+    const faq = path === CHECKER_PATH ? checkerFaqJsonLd() : path === EDITOR_PATH ? editorFaqJsonLd() : null;
+    const jsonLd = faq ? [site, faq] : [site];
     return { path, title: seo.title, description: seo.description, jsonLd };
   }),
   ...LANDING_PAGES.map((p) => ({

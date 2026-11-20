@@ -1,0 +1,50 @@
+{
+  "name": "rpforge-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that runs the free RPForge Script Checker on a FiveM resource folder.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "rpforge-mcp": "dist/index.js"
+  },
+  "imports": {
+    "#checker-client": "./dist/checker-client/index.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "fivem",
+    "fxserver",
+    "lua",
+    "qbcore",
+    "qbox",
+    "esx",
+    "linter"
+  ],
+  "homepage": "https://www.rpforge.co/fivem-script-checker",
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p ../checker-client/tsconfig.json --outDir dist/checker-client && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
+    "prepack": "npm run build",
+    "typecheck": "npm run build && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import BrandMark from './BrandMark';
+import { EDITOR_PATH } from '../lib/checkerEditor';
 import { GUIDE_LINK_LABELS, GUIDE_PAGES } from '../lib/guidePages';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import { SOCIAL_PROFILES, type SocialLabel } from '../lib/socials';
@@ -29,6 +30,7 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
       { to: '/scriptforge?mode=convert', label: 'Converter' },
       { to: '/scriptforge?mode=fix', label: 'Fix my script' },
       { to: '/fivem-script-checker', label: 'Script checker (free)' },
+      { to: EDITOR_PATH, label: 'Script checker in your editor' },
       { to: '/pricing', label: 'Pricing' },
     ],
   },

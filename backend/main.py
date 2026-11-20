@@ -1,10 +1,11 @@
 import html
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query, BackgroundTasks
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import case, func, or_, text
@@ -21,6 +22,7 @@ import math
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
@@ -39,6 +41,7 @@ import admin_metrics
 import admin_security
 import lockout
 import chat_store
+import checker_api
 import checker_stats
 import feedback_store
 import fix_input
@@ -265,6 +268,8 @@ async def _request_validation_error(request: Request, exc: RequestValidationErro
     Checker, whose input is files, answers as it does for any file it cannot
     read: a 400 `bad_input` in one sentence."""
     errors = exc.errors()
+    if checker_api.is_api_path(_route_path(request)):
+        return checker_api.error_response(400, "bad_input", checker_api.validation_message(errors))
     not_text = any(e.get("type") == "string_unicode" for e in errors)
     if not_text and _route_path(request) == "/checker/check":
         return JSONResponse(status_code=400, content={"detail": {
@@ -275,6 +280,27 @@ async def _request_validation_error(request: Request, exc: RequestValidationErro
         return JSONResponse(status_code=422, content={"detail": [
             {"type": str(e.get("type")), "loc": [part if isinstance(part, int) else str(part) for part in e.get("loc", ())],
              "msg": str(e.get("msg"))} for e in errors]})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException):
+    """Every HTTPException as FastAPI renders it, except under /api/v1, the
+    checker's public API, whose every refusal — a route's own, a 404, a
+    405 — is {"error": {"code", "message"}} (checker_api)."""
+    if checker_api.is_api_path(_route_path(request)):
+        code, message = checker_api.from_http_exception(exc.status_code, exc.detail)
+        return checker_api.error_response(exc.status_code, code, message, headers=getattr(exc, "headers", None))
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _server_error(request: Request, exc: Exception):
+    """An unhandled error: Starlette's plain-text 500, as before, except under
+    /api/v1, which answers in its own shape. The error is still raised after
+    the response, so it is logged as it always was."""
+    if checker_api.is_api_path(_route_path(request)):
+        return checker_api.error_response(500, "internal_error", checker_api.INTERNAL_ERROR_MESSAGE)
+    return PlainTextResponse("Internal Server Error", status_code=500)
 
 
 # Localhost dev origins are only allowed outside production. In production
@@ -321,7 +347,9 @@ MAX_IMAGE_UPLOAD_BODY = image_upload.MAX_UPLOAD_BYTES + 64_000
 # The free Script Checker's zip (≤ 2 MB) plus the multipart envelope.
 MAX_CHECKER_ZIP_BODY = script_checker.MAX_ZIP_BYTES + 100_000
 _BODY_LIMITS = {"/generate/convert/zip": MAX_ZIP_UPLOAD_BYTES, "/uploads/images": MAX_IMAGE_UPLOAD_BODY,
-                "/checker/check/zip": MAX_CHECKER_ZIP_BODY}
+                "/checker/check/zip": MAX_CHECKER_ZIP_BODY,
+                # the public API's 2 MB of code, JSON-escaped (checker_api.MAX_BODY_BYTES)
+                "/api/v1/check": checker_api.MAX_BODY_BYTES}
 
 
 class BodySizeLimit:
@@ -342,7 +370,11 @@ class BodySizeLimit:
                 except ValueError:
                     declared = 0
                 if declared > limit:
-                    return await JSONResponse(status_code=413, content={"detail": message})(scope, receive, send)
+                    if checker_api.is_api_path(scope.get("path", "")):
+                        refusal = checker_api.error_response(413, "payload_too_large", message)
+                    else:
+                        refusal = JSONResponse(status_code=413, content={"detail": message})
+                    return await refusal(scope, receive, send)
         seen = 0
 
         async def counted():
@@ -384,8 +416,10 @@ async def api_rate_limit(request: Request, call_next):
     if request.method != "OPTIONS" and _route_path(request) not in _RATE_LIMIT_EXEMPT:
         ok, retry = rate_limit.api_limiter.check(rate_limit.ip_key(request))
         if not ok:
-            return JSONResponse(status_code=429, headers={"Retry-After": str(retry)},
-                                content={"detail": f"Too many requests. Try again in {retry}s."})
+            message = f"Too many requests. Try again in {retry}s."
+            if checker_api.is_api_path(_route_path(request)):
+                return checker_api.error_response(429, "rate_limited", message, {"Retry-After": str(retry)})
+            return JSONResponse(status_code=429, headers={"Retry-After": str(retry)}, content={"detail": message})
     return await call_next(request)
 
 
@@ -428,10 +462,10 @@ async def csrf_origin_guard(request: Request, call_next):
         if origin is None and request.headers.get("referer"):
             origin = _origin_of(request.headers["referer"])
         if origin is not None and not _origin_allowed(origin.strip().lower()):
-            return JSONResponse(status_code=403, content={"detail": {
-                "error": "bad_origin",
-                "message": "This request came from a page that isn't RP Forge, so it was refused.",
-            }})
+            message = "This request came from a page that isn't RP Forge, so it was refused."
+            if checker_api.is_api_path(_route_path(request)):
+                return checker_api.error_response(403, "forbidden", message)
+            return JSONResponse(status_code=403, content={"detail": {"error": "bad_origin", "message": message}})
     return await call_next(request)
 
 
@@ -446,7 +480,7 @@ _VERIFY_PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancest
 _DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 # Responses about an account (or the admin panel) must not sit in a cache.
 _NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
-                      "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/")
+                      "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/", "/api/v1/check")
 
 
 @app.middleware("http")
@@ -6000,7 +6034,7 @@ class CheckerRequest(BaseModel):
 
 
 class CheckerCtaRequest(BaseModel):
-    target: Literal["fix", "convert", "generate"]
+    target: Literal["fix", "convert", "generate", "editor"]
 
 
 def _checker_refused(e: Exception):
@@ -6019,7 +6053,8 @@ CHECKER_WAIT_SECONDS = 20.0
 _checker_slots = asyncio.Semaphore(CHECKER_SLOTS)
 
 
-async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None) -> dict:
+async def _run_check(db: Session, mode: str, files: list, all_names=None, resource_name=None,
+                     counters: "Optional[dict[str, int]]" = None) -> dict:
     try:
         await asyncio.wait_for(_checker_slots.acquire(), CHECKER_WAIT_SECONDS)
     except asyncio.TimeoutError:
@@ -6032,7 +6067,7 @@ async def _run_check(db: Session, mode: str, files: list, all_names=None, resour
                                          resource_name=resource_name)
     finally:
         _checker_slots.release()
-    keys = {"checks": 1, f"checks:{mode}": 1}
+    keys = {"checks": 1, f"checks:{mode}": 1, **(counters or {})}
     for rule in {f["rule"] for f in result["findings"]}:
         keys[f"rule:{rule}"] = 1
     checker_stats.bump(db, keys)
@@ -6069,9 +6104,69 @@ async def checker_check_zip(file: UploadFile = File(...), db: Session = Depends(
 
 @app.post("/checker/cta", status_code=204, tags=["checker"])
 async def checker_cta(req: CheckerCtaRequest, db: Session = Depends(get_db), _: None = Depends(limit_heartbeat)):
-    """A click on one of the links under a result — a counter, nothing else."""
+    """A click on one of the checker page's links (the tools under a result, the
+    editor page) — a counter, nothing else."""
     checker_stats.bump(db, {f"cta:{req.target}": 1})
     return None
+
+
+# ─── The Script Checker's public API (/api/v1) ────────────────────────────────
+#
+# The same checker for a local MCP server and a VS Code extension: the same
+# rules (script_checker.check through _run_check), the same per-IP bucket
+# (limit_checker), the same caps, nothing of the submission kept. The shape,
+# its versioning and every refusal's {"error": {"code", "message"}} are in
+# checker_api.py; docs/api/checker-v1.md is the reference.
+
+@app.post("/api/v1/check", tags=["checker-api"], response_model=checker_api.CheckResponse,
+          responses=checker_api.ERROR_RESPONSES, summary="Check a resource's files")
+async def api_v1_check(req: checker_api.CheckRequest, db: Session = Depends(get_db),
+                       _: None = Depends(limit_checker)):
+    """Static checks over the files of one FiveM resource. Nothing is run and
+    nothing is kept. Up to 50 files (.lua .js .ts .html .json .sql), 1 MB
+    each and 2 MB in all; 30 checks an hour per network, shared with the web
+    checker."""
+    started = time.monotonic()
+    client = req.client or "other"
+    version = checker_api.log_safe(req.client_version)
+    sent = [f.model_dump() for f in req.files]
+    try:
+        files, originals, resource_name = checker_api.prepare(sent)
+    except script_checker.CheckInputError as e:
+        logger.info("checker.api.refused code=bad_input client=%s client_version=%s files=%d",
+                    client, version, len(sent))
+        _checker_refused(e)
+    result = await _run_check(db, "api", files, resource_name=resource_name,
+                              counters={f"api:{client}": 1})
+    body = checker_api.to_response(result, originals)
+    logger.info("checker.api.check client=%s client_version=%s files=%d bytes=%d errors=%d warnings=%d "
+                "info=%d duration_ms=%d rules=%s", client, version, len(files),
+                sum(len(f["content"].encode("utf-8")) for f in files), body["summary"]["errors"],
+                body["summary"]["warnings"], body["summary"]["info"],
+                round((time.monotonic() - started) * 1000),
+                ",".join(sorted({f["rule_id"] for f in body["findings"]})) or "-")
+    return body
+
+
+@app.get("/api/v1/rules", tags=["checker-api"], response_model=List[checker_api.ApiRule],
+         summary="Every rule the checker runs",
+         responses={304: {"description": "Not modified: the ETag sent in If-None-Match is current."}})
+async def api_v1_rules(request: Request):
+    """The rule catalog, in the order the checker lists findings of equal
+    severity. Cacheable: an ETag (the rules_version a check reports) and an
+    hour's max-age; a request whose If-None-Match holds it gets a 304."""
+    headers = {"ETag": checker_api.RULES_ETAG, "Cache-Control": "public, max-age=3600"}
+    if checker_api.etag_matches(request.headers.get("if-none-match")):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(content=checker_api.rules(), headers=headers)
+
+
+@app.get("/api/v1/check/health", tags=["checker-api"], response_model=checker_api.HealthResponse,
+         summary="Whether the checker answers")
+async def api_v1_check_health():
+    """Answers without a database or a check; not counted against the
+    checker's limit."""
+    return {"ok": True, "checker_version": checker_api.CHECKER_VERSION}
 
 
 # ─── Customer feedback ────────────────────────────────────────────────────────
