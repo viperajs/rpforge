@@ -4,8 +4,9 @@
 // tools end to end. Needs `npm run build` first; nothing leaves the machine.
 // Runs on every Node the package supports (CI runs it on Node 18).
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,22 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = process.argv[2] ? resolve(process.argv[2]) : join(here, "..", "dist", "index.js");
+
+// The server is one file that needs nothing installed beside it: every module
+// it loads is one of Node's own, and the licenses of what is bundled in it
+// sit next to it.
+const bundle = await readFile(entry, "utf8");
+// (import statements are at the start of a line; the same words inside a
+// comment or a string of the bundled code are not)
+const loaded = [...bundle.matchAll(/^(?:import\s*|(?:import|export)\s[^"'\n]*\sfrom\s*|\}\s*from\s*)["']([^"'\n]+)["'];?$/gm)].map((m) => m[1]);
+assert.ok(loaded.length > 0, "the bundle imports Node's modules");
+for (const name of loaded) {
+  assert.ok(name.startsWith("node:") || builtinModules.includes(name), `the built server imports "${name}", which is not part of Node`);
+}
+const notices = await readFile(join(dirname(entry), "THIRD-PARTY-NOTICES.txt"), "utf8");
+for (const name of ["@modelcontextprotocol/sdk", "zod", "ajv"]) {
+  assert.match(notices, new RegExp(`^${name.replace("/", "\\/")} \\d+\\.\\d+\\.\\d+ \\((MIT|ISC|BSD-3-Clause|BSD-2-Clause|Apache-2\\.0|0BSD)\\)$`, "m"), `${name}'s license is reproduced`);
+}
 
 const requests = [];
 const api = createServer((req, res) => {

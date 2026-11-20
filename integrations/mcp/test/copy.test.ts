@@ -94,12 +94,25 @@ describe("package.json", () => {
     expect(pkg.version).toBe(VERSION);
     expect(pkg.license).toBe("MIT");
     expect(pkg.bin).toEqual({ "rpforge-mcp": "dist/index.js" });
-    expect(pkg.files).toEqual(["dist/**/*.js", "README.md", "LICENSE"]);
+    // one bundled file and the licenses of what is bundled in it
+    expect(pkg.files).toEqual(["dist/index.js", "dist/THIRD-PARTY-NOTICES.txt", "README.md", "LICENSE"]);
     expect(pkg.private).toBeUndefined();
     expect(read("../LICENSE")).toContain("MIT License");
   });
 
-  it("has no runtime dependency beyond the MCP SDK and zod", () => {
-    expect(Object.keys(pkg.dependencies as object).sort()).toEqual(["@modelcontextprotocol/sdk", "zod"]);
+  it("has no runtime dependency at all: what it needs is bundled, at pinned versions", () => {
+    // Caret ranges and no lock in the tarball meant `npx -y rpforge-mcp` ran
+    // whatever was newest that day. esbuild.mjs bundles them; these are the
+    // versions it bundles.
+    for (const field of ["dependencies", "peerDependencies", "optionalDependencies", "bundledDependencies", "bundleDependencies"]) {
+      expect(pkg[field], field).toBeUndefined();
+    }
+    expect(pkg.imports).toBeUndefined();
+    const dev = pkg.devDependencies as Record<string, string>;
+    for (const name of ["@modelcontextprotocol/sdk", "zod", "esbuild"]) {
+      expect(dev[name], name).toMatch(/^\d+\.\d+\.\d+$/);
+    }
+    expect((pkg.scripts as Record<string, string>).build).toContain("node esbuild.mjs");
+    expect((pkg.scripts as Record<string, string>).prepack).toBe("npm run build");
   });
 });

@@ -112,7 +112,9 @@ npm run build
 npm test
 ```
 
-`npm run smoke` in `integrations/mcp` starts the built server over stdio, the way an MCP client does, against a local stand-in for the API.
+The build (`esbuild.mjs`) bundles the server and everything it needs into one file, `dist/index.js`: the published package has no dependencies, so what `npx` runs is exactly what was built and tested. The licenses of the bundled packages are in `dist/THIRD-PARTY-NOTICES.txt`.
+
+`npm run smoke` in `integrations/mcp` starts the built server over stdio, the way an MCP client does, against a local stand-in for the API. To test the package as it would be installed, pack it and pass the installed file: `npm pack`, install the `.tgz` in an empty folder, then `node scripts/smoke.mjs <that folder>/node_modules/rpforge-mcp/dist/index.js`.
 
 To try the tools by hand, build, then run the MCP Inspector from `integrations/mcp`:
 

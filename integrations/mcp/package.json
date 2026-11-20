@@ -7,11 +7,9 @@
   "bin": {
     "rpforge-mcp": "dist/index.js"
   },
-  "imports": {
-    "#checker-client": "./dist/checker-client/index.js"
-  },
   "files": [
-    "dist/**/*.js",
+    "dist/index.js",
+    "dist/THIRD-PARTY-NOTICES.txt",
     "README.md",
     "LICENSE"
   ],
@@ -32,19 +30,18 @@
   "homepage": "https://www.rpforge.co/fivem-script-checker",
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && tsc -p ../checker-client/tsconfig.json --outDir dist/checker-client && tsc -p tsconfig.json",
+    "build": "npm run clean && node esbuild.mjs",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "prepack": "npm run build",
     "typecheck": "npm run build && tsc -p tsconfig.test.json"
   },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^4.0.0"
-  },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^20.19.0",
+    "esbuild": "0.28.2",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.1",
+    "zod": "4.6.7"
   }
 }
