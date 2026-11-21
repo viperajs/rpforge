@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import Icon from '../Icon';
 import Spinner from '../Spinner';
+import CreditAdjustments from './CreditAdjustments';
 import Hint from './Hint';
 import { adminFetch } from '../../lib/admin';
-import { num } from '../../lib/adminFormat';
+import { changesOwnBalance, num } from '../../lib/adminFormat';
 import { banCandidates, banConfirmText, bonusText, linkReasonText } from '../../lib/antiFarming';
+import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
 import { useToast } from '../../lib/toast';
 import { useDialog } from '../../lib/useDialog';
@@ -20,11 +22,12 @@ interface BanResult {
   plans_not_cancelled: number[];
 }
 
-/** Admin → Users → Review: one account, the accounts linked to it (the same
- * canonical email, a network or a device id) and what can be done about them —
- * Ban, Ban + linked (a confirmation listing every account it bans), Unban and
- * Remove bonus. Every action asks for a reason, which goes in the audit log,
- * and a fresh authenticator code (adminFetch asks for one). */
+/** Admin → Users → Review: one account, its credit adjustments (Adjust
+ * credits and the last 20 — CreditAdjustments), the accounts linked to it (the
+ * same canonical email, a network or a device id) and what can be done about
+ * them — Ban, Ban + linked (a confirmation listing every account it bans),
+ * Unban and Remove bonus. Every action asks for a reason, which goes in the
+ * audit log, and a fresh authenticator code (adminFetch asks for one). */
 export default function UserReview({ user, meId, onClose, onChanged }: {
   user: AdminUser; meId?: number; onClose: () => void; onChanged: () => void;
 }) {
@@ -130,6 +133,13 @@ export default function UserReview({ user, meId, onClose, onChanged }: {
               <Fact label="Last device"><span className="mono-id break-all">{account.last_device || '—'}</span></Fact>
               {account.banned_at && <Fact label="Ban reason">{account.ban_reason || '—'} · {formatShortDate(account.banned_at)}</Fact>}
             </div>
+
+            <CreditAdjustments userId={account.id} onAdjusted={() => {
+              // The admin's own account: the navbar badge shows that balance too.
+              if (changesOwnBalance(account.id, meId)) notifyCreditsChanged();
+              onChanged();
+              void load();
+            }} />
 
             <h3 className="mt-6 mb-2 flex items-center gap-1 text-sm font-semibold text-ink">
               Linked accounts <span className="text-subtle font-normal">· {num(data.linked.length)}</span>

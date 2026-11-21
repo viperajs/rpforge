@@ -95,6 +95,50 @@ export function changesOwnBalance(targetId: number, meId: number | null | undefi
   return meId !== null && meId !== undefined && targetId === meId;
 }
 
+// Mirror backend main.MAX_ADMIN_CREDIT_CHANGE, CREDIT_ADJUSTMENTS_SHOWN and
+// AdjustCreditsRequest's reason rule. The server enforces them either way.
+export const MAX_CREDIT_CHANGE = 10_000;
+export const CREDIT_ADJUSTMENTS_SHOWN = 20;
+export const MIN_ADJUST_REASON = 3;
+
+export type AdjustmentInput = { ok: true; delta: number; reason: string } | { ok: false; error: string };
+
+/** The Adjust credits form, checked as the server checks it: a whole number
+ * other than 0 within ±MAX_CREDIT_CHANGE (a leading + or −, either minus
+ * sign), and a reason of at least MIN_ADJUST_REASON characters once trimmed. */
+export function adjustmentInput(deltaText: string, reasonText: string): AdjustmentInput {
+  const text = deltaText.trim().replace(/^−/, '-');
+  if (!/^[+-]?\d+$/.test(text)) return { ok: false, error: 'Enter a whole number of credits (negative to remove)' };
+  const delta = Number(text);
+  if (delta === 0) return { ok: false, error: 'Enter a number of credits other than 0' };
+  if (Math.abs(delta) > MAX_CREDIT_CHANGE) {
+    return { ok: false, error: `One change is at most ${MAX_CREDIT_CHANGE.toLocaleString('en-US')} credits either way` };
+  }
+  const reason = reasonText.trim();
+  if (reason.length < MIN_ADJUST_REASON) return { ok: false, error: 'Write why — it goes in the audit log' };
+  return { ok: true, delta, reason };
+}
+
+/** A credit change with its sign: "+5", "−3" (a real minus sign). */
+export function signedCredits(delta: number): string {
+  return `${delta < 0 ? MINUS : '+'}${Math.abs(delta).toLocaleString('en-US')}`;
+}
+
+function credits(n: number): string {
+  return `${n.toLocaleString('en-US')} credit${n === 1 ? '' : 's'}`;
+}
+
+/** The toast after an adjustment. When the floor at 0 cut a removal it says
+ * so, since the balance moved by less than was typed. */
+export function adjustResultText(r: { delta: number; requested: number; credits: number }): string {
+  const after = `balance ${r.credits.toLocaleString('en-US')}`;
+  if (r.delta !== r.requested) {
+    return `The balance was ${Math.abs(r.delta).toLocaleString('en-US')}: removed ${credits(Math.abs(r.delta))}, `
+      + `not ${Math.abs(r.requested).toLocaleString('en-US')} · ${after}`;
+  }
+  return `${r.delta > 0 ? 'Added' : 'Removed'} ${credits(Math.abs(r.delta))} · ${after}`;
+}
+
 const FAILURE_LABELS: Record<string, string> = {
   truncated: 'Cut off',
   incomplete: 'Incomplete',

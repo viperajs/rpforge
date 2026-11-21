@@ -275,8 +275,8 @@ class AdminGrantRaceTest(_AppCase):
             return real_log(*args, **kwargs)
 
         with mock.patch.object(main, "_log_admin_action", log_while_a_generation_charges):
-            r = TestClient(main.app).post("/admin/add-credits",
-                                          json={"user_id": uid, "credits": 5, "reason": "race"})
+            r = TestClient(main.app).post(f"/admin/users/{uid}/adjust-credits",
+                                          json={"delta": 5, "reason": "race"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(charged.wait(10))
         self.assertEqual(self.files.get(User, uid).credits, 14)     # 10 + 5 − 1, nothing lost

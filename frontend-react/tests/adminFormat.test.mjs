@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
   failedRowTags,
-  PROBE_IP, spoofProbeFromError, spoofVerdict } from '../src/lib/adminFormat.ts';
+  PROBE_IP, spoofProbeFromError, spoofVerdict, adjustmentInput, adjustResultText, signedCredits, MAX_CREDIT_CHANGE,
+  CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON } from '../src/lib/adminFormat.ts';
+import { readFileSync } from 'node:fs';
 
 test('eur: whole amounts get cents and thousands separators', () => {
   assert.equal(eur(1234.5), '€1,234.50');
@@ -152,4 +154,49 @@ test("spoofProbeFromError: our own API's refusal is not the edge's", () => {
   assert.deepEqual(spoofProbeFromError(new TypeError('Failed to fetch')), { result: 'refused' });
   assert.deepEqual(spoofProbeFromError({ status: 403, body: null }), { result: 'refused' });
   assert.deepEqual(spoofProbeFromError({ status: 403, body: '<html>Error 1000</html>' }), { result: 'refused' });
+});
+
+test('adjustmentInput: a signed whole number and a trimmed reason', () => {
+  assert.deepEqual(adjustmentInput('10', 'goodwill'), { ok: true, delta: 10, reason: 'goodwill' });
+  assert.deepEqual(adjustmentInput(' -3 ', '  duplicate grant  '), { ok: true, delta: -3, reason: 'duplicate grant' });
+  assert.deepEqual(adjustmentInput('+7', 'bug bounty'), { ok: true, delta: 7, reason: 'bug bounty' });
+  assert.deepEqual(adjustmentInput('−4', 'chargeback'), { ok: true, delta: -4, reason: 'chargeback' });
+});
+
+test('adjustmentInput: refuses what the server refuses', () => {
+  for (const text of ['', '  ', 'abc', '1.5', '1e3', '0x10', '--1', '5 credits']) {
+    assert.equal(adjustmentInput(text, 'a reason').ok, false, text);
+  }
+  assert.equal(adjustmentInput('0', 'a reason').ok, false);
+  assert.equal(adjustmentInput('-0', 'a reason').ok, false);
+  assert.equal(adjustmentInput(String(MAX_CREDIT_CHANGE + 1), 'a reason').ok, false);
+  assert.equal(adjustmentInput(String(-MAX_CREDIT_CHANGE - 1), 'a reason').ok, false);
+  assert.equal(adjustmentInput(String(MAX_CREDIT_CHANGE), 'a reason').ok, true);
+  assert.equal(adjustmentInput(String(-MAX_CREDIT_CHANGE), 'a reason').ok, true);
+  for (const why of ['', '   ', 'ab', ' ab ']) {
+    const r = adjustmentInput('5', why);
+    assert.equal(r.ok, false, why);
+    assert.match(r.error, /Write why/);
+  }
+});
+
+test('the form limits are the backend\'s', () => {
+  const main = readFileSync(new URL('../../backend/main.py', import.meta.url), 'utf8');
+  assert.match(main, new RegExp(`^MAX_ADMIN_CREDIT_CHANGE = ${MAX_CREDIT_CHANGE.toLocaleString('en-US').replace(',', '_')}$`, 'm'));
+  assert.match(main, new RegExp(`^CREDIT_ADJUSTMENTS_SHOWN = ${CREDIT_ADJUSTMENTS_SHOWN}$`, 'm'));
+  assert.match(main, new RegExp(`reason: str = Field\\(min_length=${MIN_ADJUST_REASON}, max_length=500\\)`));
+});
+
+test('signedCredits: always a sign, a real minus', () => {
+  assert.equal(signedCredits(5), '+5');
+  assert.equal(signedCredits(-3), '−3');
+  assert.equal(signedCredits(10000), '+10,000');
+});
+
+test('adjustResultText: says when the floor at 0 cut a removal', () => {
+  assert.equal(adjustResultText({ delta: 10, requested: 10, credits: 15 }), 'Added 10 credits · balance 15');
+  assert.equal(adjustResultText({ delta: 1, requested: 1, credits: 1 }), 'Added 1 credit · balance 1');
+  assert.equal(adjustResultText({ delta: -2, requested: -2, credits: 3 }), 'Removed 2 credits · balance 3');
+  assert.equal(adjustResultText({ delta: -3, requested: -10, credits: 0 }),
+    'The balance was 3: removed 3 credits, not 10 · balance 0');
 });

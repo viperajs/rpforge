@@ -376,10 +376,10 @@ class AdminCreditBoundsTest(_Case):
         self.as_user(self.admin)
         trust_admin_session(main)
         for credits in (0, 10_001, -10_001):
-            r = self.client.post("/admin/add-credits", json={"user_id": self.user.id, "credits": credits})
+            r = self.client.post(f"/admin/users/{self.user.id}/adjust-credits", json={"delta": credits, "reason": "test"})
             self.assertEqual(r.status_code, 422, credits)
-        self.assertEqual(self.client.post("/admin/add-credits",
-                                          json={"user_id": self.user.id, "credits": -3}).status_code, 200)
+        self.assertEqual(self.client.post(f"/admin/users/{self.user.id}/adjust-credits",
+                                          json={"delta": -3, "reason": "test"}).status_code, 200)
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 2)
 
