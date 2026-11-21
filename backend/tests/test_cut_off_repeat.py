@@ -495,6 +495,48 @@ class BuildAnywayTest(CutOffBase):
         self.assertEqual(fake_build_kw.calls, [])
 
 
+class BuildAnywayAgainTest(CutOffBase):
+    """"Build anyway" pressed, the build cut off, and then pressed again and
+    again: one model run on that tier, then refusals before any hold for
+    CUT_OFF_HOURS. A tier that writes more may try once if the size estimate
+    fits it — no "Build anyway" — and is closed the same way when it is cut
+    off too."""
+
+    def send_new(self, text, tier, **extra):
+        cid = self.create()["id"]
+        return self.run_with(self.streams(generate=fake_cut_off),
+                             lambda: self.send_to(cid, action="build", text=text, model=tier,
+                                                  expected_credits=TIERS[tier]["credits"], **extra))
+
+    def test_one_run_per_tier_then_refused_before_any_hold(self):
+        big = tc._many(60)                                   # too big for Standard, fits Advanced
+        ev = self.events(self.send_new(big, "standard", confirm_large=True))
+        self.assertEqual((ev[-1]["type"], ev[-1]["category"]), ("error", "truncated"))
+        self.assertTrue(json.loads(self.db.query(Generation).one().input_params)["confirm_large"])
+        after_first = self.counts()
+        # Pressed again — the same words, other words of the same size, or a
+        # bare API call with confirm_large: refused, nothing held, no model call.
+        for text in (big, spec(50, word="lamp", head="A light show with")):
+            for confirm in (True, False):
+                with self.subTest(text=text[:20], confirm=confirm):
+                    r = self.send_new(text, "standard", confirm_large=confirm)
+                    self.assert_cut_off_before(r)
+        self.assertEqual(self.counts(), after_first)
+        self.assertEqual(len(fake_cut_off.calls), 1)
+        # A larger tier may try once (the estimate fits it), and is closed when cut off too.
+        self.events(self.send_new(big, "advanced"))
+        self.assertEqual(len(fake_cut_off.calls), 2)
+        for tier in ("advanced", "standard"):
+            self.assert_cut_off_before(self.send_new(big, tier, confirm_large=True))
+        self.events(self.send_new(big, "pro"))
+        self.assertEqual(len(fake_cut_off.calls), 3)
+        for tier in ("pro", "advanced", "standard"):
+            self.assert_cut_off_before(self.send_new(big, tier, confirm_large=True))
+        self.assertEqual(len(fake_cut_off.calls), 3)          # at most once per tier, then never for a day
+        self.assertEqual(self.reload_user().credits, 40)       # none of it charged
+        self.assertEqual(self.db.query(AbuseStrike).count(), 0)
+
+
 # ── 4. What a cut-off build says ─────────────────────────────────────────────
 
 class TooBigToWriteTest(unittest.TestCase):
