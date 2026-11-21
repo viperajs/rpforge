@@ -3446,7 +3446,8 @@ def _cut_offs(db: Session, user_id: int) -> "list[build_size.CutOff]":
                                                        else None)
         out.append(build_size.CutOff(r.id, r.created_at or datetime.min, tier, text,
                                      build_size.requirement_units(text),
-                                     None if gate is None else gate == chat_store.GATE_PLAN_OFF))
+                                     None if gate is None else gate == chat_store.GATE_PLAN_OFF,
+                                     anyway=params.get("confirm_large") is True))
     return out
 
 
@@ -3465,20 +3466,28 @@ def _cut_off_detail(cut: "build_size.CutOff", tier: str, now: datetime, update: 
                     larger: Optional[str]) -> dict:
     """The 409 a build gets, before any hold, when it asks for about as much as
     a build of the account that was cut off in the last CUT_OFF_HOURS, on a
-    tier that writes no more (build_size.repeated_cut_off). Nothing passes it,
-    "Build anyway" included. `larger`: a tier that writes more than every one
-    that cut this spec off, if there is one."""
+    tier that writes no more — or on any tier, when that build was sent past
+    the size warning with "Build anyway" (build_size.repeated_cut_off).
+    Nothing passes it, "Build anyway" included. `larger`: a tier that writes
+    more than every one that cut this spec off, if one may be offered
+    (build_size.larger_to_offer)."""
     cut_label, label = TIERS[cut.tier]["label"], TIERS[tier]["label"]
-    where = f"on {cut_label}" if cut.tier == tier else f"on {cut_label}, and {label} writes less"
     advice = ("Ask for a smaller change" if update
               else "Ask the planner for a smaller first version (free), then add the rest as changes")
     if larger:
         advice += f", or pick {TIERS[larger]['label']}, which writes more"
+    if cut.anyway:
+        hours = abuse_config.CUT_OFF_HOURS.value
+        what = (f"A request this size was sent with Build anyway and cut off {_ago(now - cut.at)} on {cut_label}, "
+                f"so no model builds it until {hours} hour{'s' if hours != 1 else ''} have passed.")
+    else:
+        where = f"on {cut_label}" if cut.tier == tier else f"on {cut_label}, and {label} writes less"
+        what = (f"A request this size was cut off {_ago(now - cut.at)} {where}: it would be cut off again, and "
+                f"nothing would be built.")
     return {
         "error": "cut_off_before",
-        "message": (f"A request this size was cut off {_ago(now - cut.at)} {where}: it would be cut off again, "
-                    f"and nothing would be built. {advice}. Nothing was charged."),
-        "cut_off_generation_id": cut.generation_id, "cut_off_tier": cut.tier,
+        "message": f"{what} {advice}. Nothing was charged.",
+        "cut_off_generation_id": cut.generation_id, "cut_off_tier": cut.tier, "build_anyway": cut.anyway,
         "minutes_ago": int(max(0.0, (now - cut.at).total_seconds()) // 60),
         "bigger_tier": larger, "can_confirm": False,
     }
@@ -3549,7 +3558,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     # three in 31 minutes for one script (2026-11-21). For CUT_OFF_HOURS after
     # one, a build asking for about as much again — its spec against the
     # cut-off spec, in any conversation — on a tier that writes no more is
-    # refused, "Build anyway" or not, and nothing of this size can be sent
+    # refused, "Build anyway" or not — on any tier, when that build itself
+    # was sent with "Build anyway" — and nothing of this size can be sent
     # anyway. Admins are exempt, as from the abuse guard. No model is called.
     gate = _build_gate(msgs, req)
     cut_offs = [] if user.is_admin else _cut_offs(db, user.id)
@@ -3562,7 +3572,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         logger.info("chat.build cut_off_before conv=%s tier=%s units=%s cut_off=#%s tier=%s units=%s",
                     conv.id, tier, request.units, repeat.generation_id, repeat.tier, repeat.units)
         raise HTTPException(status_code=409, detail=_cut_off_detail(
-            repeat, tier, now, update=bool(prior), larger=build_size.larger_tier(tried)))
+            repeat, tier, now, update=bool(prior), larger=build_size.larger_to_offer(request, cut_offs, recent)))
     confirmed = False
     if words:
         existing = edit_budget(prior, model)[0] if prior else 0
@@ -3617,6 +3627,10 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             # A larger tier already cut this spec off: a cut-off here names none
             # it already tried (too_big_to_write).
             extra["tried_tier"] = tried
+        if confirmed and not user.is_admin:
+            # Sent past the size warning: a cut-off here closes every tier for
+            # CUT_OFF_HOURS, and says so (too_big_to_write). Admins are exempt.
+            extra["anyway"] = True
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model, **extra)

@@ -203,7 +203,8 @@ _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
 CUT_OFF = os.getenv("FAKE_VARIANT") == "cut_off"
 
 
-async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, tried_tier=None):
+async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, tried_tier=None,
+                      anyway=False):
     words = sum(len(c.split(" ")) for _, c in FILES)
     delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
     if images:
@@ -217,7 +218,7 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
     yield "committed", None  # the code is written; the checks finish even if the client leaves
     await asyncio.sleep(CHECK_SECONDS)
     if CUT_OFF and model:
-        raise ai_generator.UnusableOutputError(ai_generator.too_big_to_write(model, update, tried_tier),
+        raise ai_generator.UnusableOutputError(ai_generator.too_big_to_write(model, update, tried_tier, anyway),
                                                usage={"output_tokens": model_max_tokens(model)}, model=model,
                                                category="truncated")
     files = [{"name": n, "language": _LANGUAGES.get(n.rsplit(".", 1)[-1], "lua"), "content": c} for n, c in FILES]
@@ -235,20 +236,21 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
-                     tried_tier=None):
+                     tried_tier=None, anyway=False):
     # The title the real build gives it (a plan's type and framework lines are no title).
     async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
-                                   tried_tier=tried_tier):
+                                   tried_tier=tried_tier, anyway=anyway):
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), tried_tier=None):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), tried_tier=None,
+                    anyway=False):
     # As stream_edit_script: titled from the spec like a build (so an update keeps
     # its README heading and resources/ folder), and a name already in the
     # resource being updated is not a copy.
     async for event in _fake_files(model, script_title(plan), images,
                                    f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits,
-                                   update=True, tried_tier=tried_tier):
+                                   update=True, tried_tier=tried_tier, anyway=anyway):
         yield event
 
 

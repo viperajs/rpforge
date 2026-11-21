@@ -21,8 +21,8 @@ the build since 2026-11-21, read off its conversation for older rows
 ("(inferred)") — and whether it was sent with "Build anyway" (confirm_large,
 recorded since 2026-11-21). A cut-off also says which earlier cut-off of the
 account it repeats as main._chat_build now judges it (build_size.repeated_cut_off
-within CUT_OFF_HOURS: those are the builds it would have refused before any
-hold); a delivered build adds its output tokens and the spec's first-build
+within CUT_OFF_HOURS, on every tier after one sent with "Build anyway": those
+are the builds it would have refused before any hold); a delivered build adds its output tokens and the spec's first-build
 estimate, BASE_TOKENS + units × TOKENS_PER_UNIT.
 """
 import argparse
@@ -154,7 +154,8 @@ class Report:
             row["repeat_of"] = f"#{repeat.generation_id}" if repeat else ""
             cut_rows.append(row)
             cut_offs[b["user_id"]].insert(0, build_size.CutOff(
-                b["id"], at, tier, spec, units, None if gate is None or inferred else gate == chat_store.GATE_PLAN_OFF))
+                b["id"], at, tier, spec, units, None if gate is None or inferred else gate == chat_store.GATE_PLAN_OFF,
+                anyway=params.get("confirm_large") is True))
         return cut_rows, delivered_rows
 
 

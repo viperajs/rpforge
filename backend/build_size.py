@@ -38,8 +38,10 @@ account had RPForge 2.0, then Standard, then RPForge 2.0 again in a new chat cut
 the same tournament system off within 31 minutes — €4.79 of API spend, nothing
 charged. main._chat_build reads the account's cut-off builds and refuses one
 that asks for about as much again (`repeated_cut_off`) on a tier that writes no
-more (409 `cut_off_before`), and too_big_to_write names a larger tier only past
-the largest one already cut it off (`largest_tried`).
+more (409 `cut_off_before`) — on every tier when the cut-off build had been
+sent past the size warning with "Build anyway" (`CutOff.anyway`): the warning
+said it could not be written, and it was not — and too_big_to_write names a
+larger tier only past the largest one already cut it off (`largest_tried`).
 
 Pure: no I/O, no model calls.
 """
@@ -179,6 +181,7 @@ class CutOff(NamedTuple):
     text: str                   # its spec (the generation's input `description`)
     units: int
     words: Optional[bool]       # its spec was the user's words; None on a row from before 2026-11-21
+    anyway: bool = False        # sent past the size warning with "Build anyway" (input_params.confirm_large)
 
 
 def _norm(text: str) -> str:
@@ -216,11 +219,24 @@ def _writes(tier: str) -> int:
 def repeated_cut_off(new: BuildRequest, tier: str, cut_offs: "Iterable[CutOff]") -> Optional[CutOff]:
     """The first of `cut_offs` (newest first) that `new` repeats on a tier
     writing no more than the one that cut it off — RPForge 2.0 and then
-    Standard can never fit. None when `tier` writes more than each."""
+    Standard can never fit — or on any tier when that build was sent with
+    "Build anyway": the size warning said it could not be written, so nothing
+    writes it now. None when `tier` writes more than each, and none was."""
     own = _writes(tier)
-    return next((c for c in cut_offs if own <= _writes(c.tier) and repeats(new, c)), None)
+    return next((c for c in cut_offs if (c.anyway or own <= _writes(c.tier)) and repeats(new, c)), None)
 
 
 def largest_tried(new: BuildRequest, cut_offs: "Iterable[CutOff]") -> Optional[str]:
     """The tier writing the most among the cut-offs `new` repeats, if any."""
     return max((c.tier for c in cut_offs if repeats(new, c)), key=_writes, default=None)
+
+
+def larger_to_offer(new: BuildRequest, cut_offs: "Iterable[CutOff]", recent: "Iterable[CutOff]") -> Optional[str]:
+    """The tier a refusal of `new` may offer: one that writes more than every
+    tier that cut it off (`cut_offs`, any age) — none while a cut-off of it
+    in the window (`recent`) was sent with "Build anyway", which closes every
+    tier (repeated_cut_off)."""
+    if any(c.anyway and repeats(new, c) for c in recent):
+        return None
+    tried = largest_tried(new, cut_offs)
+    return larger_tier(tried) if tried else None

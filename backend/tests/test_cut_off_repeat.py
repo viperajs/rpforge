@@ -16,7 +16,9 @@ cut-off.
   and plans with plans (a plan's lines count several times the things of the
   words it was written from), and a cut-off spec of under REPEAT_MIN_UNITS
   things only by its text — so the planner's smaller first version, the way
-  out the refusal offers, is not refused for being a plan.
+  out the refusal offers, is not refused for being a plan. A cut-off build that
+  was sent with "Build anyway" closes every tier: the size warning said it
+  could not be written, so no model builds it (2026-11-21, the owner's rule).
 - For CUT_OFF_HOURS after any cut-off the size gate offers no "Build anyway"
   (`can_confirm: false`, confirm_large ignored); on the largest tier, or when
   no tier fits, it never does.
@@ -79,7 +81,7 @@ def pay(db, user_id):
 
 
 def add_cut_off(db, user_id, description, tier="pro", ago=timedelta(minutes=12), update=False,
-                conversation_id=None, params=None, gate=None):
+                conversation_id=None, params=None, gate=None, anyway=False):
     """A build that reached its tier's output budget, as _sse_response records
     one. `gate`: how it reached the size gate (main._build_gate); None, as on
     a row from before 2026-11-21."""
@@ -87,6 +89,8 @@ def add_cut_off(db, user_id, description, tier="pro", ago=timedelta(minutes=12),
                     "description": description, "edit": update, "rebuilt_from_plan": False, "images": 0}
     if gate:
         input_params["gate"] = gate
+    if anyway:
+        input_params["confirm_large"] = True
     input_params.update(params or {})
     gen = Generation(user_id=user_id, type="script", input_params=json.dumps(input_params), output=None,
                      model=TIERS[tier]["model"], token_usage=json.dumps({"output_tokens": 30000}),
@@ -102,8 +106,9 @@ async def fake_cut_off(description, framework, features="", model=None, **kw):
     fake_cut_off.calls.append({"description": description, "model": model, **kw})
     yield "chunk", "=== fxmanifest.lua ===\n"
     yield "committed", None
-    raise ai_generator.UnusableOutputError(ai_generator.too_big_to_write(model), usage={"output_tokens": 40000},
-                                           model=model, category="truncated")
+    raise ai_generator.UnusableOutputError(
+        ai_generator.too_big_to_write(model, tried_tier=kw.get("tried_tier"), anyway=kw.get("anyway", False)),
+        usage={"output_tokens": 40000}, model=model, category="truncated")
 fake_cut_off.calls = []
 
 
@@ -330,9 +335,11 @@ class RepeatRuleTest(CutOffBase):
         self.db.commit()
         add_cut_off(self.db, self.user_id, spec(100))
         self.assertEqual(self.events(self.build(spec(100)))[-1]["type"], "done")
-        # Nor does a cut-off take their "Build anyway" away (Advanced fits this one).
+        # Nor does a cut-off take their "Build anyway" away (Advanced fits this one),
+        # nor does theirs close any tier.
         ev = self.events(self.build(tc._many(60), tier="standard", confirm_large=True))
         self.assertEqual(ev[-1]["type"], "done")
+        self.assertNotIn("anyway", tc.fake_edit_ok.calls[-1])
 
     def test_the_setting(self):
         self.assertIn(cfg.CUT_OFF_HOURS, cfg.ALL)
@@ -413,6 +420,19 @@ class RepeatsTest(unittest.TestCase):
         self.assertFalse(build_size.repeats(revised, words))          # no words to compare: the user's choice
         self.assertTrue(build_size.repeats(revised, self.cut(spec(100, word="p"), words=False)))
         self.assertTrue(build_size.repeats(revised, self.cut(spec(100, word="p"))))   # a row from before: as it is
+
+    def test_a_build_anyway_cut_off_closes_every_tier(self):
+        new = build_size.build_request(spec(60), words=True)
+        anyway = self.cut(spec(60), tier="standard")._replace(anyway=True)
+        plain = self.cut(spec(60), tier="standard")
+        for tier in ("standard", "advanced", "pro"):
+            self.assertIs(build_size.repeated_cut_off(new, tier, [anyway]), anyway)
+        self.assertIsNone(build_size.repeated_cut_off(new, "advanced", [plain]))
+        # What a refusal may offer: nothing while a Build-anyway cut-off of it is in the window.
+        self.assertIsNone(build_size.larger_to_offer(new, [anyway], [anyway]))
+        self.assertEqual(build_size.larger_to_offer(new, [plain], [plain]), "advanced")
+        self.assertEqual(build_size.larger_to_offer(new, [anyway], []), "advanced")   # an old one offers again
+        self.assertIsNone(build_size.larger_to_offer(new, [], []))
 
     def test_the_tier_and_the_largest_one_tried(self):
         new = build_size.build_request(spec(100), words=False)
@@ -497,10 +517,11 @@ class BuildAnywayTest(CutOffBase):
 
 class BuildAnywayAgainTest(CutOffBase):
     """"Build anyway" pressed, the build cut off, and then pressed again and
-    again: one model run on that tier, then refusals before any hold for
-    CUT_OFF_HOURS. A tier that writes more may try once if the size estimate
-    fits it — no "Build anyway" — and is closed the same way when it is cut
-    off too."""
+    again: one model run, then refusals before any hold for CUT_OFF_HOURS —
+    on every tier, a larger one included: the size warning said it could not
+    be written (the owner's rule, 2026-11-21: "if it says it can't, it can't
+    be generated"). After a cut-off that was not sent with "Build anyway", a
+    larger tier may still try once (RepeatRuleTest)."""
 
     def send_new(self, text, tier, **extra):
         cid = self.create()["id"]
@@ -513,6 +534,11 @@ class BuildAnywayAgainTest(CutOffBase):
         ev = self.events(self.send_new(big, "standard", confirm_large=True))
         self.assertEqual((ev[-1]["type"], ev[-1]["category"]), ("error", "truncated"))
         self.assertTrue(json.loads(self.db.query(Generation).one().input_params)["confirm_large"])
+        self.assertTrue(fake_cut_off.calls[0]["anyway"])             # main told the stream
+        # What the cut-off says: no tier to try, no model builds it now.
+        self.assertIn("It was sent past the size warning with Build anyway, so no model builds it for 24 hours.",
+                      ev[-1]["message"])
+        self.assertNotIn("or pick", ev[-1]["message"])
         after_first = self.counts()
         # Pressed again — the same words, other words of the same size, or a
         # bare API call with confirm_large: refused, nothing held, no model call.
@@ -521,20 +547,39 @@ class BuildAnywayAgainTest(CutOffBase):
                 with self.subTest(text=text[:20], confirm=confirm):
                     r = self.send_new(text, "standard", confirm_large=confirm)
                     self.assert_cut_off_before(r)
+        # Nor on a tier that writes more, though the size estimate fits it there.
+        for tier in ("advanced", "pro"):
+            for confirm in (True, False):
+                with self.subTest(tier=tier, confirm=confirm):
+                    detail = self.assert_cut_off_before(self.send_new(big, tier, confirm_large=confirm))
+                    self.assertIn("was sent with Build anyway and cut off", detail["message"])
+                    self.assertIn("so no model builds it until 24 hours have passed", detail["message"])
+                    self.assertNotIn("or pick", detail["message"])
+                    self.assertTrue(detail["build_anyway"])
+                    self.assertIsNone(detail["bigger_tier"])
         self.assertEqual(self.counts(), after_first)
-        self.assertEqual(len(fake_cut_off.calls), 1)
-        # A larger tier may try once (the estimate fits it), and is closed when cut off too.
-        self.events(self.send_new(big, "advanced"))
-        self.assertEqual(len(fake_cut_off.calls), 2)
-        for tier in ("advanced", "standard"):
-            self.assert_cut_off_before(self.send_new(big, tier, confirm_large=True))
-        self.events(self.send_new(big, "pro"))
-        self.assertEqual(len(fake_cut_off.calls), 3)
-        for tier in ("pro", "advanced", "standard"):
-            self.assert_cut_off_before(self.send_new(big, tier, confirm_large=True))
-        self.assertEqual(len(fake_cut_off.calls), 3)          # at most once per tier, then never for a day
+        self.assertEqual(len(fake_cut_off.calls), 1)           # one model run in all
         self.assertEqual(self.reload_user().credits, 40)       # none of it charged
         self.assertEqual(self.db.query(AbuseStrike).count(), 0)
+
+    def test_the_planners_smaller_version_still_builds(self):
+        # The way out the refusal names: a revised plan, the user's choice.
+        add_cut_off(self.db, self.user_id, tc._many(60), tier="standard", gate="plan_off", anyway=True,
+                    conversation_id=self.cid)
+        chat_store.add_message(self.db, self.cid, "user", "text", tc._many(60))
+        chat_store.add_message(self.db, self.cid, "user", "plan", tc._many(60))
+        chat_store.add_message(self.db, self.cid, "user", "text", "Plan a smaller first version of this: only the "
+                               "core. List what is left for later changes.")
+        chat_store.add_message(self.db, self.cid, "assistant", "plan", spec(30, word="core part"))
+        r = self.run_with(self.streams(generate=fake_build_kw),
+                          lambda: self.send(action="build", model="advanced", expected_credits=4))
+        self.assertEqual(self.events(r)[-1]["type"], "done")
+
+    def test_after_24_hours_it_may_be_tried_again(self):
+        add_cut_off(self.db, self.user_id, tc._many(60), tier="standard", anyway=True, ago=timedelta(hours=25))
+        ev = self.events(self.send_new(tc._many(60), "advanced"))
+        self.assertEqual(ev[-1]["type"], "error")             # it ran (and the fake cut it off)
+        self.assertEqual(len(fake_cut_off.calls), 1)
 
 
 # ── 4. What a cut-off build says ─────────────────────────────────────────────
@@ -555,6 +600,19 @@ class TooBigToWriteTest(unittest.TestCase):
         self.assertIn("No model writes this in one generation: a request this size was cut off on RPForge 2.0 "
                       "too, and it writes the most.", text)
         self.assertIn("Describe a smaller first version, then add the rest as changes", text)
+
+    def test_sent_with_build_anyway_it_offers_no_tier(self):
+        for model in (STANDARD, ADVANCED):
+            text = ai_generator.too_big_to_write(model, anyway=True)
+            self.assertNotIn("or pick", text)
+            self.assertIn("It was sent past the size warning with Build anyway, so no model builds it for 24 hours. "
+                          "Describe a smaller first version, then add the rest as changes", text)
+        with mock.patch.dict(os.environ, {"CUT_OFF_HOURS": "1"}):
+            self.assertIn("no model builds it for 1 hour.", ai_generator.too_big_to_write(STANDARD, anyway=True))
+        update = ai_generator.too_big_to_write(STANDARD, update=True, anyway=True)
+        self.assertTrue(update.endswith("Ask for a smaller change"), update)
+        message = main._failure(ai_generator.UnusableOutputError(update, category="truncated"))
+        self.assertNotIn("..", message)
 
     def test_rpforge_2_says_no_model_writes_it(self):
         build = ai_generator.too_big_to_write(PRO)
@@ -594,6 +652,18 @@ class TriedTierTest(CutOffBase):
                            lambda: self.events(self.send(action="build", model="pro", expected_credits=8)))
         self.assertEqual(ev[-1]["type"], "done")
         self.assertNotIn("tried_tier", fake_build_kw.calls[0])
+
+    def test_a_build_anyway_run_says_no_model_builds_it(self):
+        async def cut_off_stream(messages, model=None, **kwargs):
+            yield "final", {"raw": "", "truncated": True, "usage": {"output_tokens": 32768}}
+
+        cid = self.create()["id"]
+        with mock.patch.object(ai_generator, "_claude_stream", cut_off_stream):
+            ev = self.events(self.send_to(cid, action="build", text=tc._many(60), model="standard",
+                                          expected_credits=1, confirm_large=True))
+        self.assertEqual((ev[-1]["type"], ev[-1]["category"]), ("error", "truncated"))
+        self.assertIn("so no model builds it for 24 hours", ev[-1]["message"])
+        self.assertNotIn("or pick", ev[-1]["message"])
 
     def test_the_cut_off_message_names_no_larger_tier(self):
         async def cut_off_stream(messages, model=None, **kwargs):
