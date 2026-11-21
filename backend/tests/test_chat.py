@@ -642,7 +642,7 @@ def _script_result(model):
             "model": model, "usage": {"output_tokens": 300}}
 
 
-async def fake_build_ok(description, framework, features="", model=None):
+async def fake_build_ok(description, framework, features="", model=None, **kwargs):
     fake_build_ok.calls.append(description)
     yield "chunk", "=== fxmanifest.lua ===\n"
     yield "file_start", {"name": "fxmanifest.lua", "index": 1, "total": None}
@@ -656,8 +656,8 @@ async def fake_build_fail(description, framework, features="", model=None):
                                            usage={"output_tokens": 32000}, model=model)
 
 
-async def fake_edit_ok(files, plan, framework, model=None):
-    fake_edit_ok.calls.append({"files": files, "plan": plan})
+async def fake_edit_ok(files, plan, framework, model=None, **kwargs):
+    fake_edit_ok.calls.append({"files": files, "plan": plan, **kwargs})
     yield "done", _script_result(model)
 fake_edit_ok.calls = []
 
@@ -2318,9 +2318,14 @@ class BuildSizeTest(ChatEndpointBase):
         self.assertIn("Ask the planner for a smaller first version (free), then add the rest as changes",
                       detail["message"])
         self.assertEqual(self.reload_user().credits, 20)
+        # RPForge 2.0 writes the most: no "Build anyway" (2026-11-21), and
+        # confirm_large is not taken.
+        self.assertFalse(detail["can_confirm"])
         with mock.patch.object(main, "stream_generate_script", fake_build_ok):
-            ev = self.events(self.send(action="build", model="pro", expected_credits=8, confirm_large=True))
-        self.assertEqual(ev[-1]["type"], "done")
+            r = self.send(action="build", model="pro", expected_credits=8, confirm_large=True)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "too_large_to_build"))
+        self.assertEqual(fake_build_ok.calls, [])
+        self.assertEqual(self.reload_user().credits, 20)
 
     def test_a_revised_plan_is_not_measured(self):
         # "Ask the planner for a smaller first version" is the advice: the

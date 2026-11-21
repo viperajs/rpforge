@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
+  failedRowTags,
   PROBE_IP, spoofProbeFromError, spoofVerdict } from '../src/lib/adminFormat.ts';
 
 test('eur: whole amounts get cents and thousands separators', () => {
@@ -92,6 +93,13 @@ test('failureParts: a failed row names its category and keeps the reason', () =>
 test('failureParts: a crash names its exception class', () => {
   assert.deepEqual(failureParts('error:APIStatusError: Overloaded: try again'),
     { label: 'Crash (APIStatusError)', reason: 'Overloaded: try again' });
+});
+
+test('failedRowTags: a failed build sent with "Build anyway" says so', () => {
+  assert.deepEqual(failedRowTags({ status: 'failed', confirm_large: true }), ['Build anyway']);
+  assert.deepEqual(failedRowTags({ status: 'failed', confirm_large: false }), []);
+  assert.deepEqual(failedRowTags({ status: 'ok', confirm_large: true }), []);   // delivered: nothing to explain
+  assert.deepEqual(failedRowTags({ status: 'failed' }), []);
 });
 
 test('failureParts: an unknown category reads as itself, rows from before say nothing', () => {

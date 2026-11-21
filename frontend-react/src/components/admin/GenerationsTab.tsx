@@ -5,7 +5,7 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur, failureParts, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
+import { eur, failedRowTags, failureParts, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -18,14 +18,19 @@ export function Outcome({ status, retried }: { status: 'ok' | 'failed'; retried:
 
 /** Why a failed generation delivered nothing, on a line of its own under its
  * row (the table has no room for it in a column): the category, then the
- * reason — its start when it is long, the whole of it on hover. */
-function FailureReason({ failure }: { failure: string | null }) {
+ * reason — its start when it is long, the whole of it on hover — and "Build
+ * anyway" when it was sent past the size gate's warning (failedRowTags). */
+function FailureReason({ failure, tags = [] }: { failure: string | null; tags?: string[] }) {
   const parts = failureParts(failure);
   if (!parts) return null;
   const short = parts.reason.length > 300 ? `${parts.reason.slice(0, 299)}…` : parts.reason;
   return (
     <div className="sub" style={{ overflowWrap: 'anywhere' }} title={parts.reason}>
-      <span className="cell-strong">Why it failed: {parts.label}</span> · {short}
+      <span className="cell-strong">Why it failed: {parts.label}</span>
+      {tags.map((tag) => (
+        <span key={tag} className="status-pill is-warn" style={{ marginLeft: 8 }}
+              title="Sent past the size warning with Build anyway">{tag}</span>
+      ))} · {short}
     </div>
   );
 }
@@ -118,7 +123,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                 {g.failure && (
                   <tr className="row-note">
                     <td />
-                    <td colSpan={7}><FailureReason failure={g.failure} /></td>
+                    <td colSpan={7}><FailureReason failure={g.failure} tags={failedRowTags(g)} /></td>
                   </tr>
                 )}
                 </Fragment>

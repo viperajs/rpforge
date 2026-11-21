@@ -161,6 +161,16 @@ LEGACY_API = Setting("LEGACY_API", "", kind=str, doc="Legacy API endpoints: on |
 # LEGACY_API=on brings them back.
 RETIRE_LEGACY_IN_PRODUCTION = True
 
+# ── 8. Cut-off builds ────────────────────────────────────────────────────────
+# A build cut off at its tier's output budget is never charged, but its whole
+# budget is paid: about €2.25 on RPForge 2.0. For this many hours after one,
+# main._chat_build refuses a build that asks for about as much again on a tier
+# that writes no more (409 cut_off_before, build_size.repeats), and the size
+# gate offers no "Build anyway" (2026-11-21: one account was cut off three
+# times in 31 minutes for one script).
+CUT_OFF_HOURS = Setting("CUT_OFF_HOURS", 24, minimum=1,
+                        doc="Hours a cut-off build is remembered (no repeat, no Build anyway)")
+
 ALL = [v for v in list(globals().values()) if isinstance(v, Setting)]
 
 

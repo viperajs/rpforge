@@ -123,6 +123,13 @@ export function failureParts(failure: string | null | undefined): { label: strin
   return { label: FAILURE_LABELS[category] ?? category, reason };
 }
 
+/** Admin → Generations: what a failed row says next to why it failed — "Build
+ * anyway" when the build was sent past the size gate's warning (2026-11-21,
+ * main._chat_build records confirm_large). Nothing on a delivered row. */
+export function failedRowTags(row: { status: 'ok' | 'failed'; confirm_large?: boolean }): string[] {
+  return row.status === 'failed' && row.confirm_large ? ['Build anyway'] : [];
+}
+
 /** Admin → Security → Connection check. The backend takes the visitor's IP
  * from one request header (CLIENT_IP_HEADER, cf-connecting-ip in production)
  * for every per-IP limit. That is right only while the proxy in front of it
