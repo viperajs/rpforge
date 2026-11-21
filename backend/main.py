@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AfterValidator, BaseModel, Field, StrictBool, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
 from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -6472,20 +6472,38 @@ def _require_admin_reauth(request: Request, admin: User = Depends(_require_admin
 
 
 MAX_ADMIN_CREDIT_CHANGE = 10_000
+# What a user's detail view lists of the admins' credit adjustments.
+CREDIT_ADJUSTMENTS_SHOWN = 20
+# The audit action of an adjustment. The name is older than the endpoint and
+# is read elsewhere: abuse_guard.has_paid counts a positive one as paid,
+# remove-bonus refuses after one, tools/abuse_usage_report.py counts them.
+CREDIT_ADJUST_ACTION = "add_credits"
+# How many times an adjustment re-reads the balance when a generation charges
+# the account between its read and its write (see _apply_credit_change).
+_CREDIT_ADJUST_ATTEMPTS = 5
 
 
-class AddCreditsRequest(BaseModel):
-    user_id: int
+class AdjustCreditsRequest(BaseModel):
     # Negative values remove credits (corrections, refund reversals). Bounded so
-    # a typo can't mint a fortune; never zero.
-    credits: int = Field(ge=-MAX_ADMIN_CREDIT_CHANGE, le=MAX_ADMIN_CREDIT_CHANGE)
-    reason: Optional[str] = Field(default="", max_length=500)
+    # a typo can't mint a fortune; never zero. Strict: "5", 5.0 and true are
+    # refused rather than read as numbers.
+    delta: StrictInt = Field(ge=-MAX_ADMIN_CREDIT_CHANGE, le=MAX_ADMIN_CREDIT_CHANGE)
+    # Required: the audit row is the only record of why the balance changed.
+    reason: str = Field(min_length=3, max_length=500)
 
-    @field_validator("credits")
+    @field_validator("delta")
     @classmethod
     def _not_zero(cls, v):
         if v == 0:
-            raise ValueError("credits must not be 0")
+            raise ValueError("delta must not be 0")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v):
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("Write why (at least 3 characters)")
         return v
 
 class GrantTrialRequest(BaseModel):
@@ -6533,11 +6551,11 @@ def _log_admin_action(
     target_user_id: Optional[int] = None,
     amount: Optional[int] = None,
     reason: Optional[str] = None,
-):
+) -> AdminAction:
     """Append an immutable audit record: who (`actor_id`), what (`action`,
     target, amount, reason), when, and from where (the request's IP and user
     agent). The caller commits."""
-    db.add(AdminAction(
+    row = AdminAction(
         actor_id=actor_id,
         target_user_id=target_user_id,
         action=action,
@@ -6545,7 +6563,9 @@ def _log_admin_action(
         reason=(reason or None),
         ip=client_ip(request) if request is not None else None,
         user_agent=((request.headers.get("user-agent") or "")[:300] or None) if request is not None else None,
-    ))
+    )
+    db.add(row)
+    return row
 
 
 @app.get("/admin/stats", tags=["admin"])
@@ -7453,27 +7473,87 @@ async def admin_survey_send(
     return {"sent": sent, "skipped": skipped, "failed": failed}
 
 
-@app.post("/admin/add-credits", tags=["admin"])
-async def admin_add_credits(
-    req: AddCreditsRequest,
+def _apply_credit_change(db: Session, user_id: int, delta: int) -> "tuple[int, int]":
+    """Move the account's paid balance by `delta`, never below 0, and return
+    (before, after). A compare-and-swap — `UPDATE … WHERE credits = <read>` —
+    retried when a generation charged the account between the read and the
+    write, so that charge is never overwritten and `after - before` is exactly
+    what changed (a removal larger than the balance takes it to 0 and changes
+    it by the balance). Leaves the transaction open; the caller commits."""
+    for _ in range(_CREDIT_ADJUST_ATTEMPTS):
+        before = db.query(User.credits).filter(User.id == user_id).scalar()
+        if before is None:
+            db.rollback()
+            raise HTTPException(status_code=404, detail="User not found")
+        after = max(before + delta, 0)
+        if after == before:
+            db.rollback()
+            raise HTTPException(status_code=409, detail={
+                "error": "nothing_to_remove", "message": "The balance is already 0, so there is nothing to remove."})
+        if db.query(User).filter(User.id == user_id, User.credits == before).update(
+                {User.credits: after}, synchronize_session=False):
+            return before, after
+    db.rollback()
+    raise HTTPException(status_code=409, detail={
+        "error": "balance_changing", "message": "The balance changed while saving. Nothing was changed — try again."})
+
+
+def _credit_adjustment(row: AdminAction, admin_email: Optional[str]) -> dict:
+    return {"id": row.id, "delta": row.amount, "reason": row.reason, "admin_id": row.actor_id,
+            "admin_email": admin_email, "created_at": _iso(row.created_at)}
+
+
+@app.post("/admin/users/{user_id}/adjust-credits", tags=["admin"])
+async def admin_adjust_credits(
+    user_id: int,
+    req: AdjustCreditsRequest,
     request: Request,
     db: Session = Depends(get_db),
     current_admin: User = Depends(_require_admin_reauth),
 ):
-    """Add (or, negative, remove) paid credits. One UPDATE computed in the
-    database — `credits = MAX(credits + change, 0)` — so a generation charging
-    the same account at the same moment can't be overwritten by a stale read."""
-    user = db.query(User).filter(User.id == req.user_id).first()
-    if not user:
+    """Add (positive `delta`) or remove (negative) paid credits, with the
+    admin's reason. The balance never goes below 0: a removal larger than the
+    balance takes it to 0, and one from a balance of 0 is refused (409
+    `nothing_to_remove`). The change and its audit row — admin, user, the delta
+    applied, the reason, the time, the IP — are one transaction. When the
+    floor cut the removal, the reason starts with what was asked and what the
+    balance was, so the record says both."""
+    if db.get(User, user_id) is None:
         raise HTTPException(status_code=404, detail="User not found")
-    new_balance = User.credits + req.credits
-    db.query(User).filter(User.id == user.id).update(
-        {User.credits: case((new_balance < 0, 0), else_=new_balance)}, synchronize_session=False)
-    _log_admin_action(db, request, current_admin.id, "add_credits",
-                      target_user_id=user.id, amount=req.credits, reason=req.reason)
+    before, after = _apply_credit_change(db, user_id, req.delta)
+    applied = after - before
+    reason = req.reason if applied == req.delta else f"asked {req.delta:+d}, the balance was {before} — {req.reason}"
+    row = _log_admin_action(db, request, current_admin.id, CREDIT_ADJUST_ACTION,
+                            target_user_id=user_id, amount=applied, reason=reason)
     db.commit()
-    balance = db.query(User.credits).filter(User.id == user.id).scalar()
-    return {"ok": True, "user_id": user.id, "credits": balance}
+    logger.info("credits.admin_adjust user=%s admin=%s delta=%+d requested=%+d balance=%s",
+                user_id, current_admin.id, applied, req.delta, after)
+    return {"ok": True, "user_id": user_id, "delta": applied, "requested": req.delta, "credits": after,
+            "adjustment": _credit_adjustment(row, current_admin.email)}
+
+
+@app.get("/admin/users/{user_id}/credit-adjustments", tags=["admin"])
+async def admin_credit_adjustments(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """The account's last CREDIT_ADJUSTMENTS_SHOWN admin credit adjustments,
+    newest first, with who made each. Rows from before the account was created
+    are left out: SQLite reuses a deleted account's id, and the audit log keeps
+    that account's rows."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    query = db.query(AdminAction).filter(AdminAction.target_user_id == user_id,
+                                         AdminAction.action == CREDIT_ADJUST_ACTION)
+    if user.created_at is not None:
+        query = query.filter(AdminAction.created_at >= user.created_at)
+    rows = query.order_by(AdminAction.id.desc()).limit(CREDIT_ADJUSTMENTS_SHOWN).all()
+    actors = {r.actor_id for r in rows}
+    emails = dict(db.query(User.id, User.email).filter(User.id.in_(actors)).all()) if actors else {}
+    return {"user_id": user_id, "credits": user.credits,
+            "adjustments": [_credit_adjustment(r, emails.get(r.actor_id)) for r in rows]}
 
 
 @app.post("/admin/grant-trial", tags=["admin"])

@@ -1,4 +1,5 @@
 import { ApiError, apiFetch } from './api';
+import type { AdminCreditAdjustResult, AdminCreditAdjustments } from '../types';
 
 // ─── Admin session (two-factor) ──────────────────────────────────────────────
 //
@@ -58,6 +59,21 @@ export async function adminFetch<T = any>(path: string, init: RequestInit = {}, 
     }
     throw err;
   }
+}
+
+/** Add (positive `delta`) or remove (negative) an account's paid credits,
+ * with the reason the audit log keeps. The server never takes the balance
+ * below 0 and asks for a fresh code (adminFetch handles that). Admin → Users
+ * → Review and the Users table's Credits dialog both send it. */
+export function adjustCredits(userId: number, delta: number, reason: string): Promise<AdminCreditAdjustResult> {
+  return adminFetch<AdminCreditAdjustResult>(`/admin/users/${userId}/adjust-credits`, {
+    method: 'POST', body: JSON.stringify({ delta, reason }),
+  });
+}
+
+/** The account's newest 20 admin credit adjustments. */
+export function creditAdjustments(userId: number): Promise<AdminCreditAdjustments> {
+  return adminFetch<AdminCreditAdjustments>(`/admin/users/${userId}/credit-adjustments`);
 }
 
 /** Close the admin session on the server too (lock button, logging out). */

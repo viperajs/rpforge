@@ -4,8 +4,8 @@ import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import UserReview, { StatusBadges } from './UserReview';
-import { adminFetch } from '../../lib/admin';
-import { changesOwnBalance, num } from '../../lib/adminFormat';
+import { adjustCredits, adminFetch } from '../../lib/admin';
+import { adjustmentInput, adjustResultText, changesOwnBalance, num } from '../../lib/adminFormat';
 import { bonusText } from '../../lib/antiFarming';
 import { notifyCreditsChanged } from '../../lib/credits';
 import { formatShortDate } from '../../lib/format';
@@ -169,18 +169,14 @@ function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () 
   const [busy, setBusy] = useState(false);
 
   async function applyCredits() {
-    const n = parseInt(delta, 10);
-    if (!Number.isFinite(n) || n === 0) { show('Enter a whole number of credits other than 0', 'error'); return; }
-    if (reason.trim().length < 3) { show('Write why — it goes in the audit log', 'error'); return; }
+    const input = adjustmentInput(delta, reason);
+    if (!input.ok) { show(input.error, 'error'); return; }
     setBusy(true);
     try {
-      const r = await adminFetch<{ credits: number }>('/admin/add-credits', {
-        method: 'POST', body: JSON.stringify({ user_id: user.id, credits: n, reason: reason.trim() }),
-      });
-      show(`Balance is now ${r.credits} credits`, 'success');
+      show(adjustResultText(await adjustCredits(user.id, input.delta, input.reason)), 'success');
       onDone();
     } catch (e: any) {
-      show(e?.message || 'Failed', 'error');
+      show(e?.message || 'Failed', 'error', `Adjust credits failed: ${e?.body?.detail?.error ?? e?.status ?? 'error'}`);
     } finally {
       setBusy(false);
     }
@@ -219,7 +215,7 @@ function CreditsModal({ user, onClose, onDone }: { user: AdminUser; onClose: () 
 
         <label className="field-label" htmlFor="credit-delta">Add credits (negative to remove)</label>
         <input id="credit-delta" type="number" step={1} value={delta} onChange={(e) => setDelta(e.target.value)} className="input-dark mb-3" />
-        <label className="field-label" htmlFor="credit-reason">Why (saved in the audit log)</label>
+        <label className="field-label" htmlFor="credit-reason">Why (required for credits, saved in the audit log)</label>
         <input id="credit-reason" type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)}
                placeholder="e.g. refund for a broken build #123" className="input-dark mb-4" />
         <button type="button" className="btn-primary btn-block" disabled={busy} onClick={() => void applyCredits()}>Apply</button>

@@ -480,14 +480,14 @@ class AdminAuditTest(unittest.TestCase):
 
     def test_non_admin_forbidden(self):
         self._as(self.target_id, is_admin=False)
-        r = self.client.post("/admin/add-credits",
-                             json={"user_id": self.target_id, "credits": 10})
+        r = self.client.post(f"/admin/users/{self.target_id}/adjust-credits",
+                             json={"delta": 10, "reason": "goodwill"})
         self.assertEqual(r.status_code, 403)
 
     def test_add_credits_writes_audit(self):
         self._as(self.admin_id, is_admin=True)
-        r = self.client.post("/admin/add-credits",
-                             json={"user_id": self.target_id, "credits": 10, "reason": "goodwill"})
+        r = self.client.post(f"/admin/users/{self.target_id}/adjust-credits",
+                             json={"delta": 10, "reason": "goodwill"})
         self.assertEqual(r.status_code, 200)
         db = self.Session()
         try:
@@ -502,8 +502,8 @@ class AdminAuditTest(unittest.TestCase):
 
     def test_actions_endpoint_lists_audit(self):
         self._as(self.admin_id, is_admin=True)
-        self.client.post("/admin/add-credits",
-                         json={"user_id": self.target_id, "credits": 5, "reason": "r"})
+        self.client.post(f"/admin/users/{self.target_id}/adjust-credits",
+                         json={"delta": 5, "reason": "why"})
         r = self.client.get("/admin/actions")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(any(a["action"] == "add_credits" for a in r.json()))

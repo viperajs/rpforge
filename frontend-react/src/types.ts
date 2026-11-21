@@ -108,6 +108,35 @@ export interface AdminLinkedAccounts {
   truncated: boolean;
 }
 
+/** One admin credit adjustment (backend main._credit_adjustment). `delta` is
+ * what the balance moved by — less than asked when the floor at 0 cut a
+ * removal, and then `reason` starts with what was asked. */
+export interface AdminCreditAdjustment {
+  id: number;
+  delta: number;
+  reason: string | null;
+  admin_id: number;
+  admin_email: string | null;   // null once that admin's account is gone
+  created_at: string | null;
+}
+
+/** GET /admin/users/{id}/credit-adjustments: the newest 20. */
+export interface AdminCreditAdjustments {
+  user_id: number;
+  credits: number;
+  adjustments: AdminCreditAdjustment[];
+}
+
+/** POST /admin/users/{id}/adjust-credits. */
+export interface AdminCreditAdjustResult {
+  ok: true;
+  user_id: number;
+  delta: number;       // applied
+  requested: number;   // asked
+  credits: number;     // the balance after it
+  adjustment: AdminCreditAdjustment;
+}
+
 export interface EngagementPeriod {
   key: string;
   label: string;

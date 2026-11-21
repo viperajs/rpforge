@@ -1044,7 +1044,7 @@ class RemoveBonusTest(_AdminApi):
         """The balance can't tell the bonus from an admin's grant: an account an
         admin gave credits to is corrected with a credit correction instead."""
         uid = self._rewarded()
-        res = self.client.post("/admin/add-credits", json={"user_id": uid, "credits": 3, "reason": "goodwill"},
+        res = self.client.post(f"/admin/users/{uid}/adjust-credits", json={"delta": 3, "reason": "goodwill"},
                                headers={"Authorization": f"Bearer {self.admin_token}"})
         self.assertEqual(res.status_code, 200, res.text)
         res = self.admin_post(f"/admin/users/{uid}/remove-bonus", {"reason": "farm"})

@@ -447,20 +447,21 @@ class ReauthTest(AdminTwoFactorTestCase):
         self.assertEqual(r.status_code, 200, r.text)
 
     def test_credit_grant_needs_a_fresh_code(self):
-        body = {"user_id": self.user.id, "credits": 5, "reason": "refund for #12"}
-        r = self.client.post("/admin/add-credits", json=body, headers=self.h())
+        url, body = f"/admin/users/{self.user.id}/adjust-credits", {"delta": 5, "reason": "refund for #12"}
+        r = self.client.post(url, json=body, headers=self.h())
         self.assertEqual(r.status_code, 401)
         self.assertEqual(r.json()["detail"]["error"], "reauth_required")
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 0)
         self.reauth()
-        self.assertEqual(self.client.post("/admin/add-credits", json=body, headers=self.h()).status_code, 200)
+        self.assertEqual(self.client.post(url, json=body, headers=self.h()).status_code, 200)
 
     def test_window_closes_again(self):
         self.reauth()
         self.advance(sec.REAUTH_MINUTES * 60 + 1)
         self.client.get("/admin/users", headers=self.h())
-        r = self.client.post("/admin/add-credits", json={"user_id": self.user.id, "credits": 1}, headers=self.h())
+        r = self.client.post(f"/admin/users/{self.user.id}/adjust-credits", json={"delta": 1, "reason": "test"},
+                             headers=self.h())
         self.assertEqual(r.status_code, 401)
 
     def test_every_sensitive_action_asks(self):
@@ -489,7 +490,7 @@ class AuditTest(AdminTwoFactorTestCase):
         secret, token, _ = self.enroll()
         self.client.post("/admin/2fa/reauth", json={"code": self.code(secret, 1)}, headers=self.auth(self.admin, token))
         self.advance(30)
-        self.client.post("/admin/add-credits", json={"user_id": self.user.id, "credits": 3, "reason": "goodwill"},
+        self.client.post(f"/admin/users/{self.user.id}/adjust-credits", json={"delta": 3, "reason": "goodwill"},
                          headers=self.auth(self.admin, token))
         row = self.actions("add_credits")[-1]
         self.assertEqual((row.actor_id, row.target_user_id, row.amount, row.reason), (self.admin.id, self.user.id, 3, "goodwill"))
