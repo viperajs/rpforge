@@ -100,7 +100,7 @@ import resend_contacts
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 import email_sender
 from model_tiers import (
-    TIERS, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
+    TIERS, resolve_tier, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
 )
@@ -2216,7 +2216,10 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                              image_count=image_count, stop_reason=spend.stop_reason(), failure=_failure_record(e))
             reconciled = True
             message = f"{_failure(e)} No credit was charged."
-            send(_sse({"type": "error", "message": message, **_finish(None, message)}))
+            # The category (_failure_record's): the page shows a cut-off's
+            # advice above the composer too (lib/sizeWarning.ts).
+            category = _failure_record(e).split(":", 1)[0]
+            send(_sse({"type": "error", "message": message, "category": category, **_finish(None, message)}))
         except asyncio.CancelledError as e:
             # The client left before the commit point (the relay below cancels
             # this task), or the server is stopping — reconciled just below.
@@ -3369,20 +3372,20 @@ def _plan_words(msgs) -> Optional[str]:
     own lines are one resource's details (build_size), so its size is read from
     what was asked. None after a revision (the advice is to ask the planner for
     a smaller first version: the revised plan is the user's choice) and for a
-    plan the user wrote or edited."""
-    plan_at = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].kind == "plan"), None)
-    if plan_at is None or msgs[plan_at].role != "assistant":
-        return None
-    since = max((i for i, m in enumerate(msgs) if m.role == "assistant" and m.kind == "build"), default=-1) + 1
-    requests = chat_store.plan_requests(msgs[since:])
-    return requests[0] if len(requests) == 1 else None
+    plan the user wrote or edited. (chat_store.plan_words, which
+    tools/cut_off_report.py reads too.)"""
+    return chat_store.plan_words(msgs)
 
 
-def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, from_plan: bool = False) -> dict:
+def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, from_plan: bool = False,
+                      can_confirm: bool = True, cut_off: bool = False) -> dict:
     """The 409 a build too big for one generation gets, before any hold
-    (build_size.check_turn). The page offers "Build anyway" (confirm_large),
-    and the larger tier when one fits. `from_plan`: a Generate from the
-    planner's plan, measured by the idea it was written from."""
+    (build_size.check_turn). The page offers "Build anyway" (confirm_large)
+    only when `can_confirm` — never when no larger tier fits (RPForge 2.0
+    writes the most) nor for CUT_OFF_HOURS after a build of the account was
+    cut off (`cut_off`) — and the larger tier when one fits. `from_plan`: a
+    Generate from the planner's plan, measured by the idea it was written
+    from."""
     label = TIERS[tier]["label"]
     if update:
         what = (f"This change, with the whole script written again as every update does, is probably more than "
@@ -3398,12 +3401,86 @@ def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, fro
         advice = "Describe a smaller first version, then add the rest as changes"
     if size.bigger_tier:
         advice += f", or pick {TIERS[size.bigger_tier]['label']}"
+    hours = abuse_config.CUT_OFF_HOURS.value
+    why_not = (f" A build of yours was cut off in the last {hours} hour{'s' if hours != 1 else ''}, so Build "
+               f"anyway is off for now." if cut_off else "")
     return {
         "error": "too_large_to_build",
         "message": (f"{what} It would most likely be cut off before it finished, and nothing would be built. "
-                    f"{advice}. Nothing was charged."),
+                    f"{advice}.{why_not} Nothing was charged."),
         "units": size.units, "capacity": size.capacity, "needed_tokens": size.needed,
-        "budget_tokens": size.budget, "bigger_tier": size.bigger_tier,
+        "budget_tokens": size.budget, "bigger_tier": size.bigger_tier, "can_confirm": can_confirm,
+    }
+
+
+def _build_gate(msgs: list, req: ChatSendRequest) -> str:
+    """How this build reaches the size gate (chat_store.GATE_*): recorded in
+    its input_params for tools/cut_off_report.py, and the kind of spec a
+    cut-off is compared with (build_size.repeats: words with words)."""
+    if (req.plan or "").strip():
+        return chat_store.GATE_EDITED_PLAN
+    if (req.text or "").strip():
+        return chat_store.GATE_PLAN_OFF
+    return chat_store.plan_gate(msgs) or chat_store.GATE_PLAN_OFF
+
+
+# The cut-off builds read per build: the newest, a bound on the work per request.
+_CUT_OFFS_READ = 50
+
+
+def _cut_offs(db: Session, user_id: int) -> "list[build_size.CutOff]":
+    """This account's builds cut off at their tier's output budget (failure
+    "truncated: …"), newest first, in any conversation — what a new build is
+    compared with (build_size.repeated_cut_off, largest_tried)."""
+    rows = (db.query(Generation.id, Generation.created_at, Generation.model, Generation.input_params)
+            .filter(Generation.user_id == user_id, Generation.type == "script",
+                    Generation.output.is_(None), Generation.failure.like("truncated:%"))
+            .order_by(Generation.created_at.desc(), Generation.id.desc())
+            .limit(_CUT_OFFS_READ).all())
+    out = []
+    for r in rows:
+        params = _json_dict(r.input_params)
+        text = params.get("description") if isinstance(params.get("description"), str) else ""
+        gate = params.get("gate")
+        tier = tier_for_model(r.model) or resolve_tier(params.get("model") if isinstance(params.get("model"), str)
+                                                       else None)
+        out.append(build_size.CutOff(r.id, r.created_at or datetime.min, tier, text,
+                                     build_size.requirement_units(text),
+                                     None if gate is None else gate == chat_store.GATE_PLAN_OFF))
+    return out
+
+
+def _ago(delta: timedelta) -> str:
+    minutes = int(max(0.0, delta.total_seconds()) // 60)
+    if minutes < 1:
+        return "less than a minute ago"
+    if minutes == 1:
+        return "a minute ago"
+    if minutes < 120:
+        return f"{minutes} minutes ago"
+    return f"about {round(minutes / 60)} hours ago"
+
+
+def _cut_off_detail(cut: "build_size.CutOff", tier: str, now: datetime, update: bool,
+                    larger: Optional[str]) -> dict:
+    """The 409 a build gets, before any hold, when it asks for about as much as
+    a build of the account that was cut off in the last CUT_OFF_HOURS, on a
+    tier that writes no more (build_size.repeated_cut_off). Nothing passes it,
+    "Build anyway" included. `larger`: a tier that writes more than every one
+    that cut this spec off, if there is one."""
+    cut_label, label = TIERS[cut.tier]["label"], TIERS[tier]["label"]
+    where = f"on {cut_label}" if cut.tier == tier else f"on {cut_label}, and {label} writes less"
+    advice = ("Ask for a smaller change" if update
+              else "Ask the planner for a smaller first version (free), then add the rest as changes")
+    if larger:
+        advice += f", or pick {TIERS[larger]['label']}, which writes more"
+    return {
+        "error": "cut_off_before",
+        "message": (f"A request this size was cut off {_ago(now - cut.at)} {where}: it would be cut off again, "
+                    f"and nothing would be built. {advice}. Nothing was charged."),
+        "cut_off_generation_id": cut.generation_id, "cut_off_tier": cut.tier,
+        "minutes_ago": int(max(0.0, (now - cut.at).total_seconds()) // 60),
+        "bigger_tier": larger, "can_confirm": False,
     }
 
 
@@ -3467,14 +3544,41 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     text = (req.text or "").strip()
     edited = (req.plan or "").strip()
     words = None if edited else (text or _plan_words(msgs))
-    if words and not req.confirm_large:
+    # A build cut off at its tier's output budget is never charged, but its
+    # whole budget is paid (about €2.25 on RPForge 2.0), and one account had
+    # three in 31 minutes for one script (2026-11-21). For CUT_OFF_HOURS after
+    # one, a build asking for about as much again — its spec against the
+    # cut-off spec, in any conversation — on a tier that writes no more is
+    # refused, "Build anyway" or not, and nothing of this size can be sent
+    # anyway. Admins are exempt, as from the abuse guard. No model is called.
+    gate = _build_gate(msgs, req)
+    cut_offs = [] if user.is_admin else _cut_offs(db, user.id)
+    now = abuse_guard.utcnow()
+    recent = [c for c in cut_offs if now - c.at < timedelta(hours=abuse_config.CUT_OFF_HOURS.value)]
+    request = build_size.build_request(plan, words=gate == chat_store.GATE_PLAN_OFF, word_text=words)
+    tried = build_size.largest_tried(request, cut_offs)
+    repeat = build_size.repeated_cut_off(request, tier, recent)
+    if repeat:
+        logger.info("chat.build cut_off_before conv=%s tier=%s units=%s cut_off=#%s tier=%s units=%s",
+                    conv.id, tier, request.units, repeat.generation_id, repeat.tier, repeat.units)
+        raise HTTPException(status_code=409, detail=_cut_off_detail(
+            repeat, tier, now, update=bool(prior), larger=build_size.larger_tier(tried)))
+    confirmed = False
+    if words:
         existing = edit_budget(prior, model)[0] if prior else 0
         size = build_size.check_turn(words, tier, existing)
         if not size.fits:
-            logger.info("chat.build too_large conv=%s tier=%s units=%s needed=%s budget=%s plan=%s",
-                        conv.id, tier, size.units, size.needed, size.budget, not text)
-            raise HTTPException(status_code=409, detail=_too_large_detail(size, tier, update=bool(existing),
-                                                                          from_plan=not text))
+            can_confirm = size.bigger_tier is not None and not recent
+            if not (req.confirm_large and can_confirm):
+                logger.info("chat.build too_large conv=%s tier=%s units=%s needed=%s budget=%s plan=%s "
+                            "can_confirm=%s", conv.id, tier, size.units, size.needed, size.budget, not text,
+                            can_confirm)
+                raise HTTPException(status_code=409, detail=_too_large_detail(
+                    size, tier, update=bool(existing), from_plan=not text, can_confirm=can_confirm,
+                    cut_off=bool(recent)))
+            confirmed = True
+            logger.info("chat.build build_anyway conv=%s tier=%s units=%s needed=%s budget=%s",
+                        conv.id, tier, size.units, size.needed, size.budget)
     if adm is not None:
         adm.admit("chat:build", "paid")
     new_images = _claim_turn_images(db, user, conv, new_images)
@@ -3509,6 +3613,10 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             own_words = f"{own_words}\n{resource_blocks(latest)}"
         extra = {"images": _image_payload(images), "own_words": own_words,
                  "plan_edits": _plan_edits(thread)} if images else {}
+        if tried and TIERS[tried]["max_tokens"] > TIERS[tier]["max_tokens"]:
+            # A larger tier already cut this spec off: a cut-off here names none
+            # it already tried (too_big_to_write).
+            extra["tried_tier"] = tried
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if prior:
             events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
@@ -3516,7 +3624,9 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             events = stream_generate_script(plan, req.framework, "", model=model, **extra)
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
                         "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan,
-                        "images": len(images)}
+                        "images": len(images), "gate": gate}
+        if confirmed:
+            input_params["confirm_large"] = True  # sent past the size gate with "Build anyway"
         run_db = _stream_session(db)
         on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                                 _chat_on_finish(run_db, user.id, pending_id, "build"),
@@ -7145,6 +7255,8 @@ async def admin_generations(
             "status": "failed" if r.failed else "ok",
             "failure": r.failure if r.failed else None,
             "retried": bool(r.retried) and not r.failed,
+            # Sent past the size gate with "Build anyway" (main._chat_build).
+            "confirm_large": params.get("confirm_large") is True,
             "credits_charged": r.credits_charged or 0,
             "api_cost_eur": round(usage_cost_usd(r.model, _json_dict(r.token_usage) or None)
                                   * admin_metrics.USD_TO_EUR, 4),

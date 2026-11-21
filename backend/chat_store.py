@@ -244,6 +244,42 @@ def plan_requests(msgs) -> "list[str]":
             if i and m.kind == "plan" and msgs[i - 1].role == "user" and msgs[i - 1].kind == "text"]
 
 
+# How a build reached the size gate (main._build_gate, stored as the
+# generation's input_params["gate"]; tools/cut_off_report.py reads it).
+GATE_PLAN_OFF = "plan_off"          # Plan off: a description or a change, measured by its words
+GATE_PLANNER_PLAN = "planner_plan"  # the planner's plan for one request, measured by that request
+GATE_REVISED_PLAN = "revised_plan"  # a plan the planner revised: not measured (the user's choice)
+GATE_EDITED_PLAN = "edited_plan"    # a plan the user wrote or edited: not measured
+
+
+def plan_words(msgs) -> Optional[str]:
+    """The one request (an idea, or a change after a build) the thread's
+    latest plan was written from, when the planner wrote it — what the size
+    gate measures for a Generate of it (main._plan_words). None after a
+    revision and for a plan the user wrote or edited."""
+    plan_at = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].kind == "plan"), None)
+    if plan_at is None or msgs[plan_at].role != "assistant":
+        return None
+    since = max((i for i, m in enumerate(msgs) if m.role == "assistant" and m.kind == "build"), default=-1) + 1
+    requests = plan_requests(msgs[since:])
+    return requests[0] if len(requests) == 1 else None
+
+
+def plan_gate(msgs) -> Optional[str]:
+    """How a build of the thread's latest plan (a Generate with neither text
+    nor an edit) reaches the size gate: the same reading main._plan_words
+    makes. A plan the user recorded is their Plan-off spec when their text
+    comes right before it, else an edit. None with no plan in the thread."""
+    at = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].kind == "plan"), None)
+    if at is None:
+        return None
+    if msgs[at].role != "assistant":
+        before = msgs[at - 1] if at else None
+        plan_off = before is not None and before.role == "user" and before.kind == "text"
+        return GATE_PLAN_OFF if plan_off else GATE_EDITED_PLAN
+    return GATE_PLANNER_PLAN if plan_words(msgs) is not None else GATE_REVISED_PLAN
+
+
 def plan_framework(plan: str) -> Optional[str]:
     """The framework a plan's text commits to — the same detection
     _build_user_prompt applies to it, so this is what a build of the plan

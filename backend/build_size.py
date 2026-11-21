@@ -33,12 +33,21 @@ re-emit estimate comes on top of the change; a fresh build from the plan (asked
 for, or replacing an update too big to re-emit) writes the tier's own version
 of it, and only the words count.
 
+A build that is cut off anyway is remembered (2026-11-21, `repeats`): one
+account had RPForge 2.0, then Standard, then RPForge 2.0 again in a new chat cut
+the same tournament system off within 31 minutes — €4.79 of API spend, nothing
+charged. main._chat_build reads the account's cut-off builds and refuses one
+that asks for about as much again (`repeated_cut_off`) on a tier that writes no
+more (409 `cut_off_before`), and too_big_to_write names a larger tier only past
+the largest one already cut it off (`largest_tried`).
+
 Pure: no I/O, no model calls.
 """
 from __future__ import annotations
 
 import re
-from typing import NamedTuple, Optional
+from datetime import datetime
+from typing import Iterable, NamedTuple, Optional
 
 from model_tiers import TIERS, resolve_tier
 
@@ -138,3 +147,80 @@ def check_turn(text: str, tier: Optional[str], existing_tokens: int = 0) -> Size
     if needed > budget:
         bigger = next((k for k in _larger_tiers(key) if needed <= code_budget(k)), None)
     return SizeCheck(units, needed, budget, capacity_units(key), bigger)
+
+
+# ── A cut-off, remembered (2026-11-21) ───────────────────────────────────────
+
+# A build repeats a cut-off one when its spec asks for more than this share of
+# the cut-off spec's things (the owner's rule): a reworded copy is caught, a
+# script half the size is another script.
+REPEAT_SHARE = 0.6
+# Under this many things a spec's size says nothing: one sentence is one thing
+# however much it asks for ("A complete server economy"). Such a cut-off is
+# repeated only by a spec that holds its text — else every script after it,
+# a /carry command included, would be a repeat.
+REPEAT_MIN_UNITS = 10
+
+
+class BuildRequest(NamedTuple):
+    """What a build asks for, as a cut-off is compared with it."""
+    text: str                   # the spec it is built from
+    units: int                  # requirement_units(text)
+    words: bool                 # the spec is the user's own words (Plan off), not a plan
+    word_units: Optional[int]   # a plan's: the one request it was written from; None after a revision or an edit
+    norm: str                   # the spec in lower case with its spacing folded, for the text check
+
+
+class CutOff(NamedTuple):
+    """A build that reached its tier's output budget."""
+    generation_id: int
+    at: datetime
+    tier: str
+    text: str                   # its spec (the generation's input `description`)
+    units: int
+    words: Optional[bool]       # its spec was the user's words; None on a row from before 2026-11-21
+
+
+def _norm(text: str) -> str:
+    return " ".join((text or "").lower().split())
+
+
+def build_request(spec: str, words: bool, word_text: Optional[str] = None) -> BuildRequest:
+    return BuildRequest(spec or "", requirement_units(spec), words,
+                        requirement_units(word_text) if word_text and not words else None, _norm(spec))
+
+
+def repeats(new: BuildRequest, cut: CutOff) -> bool:
+    """Whether `new` asks for about as much as `cut` did. A spec that holds
+    the whole cut-off spec does (a change appended to it, the same plan on
+    another tier). Otherwise more than REPEAT_SHARE of its things — words
+    measured against words and a plan against a plan: a plan's lines are one
+    resource's details and count several times the things of the words it
+    was written from (a two-item shop's plan counted 87), so a plan built
+    after cut-off words is measured by the request it was written from, and
+    not at all after a revision — the planner's smaller first version, which
+    the refusal sends the user to, is theirs to build."""
+    cut_text = _norm(cut.text)
+    if cut_text and cut_text in new.norm:
+        return True
+    if cut.units < REPEAT_MIN_UNITS:
+        return False
+    measure = new.word_units if cut.words and not new.words else new.units
+    return measure is not None and measure > REPEAT_SHARE * cut.units
+
+
+def _writes(tier: str) -> int:
+    return TIERS[resolve_tier(tier)]["max_tokens"]
+
+
+def repeated_cut_off(new: BuildRequest, tier: str, cut_offs: "Iterable[CutOff]") -> Optional[CutOff]:
+    """The first of `cut_offs` (newest first) that `new` repeats on a tier
+    writing no more than the one that cut it off — RPForge 2.0 and then
+    Standard can never fit. None when `tier` writes more than each."""
+    own = _writes(tier)
+    return next((c for c in cut_offs if own <= _writes(c.tier) and repeats(new, c)), None)
+
+
+def largest_tried(new: BuildRequest, cut_offs: "Iterable[CutOff]") -> Optional[str]:
+    """The tier writing the most among the cut-offs `new` repeats, if any."""
+    return max((c.tier for c in cut_offs if repeats(new, c)), key=_writes, default=None)

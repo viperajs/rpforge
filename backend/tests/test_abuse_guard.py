@@ -140,6 +140,12 @@ async def build_fail(description, framework, features="", model=None, **kw):
                                            usage={"output_tokens": 2000}, model=model)
 
 
+async def build_invalid(description, framework, features="", model=None, **kw):
+    yield "chunk", "=== fxmanifest.lua ===\n"
+    raise ai_generator.UnusableOutputError("the generated code failed validation — client.lua: use X",
+                                           usage={"output_tokens": 2000}, model=model)
+
+
 async def convert_ok(code, src, dst, model=None, note=""):
     yield "committed", None
     yield "done", {**_result(model), "from_framework": src, "to_framework": dst}
@@ -1111,10 +1117,18 @@ class LegacyRetiredTest(GuardBase):
 class FailedBuildsNoStrikeTest(GuardBase):
     def test_a_paying_user_whose_builds_fail_gets_no_strike(self):
         pay(self.db, self.uid)
-        self.models["stream_generate_script"].side_effect = build_fail
+        self.models["stream_generate_script"].side_effect = build_invalid
         for _ in range(8):
             r = self.build()
             self.assertEqual(parse_sse(r.text)[-1]["type"], "error")
+        # A cut-off is remembered (2026-11-21): the same build again is refused
+        # before any hold (409 cut_off_before) — never a strike either.
+        self.models["stream_generate_script"].side_effect = build_fail
+        self.assertEqual(parse_sse(self.build("a bank with three vaults").text)[-1]["type"], "error")
+        for _ in range(7):
+            r = self.build("a bank with three vaults")
+            self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "cut_off_before"))
+        self.assertEqual(self.models["stream_generate_script"].call_count, 9)
         self.assertEqual(self.strikes(), [])
         self.assertEqual(self.blocks(), [])
         self.assertEqual(self.credits(), 50)

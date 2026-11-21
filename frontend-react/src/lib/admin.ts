@@ -226,6 +226,8 @@ export interface AdminGenerationRow {
   /** Why a failed one delivered nothing ("<category>: <reason>"); null otherwise. */
   failure: string | null;
   retried: boolean;
+  /** Sent past the size gate with "Build anyway" (input_params.confirm_large). */
+  confirm_large: boolean;
   credits_charged: number;
   api_cost_eur: number;
   conversation_id: number | null;

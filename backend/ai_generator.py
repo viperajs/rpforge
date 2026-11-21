@@ -1491,31 +1491,46 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
     return reasons
 
 
-def too_big_to_write(model: str, update: bool = False) -> str:
+def too_big_to_write(model: str, update: bool = False, tried_tier: Optional[str] = None) -> str:
     """Why a build cut off at its output budget delivered nothing, and what to
     do instead. A first build gets the plan step's advice; an update writes the
     whole resource again, so a smaller change is what fits. A larger tier, when
-    there is one, writes more (build_size.larger_tier)."""
+    there is one, writes more (build_size.larger_tier) — but only one larger
+    than every tier that already cut this spec off: `tried_tier`, the largest
+    (main._chat_build, build_size.largest_tried). On RPForge 2.0, or once it
+    cut the spec off, no model writes it in one generation (2026-11-21: one
+    account was sent from RPForge 2.0 to Standard and back by this advice)."""
     if update:
-        text = ("the script is too big to write again in one go — an update writes every file anew, and the "
-                "model reached its output limit before it finished. Ask for a smaller change")
+        what = ("the script is too big to write again in one go — an update writes every file anew, and the "
+                "model reached its output limit before it finished")
+        advice = "Ask for a smaller change"
     else:
-        text = ("this script is too big to write in one go — the model reached its output limit before it "
-                "finished. Describe a smaller first version, then add the rest as changes")
-    larger = build_size.larger_tier(tier_for_model(model))
-    return f"{text}, or pick {TIERS[larger]['label']}, which writes more" if larger else text
+        what = "this script is too big to write in one go — the model reached its output limit before it finished"
+        advice = "Describe a smaller first version, then add the rest as changes"
+    tier = tier_for_model(model)
+    top = tier
+    if tried_tier in TIERS and (tier is None or TIERS[tried_tier]["max_tokens"] > TIERS[tier]["max_tokens"]):
+        top = tried_tier
+    larger = build_size.larger_tier(top)
+    if larger:
+        return f"{what}. {advice}, or pick {TIERS[larger]['label']}, which writes more"
+    label = TIERS[top]["label"]
+    why = (f"{label} writes the most" if top == tier
+           else f"a request this size was cut off on {label} too, and it writes the most")
+    return f"{what}. No model writes this in one generation: {why}. {advice}"
 
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
                          resolved_framework: str, description: str, model: str, screenshot: bool = False,
                          own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                         update: bool = False) -> dict:
+                         update: bool = False, tried_tier: Optional[str] = None) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them. `update`: an "Update script" (stream_edit_script),
-    for what a cut-off one tells the user."""
+    for what a cut-off one tells the user; `tried_tier`, the largest tier that
+    already cut this spec off (too_big_to_write)."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
                                         description=description, screenshot=screenshot, own_words=own_words,
                                         plan_edits=plan_edits)
@@ -1525,8 +1540,8 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     # made — a client asking RPForge 2.0 for a 200-feature HUD learned nothing
     # about what to do next.
     if checked["truncated"]:
-        raise UnusableOutputError(too_big_to_write(model, update), usage=checked["usage"], model=model,
-                                  category="truncated")
+        raise UnusableOutputError(too_big_to_write(model, update, tried_tier), usage=checked["usage"],
+                                  model=model, category="truncated")
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
             "the model did not return a usable resource (missing fxmanifest.lua "
@@ -1568,7 +1583,8 @@ async def generate_script(description: str, framework: str, features: str = "",
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
-                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False):
+                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False,
+                         tried_tier: Optional[str] = None):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -1582,6 +1598,8 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
                 yield kind, payload
         yield "committed", None
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
+        if tried_tier:
+            extra["tried_tier"] = tried_tier
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
                                       update=update, **extra)
         yield "done", result
@@ -1589,7 +1607,8 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                                 own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
+                                 own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
+                                 tried_tier: Optional[str] = None):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -1604,13 +1623,15 @@ async def stream_generate_script(description: str, framework: str, features: str
     image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
     `own_words`: what the user wrote in the thread, `plan_edits`: the plans
     they sent with the plan each replaced — names they wrote are theirs, not
-    copied from a screenshot (copied_screenshot_names)."""
+    copied from a screenshot (copied_screenshot_names). `tried_tier`: the
+    largest tier that already cut this spec off, for what a cut-off says
+    (too_big_to_write)."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images), own_words=own_words,
-                                      plan_edits=plan_edits):
+                                      plan_edits=plan_edits, tried_tier=tried_tier):
         yield event
 
 
@@ -1666,7 +1687,8 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
+                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
+                             tried_tier: Optional[str] = None):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
@@ -1680,7 +1702,8 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
-                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True):
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True,
+                                      tried_tier=tried_tier):
         yield event
 
 

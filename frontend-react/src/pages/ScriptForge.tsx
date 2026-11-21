@@ -25,7 +25,10 @@ import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
-import { sizeWarningFrom, sizeWarningShown, type SizeWarning } from '../lib/sizeWarning';
+import {
+  cutOffAdviceFrom, cutOffAdviceFromTurn, cutOffAdviceShown, sizeWarningFrom, sizeWarningShown, smallerPlanText,
+  type CutOffAdvice, type SizeWarning,
+} from '../lib/sizeWarning';
 import {
   NO_GUARD, guardFor, guardRefusal, nextGuardEnd, pauseText, withRefusal, type GuardState,
 } from '../lib/limits';
@@ -111,6 +114,10 @@ export default function ScriptForge() {
   // A Plan-off message too big for one generation on its tier: why, right
   // above the composer, with "Build anyway" (lib/sizeWarning).
   const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
+  // A build cut off at its tier's output budget, or refused as a repeat of one
+  // (cut_off_before): the advice above the composer, with "Plan a smaller first
+  // version" (lib/sizeWarning).
+  const [cutOff, setCutOff] = useState<CutOffAdvice | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   // The abuse guard's pauses (a 429, until its Retry-After) and blocks (a 403),
   // one for plans and one for paid runs (lib/limits.ts): what a refusal stops
@@ -233,6 +240,7 @@ export default function ScriptForge() {
     setActive(id);
     setMessages([]);
     setText('');
+    setCutOff(null);
     setComposerKey((k) => k + 1);
     setLoadingThread(true);
     try {
@@ -255,6 +263,7 @@ export default function ScriptForge() {
     setMessages([]);
     setLoadingThread(false);
     setText('');
+    setCutOff(null);
     setMode(nextMode);
     setComposerKey((k) => k + 1);
     setSidebarOpen(false);
@@ -288,6 +297,7 @@ export default function ScriptForge() {
     if (inFlight.current) return false;
     inFlight.current = true;
     setSizeWarning(null);
+    setCutOff(null);
     trackEvent('action', label);
     resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
@@ -332,6 +342,9 @@ export default function ScriptForge() {
       }
       else if (evt?.type === 'error') {
         trackEvent('error', failureLog(label, body.action, typeof evt.message === 'string' ? evt.message : 'error'));
+        // Cut off at the tier's output budget: the way out, above the composer too.
+        const advice = cutOffAdviceFromTurn(evt, body.action);
+        if (advice) setCutOff(advice);
       }
       else {
         lost = true;
@@ -344,11 +357,16 @@ export default function ScriptForge() {
       if (guardSaid) { setGuard((g) => withRefusal(g, guardSaid)); setGuardClock(Date.now()); }
       // Too big for one generation on this tier: said above the composer, which
       // has the message back, rather than in the thread.
-      const size = e instanceof ApiError && e.status === 409 && body.action === 'build'
-        ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
+      const refusedBuild = e instanceof ApiError && e.status === 409 && body.action === 'build';
+      const size = refusedBuild ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
+      // A repeat of a build that was cut off: said above the composer too.
+      const repeat = refusedBuild ? cutOffAdviceFrom(detail) : null;
       if (size) {
         trackEvent('action', `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
         setSizeWarning(size);
+      } else if (repeat) {
+        trackEvent('action', `${label}: refused, cut off before`);
+        setCutOff(repeat);
       } else if (e instanceof ApiError && e.status === 402) {
         trackEvent('action', `${label}: showed credit packs`);
         // The server's verdict: `trial_standard_only` when the tier can't take the trial.
@@ -438,6 +456,15 @@ export default function ScriptForge() {
     confirmLarge.current = false;  // the composer had nothing to send
   }
 
+  // "Plan a smaller first version": Plan on, and the composer asks for it
+  // (with a refused message, which the composer holds again, under it).
+  function planSmaller() {
+    trackEvent('action', 'Cut off: plan a smaller first version');
+    setPlanOn(true);
+    setText(smallerPlanText(text));
+    setCutOff(null);
+  }
+
   function fix(turn: FixTurn): Promise<boolean> {
     const { source } = turn;
     const userMessage: ChatMessage = {
@@ -472,11 +499,24 @@ export default function ScriptForge() {
     <div className="notice notice-warn" role="status">
       <Icon name="warning" />
       <span>
-        {sizeWarning.message}{' '}
-        <button type="button" className="link" onClick={buildAnyway}>Build anyway</button>
-        {biggerTier && tiers?.[biggerTier] && (
-          <>{' · '}<button type="button" className="link" onClick={() => setTier(biggerTier as Tier)}>Use {tiers[biggerTier].label}</button></>
+        {sizeWarning.message}
+        {/* Only where the server takes it (can_confirm): never on the largest
+            tier, when no tier fits, or for a day after a cut-off. */}
+        {sizeWarning.canConfirm && (
+          <>{' '}<button type="button" className="link" onClick={buildAnyway}>Build anyway</button></>
         )}
+        {biggerTier && tiers?.[biggerTier] && (
+          <>{sizeWarning.canConfirm ? ' · ' : ' '}<button type="button" className="link" onClick={() => setTier(biggerTier as Tier)}>Use {tiers[biggerTier].label}</button></>
+        )}
+      </span>
+    </div>
+  ) : null;
+  const cutOffNote = cutOffAdviceShown(cutOff, { mode }) ? (
+    <div className="notice notice-warn" role="status">
+      <Icon name="warning" />
+      <span>
+        {cutOff.message}{' '}
+        <button type="button" className="link" onClick={planSmaller}>Plan a smaller first version</button>
       </span>
     </div>
   ) : null;
@@ -661,6 +701,7 @@ export default function ScriptForge() {
                 the fold, and only a grey button showed. */}
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
+            {cutOffNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{cutOffNote}</div>}
             {guardNote && !busy && <div className="mx-auto mb-2 max-w-[800px]">{guardNote}</div>}
             <Composer
               ref={composerRef}
