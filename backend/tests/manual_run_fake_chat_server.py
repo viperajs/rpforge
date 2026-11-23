@@ -237,7 +237,9 @@ CUT_OFF = os.getenv("FAKE_VARIANT") == "cut_off"
 async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, tried_tier=None,
                       anyway=False):
     words = sum(len(c.split(" ")) for _, c in FILES)
-    delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
+    # A resource from FAKE_NUI_DIR (hud2 is ~30 000 words) is written at once
+    # unless FAKE_BUILD_SECONDS asks for a pace.
+    delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else (0 if os.getenv("FAKE_NUI_DIR") else 0.02)
     if images:
         # A build sent screenshots lists the names it reads in them first.
         yield "chunk", f"SCREENSHOT NAMES: {'; '.join(SCREENSHOT_NAMES) or 'none'}\n\n"
