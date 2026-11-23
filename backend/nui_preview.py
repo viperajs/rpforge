@@ -55,7 +55,14 @@ _OPEN_FIELDS = frozenset({"show", "display", "visible", "open", "status", "state
 # A state message that sets the page up: played before the others.
 _CONFIGURE_RE = re.compile(r"config|setting|setup|init|locale|lang|layout|theme|pref|translat|strings|labels",
                            re.IGNORECASE)
-_NOTIFY_RE = re.compile(r"notif|toast|alert", re.IGNORECASE)
+_NOTIFY_WORDS = frozenset({"notify", "notification", "notifications", "notif", "toast", "alert", "alerts"})
+# A field that says the page (or a part of it) is shown: showPhone, isOpen, displayHud.
+_SHOWN_FIELD_RE = re.compile(r"^(?i:show|display|visible|open|is_?open|is_?visible|is_?shown|enabled?)(?:[A-Z_]\w*)?$")
+# A command, event or callback that closes something names no screen.
+_MODE_FIELD_RE = re.compile(r"^(?:mode|panel|view|tab|page|screen|section|menu|app)$", re.IGNORECASE)
+# A callback or event that only says the page is ready names no screen.
+_HANDSHAKE_WORDS = frozenset({"ui", "nui", "ready", "loaded", "init", "initialized", "mounted", "booted"})
+_CLOSING_WORDS = frozenset({"close", "hide", "exit", "remove", "delete", "cancel", "disconnect", "stop", "end", "quit"})
 _SCREEN_VERBS = frozenset({"open", "show", "display", "toggle", "start", "enable", "init", "setup", "launch",
                            "enter", "set", "send", "update", "refresh", "load"})
 
@@ -253,10 +260,24 @@ def _leaves(value, budget=None) -> int:
 
 
 def _closes(m: _Message) -> bool:
+    """A closer: its value closes (`close`, `hideMenu`), or a field that says
+    the page is shown is literally false (`{ showPhone = false }`)."""
     if isinstance(m.value, str) and _CLOSE_VALUE_RE.search(m.value):
         return True
     sampled = set(m.first.sampled)
-    return any(v is False and k.lower() in _OPEN_FIELDS and k not in sampled for k, v in m.payload.items())
+    if any(v is False and k.lower() in _OPEN_FIELDS and k not in sampled for k, v in m.payload.items()):
+        return True
+    # No dispatch value, nothing but "shown" flags, all false: `{ showPhone = false }`.
+    # (A config's `showHealth = false` sits beside other fields and stays state.)
+    known = {k: v for k, v in m.payload.items() if k not in sampled}
+    return m.key is None and bool(known) and all(v is False and _SHOWN_FIELD_RE.match(k) for k, v in known.items())
+
+
+def _notifies(value) -> bool:
+    """A notification's message: notify, showNotification, PhoneNotification,
+    toast, AddPoliceAlert — never isMapNotifChecked."""
+    words = _words(value).lower().split() if isinstance(value, str) else []
+    return bool(words) and (words[-1] in _NOTIFY_WORDS or words[0] in _NOTIFY_WORDS)
 
 
 def _configures(m: _Message) -> bool:
@@ -278,14 +299,19 @@ def _configure_rank(m: _Message) -> int:
 
 
 def _words(text: str) -> str:
+    """Words in lower case — an acronym kept (openATM → open ATM, unless the
+    whole value shouts: OPEN_MENU → open menu)."""
     text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")
-    text = re.sub(r"[_\-.:/+]+", " ", text)
-    return " ".join(text.split()).lower()
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
+    words = re.sub(r"[_\-.:/+]+", " ", text).split()
+    if all(w.isupper() for w in words if w.isalpha()):
+        return " ".join(words).lower()
+    return " ".join(w if len(w) >= 2 and w.isupper() else w.lower() for w in words)
 
 
 def _without_verbs(words: str) -> str:
     parts = words.split()
-    while parts and parts[0] in _SCREEN_VERBS:
+    while parts and parts[0].lower() in _SCREEN_VERBS:
         parts.pop(0)
     while parts and parts[-1] in ("ui", "nui", "screen", "page", "panel"):
         parts.pop()
@@ -308,11 +334,20 @@ def _screen_label(run, opener: "Optional[_Message]") -> str:
             return _title(_words(frame.bound[p]))[:40]
     if params and _words(frame.bound[params[0]]):
         return _title(_words(frame.bound[params[0]]))[:40]
+    mode = _mode_word(opener)
+    if mode:
+        return mode
     kind, name = run.root
     if isinstance(name, str) and name.strip():
         if kind == "command":
             return "/" + name.strip().lstrip("/+")[:40]
+        if kind == "option":
+            # An interaction's own words: ox_target's "Buy coffee ($5)".
+            text = " ".join(name.split())
+            return _title(text)[:40] if text else _message_label(opener)
         words = _words(name.rsplit(":", 1)[-1])
+        if words.split()[:1] and words.split()[0].lower() in _CLOSING_WORDS | _HANDSHAKE_WORDS:
+            return _message_label(opener)
         if kind in ("event", "export") and _without_verbs(words):
             return _title(words)[:40]
         if kind == "nui" and _without_verbs(words):
@@ -320,9 +355,26 @@ def _screen_label(run, opener: "Optional[_Message]") -> str:
     return _message_label(opener)
 
 
+def _mode_word(m: "Optional[_Message]") -> Optional[str]:
+    """The word in the screen's message that picks what it shows (mode:
+    'butcher' → Butcher), when the Lua wrote it."""
+    if m is None:
+        return None
+    sampled = set(m.first.sampled)
+    for field, value in m.payload.items():
+        if field != m.key and field not in sampled and _MODE_FIELD_RE.match(field) and isinstance(value, str) \
+                and _words(value) and len(value) <= 40:
+            return _title(_words(value))[:40]
+    return None
+
+
+# A screen nothing names: its message has no words (`action = 'open'`).
+_UNNAMED = "Main screen"
+
+
 def _message_label(m: "Optional[_Message]") -> str:
     words = _without_verbs(_words(m.value)) if m is not None and isinstance(m.value, str) else ""
-    return _title(words)[:40] if words else "Main screen"
+    return _title(words)[:40] if words else _UNNAMED
 
 
 def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
@@ -365,13 +417,24 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
     groups: "dict[tuple, list[_Message]]" = {}
     for msg in by_text.values():
         groups.setdefault((msg.key, msg.value, tuple(sorted(msg.payload))), []).append(msg)
+
+    def modes(m: _Message) -> dict:
+        return {k: v for k, v in m.payload.items() if k != m.key and isinstance(v, str) and _MODE_FIELD_RE.match(k)
+                and k not in m.first.sampled}
+
+    def same_screen(a: _Message, b: _Message) -> bool:
+        """A different mode both know (rental / market) is another screen,
+        never a fuller copy; an unknown mode is covered by a known one."""
+        ma, mb = modes(a), modes(b)
+        return all(mb[k] == v for k, v in ma.items() if k in mb)
+
     kept: "list[_Message]" = []
     instead: "dict[int, _Message]" = {}
     for group in groups.values():
         alive = []
         for msg in group:
             better = next((o for o in group if o is not msg and o.known >= msg.known and o.leaves >= msg.leaves
-                           and (o.known > msg.known or o.leaves > msg.leaves)), None)
+                           and (o.known > msg.known or o.leaves > msg.leaves) and same_screen(msg, o)), None)
             if better is None:
                 alive.append(msg)
             else:
@@ -398,7 +461,7 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
     for msg in kept:
         if _closes(msg):
             msg.role = "close"
-        elif isinstance(msg.value, str) and _NOTIFY_RE.search(msg.value):
+        elif _notifies(msg.value):
             msg.role, msg.notification, msg.screen = "screen", True, "Notification"
         elif msg.focus and not msg.free:
             msg.role = "screen"
@@ -421,7 +484,7 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
 
     kept_ids = {id(x) for x in kept}
     screens: "list[dict]" = []
-    seen_lists = set()
+    seen_lists: "dict[tuple, dict]" = {}
     for run in program.screens:
         messages: "list[_Message]" = []
         for i in run.records:
@@ -431,13 +494,30 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
         screen_role = [x for x in messages if x.role == "screen"]
         if not screen_role:
             continue
-        fingerprint = tuple(id(x) for x in messages)
-        if fingerprint in seen_lists:
-            continue
-        seen_lists.add(fingerprint)
-        opener = next((live(of_record[i]) for i in run.openers if live(of_record[i]).role == "screen"),
-                      screen_role[0])
-        screens.append({"label": _screen_label(run, opener), "messages": messages, "position": opener.position})
+        openers_here: "list[_Message]" = []
+        for i in run.openers:
+            msg = live(of_record[i])
+            if msg.role == "screen" and msg not in openers_here:
+                openers_here.append(msg)
+        # One opener sent for each word its mode can be (butcher, license):
+        # a screen for each, with the rest of what the code sends.
+        variants = [o for o in openers_here if o.key and sum(1 for x in openers_here if x.key == o.key
+                                                               and x.value == o.value) > 1]
+        for opener in variants or [openers_here[0] if openers_here else screen_role[0]]:
+            listed = [x for x in messages if x is opener or x not in variants]
+            label = _screen_label(run, opener)
+            weak = label == _UNNAMED
+            fingerprint = tuple(id(x) for x in listed)
+            same = seen_lists.get(fingerprint)
+            if same is not None:
+                # One screen opened from two places (an interaction and a
+                # ready callback): named by the one that says what it is.
+                if same["weak"] and not weak:
+                    same["label"], same["weak"] = label, False
+                continue
+            screen = {"label": label, "weak": weak, "messages": listed, "position": opener.position}
+            seen_lists[fingerprint] = screen
+            screens.append(screen)
     notes = sorted((x for x in kept if x.notification), key=lambda x: x.position)
     if notes:
         # One notification of each shape, at most three at once.

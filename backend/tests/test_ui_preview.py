@@ -415,6 +415,45 @@ class UiMessagesCorpusTest(unittest.TestCase):
         self.assertEqual(len(r["screens"]), 1)
 
 
+BENCHMARK_RUNS = "benchmarks/results/2026-10-03-after-fixes/raw"
+
+
+def recorded(task, system):
+    """A resource the benchmark recorded (real model output), parsed as a
+    build's answer is."""
+    text = (REPO / BENCHMARK_RUNS / task / f"{system}.final.txt").read_text(encoding="utf-8")
+    return ai_generator.parse_script_output(text)[0]
+
+
+class UiMessagesBenchmarkTest(unittest.TestCase):
+    """Four builds the 2026-10-03 benchmark recorded: each screen named by the
+    player's words, every list the page loops over an array."""
+
+    def test_the_coffee_shops_open_on_their_order_screen(self):
+        r = nui_preview.ui_messages(recorded("esx-coffee-shop", "rpforge-2.0"))
+        self.assertEqual([s["label"] for s in r["screens"]], ["Order"])
+        self.assertEqual(screen(r, "Order")[0]["payload"]["title"], "Bean Machine")      # the Lua's own words
+        r = nui_preview.ui_messages(recorded("esx-coffee-shop", "rpforge-standard"))
+        self.assertEqual([s["label"] for s in r["screens"]], ["Buy coffee ($5)"])         # the target option's label
+
+    def test_the_fishing_job_has_a_screen_per_panel_and_its_market_is_a_list(self):
+        r = nui_preview.ui_messages(recorded("qb-fishing-job", "rpforge-2.0"))
+        self.assertEqual([s["label"] for s in r["screens"]], ["Rental", "Market"])
+        market = screen(r, "Market")[0]["payload"]["data"]["market"]
+        self.assertIsInstance(market, list)                     # the page tests Array.isArray(data.market)
+        self.assertEqual([row["label"] for row in market][:3], ["Mackerel", "Sea Bass", "Tuna"])
+        self.assertIn("rental", callback(r, "returnBoat"))
+
+    def test_the_hunting_job_is_configured_first_and_opens_its_two_counters(self):
+        r = nui_preview.ui_messages(recorded("qbx-hunting", "rpforge-2.0"))
+        self.assertEqual(r["events"][0]["value"], "config")
+        self.assertIsInstance(r["events"][0]["payload"]["config"]["items"], list)
+        self.assertEqual([s["label"] for s in r["screens"]], ["Butcher", "License"])
+        opened = screen(r, "Butcher")[0]["payload"]
+        self.assertGreaterEqual(opened["licenseRemainingMs"], 1000)          # milliseconds, never a license id
+        self.assertTrue(all(n == 3 for n in opened["counts"].values()))      # counts, keyed by item
+
+
 def mini(client, server=None, page_js="", css="", config="Config = { Title = 'Shop', Mode = 'a', Off = false }\n"):
     """A resource with a page, for one rule at a time."""
     manifest = ("fx_version 'cerulean'\ngame 'gta5'\nui_page 'html/index.html'\nshared_script 'config.lua'\n"
@@ -562,12 +601,116 @@ class UiMessageRulesTest(unittest.TestCase):
         self.assertEqual((p["payload"]["a"], p["payload"]["b"], p["payload"]["c"]), (True, True, False))
         self.assertIn("d", p["sample"])                    # unknown: a boolean sample
 
+    def test_each_word_a_mode_is_set_to_is_a_screen_of_its_own(self):
+        # The benchmark's hunting and fishing builds: one panel, two modes.
+        r = mini("local panelMode = 'rental'\n"
+                 "local function show() SetNuiFocus(true, true) SendNUIMessage({ action = 'open', mode = panelMode }) end\n"
+                 "local function openPanel(mode) panelMode = mode show() end\n"
+                 "CreateThread(function() if IsControlJustReleased(0, 38) then openPanel('rental') end\n"
+                 "  if IsControlJustReleased(0, 47) then openPanel('market') end end)\n"
+                 "RegisterCommand('lodge', function() SetNuiFocus(true, true)\n"
+                 "  SendNUIMessage({ action = 'lodge', mode = HasLicense() and 'butcher' or 'license' }) end)")
+        self.assertEqual(sorted(s["label"] for s in r["screens"]), ["Butcher", "License", "Market", "Rental"])
+        # One mode only: one screen, named the usual way.
+        r = mini("RegisterCommand('lodge', function() SetNuiFocus(true, true)\n"
+                 "  SendNUIMessage({ action = 'lodge', mode = 'butcher' }) end)")
+        self.assertEqual([s["label"] for s in r["screens"]], ["Butcher"])
+
+    def test_an_interaction_names_the_screen_it_opens(self):
+        r = mini("CreateThread(function() exports.ox_target:addBoxZone({ coords = vec3(1, 2, 3), options = {\n"
+                 "  { label = 'Buy coffee', onSelect = function() SetNuiFocus(true, true) "
+                 "SendNUIMessage({ action = 'open' }) end } } }) end)\n"
+                 "RegisterNUICallback('uiReady', function(_, cb) SetNuiFocus(true, true) "
+                 "SendNUIMessage({ action = 'open' }) cb('ok') end)")
+        self.assertEqual([s["label"] for s in r["screens"]], ["Buy coffee"])     # never "Ui ready"
+        r = mini("RegisterNUICallback('closeAll', function(_, cb) SetNuiFocus(true, true) "
+                 "SendNUIMessage({ action = 'openATM' }) cb('ok') end)\n"
+                 "RegisterNetEvent('m:open', function() SetNuiFocus(true, true) SendNUIMessage({ action = 'OPEN_MENU' }) end)")
+        self.assertEqual(sorted(s["label"] for s in r["screens"]), ["ATM", "Menu"])   # acronyms kept, shouting not
+
+    def test_a_shown_flag_set_false_closes_and_a_config_flag_does_not(self):
+        r = mini("RegisterNetEvent('a', function() SendNUIMessage({ showPhone = false }) end)\n"
+                 "RegisterNetEvent('b', function() SendNUIMessage({ action = 'config', showHealth = false, scale = 1 }) end)")
+        self.assertEqual({e["value"] or next(iter(e["payload"])): e["role"] for e in r["events"]},
+                         {"showPhone": "close", "config": "state"})
+
+    def test_only_a_notification_is_a_notification(self):
+        r = mini("RegisterNetEvent('a', function() SendNUIMessage({ event = 'isMapNotifChecked', toggle = true }) end)\n"
+                 "RegisterNetEvent('b', function(m) SendNUIMessage({ action = 'PhoneNotification', text = m }) end)")
+        self.assertEqual(event(r, "isMapNotifChecked")["role"], "state")
+        self.assertEqual(event(r, "PhoneNotification")["screen"], "Notification")
+
+    def test_an_item_list_the_game_fills_gets_sample_items(self):
+        r = mini("RegisterCommand('inv', function() SetNuiFocus(true, true)\n"
+                 "  local pd = QBCore.Functions.GetPlayerData()\n"
+                 "  SendNUIMessage({ action = 'open', inventory = pd.items, players = GetActivePlayers(), "
+                 "Tweets = GetTweets(), status = GetStatus() }) end)",
+                 page_js="data.players.forEach(p => p);\nconst n = other.name.length;")
+        p = event(r, "open")["payload"]
+        self.assertEqual([i["label"] for i in p["inventory"]], ["Water", "Bread", "Phone"])
+        self.assertTrue(all({"name", "amount", "slot", "weight", "image"} <= set(i) for i in p["inventory"]))
+        self.assertEqual(p["players"], [])                    # a list, but not of items
+        self.assertEqual(p["Tweets"], [])                     # a plural: a list, never "Sample"
+        self.assertIsInstance(p["status"], str)
+
+    def test_a_name_the_page_reads_on_another_object_keeps_its_own_kind(self):
+        # The page loops over some other object's `.name`: this payload's name is still a person's.
+        r = mini("RegisterNetEvent('a', function() SendNUIMessage({ action = 'caller', name = GetName() }) end)",
+                 page_js="group.name.forEach(x => x);")
+        self.assertEqual(event(r, "caller")["payload"]["name"], "John Smith")
+
+    def test_a_callbacks_message_reads_like_a_reply(self):
+        r = mini("RegisterNUICallback('withdraw', function(d, cb) cb({ success = true, message = Msg() }) end)\n"
+                 "RegisterNetEvent('n', function(m) SendNUIMessage({ action = 'notify', message = m }) end)")
+        self.assertEqual(callback(r, "withdraw"), {"success": True, "message": "Done."})
+        self.assertEqual(event(r, "notify")["payload"]["message"], "Your vehicle has been stored.")
+
     def test_an_image_field_gets_an_inline_placeholder_never_a_url(self):
         r = mini("CreateThread(function() SendNUIMessage({ action = 'p', photo = GetPhoto(), "
                  "name = GetName() }) end)")
         p = event(r, "p")["payload"]
         self.assertTrue(p["photo"].startswith("data:image/svg+xml;base64,"))
         self.assertEqual(p["name"], "John Smith")
+
+    def test_a_table_filled_in_order_is_an_array_as_fivem_sends_it(self):
+        # SendNUIMessage is SendNuiMessage(json.encode(msg)): a Lua sequence is
+        # a JSON array and an empty table []. The fishing benchmark's page
+        # tests Array.isArray(data.market) and showed no rows.
+        r = mini("RegisterNetEvent('x', function()\n"
+                 "  local rows, names, slots, none = {}, {}, {}, {}\n"
+                 "  for _, f in ipairs({ { key = 'a' }, { key = 'b' } }) do rows[#rows + 1] = { key = f.key } end\n"
+                 "  for _, f in ipairs({ 'A', 'B' }) do table.insert(names, f) end\n"
+                 "  for i = 1, 5 do slots[i] = { slot = i } end\n"
+                 "  SendNUIMessage({ action = 'a', rows = rows, names = names, slots = slots, none = none, "
+                 "mixed = { 'x', y = 1 } }) end)")
+        p = event(r, "a")["payload"]
+        self.assertEqual(p["rows"], [{"key": "a"}, {"key": "b"}])
+        self.assertEqual(p["names"], ["A", "B"])
+        self.assertEqual([s["slot"] for s in p["slots"]], [1, 2, 3, 4, 5])   # a known loop runs every step
+        self.assertEqual(p["none"], [])
+        self.assertEqual(p["mixed"], {"1": "x", "y": 1})                     # keys of both kinds: an object
+
+    def test_known_loops_inside_each_other_stop_at_the_iteration_cap(self):
+        r = mini("RegisterNetEvent('x', function() local n = 0\n"
+                 "  for i = 1, 1000000 do n = n + 1 end\n"
+                 "  local cells = {}\n"
+                 "  for a = 1, 10 do for b = 1, 10 do cells[#cells + 1] = a * b end end\n"
+                 "  SendNUIMessage({ action = 'grid', count = n, cells = cells }) end)")
+        p = event(r, "grid")["payload"]
+        self.assertLessEqual(len(p["cells"]), nui_lua.MAX_ITERATIONS)        # 100 bodies: the inner loop once each
+        self.assertGreater(p["count"], 0)
+
+    def test_a_clock_a_garage_and_an_id_built_as_text_read_like_the_game(self):
+        r = mini("RegisterNetEvent('t', function() local h = GetClockHours() if h < 10 then h = '0' .. h end\n"
+                 "  SendNUIMessage({ action = 'time', time = { hour = h, minute = GetClockMinutes() } })\n"
+                 "  SendNUIMessage({ action = 'list', garageLabel = Garage(), vehicleLabel = Label(), "
+                 "tweetId = 'T' .. math.random(9) }) end)")
+        clock = event(r, "time")["payload"]["time"]
+        self.assertIn(str(clock["hour"]), ("14", "9", "21"))
+        self.assertEqual(clock["minute"], 32)
+        p = event(r, "list")["payload"]
+        self.assertEqual((p["garageLabel"], p["vehicleLabel"]), ("Legion Square", "Sultan"))
+        self.assertEqual(p["tweetId"], "1")                     # text, as the Lua builds it, never "Sample"
 
 
 SERVER_LIB = """lib.callback.register('shop:items', function(source)

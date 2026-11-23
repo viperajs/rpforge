@@ -61,6 +61,10 @@ MAX_STRING = 4000
 MAX_TABLE_ITEMS = 200
 MAX_PAYLOAD_NODES = 2000
 MAX_SHALLOW_SENDS = 40
+MAX_MODES = 6
+# A field whose value picks what a screen shows: a screen for each word it can be.
+_MODE_FIELDS = re.compile(r"^(?:mode|panel|view|tab|page|screen|section|menu|app|step|stage|kind|type|state)$",
+                          re.IGNORECASE)
 SHALLOW_STEPS = 3000
 MAX_SQL = 20_000
 ROWS = 3
@@ -89,11 +93,12 @@ class Unknown:
     'number', 'bool', 'string', 'table' or None; `default`, the value a file's
     local starts with before the game changes it (`local position = 'right'`),
     which the page is sent when it shows something."""
-    __slots__ = ("kind", "default")
+    __slots__ = ("kind", "default", "words")
 
-    def __init__(self, kind: Optional[str] = None, default=None):
+    def __init__(self, kind: Optional[str] = None, default=None, words=None):
         self.kind = kind
         self.default = default
+        self.words = words
 
     def __repr__(self) -> str:
         return f"Unknown({self.kind or ''})"
@@ -385,13 +390,15 @@ class FileScope(Scope):
     """A file's top-level locals. `mutable`: the ones code assigns again — at
     run time they hold whatever the game last put there, so a handler reads
     them as Unknown (`local settings = nil`, filled when the player loads)."""
-    __slots__ = ("file", "mutable", "initial")
+    __slots__ = ("file", "mutable", "initial", "words")
 
     def __init__(self, file):
         super().__init__(None)
         self.file = file
         self.mutable: "set[str]" = set()
         self.initial: dict = {}
+        # The words code sets a local to (`panelMode = 'market'`): a screen each.
+        self.words: "dict[str, list[str]]" = {}
 
 
 class FileInfo:
@@ -483,6 +490,10 @@ class FileInfo:
             later = assigned.get(name)
             if not later:
                 continue
+            words = [v.value for v in [first] + later if v is not None and v.kind == "String"
+                     and 0 < len(v.value) <= 40]
+            if len(set(words)) > 1:
+                self.scope.words[name] = list(dict.fromkeys(words))[:MAX_MODES]
             # `local closeUI` … `closeUI = function(...) end`: a function declared ahead of its body.
             if (first is None or first.kind in ("Nil", "Function")) and all(
                     v is not None and v.kind == "Function" for v in later) and len(later) == 1:
@@ -659,12 +670,15 @@ class Run:
         self.frames: "list[Frame]" = []
         self.views: "dict[int, dict]" = {}
         self.globals: dict = {}
+        # What a run's own writes lie over: id(view) → its FileScope, id(globals) → None.
+        self.overlays: "dict[int, Optional[FileScope]]" = {id(self.globals): None}
         self.log: Optional[_Log] = None
         self.gen = 0
         self.born: "dict[int, int]" = {}
         self.keep: list = []
         self.calls: "dict[int, int]" = {}
         self.nest = 0
+        self.trips = 1                              # body runs of the loops this statement is in
         self.screen: Optional[ScreenRun] = None
 
     # -- bookkeeping
@@ -753,6 +767,10 @@ class Run:
             else:
                 before_present = k in c
                 before = c.get(k)
+                if not before_present and id(c) in self.overlays:
+                    # Not set in this run: what the file or the globals hold —
+                    # at run time, for a local the game changes, unknown.
+                    before_present, before = True, self.underneath(c, k)
             if best is _ABSENT or (before_present and richness(before) > best_rich):
                 continue
             value = best[3] if best[2] else None
@@ -905,11 +923,7 @@ class Run:
                         continue
                     self.block(st.body, self.scope(scope))
                 elif k == "Fornum":
-                    inner = self.scope(scope)
-                    start = self.eval(st.start, scope)
-                    inner.vars[st.var] = start if isinstance(start, (int, float)) and not isinstance(start, bool) \
-                        else U_NUM
-                    self.block(st.body, inner)
+                    self.fornum(st, scope)
                 elif k == "Forin":
                     self.forin(st, scope)
                 elif k == "Do":
@@ -1003,6 +1017,32 @@ class Run:
         self.join([b[1] for b in branches])
         return False
 
+    def fornum(self, st: Node, scope: Scope) -> None:
+        """`for i = a, b` with known bounds runs each step (`slots[i] = …`
+        fills every slot), as long as the loops it is in run at most
+        MAX_ITERATIONS bodies together; otherwise once, with i the start."""
+        start = self.eval(st.start, scope)
+        stop = self.eval(st.stop, scope)
+        step = self.eval(st.step, scope) if st.step is not None else 1
+        steps = None
+        if _isnum(start) and _isnum(stop) and _isnum(step) and step != 0:
+            n = math.floor((stop - start) / step) + 1
+            steps = max(0, n) if n == n and abs(n) < 1e9 else None
+        if steps is not None and steps * self.trips <= MAX_ITERATIONS:
+            outer = self.trips
+            self.trips = outer * max(1, steps)
+            try:
+                for i in range(steps):
+                    inner = self.scope(scope)
+                    inner.vars[st.var] = start + i * step
+                    self.block(st.body, inner)
+            finally:
+                self.trips = outer
+            return
+        inner = self.scope(scope)
+        inner.vars[st.var] = start if _isnum(start) else U_NUM
+        self.block(st.body, inner)
+
     def forin(self, st: Node, scope: Scope) -> None:
         items = None
         if len(st.exprs) == 1 and st.exprs[0].kind == "Call" and lua_ast.final_name(st.exprs[0]) in ("pairs",
@@ -1032,6 +1072,17 @@ class Run:
             self.block(st.body, inner)
 
     # -- names
+    def underneath(self, overlay: dict, name: str):
+        """What `name` is when this run hasn't set it: the file's local (a
+        mutable one unknown) or the program's global."""
+        s = self.overlays.get(id(overlay))
+        if s is None:
+            return self.p.globals.get(name, UNKNOWN) if not self.is_chunk else None
+        if name in s.vars and name in s.mutable:
+            start = s.initial.get(name)
+            return Unknown(kind_of(start), start if _plain(start) else None, s.words.get(name))
+        return s.vars.get(name)
+
     def lookup(self, name: str, scope: Optional[Scope]):
         s = scope
         while s is not None:
@@ -1042,7 +1093,7 @@ class Run:
                 if name in s.vars:
                     if not self.is_chunk and name in s.mutable:
                         start = s.initial.get(name)
-                        return Unknown(kind_of(start), start if _plain(start) else None)
+                        return Unknown(kind_of(start), start if _plain(start) else None, s.words.get(name))
                     return s.vars[name]
                 break
             if name in s.vars:
@@ -1065,6 +1116,7 @@ class Run:
                         view = self.views.get(id(s))
                         if view is None:
                             view = self.views[id(s)] = {}
+                            self.overlays[id(view)] = s
                         self.write(view, name, value)
                     return
                 break
@@ -1302,11 +1354,19 @@ class Run:
         return _Many([UNKNOWN])
 
     def handlers_in(self, values: list, kind: str, name=None, depth: int = 0) -> None:
+        """Functions handed to a call nothing is known about (ox_target,
+        lib.registerContext, a radial menu…) run later, each from its first
+        line; one in an option table goes by the option's label."""
         for v in values[:20]:
             if isinstance(v, Func):
                 self.p.enqueue(v, kind, name)
             elif isinstance(v, dict) and depth < 3:
-                self.handlers_in(list(v.values()), kind, name, depth + 1)
+                label = next((v[k] for k in ("label", "title", "name") if isinstance(v.get(k), str) and v[k].strip()),
+                             None)
+                if label is not None and any(isinstance(x, Func) for x in v.values()):
+                    self.handlers_in(list(v.values()), "option", label[:60], depth + 1)
+                else:
+                    self.handlers_in(list(v.values()), kind, name, depth + 1)
             elif isinstance(v, list) and depth < 3:
                 self.handlers_in(v, kind, name, depth + 1)
 
@@ -1505,7 +1565,27 @@ class Run:
                 message = dict(option)
                 if key is not None:
                     message[key] = v
-                self.record(message, node)
+                for variant in self.modes(message, key):
+                    self.record(variant, node)
+
+    def modes(self, message: dict, key: Optional[str]) -> "list[dict]":
+        """A message sent while a screen opens, once for each word its mode
+        field can be (`mode = remaining > 0 and 'butcher' or 'license'`,
+        `panelMode` set to 'rental' or 'market'): each is a screen of its own."""
+        if self.screen is None:
+            return [message]
+        for field, value in message.items():
+            if field == key or not _MODE_FIELDS.match(field):
+                continue
+            if isinstance(value, Choice):
+                words = [o for o in value.options if isinstance(o, str) and o]
+            elif isinstance(value, Unknown) and value.words:
+                words = list(value.words)
+            else:
+                continue
+            if len(words) > 1:
+                return [{**message, field: w} for w in words[:MAX_MODES]]
+        return [message]
 
     def record(self, message: dict, node: Node) -> None:
         p = self.p
@@ -1595,8 +1675,14 @@ def finalize(value, usage: nui_samples.PageUsage, context: Optional[str] = None)
             return nui_samples.sample(path, usage, v.kind, index, context)
         if depth > 24 or id(v) in seen:
             return _ABSENT
-        seen.add(id(v))
+        mark = id(v)
+        seen.add(mark)
         try:
+            if isinstance(v, dict) and all(str(i) in v for i in range(1, len(v) + 1)):
+                # A table filled 1..n (`list[#list + 1] = row`), or an empty
+                # one: FiveM's json.encode sends a Lua sequence as an array,
+                # and `{}` as [].
+                v = [v[str(i)] for i in range(1, len(v) + 1)]
             if isinstance(v, dict):
                 out = {}
                 for k, x in v.items():
@@ -1614,7 +1700,7 @@ def finalize(value, usage: nui_samples.PageUsage, context: Optional[str] = None)
                         out_list.append(r)
                 return out_list
         finally:
-            seen.discard(id(v))
+            seen.discard(mark)
         return _ABSENT
 
     try:

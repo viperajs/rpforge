@@ -100,8 +100,8 @@ class PageUsage:
         if _TYPEOF_BEFORE_RE.search(before):
             t = _TYPEOF_AFTER_RE.match(after)
             if t:
-                self._add(name, {"string": "string", "number": "number", "boolean": "bool",
-                                 "object": "object"}[t.group(2)])
+                self._add(name, "typeof:" + {"string": "string", "number": "number", "boolean": "bool",
+                                             "object": "object"}[t.group(2)])
                 return
         if _BOOL_AFTER_RE.match(after) or _BOOL_BEFORE_RE.search(before):
             self._add(name, "bool")
@@ -134,13 +134,25 @@ def _svg(body: str) -> str:
 PHOTO = _svg('<rect width="128" height="128" rx="10" fill="#3b404c"/><circle cx="64" cy="50" r="22" fill="#8d94a5"/>'
              '<path d="M20 120c4-28 22-42 44-42s40 14 44 42z" fill="#8d94a5"/>')
 
-FLAG_TRUE = re.compile(r"^(?:is|has|can|show|should|enable|allow|in)[A-Z_]|^(?:on|loaded|visible|shown|open|"
+# A flag that shows something when it is on. The camelCase or snake_case
+# prefix is matched case-sensitively: `inVehicle`, `is_open`, never
+# `inventory` or `info`.
+_FLAG_PREFIX = re.compile(r"^(?:is|has|can|show|should|enable|allow|in)(?:[A-Z]|_[a-z])")
+_FLAG_WORDS = re.compile(r"^(?:on|loaded|visible|shown|open|"
                        r"opened|active|enabled|display|driving|driver|talking|speaking|engineon|engine_on|invehicle|"
                        r"in_vehicle|ready|online|alive|seatbelt|belt|cruise|radio|toggle|available|"
                        r"owned|success|ok|valid|connected|playing|running|focused|selected|checked|equipped|"
                        r"unlocked|onduty|on_duty|duty|signal|gps|lights|headlights|siren|harness|nos|stolen|"
                        r"wanted|flagged|impounded|insured|registered|paid|verified|vip|premium|new|unread)$",
                        re.IGNORECASE)
+
+
+class _Flags:
+    def match(self, name: str) -> bool:
+        return bool(_FLAG_PREFIX.match(name) or _FLAG_WORDS.match(name))
+
+
+FLAG_TRUE = _Flags()
 FLAG_FALSE = re.compile(r"^(?:is|has)?_?(?:hidden|hide|dead|muted|mute|disabled|locked|paused|cuffed|handcuffed|"
                         r"jailed|downed|unconscious|knocked|blocked|banned|offline|closed|empty|stale|error|"
                         r"failed|bigmap|expanded|fullscreen|minimized|collapsed|busy|loading|editing|"
@@ -163,7 +175,7 @@ _BY_NAME: "list[tuple[re.Pattern, str, tuple]]" = [(re.compile(p, re.IGNORECASE)
     (r"^(?:z)$", "number", (30.5, 28.1, 41.7)),
     (r"^(?:firstname|first_name|fname|givenname)$", "string", ("John", "Maria", "Alex")),
     (r"^(?:lastname|last_name|lname|surname|familyname)$", "string", ("Smith", "Garcia", "Novak")),
-    (r"citizenid|citizen_id|^cid$|identifier|license|steam|^owner$|^charid$", "string",
+    (r"citizenid|citizen_id|^cid$|identifier|^license$|^licen[cs]e_?id$|^steam(?:_?id)?$|^owner$|^charid$", "string",
      ("ABC12345", "QWE67890", "LSP24680")),
     (r"^(?:scale|zoom|size_?mult|multiplier|ratio|opacity|alpha)$", "number", (1.0, 1.0, 1.0)),
     (r"max_?speed|speed_?max|top_?speed", "number", (240, 200, 280)),
@@ -184,15 +196,20 @@ _BY_NAME: "list[tuple[re.Pattern, str, tuple]]" = [(re.compile(p, re.IGNORECASE)
     (r"capacity|max_?weight|maxweight|limit|max$|^max", "number", (100, 50, 200)),
     (r"^min$|^min_|min$", "number", (0, 0, 0)),
     (r"distance|range|radius", "number", (8, 15, 3)),
-    (r"duration|delay|interval|timeout|ms$", "number", (5000, 3000, 8000)),
+    (r"duration|delay|interval|timeout|(?:^|_)ms$", "number", (5000, 3000, 8000)),
+    (r"^(?:hour|hours?_?of_?day|clock_?hours?)$", "number", (14, 9, 21)),
+    (r"^(?:minute|clock_?minutes?)$", "number", (32, 5, 47)),
     (r"time|seconds|secs|minutes|timer|remaining|cooldown|countdown|left$", "number", (30, 45, 15)),
     (r"players|playercount|player_count|online_?count", "number", (64, 48, 32)),
+    (r"(?:hours|days|weeks|months|years|points|credits|coins|tokens|kills|deaths|wins|losses|votes|likes|views|"
+     r"stars|laps|lives|bullets|uses|xp|exp|experience|score)$", "number", (12, 5, 30)),
     (r"^(?:year|age)$", "number", (28, 35, 41)),
     (r"^(?:dob|birthdate|birth_date|birthday|dateofbirth|date_of_birth)$", "string",
      ("1990-04-12", "1985-11-03", "1998-07-21")),
     (r"plate", "string", ("46EEK572", "12ABC345", "LS4X3721")),
-    (r"^(?:model|vehicle_?name|vehiclename|car|vehicle_model|vehlabel|veh_name)$", "string",
-     ("Sultan", "Adder", "Blista")),
+    (r"^(?:model|vehicle_?name|vehiclename|car|vehicle_model|vehlabel|veh_name|vehicle_?label|veh_?label)$",
+     "string", ("Sultan", "Adder", "Blista")),
+    (r"^(?:garage_?label|garage_?name)$", "string", ("Legion Square", "Pillbox Hill", "Sandy Shores")),
     (r"colou?r", "string", ("Black", "Red", "White")),
     (r"^(?:street|road|street_?name|streetname)$", "string", ("Vinewood Blvd", "Alta St", "Route 68")),
     (r"^(?:cross|crossing|cross_?street|crossroad|street2)$", "string", ("Alta St", "Power St", "Elgin Ave")),
@@ -214,11 +231,12 @@ _BY_NAME: "list[tuple[re.Pattern, str, tuple]]" = [(re.compile(p, re.IGNORECASE)
     (r"^(?:label|item_?label|itemlabel|display_?name|displayname)$", "string", ("Water", "Bread", "Phone")),
     (r"^(?:title|heading|header|subject|headline)$", "string", ("Store robbery", "Traffic stop", "Noise complaint")),
     (r"^(?:reason|charge|charges|crime|offen[cs]e|violation)$", "string", ("Armed robbery", "Speeding", "Trespassing")),
-    (r"licen[cs]es?", "string", ("Driver, Weapon", "Driver", "None")),
+    (r"^licen[cs]es$", "string", ("Driver, Weapon", "Driver", "None")),
     (r"record|criminal", "string", ("Clean", "2 prior arrests", "Clean")),
-    (r"^(?:message|msg|text|content|body|notification|notify|note|notes|info|details|desc|description|"
-     r"subtitle|summary|comment|caption)$", "string",
+    (r"^(?:message|msg|text|content|body|notification|notify|subtitle|caption)$", "string",
      ("Your vehicle has been stored.", "Payment received.", "Order is ready for pickup.")),
+    (r"^(?:note|notes|info|details|desc|description|summary|comment|comments|remarks)$", "string",
+     ("Picked up at the docks.", "Waiting at Mission Row.", "Left at the garage.")),
     (r"^(?:date|day|created|created_?at|updated_?at|timestamp|time_?stamp|when|datetime|served_?at)$", "string",
      ("2026-11-20 14:32", "2026-11-18 09:05", "2026-11-12 21:47")),
     (r"^(?:unit|units)$", "string", ("km/h", "km/h", "km/h")),
@@ -243,9 +261,38 @@ _LIST_NAMES = re.compile(r"(?:list|items|entries|rows|results|records|logs|histo
                          r"jobs|houses|properties|garages|zones|blips|markers|targets|weapons|skills|perks|"
                          r"achievements|quests|missions|tasks|lines|cards|categories)$", re.IGNORECASE)
 _TEXT = ("Sample", "Sample", "Sample")
+# Names whose value is one of a few words the page itself compares with.
+_ENUM_NAMES = re.compile(r"^(?:n?type|kind|status|state|mode|category|variant|panel|view|tab|page|screen|section|"
+                         r"app|action|step|stage|level_?name|theme|style|position|align|side|layout|shape|unit)$",
+                         re.IGNORECASE)
+# A list of things a player holds or buys, whose rows the Lua gets at run
+# time (QBCore's PlayerData.items): three sample items, with the fields
+# inventories and shops read.
+_ITEM_LISTS = re.compile(r"^(?:items|inventory|inventory_?items|player_?items|playeritems|products|goods|stock|"
+                         r"cart|basket|loot|hotbar|slots_?data|shop_?items|storeitems|shopitems|other_?items|otheritems|"
+                         r"stash|trunk|glovebox|ingredients|recipes|rewards)$", re.IGNORECASE)
+_ITEMS = (("water", "Water", 3, 1, 500, 25, "A bottle of water."), ("bread", "Bread", 2, 2, 250, 15, "Fresh bread."),
+          ("phone", "Phone", 1, 3, 700, 450, "A smartphone."))
+
+
+def sample_items() -> list:
+    return [{"name": n, "label": l, "amount": a, "count": a, "quantity": a, "slot": s, "weight": w, "price": p,
+             "image": f"{n}.png", "type": "item", "description": d, "info": {}}
+            for n, l, a, s, w, p, d in _ITEMS]
+
+
+# A plural (Tweets, Mails, applications): a list, never the text "Sample".
+_PLURAL_RE = re.compile(r"^(?=\w{4,}$)\w*(?:[^su]s|ies)$", re.IGNORECASE)
+
+
+# A time in milliseconds named in camelCase (`licenseRemainingMs`): matched
+# case-sensitively, never `items`.
+_CAMEL_MS = re.compile(r"[a-z0-9]M[sS]$")
 
 
 def _by_name(name: str) -> "Optional[tuple[str, tuple]]":
+    if _CAMEL_MS.search(name):
+        return "number", (30000, 45000, 15000)
     for pattern, kind, values in _BY_NAME:
         if pattern.search(name):
             return kind, values
@@ -261,8 +308,13 @@ def _flag(name: str, index: int) -> bool:
     return primary if index % 2 == 0 else not primary
 
 
-def _number_for(name: str, index: int):
+def _number_for(name: str, index: int, parent: Optional[str] = None):
     found = _by_name(name)
+    if found and found[0] == "number":
+        return _pick(found[1], index)
+    # A value keyed by what it counts (`counts.deer_meat`, `prices.water`):
+    # the table's name says what it is.
+    found = _by_name(parent) if parent else None
     if found and found[0] == "number":
         return _pick(found[1], index)
     return (50, 25, 75)[index % 3]
@@ -275,6 +327,8 @@ def _text_for(name: str, parent: Optional[str], index: int, context: Optional[st
     low = name.lower()
     if context and _NOTICE_RE.search(context) and low in ("title", "heading", "header", "subject", "label"):
         return _pick(("Info", "Success", "Garage"), index)
+    if context and not _NOTICE_RE.search(context) and low in ("message", "msg", "text", "content", "body"):
+        return _pick(("Done.", "Saved.", "Updated."), index)
     if parent and re.search(r"job|department", parent, re.IGNORECASE):
         if low in ("label", "name_label", "title"):
             return _pick(("Police", "EMS", "Mechanic"), index)
@@ -291,6 +345,9 @@ def _text_for(name: str, parent: Optional[str], index: int, context: Optional[st
         return _pick(found[1], index)
     if found and found[0] == "number":
         return str(_pick(found[1], index))
+    if _NUMBER_FIRST.search(name):
+        # An id the Lua builds as text (`tweetId = 'T' .. n`).
+        return str(_pick((1, 2, 3), index))
     return _pick(_TEXT, index)
 
 
@@ -306,48 +363,69 @@ def sample(path: "Sequence[str]", usage: Optional[PageUsage] = None, kind: Optio
     parent = next((p for p in reversed(path[:-1]) if p and not p.isdigit()), None) if len(path) > 1 else None
     used = usage.of(name) if usage is not None and name else set()
     scalar = used & {"bool", "number", "string"}
-    if kind in (None, "string") and not used & {"list", "object", "number", "bool"}:
+    literals = usage.literals.get(name) if usage is not None else None
+    if kind in (None, "string") and not used & {"list", "object", "number", "bool", "typeof:object",
+                                                 "typeof:number", "typeof:bool"}:
         if IMAGE_NAME.search(name):
             return PHOTO
         if URL_NAME.search(name):
             return ""
-    # What the page does with it: loops over it, reads its fields, tests it.
-    if "list" in used and kind in (None, "table"):
-        return []
-    if "object" in used and not scalar and kind in (None, "table"):
-        return {}
-    if "bool" in used and kind in (None, "bool"):
-        return _flag(name, index)
-    # What the Lua says it is.
+    # 1. What the page tests it to be (`typeof d.gear === 'string'`).
+    for typed in ("bool", "number", "string", "object"):
+        if f"typeof:{typed}" in used:
+            kind = {"bool": "bool", "number": "number", "string": "string", "object": "table"}[typed]
+            break
+    # 2. What the Lua says it is.
     if kind == "bool":
         return _flag(name, index)
     if kind == "number":
-        return _number_for(name, index)
+        return _number_for(name, index, parent)
     if kind == "table":
-        return [] if _LIST_NAMES.search(name) else {}
-    if kind is None and _NUMBER_FIRST.search(name):
-        return _number_for(name, index)
-    # The words the page compares it with.
-    literals = usage.literals.get(name) if usage is not None else None
-    if literals:
+        if _ITEM_LISTS.match(name):
+            return sample_items()
+        return [] if _LIST_NAMES.search(name) or _PLURAL_RE.search(name) or "list" in used else {}
+    if kind == "string":
+        return _pick(literals, index) if literals and _ENUM_NAMES.match(name) else _text_for(name, parent, index, context)
+    # 3. A value one of a few words the page compares it with (a status, a mode).
+    if literals and _ENUM_NAMES.match(name):
         return _pick(literals, index)
-    if "number" in used and "string" not in used:
-        return _number_for(name, index)
-    if kind == "string" or "string" in used:
-        return _text_for(name, parent, index, context)
-    # Its name.
+    # 4. Its name, when the name says what it is: a page that reads another
+    # object's `.name` as a list says nothing about this one. A plural can be
+    # a count or a list (players online, the players in a scoreboard): one the
+    # page loops over is a list.
+    if "list" in used and not scalar and (_PLURAL_RE.search(name) or _LIST_NAMES.search(name)):
+        return sample_items() if _ITEM_LISTS.match(name) else []
     if FLAG_TRUE.match(name) or FLAG_FALSE.match(name):
         return _flag(name, index)
+    if _NUMBER_FIRST.search(name):
+        return _number_for(name, index, parent)
     found = _by_name(name)
     if found:
         return _text_for(name, parent, index, context) if found[0] == "string" else _pick(found[1], index)
+    if _ITEM_LISTS.match(name) and not used & {"bool", "number", "string"}:
+        return sample_items()
+    # 5. What the page does with it.
+    if "bool" in used:
+        return _flag(name, index)
+    if literals:
+        return _pick(literals, index)
+    if "list" in used:
+        return []
+    if "object" in used and not scalar:
+        return {}
+    if "number" in used and "string" not in used:
+        return _number_for(name, index, parent)
+    if "string" in used:
+        return _text_for(name, parent, index, context)
+    # 6. What the name looks like.
     if "length" in used or _LIST_NAMES.search(name):
         return []
     if _OBJECT_NAMES.match(name):
         return {}
+    if _PLURAL_RE.search(name):
+        return []
     if "truthy" in used:
         return _flag(name, index)
-    # The last resort.
     return _text_for(name, parent, index, context)
 
 
