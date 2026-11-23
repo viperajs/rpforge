@@ -333,6 +333,10 @@ def screen(result, label):
     return [result["events"][i] for i in found[0]["events"]]
 
 
+def callback(result, name):
+    return next((c["response"] for c in result["callbacks"] if c["name"] == name), None)
+
+
 class UiMessagesCorpusTest(unittest.TestCase):
     """The eight resources the 2026-11-23 report was checked on."""
 
@@ -383,9 +387,20 @@ class UiMessagesCorpusTest(unittest.TestCase):
         self.assertEqual(r["screens"], [{"label": "/shop", "events": [0]}])
         self.assertEqual(r["events"][0]["payload"]["items"][0], {"name": "water", "label": "Water", "price": 5})
 
-    def test_the_mdt_opens_from_its_command(self):
+    def test_the_mdt_search_gets_citizens_from_the_servers_select(self):
         r = nui_preview.ui_messages(corpus("generated/rpf_mdt"))
         self.assertEqual([s["label"] for s in r["screens"]], ["/mdt"])
+        rows = callback(r, "searchCitizens")
+        self.assertIsInstance(rows, list)
+        self.assertGreaterEqual(len(rows), 2)
+        for row in rows:
+            for key in ("citizenid", "firstname", "lastname", "dob"):
+                self.assertIsInstance(row[key], str)
+            self.assertTrue(row["vehicles"] and "plate" in row["vehicles"][0])   # added in the server's loop
+        self.assertEqual(len({row["citizenid"] for row in rows}), len(rows))    # distinct rows
+        self.assertFalse(row["photo"].startswith("http"))                       # never a URL
+        self.assertEqual(callback(r, "searchVehicle")["owner_name"], "John Smith")
+        self.assertEqual(callback(r, "serveWarrant"), {"ok": True})              # the success path
 
     def test_the_heist_minigames_open_as_before(self):
         for name in ("generated/rpf_bankheist", "generated/rpf_bankheist_esx"):
@@ -550,6 +565,64 @@ class UiMessageRulesTest(unittest.TestCase):
         self.assertEqual(p["name"], "John Smith")
 
 
+SERVER_LIB = """lib.callback.register('shop:items', function(source)
+    if not IsAllowed(source) then return {} end
+    local rows = MySQL.query.await('SELECT name, label, price FROM shop_items') or {}
+    for _, row in ipairs(rows) do row.stock = MySQL.scalar.await('SELECT COUNT(*) FROM stock') end
+    return rows
+end)
+lib.callback.register('shop:star', function(source) return MySQL.query.await('SELECT * FROM t') end)
+lib.callback.register('shop:fail', function(source) return { ok = false, error = 'no' } end)
+"""
+
+
+class UiCallbackAnswerTest(unittest.TestCase):
+    def test_lib_callback_await_gets_the_servers_rows(self):
+        r = mini("RegisterNUICallback('items', function(_, cb) cb(lib.callback.await('shop:items', false)) end)",
+                 server=SERVER_LIB)
+        rows = callback(r, "items")
+        self.assertEqual(len(rows), nui_lua.ROWS)
+        self.assertEqual(set(rows[0]), {"name", "label", "price", "stock"})     # not the early `return {}`
+        self.assertEqual(len({row["label"] for row in rows}), len(rows))
+        self.assertIsInstance(rows[0]["stock"], (int, float))
+
+    def test_a_select_star_a_failure_or_no_server_leaves_the_default(self):
+        r = mini("RegisterNUICallback('star', function(_, cb) cb(lib.callback.await('shop:star', false)) end)\n"
+                 "RegisterNUICallback('fail', function(_, cb) cb(lib.callback.await('shop:fail', false)) end)\n"
+                 "RegisterNUICallback('none', function(_, cb) cb(lib.callback.await('nobody', false)) end)",
+                 server=SERVER_LIB)
+        self.assertEqual([c["name"] for c in r["callbacks"]], [])              # each gets {"ok":true}
+
+    def test_qbcore_and_esx_callbacks_answer_through_their_cb(self):
+        server = ("QBCore.Functions.CreateCallback('bank:get', function(source, cb)\n"
+                  "  local row = MySQL.single.await('SELECT balance, iban FROM accounts WHERE id = ?', {1})\n"
+                  "  cb(row)\nend)\n"
+                  "ESX.RegisterServerCallback('garage:list', function(source, cb)\n"
+                  "  MySQL.query('SELECT plate, model FROM owned_vehicles', {}, function(result) cb(result) end)\n"
+                  "end)\n")
+        client = ("RegisterNUICallback('bank', function(_, cb) QBCore.Functions.TriggerCallback('bank:get', "
+                  "function(res) cb(res) end) end)\n"
+                  "RegisterNUICallback('garage', function(_, cb) ESX.TriggerServerCallback('garage:list', "
+                  "function(list) cb({ vehicles = list }) end) end)\n"
+                  "RegisterNUICallback('close', function(_, cb) cb('ok') end)")
+        r = mini(client, server=server)
+        self.assertEqual(set(callback(r, "bank")), {"balance", "iban"})
+        self.assertEqual(callback(r, "bank")["balance"], 1000)
+        self.assertEqual(set(callback(r, "garage")["vehicles"][0]), {"plate", "model"})
+        self.assertEqual(callback(r, "close"), "ok")                          # what the Lua answers
+
+    def test_the_select_reader(self):
+        cols = nui_lua.select_columns
+        self.assertEqual(cols("SELECT a, t.b, `c` FROM x"), ["a", "b", "c"])
+        self.assertEqual(cols("select v.plate, CONCAT(c.firstname, ' ', c.lastname) AS owner_name, "
+                              "IFNULL(x, 0) total FROM v"), ["plate", "owner_name", "total"])
+        self.assertEqual(cols("\n  SELECT DISTINCT id, (SELECT COUNT(*) FROM y) AS n\n  FROM z\n"), ["id", "n"])
+        self.assertEqual(cols("SELECT CASE WHEN a THEN 1 ELSE 0 END AS status FROM t"), ["status"])
+        for sql in ("SELECT * FROM t", "SELECT t.* FROM t", "UPDATE t SET a = 1", "garbage", "", None,
+                    "SELECT COUNT(*) FROM t", "SELECT " + "a, " * 30000 + "b FROM t"):
+            self.assertIsNone(cols(sql), sql if isinstance(sql, str) and len(sql) < 80 else "long")
+
+
 class UiMessagesCostTest(unittest.TestCase):
     """ui_messages runs on the server's one worker (in a thread): its work is
     bounded whatever a generated resource holds. Measured 2026-11-23 on the
@@ -580,6 +653,7 @@ class UiMessagesCostTest(unittest.TestCase):
         r = mini("\n".join(client) + "\n" + nest, server="\n".join(server))
         elapsed = time.perf_counter() - started
         self.assertLess(elapsed, 8)
+        self.assertLessEqual(len(r["callbacks"]), nui_preview.MAX_CALLBACKS)
         self.assertLess(len(json.dumps(r)), 2_000_000)
         self.assertIn("deep", [e["value"] for e in r["events"]])            # nested past MAX_NEST, still read
 
@@ -921,6 +995,7 @@ class UiEndpointTest(UiEndpointBase):
         # The order Design mode plays them (2026-11-23): screens, then the closers.
         self.assertEqual([(e["value"], e["role"]) for e in info["events"]], [("open", "screen"), ("close", "close")])
         self.assertEqual(info["screens"], [{"label": "/shop", "events": [0]}])
+        self.assertEqual({c["name"]: c["response"] for c in info["callbacks"]}, {"close": "ok", "buy": "ok"})
         self.assertEqual([v["kind"] for v in info["versions"]], ["original"])
 
     def test_a_free_edit_makes_a_version_and_charges_nothing(self):

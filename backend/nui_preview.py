@@ -38,6 +38,7 @@ MANIFEST_NAMES = ("fxmanifest.lua", "__resource.lua")
 
 MAX_EVENTS = 40
 MAX_SCREENS = 12
+MAX_CALLBACKS = 40
 MAX_PER_GROUP = 8
 MAX_NOTIFICATIONS_SHOWN = 3
 MAX_PAYLOAD_BYTES = 20_000
@@ -338,6 +339,9 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
                  frontend from before.
       screens    [{label, events: [indexes]}]: each screen the Lua can open,
                  in plain words, with every message its code sends, in order.
+      callbacks  [{name, response, sample, file, line}]: what each NUI
+                 callback answers the page — from the server and its
+                 database when it asks them.
     """
     m = manifest(files)
     lua = lua_files(files, m)
@@ -481,7 +485,23 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
         if any(events_out[i]["role"] == "screen" for i in indexes):
             screens_out.append({"label": s["label"], "events": indexes})
 
-    return {"events": events_out, "screens": screens_out}
+    callbacks_out, names = [], set()
+    for c in sorted(program.callbacks, key=lambda c: (c["file"], c["line"])):
+        name = c["name"]
+        if not isinstance(name, str) or not name or name in names or not c["sink"].answers:
+            continue
+        value = nui_lua.choose(c["sink"].answers)
+        if value is None or isinstance(value, nui_lua.Unknown) or nui_lua.failure(value):
+            continue                                  # the page gets {"ok":true}, as before
+        response, sampled, _count = nui_lua.finalize(value, program.usage)
+        if response is None or len(json.dumps(response).encode("utf-8")) > MAX_PAYLOAD_BYTES:
+            continue
+        names.add(name)
+        callbacks_out.append({"name": name, "response": response, "sample": sampled, "file": c["file"],
+                              "line": c["line"]})
+        if len(callbacks_out) >= MAX_CALLBACKS:
+            break
+    return {"events": events_out, "screens": screens_out, "callbacks": callbacks_out}
 
 
 def events(files: "list[dict]") -> "list[dict]":

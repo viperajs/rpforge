@@ -10,8 +10,8 @@ import type { ChatFile } from '../../lib/chat';
 import type { FixChange } from '../../lib/fix';
 import type { VerificationReport } from '../../lib/verification';
 import {
-  PREVIEW_FRAME_SRC, PREVIEW_HEIGHT, PREVIEW_WIDTH, assemblePreview, elementLabel, eventLabel, readPreviewMessage,
-  type PickedElement, type PreviewMessage, type PreviewRect,
+  PREVIEW_FRAME_SRC, PREVIEW_HEIGHT, PREVIEW_WIDTH, answerFor, assemblePreview, callbackAnswers, elementLabel, eventLabel,
+  readPreviewMessage, type PickedElement, type PreviewMessage, type PreviewRect,
 } from '../../lib/nuiPreview';
 import {
   abortOnClose, changedText, designReducer, editLabel, editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox,
@@ -134,7 +134,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
   const [hint, setHint] = useState<string | null>(null);
 
   const resource = resourceName || info?.resource_name || 'resource';
-  const preview = useMemo(() => assemblePreview(files, resource), [files, resource]);
+  // What the page's NUI callbacks get: the Lua's answers (an MDT search gets
+  // the server's rows), else {"ok":true}.
+  const callbacks = info?.callbacks ?? null;
+  const answers = useMemo(() => callbackAnswers(callbacks), [callbacks]);
+  const preview = useMemo(() => assemblePreview(files, resource, { callbacks }), [files, resource, callbacks]);
+  // The frame waits for the answers, so it loads once.
+  const frameReady = info !== null || infoFailed || generationId === null;
   const fit = fitFrame(canvas.w, canvas.h, narrow ? 12 : 24);
   const post = (msg: Record<string, unknown>) => frameRef.current?.contentWindow?.postMessage(msg, '*');
   const price = info?.edit_credits ?? 0;
@@ -247,7 +253,8 @@ export default function DesignMode({ generationId, files, version, resourceName,
         setLoadedKey(frameKeyRef.current);
         break;
       case 'callback':
-        addLog('callback', `POST ${msg.name}`, msg.body || undefined);
+        addLog('callback', `POST ${msg.name}`,
+          `${msg.body ? `${msg.body} → ` : ''}answered ${answerFor(msg.name, answers)}`.slice(0, 400));
         break;
       case 'blocked':
         addLog('blocked', 'Blocked a network request', msg.url);
@@ -672,7 +679,8 @@ export default function DesignMode({ generationId, files, version, resourceName,
         <section className="design-panel">
           <h4 className="design-h">NUI callbacks <span className="text-subtle font-normal normal-case tracking-normal">— what the page sends the Lua</span></h4>
           {log.length === 0 ? (
-            <p className="text-xs text-subtle">Use the page (… menu): every fetch to the resource shows up here (answered {'{"ok":true}'}).</p>
+            <p className="text-xs text-subtle">Use the page: every call it makes to the Lua shows up here with what the Lua
+              answers ({'{"ok":true}'} when the preview can't tell).</p>
           ) : (
             <ul className="design-log">
               {log.map((entry) => (
@@ -891,16 +899,18 @@ export default function DesignMode({ generationId, files, version, resourceName,
         {narrow && <p className="design-narrow-note"><Icon name="info" /> Use a desktop for editing — this is a preview of the page.</p>}
         <div ref={canvasRef} className={`design-canvas ${d.picking ? 'is-picking' : ''}`}>
           <div className="design-screen" style={{ left: fit.left, top: fit.top, width: fit.width, height: fit.height }}>
-            <iframe
-              key={frameKey}
-              ref={frameRef}
-              title="UI preview"
-              src={PREVIEW_FRAME_SRC}
-              sandbox="allow-scripts"
-              referrerPolicy="no-referrer"
-              className="design-frame"
-              style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, transform: `scale(${fit.scale})` }}
-            />
+            {frameReady && (
+              <iframe
+                key={frameKey}
+                ref={frameRef}
+                title="UI preview"
+                src={PREVIEW_FRAME_SRC}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                className="design-frame"
+                style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, transform: `scale(${fit.scale})` }}
+              />
+            )}
           </div>
           <div className="design-overlay">
             {d.picking && hover && fit.scale > 0 && JSON.stringify(hover.rect) !== JSON.stringify(pin?.rect) && (() => {

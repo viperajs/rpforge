@@ -8,18 +8,31 @@ import type { VerificationReport } from './verification';
  * element edits, new designs, Undo and the version list (backend
  * /generations/{id}/ui*). */
 
-/** One SendNUIMessage the client Lua sends (backend nui_preview.events). */
+/** One SendNUIMessage the client Lua sends (backend nui_preview.ui_messages). */
 export interface UiEvent {
   key: string | null;
   value: string | null;
   payload: Record<string, unknown>;
-  /** It shows the UI — the first one is sent when the preview loads. */
+  /** It shows the UI — what a backend from before 2026-11-23 marked, and
+   * what Design mode then sent on load (lib/designMode.ts onLoadMessages). */
   opens: boolean;
+  /** 'state': the page's own look (a HUD's stats, its config); 'screen': part
+   * of a screen the Lua opens (a menu, a shop, a notification); 'close':
+   * never sent by itself. Absent from a backend from before. */
+  role?: 'state' | 'screen' | 'close';
+  /** The screen it belongs to (its label), for a screen message. */
+  screen?: string | null;
   file: string;
   line: number;
   /** Fields the Lua fills at run time: given a sample value here. */
   sample: string[];
 }
+
+/** A screen the Lua can open: its label and its messages (indexes into events), in order. */
+export interface UiScreen { label: string; events: number[] }
+
+/** What a NUI callback answers the page, from the Lua (and the server it asks). */
+export interface UiCallback { name: string; response: unknown; sample: string[]; file: string; line: number }
 
 export interface UiVersion {
   version: number;
@@ -48,6 +61,9 @@ export interface UiVersionInfo {
 
 export interface UiInfo extends UiVersionInfo {
   events: UiEvent[];
+  /** Absent from a backend from before 2026-11-23. */
+  screens?: UiScreen[];
+  callbacks?: UiCallback[];
   page: string | null;
   /** What GetParentResourceName() returns (the resource's folder). */
   resource_name: string;

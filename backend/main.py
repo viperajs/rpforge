@@ -4128,8 +4128,8 @@ def _ui_framework(gen: Generation, out: dict) -> str:
 async def ui_preview_info(generation_id: int, files: bool = False, current_user: User = Depends(get_current_user),
                           db: Session = Depends(get_db)):
     """What the UI Preview needs beyond the files: the messages the Lua sends,
-    each with its role, and the screens it can open (nui_preview.ui_messages),
-    the page, the folder name
+    each with its role, the screens it can open and what its NUI callbacks
+    answer (nui_preview.ui_messages), the page, the folder name
     GetParentResourceName() returns, the versions and what the next edit and
     a new design cost. `files=true` adds the version on screen's files and
     checks (a page whose copy went stale — another tab changed the script —
@@ -4141,6 +4141,7 @@ async def ui_preview_info(generation_id: int, files: bool = False, current_user:
         **ui_versions.info(db, gen),
         "events": played["events"],
         "screens": played["screens"],
+        "callbacks": played["callbacks"],
         "page": nui_preview.page_name(shown),
         "resource_name": resource_name(out.get("title") or "", shown),
         "busy": gen.id in _UI_JOBS,
