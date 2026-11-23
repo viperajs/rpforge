@@ -23,6 +23,7 @@ import {
 } from '../../lib/uiEdit';
 import { BLOCK_CODES, PAUSE_CODES, charCount, counterText, counterVisible } from '../../lib/limits';
 import { useLimits } from '../../lib/useLimits';
+import { useNuiFonts } from '../../lib/useNuiFonts';
 
 /** What the files card shows after an edit, a new design, an undo or a restore. */
 export interface UiView { files: ChatFile[]; version: number; verification?: VerificationReport | null }
@@ -150,9 +151,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
   planRef.current = plan;
   const mode = plan[Math.min(step, plan.length - 1)]?.mode ?? (pageOwn ? 'own' : 'game');
   const views = viewOptions(info, pageOwn);
-  const preview = useMemo(() => assemblePreview(files, resource, { callbacks, mode }), [files, resource, callbacks, mode]);
-  // The frame waits for the answers, so it loads once.
-  const frameReady = info !== null || infoFailed || generationId === null;
+  // The page's own fonts (lib/nuiFonts.ts), from this site as data: URLs.
+  const fonts = useNuiFonts(files);
+  const fontCss = fonts.css;
+  const preview = useMemo(() => assemblePreview(files, resource, { callbacks, mode, fontCss }),
+    [files, resource, callbacks, mode, fontCss]);
+  // The frame waits for the answers and the fonts, so it loads once.
+  const frameReady = (info !== null || infoFailed || generationId === null) && fonts.ready;
   const fit = fitFrame(canvas.w, canvas.h, narrow ? 12 : 24);
   const post = (msg: Record<string, unknown>) => frameRef.current?.contentWindow?.postMessage(msg, '*');
   const price = info?.edit_credits ?? 0;

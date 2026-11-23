@@ -357,7 +357,9 @@ test('the component wires it: shown by the plan, drawer closed, a click picks, o
   assert.ok(source.includes('Preview of the page only – game logic runs on your server.'));
   assert.ok(!source.includes('FeedbackBar') && !source.includes('bug-reports'));
   // The page runs the way the step says, and a step that shows nothing hands on.
-  assert.ok(source.includes('assemblePreview(files, resource, { callbacks, mode })'));
+  assert.ok(source.includes('assemblePreview(files, resource, { callbacks, mode, fontCss })'));
+  // The frame loads once the Lua's answers and the page's fonts are in.
+  assert.ok(source.includes('&& fonts.ready'));
   assert.ok(source.includes('nextStep(planRef.current, stepRef.current)'));
   // The Screen control is in both layouts.
   assert.equal((source.match(/\{screenControl\}/g) || []).length, 2);

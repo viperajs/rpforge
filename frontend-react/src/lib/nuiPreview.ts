@@ -154,6 +154,9 @@ export interface AssembleOptions {
   mode?: PreviewMode;
   /** Answers for the page's NUI callbacks; any other gets {"ok":true}. */
   callbacks?: CallbackAnswer[] | null;
+  /** @font-face rules for the fonts the page asks for, as data: URLs
+   * (lib/nuiFonts.ts fontFaceCss): written after the page's own styles. */
+  fontCss?: string;
 }
 
 /** The callbacks as the runtime takes them: name → the JSON it answers. */
@@ -232,6 +235,13 @@ export function assemblePreview(files: NuiFile[], resource: string, options: Ass
   if (deferred.length) {
     const end = html.search(/<\/body\s*>(?![\s\S]*<\/body)/i);
     html = end === -1 ? `${html}\n${deferred.join('\n')}` : `${html.slice(0, end)}${deferred.join('\n')}\n${html.slice(end)}`;
+  }
+  // The page's fonts, after its own styles: an @font-face of its own whose
+  // file the frame can't load gives way to ours.
+  if (options.fontCss) {
+    const fonts = `<style data-rpforge-fonts>\n${options.fontCss.replace(/<\/style/gi, '<\\/style')}\n</style>`;
+    const close = html.search(/<\/head\s*>/i);
+    html = close === -1 ? `${fonts}\n${html}` : `${html.slice(0, close)}${fonts}\n${html.slice(close)}`;
   }
   const ownPreview = hasOwnPreview(html);
   const mode: PreviewMode = options.mode ?? (ownPreview ? 'own' : 'game');
