@@ -38,7 +38,7 @@ export default function GameClip() {
   }
 
   return (
-    <figure className="frame frame-lit">
+    <figure className="frame game-clip">
       <div className="clip-screen">
         <video
           ref={video}
@@ -55,20 +55,20 @@ export default function GameClip() {
         >
           <source src="/showcase/heist-ingame.mp4" type="video/mp4" />
         </video>
+      </div>
+      <figcaption className="clip-caption">
+        <div>
+          <strong className="block font-display text-lg font-semibold">Vault heist</strong>
+          <span className="text-sm text-muted">Built with RP Forge for QBCore</span>
+        </div>
         <button
           type="button"
           className="clip-toggle"
           onClick={toggle}
-          aria-pressed={!playing}
           aria-label={playing ? 'Pause the clip' : 'Play the clip'}
         >
           <Icon name={playing ? 'pause' : 'play'} />
         </button>
-      </div>
-      <figcaption className="frame-bar">
-        <span className="live-dot" aria-hidden="true" />
-        <span className="truncate"><b>Vault heist</b> for QBCore</span>
-        <span className="ml-auto whitespace-nowrap">Built with RP Forge</span>
       </figcaption>
     </figure>
   );

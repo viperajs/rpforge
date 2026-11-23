@@ -50,7 +50,7 @@ const EN: Dict = {
   // ── Home (the rest of the page is English-only for now)
   'home.hero.subtitle':
     'Describe a script in plain English. Get a working QBCore, ESX or Qbox resource — validated and ready to deploy.',
-  'home.hero.note': '1 free credit after email verification: a Standard build, a single-file conversion or a small fix · No subscription needed · Pack credits never expire',
+  'home.hero.note': '1 free credit when you verify your email.',
   'home.feature.script.desc':
     'Generate complete Lua scripts for ESX, QBCore, Qbox or Standalone with custom features from a plain-English description.',
   'home.feature.convert.desc':
@@ -294,7 +294,7 @@ const BG: Dict = {
 
   'home.hero.subtitle':
     'Опиши скрипт с обикновени думи. Получаваш работещ QBCore, ESX или Qbox ресурс — валидиран и готов за сървъра.',
-  'home.hero.note': '1 безплатен кредит след потвърждение на имейла: Standard генерация, конвертиране на един файл или малка поправка · Не е нужен абонамент · Кредитите от пакети не изтичат',
+  'home.hero.note': '1 безплатен кредит след потвърждение на имейла.',
   'home.feature.script.desc':
     'Генерирай пълни Lua скриптове за ESX, QBCore, Qbox или Standalone с функциите, които ти трябват — от описание с обикновени думи.',
   'home.feature.convert.desc':

@@ -19,8 +19,11 @@ import { creditsText, useTiers } from '../lib/scriptforge';
 const CONVERT_LINK = '/scriptforge?mode=convert';
 const FIX_LINK = '/scriptforge?mode=fix';
 
-/** The per-framework generator pages, linked under the framework strip. */
-const FRAMEWORK_PAGES = ['/qbcore-script-generator', '/esx-script-generator', '/qbox-script-generator'];
+const FRAMEWORK_PAGES: Partial<Record<(typeof FRAMEWORKS)[number], string>> = {
+  QBCore: '/qbcore-script-generator',
+  ESX: '/esx-script-generator',
+  Qbox: '/qbox-script-generator',
+};
 
 const PACK_NAMES: Record<PackKey, string> = { starter: 'Starter', builder: 'Builder' };
 
@@ -76,55 +79,55 @@ export default function Home() {
       <section className="relative overflow-hidden border-b border-line">
         <div className="ground" aria-hidden="true" />
         <HalloweenHero />
-        <div className="page relative pb-12 pt-12 sm:pt-16 lg:pb-14 lg:pt-20">
-          <div className="grid gap-10 lg:grid-cols-[minmax(0,0.84fr)_minmax(0,1.16fr)] lg:items-center lg:gap-14">
+        <div className="page relative pb-8 pt-9 sm:pb-10 sm:pt-12 lg:pt-16">
+          <div className="grid items-center gap-7 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-12">
             <div>
-              <div className="eyebrow mb-6">FiveM script generator</div>
-              <h1 className="h-display">
-                Describe a FiveM script.<br />
-                <span className="text-gradient">Get every file.</span>
+              <div className="eyebrow mb-4">FiveM script generator</div>
+              <h1 className="home-title">
+                Describe a script.<br />
+                <span>Get every file.</span>
               </h1>
-              <p className="lead mt-6 max-w-xl">
-                RP Forge writes complete resources for QBCore, ESX, Qbox or Standalone — checked automatically, with a
-                README, ready to test on your dev server. Already have a script? Convert it to another framework, or fix it from its
-                console error.
+              <p className="mt-5 max-w-md text-base leading-relaxed text-muted sm:text-lg">
+                Tell ScriptForge what you want to build. Get a complete FiveM resource with automated checks and a README, ready to test on your server.
               </p>
-              {/* Three large buttons overflow the hero column: the generator gets a row of its own. */}
-              <div className="mt-8 flex flex-col gap-3 sm:items-start">
-                <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <Link to={FIX_LINK} className="btn-outline btn-lg"><Icon name="wrench" /> Fix my script</Link>
-                  <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>
+              <div className="mt-6">
+                <Link to="/scriptforge" className="btn-primary home-start">
+                  Open ScriptForge <Icon name="arrowRight" />
+                </Link>
+                <p className="mt-3 text-sm text-muted">{t('home.hero.note')}</p>
+                <div className="mt-3 flex flex-wrap gap-x-6">
+                  <Link to={FIX_LINK} className="home-tool"><Icon name="wrench" />Fix my script</Link>
+                  <Link to={CONVERT_LINK} className="home-tool"><Icon name="convert" />Convert a script</Link>
                 </div>
               </div>
-              <p className="mt-5 max-w-xl text-sm text-subtle">{t('home.hero.note')}</p>
             </div>
             <GameClip />
           </div>
 
-          <div className="mt-12 lg:mt-16">
-            <ul className="fw-strip">
-              {FRAMEWORKS.map((fw) => (
-                <li key={fw} className="fw-cell">
-                  <FrameworkMark framework={fw} size={28} />
-                  <div className="min-w-0">
-                    <div className="font-display font-semibold leading-tight">{fw}</div>
-                    <div className="mono truncate text-xs text-subtle">{FRAMEWORK_NOTE[fw]}</div>
-                  </div>
+          <ul className="fw-strip mt-8 lg:mt-12" aria-label="Supported frameworks">
+            {FRAMEWORKS.map((fw) => {
+              const path = FRAMEWORK_PAGES[fw];
+              const label = (
+                <>
+                  <FrameworkMark framework={fw} size={26} />
+                  <span className="min-w-0">
+                    <span className="block font-display font-semibold leading-tight">{fw}</span>
+                    <span className="mono block text-xs text-muted">{FRAMEWORK_NOTE[fw]}</span>
+                  </span>
+                </>
+              );
+              return (
+                <li key={fw}>
+                  {path ? (
+                    <Link to={path} className="fw-cell" aria-label={LANDING_LINK_LABELS[path]}>
+                      {label}<Icon name="arrowRight" className="fw-arrow" />
+                    </Link>
+                  ) : <div className="fw-cell">{label}</div>}
                 </li>
-              ))}
-            </ul>
-            <p className="mt-4 text-sm text-subtle">
-              How it writes for each framework:{' '}
-              {FRAMEWORK_PAGES.map((path, i) => (
-                <span key={path}>
-                  {i > 0 && ' · '}
-                  <Link to={path} className="link">{LANDING_LINK_LABELS[path]}</Link>
-                </span>
-              ))}
-            </p>
-            <p className="mt-2 text-sm text-subtle">{OX_STACK_LINE}</p>
-          </div>
+              );
+            })}
+          </ul>
+          <p className="mt-2 text-sm text-subtle">{OX_STACK_LINE}</p>
         </div>
       </section>
 
