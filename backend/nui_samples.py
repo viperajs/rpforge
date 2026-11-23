@@ -268,8 +268,13 @@ def _number_for(name: str, index: int):
     return (50, 25, 75)[index % 3]
 
 
-def _text_for(name: str, parent: Optional[str], index: int) -> str:
+_NOTICE_RE = re.compile(r"notif|toast|alert", re.IGNORECASE)
+
+
+def _text_for(name: str, parent: Optional[str], index: int, context: Optional[str] = None) -> str:
     low = name.lower()
+    if context and _NOTICE_RE.search(context) and low in ("title", "heading", "header", "subject", "label"):
+        return _pick(("Info", "Success", "Garage"), index)
     if parent and re.search(r"job|department", parent, re.IGNORECASE):
         if low in ("label", "name_label", "title"):
             return _pick(("Police", "EMS", "Mechanic"), index)
@@ -290,11 +295,13 @@ def _text_for(name: str, parent: Optional[str], index: int) -> str:
 
 
 def sample(path: "Sequence[str]", usage: Optional[PageUsage] = None, kind: Optional[str] = None,
-           index: int = 0):
+           index: int = 0, context: Optional[str] = None):
     """A stand-in for the value at `path` (field names from the payload's
     top, e.g. ['vehicle', 'speed']) that the Lua fills at run time. `kind`
     is what the Lua itself says ('number', 'bool', 'string', 'table'), `index`
-    the row it is in, so a list's rows differ."""
+    the row it is in, so a list's rows differ; `context` the message's
+    dispatch value or the callback's name (a notification's title is no
+    report's)."""
     name = next((p for p in reversed(path) if p and not p.isdigit()), "") if path else ""
     parent = next((p for p in reversed(path[:-1]) if p and not p.isdigit()), None) if len(path) > 1 else None
     used = usage.of(name) if usage is not None and name else set()
@@ -327,13 +334,13 @@ def sample(path: "Sequence[str]", usage: Optional[PageUsage] = None, kind: Optio
     if "number" in used and "string" not in used:
         return _number_for(name, index)
     if kind == "string" or "string" in used:
-        return _text_for(name, parent, index)
+        return _text_for(name, parent, index, context)
     # Its name.
     if FLAG_TRUE.match(name) or FLAG_FALSE.match(name):
         return _flag(name, index)
     found = _by_name(name)
     if found:
-        return _text_for(name, parent, index) if found[0] == "string" else _pick(found[1], index)
+        return _text_for(name, parent, index, context) if found[0] == "string" else _pick(found[1], index)
     if "length" in used or _LIST_NAMES.search(name):
         return []
     if _OBJECT_NAMES.match(name):
@@ -341,7 +348,7 @@ def sample(path: "Sequence[str]", usage: Optional[PageUsage] = None, kind: Optio
     if "truthy" in used:
         return _flag(name, index)
     # The last resort.
-    return _text_for(name, parent, index)
+    return _text_for(name, parent, index, context)
 
 
 def sample_value(field: str, page_js: str = ""):

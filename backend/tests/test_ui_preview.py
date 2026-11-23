@@ -496,10 +496,15 @@ class UiMessageRulesTest(unittest.TestCase):
         self.assertEqual(event(r, "ready")["role"], "state")
 
     def test_a_notification_is_a_screen_of_its_own(self):
-        r = mini("RegisterNetEvent('n', function(msg) SendNUIMessage({ action = 'notify', text = msg }) end)\n"
-                 "RegisterNetEvent('p', function(p) SendNUIMessage({ action = 'progress', value = p }) end)")
+        r = mini("RegisterNetEvent('n', function(msg, title) SendNUIMessage({ action = 'notify', text = msg, "
+                 "title = title }) end)\n"
+                 "RegisterNetEvent('p', function(p) SendNUIMessage({ action = 'progress', value = p }) end)\n"
+                 "RegisterNetEvent('r', function(t) SendNUIMessage({ action = 'report', title = t }) end)")
         self.assertEqual([e["value"] for e in screen(r, "Notification")], ["notify"])
         self.assertEqual(event(r, "progress")["role"], "state")
+        # A notification's title reads like one; a report's like a report.
+        self.assertEqual(event(r, "notify")["payload"]["title"], "Info")
+        self.assertEqual(event(r, "report")["payload"]["title"], "Store robbery")
 
     def test_screens_are_labelled_in_plain_words(self):
         self.assertEqual(sorted(s["label"] for s in mini(OPEN_UI)["screens"]), ["Pause", "Settings"])

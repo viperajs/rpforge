@@ -1509,7 +1509,8 @@ class Run:
 
     def record(self, message: dict, node: Node) -> None:
         p = self.p
-        payload, sampled, count = finalize(message, p.usage)
+        key = next((k for k in _DISPATCH_KEYS if isinstance(message.get(k), str)), None)
+        payload, sampled, count = finalize(message, p.usage, message.get(key) if key else None)
         if not isinstance(payload, dict) or not payload:
             return
         text = json.dumps(payload, sort_keys=True)
@@ -1548,7 +1549,7 @@ class _Overflow(Exception):
     pass
 
 
-def finalize(value, usage: nui_samples.PageUsage):
+def finalize(value, usage: nui_samples.PageUsage, context: Optional[str] = None):
     """`value` as JSON the page can be sent: every Unknown given a sample
     value (nui_samples), a choice settled on the value that shows, nil fields
     left out — with the dotted paths that are samples and how many values
@@ -1591,7 +1592,7 @@ def finalize(value, usage: nui_samples.PageUsage):
                 label = ".".join(p if not p.isdigit() else "[]" for p in path).replace(".[]", "[]")
                 if label and label not in sampled:
                     sampled.append(label)
-            return nui_samples.sample(path, usage, v.kind, index)
+            return nui_samples.sample(path, usage, v.kind, index, context)
         if depth > 24 or id(v) in seen:
             return _ABSENT
         seen.add(id(v))

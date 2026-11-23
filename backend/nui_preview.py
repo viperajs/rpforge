@@ -493,7 +493,7 @@ def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
         value = nui_lua.choose(c["sink"].answers)
         if value is None or isinstance(value, nui_lua.Unknown) or nui_lua.failure(value):
             continue                                  # the page gets {"ok":true}, as before
-        response, sampled, _count = nui_lua.finalize(value, program.usage)
+        response, sampled, _count = nui_lua.finalize(value, program.usage, name)
         if response is None or len(json.dumps(response).encode("utf-8")) > MAX_PAYLOAD_BYTES:
             continue
         names.add(name)
