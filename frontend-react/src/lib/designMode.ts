@@ -235,15 +235,135 @@ export function newerOnServer(version: number, shown: number, running: boolean):
 
 // ─── the page on load ────────────────────────────────────────────────────────
 
-export interface LoadEvent { opens: boolean; payload: Record<string, unknown> }
-export type LoadMessage = { rpforge: 'event'; payload: Record<string, unknown> } | { rpforge: 'reveal' };
+export interface LoadEvent {
+  opens: boolean;
+  payload: Record<string, unknown>;
+  /** Absent from a backend from before 2026-11-23 (lib/uiEdit.ts UiEvent). */
+  role?: 'state' | 'screen' | 'close';
+  key?: string | null;
+  value?: string | null;
+}
+export interface LoadScreen { label: string; events: number[] }
+export interface LoadInfo { events: LoadEvent[]; screens?: LoadScreen[] }
+export type LoadMessage = { rpforge: 'event'; payload: Record<string, unknown>; index?: number } | { rpforge: 'reveal' };
 
-/** What the page is sent once it has loaded: nothing when it has its own
- * browser preview (it opens itself, with its own sample data); else the first
- * event the Lua opens the UI with — or, when the Lua sends none we could read,
- * a reveal, so the screen is never empty. */
+/** What the page is sent once it has loaded, for a backend from before
+ * 2026-11-23 (no roles): nothing when it has its own browser preview (it
+ * opens itself, with its own sample data); else the first event the Lua opens
+ * the UI with — or, when the Lua sends none we could read, a reveal, so the
+ * screen is never empty. */
 export function onLoadMessages(events: LoadEvent[] | null | undefined, ownPreview = false): LoadMessage[] {
   if (ownPreview) return [];
   const opener = (events || []).find((e) => e.opens);
   return opener ? [{ rpforge: 'event', payload: opener.payload }] : [{ rpforge: 'reveal' }];
+}
+
+/** What Design mode shows (the toolbar's Screen control): 'auto' (the
+ * default), 'game' (only what the Lua sends by itself — a HUD), 'own' (the
+ * page's own browser preview), or a screen by its label. */
+export type ViewPick = 'auto' | 'game' | 'own' | `screen:${string}`;
+
+/** One step of showing the page. `fresh`: a new frame, run `mode` ('own' —
+ * the page's own preview; 'game' — as in the game), and `send` is all it is
+ * sent; else `send` goes on top of what the frame already shows. `check`:
+ * ask the frame whether anything shows, and on nothing go to the next step. */
+export interface PlayStep {
+  mode: 'game' | 'own';
+  fresh: boolean;
+  send: LoadMessage[];
+  check: boolean;
+  hint?: string;
+}
+
+export const HINT_NOTHING_OPENS = 'Nothing the Lua sends shows this page, so its hidden parts are shown as they load. '
+  + '… → Developer tools tries its messages.';
+export const HINT_HIDDEN = 'The page showed nothing, so its hidden parts are shown as they load.';
+export const HINT_IN_GAME = 'In the game nothing shows until the Lua opens a screen. Pick one under Screen.';
+
+const hasRoles = (info: LoadInfo | null | undefined) => !!info && info.events.some((e) => typeof e.role === 'string');
+
+const eventMessage = (e: LoadEvent, index: number): LoadMessage => ({ rpforge: 'event', payload: e.payload, index });
+
+function stateMessages(info: LoadInfo): LoadMessage[] {
+  return info.events.flatMap((e, i) => (e.role === 'state' ? [eventMessage(e, i)] : []));
+}
+
+function screenMessages(info: LoadInfo, screen: LoadScreen): LoadMessage[] {
+  return screen.events.filter((i) => i >= 0 && i < info.events.length && info.events[i].role !== 'close')
+    .map((i) => eventMessage(info.events[i], i));
+}
+
+/** The views the Screen control lists, in its order. */
+export function viewOptions(info: LoadInfo | null | undefined, ownPreview: boolean): { value: ViewPick; label: string }[] {
+  const out: { value: ViewPick; label: string }[] = [{ value: 'auto', label: 'Auto' }];
+  if (hasRoles(info) && stateMessages(info!).length) out.push({ value: 'game', label: 'In game' });
+  for (const s of (hasRoles(info) && info!.screens) || []) out.push({ value: `screen:${s.label}`, label: s.label });
+  if (ownPreview) out.push({ value: 'own', label: "Page's own preview" });
+  return out;
+}
+
+/** The pick to show: `pick` while the page still offers it (a version can
+ * drop a screen), else Auto. */
+export function settleView(pick: ViewPick, info: LoadInfo | null | undefined, ownPreview: boolean): ViewPick {
+  return viewOptions(info, ownPreview).some((o) => o.value === pick) ? pick : 'auto';
+}
+
+/** How the page is shown for a view, step by step.
+ *
+ * Auto: (1) in game — the state messages, when the Lua sends any (a HUD
+ * opens on the HUD); (2) if nothing shows, the page's own preview when it has
+ * one (a phone); (3) else the first screen on top of the state (a shop, an
+ * MDT, a minigame); (4) else the hidden parts, revealed. A screen: the state,
+ * then its messages — the settings open over the HUD, as in the game. A
+ * backend from before (no roles): today's single opener (onLoadMessages). */
+export function loadPlan(info: LoadInfo | null | undefined, ownPreview: boolean, pick: ViewPick = 'auto'): PlayStep[] {
+  const reveal: LoadMessage = { rpforge: 'reveal' };
+  if (!hasRoles(info)) {
+    const first = onLoadMessages(info?.events, ownPreview);
+    if (ownPreview) {
+      return [{ mode: 'own', fresh: true, send: [], check: true },
+        { mode: 'own', fresh: false, send: [reveal], check: false, hint: HINT_HIDDEN }];
+    }
+    if (first[0]?.rpforge === 'event') {
+      return [{ mode: 'game', fresh: true, send: first, check: true },
+        { mode: 'game', fresh: false, send: [reveal], check: false, hint: HINT_HIDDEN }];
+    }
+    return [{ mode: 'game', fresh: true, send: [reveal], check: false, hint: HINT_NOTHING_OPENS }];
+  }
+  const data = info!;
+  const state = stateMessages(data);
+  const screens = data.screens || [];
+  const view = settleView(pick, data, ownPreview);
+  if (view === 'own') {
+    return [{ mode: 'own', fresh: true, send: [], check: true },
+      { mode: 'own', fresh: false, send: [reveal], check: false, hint: HINT_HIDDEN }];
+  }
+  if (view === 'game') {
+    return [{ mode: 'game', fresh: true, send: state, check: true },
+      { mode: 'game', fresh: false, send: [], check: false, hint: HINT_IN_GAME }];
+  }
+  if (view.startsWith('screen:')) {
+    const screen = screens.find((s) => `screen:${s.label}` === view)!;
+    return [{ mode: 'game', fresh: true, send: [...state, ...screenMessages(data, screen)], check: true },
+      { mode: 'game', fresh: false, send: [reveal], check: false, hint: HINT_HIDDEN }];
+  }
+  const steps: PlayStep[] = [];
+  if (state.length) steps.push({ mode: 'game', fresh: true, send: state, check: true });
+  if (ownPreview) steps.push({ mode: 'own', fresh: true, send: [], check: true });
+  if (screens.length) {
+    const first = screenMessages(data, screens[0]);
+    const onTop = steps.length > 0 && steps[steps.length - 1].mode === 'game';
+    steps.push(onTop ? { mode: 'game', fresh: false, send: first, check: true }
+      : { mode: 'game', fresh: true, send: [...state, ...first], check: true });
+  }
+  const last = steps[steps.length - 1];
+  steps.push(last ? { mode: last.mode, fresh: false, send: [reveal], check: false, hint: HINT_HIDDEN }
+    : { mode: 'game', fresh: true, send: [reveal], check: false, hint: HINT_NOTHING_OPENS });
+  return steps;
+}
+
+/** The step after `step` once the frame says nothing shows: its index, or
+ * null when this was the last. */
+export function nextStep(plan: PlayStep[], step: number): number | null {
+  return step + 1 < plan.length ? step + 1 : null;
 }

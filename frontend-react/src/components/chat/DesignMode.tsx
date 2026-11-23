@@ -15,7 +15,7 @@ import {
 } from '../../lib/nuiPreview';
 import {
   abortOnClose, changedText, designReducer, editLabel, editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox,
-  newerOnServer, onLoadMessages, pinChip, pinPoint, sendCheck, toCanvas,
+  loadPlan, newerOnServer, nextStep, pinChip, pinPoint, sendCheck, toCanvas, viewOptions, type ViewPick,
 } from '../../lib/designMode';
 import {
   editElement, getUiInfo, readUiJob, redesignUi, restoreUi, undoUi, type UiInfo, type UiJobOutcome, type UiJobResult,
@@ -40,9 +40,9 @@ type NewEntry = ChatEntry extends infer E ? (E extends ChatEntry ? Omit<E, 'id'>
 const MAX_LOG = 60;
 const FLASH_MS = 2000;
 const BUSY_POLL_MS = 4000;
-const NO_OPEN_HINT = 'The Lua sends no open event we could read, so the page is shown as it loads. '
-  + '… → Developer tools tries its messages.';
-const EMPTY_HINT = 'The page showed nothing after its open event, so its hidden parts are shown as they load.';
+/** A message's role as the developer tools name it: state, screen · Settings, close. */
+const roleText = (ev: { role?: string; screen?: string | null }) =>
+  (ev.role === 'screen' ? `screen${ev.screen ? ` · ${ev.screen}` : ''}` : ev.role ?? '');
 const kindLabel = { original: 'Generated', ui_edit: 'Element edit', ui_redesign: 'New design' } as const;
 let ids = 0;
 // Refusals a Retry can't change: too large, or the abuse guard's pause or
@@ -105,7 +105,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
   const frameKeyRef = useRef(frameKey);
   frameKeyRef.current = frameKey;
   const openedKey = useRef(-1);
-  const checkedKey = useRef(-1);
+  // What the page shows (the Screen control) and the step of showing it
+  // (lib/designMode.ts loadPlan); a check the frame has yet to answer.
+  const [view, setView] = useState<ViewPick>('auto');
+  const [step, setStep] = useState(0);
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const pendingCheck = useRef<{ key: number; step: number } | null>(null);
   const [hover, setHover] = useState<{ rect: PreviewRect; tag: string } | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [payloadEdit, setPayloadEdit] = useState<{ index: number; text: string; error: string } | null>(null);
@@ -138,7 +144,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
   // the server's rows), else {"ok":true}.
   const callbacks = info?.callbacks ?? null;
   const answers = useMemo(() => callbackAnswers(callbacks), [callbacks]);
-  const preview = useMemo(() => assemblePreview(files, resource, { callbacks }), [files, resource, callbacks]);
+  const pageOwn = useMemo(() => assemblePreview(files, resource)?.ownPreview ?? false, [files, resource]);
+  const plan = useMemo(() => loadPlan(info, pageOwn, view), [info, pageOwn, view]);
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const mode = plan[Math.min(step, plan.length - 1)]?.mode ?? (pageOwn ? 'own' : 'game');
+  const views = viewOptions(info, pageOwn);
+  const preview = useMemo(() => assemblePreview(files, resource, { callbacks, mode }), [files, resource, callbacks, mode]);
   // The frame waits for the answers, so it loads once.
   const frameReady = info !== null || infoFailed || generationId === null;
   const fit = fitFrame(canvas.w, canvas.h, narrow ? 12 : 24);
@@ -148,13 +160,22 @@ export default function DesignMode({ generationId, files, version, resourceName,
   const busy = job !== null || !!info?.busy;
   const canEdit = generationId !== null && !narrow && !!info;
 
-  // A new page — an edit, a new design, an undo: a fresh frame, events again.
+  // A new page — an edit, a new design, an undo, the page run another way: a
+  // fresh frame, its messages again.
   const shownHtml = useRef(preview?.html);
   useEffect(() => {
     if (shownHtml.current === preview?.html) return;
     shownHtml.current = preview?.html;
     setFrameKey((k) => k + 1);
   }, [preview?.html]);
+  // New files show from the start of the pick (it survives the edit, Undo and a restore).
+  const shownFiles = useRef(files);
+  useEffect(() => {
+    if (shownFiles.current === files) return;
+    shownFiles.current = files;
+    stepRef.current = 0;
+    setStep(0);
+  }, [files]);
 
   const loadInfo = useCallback(async () => {
     if (generationId === null) return;
@@ -276,13 +297,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
         if (Object.keys(flashing).length) setFlashRects((r) => ({ ...r, ...flashing }));
         break;
       }
-      case 'visibility':
-        // Never an empty screen: the open event showed nothing, so show what the page hides.
-        if (!msg.visible) {
-          post({ rpforge: 'reveal' });
-          setHint(EMPTY_HINT);
-        }
+      case 'visibility': {
+        // Nothing shows after this step: the next one (lib/designMode.ts loadPlan).
+        const asked = pendingCheck.current;
+        pendingCheck.current = null;
+        if (!msg.visible && asked && asked.key === frameKeyRef.current && asked.step === stepRef.current) advance();
         break;
+      }
       case 'revealed':
         addLog('event', 'Showed the page\'s hidden parts', `${msg.count} top-level element${msg.count === 1 ? '' : 's'}`);
         break;
@@ -303,35 +324,64 @@ export default function DesignMode({ generationId, files, version, resourceName,
     return () => window.removeEventListener('message', listener);
   }, []);
 
-  // Once the page has loaded and the events are known: open it the way the
-  // game would (or show it, when nothing opens it), check that something
-  // shows, and flash what the last edit changed.
+  // One step of showing the page: its messages, then (when it asks) whether
+  // anything shows — a step that shows nothing hands on to the next.
+  function runStep(index: number) {
+    const s = planRef.current[index];
+    if (!s) return;
+    if (s.fresh) setHint(null);
+    if (s.mode === 'own' && s.fresh) addLog('event', 'The page opened itself with its own sample data (its browser preview)');
+    for (const m of s.send) {
+      if (m.rpforge === 'event') {
+        const ev = m.index !== undefined ? info?.events[m.index] : undefined;
+        sendEvent(m.payload, ev ? `${eventLabel(ev)}${ev.role ? ` (${roleText(ev)})` : ''}` : 'event', true);
+      } else {
+        post({ rpforge: 'reveal' });
+      }
+    }
+    if (s.hint) setHint(s.hint);
+    if (!s.check) return;
+    const key = frameKeyRef.current;
+    window.setTimeout(() => {
+      if (frameKeyRef.current !== key || stepRef.current !== index) return;
+      pendingCheck.current = { key, step: index };
+      post({ rpforge: 'check' });
+    }, 600);
+  }
+
+  function advance() {
+    const n = nextStep(planRef.current, stepRef.current);
+    if (n === null) return;
+    const next = planRef.current[n];
+    const sameFrame = next.mode === planRef.current[stepRef.current]?.mode;
+    stepRef.current = n;
+    setStep(n);
+    if (!next.fresh) runStep(n);
+    else if (sameFrame) setFrameKey((k) => k + 1);       // else the page is run another way: its html changes
+  }
+
+  // From the first step again: a pick in the Screen control, Reload the page.
+  function restart(pick: ViewPick = view) {
+    const first = loadPlan(info, pageOwn, pick)[0];
+    stepRef.current = 0;
+    setStep(0);
+    if (!first || first.mode === mode) setFrameKey((k) => k + 1);
+  }
+
+  function pickView(pick: ViewPick) {
+    setView(pick);
+    setMenuOpen(false);
+    trackEvent('action', 'Design mode: screen');
+    restart(pick);
+  }
+
+  // Once the page has loaded and the events are known: show it the way the
+  // pick says (lib/designMode.ts loadPlan), and flash what the last edit changed.
   useEffect(() => {
     if (loadedKey !== frameKey || openedKey.current === frameKey || (!info && !infoFailed && generationId !== null)) return;
     openedKey.current = frameKey;
-    setHint(null);
-    const key = frameKey;
-    const checkSoon = () => window.setTimeout(() => {
-      if (frameKeyRef.current === key && checkedKey.current !== key) {
-        checkedKey.current = key;
-        post({ rpforge: 'check' });
-      }
-    }, 600);
-    const messages = onLoadMessages(info?.events, preview?.ownPreview);
-    if (!messages.length) {
-      addLog('event', 'The page opened itself with its own sample data (its browser preview)');
-      checkSoon();
-    }
-    for (const msg of messages) {
-      if (msg.rpforge === 'event') {
-        const opener = info?.events.find((e) => e.opens);
-        sendEvent(msg.payload, opener ? eventLabel(opener) : 'open', true);
-        checkSoon();
-      } else {
-        post(msg);
-        setHint(NO_OPEN_HINT);
-      }
-    }
+    pendingCheck.current = null;
+    runStep(stepRef.current);
     const selectors = flashNext.current;
     flashNext.current = [];
     if (selectors.length) {
@@ -650,6 +700,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
                   title={`${ev.file} line ${ev.line}${ev.sample.length ? ` — sample values for: ${ev.sample.join(', ')}` : ''}`}>
                   <Icon name="send" /> {eventLabel(ev)}
                 </button>
+                {ev.role && <span className={`design-role is-${ev.role}`}>{roleText(ev)}</span>}
                 <button type="button" className="chat-icon-btn" aria-label={`Edit the payload of ${eventLabel(ev)}`}
                   onClick={() => setPayloadEdit(payloadEdit?.index === i ? null
                     : { index: i, text: JSON.stringify(ev.payload, null, 2), error: '' })}>
@@ -813,7 +864,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
       ))}
       <div className="design-menu-sep" />
       <button type="button" role="menuitem" className="design-menu-item"
-        onClick={() => { setFrameKey((k) => k + 1); setMenuOpen(false); }}>
+        onClick={() => { restart(); setMenuOpen(false); }}>
         <Icon name="history" /> Reload the page
       </button>
       <button type="button" role="menuitem" className="design-menu-item"
@@ -824,10 +875,22 @@ export default function DesignMode({ generationId, files, version, resourceName,
     </div>
   );
 
+  // What the page shows: Auto, In game, each screen the Lua opens, the page's own preview.
+  const screenControl = views.length > 1 && (
+    <label className="design-view" title="What the page shows: the game's own look, or one of the screens the Lua opens">
+      <span className="design-view-label">Screen</span>
+      <select className="design-view-select" value={views.some((o) => o.value === view) ? view : 'auto'}
+        aria-label="Screen" onChange={(e) => pickView(e.target.value as ViewPick)}>
+        {views.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+
   const toolbar = narrow ? (
     <div className="design-toolbar is-narrow" role="toolbar" aria-label="Design mode">
       <span className="design-title"><Icon name="eye" /> <span className="truncate">{title}</span></span>
-      <button type="button" className="design-tool" onClick={() => setFrameKey((k) => k + 1)} aria-label="Reload the page">
+      {screenControl}
+      <button type="button" className="design-tool" onClick={() => restart()} aria-label="Reload the page">
         <Icon name="history" />
       </button>
       <button type="button" className="design-tool" onClick={onClose}><Icon name="close" /> Close</button>
@@ -878,6 +941,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
         )}
       </div>
       <span className="flex-1" />
+      {screenControl}
       <div className="design-popover-anchor">
         <button type="button" className={`design-tool ${menuOpen ? 'is-on' : ''}`} aria-label="More" aria-haspopup="menu"
           aria-expanded={menuOpen} onClick={() => { dispatch({ type: 'redesign', open: false }); setMenuOpen((o) => !o); }}>

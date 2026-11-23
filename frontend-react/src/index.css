@@ -1125,6 +1125,17 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .design-popover input { height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 0.85rem; }
 .design-popover-note { font-size: 0.72rem; color: var(--subtle); }
 .design-more { font-size: 1.1rem; line-height: 1; letter-spacing: 0.05em; }
+/* The Screen control (.design-view): what the page shows (Auto, In game, a screen, its own preview). */
+.design-view { display: inline-flex; height: 34px; align-items: center; gap: 8px; padding: 0 4px 0 12px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface-2); color: #e4e4e7; font-size: 0.82rem; font-weight: 500; white-space: nowrap; }
+.design-view-label { color: var(--subtle); }
+.design-view-select { max-width: 190px; height: 28px; padding: 0 8px; border-radius: 7px; border: 0; background: var(--surface-3); color: var(--text); font-size: 0.82rem; font-weight: 500; text-overflow: ellipsis; cursor: pointer; }
+.design-view-select:focus-visible { outline: 2px solid var(--design-blue); outline-offset: 1px; }
+.design-toolbar.is-narrow .design-view { padding-left: 8px; }
+.design-toolbar.is-narrow .design-view-label { display: none; }
+.design-toolbar.is-narrow .design-view-select { max-width: 140px; }
+.design-role { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--faint); font-family: 'JetBrains Mono', monospace; font-size: 0.64rem; white-space: nowrap; }
+.design-role.is-screen { border-color: rgba(59, 130, 246, 0.35); color: #bfdbfe; }
+.design-role.is-close { color: var(--faint); opacity: 0.8; }
 .design-menu { right: 0; left: auto; width: 270px; gap: 2px; padding: 8px; }
 .design-menu-h { padding: 4px 8px 2px; font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
 .design-menu-item { display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; color: #e4e4e7; font-size: 0.82rem; text-align: left; }
