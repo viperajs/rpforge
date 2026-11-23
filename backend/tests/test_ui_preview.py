@@ -450,7 +450,8 @@ class UiMessagesBenchmarkTest(unittest.TestCase):
         self.assertIsInstance(r["events"][0]["payload"]["config"]["items"], list)
         self.assertEqual([s["label"] for s in r["screens"]], ["Butcher", "License"])
         opened = screen(r, "Butcher")[0]["payload"]
-        self.assertGreaterEqual(opened["licenseRemainingMs"], 1000)          # milliseconds, never a license id
+        self.assertGreaterEqual(opened["licenseRemainingMs"], 3600000)       # hours in ms: never a license id, and
+                                                                             # it does not run out on screen
         self.assertTrue(all(n == 3 for n in opened["counts"].values()))      # counts, keyed by item
 
 

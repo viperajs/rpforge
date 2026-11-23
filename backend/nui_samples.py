@@ -290,9 +290,14 @@ _PLURAL_RE = re.compile(r"^(?=\w{4,}$)\w*(?:[^su]s|ies)$", re.IGNORECASE)
 _CAMEL_MS = re.compile(r"[a-z0-9]M[sS]$")
 
 
+_TIME_LEFT = re.compile(r"remain|left|expire|until|valid", re.IGNORECASE)
+
+
 def _by_name(name: str) -> "Optional[tuple[str, tuple]]":
     if _CAMEL_MS.search(name):
-        return "number", (30000, 45000, 15000)
+        # Time left on something (a license, a rental): hours, so it never
+        # runs out while the screen is looked at.
+        return "number", ((7200000, 5400000, 3600000) if _TIME_LEFT.search(name) else (30000, 45000, 15000))
     for pattern, kind, values in _BY_NAME:
         if pattern.search(name):
             return kind, values
