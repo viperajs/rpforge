@@ -26,8 +26,9 @@ import posixpath
 import re
 from typing import Optional
 
-import lua_ast
 import nui_contract
+import nui_lua
+import nui_samples
 import security_scan
 from model_tiers import UI_EDIT_MAX_CODE_BYTES, UI_REDESIGN_LUA_BYTES
 
@@ -35,16 +36,12 @@ PAGE_EXTENSIONS = ("html", "htm")
 NUI_EXTENSIONS = ("html", "htm", "css", "js")
 MANIFEST_NAMES = ("fxmanifest.lua", "__resource.lua")
 
-MAX_EVENTS = 30
+MAX_EVENTS = 40
+MAX_SCREENS = 12
+MAX_CALLBACKS = 40
+MAX_PER_GROUP = 8
+MAX_NOTIFICATIONS_SHOWN = 3
 MAX_PAYLOAD_BYTES = 20_000
-_MAX_LIST_ITEMS = 50
-# How much a resource's names may copy out of its tables while they are read,
-# and how deep a table a name may hold. Every table has its own limits, but a
-# name reads a whole table: a0 = {…50…}, a1 = {a0, a0…} multiply by 50 a line,
-# and four levels of it took 20 s and 2 GB on a 512 MB server. A real Config is
-# a few KB; what is past this gets a sample value, like anything unreadable.
-MAX_ENV_BYTES = 2_000_000
-_MAX_NAME_NESTING = 32
 
 _SEND = ("SendNUIMessage", "SendNuiMessage")
 _NUI_LUA_RE = re.compile(r"\b(?:SendNUIMessage|SendNuiMessage|RegisterNUICallback|RegisterNuiCallback(?:Type)?|"
@@ -55,6 +52,19 @@ _OPEN_VALUE_RE = re.compile(r"open|show|display|visible|toggle|enable|start|init
 _CLOSE_VALUE_RE = re.compile(r"close|hide|exit|disable|stop|remove|destroy|clear", re.IGNORECASE)
 _OPEN_FIELDS = frozenset({"show", "display", "visible", "open", "status", "state", "enable", "enabled",
                           "toggle", "active", "isopen", "isvisible", "shown"})
+# A state message that sets the page up: played before the others.
+_CONFIGURE_RE = re.compile(r"config|setting|setup|init|locale|lang|layout|theme|pref|translat|strings|labels",
+                           re.IGNORECASE)
+_NOTIFY_WORDS = frozenset({"notify", "notification", "notifications", "notif", "toast", "alert", "alerts"})
+# A field that says the page (or a part of it) is shown: showPhone, isOpen, displayHud.
+_SHOWN_FIELD_RE = re.compile(r"^(?i:show|display|visible|open|is_?open|is_?visible|is_?shown|enabled?)(?:[A-Z_]\w*)?$")
+# A command, event or callback that closes something names no screen.
+_MODE_FIELD_RE = re.compile(r"^(?:mode|panel|view|tab|page|screen|section|menu|app)$", re.IGNORECASE)
+# A callback or event that only says the page is ready names no screen.
+_HANDSHAKE_WORDS = frozenset({"ui", "nui", "ready", "loaded", "init", "initialized", "mounted", "booted"})
+_CLOSING_WORDS = frozenset({"close", "hide", "exit", "remove", "delete", "cancel", "disconnect", "stop", "end", "quit"})
+_SCREEN_VERBS = frozenset({"open", "show", "display", "toggle", "start", "enable", "init", "setup", "launch",
+                           "enter", "set", "send", "update", "refresh", "load"})
 
 _LINK_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
 _SCRIPT_SRC_RE = re.compile(r"<script\b[^>]*\bsrc\s*=\s*(['\"])(.*?)\1[^>]*>", re.IGNORECASE | re.DOTALL)
@@ -182,167 +192,31 @@ def lua_files(files: "list[dict]", m: "Optional[security_scan.Manifest]" = None)
     return out
 
 
-_UNKNOWN = object()
-
-
-def _number(text: str):
-    try:
-        value = int(text, 0)
-    except ValueError:
-        try:
-            value = float(text)
-        except ValueError:
-            return _UNKNOWN
-    return value
-
-
-class _Env(dict):
-    """The tables read so far, by name, and how many bytes of them may still be
-    copied out (MAX_ENV_BYTES)."""
-    left = MAX_ENV_BYTES
-
-
-def _too_deep(value) -> bool:
-    level = [value]
-    for _ in range(_MAX_NAME_NESTING):
-        level = [v for x in level
-                 for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ())]
-        if not level:
-            return False
-    return True
-
-
-def _copied(value, env: _Env):
-    """A copy of what a name holds (payloads never share objects), while
-    MAX_ENV_BYTES lasts; else _UNKNOWN."""
-    if env.left <= 0 or _too_deep(value):
-        return _UNKNOWN
-    text = json.dumps(value)
-    env.left -= len(text)
-    return json.loads(text) if env.left >= 0 else _UNKNOWN
-
-
-def _literal(node, env: _Env, depth: int = 0):
-    """The value of a Lua expression made of literals and names `env` knows
-    (Config.X), else _UNKNOWN. Tables of named fields become objects, tables
-    of positional fields lists (cut at _MAX_LIST_ITEMS); a sub-value that
-    can't be read is left out."""
-    if node is None or depth > 12:
-        return _UNKNOWN
-    kind = node.kind
-    if kind == "String":
-        return node.value
-    if kind == "Number":
-        return _number(node.value)
-    if kind == "True":
-        return True
-    if kind == "False":
-        return False
-    if kind == "Nil":
-        return None
-    if kind == "Paren":
-        return _literal(getattr(node, "expr", None), env, depth + 1)
-    if kind == "UnOp" and node.op == "-":
-        value = _literal(node.operand, env, depth + 1)
-        return -value if isinstance(value, (int, float)) and not isinstance(value, bool) else _UNKNOWN
-    if kind == "BinOp" and node.op == "..":
-        left, right = _literal(node.left, env, depth + 1), _literal(node.right, env, depth + 1)
-        if isinstance(left, (str, int, float)) and isinstance(right, (str, int, float)) \
-                and not isinstance(left, bool) and not isinstance(right, bool):
-            return f"{left}{right}"
-        return _UNKNOWN
-    if kind == "Table":
-        named, positional = {}, []
-        for field in node.fields:
-            value = _literal(field.value, env, depth + 1)
-            if field.named:
-                key = _literal(field.key, env, depth + 1)
-                if value is _UNKNOWN or not isinstance(key, (str, int)) or isinstance(key, bool):
-                    continue
-                named[str(key)] = value
-            elif value is not _UNKNOWN and len(positional) < _MAX_LIST_ITEMS:
-                positional.append(value)
-        if named and positional:
-            return {**{str(i + 1): v for i, v in enumerate(positional)}, **named}
-        return named if named else positional
-    if kind in ("Name", "Index"):
-        path = lua_ast.dotted(node)
-        if not path:
-            return _UNKNOWN
-        value = env
-        for part in path.split("."):
-            if not isinstance(value, dict) or part not in value:
-                return _UNKNOWN
-            value = value[part]
-        return _copied(value, env)
-    return _UNKNOWN
-
-
-def _assign(env: dict, path: "list[str]", value) -> None:
-    target = env
-    for part in path[:-1]:
-        nxt = target.get(part)
-        if not isinstance(nxt, dict):
-            nxt = target[part] = {}
-        target = nxt
-    if isinstance(value, dict) and isinstance(target.get(path[-1]), dict):
-        target[path[-1]].update(value)
-    else:
-        target[path[-1]] = value
-
-
-def config_env(lua: "list[security_scan.LuaFile]") -> _Env:
-    """The literal tables the resource's top-level code assigns to global
-    dotted names (Config = {...}, Config.Items = {...}), shared files first."""
-    env = _Env()
-    ordered = sorted(lua, key=lambda f: (f.role != "shared", f.name.lower()))
-    for f in ordered:
-        if f.ast is None:
-            continue
-        for stmt in f.ast.body:
-            if stmt.kind == "Assign":
-                pairs = zip(stmt.targets, stmt.values)
-            elif stmt.kind == "Local" and not stmt.unpack:
-                pairs = ((lua_ast.Node("Name", stmt.line, name=n), v) for n, v in zip(stmt.names, stmt.values))
-            else:
-                continue
-            for target, value in pairs:
-                path = lua_ast.dotted(target)
-                literal = _literal(value, env)
-                if path and literal is not _UNKNOWN:
-                    _assign(env, path.split("."), literal)
-    return env
-
-
 def _page_text(files: "list[dict]") -> str:
     found = _by_lower(files)
     return "\n".join(found[n.lower()].get("content") or "" for n in nui_files(files))
 
 
+_INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def page_scripts(files: "list[dict]") -> str:
+    """The page's JavaScript — its .js files and inline <script>s — without
+    its CSS, whose `.visible .menu` reads like a field of a field."""
+    found = _by_lower(files)
+    parts = []
+    for name in nui_files(files):
+        text = found[name.lower()].get("content") or ""
+        if _ext(name) == "js":
+            parts.append(text)
+        elif _ext(name) in PAGE_EXTENSIONS:
+            parts.extend(m.group(1) for m in _INLINE_SCRIPT_RE.finditer(text))
+    return "\n".join(parts)
+
+
 def sample_value(field: str, page_js: str):
-    """A stand-in for a field the Lua fills at run time: what the page does
-    with data.<field> first (a list it loops over, a number it formats), then
-    the field's name."""
-    f = re.escape(field)
-    if re.search(rf"\.{f}\s*(?:\?\.|\.)\s*(?:forEach|map|filter|reduce|some|every|find|length|slice|sort)\b"
-                 rf"|\bof\s+[\w$.]*\.{f}\b|\.{f}\s*\[\s*\d", page_js):
-        return []
-    if re.search(rf"\.{f}\s*(?:\?\.|\.)\s*(?:toFixed|toLocaleString|toPrecision)\b", page_js):
-        return 1000
-    low = field.lower()
-    if low in _OPEN_FIELDS or re.match(r"^(?:is|has|can|show)[A-Z_]", field):
-        return True
-    if re.search(r"health|armou?r|hunger|thirst|stamina|fuel|oxygen|stress|percent|progress|voice", low):
-        return 75
-    if re.search(r"money|cash|bank|price|amount|balance|cost|total|salary|black", low):
-        return 1000
-    if re.search(r"count|level|qty|quantity|amount|time|seconds|minutes|id$|index|max|min|speed|rpm|gear", low):
-        return 1
-    if low in ("data", "payload", "info", "player", "config", "options", "settings"):
-        return {}
-    if low.endswith("s") or re.search(r"list|items|entries|rows", low):
-        return []
-    return "Sample"
+    """A stand-in for a field the Lua fills at run time (nui_samples.sample)."""
+    return nui_samples.sample_value(field, page_js)
 
 
 def _opens(key_value: str, payload: dict) -> bool:
@@ -351,49 +225,369 @@ def _opens(key_value: str, payload: dict) -> bool:
     return any(v is True and k.lower() in _OPEN_FIELDS for k, v in payload.items())
 
 
-def events(files: "list[dict]") -> "list[dict]":
-    """Every SendNUIMessage({...}) the client Lua sends with a table literal:
-    {key, value, payload, opens, file, line, sample: [fields given a sample
-    value]}. `key`/`value` is its dispatch field (type, action, ...; None
-    when it has none). Duplicates (same payload) are listed once."""
+# ─── what the Lua sends, as Design mode plays it ──────────────────────────────
+
+class _Message:
+    """One distinct payload and every place it was sent from."""
+
+    def __init__(self, rec):
+        self.first = rec
+        self.payload = rec.payload
+        self.text = rec.text
+        self.records: "list[int]" = []
+        self.focus = self.free = self.opener = False
+        self.key = next((k for k in nui_contract.DISPATCH_KEYS if isinstance(rec.payload.get(k), str)
+                         and k not in rec.sampled), None)
+        self.value = rec.payload.get(self.key) if self.key else None
+        self.leaves = _leaves(rec.payload)
+        self.known = self.leaves - rec.samples
+        self.role = "state"
+        self.notification = False
+        self.screen: Optional[str] = None
+        self.position = (rec.index, rec.line, rec.order)
+
+
+def _leaves(value, budget=None) -> int:
+    budget = budget if budget is not None else [5000]
+    budget[0] -= 1
+    if budget[0] < 0:
+        return 0
+    if isinstance(value, dict):
+        return sum(_leaves(v, budget) for v in value.values())
+    if isinstance(value, list):
+        return sum(_leaves(v, budget) for v in value)
+    return 1
+
+
+def _closes(m: _Message) -> bool:
+    """A closer: its value closes (`close`, `hideMenu`), or a field that says
+    the page is shown is literally false (`{ showPhone = false }`)."""
+    if isinstance(m.value, str) and _CLOSE_VALUE_RE.search(m.value):
+        return True
+    sampled = set(m.first.sampled)
+    if any(v is False and k.lower() in _OPEN_FIELDS and k not in sampled for k, v in m.payload.items()):
+        return True
+    # No dispatch value, nothing but "shown" flags, all false: `{ showPhone = false }`.
+    # (A config's `showHealth = false` sits beside other fields and stays state.)
+    known = {k: v for k, v in m.payload.items() if k not in sampled}
+    return m.key is None and bool(known) and all(v is False and _SHOWN_FIELD_RE.match(k) for k, v in known.items())
+
+
+def _notifies(value) -> bool:
+    """A notification's message: notify, showNotification, PhoneNotification,
+    toast, AddPoliceAlert — never isMapNotifChecked."""
+    words = _words(value).lower().split() if isinstance(value, str) else []
+    return bool(words) and (words[-1] in _NOTIFY_WORDS or words[0] in _NOTIFY_WORDS)
+
+
+def _configures(m: _Message) -> bool:
+    if isinstance(m.value, str) and _CONFIGURE_RE.search(m.value):
+        return True
+    return any(_CONFIGURE_RE.fullmatch(k) for k in m.payload if k != m.key)
+
+
+_CONFIGURE_ORDER = ("config", "setting", "setup", "init", "locale", "lang", "translat", "strings", "labels",
+                    "layout", "theme", "pref")
+
+
+def _configure_rank(m: _Message) -> int:
+    """config before settings before … layout before theme: what a page sets
+    itself up with first."""
+    words = [str(m.value or "")] + [k for k in m.payload if k != m.key]
+    ranks = [i for i, word in enumerate(_CONFIGURE_ORDER) for w in words if word in w.lower()]
+    return min(ranks) if ranks else len(_CONFIGURE_ORDER)
+
+
+def _words(text: str) -> str:
+    """Words in lower case — an acronym kept (openATM → open ATM, unless the
+    whole value shouts: OPEN_MENU → open menu)."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
+    words = re.sub(r"[_\-.:/+]+", " ", text).split()
+    if all(w.isupper() for w in words if w.isalpha()):
+        return " ".join(words).lower()
+    return " ".join(w if len(w) >= 2 and w.isupper() else w.lower() for w in words)
+
+
+def _without_verbs(words: str) -> str:
+    parts = words.split()
+    while parts and parts[0].lower() in _SCREEN_VERBS:
+        parts.pop(0)
+    while parts and parts[-1] in ("ui", "nui", "screen", "page", "panel"):
+        parts.pop()
+    return " ".join(parts)
+
+
+def _title(words: str) -> str:
+    return words[:1].upper() + words[1:] if words else words
+
+
+def _screen_label(run, opener: "Optional[_Message]") -> str:
+    """Plain words for a screen: the argument that picks it (openUI('settings')
+    → Settings), else the command or event that opens it (/mdt, Start
+    minigame), else its message (openMenu → Menu)."""
+    frame = run.frame
+    values = {v for v in (opener.payload.values() if opener else ()) if isinstance(v, str)}
+    params = [p for p in (frame.fn.params if frame.fn is not None else []) if p in frame.bound]
+    for p in params:
+        if frame.bound[p] in values and _words(frame.bound[p]):
+            return _title(_words(frame.bound[p]))[:40]
+    if params and _words(frame.bound[params[0]]):
+        return _title(_words(frame.bound[params[0]]))[:40]
+    mode = _mode_word(opener)
+    if mode:
+        return mode
+    kind, name = run.root
+    if isinstance(name, str) and name.strip():
+        if kind == "command":
+            return "/" + name.strip().lstrip("/+")[:40]
+        if kind == "option":
+            # An interaction's own words: ox_target's "Buy coffee ($5)".
+            text = " ".join(name.split())
+            return _title(text)[:40] if text else _message_label(opener)
+        words = _words(name.rsplit(":", 1)[-1])
+        if words.split()[:1] and words.split()[0].lower() in _CLOSING_WORDS | _HANDSHAKE_WORDS:
+            return _message_label(opener)
+        if kind in ("event", "export") and _without_verbs(words):
+            return _title(words)[:40]
+        if kind == "nui" and _without_verbs(words):
+            return _title(_without_verbs(words))[:40]
+    return _message_label(opener)
+
+
+def _mode_word(m: "Optional[_Message]") -> Optional[str]:
+    """The word in the screen's message that picks what it shows (mode:
+    'butcher' → Butcher), when the Lua wrote it."""
+    if m is None:
+        return None
+    sampled = set(m.first.sampled)
+    for field, value in m.payload.items():
+        if field != m.key and field not in sampled and _MODE_FIELD_RE.match(field) and isinstance(value, str) \
+                and _words(value) and len(value) <= 40:
+            return _title(_words(value))[:40]
+    return None
+
+
+# A screen nothing names: its message has no words (`action = 'open'`).
+_UNNAMED = "Main screen"
+
+
+def _message_label(m: "Optional[_Message]") -> str:
+    words = _without_verbs(_words(m.value)) if m is not None and isinstance(m.value, str) else ""
+    return _title(words)[:40] if words else _UNNAMED
+
+
+def ui_messages(files: "list[dict]", steps: int = nui_lua.MAX_STEPS) -> dict:
+    """What Design mode plays the page (nui_lua reads it; nothing runs):
+
+      events     every distinct message the client Lua sends, in the order to
+                 play them — the state messages that configure the page, the
+                 other state, the screens, the closers — each {key, value,
+                 payload, opens, role, screen, file, line, sample}. role:
+                 'state' (the page's own look: stats, visibility, config),
+                 'screen' (sent by code that takes NUI focus, a message such
+                 a screen opens with, or a notification) or 'close' (never
+                 sent by itself). `opens` is the older contract, kept for a
+                 frontend from before.
+      screens    [{label, events: [indexes]}]: each screen the Lua can open,
+                 in plain words, with every message its code sends, in order.
+      callbacks  [{name, response, sample, file, line}]: what each NUI
+                 callback answers the page — from the server and its
+                 database when it asks them.
+    """
     m = manifest(files)
     lua = lua_files(files, m)
-    env = config_env(lua)
-    page_js = _page_text(files)
-    out, seen = [], set()
-    for f in lua:
-        if f.ast is None or not f.client_side:
+    program = nui_lua.analyse(lua, page_scripts(files), steps=steps)
+    records = program.records
+
+    by_text: "dict[str, _Message]" = {}
+    of_record: "dict[int, _Message]" = {}
+    for i, rec in enumerate(records):
+        msg = by_text.get(rec.text)
+        if msg is None:
+            msg = by_text[rec.text] = _Message(rec)
+        msg.records.append(i)
+        msg.focus |= rec.screen is not None
+        msg.free |= rec.screen is None
+        msg.opener |= rec.opener
+        of_record[i] = msg
+
+    # The same message with less known (a screen re-sent with its panel
+    # unknown, the settings before the server answered): the fuller one.
+    groups: "dict[tuple, list[_Message]]" = {}
+    for msg in by_text.values():
+        groups.setdefault((msg.key, msg.value, tuple(sorted(msg.payload))), []).append(msg)
+
+    def modes(m: _Message) -> dict:
+        return {k: v for k, v in m.payload.items() if k != m.key and isinstance(v, str) and _MODE_FIELD_RE.match(k)
+                and k not in m.first.sampled}
+
+    def same_screen(a: _Message, b: _Message) -> bool:
+        """A different mode both know (rental / market) is another screen,
+        never a fuller copy; an unknown mode is covered by a known one."""
+        ma, mb = modes(a), modes(b)
+        return all(mb[k] == v for k, v in ma.items() if k in mb)
+
+    kept: "list[_Message]" = []
+    instead: "dict[int, _Message]" = {}
+    for group in groups.values():
+        alive = []
+        for msg in group:
+            better = next((o for o in group if o is not msg and o.known >= msg.known and o.leaves >= msg.leaves
+                           and (o.known > msg.known or o.leaves > msg.leaves) and same_screen(msg, o)), None)
+            if better is None:
+                alive.append(msg)
+            else:
+                instead[id(msg)] = better
+        alive.sort(key=lambda x: x.position)
+        for msg in alive[MAX_PER_GROUP:]:
+            instead[id(msg)] = alive[0]
+        kept.extend(alive[:MAX_PER_GROUP])
+
+    def live(msg: _Message) -> _Message:
+        hops = 0
+        while id(msg) in instead and hops < 10:
+            msg, hops = instead[id(msg)], hops + 1
+        return msg
+
+    # A message dropped for a fuller one counts where it was sent from.
+    for msg in by_text.values():
+        if id(msg) in instead:
+            target = live(msg)
+            target.focus |= msg.focus
+            target.free |= msg.free
+
+    openers = {(msg.key, msg.value) for msg in by_text.values() if msg.opener and msg.key}
+    for msg in kept:
+        if _closes(msg):
+            msg.role = "close"
+        elif _notifies(msg.value):
+            msg.role, msg.notification, msg.screen = "screen", True, "Notification"
+        elif msg.focus and not msg.free:
+            msg.role = "screen"
+        elif msg.key and (msg.key, msg.value) in openers:
+            msg.role = "screen"
+
+    # The page keeps the last state message of a kind, so of an `update` sent
+    # with and without the player's job (after a logout), only the fuller one.
+    by_kind: "dict[tuple, list[_Message]]" = {}
+    for msg in kept:
+        if msg.role == "state" and msg.key:
+            by_kind.setdefault((msg.key, msg.value), []).append(msg)
+    for group in by_kind.values():
+        for msg in group:
+            better = next((o for o in group if o is not msg and o.known >= msg.known and o.leaves >= msg.leaves
+                           and (o.known > msg.known or o.leaves > msg.leaves)), None)
+            if better is not None:
+                instead[id(msg)] = better
+    kept = [msg for msg in kept if id(msg) not in instead]
+
+    kept_ids = {id(x) for x in kept}
+    screens: "list[dict]" = []
+    seen_lists: "dict[tuple, dict]" = {}
+    for run in program.screens:
+        messages: "list[_Message]" = []
+        for i in run.records:
+            msg = live(of_record[i])
+            if id(msg) in kept_ids and msg not in messages:
+                messages.append(msg)
+        screen_role = [x for x in messages if x.role == "screen"]
+        if not screen_role:
             continue
-        for n in lua_ast.walk(f.ast):
-            if not (n.kind == "Call" and lua_ast.final_name(n) in _SEND and n.args):
+        openers_here: "list[_Message]" = []
+        for i in run.openers:
+            msg = live(of_record[i])
+            if msg.role == "screen" and msg not in openers_here:
+                openers_here.append(msg)
+        # One opener sent for each word its mode can be (butcher, license):
+        # a screen for each, with the rest of what the code sends.
+        variants = [o for o in openers_here if o.key and sum(1 for x in openers_here if x.key == o.key
+                                                               and x.value == o.value) > 1]
+        for opener in variants or [openers_here[0] if openers_here else screen_role[0]]:
+            listed = [x for x in messages if x is opener or x not in variants]
+            label = _screen_label(run, opener)
+            weak = label == _UNNAMED
+            fingerprint = tuple(id(x) for x in listed)
+            same = seen_lists.get(fingerprint)
+            if same is not None:
+                # One screen opened from two places (an interaction and a
+                # ready callback): named by the one that says what it is.
+                if same["weak"] and not weak:
+                    same["label"], same["weak"] = label, False
                 continue
-            table = n.args[0]
-            if table.kind != "Table":
-                continue
-            payload, sample = {}, []
-            for field in table.fields:
-                if not field.named:
-                    continue
-                key = _literal(field.key, env)
-                if not isinstance(key, str):
-                    continue
-                value = _literal(field.value, env)
-                if value is _UNKNOWN:
-                    value = sample_value(key, page_js)
-                    sample.append(key)
-                payload[key] = value
-            key = next((k for k in nui_contract.DISPATCH_KEYS if isinstance(payload.get(k), str)
-                        and k not in sample), None)
-            text = json.dumps(payload, sort_keys=True)
-            if text in seen or len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-                continue
-            seen.add(text)
-            out.append({"key": key, "value": payload.get(key) if key else None, "payload": payload,
-                        "opens": _opens(str(payload.get(key) or ""), payload), "file": f.name,
-                        "line": n.line, "sample": sample})
-            if len(out) >= MAX_EVENTS:
-                return out
-    return out
+            screen = {"label": label, "weak": weak, "messages": listed, "position": opener.position}
+            seen_lists[fingerprint] = screen
+            screens.append(screen)
+    notes = sorted((x for x in kept if x.notification), key=lambda x: x.position)
+    if notes:
+        # One notification of each shape, at most three at once.
+        shapes, shown = set(), []
+        for x in notes:
+            shape = tuple(sorted(x.payload))
+            if shape not in shapes and len(shown) < MAX_NOTIFICATIONS_SHOWN:
+                shapes.add(shape)
+                shown.append(x)
+        screens.append({"label": "Notification", "messages": shown, "position": notes[0].position})
+    for msg in sorted(kept, key=lambda x: x.position):
+        if msg.role == "screen" and not msg.notification and not any(msg in s["messages"] for s in screens):
+            screens.append({"label": _message_label(msg), "messages": [msg], "position": msg.position})
+    screens.sort(key=lambda s: s["position"])
+    used: "dict[str, int]" = {}
+    for s in screens:
+        base = s["label"]
+        used[base] = used.get(base, 0) + 1
+        if used[base] > 1:
+            s["label"] = f"{base} {used[base]}"
+    screens = screens[:MAX_SCREENS]
+    for s in screens:
+        for msg in s["messages"]:
+            if msg.role == "screen" and msg.screen is None:
+                msg.screen = s["label"]
+
+    def ordered(role: str, configure: Optional[bool] = None) -> "list[_Message]":
+        return sorted((x for x in kept if x.role == role and (configure is None or _configures(x) == configure)),
+                      key=lambda x: x.position)
+
+    configure = sorted(ordered("state", True), key=lambda x: (_configure_rank(x), x.position))
+    order = (configure + ordered("state", False) + ordered("screen") + ordered("close"))[:MAX_EVENTS]
+    events_out, index_of = [], {}
+    for msg in order:
+        rec = msg.first
+        if len(msg.text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+            continue
+        index_of[id(msg)] = len(events_out)
+        events_out.append({"key": msg.key, "value": msg.value, "payload": msg.payload,
+                           "opens": _opens(str(msg.value or ""), msg.payload), "role": msg.role,
+                           "screen": msg.screen, "file": rec.file, "line": rec.line, "sample": list(rec.sampled)})
+    screens_out = []
+    for s in screens:
+        indexes = [index_of[id(x)] for x in s["messages"] if id(x) in index_of]
+        if any(events_out[i]["role"] == "screen" for i in indexes):
+            screens_out.append({"label": s["label"], "events": indexes})
+
+    callbacks_out, names = [], set()
+    for c in sorted(program.callbacks, key=lambda c: (c["file"], c["line"])):
+        name = c["name"]
+        if not isinstance(name, str) or not name or name in names or not c["sink"].answers:
+            continue
+        value = nui_lua.choose(c["sink"].answers)
+        if value is None or isinstance(value, nui_lua.Unknown) or nui_lua.failure(value):
+            continue                                  # the page gets {"ok":true}, as before
+        response, sampled, _count = nui_lua.finalize(value, program.usage, name)
+        if response is None or len(json.dumps(response).encode("utf-8")) > MAX_PAYLOAD_BYTES:
+            continue
+        names.add(name)
+        callbacks_out.append({"name": name, "response": response, "sample": sampled, "file": c["file"],
+                              "line": c["line"]})
+        if len(callbacks_out) >= MAX_CALLBACKS:
+            break
+    return {"events": events_out, "screens": screens_out, "callbacks": callbacks_out}
+
+
+def events(files: "list[dict]") -> "list[dict]":
+    """The messages the client Lua sends, in the order Design mode plays them
+    (ui_messages)."""
+    return ui_messages(files)["events"]
 
 
 def lua_excerpts(files: "list[dict]", limit: int = UI_REDESIGN_LUA_BYTES) -> str:

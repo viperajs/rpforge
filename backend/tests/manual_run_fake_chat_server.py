@@ -41,7 +41,8 @@ backend/.env is never used.
 
 UI Preview: FAKE_VARIANT=nui builds a shop with a NUI page (the fixture in
 tests/fixtures/ui/corner-shop), so the files card gets its "Open Design mode"
-button. An element edit runs the real pipeline (only the elements' files sent,
+button. FAKE_NUI_DIR=<folder or .zip> builds that resource's code files
+instead (a HUD, an MDT, frontend-react/public/showcase/hud2.zip …). An element edit runs the real pipeline (only the elements' files sent,
 the SEARCH/REPLACE applied, the checks, the retry, the charge) on
 ModelStandIn, which outlines every pinned element in green in the page's
 stylesheet; a new
@@ -155,6 +156,34 @@ async def fake_plan_target_fallback(idea, framework, previous_plan=None, revisio
                    "model": "claude-sonnet-4-6", "usage": {"output_tokens": 120}}
 
 
+_RESOURCE_EXTENSIONS = (".lua", ".js", ".html", ".htm", ".css", ".json", ".sql", ".md", ".cfg")
+
+
+def _resource_files(path: str) -> "list[tuple[str, str]]":
+    """Every code file of a resource folder or zip (FAKE_NUI_DIR), named from
+    the resource's root: a zip's wrapper folder is taken off."""
+    import zipfile
+    found: "list[tuple[str, str]]" = []
+    if os.path.isfile(path) and path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            for name in z.namelist():
+                if not name.endswith("/") and name.lower().endswith(_RESOURCE_EXTENSIONS):
+                    found.append((name, z.read(name).decode("utf-8", "replace")))
+    else:
+        for base, _dirs, names in os.walk(path):
+            for n in sorted(names):
+                if n.lower().endswith(_RESOURCE_EXTENSIONS):
+                    full = os.path.join(base, n)
+                    with open(full, encoding="utf-8", errors="replace") as fh:
+                        found.append((os.path.relpath(full, path).replace(os.sep, "/"), fh.read()))
+    root = os.path.commonprefix([n for n, _ in found])
+    root = root[:root.rfind("/") + 1] if not any(n == "fxmanifest.lua" for n, _ in found) else ""
+    files = sorted(((n[len(root):], c) for n, c in found), key=lambda f: (f[0] != "fxmanifest.lua", f[0]))
+    if not any(n == "fxmanifest.lua" for n, _ in files):
+        sys.exit(f"FAKE_NUI_DIR={path}: no fxmanifest.lua at the resource's root")
+    return files
+
+
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
 CHECK_SECONDS = float(os.getenv("FAKE_CHECK_SECONDS", "0"))
 UI_SECONDS = float(os.getenv("FAKE_UI_SECONDS", "0"))
@@ -165,6 +194,8 @@ if os.getenv("FAKE_VARIANT") == "insecure":
                 "    local Player = QBCore.Functions.GetPlayer(source)\n"
                 "    Player.Functions.AddMoney('cash', amount, 'lab')\n"
                 "end)\n")
+elif os.getenv("FAKE_VARIANT") == "nui" and os.getenv("FAKE_NUI_DIR"):
+    FILES[:] = _resource_files(os.getenv("FAKE_NUI_DIR"))
 elif os.getenv("FAKE_VARIANT") == "nui":
     _SHOP = os.path.join(os.path.dirname(__file__), "fixtures", "ui", "corner-shop")
     FILES[:] = [(name, open(os.path.join(_SHOP, name)).read())
@@ -206,7 +237,9 @@ CUT_OFF = os.getenv("FAKE_VARIANT") == "cut_off"
 async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, tried_tier=None,
                       anyway=False):
     words = sum(len(c.split(" ")) for _, c in FILES)
-    delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else 0.02
+    # A resource from FAKE_NUI_DIR (hud2 is ~30 000 words) is written at once
+    # unless FAKE_BUILD_SECONDS asks for a pace.
+    delay = max(0.02, BUILD_SECONDS / words) if BUILD_SECONDS else (0 if os.getenv("FAKE_NUI_DIR") else 0.02)
     if images:
         # A build sent screenshots lists the names it reads in them first.
         yield "chunk", f"SCREENSHOT NAMES: {'; '.join(SCREENSHOT_NAMES) or 'none'}\n\n"

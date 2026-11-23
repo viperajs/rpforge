@@ -253,3 +253,57 @@ nui_design.md asks every build for), the shim leaves `GetParentResourceName`
 undefined and no Lua event is sent on load — the page opens itself with its
 sample data (a phone's apps, contacts, bank).
 
+
+## 8. The page as the game shows it (2026-11-23)
+
+The owner opened an "advanced HUD" and Design mode showed only its settings
+menu: on load it sent the first `opens` event the backend found, and for a
+HUD that is the menu. `nui_preview.events` read only `SendNUIMessage({...})`
+literals, so the HUD's own `buildPayload()` message was never found, a
+helper's parameters became "Sample", every NUI callback answered
+`{"ok":true}` (an MDT search threw on it) and the page's Google fonts were
+removed. Verified on origin/main ef3e5a4 on eight resources of the repo.
+
+- **What the Lua sends** — `nui_lua.py` runs every handler of the client Lua
+  abstractly over lua_ast (nothing executes): local tables with their later
+  fields, the richest branch of an unknown `if`, one message per helper call
+  site, both branches of `a and 'show' or 'hide'`, a resource function's
+  table followed, the server's answer to a `lib.callback.await` /
+  `TriggerCallback` and the rows its SELECT gives. Unknown values get samples
+  a player would see (`nui_samples.py`, from how the page uses the field, the
+  Lua's kind and the name). Work is bounded (steps, depth, calls per
+  function, payload size).
+- **Roles and screens** — each message is `state` (the page's own look),
+  `screen` (sent while code that took NUI focus runs, a value such a screen
+  opens with, or a notification) or `close` (never sent by itself). Screens
+  carry their messages in order and a plain label: the argument that picks
+  them ("Settings"), the command or event ("/mdt", "Start minigame"), else
+  the message ("Menu").
+- **Callback answers** — `GET …/ui` sends `callbacks`; the runtime answers a
+  callback from them, any other with `{"ok":true}` as before.
+- **On load** — Auto plays the state (a HUD opens on the HUD), else the page's
+  own preview, else the first screen on top of the state, else the reveal.
+  The toolbar's Screen control picks any view; a screen opens over the state,
+  as in the game. An event list without roles keeps the single opener.
+- **Fonts** — the eight Google families of nui_design.md are hosted under
+  `public/fonts/nui` (Fontsource, SIL OFL) and written into the page as
+  `data:` URLs when it asks for them. No CSP change; the frame asks no one.
+- **Images** — not needed for the repo's resources (none loads another
+  resource's image or a web address); left until a real corpus shows one.
+- **A wider corpus** — then checked on four builds the 2026-10-03 benchmark
+  recorded (coffee shop on Standard and RPForge 2.0, fishing job, hunting
+  job; `UiMessagesBenchmarkTest`) and sixteen official QBCore/Qbox/ESX
+  resources cloned outside the repo. What it changed: a table filled 1..n or
+  an empty one goes to the page as an array, as FiveM's `json.encode` sends
+  it (the fishing market had been `{"1": …}` and its page drew no rows); a
+  `for i = a, b` with known bounds runs each step; a panel switched by a
+  local or an `and/or` is a screen per word (Rental / Market, Butcher /
+  License); an interaction's label names its screen ("Buy coffee ($5)");
+  samples match flag prefixes case-sensitively (`inVehicle`, never
+  `inventory`) and a plural the page loops over is a list. The official
+  Vue and CDN pages still cannot run in the frame (no network), as before.
+- **Not done: a callback's follow-up messages.** When the page posts a
+  callback whose Lua answers with a `SendNUIMessage` instead of `cb(…)`
+  (the coffee shop's `result` after Buy), the preview answers the callback
+  but sends no message, so the page waits. The messages are known per
+  callback; playing them after the answer is a possible next step.

@@ -4127,17 +4127,21 @@ def _ui_framework(gen: Generation, out: dict) -> str:
 @app.get("/generations/{generation_id}/ui", tags=["generate"])
 async def ui_preview_info(generation_id: int, files: bool = False, current_user: User = Depends(get_current_user),
                           db: Session = Depends(get_db)):
-    """What the UI Preview needs beyond the files: the events the Lua sends
-    (nui_preview.events), the page, the folder name GetParentResourceName()
-    returns, the versions and what the next edit and a new design cost.
-    `files=true` adds the version on screen's files and checks (a page whose
-    copy went stale — another tab changed the script — asks for them)."""
+    """What the UI Preview needs beyond the files: the messages the Lua sends,
+    each with its role, the screens it can open and what its NUI callbacks
+    answer (nui_preview.ui_messages), the page, the folder name
+    GetParentResourceName() returns, the versions and what the next edit and
+    a new design cost. `files=true` adds the version on screen's files and
+    checks (a page whose copy went stale — another tab changed the script —
+    asks for them)."""
     gen, out = _ui_generation(db, current_user, generation_id)
     shown = out["files"]
-    events = await asyncio.to_thread(nui_preview.events, shown)
+    played = await asyncio.to_thread(nui_preview.ui_messages, shown)
     body = {
         **ui_versions.info(db, gen),
-        "events": events,
+        "events": played["events"],
+        "screens": played["screens"],
+        "callbacks": played["callbacks"],
         "page": nui_preview.page_name(shown),
         "resource_name": resource_name(out.get("title") or "", shown),
         "busy": gen.id in _UI_JOBS,

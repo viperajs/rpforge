@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  INSTRUCTIONS_MAX, abortOnClose, changedText, designReducer, editLabel, editRequest, fitFrame, freeEditsBadge,
-  initialDesign, inputBox, newerOnServer, onLoadMessages, pinChip, pinPoint, sendCheck, toCanvas,
+  HINT_HIDDEN, HINT_IN_GAME, HINT_NOTHING_OPENS, INSTRUCTIONS_MAX, abortOnClose, changedText, designReducer, editLabel,
+  editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox, loadPlan, newerOnServer, nextStep, onLoadMessages,
+  pinChip, pinPoint, sendCheck, settleView, toCanvas, viewOptions,
 } from '../src/lib/designMode.ts';
 
 // Design mode (src/lib/designMode.ts): the 1920 × 1080 page fitted into the
@@ -212,29 +213,141 @@ test('the toolbar badge and the result line', () => {
 });
 
 // ─── the page on load ────────────────────────────────────────────────────────
+// Since 2026-11-23 the backend gives every message a role (state / screen /
+// close) and lists the screens, and the page is shown by a plan of steps
+// (loadPlan). Until then Design mode sent one "opener" on load — for a HUD
+// that was its settings menu, never the HUD. onLoadMessages is that contract,
+// kept for a backend from before (events without roles).
 
-test('on load the page gets the event the Lua opens it with', () => {
+const ev = (role, payload, extra = {}) => ({ opens: false, role, payload, ...extra });
+const sent = (step) => step.send.map((m) => (m.rpforge === 'event' ? m.payload.action ?? m.payload.type : 'reveal'));
+
+// The repo's resources as the backend gives them (backend tests UiMessagesCorpusTest).
+const HUD = {           // generated/rpf_hud: rings and a speedometer, a settings menu on /hud
+  events: [ev('state', { action: 'settings' }), ev('state', { action: 'visible' }), ev('state', { action: 'stats' }),
+    ev('state', { action: 'seatbelt' }), ev('screen', { action: 'openMenu' }, { screen: '/hud' }),
+    ev('close', { action: 'closeMenu' })],
+  screens: [{ label: '/hud', events: [4] }],
+};
+const HUD2 = {          // hud2.zip: the whole HUD; settings, pause and a notification one click away
+  events: [ev('state', { type: 'layout' }), ev('state', { type: 'config' }), ev('state', { type: 'update' }),
+    ev('state', { type: 'vehicle' }), ev('screen', { type: 'notify' }, { screen: 'Notification' }),
+    ev('screen', { type: 'open', panel: 'settings' }, { screen: 'Settings' }),
+    ev('screen', { type: 'open', panel: 'pause' }, { screen: 'Pause' }), ev('close', { type: 'close' })],
+  screens: [{ label: 'Notification', events: [4] }, { label: 'Settings', events: [5, 2] }, { label: 'Pause', events: [6, 2] }],
+};
+const MONEY = {         // docs/hud-audit/original: cash and bank, no screen
+  events: [ev('state', { action: 'config' }), ev('state', { action: 'show' }), ev('state', { action: 'money' }),
+    ev('close', { action: 'hide' })],
+  screens: [],
+};
+const MDT = {           // generated/rpf_mdt: a screen on /mdt; its search gets the server's rows
+  events: [ev('screen', { action: 'open' }, { screen: '/mdt' }), ev('close', { action: 'close' })],
+  screens: [{ label: '/mdt', events: [0] }],
+};
+const SHOP = MDT;       // the corner shop and the heists' minigames have the same shape
+const PHONE = {         // luckybet.zip: its own browser preview, an open screen, state it gets while open
+  events: [ev('state', { type: 'crash' }), ev('state', { type: 'feed' }),
+    ev('screen', { type: 'open' }, { screen: 'Main screen' }), ev('close', { type: 'close' })],
+  screens: [{ label: 'Main screen', events: [2] }],
+};
+
+test('Auto: a HUD opens in game — its state — and its menu only if nothing shows', () => {
+  const plan = loadPlan(HUD, false);
+  assert.deepEqual(plan.map((s) => [s.mode, s.fresh, s.check]), [['game', true, true], ['game', false, true],
+    ['game', false, false]]);
+  assert.deepEqual(sent(plan[0]), ['settings', 'visible', 'stats', 'seatbelt']);        // never the menu first
+  assert.deepEqual(sent(plan[1]), ['openMenu']);                                        // on top of the state
+  assert.deepEqual(sent(plan[2]), ['reveal']);
+  assert.equal(plan[2].hint, HINT_HIDDEN);
+  assert.deepEqual(sent(loadPlan(HUD2, false)[0]), ['layout', 'config', 'update', 'vehicle']);
+  assert.deepEqual(sent(loadPlan(MONEY, false)[0]), ['config', 'show', 'money']);
+  assert.ok(!sent(loadPlan(HUD2, false)[0]).includes('close'));                        // a closer never goes by itself
+});
+
+test('Auto: a shop, an MDT or a minigame opens on its screen', () => {
+  for (const info of [MDT, SHOP]) {
+    const plan = loadPlan(info, false);
+    assert.deepEqual(plan.map((s) => [s.mode, s.fresh]), [['game', true], ['game', false]]);
+    assert.deepEqual(sent(plan[0]), ['open']);
+    assert.ok(plan[0].check);
+  }
+});
+
+test('Auto: a phone with its own preview opens on it when its state shows nothing', () => {
+  const plan = loadPlan(PHONE, true);
+  assert.deepEqual(plan.map((s) => [s.mode, s.fresh]), [['game', true], ['own', true], ['game', true], ['game', false]]);
+  assert.deepEqual(sent(plan[0]), ['crash', 'feed']);
+  assert.deepEqual(sent(plan[1]), []);                                                  // the page's own sample data
+  assert.deepEqual(sent(plan[2]), ['crash', 'feed', 'open']);                           // a fresh frame, the state again
+  // With no state at all it goes to its own preview first, as before.
+  assert.deepEqual(loadPlan({ events: [PHONE.events[2]], screens: [{ label: 'Main screen', events: [0] }] }, true)[0].mode, 'own');
+});
+
+test('Auto: nothing the Lua sends could be read — the hidden parts, said so', () => {
+  const plan = loadPlan({ events: [ev('close', { action: 'close' })], screens: [] }, false);
+  assert.deepEqual(plan.map((s) => [s.mode, s.fresh, sent(s)]), [['game', true, ['reveal']]]);
+  assert.equal(plan[0].hint, HINT_NOTHING_OPENS);
+  assert.equal(nextStep(plan, 0), null);
+});
+
+test('a screen opens on top of the state, as in the game; the other views', () => {
+  const settings = loadPlan(HUD2, false, 'screen:Settings');
+  assert.deepEqual(sent(settings[0]), ['layout', 'config', 'update', 'vehicle', 'open', 'update']);
+  assert.equal(settings[0].send[4].payload.panel, 'settings');
+  assert.equal(settings[1].hint, HINT_HIDDEN);
+  assert.deepEqual(sent(loadPlan(HUD2, false, 'screen:Pause')[0]).slice(-2), ['open', 'update']);
+  const game = loadPlan(HUD, false, 'game');
+  assert.deepEqual(sent(game[0]), ['settings', 'visible', 'stats', 'seatbelt']);
+  assert.deepEqual([sent(game[1]), game[1].hint], [[], HINT_IN_GAME]);                 // nothing revealed in game
+  assert.deepEqual(loadPlan(PHONE, true, 'own').map((s) => [s.mode, s.fresh]), [['own', true], ['own', false]]);
+  assert.equal(loadPlan(PHONE, true, 'own')[0].send.length, 0);
+});
+
+test('the Screen control lists Auto, In game, each screen and the page\'s own preview', () => {
+  assert.deepEqual(viewOptions(HUD2, false).map((o) => o.label), ['Auto', 'In game', 'Notification', 'Settings', 'Pause']);
+  assert.deepEqual(viewOptions(PHONE, true).map((o) => o.value),
+    ['auto', 'game', 'screen:Main screen', 'own']);
+  assert.deepEqual(viewOptions(MDT, false).map((o) => o.label), ['Auto', '/mdt']);       // no state: no In game
+  assert.deepEqual(viewOptions(null, false).map((o) => o.label), ['Auto']);
+});
+
+test('the pick survives a reload — and falls back to Auto when the page no longer has it', () => {
+  assert.equal(settleView('screen:Pause', HUD2, false), 'screen:Pause');
+  const edited = { ...HUD2, screens: HUD2.screens.filter((s) => s.label !== 'Pause') };
+  assert.equal(settleView('screen:Pause', edited, false), 'auto');
+  assert.deepEqual(sent(loadPlan(edited, false, 'screen:Pause')[0]), sent(loadPlan(edited, false)[0]));
+  assert.equal(settleView('own', HUD, false), 'auto');
+  assert.equal(settleView('game', MDT, false), 'auto');
+  // The component keeps the pick across an edit, Undo, a restore and "Reload the page":
+  // only the Screen control sets it, and new files start the pick from its first step.
+  const source = readFileSync(new URL('../src/components/chat/DesignMode.tsx', import.meta.url), 'utf8');
+  assert.equal((source.match(/setView\(/g) || []).length, 1);
+  assert.ok(source.includes("trackEvent('action', 'Design mode: screen')"));
+  assert.ok(source.includes('loadPlan(info, pageOwn, view)'));
+  assert.ok(source.includes('<Icon name="history" /> Reload the page') && source.includes('restart()'));
+});
+
+test('a backend from before (no roles): one opener on load, as it was', () => {
   const events = [
     { opens: false, payload: { action: 'close' } },
     { opens: true, payload: { action: 'open', title: 'Corner Shop', items: [] } },
     { opens: true, payload: { action: 'show' } },
   ];
   assert.deepEqual(onLoadMessages(events), [{ rpforge: 'event', payload: { action: 'open', title: 'Corner Shop', items: [] } }]);
-});
-
-test('a page with its own browser preview opens itself: no Lua event is sent', () => {
   assert.deepEqual(onLoadMessages([{ opens: true, payload: { action: 'open' } }], true), []);
-});
-
-test('no open event: the page is revealed instead — never an empty screen', () => {
   assert.deepEqual(onLoadMessages([{ opens: false, payload: { action: 'update' } }]), [{ rpforge: 'reveal' }]);
   assert.deepEqual(onLoadMessages([]), [{ rpforge: 'reveal' }]);
   assert.deepEqual(onLoadMessages(null), [{ rpforge: 'reveal' }]);
+  const legacy = loadPlan({ events }, false);
+  assert.deepEqual(legacy.map((s) => [s.mode, sent(s)]), [['game', ['open']], ['game', ['reveal']]]);
+  assert.deepEqual(loadPlan({ events }, true).map((s) => s.mode), ['own', 'own']);
+  assert.deepEqual(loadPlan({ events: [events[0]] }, false).map((s) => [sent(s), s.hint]), [[['reveal'], HINT_NOTHING_OPENS]]);
+  assert.deepEqual(viewOptions({ events }, true).map((o) => o.label), ['Auto', "Page's own preview"]);
 });
 
-test('the component wires it: open on load, drawer closed, a click picks, one request per edit', () => {
+test('the component wires it: shown by the plan, drawer closed, a click picks, one request per edit', () => {
   const source = readFileSync(new URL('../src/components/chat/DesignMode.tsx', import.meta.url), 'utf8');
-  assert.ok(source.includes('onLoadMessages(info?.events, preview?.ownPreview)'));
   assert.ok(source.includes('useReducer(designReducer, undefined, initialDesign)'));
   // Use page by default (clicks reach the page, as in the game); in Edit a click picks.
   assert.ok(source.includes('const [interact, setInteract] = useState(true);'));
@@ -243,4 +356,11 @@ test('the component wires it: open on load, drawer closed, a click picks, one re
   assert.equal((source.match(/editElement\(/g) || []).length, 1);
   assert.ok(source.includes('Preview of the page only – game logic runs on your server.'));
   assert.ok(!source.includes('FeedbackBar') && !source.includes('bug-reports'));
+  // The page runs the way the step says, and a step that shows nothing hands on.
+  assert.ok(source.includes('assemblePreview(files, resource, { callbacks, mode, fontCss })'));
+  // The frame loads once the Lua's answers and the page's fonts are in.
+  assert.ok(source.includes('&& fonts.ready'));
+  assert.ok(source.includes('nextStep(planRef.current, stepRef.current)'));
+  // The Screen control is in both layouts.
+  assert.equal((source.match(/\{screenControl\}/g) || []).length, 2);
 });

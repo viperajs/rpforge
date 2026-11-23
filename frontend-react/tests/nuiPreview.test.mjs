@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {
-  assemblePreview, elementLabel, eventLabel, hasOwnPreview, hasUi, localPath, pageName, previewRuntime,
-  readPreviewMessage, staticSignatures, uiPageOf,
+  answerFor, assemblePreview, callbackAnswers, elementLabel, eventLabel, hasOwnPreview, hasUi, localPath, pageName,
+  previewRuntime, readPreviewMessage, staticSignatures, uiPageOf,
 } from '../src/lib/nuiPreview.ts';
 import { editLabel } from '../src/lib/designMode.ts';
 import { buildCsp } from '../csp.ts';
@@ -142,6 +142,62 @@ test('the shim: a fetch to the resource is a logged NUI callback answered {"ok":
     { rpforge: 'callback', name: 'close', method: 'POST', body: '{}' },
   ]);
   assert.equal(realFetches.length, 0);
+});
+
+test('the shim: a callback the Lua answers gets that answer, any other {"ok":true} (2026-11-23)', async () => {
+  // An MDT search: the server's rows, read from its SELECT (backend nui_lua).
+  const rows = [{ citizenid: 'ABC12345', firstname: 'John' }, { citizenid: 'QWE67890', firstname: 'Maria' }];
+  const callbacks = callbackAnswers([{ name: 'searchCitizens', response: rows }, { name: 'close', response: 'ok' },
+    { name: 'searchCitizens', response: [] }, { name: '', response: 1 }, { name: 'x' }]);
+  assert.deepEqual(Object.keys(callbacks), ['searchCitizens', 'close']);       // the first answer per name
+  const { win, parent } = fakeWindow();
+  previewRuntime(win, { ...CONFIG, callbacks });
+  const res = await win.fetch('https://corner-shop/searchCitizens', { method: 'POST', body: '{"query":"jo"}' });
+  assert.deepEqual(await res.json(), rows);
+  assert.equal(await (await win.fetch('https://corner-shop/close', { method: 'POST' })).json(), 'ok');
+  assert.deepEqual(await (await win.fetch('https://corner-shop/buy', { method: 'POST' })).json(), { ok: true });
+  // Names from Object.prototype are no answers.
+  assert.deepEqual(await (await win.fetch('https://corner-shop/toString', { method: 'POST' })).json(), { ok: true });
+  assert.deepEqual(parent.sent.map((m) => m.name), ['searchCitizens', 'close', 'buy', 'toString']);
+  // What the developer log shows the page got.
+  assert.equal(answerFor('searchCitizens', callbacks), JSON.stringify(rows));
+  assert.equal(answerFor('buy', callbacks), '{"ok":true}');
+});
+
+test('the shim: XMLHttpRequest gets the same answers', async () => {
+  const { win } = fakeWindow();
+  class XHR extends EventTarget { open() {} send() {} }
+  win.XMLHttpRequest = XHR;
+  previewRuntime(win, { ...CONFIG, callbacks: callbackAnswers([{ name: 'balance', response: { balance: 1000 } }]) });
+  const xhr = new win.XMLHttpRequest();
+  xhr.responseType = 'json';
+  const loaded = new Promise((resolve) => xhr.addEventListener('load', resolve));
+  xhr.open('POST', 'https://corner-shop/balance');
+  xhr.send('{}');
+  await loaded;
+  assert.deepEqual(xhr.response, { balance: 1000 });
+  assert.equal(xhr.responseText, '{"balance":1000}');
+});
+
+test('assemblePreview carries the answers and the way the page runs', () => {
+  const out = assemblePreview(SHOP, 'corner-shop', { callbacks: [{ name: 'buy', response: { ok: true, left: 4 } }] });
+  assert.equal(out.mode, 'game');
+  assert.ok(out.html.includes('"callbacks":{"buy":"{\\"ok\\":true,\\"left\\":4}"}'));
+  // A page with its own preview runs it by default, and as in the game when asked.
+  const files = [
+    { name: 'fxmanifest.lua', content: "ui_page 'html/index.html'" },
+    { name: 'html/index.html', content: '<html><head><script src="app.js"></script></head><body></body></html>' },
+    { name: 'html/app.js', content: "if (typeof GetParentResourceName !== 'function') { showSamples(); }" },
+  ];
+  const own = assemblePreview(files, 'phone');
+  assert.deepEqual([own.ownPreview, own.mode], [true, 'own']);
+  assert.ok(own.html.includes('"ownPreview":true'));
+  const game = assemblePreview(files, 'phone', { mode: 'game' });
+  assert.deepEqual([game.ownPreview, game.mode], [true, 'game']);
+  assert.ok(game.html.includes('"ownPreview":false'));
+  // An answer can't end the runtime's script element.
+  const evil = assemblePreview(SHOP, 'corner-shop', { callbacks: [{ name: 'x', response: '</script><img src=x>' }] });
+  assert.equal((evil.html.match(/<\/script>/g) || []).length, (assemblePreview(SHOP, 'corner-shop').html.match(/<\/script>/g) || []).length);
 });
 
 test('the shim: anything else is refused, and the parent is told', async () => {

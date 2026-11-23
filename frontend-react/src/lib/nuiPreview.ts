@@ -132,13 +132,47 @@ export interface AssembledPreview {
   page: string;
   /** The page has its own browser preview (sample data when
    * GetParentResourceName is undefined — what ai/prompts/nui_design.md asks
-   * every build for): the shim leaves GetParentResourceName undefined so that
-   * preview runs, and Design mode sends the Lua's open event only when it doesn't. */
+   * every build for). */
   ownPreview: boolean;
+  /** How this assembly runs it: 'own' leaves GetParentResourceName undefined
+   * so the page's own preview runs; 'game' defines it, so the page waits for
+   * the Lua's messages as in the game. */
+  mode: PreviewMode;
   /** Scripts and stylesheets from outside the resource: not loaded. */
   blocked: string[];
   /** Files the page loads that the resource doesn't have. */
   missing: string[];
+}
+
+export type PreviewMode = 'game' | 'own';
+
+/** What a NUI callback answers the page (backend nui_preview.ui_messages). */
+export interface CallbackAnswer { name: string; response: unknown }
+
+export interface AssembleOptions {
+  /** Default: the page's own preview when it has one, else the game. */
+  mode?: PreviewMode;
+  /** Answers for the page's NUI callbacks; any other gets {"ok":true}. */
+  callbacks?: CallbackAnswer[] | null;
+  /** @font-face rules for the fonts the page asks for, as data: URLs
+   * (lib/nuiFonts.ts fontFaceCss): written after the page's own styles. */
+  fontCss?: string;
+}
+
+/** The callbacks as the runtime takes them: name → the JSON it answers. */
+export function callbackAnswers(callbacks: CallbackAnswer[] | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const c of callbacks || []) {
+    if (!c || typeof c.name !== 'string' || !c.name || c.name.length > 200 || c.response === undefined) continue;
+    if (Object.prototype.hasOwnProperty.call(out, c.name)) continue;
+    try { out[c.name] = JSON.stringify(c.response); } catch { /* not JSON: the default answer */ }
+  }
+  return out;
+}
+
+/** What the page got for a callback, as the developer log shows it. */
+export function answerFor(name: string, answers: Record<string, string>): string {
+  return Object.prototype.hasOwnProperty.call(answers, name) ? answers[name] : '{"ok":true}';
 }
 
 // `typeof GetParentResourceName === 'function'` / `!== 'undefined'` / `'GetParentResourceName' in window`:
@@ -155,7 +189,7 @@ export const hasOwnPreview = (code: string) => OWN_PREVIEW_RE.test((code || '').
 /** The page with its local stylesheets and scripts written into it and the
  * runtime (previewRuntime) first in <head>. `resource` is what
  * GetParentResourceName() returns. Null when the files have no page. */
-export function assemblePreview(files: NuiFile[], resource: string): AssembledPreview | null {
+export function assemblePreview(files: NuiFile[], resource: string, options: AssembleOptions = {}): AssembledPreview | null {
   const page = pageName(files);
   if (!page) return null;
   const byLower = new Map(files.map((f) => [f.name.toLowerCase(), f]));
@@ -202,17 +236,35 @@ export function assemblePreview(files: NuiFile[], resource: string): AssembledPr
     const end = html.search(/<\/body\s*>(?![\s\S]*<\/body)/i);
     html = end === -1 ? `${html}\n${deferred.join('\n')}` : `${html.slice(0, end)}${deferred.join('\n')}\n${html.slice(end)}`;
   }
+  // The page's fonts, after its own styles: an @font-face of its own whose
+  // file the frame can't load gives way to ours.
+  if (options.fontCss) {
+    const fonts = `<style data-rpforge-fonts>\n${options.fontCss.replace(/<\/style/gi, '<\\/style')}\n</style>`;
+    const close = html.search(/<\/head\s*>/i);
+    html = close === -1 ? `${fonts}\n${html}` : `${html.slice(0, close)}${fonts}\n${html.slice(close)}`;
+  }
   const ownPreview = hasOwnPreview(html);
-  const config = { resource, page, statics: staticSignatures(source), ownPreview };
+  const mode: PreviewMode = options.mode ?? (ownPreview ? 'own' : 'game');
+  const config: RuntimeConfig = {
+    resource, page, statics: staticSignatures(source), ownPreview: mode === 'own', callbacks: callbackAnswers(options.callbacks),
+  };
   const runtime = `<script data-rpforge-runtime>(${previewRuntime.toString()})(window, ${jsonForScript(config)});</script>`;
   if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${runtime}`);
   else if (/<html\b[^>]*>/i.test(html)) html = html.replace(/<html\b[^>]*>/i, (m) => `${m}\n<head>${runtime}</head>`);
   else if (/^\s*<!doctype[^>]*>/i.test(html)) html = html.replace(/^\s*<!doctype[^>]*>/i, (m) => `${m}\n${runtime}`);
   else html = `${runtime}\n${html}`;
-  return { html, page, ownPreview, blocked: [...new Set(blocked)], missing: [...new Set(missing)] };
+  return { html, page, ownPreview, mode, blocked: [...new Set(blocked)], missing: [...new Set(missing)] };
 }
 
-export interface RuntimeConfig { resource: string; page: string; statics: string[]; ownPreview?: boolean }
+export interface RuntimeConfig {
+  resource: string;
+  page: string;
+  statics: string[];
+  /** Leave GetParentResourceName undefined: the page's own preview runs. */
+  ownPreview?: boolean;
+  /** name → the JSON a NUI callback answers (callbackAnswers). */
+  callbacks?: Record<string, string>;
+}
 
 /** Runs in the preview frame before any of the page's own scripts. Injected
  * as source text (assemblePreview), so it must not use anything from outside
@@ -225,8 +277,10 @@ export interface RuntimeConfig { resource: string; page: string; statics: string
  *   memory, a cookie is dropped): a page reading its settings at the top of
  *   its script would otherwise die before it listens for anything.
  * - fetch / XMLHttpRequest to https://<resource>/<callback> never reach the
- *   network: the parent is told ({rpforge:'callback'}) and the page gets
- *   {"ok":true}. Anything else is refused ({rpforge:'blocked'}).
+ *   network: the parent is told ({rpforge:'callback'}) and the page gets what
+ *   the Lua answers that callback (cfg.callbacks — the server's rows for an
+ *   MDT search, say), else {"ok":true}. Anything else is refused
+ *   ({rpforge:'blocked'}).
  * - {rpforge:'event', payload} from the parent reaches the page as a window
  *   'message' event whose data is the payload — what SendNUIMessage does in
  *   the game; the parent's own message never reaches the page's listeners.
@@ -248,6 +302,9 @@ export function previewRuntime(win: any, cfg: RuntimeConfig): void {
   (cfg.statics || []).forEach((s) => { statics[s] = true; });
   const NAME = /^-?[A-Za-z_][\w-]{0,63}$/;
   const OK = '{"ok":true}';
+  const answers: Record<string, string> = cfg.callbacks && typeof cfg.callbacks === 'object' ? cfg.callbacks : {};
+  const answer = (name: string | null) => (name !== null && Object.prototype.hasOwnProperty.call(answers, name)
+    && typeof answers[name] === 'string' ? answers[name] : OK);
 
   const post = (msg: Record<string, unknown>) => {
     try { parentWin.postMessage(msg, '*'); } catch (e) { /* the parent is gone */ }
@@ -299,7 +356,7 @@ export function previewRuntime(win: any, cfg: RuntimeConfig): void {
       return Promise.reject(new TypeError('The UI preview has no network access.'));
     }
     callback(name, (init && init.method) || (input && input.method) || 'GET', init && init.body);
-    return Promise.resolve(new win.Response(OK, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    return Promise.resolve(new win.Response(answer(name), { status: 200, headers: { 'Content-Type': 'application/json' } }));
   };
 
   const XHR = win.XMLHttpRequest;
@@ -318,9 +375,12 @@ export function previewRuntime(win: any, cfg: RuntimeConfig): void {
       // eslint-disable-next-line prefer-rest-params
       if (xhr.rpforgeName === null || xhr.rpforgeName === undefined) return realSend.apply(xhr, arguments as any);
       callback(xhr.rpforgeName, xhr.rpforgeMethod, body);
+      const text = answer(xhr.rpforgeName);
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(text); } catch (e) { /* the text itself */ }
       const fixed: Record<string, unknown> = {
-        readyState: 4, status: 200, statusText: 'OK', responseText: OK, responseURL: '',
-        response: xhr.responseType === 'json' ? { ok: true } : OK,
+        readyState: 4, status: 200, statusText: 'OK', responseText: text, responseURL: '',
+        response: xhr.responseType === 'json' ? parsed : text,
       };
       Object.keys(fixed).forEach((k) => Object.defineProperty(xhr, k, { value: fixed[k], configurable: true }));
       xhr.getAllResponseHeaders = () => 'content-type: application/json\r\n';
