@@ -526,21 +526,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
    resources made with it. These are its pieces. They sit in the components
    layer, so a Tailwind utility on the same element still wins. */
 @layer components {
-  /* A drafting grid that fades out, under one warm glow: the ground of a hero. */
-  .ground { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-  .ground::before {
-    content: '';
-    position: absolute; inset: 0;
-    background-image:
-      linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-    background-size: 56px 56px;
-    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 62% 0%, #000 8%, transparent 70%);
-    mask-image: radial-gradient(ellipse 90% 80% at 62% 0%, #000 8%, transparent 70%);
-  }
-  .ground::after {
-    content: '';
-    position: absolute; inset: 0;
+  .ground {
+    position: absolute; inset: 0; pointer-events: none;
     background:
       radial-gradient(ellipse 52% 56% at 80% 6%, rgba(249, 115, 22, 0.17), transparent 62%),
       radial-gradient(ellipse 38% 44% at 4% 96%, rgba(239, 68, 68, 0.07), transparent 70%);
@@ -570,29 +557,55 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     background: var(--ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18);
   }
 
-  /* The in-game clip. */
+  .home-title {
+    font-size: clamp(2.375rem, 4.8vw, 3.875rem);
+    font-weight: 700;
+    line-height: 1.07;
+    letter-spacing: -0.018em;
+  }
+  .home-title span { color: #ff9144; }
+  .home-start { min-height: 48px; gap: 16px; color: var(--bg); }
+  .home-tool {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-height: 44px; font-size: 0.925rem; font-weight: 500; color: var(--text);
+  }
+  .home-tool .ui-icon { color: var(--muted); }
+  .home-tool:hover { color: var(--accent); }
+
+  /* Keep the playback control off the game's HUD, visible on every screen. */
+  .game-clip { box-shadow: 0 16px 48px -24px rgba(0, 0, 0, 0.8); }
   .clip-screen { position: relative; aspect-ratio: 16 / 9; background: #000; }
   .clip-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .clip-caption {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-top: 1px solid var(--line); background: var(--surface-2);
+  }
   .clip-toggle {
-    position: absolute; left: 12px; bottom: 12px;
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 36px; height: 36px; border-radius: 99px;
-    color: #fff; background: rgba(7, 7, 11, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    opacity: 0; transition: opacity 0.18s ease, background-color 0.18s ease;
+    display: grid; place-items: center; flex-shrink: 0;
+    width: 44px; height: 44px; border-radius: 50%;
+    border: 1px solid var(--line-strong); color: var(--text);
   }
-  .clip-screen:hover .clip-toggle, .clip-toggle:focus-visible, .clip-toggle[aria-pressed="true"] { opacity: 1; }
-  .clip-toggle:hover { background: var(--accent); border-color: var(--accent); }
-  @media (pointer: coarse) { .clip-toggle { opacity: 1; width: 44px; height: 44px; } }
+  .clip-toggle:hover { color: var(--accent); border-color: var(--accent-line); }
 
-  /* The four frameworks: one ruled strip. */
   .fw-strip {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px;
-    overflow: hidden; border-radius: var(--radius);
-    border: 1px solid var(--line); background: var(--line);
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-block: 1px solid var(--line-strong);
   }
-  @media (min-width: 768px) { .fw-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  .fw-cell { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; background: var(--bg); }
+  .fw-cell {
+    display: flex; align-items: center; gap: 10px; height: 100%;
+    padding: 14px 8px; line-height: 1.5;
+  }
+  .fw-arrow { margin-left: auto; color: var(--muted); font-size: 0.85rem; transform: rotate(-45deg); }
+  a.fw-cell:hover, a.fw-cell:hover .fw-arrow { color: var(--accent); }
+  @media (max-width: 767px) {
+    .fw-strip li:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .fw-strip li:nth-child(odd) { border-right: 1px solid var(--line); }
+  }
+  @media (min-width: 768px) {
+    .fw-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .fw-cell { padding: 16px; }
+    .fw-strip li + li { border-left: 1px solid var(--line); }
+  }
 
   /* ── The replay of one build (components/home/BuildReplay.tsx). Its height is
      fixed from lg up so nothing below it moves while it plays. */
