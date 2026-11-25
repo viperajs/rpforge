@@ -1,0 +1,190 @@
+<!doctype html>
+<!--
+  Animated Discord banner, a seamless 6 s loop: the anvil is struck three times,
+  each strike throws sparks and lights the next framework name.
+
+  Two layouts, picked by the query string:
+    discord-banner.html            server banner, 960x540 (16:9)
+    discord-banner.html?profile    profile banner, 680x240 — the bottom left is
+                                   left empty, the avatar sits on it
+
+  Render: node ../gif.js discord-banner.html ../../../promo/discord/rpforge-server-banner.gif --colors 128
+          node ../gif.js "discord-banner.html?profile" ../../../promo/discord/rpforge-profile-banner.gif
+  One frame: ... out.png --still 0.62
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{overflow:hidden;background:#07070b}
+body{position:relative;font-family:Outfit,sans-serif;color:#f0f0f5}
+.abs{position:absolute}
+#glow{border-radius:50%;background:radial-gradient(circle,rgba(249,115,22,.34) 0%,rgba(239,68,68,.10) 38%,transparent 66%)}
+#ghost{opacity:.04}
+#vignette{inset:0;background:radial-gradient(ellipse at 50% 50%,transparent 45%,rgba(4,4,8,.85) 100%)}
+#lockup{display:flex;align-items:center;gap:30px;transform-origin:0 0;white-space:nowrap}
+#mark{width:204px;height:auto;display:block}
+#eyebrow{font-weight:800;font-size:15.5px;letter-spacing:.2em;display:flex;gap:.55em}
+#eyebrow span{color:#f97316}
+#eyebrow i{font-style:normal;color:#9a4a12}
+#title{font-weight:900;font-size:98px;letter-spacing:-.035em;line-height:1;margin:2px 0 4px -4px}
+#forge{background-image:linear-gradient(100deg,transparent 42%,rgba(255,244,214,.95) 50%,transparent 58%),linear-gradient(135deg,#fb923c 0%,#f97316 55%,#ef4444 130%);
+  background-size:300% 100%,100% 100%;background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+#tagline{font-weight:700;font-size:22px;color:#a1a1aa;letter-spacing:-.005em}
+#bar{height:3px;width:120px;margin-top:14px;border-radius:2px;background:linear-gradient(90deg,#f97316,rgba(249,115,22,0));transform-origin:0 50%}
+body.profile #tagline,body.profile #bar{display:none}
+canvas{position:absolute;left:0;top:0}
+</style>
+<body>
+<div id="glow" class="abs"></div>
+<img id="ghost" class="abs" src="../../../promo/logo/mark.png">
+<div id="vignette" class="abs"></div>
+<div id="lockup" class="abs">
+  <img id="mark" src="../../../promo/logo/mark.png">
+  <div>
+    <div id="eyebrow"><span>FIVEM</span><i>·</i><span class="fw">QBCORE</span><i>·</i><span class="fw">ESX</span><i>·</i><span class="fw">QBOX</span></div>
+    <div id="title">RP <span id="forge">Forge</span></div>
+    <div id="tagline">Complete FiveM resources, written by AI</div>
+    <div id="bar"></div>
+  </div>
+</div>
+<canvas id="fx"></canvas>
+<script src="lib.js"></script>
+<script>
+const PROFILE = location.search.includes('profile');
+const W = PROFILE ? 680 : 960, H = PROFILE ? 240 : 540;
+const LOOP = 6, STRIKES = 3, GAP = LOOP / STRIKES, FIRST = 0.5;
+window.SCENE = { width: W, height: H, duration: LOOP, fps: 20 };
+
+document.documentElement.style.width = document.body.style.width = W + 'px';
+document.documentElement.style.height = document.body.style.height = H + 'px';
+document.body.classList.toggle('profile', PROFILE);
+
+// Where the lockup sits. The profile banner keeps its bottom left free.
+const SCALE = PROFILE ? 0.70 : 1;
+const lockup = $('lockup'), mark = $('mark'), glow = $('glow'), ghost = $('ghost'), forge = $('forge'), bar = $('bar');
+const fws = [...document.querySelectorAll('.fw')];
+const fx = $('fx'); fx.width = W; fx.height = H;
+const ctx = fx.getContext('2d');
+
+let box = null;     // the lockup's place, measured once the fonts are in
+function layout() {
+  const w = lockup.offsetWidth * SCALE, h = lockup.offsetHeight * SCALE;
+  const x = PROFILE ? W - w - 44 : (W - w) / 2;
+  const y = PROFILE ? 52 : (H - h) / 2 - 4;
+  const mw = mark.offsetWidth * SCALE, mh = mark.offsetHeight * SCALE;
+  const my = y + (h - mh) / 2;
+  box = { x, y, mx: x, my, mw, mh,
+          // The struck point: the flat top of the anvil's body.
+          hit: { x: x + mw * 0.50, y: my + mh * 0.02 } };
+  const g = PROFILE ? 520 : 900;
+  style(glow, { width: g + 'px', height: g + 'px', left: (x + mw * 0.55 - g / 2) + 'px', top: (my + mh / 2 - g / 2) + 'px' });
+  const gw = PROFILE ? 560 : 900;
+  style(ghost, { width: gw + 'px', left: (W - gw * (PROFILE ? 0.80 : 0.86)) + 'px', top: (H / 2 - gw * 0.25) + 'px' });
+}
+
+const TAU = Math.PI * 2;
+const frac = x => x - Math.floor(x);
+
+// Embers: every one repeats after LOOP or LOOP / 2, so the last frame meets the first.
+const EMBERS = Array.from({ length: PROFILE ? 26 : 44 }, (_, i) => ({
+  period: LOOP / (1 + (i % 2)),
+  phase: hash(i * 3 + 1),
+  x0: W * (0.5 + (hash(i * 3 + 2) - 0.5) * 1.05),
+  rise: H * (0.55 + 0.6 * hash(i * 3 + 3)),
+  sway: 8 + 22 * hash(i * 7 + 4),
+  swayN: 1 + Math.floor(hash(i * 7 + 5) * 2),
+  drift: (hash(i * 7 + 6) - 0.5) * 70,
+  r: 0.8 + 1.7 * hash(i * 11 + 7),
+  a: 0.35 + 0.6 * hash(i * 11 + 8),
+  hot: hash(i * 11 + 9),
+  flickN: 3 + Math.floor(hash(i * 13 + 10) * 5),
+}));
+
+// Sparks thrown by each strike, the same fan every time but for its seed.
+const SPARKS = Array.from({ length: STRIKES }, (_, k) => Array.from({ length: 22 }, (_, i) => {
+  const s = k * 100 + i;
+  const ang = -Math.PI / 2 + (hash(s * 5 + 1) - 0.5) * 2.5;
+  const v = 200 + 340 * hash(s * 5 + 2);
+  return { vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, life: 0.45 + 0.55 * hash(s * 5 + 3), w: 1.6 + 1.8 * hash(s * 5 + 4) };
+}));
+
+function drawEmbers(t) {
+  for (const e of EMBERS) {
+    const p = frac(t / e.period + e.phase);
+    const x = e.x0 + Math.sin(TAU * (p * e.swayN + e.phase)) * e.sway + e.drift * p;
+    const y = H + 8 - p * e.rise;
+    const flick = 0.75 + 0.25 * Math.sin(TAU * (t / LOOP * e.flickN + e.phase));
+    const a = Math.pow(Math.sin(Math.PI * p), 0.7) * e.a * flick;
+    if (a <= 0.01) continue;
+    const g = Math.round(lerp(140, 215, e.hot)), b = Math.round(lerp(50, 130, e.hot));
+    const R = e.r * 4.5, halo = ctx.createRadialGradient(x, y, 0, x, y, R);
+    halo.addColorStop(0, `rgba(249,${g},${b},${(a * 0.3).toFixed(3)})`);
+    halo.addColorStop(1, `rgba(249,${g},${b},0)`);
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - R, y - R, R * 2, R * 2);
+    ctx.fillStyle = `rgba(255,${g + 20},${b + 30},${a.toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(x, y, e.r, 0, TAU); ctx.fill();
+  }
+}
+
+function drawSparks(k, u) {
+  const G = 760 * SCALE;
+  for (const s of SPARKS[k]) {
+    if (u >= s.life) continue;
+    const q = u / s.life, vx = s.vx * SCALE, vy = s.vy * SCALE;
+    const x = box.hit.x + vx * u, y = box.hit.y + vy * u + G * u * u / 2;
+    const tail = 0.035, tx = x - vx * tail, ty = y - (vy + G * u) * tail;
+    const a = Math.pow(1 - q, 1.4);
+    ctx.strokeStyle = `rgba(255,${Math.round(lerp(240, 150, q))},${Math.round(lerp(200, 40, q))},${a.toFixed(3)})`;
+    ctx.lineWidth = s.w * SCALE * (1 - q * 0.5);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
+  }
+  // The flash at the struck point.
+  const f = Math.exp(-u * 14);
+  if (f > 0.02) {
+    const r = 60 * SCALE;
+    const grad = ctx.createRadialGradient(box.hit.x, box.hit.y, 0, box.hit.x, box.hit.y, r);
+    grad.addColorStop(0, `rgba(255,236,190,${(0.9 * f).toFixed(3)})`);
+    grad.addColorStop(0.35, `rgba(251,146,60,${(0.4 * f).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(249,115,22,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(box.hit.x - r, box.hit.y - r, r * 2, r * 2);
+  }
+}
+
+window.render = t => {
+  if (!box) layout();
+  t = frac(t / LOOP) * LOOP;
+  const s = frac((t - FIRST) / LOOP) * LOOP;      // time since the first strike, wrapped
+  const k = Math.floor(s / GAP), u = s - k * GAP; // which strike, and how long ago
+
+  const heat = Math.exp(-u * 3.2);                // 1 at the strike, cooling after
+  const breathe = 0.5 + 0.5 * Math.sin(TAU * t / (LOOP / 2));
+  glow.style.opacity = (0.62 + 0.10 * breathe + 0.28 * heat).toFixed(3);
+
+  const dip = 4 * Math.exp(-u * 11) * Math.cos(u * 34);
+  lockup.style.transform = `translate(${box.x}px,${box.y}px) scale(${SCALE})`;
+  mark.style.transform = `translateY(${dip.toFixed(2)}px)`;
+  mark.style.filter = `drop-shadow(0 0 ${(22 + 20 * heat).toFixed(1)}px rgba(249,115,22,${(0.42 + 0.4 * heat).toFixed(3)})) brightness(${(1 + 0.22 * heat).toFixed(3)})`;
+
+  // The struck name stays lit until the next strike, then cools as that one lands.
+  fws.forEach((el, i) => {
+    const on = i === k ? easeOutCubic(prog(u, 0, 0.14)) : i === (k + STRIKES - 1) % STRIKES ? 1 - easeOutCubic(prog(u, 0, 0.3)) : 0;
+    const c = v => Math.round(v);
+    el.style.color = `rgb(${c(lerp(249, 255, on))},${c(lerp(115, 244, on))},${c(lerp(22, 224, on))})`;
+    el.style.textShadow = on > 0.02 ? `0 0 ${(14 * on).toFixed(1)}px rgba(251,146,60,${(0.9 * on).toFixed(3)})` : 'none';
+  });
+
+  // One sweep of light across "Forge" per strike.
+  const sweep = prog(u, 0.05, 0.85);
+  forge.style.backgroundPosition = `${lerp(150, -50, easeInOut(sweep)).toFixed(2)}% 0, 0 0`;
+  bar.style.transform = `scaleX(${(1 + 0.6 * heat).toFixed(3)})`;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  drawEmbers(t);
+  drawSparks(k, u);
+};
+</script>
