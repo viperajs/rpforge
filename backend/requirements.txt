@@ -23,6 +23,10 @@ google-auth==2.34.0
 lupa==2.8
 tree-sitter==0.23.2
 tree-sitter-javascript==0.23.1
+# Handling Tuner (handling_meta.py): an uploaded handling.meta / vehicles.meta
+# is untrusted XML, so it is parsed with defusedxml — no DTD, no entities, no
+# external references.
+defusedxml==0.7.1
 # Admin two-factor: the TOTP secret is encrypted at rest (admin_security) and
 # the setup QR code is drawn server-side (pure Python, no dependencies).
 cryptography==50.0.2

@@ -14,6 +14,7 @@ const PAGE_NAMES: Record<string, string> = {
   '/pricing': 'Pricing',
   '/fivem-script-checker': 'Script checker',
   '/fivem-script-checker-editor': 'Script checker in the editor',
+  '/fivem-handling-tuner': 'Handling tuner',
   '/qbcore-vs-qbox': 'QBCore vs Qbox guide',
   '/scriptforge': 'ScriptForge',
   '/generator': 'ScriptForge',

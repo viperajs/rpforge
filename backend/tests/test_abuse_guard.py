@@ -170,7 +170,7 @@ async def never(*a, **kw):  # pragma: no cover - must never run
 STREAMS = {
     "stream_expand_script_prompt": plan_ok, "stream_generate_script": build_ok, "stream_edit_script": edit_ok,
     "stream_convert_script": convert_ok, "stream_fix_script": fix_ok, "stream_ui_edit": ui_ok,
-    "stream_ui_redesign": ui_ok, "stream_ui_restyle": ui_ok,
+    "stream_ui_redesign": ui_ok, "stream_ui_restyle": ui_ok, "stream_tune_handling": ui_ok,
 }
 CALLS = ("generate_script", "convert_script", "chat_script", "expand_script_prompt")
 

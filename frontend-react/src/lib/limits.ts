@@ -19,6 +19,8 @@ export interface InputLimits {
   ui_instruction_chars: number;
   ui_instructions_chars: number;
   screenshot_bytes: number;
+  handling_meta_bytes: number;
+  handling_note_chars: number;
 }
 
 export const DEFAULT_LIMITS: InputLimits = {
@@ -31,6 +33,8 @@ export const DEFAULT_LIMITS: InputLimits = {
   ui_instruction_chars: 2000,
   ui_instructions_chars: 4000,
   screenshot_bytes: 5242880,
+  handling_meta_bytes: 300000,
+  handling_note_chars: 500,
 };
 
 /** Every field of a /limits answer that is a positive whole number, the rest

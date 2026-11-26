@@ -8,6 +8,6 @@
  * - APP_PATHS: signed-in or transient pages and the old redirects: the empty
  *   app shell (dist/app.html, noindex) — the browser renders them.
  * - anything else: dist/404.html, which Vercel serves with a 404 status. */
-export const PUBLIC_PATHS = ['/', '/scriptforge', '/pricing', '/fivem-script-checker', '/fivem-script-checker-editor', '/terms', '/refund-policy', '/privacy'] as const;
+export const PUBLIC_PATHS = ['/', '/scriptforge', '/pricing', '/fivem-script-checker', '/fivem-script-checker-editor', '/fivem-handling-tuner', '/terms', '/refund-policy', '/privacy'] as const;
 
 export const APP_PATHS = ['/dashboard', '/admin', '/admin/abuse', '/reset-password', '/feedback', '/email-updates', '/verify-email', '/generator', '/converter', '/fix'] as const;

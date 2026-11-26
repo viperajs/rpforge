@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMemoryRouter, createPath } from 'react-router';
 import { NAV_LINKS, accountLinks, frameClasses, navMenuKey, toastStackClasses } from '../src/lib/frame.ts';
 import { CHECKER_PATH } from '../src/lib/scriptChecker.ts';
+import { HANDLING_PATH } from '../src/lib/handling.ts';
 import { PUBLIC_PATHS } from '../src/lib/routes.ts';
 
 // The page frame (src/lib/frame.ts, used by components/Layout.tsx), the
@@ -135,9 +136,14 @@ test('the drawer highlights one account entry at most: Account and My scripts sh
   assert.deepEqual(lit('/scriptforge', '#history'), []);
 });
 
-test('the navbar lists the Script Checker with the tools, right before Pricing, with a Free badge', () => {
+test('the navbar lists the Script Checker and the Handling Tuner with the tools, before Pricing', () => {
   // Signed in or out: the desktop bar and the phone drawer both render NAV_LINKS.
-  assert.deepEqual(NAV_LINKS.map((l) => l.label), ['Home', 'ScriptForge', 'Convert', 'Fix', 'Script Checker', 'Pricing']);
+  assert.deepEqual(NAV_LINKS.map((l) => l.label),
+    ['Home', 'ScriptForge', 'Convert', 'Fix', 'Script Checker', 'Handling', 'Pricing']);
+  const handling = NAV_LINKS.find((l) => l.label === 'Handling');
+  assert.equal(handling.to, HANDLING_PATH);
+  assert.ok(PUBLIC_PATHS.includes(handling.to), 'the link opens a public page');
+  assert.equal(handling.badge, undefined);   // its check is free, a tune is not
   const checker = NAV_LINKS.find((l) => l.label === 'Script Checker');
   assert.equal(checker.to, CHECKER_PATH);
   assert.equal(checker.badge, 'Free');
@@ -158,4 +164,6 @@ test('the navbar highlights exactly one link on every page it links to, and none
   assert.deepEqual(lit('/pricing'), ['Pricing']);
   assert.deepEqual(lit('/dashboard'), []);
   assert.deepEqual(lit('/fivem-script-checker/'), []);
+  assert.deepEqual(lit('/fivem-handling-tuner'), ['Handling']);
+  assert.deepEqual(lit('/fivem-handling-tuner', '?tune=12'), ['Handling']);
 });
