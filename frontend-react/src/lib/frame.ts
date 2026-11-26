@@ -33,9 +33,11 @@ export const navMenuKey = (location: { key: string }): string => location.key;
  * NavLink's path match: Convert and Fix open the chat in their mode (neither
  * has a page of its own) and the chat keeps ?mode=convert / ?mode=fix in the
  * URL while that mode is on, so exactly one of ScriptForge / Convert / Fix is
- * lit. The free Script Checker sits with the tools, before Pricing, with a
- * "Free" badge — it is the one thing on the bar that costs nothing. The desktop
- * bar and the phone drawer render this same list, signed in or out. */
+ * lit. The free Script Checker sits with the tools, with a "Free" badge — it
+ * is the one thing on the bar that costs nothing — and the Handling Tuner
+ * (2026-11-26) after it, before Pricing: its file check is free too, but a
+ * tune costs a credit, so it carries no badge. The desktop bar and the phone
+ * drawer render this same list, signed in or out. */
 export type NavItem = { to: string; label: string; badge?: string; active: (pathname: string, search: string) => boolean };
 
 const chatMode = (search: string) => new URLSearchParams(search).get('mode');
@@ -46,6 +48,7 @@ export const NAV_LINKS: NavItem[] = [
   { to: '/scriptforge?mode=convert', label: 'Convert', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'convert' },
   { to: '/scriptforge?mode=fix', label: 'Fix', active: (p, s) => p === '/scriptforge' && chatMode(s) === 'fix' },
   { to: '/fivem-script-checker', label: 'Script Checker', badge: 'Free', active: (p) => p === '/fivem-script-checker' },
+  { to: '/fivem-handling-tuner', label: 'Handling', active: (p) => p === '/fivem-handling-tuner' },
   { to: '/pricing', label: 'Pricing', active: (p) => p === '/pricing' },
 ];
 

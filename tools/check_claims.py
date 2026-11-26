@@ -128,6 +128,18 @@ def check_subscription_claims() -> None:
                 problems.append(f"{f.relative_to(ROOT)}:{i}: остаряло твърдение „{m.group(0)}“ (абонамент / пакети)")
 
 
+def check_handling_price() -> None:
+    """Handling Tuner: цената в кредити на страницата (lib/handling.ts) трябва да е
+    model_tiers.HANDLING_CREDITS — изреченията я четат от константата."""
+    backend = re.search(r"^HANDLING_CREDITS\s*=\s*(\d+)", read(ROOT / "backend" / "model_tiers.py"), re.M)
+    page = re.search(r"^export const HANDLING_CREDITS\s*=\s*(\d+);", read(FE / "lib" / "handling.ts"), re.M)
+    if not backend or not page:
+        problems.append("Handling Tuner: не намирам HANDLING_CREDITS в model_tiers.py или lib/handling.ts")
+    elif backend.group(1) != page.group(1):
+        problems.append(f"lib/handling.ts: тюнингът струва {page.group(1)} кредита на страницата, "
+                        f"а model_tiers.HANDLING_CREDITS = {backend.group(1)}")
+
+
 def check_stale_positioning() -> None:
     """GTA 6 копито — продуктът е FiveM инструмент."""
     for f in sorted(FE.rglob("*.tsx")) + [ROOT / "frontend-react" / "index.html", FE / "lib" / "seo.ts"]:
@@ -145,6 +157,7 @@ def main() -> int:
     check_pack_prices(t)
     check_tier_costs(t)
     check_subscription_claims()
+    check_handling_price()
     check_stale_positioning()
     if problems:
         print(f"🔴 {len(problems)} разминавания:\n")

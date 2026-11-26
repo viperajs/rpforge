@@ -29,6 +29,20 @@ jobs:
         with:
           node-version: "24"
       - run: pip install -r requirements.txt
+      # The base game's handling.meta is not in the repository: it is fetched
+      # at the commit pinned in tools/handling_corpus.py, and
+      # tests/test_handling_meta.py then reads every stock vehicle (without
+      # HANDLING_VANILLA that one test is skipped and only the committed
+      # envelope holds the range table). It is someone else's repository: if
+      # it cannot be fetched the run goes on with a warning rather than turn
+      # every pull request red — mirror the file and repoint SOURCE/COMMIT.
+      - name: The base game's handling.meta (Handling Tuner calibration)
+        run: |
+          if python tools/handling_corpus.py fetch "$RUNNER_TEMP/handling-vanilla"; then
+            echo "HANDLING_VANILLA=$RUNNER_TEMP/handling-vanilla/handling.meta" >> "$GITHUB_ENV"
+          else
+            echo "::warning::The base game's handling.meta could not be fetched; test_handling_meta checks the committed envelope only."
+          fi
       - name: Backend suites
         run: |
           export JWT_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(48))")

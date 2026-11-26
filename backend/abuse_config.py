@@ -19,10 +19,11 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+import handling_meta
 import image_upload
 from model_tiers import (
-    FIX_ERROR_MAX_CHARS, FIX_MAX_CODE_BYTES, FIX_NOTE_MAX_CHARS, UI_EDIT_INSTRUCTIONS_MAX_CHARS,
-    UI_INSTRUCTION_MAX_CHARS,
+    FIX_ERROR_MAX_CHARS, FIX_MAX_CODE_BYTES, FIX_NOTE_MAX_CHARS, HANDLING_NOTE_MAX_CHARS,
+    UI_EDIT_INSTRUCTIONS_MAX_CHARS, UI_INSTRUCTION_MAX_CHARS,
 )
 
 
@@ -89,6 +90,14 @@ CAP_CHAT_HISTORY_CHARS = Setting("CAP_CHAT_HISTORY_CHARS", 30000, minimum=1000, 
                                  doc="Legacy chat history")
 CAP_SCREENSHOT_BYTES = Setting("CAP_SCREENSHOT_BYTES", image_upload.MAX_UPLOAD_BYTES, minimum=100_000,
                                ceiling=image_upload.MAX_UPLOAD_BYTES, doc="One screenshot upload (bytes)")
+# The Handling Tuner (2026-11-26): the handling.meta as uploaded (bytes — only
+# the picked vehicle's values reach the model, so this bounds the parsing, not
+# the price) and the form's note, which is part of the request the price
+# assumes (model_tiers.HANDLING_REQUEST_MAX_BYTES).
+CAP_HANDLING_META_BYTES = Setting("CAP_HANDLING_META_BYTES", handling_meta.MAX_HANDLING_BYTES, minimum=10_000,
+                                  ceiling=handling_meta.MAX_HANDLING_BYTES, doc="Handling Tuner handling.meta (bytes)")
+CAP_HANDLING_NOTE_CHARS = Setting("CAP_HANDLING_NOTE_CHARS", HANDLING_NOTE_MAX_CHARS, minimum=50,
+                                  ceiling=HANDLING_NOTE_MAX_CHARS, doc="Handling Tuner note")
 
 # What each capped input is called in a 413 (the screenshot cap is upload_image's own 413).
 FIELD_CAPS = {
@@ -101,6 +110,8 @@ FIELD_CAPS = {
     "ui_instruction": CAP_UI_INSTRUCTION_CHARS,
     "ui_instructions": CAP_UI_INSTRUCTIONS_CHARS,
     "chat_history": CAP_CHAT_HISTORY_CHARS,
+    "handling_meta": CAP_HANDLING_META_BYTES,
+    "handling_note": CAP_HANDLING_NOTE_CHARS,
 }
 
 # ── 2. Budgets (rolling 24 hours, euros of real API spend) ───────────────────
@@ -195,6 +206,8 @@ def limits() -> dict:
         "ui_instruction_chars": CAP_UI_INSTRUCTION_CHARS.value,
         "ui_instructions_chars": CAP_UI_INSTRUCTIONS_CHARS.value,
         "screenshot_bytes": CAP_SCREENSHOT_BYTES.value,
+        "handling_meta_bytes": CAP_HANDLING_META_BYTES.value,
+        "handling_note_chars": CAP_HANDLING_NOTE_CHARS.value,
     }
 
 

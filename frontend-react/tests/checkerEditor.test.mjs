@@ -255,5 +255,5 @@ test('in the sitemap with its lastmod and in the footer, never in the navbar', (
   const product = footer.slice(footer.indexOf("title: 'Product'"), footer.indexOf("title: 'Generators'"));
   assert.match(product, /\{ to: EDITOR_PATH, label: 'Script checker in your editor' \}/);
   assert.ok(!NAV_LINKS.some((l) => l.to === EDITOR_PATH), 'no navbar change');
-  assert.deepEqual(NAV_LINKS.map((l) => l.label), ['Home', 'ScriptForge', 'Convert', 'Fix', 'Script Checker', 'Pricing']);
+  assert.deepEqual(NAV_LINKS.map((l) => l.label), ['Home', 'ScriptForge', 'Convert', 'Fix', 'Script Checker', 'Handling', 'Pricing']);
 });

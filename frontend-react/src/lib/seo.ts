@@ -4,6 +4,7 @@ import { BUILD_CATALOG } from './buildCatalog';
 import { formatPrice, starterOffer } from './catalog';
 import { EDITOR_PATH, EDITOR_SEO } from './checkerEditor';
 import { GUIDE_PAGES } from './guidePages';
+import { HANDLING_PATH, HANDLING_SEO } from './handling';
 import { LANDING_PAGES } from './landingPages';
 import { SALE_NAME } from './halloween';
 
@@ -135,6 +136,8 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
   },
   // The checker from an editor (pages/CheckerEditor.tsx, lib/checkerEditor.ts).
   [EDITOR_PATH]: { ...EDITOR_SEO, path: EDITOR_PATH },
+  // The Handling Tuner (pages/HandlingTuner.tsx, lib/handling.ts).
+  [HANDLING_PATH]: { ...HANDLING_SEO, path: HANDLING_PATH },
   '/terms': {
     title: 'Terms of Service | RP Forge',
     description:

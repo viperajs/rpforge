@@ -54,8 +54,10 @@ test('shortDay: a calendar date without a timezone shift', () => {
 test('GENERATION_KIND_FILTERS: the Generations tab can show only fixes', () => {
   // Every value is a generation type GET /admin/generations?type= filters on;
   // '' lists every kind but free plans, which only their own filter shows.
-  assert.deepEqual(GENERATION_KIND_FILTERS.map((k) => k.value), ['', 'script', 'convert', 'fix', 'chat_plan']);
+  assert.deepEqual(GENERATION_KIND_FILTERS.map((k) => k.value), ['', 'script', 'convert', 'fix', 'handling', 'chat_plan']);
   assert.deepEqual(GENERATION_KIND_FILTERS.find((k) => k.value === 'fix'), { value: 'fix', label: 'Fixes' });
+  // The Handling Tuner's runs (generation type "handling", 2026-11-26).
+  assert.deepEqual(GENERATION_KIND_FILTERS.find((k) => k.value === 'handling'), { value: 'handling', label: 'Handling tunes' });
 });
 
 test("changesOwnBalance: a credit change or trial on the admin's own row moves the navbar badge", () => {

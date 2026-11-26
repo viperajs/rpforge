@@ -22,6 +22,7 @@ import Guide from './pages/Guide';
 import Landing from './pages/Landing';
 import ScriptChecker from './pages/ScriptChecker';
 import CheckerEditor from './pages/CheckerEditor';
+import HandlingTuner from './pages/HandlingTuner';
 import NotFound from './pages/NotFound';
 import { LANDING_PAGES } from './lib/landingPages';
 import { GUIDE_PAGES } from './lib/guidePages';
@@ -86,6 +87,8 @@ export default function App() {
             <Route path="/fivem-script-checker" element={<ScriptChecker />} />
             {/* The same checker from VS Code, Cursor and Claude Code: how to install the clients. */}
             <Route path="/fivem-script-checker-editor" element={<CheckerEditor />} />
+            {/* The Handling Tuner: a free handling.meta check, and a paid tune of one vehicle. */}
+            <Route path="/fivem-handling-tuner" element={<HandlingTuner />} />
             {/* Public SEO pages, prerendered at build time (prerender.ts). */}
             {LANDING_PAGES.map((p) => <Route key={p.path} path={p.path} element={<Landing page={p} />} />)}
             {/* Public guides, prerendered the same way (lib/guidePages.ts). */}

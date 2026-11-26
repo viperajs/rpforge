@@ -466,6 +466,71 @@ def ui_retry_max_tokens(job: str, limit_usd: float, spent_usd: float,
     return _guarded_retry_tokens(ui_max_tokens(job), ui_model(), limit_usd, spent_usd, first_usage)
 
 
+# ─── Handling Tuner (2026-11-26) ──────────────────────────────────────────────
+#
+# One vehicle of a handling.meta, retuned from a form: the model gets that
+# item's values (about forty numbers), the request and a field table, and
+# answers with a JSON list of changes that handling_tune validates and
+# handling_meta writes into the file. Standard's model and effort, 1 credit.
+# Nothing of the file but those values reaches the model, so its size never
+# moves the cost; what does is capped where the request is built:
+# HANDLING_REQUEST_MAX_BYTES (the values, the form, a note of at most
+# HANDLING_NOTE_MAX_CHARS) and HANDLING_SYSTEM_MAX_BYTES (the prompt with its
+# field table; tests/test_handling_tune.py measures both).
+#
+# HANDLING_MAX_TOKENS is the output budget of one tune, shared with its one
+# retry (an answer that is not the JSON asked for) like a fix's.
+# HANDLING_COST_CAP_EUR is the most one request may cost in real API spend:
+# the worst first call and the worst retry together stay under it
+# (handling_worst_usd, tested), and at run time the retry only gets the
+# output tokens that keep the spend so far under it (handling_retry_max_tokens).
+HANDLING_TIER = "standard"
+HANDLING_CREDITS = 1
+HANDLING_MAX_TOKENS = 8000
+HANDLING_NOTE_MAX_CHARS = 500
+HANDLING_REQUEST_MAX_BYTES = 6_000
+HANDLING_SYSTEM_MAX_BYTES = 12_000
+HANDLING_COST_CAP_EUR = 0.15
+
+
+def handling_model() -> str:
+    return tier_model(HANDLING_TIER)
+
+
+def handling_cost_limit_usd(usd_to_eur: float) -> float:
+    """What one tune may spend in USD: HANDLING_COST_CAP_EUR at `usd_to_eur`."""
+    return HANDLING_COST_CAP_EUR / usd_to_eur
+
+
+def handling_first_call_worst_usd() -> float:
+    """The most a tune's first call can cost: its prompt written to a cold
+    cache, the biggest request at the input price and the whole output budget."""
+    price = PRICING[handling_model()]
+    system = ceil(HANDLING_SYSTEM_MAX_BYTES / FIX_BYTES_PER_TOKEN)
+    request = ceil(HANDLING_REQUEST_MAX_BYTES / FIX_BYTES_PER_TOKEN)
+    return (system * price["cache_write"] + request * price["input"]
+            + HANDLING_MAX_TOKENS * price["output"]) / 1_000_000.0
+
+
+def handling_worst_usd() -> float:
+    """The most a whole tune can cost: the first call's input, then a retry —
+    which only runs when the first answer used at most half the budget — with
+    everything sent again at the input price (no cache hit assumed), the first
+    answer and the correction turn on top, and the two calls' output together
+    filling the budget."""
+    price = PRICING[handling_model()]
+    system = ceil(HANDLING_SYSTEM_MAX_BYTES / FIX_BYTES_PER_TOKEN)
+    request = ceil(HANDLING_REQUEST_MAX_BYTES / FIX_BYTES_PER_TOKEN)
+    retry_input = system + request + HANDLING_MAX_TOKENS // 2 + FIX_RETRY_PROMPT_TOKENS
+    return handling_first_call_worst_usd() + retry_input * price["input"] / 1_000_000.0
+
+
+def handling_retry_max_tokens(limit_usd: float, spent_usd: float, first_usage: Optional[dict]) -> Optional[int]:
+    """max_tokens for a tune's one retry, or None to skip it — the rule of
+    fix_retry_max_tokens on the tune's budget and cost cap."""
+    return _guarded_retry_tokens(HANDLING_MAX_TOKENS, handling_model(), limit_usd, spent_usd, first_usage)
+
+
 def _guarded_retry_tokens(budget: int, model: str, limit_usd: float, spent_usd: float,
                           first_usage: Optional[dict]) -> Optional[int]:
     """A correction retry's max_tokens, or None to skip it. Budget: what the

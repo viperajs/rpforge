@@ -469,6 +469,11 @@ def too_large_detail(field_name: str, size: int, cap: int) -> dict:
         text = f"The instructions are {size:,} characters in all — keep them under {cap:,}."
     elif field_name == "chat_history":
         text = f"The conversation is {size:,} characters — at most {cap:,} can be sent."
+    elif field_name == "handling_meta":
+        text = (f"This handling.meta is {_kb(size)} — the tuner takes at most {_kb(cap)}. Upload the file of the "
+                "one vehicle resource you are tuning.")
+    elif field_name == "handling_note":
+        text = f"The note is {size:,} characters — keep it under {cap:,}."
     else:
         text = f"Your message is {size:,} characters — the limit is {cap:,}. Shorten it and send it again."
     return {"error": "input_too_large", "field": field_name, "size": size, "limit": cap,
