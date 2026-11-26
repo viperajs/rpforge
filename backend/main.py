@@ -15,6 +15,8 @@ from typing import Annotated, List, Literal, Optional
 from urllib.parse import parse_qsl, urlsplit
 from contextlib import asynccontextmanager
 import asyncio
+import base64
+import binascii
 import io
 import json
 import logging
@@ -45,6 +47,8 @@ import checker_api
 import checker_stats
 import feedback_store
 import fix_input
+import handling_meta
+import handling_tune
 import image_store
 import image_upload
 import nui_preview
@@ -66,7 +70,7 @@ from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
     stream_generate_script, stream_convert_script, stream_edit_script, stream_expand_script_prompt,
-    stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle,
+    stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle, stream_tune_handling,
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
 )
@@ -93,7 +97,7 @@ import rate_limit
 from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
-    limit_leads, limit_lead_links, limit_checker,
+    limit_leads, limit_lead_links, limit_checker, limit_handling,
     limit_admin_2fa, make_image_upload_limiter,
 )
 import resend_contacts
@@ -103,6 +107,7 @@ from model_tiers import (
     TIERS, resolve_tier, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
+    HANDLING_CREDITS, HANDLING_TIER, handling_model,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -3952,6 +3957,10 @@ async def get_generations(
     out = []
     for g in gens:
         output = ui_versions.current_output(db, g, versions)
+        if g.type == HANDLING_TYPE and output:
+            # A handling tune's row says what it is; its file (up to 300 KB
+            # each) is read from GET /handling/tunes/{id} when it is opened.
+            output = {k: v for k, v in output.items() if k not in ("file_b64", "raw")}
         item = {
             "id": g.id,
             "type": g.type,
@@ -4351,6 +4360,199 @@ async def ui_restore(generation_id: int, req: UiRestoreRequest, current_user: Us
         _ui_refused(409, "version_changed", "This script changed since the page loaded it (another tab?), or that "
                     "version doesn't exist.", version=ui_versions.version_of(gen))
     return _ui_shown(db, gen)
+
+
+# ─── Handling Tuner (2026-11-26) ──────────────────────────────────────────────
+#
+# /fivem-handling-tuner: the owner uploads a vehicle resource's handling.meta
+# and says how one of its vehicles should drive.
+#
+# POST /handling/check is the free half: public, no account, no model, nothing
+# kept. handling_meta.check reads the file (and, when sent, the vehicles.meta
+# beside it) and answers with the vehicles it holds and what is wrong with it.
+#
+# POST /handling/tune is the paid half, a paid stream like a fix: HANDLING_CREDITS
+# on Standard, held first, charged only when the tuned file is delivered. The
+# model is sent the picked vehicle's values and the form and answers with JSON;
+# handling_tune.plan holds that to the field table and handling_meta.apply
+# writes it (ai_generator.stream_tune_handling). The file travels as base64
+# both ways, so what comes back is the upload byte for byte but for the new
+# values. Everything that can be refused is refused before the hold.
+#
+# The delivered result is the generation's output (type "handling"), tuned file
+# included: GET /handling/tunes lists the caller's own, GET /handling/tunes/{id}
+# reads one — a tune that finished after its tab closed is found there.
+
+HANDLING_TYPE = admin_metrics.HANDLING_TYPE
+# Checks parse up to 1.3 MB of XML in a worker thread; a few at a time is
+# plenty, and one that would wait this long for a turn is told to come back.
+HANDLING_CHECK_SLOTS = 2
+HANDLING_CHECK_WAIT_SECONDS = 15.0
+_handling_slots = asyncio.Semaphore(HANDLING_CHECK_SLOTS)
+HANDLING_FILE_NAME_MAX_CHARS = 120
+_HANDLING_NAME_UNSAFE_RE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
+
+
+class HandlingCheckRequest(BaseModel):
+    """Both files as base64 of their bytes: a .meta is not always UTF-8, and
+    the tuned file must be the upload but for its new values."""
+    handling_b64: str = Field(min_length=1, max_length=UNCAPPED)
+    vehicles_b64: Optional[str] = Field(default=None, max_length=UNCAPPED)
+
+
+class HandlingSlidersIn(BaseModel):
+    acceleration: Literal["less", "same", "more"] = "same"
+    grip: Literal["less", "same", "more"] = "same"
+    braking: Literal["less", "same", "more"] = "same"
+    stiffness: Literal["less", "same", "more"] = "same"
+    ride_height: Literal["less", "same", "more"] = "same"
+
+
+class HandlingTuneRequest(BaseModel):
+    handling_b64: str = Field(min_length=1, max_length=UNCAPPED)   # CAP_HANDLING_META_BYTES, in the route
+    file_name: str = Field(default=handling_meta.HANDLING_FILE, max_length=300)
+    handling_name: str = Field(min_length=1, max_length=200)
+    preset: str = Field(min_length=1, max_length=20)
+    sliders: HandlingSlidersIn = Field(default_factory=HandlingSlidersIn)
+    drivetrain: Literal["keep", "rwd", "awd", "fwd"] = "keep"
+    top_speed: Optional[float] = Field(default=None, gt=0, lt=10_000)
+    top_speed_unit: Literal["kmh", "mph"] = "kmh"
+    note: str = Field(default="", max_length=UNCAPPED)             # CAP_HANDLING_NOTE_CHARS, in the route
+    # The price the button showed.
+    expected_credits: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("note", "file_name", "handling_name")
+    @classmethod
+    def _strip_nul(cls, v):
+        return v.replace("\x00", "")
+
+
+def _handling_refused(status: int, error: str, message: str, **extra):
+    raise HTTPException(status_code=status, detail={"error": error, "message": f"{message} Nothing was charged.",
+                                                    **extra})
+
+
+def _handling_bytes(encoded: str, what: str) -> bytes:
+    """The uploaded file's bytes, or a 400: the page sends plain base64."""
+    try:
+        return base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail={
+            "error": "bad_file", "message": f"The {what} did not arrive whole. Choose the file again."})
+
+
+def _handling_file_name(name: str) -> str:
+    """The upload's own name for the download: its last path part, nothing a
+    file system or a header would trip on."""
+    name = _HANDLING_NAME_UNSAFE_RE.sub("_", (name or "").replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
+    return name[:HANDLING_FILE_NAME_MAX_CHARS] or handling_meta.HANDLING_FILE
+
+
+@app.post("/handling/check", tags=["handling"])
+async def handling_check(req: HandlingCheckRequest, _: None = Depends(limit_handling)):
+    """The Handling Tuner's free checks. Works signed out, calls no model and
+    stores nothing: XML that does not parse (with its line), duplicate or
+    missing handlingName, values that are not numbers or sit outside the range
+    stock cars and bikes use, fTractionCurveMin above fTractionCurveMax, and
+    — with a vehicles.meta — every handlingId that matches no handlingName."""
+    handling = _handling_bytes(req.handling_b64, handling_meta.HANDLING_FILE)
+    vehicles = _handling_bytes(req.vehicles_b64, handling_meta.VEHICLES_FILE) if req.vehicles_b64 else None
+    try:
+        await asyncio.wait_for(_handling_slots.acquire(), HANDLING_CHECK_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail={
+            "error": "busy", "message": "The checker is busy right now — try again in a minute."})
+    try:
+        return await run_in_threadpool(handling_meta.check, handling, vehicles)
+    except handling_meta.HandlingInputError as e:
+        raise HTTPException(status_code=e.status, detail={"error": e.code, "message": str(e)})
+    finally:
+        _handling_slots.release()
+
+
+@app.post("/handling/tune", tags=["handling"])
+async def handling_tune_vehicle(req: HandlingTuneRequest, current_user: User = Depends(require_verified),
+                                db: Session = Depends(get_db),
+                                adm: abuse_guard.Admission = Depends(model_admission)):
+    """Retune one vehicle of the uploaded handling.meta (SSE, like a chat
+    build): HANDLING_CREDITS on Standard, charged only when the tuned file is
+    delivered. The file, the vehicle and the form are checked before anything
+    is held; a model answer that cannot be used is asked for once more and
+    then fails uncharged."""
+    data = _handling_bytes(req.handling_b64, handling_meta.HANDLING_FILE)
+    note = req.note.strip()
+    adm.check_inputs("handling:tune", {"handling_meta": len(data), "handling_note": len(note)})
+    try:
+        request = handling_tune.make_request(req.preset, req.sliders.model_dump(), req.drivetrain, note,
+                                             req.top_speed, req.top_speed_unit)
+    except handling_tune.TuneRequestError as e:
+        _handling_refused(400, e.code, str(e))
+    try:
+        doc = await run_in_threadpool(handling_meta.read, data)
+    except handling_meta.HandlingInputError as e:
+        _handling_refused(e.status, e.code, str(e))
+    if doc.problem is not None:
+        _handling_refused(400, "not_readable", f"{doc.problem['message']} Fix the file first.")
+    wanted = req.handling_name.strip()
+    matches = handling_meta.duplicates(doc, wanted)
+    if not matches:
+        _handling_refused(404, "no_such_vehicle",
+                          f"This handling.meta has no item named {handling_tune.shown_name(wanted)}.")
+    item = matches[0]
+    why_not = handling_meta.why_not_tunable(doc, item)
+    if why_not is not None:
+        _handling_refused(400, "not_tunable", f"{handling_tune.shown_name(item.name)} cannot be tuned. {why_not}")
+    cost = HANDLING_CREDITS
+    if req.expected_credits is not None and req.expected_credits != cost:
+        _handling_refused(409, "price_changed", f"A tune now costs {cost} credit{'s' if cost != 1 else ''}.",
+                          credits=cost)
+    adm.admit("handling:tune", "paid")
+    hold = _reserve_credits(db, current_user, cost, tier=HANDLING_TIER)
+    # As in _chat_fix: anything raised between the hold and the stream must
+    # release the hold by hand.
+    try:
+        file_name = _handling_file_name(req.file_name)
+        input_params = {"handling_name": item.name, "vehicle_class": item.klass, "file_name": file_name,
+                        "bytes": len(data), "items": len(doc.items), **request.as_dict()}
+        run = stream_tune_handling(doc, item, request, file_name=file_name)
+        run_db = _stream_session(db)
+        return _SSEResponse(_sse_response(run, run_db, current_user.id, HANDLING_TYPE, input_params, cost,
+                                          fallback_model=handling_model(), trial=hold, admission=adm))
+    except BaseException:
+        db.rollback()
+        _refund_credits(db, current_user, cost, trial=hold)
+        raise
+
+
+def _handling_row(gen_id: int, created_at: Optional[datetime], params: dict) -> dict:
+    preset = params.get("preset")
+    return {"id": gen_id, "created_at": created_at.isoformat() if created_at else None,
+            "handling_name": params.get("handling_name"), "file_name": params.get("file_name"),
+            "preset": preset, "preset_label": handling_tune.PRESETS.get(preset, (preset,))[0]}
+
+
+@app.get("/handling/tunes", tags=["handling"])
+async def handling_tunes(limit: int = Query(10, ge=1, le=50), current_user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    """The caller's delivered tunes, newest first — a row each, never the files."""
+    rows = (db.query(Generation.id, Generation.created_at, Generation.input_params)
+            .filter(Generation.user_id == current_user.id, Generation.type == HANDLING_TYPE,
+                    Generation.output.isnot(None))
+            .order_by(Generation.created_at.desc(), Generation.id.desc()).limit(limit).all())
+    return [_handling_row(r.id, r.created_at, _json_dict(r.input_params)) for r in rows]
+
+
+@app.get("/handling/tunes/{generation_id}", tags=["handling"])
+async def handling_tune_result(generation_id: int, current_user: User = Depends(get_current_user),
+                               db: Session = Depends(get_db)):
+    """One delivered tune of the caller's, as its done event carried it: the
+    changes, what was held or dropped, and the tuned file. 404 for anyone
+    else's, a failed one or another kind of generation — the same answer."""
+    gen = db.get(Generation, generation_id)
+    if gen is None or gen.user_id != current_user.id or gen.type != HANDLING_TYPE or not gen.output:
+        raise HTTPException(status_code=404, detail="No such tune")
+    return {**_handling_row(gen.id, gen.created_at, _json_dict(gen.input_params)),
+            "credits_charged": gen.credits_charged or 0, "result": _json_dict(gen.output)}
 
 
 # ─── Deploy to Server ──────────────────────────────────────────────────────
@@ -7207,7 +7409,7 @@ def _user_id_query(needle: str) -> Optional[int]:
 
 
 _GENERATION_KINDS = {"convert": "Convert", "chat_plan": "Plan", "script_prompt": "Prompt", "fix": "Fix",
-                     "ui_edit": "UI edit", "ui_redesign": "UI redesign"}
+                     "ui_edit": "UI edit", "ui_redesign": "UI redesign", HANDLING_TYPE: "Handling"}
 
 
 def _generation_title(gen_type: str, params: dict) -> str:
@@ -7216,6 +7418,10 @@ def _generation_title(gen_type: str, params: dict) -> str:
         return f"Convert {src} → {dst}" if src and dst else "Convert"
     if gen_type == "fix":
         return f"Fix: {params.get('source_name') or 'pasted code'}"
+    if gen_type == HANDLING_TYPE:
+        preset = handling_tune.PRESETS.get(params.get("preset"), ("",))[0]
+        name = handling_tune.shown_name(str(params.get("handling_name") or ""))
+        return f"Handling: {name}" + (f" · {preset}" if preset else "")
     if gen_type in ui_versions.UI_GENERATION_TYPES:
         what = "New design" if gen_type == ui_versions.REDESIGN_TYPE else "UI edit"
         return f"{what} of #{params.get('generation_id')}"

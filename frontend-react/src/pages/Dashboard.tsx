@@ -15,6 +15,7 @@ import FilesCard from '../components/chat/FilesCard';
 import type { UiView } from '../components/chat/DesignMode';
 import FixCard from '../components/chat/FixCard';
 import { downloadFile, formatContent, formatShortDate, fwClass, safeFilename } from '../lib/format';
+import { HANDLING_PATH } from '../lib/handling';
 import { fetchAllPages } from '../lib/history';
 import { notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import type { GenerationFeedback } from '../lib/feedback';
@@ -24,11 +25,11 @@ import type { Generation } from '../types';
 const TYPE_ICONS: Record<string, ReactNode> = {
   lore: <Icon name="flag" />, mission: <Icon name="target" />, npc: <Icon name="user" />, business: <Icon name="building" />,
   script: <Icon name="code" />, convert: <Icon name="convert" />, fix: <Icon name="wrench" />, from_prompt: <Icon name="sparkles" />,
-  script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />,
+  script_prompt: <Icon name="lightbulb" />, chat_plan: <Icon name="lightbulb" />, handling: <Icon name="sliders" />,
 };
 const TYPE_LABELS: Record<string, string> = {
   lore: 'Gang lore', mission: 'Mission', npc: 'NPC', business: 'Business', script: 'Script', convert: 'Conversion', fix: 'Fix',
-  from_prompt: 'AI generated', script_prompt: 'Script prompt', chat_plan: 'Plan',
+  from_prompt: 'AI generated', script_prompt: 'Script prompt', chat_plan: 'Plan', handling: 'Handling tune',
 };
 // Older generations load a page at a time ("Show more").
 const HISTORY_PAGE = 20;
@@ -269,36 +270,52 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   const label = TYPE_LABELS[gen.type] || gen.type;
   const framework: string | undefined = out?.to_framework || out?.framework || gen.input_params?.framework;
   const conversationId = gen.input_params?.conversation_id;
+  // A handling tune opens where it was made: the tuner shows its changes and
+  // has its file (the list carries neither the file nor a files card).
+  const tuneLink = gen.type === 'handling' && !failed ? `${HANDLING_PATH}?tune=${gen.id}` : null;
+  const summary = (
+    <>
+      <span className="block truncate text-sm font-semibold text-ink">{title}</span>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+        <span>{label}</span>
+        {framework && <span className={`fw-badge ${fwClass(framework)} !text-[0.62rem]`}>{framework}</span>}
+        <span className="mono">#{gen.id}</span>
+        <span>{formatShortDate(gen.created_at)}</span>
+      </span>
+    </>
+  );
 
   return (
     <li className={`flex items-center gap-3 px-4 sm:px-5 py-3.5 ${failed ? 'opacity-60' : ''}`}>
       <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-lg text-accent">
         {icon}
       </span>
-      <button
-        type="button"
-        disabled={failed}
-        onClick={onOpen}
-        className="min-w-0 flex-1 text-left disabled:cursor-default"
-      >
-        <span className="block truncate text-sm font-semibold text-ink">{title}</span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
-          <span>{label}</span>
-          {framework && <span className={`fw-badge ${fwClass(framework)} !text-[0.62rem]`}>{framework}</span>}
-          <span className="mono">#{gen.id}</span>
-          <span>{formatShortDate(gen.created_at)}</span>
-        </span>
-      </button>
+      {tuneLink ? (
+        <Link to={tuneLink} className="min-w-0 flex-1 text-left">{summary}</Link>
+      ) : (
+        <button
+          type="button"
+          disabled={failed}
+          onClick={onOpen}
+          className="min-w-0 flex-1 text-left disabled:cursor-default"
+        >
+          {summary}
+        </button>
+      )}
       {typeof conversationId === 'number' && (
         <Link to={`/scriptforge?c=${conversationId}`} className="btn-ghost hidden sm:inline-flex" title="Open the chat this came from">
           Open chat
         </Link>
       )}
-      {!failed && (
+      {!failed && (tuneLink ? (
+        <Link to={tuneLink} className="icon-btn" aria-label={`Open ${title} in the Handling Tuner`}>
+          <span aria-hidden="true">›</span>
+        </Link>
+      ) : (
         <button type="button" onClick={onOpen} className="icon-btn" aria-label={`Open ${title}`}>
           <span aria-hidden="true">›</span>
         </button>
-      )}
+      ))}
     </li>
   );
 }

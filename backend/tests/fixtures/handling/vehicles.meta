@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CVehicleModelInfo__InitDataList>
+  <residentTxd>vehshare</residentTxd>
+  <residentAnims />
+  <InitDatas>
+    <Item>
+      <modelName>packcoupe</modelName>
+      <txdName>packcoupe</txdName>
+      <handlingId>PACKCOUPE</handlingId>
+      <gameName>PACKCOUPE</gameName>
+      <vehicleMakeName>PACK</vehicleMakeName>
+    </Item>
+    <Item>
+      <modelName>packvan</modelName>
+      <txdName>packvan</txdName>
+      <handlingId>PACKVAN</handlingId>
+      <gameName>PACKVAN</gameName>
+      <vehicleMakeName>PACK</vehicleMakeName>
+    </Item>
+    <Item>
+      <modelName>packtaxi</modelName>
+      <txdName>packtaxi</txdName>
+      <handlingId>SULTAN</handlingId>
+      <gameName>PACKTAXI</gameName>
+      <vehicleMakeName>PACK</vehicleMakeName>
+    </Item>
+    <Item>
+      <modelName>packbike</modelName>
+      <txdName>packbike</txdName>
+      <handlingId>packbike</handlingId>
+      <gameName>PACKBIKE</gameName>
+      <vehicleMakeName>PACK</vehicleMakeName>
+    </Item>
+  </InitDatas>
+  <txdRelationships>
+    <Item>
+      <parent>vehicles_poltax_interior</parent>
+      <child>packtaxi</child>
+    </Item>
+  </txdRelationships>
+</CVehicleModelInfo__InitDataList>

@@ -33,6 +33,8 @@ import admin_metrics
 import build_size
 import fix_edits
 import fix_input
+import handling_meta
+import handling_tune
 import nui_preview
 import verify_pipeline
 from zip_extract import resource_root_prefix
@@ -41,6 +43,7 @@ from model_tiers import (
     model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model, tier_for_model,
     fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
     ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
+    HANDLING_MAX_TOKENS, handling_cost_limit_usd, handling_model, handling_retry_max_tokens,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -1184,10 +1187,13 @@ def _raise_if_refused(resp, model: str) -> None:
 
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
-                           system: "Optional[list[dict]]" = None) -> tuple[str, bool, dict]:
+                           system: "Optional[list[dict]]" = None,
+                           output_format: Optional[dict] = None) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
     budget; the correction retry passes what the first call left. `system`
-    replaces the build prompt (Fix my script has its own)."""
+    replaces the build prompt (Fix my script has its own). `output_format` is
+    a JSON schema the answer must match (output_config.format — the Handling
+    Tuner's); without one the request is what it always was."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model)
@@ -1207,6 +1213,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # budget as the code.
     if effort:
         kwargs["output_config"] = {"effort": effort}
+    if output_format is not None:
+        kwargs["output_config"] = {**kwargs.get("output_config", {}), "format": output_format}
     # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
     # effort level (Standard, Pro): a non-streaming call whose expected runtime
     # tops 10 min makes the SDK raise ValueError, and a single blocking HTTP
@@ -2300,6 +2308,149 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
     result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
                                other_files, error_text, source_name, system, name_prefix)
     yield "done", result
+
+
+# ─── Handling Tuner (2026-11-26) ──────────────────────────────────────────────
+#
+# One vehicle of the owner's handling.meta, retuned from a form. The model
+# never writes the file: it gets that item's values, the request and a field
+# table (handling_tune.build_message, system_text) and answers with a JSON list
+# of changes. handling_tune.plan drops what is not a field of the table, holds
+# every value to its range and carries out the form's drivetrain;
+# handling_meta.apply writes what is left into the value="" attributes of that
+# one item and verify proves the rest of the file did not move. ONE retry, for
+# an answer that is not the JSON asked for, within the tune's own cost cap
+# (model_tiers.HANDLING_COST_CAP_EUR). Not delivered (UnusableOutputError,
+# never charged): an answer that is still unusable, one with nothing to
+# change, a file that fails its own check.
+
+_HANDLING_JSON_AGAIN = ('Answer again with the JSON object and nothing else: {"changes": [{"field", "old", "new", '
+                        '"reason"}], "notes": []}, every field a name from the table.')
+
+# The answer's shape is asked for twice: in the prompt, and as a JSON schema the
+# API holds the answer to (output_config.format). The prompt alone is enough —
+# parse_answer reads the object, and an answer that is not one gets the retry —
+# so an API that refuses the schema (a 400: nothing ran, nothing was billed)
+# gets the same request without it, this once and for the rest of the process.
+_handling_schema_refused = False
+
+
+async def _handling_call(messages: list, model: str, max_tokens: int, system: "list[dict]"):
+    """One call of the tuner: (raw, truncated, usage), as _claude_complete."""
+    global _handling_schema_refused
+    if not _handling_schema_refused:
+        output_format = {"type": "json_schema", "schema": handling_tune.answer_schema()}
+        try:
+            return await _claude_complete(messages, model=model, max_tokens=max_tokens, system=system,
+                                          output_format=output_format)
+        except Exception as e:
+            if getattr(e, "status_code", None) != 400:
+                raise
+            _handling_schema_refused = True
+            logger.error("handling tune: the API refused the request with its JSON schema (%s); the tuner sends "
+                         "it without the schema from now on", e)
+    return await _claude_complete(messages, model=model, max_tokens=max_tokens, system=system)
+
+
+class _HandlingAttempt:
+    """One answer of the tuner, read and held to the table. `problem` is why
+    it cannot be used as it is, in the correction turn's words."""
+
+    def __init__(self, raw: str, plan: "Optional[handling_tune.Plan]" = None, problem: Optional[str] = None):
+        self.raw, self.plan, self.problem = raw, plan, problem
+
+
+def _judge_handling(raw: str, truncated: bool, item: "handling_meta.Item",
+                    request: "handling_tune.TuneRequest") -> _HandlingAttempt:
+    try:
+        changes, notes = handling_tune.parse_answer(raw)
+    except handling_tune.AnswerError as e:
+        cut = " (it was cut off at the output limit)" if truncated else ""
+        return _HandlingAttempt(raw, problem=f"your answer could not be read: {e}{cut}")
+    plan = handling_tune.plan(item, changes, notes, request)
+    if not plan.changes and plan.mistakes:
+        why = "; ".join(f"{d['field']}: {d['why']}" for d in plan.dropped[:6])
+        return _HandlingAttempt(raw, plan, problem=f"none of its changes could be used ({why})")
+    return _HandlingAttempt(raw, plan)
+
+
+async def stream_tune_handling(doc: "handling_meta.Document", item: "handling_meta.Item",
+                               request: "handling_tune.TuneRequest", *,
+                               file_name: str = handling_meta.HANDLING_FILE):
+    """A handling tune for SSE: ('committed', None) once the model's first
+    answer is in, then ('done', result). `doc` is the owner's handling.meta as
+    handling_meta.read() returned it and `item` the vehicle picked in it. The
+    result holds the tuned file (base64: its bytes are the original's, but for
+    the new values), every change with its old and new value and its reason,
+    every value held to its range or to the form (`adjusted`) and every change
+    that was not used (`dropped`). Raises UnusableOutputError when there is
+    nothing to deliver (never charged)."""
+    model = handling_model()
+    system = _cached_system(handling_tune.system_text())
+    messages = [{"role": "user", "content": handling_tune.build_message(item, request)}]
+    raw, truncated, usage = await _handling_call(messages, model, HANDLING_MAX_TOKENS, system)
+    yield "committed", None
+    total_usage = dict(usage or {})
+    attempt = _judge_handling(raw, truncated, item, request)
+    retried = False
+    if attempt.problem is not None:
+        limit = handling_cost_limit_usd(admin_metrics.USD_TO_EUR)
+        budget = handling_retry_max_tokens(limit, usage_cost_usd(model, total_usage), usage)
+        if budget is None:
+            logger.warning("handling tune needs a second answer but the retry would not fit the budget or the "
+                           "cost cap: %s", attempt.problem)
+        else:
+            logger.warning("handling tune: %s (retrying once, max_tokens=%s)", attempt.problem, budget)
+            retry_messages = messages + [
+                {"role": "assistant", "content": raw or "(nothing)"},
+                {"role": "user", "content": f"That could not be used: {attempt.problem}. {_HANDLING_JSON_AGAIN}"}]
+            try:
+                retry_raw, retry_truncated, retry_usage = await _handling_call(retry_messages, model, budget, system)
+            except UnusableOutputError as e:   # the retry was refused: what both calls cost goes on record
+                raise UnusableOutputError(str(e), usage=_add_usage(total_usage, e.usage or {}), model=model,
+                                          category=e.category)
+            except Exception:
+                logger.exception("handling tune retry failed; the first answer stands")
+            else:
+                _add_usage(total_usage, retry_usage)
+                attempt = _judge_handling(retry_raw, retry_truncated, item, request)
+                retried = True
+    if attempt.problem is not None:
+        raise UnusableOutputError(f"the AI's answer could not be used — {attempt.problem}",
+                                  usage=total_usage, model=model, category="handling_answer")
+    plan = attempt.plan
+    if not plan.changes:
+        said = " ".join(plan.notes[:2])
+        raise UnusableOutputError("the AI found nothing to change for this request" + (f" ({said})" if said else ""),
+                                  usage=total_usage, model=model, category="handling_no_change")
+    new_raw = {c.field: c.new_raw for c in plan.changes}
+    try:
+        data = doc.encode(handling_meta.apply(doc, item, new_raw))
+        await asyncio.to_thread(handling_meta.verify, doc, item, new_raw, data)
+    except handling_meta.HandlingEditError:
+        logger.exception("handling tune: the edited file failed its own check")
+        raise UnusableOutputError("the tuned file did not pass our own check, so it was not delivered",
+                                  usage=total_usage, model=model, category="handling_apply")
+    yield "done", {
+        "kind":          "handling",
+        "title":         handling_tune.title(item, request),
+        "handling_name": item.name,
+        "vehicle_class": item.klass,
+        "file_name":     file_name,
+        "request":       request.as_dict(),
+        "changes":       [{"field": c.field, "label": handling_meta.FIELD_BY_KEY[c.field].label, "old": c.old_raw,
+                           "new": c.new_raw, "reason": c.reason} for c in plan.changes],
+        "adjusted":      plan.adjusted,
+        "dropped":       plan.dropped,
+        "notes":         plan.notes,
+        "top_speed":     handling_tune.top_speed(item, plan, request),
+        "file_b64":      base64.b64encode(data).decode("ascii"),
+        "bytes":         len(data),
+        "retried":       retried,
+        "raw":           attempt.raw,
+        "model":         model,
+        "usage":         total_usage,
+    }
 
 
 # ─── UI Preview: element edits and new designs (2026-10-26) ───────────────────

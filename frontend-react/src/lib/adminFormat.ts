@@ -84,6 +84,7 @@ export const GENERATION_KIND_FILTERS: { value: string; label: string }[] = [
   { value: 'script', label: 'Builds and updates' },
   { value: 'convert', label: 'Conversions' },
   { value: 'fix', label: 'Fixes' },
+  { value: 'handling', label: 'Handling tunes' },
   { value: 'chat_plan', label: 'Free plans' },
 ];
 

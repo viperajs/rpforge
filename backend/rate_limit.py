@@ -120,6 +120,11 @@ lead_link_limiter = RateLimiter(_int_env("RL_LEAD_LINK_MAX", 30), _int_env("RL_L
 # to key on, so per IP. 30 an hour is many more than one person checking a
 # resource a few times; the message says when the next one is free.
 checker_limiter = RateLimiter(_int_env("RL_CHECKER_MAX", 30), _int_env("RL_CHECKER_WINDOW", 3600), "checker")
+# The Handling Tuner's free checks (POST /handling/check): the Script Checker's
+# rule, a bucket of its own. The page runs one check per file picked, so 30 an
+# hour is a long session. The paid tune is behind the account's own limits
+# (require_verified and the abuse guard).
+handling_limiter = RateLimiter(_int_env("RL_HANDLING_MAX", 30), _int_env("RL_HANDLING_WINDOW", 3600), "handling")
 
 
 def ip_key(request) -> str:
@@ -195,9 +200,7 @@ def limit_lead_links(request: Request) -> None:
         _deny(retry, "email links")
 
 
-def limit_checker(request: Request) -> None:
-    """Looked up on the module at call time, so a test can swap the limiter."""
-    limiter = sys.modules[__name__].checker_limiter
+def _limit_checks(limiter: RateLimiter, request: Request) -> None:
     ok, retry = limiter.check(ip_key(request))
     if not ok:
         minutes = max(1, -(-retry // 60))
@@ -208,6 +211,16 @@ def limit_checker(request: Request) -> None:
                                 f"Try again in {minutes} minute{'s' if minutes != 1 else ''}.")},
             headers={"Retry-After": str(retry)},
         )
+
+
+def limit_checker(request: Request) -> None:
+    """Looked up on the module at call time, so a test can swap the limiter."""
+    _limit_checks(sys.modules[__name__].checker_limiter, request)
+
+
+def limit_handling(request: Request) -> None:
+    """The Handling Tuner's free checks, per IP (swappable like limit_checker)."""
+    _limit_checks(sys.modules[__name__].handling_limiter, request)
 
 
 def limit_admin_2fa(request: Request) -> None:

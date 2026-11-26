@@ -52,11 +52,21 @@ edit with a SEARCH that matches nothing: retried once, then refused uncharged.
 FAKE_UI_SECONDS stretches a job's model call and FAKE_CHECK_SECONDS the checks
 after it, either side of the commit point.
 
+Handling Tuner (/fivem-handling-tuner): the free checks are the real ones (they
+call no model). A tune runs the real tuner — the request, the plan, the edit of
+the file, its check, the charge — on ModelStandIn, which raises drive and brake
+force a tenth, adds steering lock and lowers the centre of mass. FAKE_HANDLING=bad
+answers with no JSON (asked once more, then refunded), =none with no changes
+(the "nothing to change" refusal), =wild with a value far outside its range,
+sliding grip above peak grip and a flags field (the page's "held to its range"
+and "not used" lists). FAKE_HANDLING_SECONDS stretches the model call.
+
 Creates/refreshes the account chat-demo@rpforge.local / ChatDemo!2026 (verified,
 100 credits) in the configured DATABASE_URL (local SQLite by default — refuses
 to run against Postgres so it can never touch production).
 """
 import asyncio
+import json
 import os
 import re
 import sys
@@ -187,6 +197,7 @@ def _resource_files(path: str) -> "list[tuple[str, str]]":
 BUILD_SECONDS = float(os.getenv("FAKE_BUILD_SECONDS", "0"))
 CHECK_SECONDS = float(os.getenv("FAKE_CHECK_SECONDS", "0"))
 UI_SECONDS = float(os.getenv("FAKE_UI_SECONDS", "0"))
+HANDLING_SECONDS = float(os.getenv("FAKE_HANDLING_SECONDS", "0"))
 
 if os.getenv("FAKE_VARIANT") == "insecure":
     FILES[2] = ("server.lua", "local QBCore = exports['qb-core']:GetCoreObject()\n\n"
@@ -385,18 +396,53 @@ def _ui_restyle_answer(request: str) -> str:
     return "WHAT I CHANGED\n- nothing: the page has no stylesheet\n"
 
 
+def _handling_answer(request: str) -> str:
+    """A stand-in tune, read off the request's "Current values": a tenth more
+    drive force and brake force, more steering lock and a lower centre of
+    mass. FAKE_HANDLING=bad answers with no JSON (the one retry, then the
+    refund), =none with no changes (the "nothing to change" refusal), =wild
+    with a value far outside its range, sliding grip above peak grip and a
+    field the tuner never edits (the page's "held to" and "not used" lists)."""
+    mode = os.getenv("FAKE_HANDLING")
+    if mode == "bad":
+        return "The stand-in model has no opinion on this car."
+    if mode == "none":
+        return json.dumps({"changes": [], "notes": ["Stand-in answer: nothing to change."]})
+    values = {key: float(value) for key, value in re.findall(r"^([A-Za-z][\w.]*) = (-?[\d.]+)$", request, re.MULTILINE)}
+    changes = []
+
+    def change(key, new, reason):
+        if key in values:
+            changes.append({"field": key, "old": values[key], "new": round(new, 4), "reason": reason})
+
+    change("fInitialDriveForce", values.get("fInitialDriveForce", 0) * 1.1, "More pull out of slow corners.")
+    change("fBrakeForce", values.get("fBrakeForce", 0) * 1.1, "Shorter stops to match the extra power.")
+    change("fSteeringLock", values.get("fSteeringLock", 0) + 2, "Turns in a little tighter.")
+    change("vecCentreOfMassOffset.z", values.get("vecCentreOfMassOffset.z", 0) - 0.03, "Less body roll in corners.")
+    target = re.search(r"fInitialDriveMaxFlatVel near ([\d.]+)", request)
+    if target:
+        change("fInitialDriveMaxFlatVel", float(target.group(1)), "Geared for the top speed asked for, approx.")
+    if mode == "wild":
+        change("fHandBrakeForce", 40, "A very strong handbrake.")
+        change("fTractionCurveMin", values.get("fTractionCurveMax", 2) + 0.5, "Forgiving once it slides.")
+        changes.append({"field": "strHandlingFlags", "old": 0, "new": 20000, "reason": "Flags."})
+    return json.dumps({"changes": changes, "notes": ["Stand-in answer: no model was called."]})
+
+
 _ANSWERS = {
     "# RP Forge script fixer": _fix_answer,
     "You edit the NUI page of a FiveM resource": _ui_edit_answer,
     "You redesign the NUI page of a FiveM resource": _ui_redesign_answer,
     "You restyle the NUI page of a FiveM resource": _ui_restyle_answer,
+    "You tune one vehicle of a GTA V / FiveM handling.meta file": _handling_answer,
 }
 
 
 class ModelStandIn:
-    """The Anthropic client as the fixer and the UI Preview use it. It answers
-    a fix request, an element edit and a new design, and nothing else, so no
-    other call in this process can reach a model."""
+    """The Anthropic client as the fixer, the UI Preview and the Handling
+    Tuner use it. It answers a fix request, an element edit, a new design and
+    a handling tune, and nothing else, so no other call in this process can
+    reach a model."""
 
     def __init__(self):
         class Messages:
@@ -404,7 +450,8 @@ class ModelStandIn:
                 system = "".join(block["text"] for block in kwargs.get("system") or [])
                 answer_for = next((fn for start, fn in _ANSWERS.items() if system.startswith(start)), None)
                 if answer_for is None:
-                    raise RuntimeError("only Fix my script and the UI Preview have a model stand-in on this server")
+                    raise RuntimeError("only Fix my script, the UI Preview and the Handling Tuner have a model "
+                                       "stand-in on this server")
                 request = kwargs["messages"][0]["content"]
                 answer = answer_for(request)
                 return FakeMessageStream(answer.splitlines(keepends=True),
@@ -458,9 +505,20 @@ async def fake_ui_restyle(files, note, framework, *, title=""):
         yield event
 
 
+async def fake_tune_handling(doc, item, request, *, file_name="handling.meta"):
+    """The real tuner — its prompt, the plan, the edit, the check, the charge
+    — on ModelStandIn. FAKE_HANDLING_SECONDS stretches the model call (leaving
+    then cancels the tune, uncharged)."""
+    ai_generator.model_stand_in.set(ModelStandIn())
+    await asyncio.sleep(HANDLING_SECONDS)
+    async for event in ai_generator.stream_tune_handling(doc, item, request, file_name=file_name):
+        yield event
+
+
 def fakes():
     """main's model streams → their stand-ins (what __main__ installs)."""
     return {
+        "stream_tune_handling": fake_tune_handling,
         "stream_ui_edit": fake_ui_edit,
         "stream_ui_redesign": fake_ui_redesign,
         "stream_ui_restyle": fake_ui_restyle,

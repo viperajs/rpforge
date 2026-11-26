@@ -28,8 +28,9 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from model_tiers import (FIX_TIERS, PRICING, TIERS, UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets,
-                         tier_for_model, ui_max_tokens, usage_cost_usd)
+from model_tiers import (FIX_TIERS, HANDLING_COST_CAP_EUR, HANDLING_CREDITS, HANDLING_MAX_TOKENS, PRICING, TIERS,
+                         UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets, handling_model, tier_for_model,
+                         ui_max_tokens, usage_cost_usd)
 from pricing import COST_FLOOR_PER_CREDIT, STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
 
 HEARTBEAT_INTERVAL = 30
@@ -328,26 +329,32 @@ PROMPT_TYPE = "script_prompt"
 UI_EDIT_TYPE = "ui_edit"
 UI_REDESIGN_TYPE = "ui_redesign"
 UI_TYPES = (UI_EDIT_TYPE, UI_REDESIGN_TYPE)
+# The Handling Tuner (2026-11-26): one vehicle of a handling.meta retuned — a
+# paid run of its own kind, never a build ("Handling · Standard").
+HANDLING_TYPE = "handling"
 
 
 def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan") -> str:
     """Which cost row a generation belongs to: 'plan' (free planner calls),
-    'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'ui_edit' /
-    'ui_redesign' (the UI Preview), 'screenshot' (a build or update sent with
-    screenshots) or 'build' (everything else: builds, updates, converts)."""
+    'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'handling' (the
+    Handling Tuner), 'ui_edit' / 'ui_redesign' (the UI Preview), 'screenshot'
+    (a build or update sent with screenshots) or 'build' (everything else:
+    builds, updates, converts)."""
     if gen_type == plan_type:
         return "plan"
     if gen_type == PROMPT_TYPE:
         return "prompt"
     if gen_type == FIX_TYPE:
         return "fix"
+    if gen_type == HANDLING_TYPE:
+        return "handling"
     if gen_type in UI_TYPES:
         return gen_type
     return "screenshot" if (image_count or 0) > 0 else "build"
 
 
 _KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds", "prompt": "Prompt Builder (legacy)",
-                UI_EDIT_TYPE: "UI edits", UI_REDESIGN_TYPE: "UI redesigns"}
+                "handling": "Handling", UI_EDIT_TYPE: "UI edits", UI_REDESIGN_TYPE: "UI redesigns"}
 
 
 class PurchaseFact(NamedTuple):
@@ -377,6 +384,10 @@ FIX_COST_ALERT = {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"}
 # edit as if it were charged one credit (the generation it edits pays for it).
 UI_COST_ALERT = {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"}
 _UI_JOBS = {UI_EDIT_TYPE: ("edit", [0, UI_EDIT_CREDITS]), UI_REDESIGN_TYPE: ("redesign", [UI_REDESIGN_CREDITS])}
+# Handling Tuner rows: red past the tune's own per-request cap
+# (model_tiers.HANDLING_COST_CAP_EUR, half the floor a credit nets) — a tune
+# that cost more than that got past its guard.
+HANDLING_COST_ALERT = {"limit_eur": HANDLING_COST_CAP_EUR, "basis": "per_generation"}
 
 FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
 _FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
@@ -405,6 +416,12 @@ def fix_output_ceiling_usd(tier: str) -> float:
     its retry) at the model's output price. No plan call precedes a fix."""
     price = PRICING.get(TIERS[tier]["model"], {}).get("output", 0.0)
     return FIX_TIERS[tier]["max_tokens"] * price / 1_000_000
+
+
+def handling_output_ceiling_usd() -> float:
+    """The most one handling tune can cost in output tokens: its budget
+    (shared with its retry) at its model's output price."""
+    return HANDLING_MAX_TOKENS * PRICING.get(handling_model(), {}).get("output", 0.0) / 1_000_000
 
 
 def ui_output_ceiling_usd(gen_type: str) -> float:
@@ -494,7 +511,7 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
         rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], cfg["credits"],
                               _credits_label([cfg["credits"]]), runs, cost, attributed, COST_ALERTS.get(key),
                               output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
-    for kind in ("fix", "screenshot", *UI_TYPES):
+    for kind in ("fix", "screenshot", "handling", *UI_TYPES):
         for key, cfg in TIERS.items():
             runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
             if not runs:
@@ -503,6 +520,10 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
                 prices = [b["credits"] for b in fix_brackets(key)] or [cfg["credits"]]
                 alert = FIX_COST_ALERT
                 ceiling = fix_output_ceiling_usd(key) if key in FIX_TIERS else None
+            elif kind == "handling":
+                prices = [HANDLING_CREDITS]
+                alert = HANDLING_COST_ALERT
+                ceiling = handling_output_ceiling_usd()
             elif kind in UI_TYPES:
                 prices = _UI_JOBS[kind][1]
                 alert = UI_COST_ALERT
