@@ -22,9 +22,16 @@ one compiled whatever a look-alike of cfx.re sent, the other was a
 holding an XOR-ed `eval` of a downloaded script. The checker called both
 clean.
 
+Since 2026-11-26 the forms that spread a name over several places — a local
+alias of string.char or load, pieces held in locals, a reversed string, base64
+handed to a decoder, an XOR-ed table of numbers, a constant array of escaped
+strings, a module name joined from pieces — are folded back by const_fold, and
+an HTML page's inline scripts are read like JavaScript files: the owner's test
+resources had shown the checker catching only what was written out on one line.
+
 Pure and linear in the size of the files: nothing is run, and only short
 literals are decoded. No tree-sitter: the JavaScript side works on source
-text with comments and strings blanked.
+text with comments and strings blanked, and on const_fold's tokens.
 """
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ import re
 from typing import Iterable, Optional
 from urllib.parse import urlsplit
 
+import const_fold
 import lua_ast
 import manifest_scan
 from lua_ast import walk
@@ -68,24 +76,51 @@ def _where(host: Optional[str]) -> str:
     return f"from {host} " if host else ""
 
 
-def lua_remote_code(name: str, content: str, ast) -> "list[dict]":
+# The text that a request names, written out or folded (const_fold), when it
+# could be an address: what the finding says the code downloads from.
+def _request_host(call, constants: "Optional[const_fold.LuaConstants]") -> Optional[str]:
+    if not call.args:
+        return None
+    first = call.args[0]
+    if first.kind == "String":
+        return _host(first.value)
+    value = constants.value(first) if constants is not None else None
+    return _host(value.text) if isinstance(value, const_fold.Str) else None
+
+
+def _reaches(call, names: "tuple[str, ...]", constants: "Optional[const_fold.LuaConstants]") -> bool:
+    """`name(...)` written out, or through anything const_fold resolves to it:
+    `local L = load`, `_G[string.char(108, 111, 97, 100)]`, rawget(_G, 'lo' .. 'ad')."""
+    if _plain_call(call, names):
+        return True
+    return call.kind == "Call" and constants is not None and constants.callee(call) in names
+
+
+def lua_remote_code(name: str, content: str, ast, constants: "Optional[const_fold.LuaConstants]" = None) -> "list[dict]":
     """[{file, line, message}] for every request in a parsed Lua file whose
-    response is compiled."""
-    if ast is None or "PerformHttpRequest" not in content:
+    response is compiled. `constants` (const_fold) also finds the request and
+    the compile when they are reached through a name that holds them."""
+    if ast is None:
         return []
+    if "PerformHttpRequest" not in content and (
+            constants is None or not (constants.spells("PerformHttpRequest") or constants.spells("PerformHttpRequestAwait"))):
+        return []           # a request needs the name, written out or hidden where const_fold reads it back
+    if constants is None:
+        constants = const_fold.LuaConstants(ast)
     functions = lua_ast.module_functions(ast)
     requests: "list" = []                         # PerformHttpRequest(...) calls
     loads: "list" = []                            # load(name) / loadstring(name)
     awaited: "dict[str, Optional[str]]" = {}      # local holding a response -> host
     for n in walk(ast):
-        if n.kind == "Local" and n.values and _plain_call(n.values[0], ("PerformHttpRequestAwait",)):
-            call = n.values[0]
-            host = _host(call.args[0].value) if call.args and call.args[0].kind == "String" else None
+        if n.kind == "Local" and n.values and _reaches(n.values[0], ("PerformHttpRequestAwait",), constants):
+            host = _request_host(n.values[0], constants)
             for local in n.names:
                 awaited[local] = host
-        elif _plain_call(n, ("PerformHttpRequest",)):
+        elif n.kind != "Call":
+            continue
+        elif _reaches(n, ("PerformHttpRequest",), constants):
             requests.append(n)
-        elif _plain_call(n, _LUA_LOADERS) and n.args and n.args[0].kind == "Name":
+        elif n.args and n.args[0].kind == "Name" and _reaches(n, _LUA_LOADERS, constants):
             loads.append(n)
     hits: "list[tuple[int, str]]" = []
     compiles: "dict[int, bool]" = {}              # id(callback) -> it compiles something that is not a constant
@@ -95,10 +130,10 @@ def lua_remote_code(name: str, content: str, ast) -> "list[dict]":
             if fn is None:
                 continue
             if id(fn) not in compiles:
-                compiles[id(fn)] = any(_plain_call(c, _LUA_LOADERS) and c.args and c.args[0].kind != "String"
-                                       for c in walk(fn))
+                compiles[id(fn)] = any(c.kind == "Call" and c.args and c.args[0].kind != "String"
+                                       and _reaches(c, _LUA_LOADERS, constants) for c in walk(fn))
             if compiles[id(fn)]:
-                host = _host(n.args[0].value) if n.args[0].kind == "String" else None
+                host = _request_host(n, constants)
                 hits.append((n.line, f"The text PerformHttpRequest downloads {_where(host)}is compiled with load() "
                                      "and run: whoever controls that address runs their own code on this server."))
                 break
@@ -134,7 +169,56 @@ def _named(what: str) -> str:
     return what if what == "a web address" else f"{what!r}"
 
 
-def lua_hidden_loader(name: str, content: str) -> "list[dict]":
+def _hidden_message(found: "list[tuple[str, str]]") -> str:
+    """One finding's sentence for the (what, how) pairs found on one line."""
+    whats: "list[str]" = []
+    for what, _ in found:
+        if what not in whats:
+            whats.append(what)
+    hows = {how for _, how in found}
+    names = " and ".join(_named(w) for w in whats[:3])
+    if len(whats) == 1:
+        return f"{names} is {found[0][1]}, which hides it from a search of the code; working code has no reason to."
+    if len(hows) == 1:
+        return f"{names} are {found[0][1]}, which hides them from a search of the code; working code has no reason to."
+    each = "; ".join(f"{_named(w)} is {h}" for w, h in dict(found).items())
+    return f"{each}. That hides them from a search of the code; working code has no reason to."
+
+
+_UNPARSED = object()
+
+
+def lua_hidden_loader(name: str, content: str, ast=_UNPARSED,
+                      constants: "Optional[const_fold.LuaConstants]" = None) -> "list[dict]":
+    """[{file, line, message}] for a loader's name or a web address a Lua file
+    hides: escape codes, string.char of numbers and _G['lo' .. 'ad'] read off
+    the tokens, and every form const_fold folds (aliases, pieces held in
+    locals, reversed text, base64 at a decoder, XOR tables) off the parsed
+    file — `ast` (None: it does not parse; left out: parsed here) and
+    `constants` (made here when not given). One finding a line, the tokens'
+    first."""
+    out = _lua_hidden_tokens(name, content)
+    if constants is None:
+        if ast is _UNPARSED:
+            try:
+                ast = lua_ast.parse(content)
+            except (lua_ast.LuaSyntaxError, RecursionError):
+                ast = None
+        constants = const_fold.LuaConstants(ast) if ast is not None else None
+    if constants is not None:
+        seen = {f["line"] for f in out}
+        by_line: "dict[int, list[tuple[str, str]]]" = {}
+        for line, what, how in sorted(constants.hidden()):
+            if line not in seen:
+                by_line.setdefault(line, []).append((what, how))
+        for line, found in sorted(by_line.items()):
+            if len(out) >= MAX_FINDINGS_PER_FILE:
+                break
+            out.append({"file": name, "line": line, "message": _hidden_message(found)})
+    return sorted(out, key=lambda f: f["line"])
+
+
+def _lua_hidden_tokens(name: str, content: str) -> "list[dict]":
     if _LUA_HIDING.search(content) is None:
         return []
     try:
@@ -213,9 +297,17 @@ def js_blank(src: str) -> str:
     """`src` with every comment and the inside of every string replaced by
     spaces: same length, same line breaks, the quotes kept. One pass — an
     opener with no closer is read once (a comment to the end of the file, a
-    quote as a lone character)."""
+    quote as a lone character).
+
+    A quote that does not close before its line ends is followed on that line
+    only by quotes of its kind that do not close either: each one is escaped
+    in the scan that failed, so a scan from it is the end of that one. Those
+    are kept as lone characters without being scanned again — a line of
+    `"\\"\\"\\"…` had been scanned once from each quote, a megabyte of it for
+    many minutes (2026-11-26)."""
     out: "list[str]" = []
     pos = 0
+    unclosed: "dict[str, int]" = {}         # quote -> where its kind is known not to close
     while True:
         m = _JS_OPENER.search(src, pos)
         if m is None:
@@ -233,14 +325,62 @@ def js_blank(src: str) -> str:
             end = len(src) if end == -1 else end + 2
             out.append(_spaces(src[start:end]))
         else:
-            closed = _JS_CLOSERS[opener].match(src, start)
+            closed = None if start < unclosed.get(opener, -1) else _JS_CLOSERS[opener].match(src, start)
             if closed is None:
+                if start >= unclosed.get(opener, -1):
+                    line_end = src.find("\n", start) if opener != "`" else -1
+                    unclosed[opener] = len(src) if line_end == -1 else line_end
                 out.append(opener)
                 end = start + 1
             else:
                 end = closed.end()
                 out.append(opener + _spaces(src[start + 1:end - 1]) + opener)
         pos = end
+    return "".join(out)
+
+
+# ─── HTML: the page's own scripts ────────────────────────────────────────────
+
+_SCRIPT_TYPE = re.compile(r"""(?<![\w-])type\s*=\s*['"]?\s*([^'"\s>]*)""", re.IGNORECASE)
+_SCRIPT_SRC = re.compile(r"\ssrc\s*=", re.IGNORECASE)
+# What a browser runs as a script; a template, JSON or anything else it does not.
+_JS_TYPES = frozenset({"", "text/javascript", "application/javascript", "module", "text/ecmascript",
+                       "application/ecmascript", "javascript", "text/jsx", "text/babel"})
+
+
+def html_inline_scripts(html: str) -> str:
+    """The JavaScript an HTML page runs inline, everything else (markup,
+    attributes, scripts loaded from a file) blanked: the same length and the
+    same line breaks, so a finding's line is the page's own. One pass: each
+    tag and each script is read once, and a script that never closes runs to
+    the end of the page, as a browser reads it."""
+    lower = html.lower()
+    out: "list[str]" = []
+    pos = 0          # what is before this has been copied or blanked
+    at = 0
+    while True:
+        start = lower.find("<script", at)
+        if start == -1:
+            break
+        after = start + len("<script")
+        if after < len(html) and not (html[after].isspace() or html[after] in ">/"):
+            at = after          # <scripts>, <script-x>
+            continue
+        tag_end = html.find(">", after)
+        if tag_end == -1:
+            break
+        tag = html[start:tag_end + 1]
+        close = lower.find("</script", tag_end + 1)
+        body_end = len(html) if close == -1 else close
+        kind = _SCRIPT_TYPE.search(tag)
+        if (kind.group(1).lower() if kind else "") in _JS_TYPES and not _SCRIPT_SRC.search(tag):
+            out.append(_spaces(html[pos:tag_end + 1]))
+            out.append(html[tag_end + 1:body_end])
+            pos = body_end
+        if close == -1:
+            break
+        at = close + 1
+    out.append(_spaces(html[pos:]))
     return "".join(out)
 
 
@@ -275,6 +415,9 @@ _JS_RUNS_TEXT = re.compile(
     r"|(?<![\w$])new\s+vm\s*\.\s*Script\s*\(")
 _JS_CONSTANT_ARGS = re.compile(r"\s*(?:(['\"`])\s*\1\s*,?\s*)*\)")
 _JS_URL_ARG = re.compile(r"\s*['\"`](https?://[^'\"`\s]+)")
+# .then(eval), .then(Function), .then(window.eval): the downloaded text handed to
+# eval itself, with no call of it written out (2026-11-26).
+_JS_THEN_RUNS = re.compile(r"\.\s*then\s*\(\s*(?:(?:window|globalThis|global|self)\s*\.\s*)?(eval|Function)\s*[,)]")
 
 
 def js_remote_code(name: str, src: str) -> "list[dict]":
@@ -300,10 +443,14 @@ def js_remote_code(name: str, src: str) -> "list[dict]":
         span = blank[m.end():end]
         runs = next((r for r in _JS_RUNS_TEXT.finditer(span)
                      if not _JS_CONSTANT_ARGS.match(span, r.end())), None)
-        if runs is None:
-            continue
+        if runs is not None:
+            how = re.sub(r"\s+", " ", runs.group().rstrip("( \t\n")) + "()"
+        else:
+            handed = _JS_THEN_RUNS.search(span)
+            if handed is None:
+                continue
+            how = handed.group(1) + "()"
         url = _JS_URL_ARG.match(src, m.end())
-        how = re.sub(r"\s+", " ", runs.group().rstrip("( \t\n")) + "()"
         out.append({"file": name, "line": src.count("\n", 0, m.start()) + 1, "message": (
             f"The text this request downloads {_where(_host(url.group(1)) if url else None)}is run with {how}: "
             "whoever controls that address runs their own code where this script runs.")})
@@ -321,8 +468,6 @@ _JS_COMPUTED_CALL = re.compile(
 _JS_ONE_STRING = re.compile(_JS_STRING)
 _JS_JOINED_STRINGS = re.compile(rf"{_JS_STRING}(?:\s*\+\s*{_JS_STRING})+")
 _JS_DECODER_CALL = re.compile(rf"[A-Za-z_$][\w$.]*\s*\(\s*(?P<lit>{_JS_STRING})\s*(?:,[^()]*)?\)")
-_JS_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|([0-7]{1,3})|(.))", re.DOTALL)
-_JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 _JS_LONG_STRING = re.compile(r'"(?:\\.|[^"\\\n]){40,}"|' + r"'(?:\\.|[^'\\\n]){40,}'")
 _HOST_IN_TEXT = re.compile(r"https?://([A-Za-z0-9.-]+)|['\"]([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,10})['\"]")
 _MAX_KEY_CHARS = 64          # a name is short: longer literals are never brute-forced
@@ -332,19 +477,7 @@ _MAX_PAYLOAD_CHARS = 200_000
 
 def _js_unescape(literal: str) -> str:
     """The value of a quoted JavaScript string literal."""
-    def one(m: "re.Match") -> str:
-        hexa, brace, uni, octal, other = m.groups()
-        try:
-            if hexa or uni:
-                return chr(int(hexa or uni, 16))
-            if brace:
-                return chr(int(brace, 16))
-            if octal:
-                return chr(int(octal, 8))
-        except (ValueError, OverflowError):
-            return ""
-        return _JS_SIMPLE_ESCAPES.get(other, other)
-    return _JS_ESCAPE.sub(one, literal[1:-1])
+    return const_fold.js_cook(literal[1:-1])
 
 
 def _decoders():
@@ -381,6 +514,18 @@ def _decode_name(value: str) -> "Optional[tuple[str, str, object]]":
     return None
 
 
+def _hosts_in(plain: str) -> "list[str]":
+    """The first two hosts a text names."""
+    hosts: "list[str]" = []
+    for m in _HOST_IN_TEXT.finditer(plain[:_MAX_PAYLOAD_CHARS]):
+        host = (m.group(1) or m.group(2)).lower().strip(".")
+        if host and host not in hosts:
+            hosts.append(host)
+        if len(hosts) == 2:
+            break
+    return hosts
+
+
 def _hosts_in_payload(src: str, decoder) -> "list[str]":
     """Hosts named by the longest string of the file once it is decoded the
     way the name was (the loader's own text), at most two."""
@@ -391,14 +536,20 @@ def _hosts_in_payload(src: str, decoder) -> "list[str]":
         plain = decoder(_js_unescape(longest))
     except (ValueError, UnicodeError, binascii.Error):
         return []
-    hosts: "list[str]" = []
-    for m in _HOST_IN_TEXT.finditer(plain):
-        host = (m.group(1) or m.group(2)).lower().strip(".")
-        if host and host not in hosts:
-            hosts.append(host)
-        if len(hosts) == 2:
-            break
-    return hosts
+    return _hosts_in(plain)
+
+
+def _js_fold_message(event: tuple) -> str:
+    """The sentence for one of const_fold.JsConstants.events()."""
+    kind, _line, what, how = event[:4]
+    tail = "which hides it from a search of the code; working code has no reason to."
+    if kind == "call":
+        hosts = _hosts_in(event[4]) if event[4] else []
+        reach = f" The text it runs names {' and '.join(hosts)}." if hosts else ""
+        return f"{what}() is called under a name {how}, {tail}{reach}"
+    if kind == "require":
+        return f"require('{what}') is called with the module name {how}, {tail}"
+    return f"{_named(what)} is {how}, {tail}"
 
 
 def js_hidden_loader(name: str, src: str) -> "list[dict]":
@@ -433,7 +584,19 @@ def js_hidden_loader(name: str, src: str) -> "list[dict]":
             f"working code has no reason to.{reach}")})
         if len(out) >= MAX_FINDINGS_PER_FILE:
             break
-    return out
+    # what is spread over several places: a const or an array of them as the
+    # name, require() of a module name built at runtime, atob / Buffer.from of
+    # an address (const_fold). One finding a line, the expressions' above first.
+    if len(out) < MAX_FINDINGS_PER_FILE:
+        seen = {f["line"] for f in out}
+        for event in const_fold.JsConstants(src).events():
+            if event[1] in seen:
+                continue
+            seen.add(event[1])
+            out.append({"file": name, "line": event[1], "message": _js_fold_message(event)})
+            if len(out) >= MAX_FINDINGS_PER_FILE:
+                break
+    return sorted(out, key=lambda f: f["line"])
 
 
 # ─── fxmanifest.lua: an entry out of view ────────────────────────────────────

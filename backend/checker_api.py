@@ -40,7 +40,7 @@ import script_checker
 import zip_extract
 
 API_PREFIX = "/api/v1"
-CHECKER_VERSION = "1.0.0"
+CHECKER_VERSION = "1.1.0"      # docs/api/checker-v1.md's Changelog says what each version finds
 
 # The files a client sends. fxmanifest.lua and __resource.lua are .lua files.
 # TypeScript is scanned by the JavaScript backdoor rules; SQL is accepted so a
