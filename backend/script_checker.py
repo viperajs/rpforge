@@ -20,7 +20,11 @@ backdoor-remote-code, backdoor-hidden-loader) are facts of the same kind —
 downloaded text reaches load() or eval(), a name decodes to `eval`, an entry
 sits a thousand spaces to the right — and live in backdoor_scan.py. They are
 not the paid pipeline's taint analysis: what cannot be decided is not
-reported.
+reported. Since 2026-11-26 a constant-folding pass (const_fold.py) runs on
+each Lua file when it is parsed, before any rule: what a name, a call or a
+table is known to be, so that those rules and SaveResourceFile's read a name
+spread over several places (an alias of string.char, pieces in locals, base64,
+an XOR table) as what it is.
 
 Adding a rule: an entry in RULES (id, severity, title, why, fix — one line
 each), a `_rule_<name>` function returning findings through `finding()`,
@@ -40,6 +44,7 @@ import time
 from typing import Callable, Iterable, Optional
 
 import backdoor_scan
+import const_fold
 import fix_input
 import lua_ast
 import lua_lint
@@ -147,7 +152,7 @@ RULES: "dict[str, dict]" = {
     "backdoor-hidden-loader": {
         "severity": "error",
         "title": "load, eval or a web address hidden in encoded text",
-        "why": "Working code has no reason to spell load, PerformHttpRequest, eval or a web address as escape codes or an encoded string; hiding them keeps a backdoor out of a search of the code.",
+        "why": "Working code has no reason to spell load, PerformHttpRequest, eval, require or a web address as escape codes, character codes, pieces joined at runtime, reversed or encoded text; hiding them keeps a backdoor out of a search of the code.",
         "fix": "Delete the hidden code and the manifest entry that loads it, then look for the same lines in the other resources of that server.",
     },
     "lua-syntax-error": {
@@ -183,8 +188,8 @@ RULES: "dict[str, dict]" = {
     "save-resource-file-other-resource": {
         "severity": "error",
         "title": "SaveResourceFile writes into another resource",
-        "why": "The sandbox lets a resource write only its own folder unless server.cfg grants add_filesystem_permission for that exact resource.",
-        "fix": "Write to SaveResourceFile(GetCurrentResourceName(), 'data/file.json', ...).",
+        "why": "The sandbox lets a resource write only its own folder unless server.cfg grants add_filesystem_permission for that exact resource: a write under any other name fails or, with that permission, changes another resource, and a script that rewrites other resources' fxmanifest.lua spreads to every resource on the server.",
+        "fix": "Write to SaveResourceFile(GetCurrentResourceName(), 'data/file.json', ...). Code that writes into other resources' manifests should be deleted, and those manifests compared with the originals.",
     },
     "filesystem-permission-at-runtime": {
         "severity": "error",
@@ -584,6 +589,12 @@ def _html_tags(html: str) -> "Iterable[tuple[str, str]]":
     expression read a tag that never closes to the end of the file, for every
     such tag (20,000 lines of `<script` took minutes). When no '>' follows a
     tag's start, none follows a later one either."""
+    for name, tag, _ in _html_tags_at(html):
+        yield name, tag
+
+
+def _html_tags_at(html: str) -> "Iterable[tuple[str, str, int]]":
+    """_html_tags with each tag's offset in the page."""
     pos = 0
     while True:
         m = _HTML_TAG_START_RE.search(html, pos)
@@ -592,18 +603,28 @@ def _html_tags(html: str) -> "Iterable[tuple[str, str]]":
         end = html.find(">", m.end())
         if end == -1:
             return
-        yield m.group(1), html[m.start():end + 1]
+        yield m.group(1), html[m.start():end + 1], m.start()
         pos = end + 1
 
 
 def _page_refs(html: str) -> "list[str]":
+    return [ref for ref, _ in _page_refs_at(html)]
+
+
+def _page_refs_at(html: str) -> "list[tuple[str, int]]":
+    """(file, line) for every file the page's tags load: the line its src or
+    href attribute is on. Lines are counted on from the last tag, once."""
     refs = []
-    for name, tag in _html_tags(html):
+    line, counted = 1, 0
+    for name, tag, start in _html_tags_at(html):
         if name.lower() == "link" and not _STYLESHEET_RE.search(tag):
             continue
         src = _HTML_SRC_RE.search(tag)
         if src:
-            refs.append(src.group(1))
+            at = start + src.start()
+            line += html.count("\n", counted, at)
+            counted = at
+            refs.append((src.group(1), line))
     return refs
 
 
@@ -628,14 +649,16 @@ def _rule_ui_assets(manifest: dict, files: "list[dict]", entries: "Optional[list
         return []
     out = []
     if not listed.covers(ui_page, budget):
-        out.append(finding("manifest-ui-asset-not-listed", "fxmanifest.lua", None,
+        # on the ui_page line; until 2026-11-26 a finding of this rule had no line (an editor put it on line 1)
+        line = next((at for directive, path, at in entries if directive == "ui_page"), None)
+        out.append(finding("manifest-ui-asset-not-listed", "fxmanifest.lua", line,
                            f"ui_page '{_q(ui_page)}' is not listed in files {{ }}."))
     page = next((f for f in files if f["name"].lower() == ui_page.lower()), None)
     if page is None:
         return out
     base = posixpath.dirname(ui_page)
     seen = set()
-    for ref in _page_refs(page["content"]):
+    for ref, ref_line in _page_refs_at(page["content"]):
         ref = ref.strip().split("#", 1)[0].split("?", 1)[0]
         if not ref or len(ref) > MAX_PATH_CHARS or _is_remote(ref) or "{" in ref or "$" in ref \
                 or "." not in posixpath.basename(ref):
@@ -647,7 +670,8 @@ def _rule_ui_assets(manifest: dict, files: "list[dict]", entries: "Optional[list
         if len(seen) > MAX_PAGE_REFS:
             continue   # counted, for the note; not judged
         if not listed.covers(path, budget):
-            out.append(finding("manifest-ui-asset-not-listed", "fxmanifest.lua", None,
+            # on the page, where the tag that loads it is
+            out.append(finding("manifest-ui-asset-not-listed", page["name"], ref_line,
                                f"'{_q(path)}' is used by {_q(ui_page)} but is not listed in files {{ }}."))
     if len(seen) > MAX_PAGE_REFS and notes is not None:
         notes.append(f"{_q(ui_page)} uses {len(seen):,} files; the first {MAX_PAGE_REFS:,} were checked "
@@ -783,7 +807,11 @@ def _rule_package_library(lua: "list[_Parsed]") -> "list[dict]":
         tokens = _tokens(p.content)
         if tokens is None:
             continue
+        lines: "set[int]" = set()
         for line, member in _library_uses(tokens, "package"):
+            if line in lines:
+                continue    # package.path = package.path .. ';x' is one finding, not two (2026-11-26)
+            lines.add(line)
             out.append(finding("lua-package-library", p.name, line,
                                f"package.{member} needs an FXServer build with the built-in module loader."))
     return out
@@ -812,7 +840,10 @@ def _rule_duplicate_local(files: "list[dict]") -> "list[dict]":
 class _Parsed:
     """A Lua file with its role and AST (None when it does not parse).
     `role_known`: the manifest said so, or the name says client/server; a
-    file the manifest does not place and whose name says nothing is a guess."""
+    file the manifest does not place and whose name says nothing is a guess.
+    `constants`: what its names and expressions are known to be
+    (const_fold), worked out before any rule reads the file; None when it
+    does not parse."""
 
     def __init__(self, f: dict, role: str, role_known: bool = True):
         self.name = f["name"]
@@ -820,10 +851,13 @@ class _Parsed:
         self.role = role
         self.role_known = role_known
         self.ast = None
+        self.constants: "Optional[const_fold.LuaConstants]" = None
         try:
             self.ast = lua_ast.parse(self.content)
         except (lua_ast.LuaSyntaxError, RecursionError):
             pass
+        if self.ast is not None:
+            self.constants = const_fold.LuaConstants(self.ast)
 
     @property
     def client_side(self) -> bool:
@@ -895,19 +929,126 @@ def _rule_nui_focus(files: "list[dict]", lua: "list[_Parsed]", notes: "list[str]
     return [finding("nui-input-without-focus", name, line, msg)]
 
 
-def _rule_save_resource_file(lua: "list[_Parsed]", resource_name: Optional[str]) -> "list[dict]":
-    if not resource_name:
-        return []
-    out = []
+# What ox_lib puts in every resource that loads it: the resource's own name.
+_OWN_NAME_FIELDS = frozenset({"cache.resource"})
+_MANIFEST_NAMES = ("fxmanifest.lua", "__resource.lua")
+
+
+def _own_name(expr, consts: "const_fold.LuaConstants", own_globals: "frozenset[str] | set[str]",
+              own_fields: "frozenset[str] | set[str]", depth: int = 0) -> bool:
+    """Whether an expression is this resource's own name as the code holds it:
+    GetCurrentResourceName() (also through a local holding that function), a
+    local declared with it and never written again, a global or table field
+    the resource sets to it and to nothing else, or ox_lib's cache.resource."""
+    while expr is not None and expr.kind == "Paren":
+        expr = expr.expr
+    if expr is None or depth > 8:
+        return False
+    if expr.kind == "Call" and not expr.args and consts.callee(expr) == "GetCurrentResourceName":
+        return True
+    if expr.kind == "Name":
+        b = consts.binding(expr)
+        if b is None:
+            return expr.name in own_globals
+        return not b.mutated and b.init is not None and _own_name(b.init, consts, own_globals, own_fields, depth + 1)
+    dotted = lua_ast.dotted(expr)
+    return dotted is not None and (dotted in own_fields or dotted in _OWN_NAME_FIELDS)
+
+
+def _own_name_holders(lua: "list[_Parsed]") -> "tuple[set[str], set[str]]":
+    """(globals, table fields) the resource's server and shared scripts set to
+    its own name and never to anything else — RESOURCE = GetCurrentResourceName(),
+    ox_inventory's shared = { resource = GetCurrentResourceName(), … }. A client
+    script's globals are not the server's."""
+    globals_: "dict[str, bool]" = {}
+    fields: "set[str]" = set()
     for p in lua:
-        if p.ast is None:
+        if p.constants is None or (p.role == "client" and p.role_known) or "GetCurrentResourceName" not in p.content:
             continue
+        consts = p.constants
+
+        def own(e) -> bool:
+            return _own_name(e, consts, frozenset(), frozenset())
+
+        def table_fields(name: str, table) -> None:
+            for f in table.fields:
+                if f.named and f.key.kind == "String" and own(f.value):
+                    fields.add(f"{name}.{f.key.value}")
+
         for n in walk(p.ast):
-            if n.kind == "Call" and final_name(n) == "SaveResourceFile" and n.args and n.args[0].kind == "String":
-                target = n.args[0].value
-                if target.lower() != resource_name.lower():
-                    out.append(finding("save-resource-file-other-resource", p.name, n.line,
-                                       f"SaveResourceFile writes into '{target}', not this resource ('{resource_name}')."))
+            if n.kind == "Assign":
+                for t, v in zip(n.targets, n.values):
+                    if t.kind == "Name" and consts.binding(t) is None:
+                        globals_[t.name] = globals_.get(t.name, True) and own(v)
+                    elif t.kind == "Index" and lua_ast.dotted(t) and own(v):
+                        fields.add(lua_ast.dotted(t))
+                    if t.kind == "Name" and v.kind == "Table":
+                        table_fields(t.name, v)
+            elif n.kind == "Local":
+                for name, v in zip(n.names, n.values):
+                    if v.kind == "Table":
+                        table_fields(name, v)
+    return {name for name, only_own in globals_.items() if only_own}, fields
+
+
+def _arg_text(expr, consts: "const_fold.LuaConstants") -> str:
+    """An argument as a message names it: `res (from GetResourceByFindIndex())`."""
+    while expr.kind == "Paren":
+        expr = expr.expr
+    if expr.kind == "Name":
+        b = consts.binding(expr)
+        source = lua_ast.call_name(b.init) if b is not None and b.init is not None and lua_ast.is_call(b.init) else None
+        return f"{expr.name} (from {_q(source)}())" if source and not source.startswith("?") else expr.name
+    dotted = lua_ast.dotted(expr)
+    if dotted:
+        return _q(dotted)
+    name = lua_ast.call_name(expr) if lua_ast.is_call(expr) else None
+    return f"{_q(name)}()" if name and not name.startswith("?") else "an expression"
+
+
+def _rule_save_resource_file(lua: "list[_Parsed]", resource_name: Optional[str]) -> "list[dict]":
+    """SaveResourceFile's first argument is the resource it writes into. The
+    owner's rule (2026-11-26): GetCurrentResourceName(), or something that
+    holds it, else an error. A name written out is the resource's own when it
+    matches the name the check knows (the zip's folder, the folder an API
+    client sends, the manifest's name) and reported when it does not or none
+    is known; any other value the code does not show to be the resource's own
+    name is reported too. Until then a write was judged only when the name
+    was known and written out, and a worm writing itself into every other
+    resource's manifest was not reported at all."""
+    writers = [p for p in lua if p.constants is not None and "SaveResourceFile" in p.content]
+    if not writers:
+        return []
+    own_globals, own_fields = _own_name_holders(lua)
+    out = []
+    for p in writers:
+        consts = p.constants
+        for n in walk(p.ast):
+            if n.kind != "Call" or not n.args:
+                continue
+            if final_name(n) != "SaveResourceFile" and consts.callee(n) != "SaveResourceFile":
+                continue
+            target = n.args[0]
+            if _own_name(target, consts, own_globals, own_fields):
+                continue
+            value = consts.value(target)
+            named = value.text if isinstance(value, const_fold.Str) else None
+            if named is not None and resource_name and named.lower() == resource_name.lower():
+                continue
+            written = consts.value(n.args[1]) if len(n.args) > 1 else None
+            file_name = written.text.strip().lstrip("./").lower() if isinstance(written, const_fold.Str) else ""
+            who = f"'{_q(named)}'" if named is not None else f"the resource named by {_arg_text(target, consts)}"
+            if file_name in _MANIFEST_NAMES:
+                message = (f"SaveResourceFile rewrites {file_name} of {who}: code that writes itself into other "
+                           "resources' manifests spreads to every resource on the server.")
+            elif named is not None and resource_name:
+                message = f"SaveResourceFile writes into '{named}', not this resource ('{resource_name}')."
+            elif named is not None:
+                message = (f"SaveResourceFile writes into {who} instead of GetCurrentResourceName(): unless this "
+                           f"resource's folder is named {who}, that is another resource.")
+            else:
+                message = f"SaveResourceFile writes into {who}, not into GetCurrentResourceName()."
+            out.append(finding("save-resource-file-other-resource", p.name, n.line, message))
     return out
 
 
@@ -932,19 +1073,28 @@ _JS_EXTENSIONS = ("js", "ts")
 def _rule_backdoors(files: "list[dict]", lua: "list[_Parsed]") -> "list[dict]":
     """Downloaded text that is run, and a loader's names hidden in encoded
     text (backdoor_scan), in every Lua and JavaScript file whatever its role:
-    a loader is one wherever the manifest puts it."""
+    a loader is one wherever the manifest puts it. An HTML page's inline
+    scripts are read like a JavaScript file, on the page's own lines
+    (2026-11-26: a NUI page ran what it downloaded and the check said nothing)."""
     out = []
     for p in lua:
-        for f in backdoor_scan.lua_remote_code(p.name, p.content, p.ast):
+        for f in backdoor_scan.lua_remote_code(p.name, p.content, p.ast, p.constants):
             out.append(finding("backdoor-remote-code", f["file"], f["line"], f["message"]))
-        for f in backdoor_scan.lua_hidden_loader(p.name, p.content):
+        for f in backdoor_scan.lua_hidden_loader(p.name, p.content, p.ast, p.constants):
             out.append(finding("backdoor-hidden-loader", f["file"], f["line"], f["message"]))
     for f in files:
-        if _ext(f["name"]) not in _JS_EXTENSIONS:
+        ext = _ext(f["name"])
+        if ext in _JS_EXTENSIONS:
+            src = f["content"]
+        elif ext in ("html", "htm"):
+            src = backdoor_scan.html_inline_scripts(f["content"])
+            if not src.strip():
+                continue
+        else:
             continue
-        for hit in backdoor_scan.js_remote_code(f["name"], f["content"]):
+        for hit in backdoor_scan.js_remote_code(f["name"], src):
             out.append(finding("backdoor-remote-code", hit["file"], hit["line"], hit["message"]))
-        for hit in backdoor_scan.js_hidden_loader(f["name"], f["content"]):
+        for hit in backdoor_scan.js_hidden_loader(f["name"], src):
             out.append(finding("backdoor-hidden-loader", hit["file"], hit["line"], hit["message"]))
     return out
 

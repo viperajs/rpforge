@@ -2,7 +2,7 @@
 
 The free FiveM Script Checker from www.rpforge.co/fivem-script-checker, as an HTTP API for editor plugins, MCP servers and other tools.
 
-A check reads the files you send and applies fixed rules. It looks at the manifest, compiles the Lua 5.4 code, checks the FiveM sandbox limits, NUI focus and framework exports, and looks for known backdoor patterns. It is a static read: nothing you send is run, and none of it is kept. You need no account or key, and a check costs no credits.
+A check reads the files you send and applies fixed rules. It looks at the manifest, compiles the Lua 5.4 code, checks the FiveM sandbox limits, NUI focus and framework exports, and looks for known backdoor patterns, in the inline scripts of `.html` files too. It is a static read: nothing you send is run, and none of it is kept. Names and addresses that code builds from pieces or encodes are worked out from the text alone. You need no account or key, and a check costs no credits.
 
 - Production: `https://rpforge.onrender.com`
 - Local backend: `http://localhost:8000`
@@ -19,7 +19,7 @@ The rules and their wording are the web checker's. The machine-readable schema i
 | Extensions | `.lua` `.js` `.ts` `.html` `.json` `.sql` (`fxmanifest.lua` and `__resource.lua` are `.lua`) |
 | Rate | 30 checks an hour per network, shared with the web checker |
 
-Every other extension is refused with a 400 that names the file, so leave out images, `.css`, `server.cfg` and `.env`. Send one resource per check, with paths relative to its folder (`fxmanifest.lua`, `client/main.lua`). A path may use `/` or `\`, but `..` and absolute paths are refused. If every file sits under one folder that holds the only `fxmanifest.lua` (`my-shop/fxmanifest.lua`), the check reads the resource from that folder and still reports your paths. That folder's name is then taken as the resource's name. Two rules need the name when the manifest does not give one itself (`name 'my-shop'`): without it `save-resource-file-other-resource` is skipped, and a resource's own `exports['my-shop']` is reported by `manifest-undeclared-dependency`. Send a whole resource this way, as RPForge's own clients do.
+Every other extension is refused with a 400 that names the file, so leave out images, `.css`, `server.cfg` and `.env`. Send one resource per check, with paths relative to its folder (`fxmanifest.lua`, `client/main.lua`). A path may use `/` or `\`, but `..` and absolute paths are refused. If every file sits under one folder that holds the only `fxmanifest.lua` (`my-shop/fxmanifest.lua`), the check reads the resource from that folder and still reports your paths. That folder's name is then taken as the resource's name. Two rules use the name when the manifest does not give one itself (`name 'my-shop'`): without it, `save-resource-file-other-resource` cannot tell `SaveResourceFile('my-shop', …)` from a write into another resource and reports it (only `GetCurrentResourceName()`, or something holding it, is known to be the resource's own), and a resource's own `exports['my-shop']` is reported by `manifest-undeclared-dependency`. Send a whole resource this way, as RPForge's own clients do.
 
 The rate limit counts by network: an IPv4 address, or an IPv6 /64.
 
@@ -44,8 +44,8 @@ curl -s http://localhost:8000/api/v1/check \
 
 ```json
 {
-  "checker_version": "1.0.0",
-  "rules_version": "6ba0150d5841",
+  "checker_version": "1.1.0",
+  "rules_version": "c4d0c7c4be3a",
   "framework": "QBCore",
   "summary": {"errors": 1, "warnings": 0, "info": 1},
   "findings": [
@@ -84,8 +84,8 @@ curl -s http://localhost:8000/api/v1/check \
 
 ```json
 {
-  "checker_version": "1.0.0",
-  "rules_version": "6ba0150d5841",
+  "checker_version": "1.1.0",
+  "rules_version": "c4d0c7c4be3a",
   "framework": "Standalone",
   "summary": {"errors": 1, "warnings": 0, "info": 0},
   "findings": [
@@ -138,7 +138,7 @@ curl -s http://localhost:8000/api/v1/rules
 The response is cacheable: it carries `Cache-Control: public, max-age=3600` and an `ETag` equal to the `rules_version` that a check reports. If you send that ETag back in `If-None-Match`, you get a `304` with no body.
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/rules -H 'If-None-Match: "6ba0150d5841"'
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/rules -H 'If-None-Match: "c4d0c7c4be3a"'
 ```
 
 ## GET /api/v1/check/health
@@ -148,7 +148,7 @@ curl -s http://localhost:8000/api/v1/check/health
 ```
 
 ```json
-{"ok": true, "checker_version": "1.0.0"}
+{"ok": true, "checker_version": "1.1.0"}
 ```
 
 It does not count against the 30 checks an hour.
@@ -188,6 +188,22 @@ Under `/api/v1`, a field is never removed or renamed, and it never changes meani
 
 - `checker_version` (semver) goes up when what a check finds changes, for example when a rule is added, removed or retuned.
 - `rules_version` is a hash of the catalog that `/api/v1/rules` returns. It changes whenever a rule's id, severity or wording changes.
+
+## Changelog
+
+### 1.1.0 (2026-11-26), rules_version `c4d0c7c4be3a`
+
+Same 20 rules and ids; five of them find more, or report it where it is. A check reads every name and address a backdoor spreads over several places back to its text: nothing is run, and text that does not decode is not reported.
+
+- `backdoor-hidden-loader` also finds `load`, `PerformHttpRequest` or a web address in Lua reached through a local alias of `string.char`, `string.reverse`, `load`, `PerformHttpRequest`, `_G` or `rawget`; through pieces held in locals and joined with `..`; written backwards and reversed; in `rawget(_G, …)`; in base64 that is handed to a function; or in a table of numbers that one XOR key turns into an address (in a file that XORs). In JavaScript it finds `eval`, `Function` or `require` as a `globalThis` / `global` / `window` key held in a const or in a constant array of escaped strings, or built with `+`, `[…].join()` or a template, and `require()` of one of Node's own modules (`child_process`, `fs`, `vm`, …) whose name is built at runtime. When the code it runs is in base64, the message names the hosts it reaches.
+- `backdoor-remote-code` also finds a request and a `load` reached through such names, `.then(eval)` and `.then(Function)` after a request, and the same in the inline `<script>` blocks of `.html` files, on the page's own lines.
+- `save-resource-file-other-resource` reports every first argument that is not `GetCurrentResourceName()` or something holding it (a local, a global or table field set to it, ox_lib's `cache.resource`), also when the resource's name is not known; a name written out that matches the resource's own name is still not reported. Rewriting another resource's `fxmanifest.lua` has a message of its own: that is how a worm spreads.
+- `lua-package-library` reports a line once (`package.path = package.path .. ';x'` was two findings).
+- `manifest-ui-asset-not-listed` reports an unlisted `ui_page` on its line in `fxmanifest.lua`, and an unlisted file the page uses on the line of the tag that loads it, in the page (both had no line).
+
+### 1.0.0 (2026-11-20), rules_version `6ba0150d5841`
+
+The first version of the API.
 
 ## What is kept
 

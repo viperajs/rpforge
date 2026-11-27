@@ -247,12 +247,17 @@ class ClientParityTest(_Api):
         # every path comes back as it was sent, so the client can take the folder off again
         self.assertTrue(all(f["file"].startswith(name) for f in api["findings"]), api["findings"])
 
-    def test_without_the_folders_name_the_api_cannot_find_it(self):
-        # what the clients sent until 2026-11-20, had they sent every file: the
-        # write into another resource is missed and the resource's own export
-        # is reported as an undeclared dependency
-        rules = sorted(f["rule_id"] for f in self.by_client(under_folder=False)["findings"])
-        self.assertEqual(rules, ["backdoor-remote-code", "backdoor-remote-code", "manifest-undeclared-dependency"])
+    def test_without_the_folders_name_the_own_export_is_not_known(self):
+        # What the clients sent until 2026-11-20, had they sent every file: the
+        # resource's own export is reported as an undeclared dependency. The
+        # write into another resource was missed too until 2026-11-26; a name
+        # written into SaveResourceFile is judged without the folder's name now.
+        body = self.by_client(under_folder=False)
+        rules = sorted(f["rule_id"] for f in body["findings"])
+        self.assertEqual(rules, ["backdoor-remote-code", "backdoor-remote-code", "manifest-undeclared-dependency",
+                                 "save-resource-file-other-resource"])
+        write = next(f for f in body["findings"] if f["rule_id"] == "save-resource-file-other-resource")
+        self.assertEqual((write["file"], write["line"]), ("server/main.lua", 1))
 
 
 class BackdoorTest(_Api):
@@ -647,7 +652,7 @@ class ApiVersionTest(unittest.TestCase):
     def test_the_version_pair_is_pinned_to_the_catalog(self):
         # The catalog changed when this fails. If a rule was added, removed or
         # now finds something else, bump CHECKER_VERSION; then pin both again.
-        self.assertEqual((checker_api.CHECKER_VERSION, checker_api.RULES_VERSION), ("1.0.0", "6ba0150d5841"))
+        self.assertEqual((checker_api.CHECKER_VERSION, checker_api.RULES_VERSION), ("1.1.0", "c4d0c7c4be3a"))
         self.assertRegex(checker_api.CHECKER_VERSION, r"^\d+\.\d+\.\d+$")
 
     def test_rules_version_follows_the_catalog(self):
@@ -706,6 +711,23 @@ class DocTest(_Api):
         self.assertIn("That folder's name is then taken as the resource's name", doc)
         for rule in ("save-resource-file-other-resource", "manifest-undeclared-dependency"):
             self.assertIn(f"`{rule}`", doc)
+
+    def test_the_changelog_says_what_this_version_finds(self):
+        # A client that pins checker_version or caches /rules by its ETag reads here what moved.
+        doc = DOC.read_text()
+        log = doc[doc.index("## Changelog"):]
+        start = log.index(f"### {checker_api.CHECKER_VERSION}")
+        end = log.find("\n### ", start + 4)
+        entry = log[start:] if end == -1 else log[start:end]
+        self.assertIn(f"`{checker_api.RULES_VERSION}`", entry)
+        for rule in ("backdoor-hidden-loader", "backdoor-remote-code", "save-resource-file-other-resource",
+                     "lua-package-library", "manifest-ui-asset-not-listed"):
+            self.assertIn(f"`{rule}`", entry)
+        self.assertIn("### 1.0.0", log)
+        # the samples answer with this version, as the curl examples above are checked to
+        self.assertIn(f'"checker_version": "{checker_api.CHECKER_VERSION}"', doc)
+        self.assertIn(f'"rules_version": "{checker_api.RULES_VERSION}"', doc)
+        self.assertNotIn('"checker_version": "1.0.0"', doc.replace("### 1.0.0", ""))
 
     def test_the_mcp_readmes_sample_answer_is_one_the_checker_gives(self):
         # The README once showed "game 'gtav' is not a game FXServer knows", a
