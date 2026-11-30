@@ -91,6 +91,13 @@ def is_note(name: str) -> bool:
     return (name or "").strip().upper() in NOTE_NAMES
 
 
+def is_file_name(name: str) -> bool:
+    """Whether a block's name is a file a step can have written: a plain
+    relative path with a text extension. A sub-heading the model put inside
+    its notes ('=== Events ===') parses as a block too, and is not one."""
+    return _clean(name) is not None
+
+
 def parse_parts(text: str) -> "list[Part]":
     """The PARTS block: `path | lines | what it holds`, one file a line. Lines
     that are not that — a heading, LEFT OUT, prose — are skipped, as is a

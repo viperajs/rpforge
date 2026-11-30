@@ -728,6 +728,20 @@ class BuildInPartsTest(unittest.TestCase):
         self.assertTrue(model_tiers.CONTINUATION_MIN_TOKENS <= allowed < 16000, allowed)
         self.assertLessEqual(usage_cost_usd(STANDARD, used) + allowed * 10 / 1e6, cap)
 
+    def test_a_heading_inside_the_notes_is_never_a_file(self):
+        frame = FRAME.replace("net event shop:buy (client -> server): item name",
+                              "=== Events ===\nnet event shop:buy (client -> server): item name")
+        client = Client((frame, "end_turn", STEP), (SERVER, "end_turn", STEP), (CLIENT, "end_turn", STEP))
+        result = done(self.build(client))
+        self.assertEqual([f["name"] for f in result["files"]],
+                         ["fxmanifest.lua", "config.lua", "server/main.lua", "client/main.lua", "README.md"])
+        # It stays with the contract the later steps read.
+        contract = next(t for t in texts(client.requests[1]) if t.startswith("=== CONTRACT ==="))
+        self.assertIn("net event shop:buy", contract)
+        self.assertTrue(build_parts.is_file_name("html/app.js"))
+        for name in ("Events", "CONTRACT", "../x.lua", "logo.png", "Database Setup"):
+            self.assertFalse(build_parts.is_file_name(name), name)
+
     def test_a_file_that_never_comes_fails_the_build(self):
         other = "=== server/other.lua ===\nprint('x')\n"
         client = Client((FRAME, "end_turn", STEP), (other, "end_turn", STEP), (CLIENT, "end_turn", STEP))
