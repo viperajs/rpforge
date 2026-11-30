@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  builtAsNote, offerFrom, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits,
+  builtAsNote, offerFrom, planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits,
   splitLabel, splitTurn, CUT_OFF_TURN_ADVICE, SMALLER_PLAN_PROMPT,
 } from '../src/lib/sizeWarning.ts';
 
@@ -136,4 +136,15 @@ test('builtAsNote: a core first version and a build in parts say what is left fo
   assert.equal(builtAsNote({ parts: 7, left_out: '' }), null);
   assert.equal(builtAsNote({ parts: 7 }), null);
   assert.equal(builtAsNote({ left_out: 'x' }), null);
+});
+
+test('planSmallerOffered: for a first build, never for an update', () => {
+  const first = sizeWarningFrom({ error: 'too_large_to_build', message: 'm', offer: { parts: { credits: 3, lines: 3000 }, core: { credits: 1 } } }, 'x', 'standard');
+  const afterParts = sizeWarningFrom({ error: 'cut_off_before', message: 'm', offer: { parts: null, core: { credits: 1 } } }, 'x', 'standard');
+  // An update is offered no core first version: there is no first version to plan.
+  const update = sizeWarningFrom({ error: 'too_large_to_build', message: 'm', offer: { parts: { credits: 3, lines: 3000 }, core: null } }, 'x', 'standard');
+  assert.equal(planSmallerOffered(first), true);
+  assert.equal(planSmallerOffered(afterParts), true);
+  assert.equal(planSmallerOffered(update), false);
+  assert.equal(planSmallerOffered(null), false);
 });
