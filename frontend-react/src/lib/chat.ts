@@ -54,6 +54,11 @@ export interface ChatMessage {
   credits_charged?: number;
   /** build/convert: the automated checks (absent on older generations). */
   verification?: VerificationReport;
+  /** build: a request too big for one generation — a core first version, or
+   * written in this many parts — and what it left for later changes. */
+  core?: boolean;
+  parts?: number;
+  left_out?: string;
   /** Messages with files: the UI Preview version they are (1 = as generated). */
   ui_version?: number;
   /** Messages with files: the user's own rating of that resource, null if
@@ -95,8 +100,10 @@ export interface SendBody {
   plan?: string;
   /** plan/build: screenshots uploaded to /uploads/images. */
   image_ids?: number[];
-  /** build: sent after a too_large_to_build warning — build it anyway. */
+  /** build: a way of the too_large_to_build offer (lib/sizeWarning.ts) — in
+   * parts, at the price the offer showed, or a core first version. */
   confirm_large?: boolean;
+  core?: boolean;
   /** fix: the resource's code files, its other files' names, the console
    * error and where the code came from. */
   files?: { name: string; content: string; encoding: string }[];

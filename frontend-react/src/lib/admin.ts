@@ -242,8 +242,11 @@ export interface AdminGenerationRow {
   /** Why a failed one delivered nothing ("<category>: <reason>"); null otherwise. */
   failure: string | null;
   retried: boolean;
-  /** Sent past the size gate with "Build anyway" (input_params.confirm_large). */
+  /** Sent past the size gate with "Build anyway" (input_params.confirm_large, until 2026-11-30). */
   confirm_large: boolean;
+  /** A build too big for one generation: written in parts, or a core first version. */
+  parts?: boolean;
+  core?: boolean;
   credits_charged: number;
   api_cost_eur: number;
   conversation_id: number | null;

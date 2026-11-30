@@ -51,7 +51,9 @@ import re
 from datetime import datetime
 from typing import Iterable, NamedTuple, Optional
 
-from model_tiers import TIERS, resolve_tier
+from model_tiers import (
+    STAGED_MAX_CODE_TOKENS, TIERS, TOKENS_PER_LINE, resolve_tier, staged_credits, tier_credits,
+)
 
 # A resource's frame — fxmanifest.lua, config.lua, the event wiring — before
 # any requested thing.
@@ -131,6 +133,7 @@ class SizeCheck(NamedTuple):
     budget: int             # what the tier's code can use (code_budget)
     capacity: int           # requested things a first build on the tier fits
     bigger_tier: Optional[str]  # the smallest larger tier the estimate fits, if any
+    code_tokens: int = 0    # the code the build is expected to write: what a build in parts is priced by
 
     @property
     def fits(self) -> bool:
@@ -148,10 +151,10 @@ def check_turn(text: str, tier: Optional[str], existing_tokens: int = 0) -> Size
     bigger = None
     if needed > budget:
         bigger = next((k for k in _larger_tiers(key) if needed <= code_budget(k)), None)
-    return SizeCheck(units, needed, budget, capacity_units(key), bigger)
+    return SizeCheck(units, needed, budget, capacity_units(key), bigger, needed)
 
 
-# ── A cut-off, remembered (2026-11-21) ───────────────────────────────────────
+# ── A cut-off, remembered (2026-11-21; the split, 2026-11-30) ────────────────
 
 # A build repeats a cut-off one when its spec asks for more than this share of
 # the cut-off spec's things (the owner's rule): a reworded copy is caught, a
@@ -171,6 +174,7 @@ class BuildRequest(NamedTuple):
     words: bool                 # the spec is the user's own words (Plan off), not a plan
     word_units: Optional[int]   # a plan's: the one request it was written from; None after a revision or an edit
     norm: str                   # the spec in lower case with its spacing folded, for the text check
+    update: bool = False        # an update of a delivered build (it writes that resource again, plus a change)
 
 
 class CutOff(NamedTuple):
@@ -181,28 +185,35 @@ class CutOff(NamedTuple):
     text: str                   # its spec (the generation's input `description`)
     units: int
     words: Optional[bool]       # its spec was the user's words; None on a row from before 2026-11-21
-    anyway: bool = False        # sent past the size warning with "Build anyway" (input_params.confirm_large)
+    update: bool = False        # it was an update (input_params.edit)
+    in_parts: bool = False      # it was a build in parts that ran out of room (input_params.parts)
 
 
 def _norm(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
-def build_request(spec: str, words: bool, word_text: Optional[str] = None) -> BuildRequest:
+def build_request(spec: str, words: bool, word_text: Optional[str] = None, update: bool = False) -> BuildRequest:
     return BuildRequest(spec or "", requirement_units(spec), words,
-                        requirement_units(word_text) if word_text and not words else None, _norm(spec))
+                        requirement_units(word_text) if word_text and not words else None, _norm(spec), update)
 
 
 def repeats(new: BuildRequest, cut: CutOff) -> bool:
-    """Whether `new` asks for about as much as `cut` did. A spec that holds
-    the whole cut-off spec does (a change appended to it, the same plan on
-    another tier). Otherwise more than REPEAT_SHARE of its things — words
-    measured against words and a plan against a plan: a plan's lines are one
-    resource's details and count several times the things of the words it
-    was written from (a two-item shop's plan counted 87), so a plan built
-    after cut-off words is measured by the request it was written from, and
-    not at all after a revision — the planner's smaller first version, which
-    the refusal sends the user to, is theirs to build."""
+    """Whether `new` asks for about as much as `cut` did. A first build is
+    compared with first builds and an update with updates: an update writes a
+    resource that was delivered again, so whether it fits is its own size's
+    question (check_turn), whatever the first build of its spec did.
+
+    A spec that holds the whole cut-off spec is a repeat (a change appended to
+    it, the same plan on another tier). Otherwise more than REPEAT_SHARE of
+    its things — words measured against words and a plan against a plan: a
+    plan's lines are one resource's details and count several times the
+    things of the words it was written from (a two-item shop's plan counted
+    87), so a plan built after cut-off words is measured by the request it
+    was written from, and not at all after a revision — the planner's smaller
+    first version, which the refusal sends the user to, is theirs to build."""
+    if new.update != cut.update:
+        return False
     cut_text = _norm(cut.text)
     if cut_text and cut_text in new.norm:
         return True
@@ -212,31 +223,66 @@ def repeats(new: BuildRequest, cut: CutOff) -> bool:
     return measure is not None and measure > REPEAT_SHARE * cut.units
 
 
-def _writes(tier: str) -> int:
-    return TIERS[resolve_tier(tier)]["max_tokens"]
+def repeated_cut_off(new: BuildRequest, cut_offs: "Iterable[CutOff]") -> Optional[CutOff]:
+    """The first of `cut_offs` (newest first) that `new` repeats, on whatever
+    tier it was cut off. Since 2026-11-30 the same request never runs as one
+    generation again while the cut-off is remembered (abuse_config.CUT_OFF_HOURS):
+    it is offered in parts or as a core first version instead (split_offer).
+    Until then a larger tier got one more try — and between 10 September and
+    30 November 2026 one account sent the same prompt seven times."""
+    return next((c for c in cut_offs if repeats(new, c)), None)
 
 
-def repeated_cut_off(new: BuildRequest, tier: str, cut_offs: "Iterable[CutOff]") -> Optional[CutOff]:
-    """The first of `cut_offs` (newest first) that `new` repeats on a tier
-    writing no more than the one that cut it off — RPForge 2.0 and then
-    Standard can never fit — or on any tier when that build was sent with
-    "Build anyway": the size warning said it could not be written, so nothing
-    writes it now. None when `tier` writes more than each, and none was."""
-    own = _writes(tier)
-    return next((c for c in cut_offs if (c.anyway or own <= _writes(c.tier)) and repeats(new, c)), None)
+# ── The split: in parts, or a core first version (2026-11-30) ────────────────
+
+# The share of a tier's output budget that is code in one ordinary generation:
+# the rest is the model's reasoning, which Standard (low effort) and RPForge 2.0
+# (medium effort) bill as output inside the same max_tokens. Advanced runs
+# without reasoning.
+CODE_OF_OUTPUT = {"standard": 0.8, "advanced": 0.95, "pro": 0.45}
+# A core first version is told to stay inside this share of what one
+# generation's code can be, so it lands with room to spare.
+CORE_SHARE = 0.6
+# A request that was cut off needed more code than its tier writes in one
+# generation; a build in parts of it is priced for at least this much more.
+CUT_OFF_GROWTH = 1.5
 
 
-def largest_tried(new: BuildRequest, cut_offs: "Iterable[CutOff]") -> Optional[str]:
-    """The tier writing the most among the cut-offs `new` repeats, if any."""
-    return max((c.tier for c in cut_offs if repeats(new, c)), key=_writes, default=None)
+def one_pass_code_tokens(tier: Optional[str]) -> int:
+    """The code one ordinary generation on `tier` writes at most, in tokens."""
+    key = resolve_tier(tier)
+    return int(TIERS[key]["max_tokens"] * CODE_OF_OUTPUT[key])
 
 
-def larger_to_offer(new: BuildRequest, cut_offs: "Iterable[CutOff]", recent: "Iterable[CutOff]") -> Optional[str]:
-    """The tier a refusal of `new` may offer: one that writes more than every
-    tier that cut it off (`cut_offs`, any age) — none while a cut-off of it
-    in the window (`recent`) was sent with "Build anyway", which closes every
-    tier (repeated_cut_off)."""
-    if any(c.anyway and repeats(new, c) for c in recent):
-        return None
-    tried = largest_tried(new, cut_offs)
-    return larger_tier(tried) if tried else None
+def core_lines(tier: Optional[str]) -> int:
+    """How many lines a core first version on `tier` is told to stay under."""
+    return max(300, int(one_pass_code_tokens(tier) * CORE_SHARE / TOKENS_PER_LINE) // 50 * 50)
+
+
+class SplitOffer(NamedTuple):
+    """What a build too big for one generation is offered instead."""
+    parts_credits: Optional[int]    # a build in parts: its price, None when it is not offered
+    parts_tokens: int               # the code that price is for
+    core_credits: Optional[int]     # a core first version at the tier's own price; None for an update
+    bigger_tier: Optional[str]      # a tier that writes it in one generation, when the estimate fits one
+
+
+def split_offer(size: Optional[SizeCheck], tier: Optional[str], usd_to_eur: float, update: bool = False,
+                cut_off: Optional[CutOff] = None) -> SplitOffer:
+    """The offer for a build that does not fit one generation on `tier` (`size`,
+    None when nothing was measured) or repeats `cut_off`. In parts: priced by
+    the code it is expected to write — after a cut-off at least CUT_OFF_GROWTH
+    times what that tier writes in one generation, and never more than the
+    tier's largest build in parts (the model is told how much fits and says
+    what it left out) — but not after a build in parts of it ran out of room.
+    A core first version: one generation at the tier's price; an update has
+    none (its way out is a smaller change). A larger tier is named only when
+    nothing of this size was cut off."""
+    key = resolve_tier(tier)
+    code = size.code_tokens if size is not None else 0
+    if cut_off is not None:
+        code = max(code, int(one_pass_code_tokens(cut_off.tier) * CUT_OFF_GROWTH))
+    code = min(max(code, one_pass_code_tokens(key)), STAGED_MAX_CODE_TOKENS[key])
+    in_parts = None if cut_off is not None and cut_off.in_parts else staged_credits(key, code, usd_to_eur)
+    return SplitOffer(in_parts, code, None if update else tier_credits(key),
+                      size.bigger_tier if size is not None and cut_off is None else None)

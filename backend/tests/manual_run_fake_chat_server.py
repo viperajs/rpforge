@@ -17,11 +17,13 @@ that the pipeline must pass without a critical/high finding.
 FAKE_VARIANT=target_fallback writes plans the way the real planner does: the
 picked framework on the first line and "ox_target when it is started, else
 qb-target" — an ESX or Standalone plan must stay buildable in its framework.
-FAKE_VARIANT=cut_off makes every build and update write its files and then end
-cut off at the tier's output budget, as the real one does (category
-`truncated`, the real too_big_to_write message, uncharged): the next build of
-about as much on a tier that writes no more is refused (cut_off_before), and
-the page shows "Plan a smaller first version" above the composer.
+FAKE_VARIANT=cut_off makes every build and update that runs as one generation
+write its files and then end cut off at the tier's output budget, as the real
+one does (category `truncated`, the real too_big_to_write message, uncharged):
+the page then shows what it can be built as instead above the composer — in
+parts, at the offer's price, or as a core first version — and both of those
+are delivered here. The next build of about as much sent as one generation is
+refused with the same offer (cut_off_before).
 
 Screenshots (Generate mode) go through as on the real server: the plan says
 it was made from them, and a build sent them writes its SCREENSHOT NAMES line
@@ -245,8 +247,11 @@ _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
 CUT_OFF = os.getenv("FAKE_VARIANT") == "cut_off"
 
 
-async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, tried_tier=None,
-                      anyway=False):
+async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, whole=True,
+                      extra=None):
+    """The canned resource, written and checked. `whole`: it runs as one
+    generation, which FAKE_VARIANT=cut_off cuts off; a build in parts and a
+    core first version are delivered. `extra`: more fields for the result."""
     words = sum(len(c.split(" ")) for _, c in FILES)
     # A resource from FAKE_NUI_DIR (hud2 is ~30 000 words) is written at once
     # unless FAKE_BUILD_SECONDS asks for a pace.
@@ -261,8 +266,8 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
             yield "chunk", chunk
     yield "committed", None  # the code is written; the checks finish even if the client leaves
     await asyncio.sleep(CHECK_SECONDS)
-    if CUT_OFF and model:
-        raise ai_generator.UnusableOutputError(ai_generator.too_big_to_write(model, update, tried_tier, anyway),
+    if CUT_OFF and model and whole:
+        raise ai_generator.UnusableOutputError(ai_generator.too_big_to_write(model, update),
                                                usage={"output_tokens": model_max_tokens(model)}, model=model,
                                                category="truncated")
     files = [{"name": n, "language": _LANGUAGES.get(n.rsplit(".", 1)[-1], "lua"), "content": c} for n, c in FILES]
@@ -276,25 +281,36 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
                    "files": ai_generator._with_readme(files, "QBCore", title, "", report),
                    "truncated": False, "validated": True, "validation_errors": [],
                    "verification": report,
-                   "model": model, "usage": {"output_tokens": 900}}
+                   "model": model, "usage": {"output_tokens": 900}, **(extra or {})}
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
-                     tried_tier=None, anyway=False):
+                     core=False):
     # The title the real build gives it (a plan's type and framework lines are no title).
+    extra = {"core": True, "left_out": "the boss menu; the delivery missions"} if core else None
     async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
-                                   tried_tier=tried_tier, anyway=anyway):
+                                   whole=not core, extra=extra):
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), tried_tier=None,
-                    anyway=False):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
     # As stream_edit_script: titled from the spec like a build (so an update keeps
     # its README heading and resources/ folder), and a name already in the
     # resource being updated is not a copy.
     async for event in _fake_files(model, script_title(plan), images,
                                    f"{own_words}\n{ai_generator.resource_blocks(files)}", plan_edits,
-                                   update=True, tried_tier=tried_tier, anyway=anyway):
+                                   update=True):
+        yield event
+
+
+async def fake_parts(description, framework, *, model=None, credits=None, files=None, images=None, own_words="",
+                     plan_edits=()):
+    # As stream_build_in_parts: the same files, announced one by one, delivered.
+    if files:
+        own_words = f"{own_words}\n{ai_generator.resource_blocks(files)}"
+    async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
+                                   update=bool(files), whole=False,
+                                   extra={"parts": len(FILES), "left_out": ""}):
         yield event
 
 
@@ -526,6 +542,7 @@ def fakes():
                                         else fake_plan),
         "stream_generate_script": fake_build,
         "stream_edit_script": fake_edit,
+        "stream_build_in_parts": fake_parts,
         "stream_convert_script": fake_convert,
         "stream_fix_script": fake_fix,
     }

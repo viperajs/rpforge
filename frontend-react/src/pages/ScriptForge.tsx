@@ -26,8 +26,8 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import {
-  cutOffAdviceFrom, cutOffAdviceFromTurn, cutOffAdviceShown, sizeWarningFrom, sizeWarningShown, smallerPlanText,
-  type CutOffAdvice, type SizeWarning,
+  sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel, splitTurn,
+  type SizeWarning, type SplitKind,
 } from '../lib/sizeWarning';
 import {
   NO_GUARD, guardFor, guardRefusal, nextGuardEnd, pauseText, withRefusal, type GuardState,
@@ -68,6 +68,11 @@ function savePanelHidden(hidden: boolean): void {
  * the script. Plan on: a message gets a free plan with Generate / Edit.
  * Convert mode rewrites an attached resource for another framework in the
  * same chat. Every paid turn is priced on its button before it is sent. */
+/** What a build's journey label says about the way of the offer it took. */
+function splitTag(kind?: SplitKind): string {
+  return kind === 'parts' ? ' in parts' : kind === 'core' ? ' (core version)' : '';
+}
+
 export default function ScriptForge() {
   const t = useT();
   const { token } = useAuth();
@@ -111,13 +116,10 @@ export default function ScriptForge() {
   const activeIdRef = useRef<number | null>(null);
   // Synchronous double-submit guard for the moment before `streamKind` renders.
   const inFlight = useRef(false);
-  // A Plan-off message too big for one generation on its tier: why, right
-  // above the composer, with "Build anyway" (lib/sizeWarning).
+  // A build too big for one generation on its tier — refused for its size or
+  // as a repeat of a cut-off one, or just cut off: why, right above the
+  // composer, with what it can be built as instead (lib/sizeWarning).
   const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
-  // A build cut off at its tier's output budget, or refused as a repeat of one
-  // (cut_off_before): the advice above the composer, with "Plan a smaller first
-  // version" (lib/sizeWarning).
-  const [cutOff, setCutOff] = useState<CutOffAdvice | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   // The abuse guard's pauses (a 429, until its Retry-After) and blocks (a 403),
   // one for plans and one for paid runs (lib/limits.ts): what a refusal stops
@@ -138,7 +140,8 @@ export default function ScriptForge() {
   const sendGuard = mode === 'build' && planOn ? planGuard : paidGuard;
   const limits = useLimits();
   const { show } = useToast();
-  const confirmLarge = useRef(false);
+  // The way of the offer the composer's next send goes as (buildSplit).
+  const splitChoice = useRef<{ kind: SplitKind; price: number } | null>(null);
   // The active plan as the user is editing it, if they changed it: a change
   // typed with Plan on revises it (lib/plan.ts planTurn).
   const planEdit = useRef<string | undefined>(undefined);
@@ -240,7 +243,7 @@ export default function ScriptForge() {
     setActive(id);
     setMessages([]);
     setText('');
-    setCutOff(null);
+    setSizeWarning(null);
     setComposerKey((k) => k + 1);
     setLoadingThread(true);
     try {
@@ -263,7 +266,7 @@ export default function ScriptForge() {
     setMessages([]);
     setLoadingThread(false);
     setText('');
-    setCutOff(null);
+    setSizeWarning(null);
     setMode(nextMode);
     setComposerKey((k) => k + 1);
     setSidebarOpen(false);
@@ -297,7 +300,6 @@ export default function ScriptForge() {
     if (inFlight.current) return false;
     inFlight.current = true;
     setSizeWarning(null);
-    setCutOff(null);
     trackEvent('action', label);
     resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
@@ -342,9 +344,9 @@ export default function ScriptForge() {
       }
       else if (evt?.type === 'error') {
         trackEvent('error', failureLog(label, body.action, typeof evt.message === 'string' ? evt.message : 'error'));
-        // Cut off at the tier's output budget: the way out, above the composer too.
-        const advice = cutOffAdviceFromTurn(evt, body.action);
-        if (advice) setCutOff(advice);
+        // Cut off at the tier's output budget: the ways out, above the composer too.
+        const cut = sizeWarningFromTurn(evt, body.action, tier);
+        if (cut) setSizeWarning(cut);
       }
       else {
         lost = true;
@@ -355,18 +357,15 @@ export default function ScriptForge() {
       const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
       const guardSaid = e instanceof ApiError ? guardRefusal(e.status, detail, Date.now()) : null;
       if (guardSaid) { setGuard((g) => withRefusal(g, guardSaid)); setGuardClock(Date.now()); }
-      // Too big for one generation on this tier: said above the composer, which
-      // has the message back, rather than in the thread.
+      // Too big for one generation on this tier, by its size or because a
+      // build like it was just cut off: said above the composer, which has
+      // the message back, rather than in the thread.
       const refusedBuild = e instanceof ApiError && e.status === 409 && body.action === 'build';
       const size = refusedBuild ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
-      // A repeat of a build that was cut off: said above the composer too.
-      const repeat = refusedBuild ? cutOffAdviceFrom(detail) : null;
       if (size) {
-        trackEvent('action', `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
+        trackEvent('action', detail.error === 'cut_off_before' ? `${label}: refused, cut off before`
+          : `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
         setSizeWarning(size);
-      } else if (repeat) {
-        trackEvent('action', `${label}: refused, cut off before`);
-        setCutOff(repeat);
       } else if (e instanceof ApiError && e.status === 402) {
         trackEvent('action', `${label}: showed credit packs`);
         // The server's verdict: `trial_standard_only` when the tier can't take the trial.
@@ -437,32 +436,39 @@ export default function ScriptForge() {
       return run({ ...planTurn(message, planEdit.current), ...images },
         { userMessage, cost: 0, trialOk: true, label: `Plan${shots}` });
     }
-    // "Build anyway" sends through the composer like its own button does.
-    const anyway = confirmLarge.current;
-    confirmLarge.current = false;
-    return run({ action: 'build', text: message, expected_credits: cost ?? undefined, ...images,
-      ...(anyway ? { confirm_large: true } : {}) },
-      { userMessage, cost: cost ?? 0, trialOk,
-        label: `${hasBuild ? 'Update' : 'Build'}${anyway ? ' anyway' : ''} · ${tiers?.[tier]?.label ?? tier}${shots}` });
+    // A way of the offer sends through the composer like its own button does.
+    const split = splitChoice.current;
+    splitChoice.current = null;
+    const price = split?.price ?? cost;
+    return run({ action: 'build', text: message, expected_credits: price ?? undefined, ...images,
+      ...(split ? splitTurn(split.kind, split.price) : {}) },
+      { userMessage, cost: price ?? 0, trialOk,
+        label: `${hasBuild ? 'Update' : 'Build'}${splitTag(split?.kind)} · ${tiers?.[tier]?.label ?? tier}${shots}` });
   }
 
-  function buildAnyway() {
-    if (sizeWarning?.source === 'plan') {
-      generateFromPlan(undefined, true);
+  // A way of the offer: in parts at its price, or a core first version. A
+  // refused Plan-off message goes out again through the composer, which holds
+  // it; a plan card's Generate and a turn that was cut off build the thread's
+  // latest plan again.
+  function buildSplit(kind: SplitKind) {
+    const price = splitCredits(sizeWarning, kind);
+    if (!sizeWarning || price === null) return;
+    if (sizeWarning.source !== 'message') {
+      generateFromPlan(undefined, { kind, price });
       return;
     }
-    confirmLarge.current = true;
+    splitChoice.current = { kind, price };
     composerRef.current?.submit();
-    confirmLarge.current = false;  // the composer had nothing to send
+    splitChoice.current = null;  // the composer had nothing to send
   }
 
   // "Plan a smaller first version": Plan on, and the composer asks for it
   // (with a refused message, which the composer holds again, under it).
   function planSmaller() {
-    trackEvent('action', 'Cut off: plan a smaller first version');
+    trackEvent('action', 'Too large: plan a smaller first version');
     setPlanOn(true);
     setText(smallerPlanText(text));
-    setCutOff(null);
+    setSizeWarning(null);
   }
 
   function fix(turn: FixTurn): Promise<boolean> {
@@ -479,11 +485,12 @@ export default function ScriptForge() {
       label: `Fix · ${tiers?.[turn.tier]?.label ?? turn.tier}`, fixSource: source });
   }
 
-  function generateFromPlan(editedPlan?: string, anyway = false) {
+  function generateFromPlan(editedPlan?: string, split?: { kind: SplitKind; price: number }) {
     if (cost === null) return;
-    void run({ action: 'build', expected_credits: cost, ...(editedPlan ? { plan: editedPlan } : {}),
-      ...(anyway ? { confirm_large: true } : {}) },
-      { cost, trialOk, label: `Build from plan${anyway ? ' anyway' : ''} · ${tiers?.[tier]?.label ?? tier}` });
+    const price = split?.price ?? cost;
+    void run({ action: 'build', expected_credits: price, ...(editedPlan ? { plan: editedPlan } : {}),
+      ...(split ? splitTurn(split.kind, split.price) : {}) },
+      { cost: price, trialOk, label: `Build from plan${splitTag(split?.kind)} · ${tiers?.[tier]?.label ?? tier}` });
   }
 
   function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {
@@ -495,29 +502,34 @@ export default function ScriptForge() {
   const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
   const biggerTier = sizeWarning?.biggerTier ?? null;
+  const partsPrice = splitCredits(sizeWarning, 'parts');
+  const corePrice = splitCredits(sizeWarning, 'core');
+  // Each way the server offers, with its price on the button; the larger
+  // tier when it writes it in one generation; the planner, which is free.
   const sizeNote = sizeWarningShown(sizeWarning, { text, tier, mode, planOn }) ? (
     <div className="notice notice-warn" role="status">
       <Icon name="warning" />
-      <span>
-        {sizeWarning.message}
-        {/* Only where the server takes it (can_confirm): never on the largest
-            tier, when no tier fits, or for a day after a cut-off. */}
-        {sizeWarning.canConfirm && (
-          <>{' '}<button type="button" className="link" onClick={buildAnyway}>Build anyway</button></>
-        )}
-        {biggerTier && tiers?.[biggerTier] && (
-          <>{sizeWarning.canConfirm ? ' · ' : ' '}<button type="button" className="link" onClick={() => setTier(biggerTier as Tier)}>Use {tiers[biggerTier].label}</button></>
-        )}
-      </span>
-    </div>
-  ) : null;
-  const cutOffNote = cutOffAdviceShown(cutOff, { mode }) ? (
-    <div className="notice notice-warn" role="status">
-      <Icon name="warning" />
-      <span>
-        {cutOff.message}{' '}
-        <button type="button" className="link" onClick={planSmaller}>Plan a smaller first version</button>
-      </span>
+      <div>
+        <p>{sizeWarning.message}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {partsPrice !== null && (
+            <button type="button" className="btn-primary btn-sm" onClick={() => buildSplit('parts')}>
+              {splitLabel('parts', partsPrice)}
+            </button>
+          )}
+          {corePrice !== null && (
+            <button type="button" className="btn-outline btn-sm" onClick={() => buildSplit('core')}>
+              {splitLabel('core', corePrice)}
+            </button>
+          )}
+          {biggerTier && tiers?.[biggerTier] && (
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setTier(biggerTier as Tier)}>
+              Use {tiers[biggerTier].label}
+            </button>
+          )}
+          <button type="button" className="btn-ghost btn-sm" onClick={planSmaller}>Plan a smaller first version</button>
+        </div>
+      </div>
     </div>
   ) : null;
   // Why send is off — or, with send open, why a plan card's Generate is.
@@ -701,7 +713,6 @@ export default function ScriptForge() {
                 the fold, and only a grey button showed. */}
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
-            {cutOffNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{cutOffNote}</div>}
             {guardNote && !busy && <div className="mx-auto mb-2 max-w-[800px]">{guardNote}</div>}
             <Composer
               ref={composerRef}

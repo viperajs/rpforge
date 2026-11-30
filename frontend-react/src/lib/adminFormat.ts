@@ -168,12 +168,24 @@ export function failureParts(failure: string | null | undefined): { label: strin
   return { label: FAILURE_LABELS[category] ?? category, reason };
 }
 
-/** Admin → Generations: what a failed row says next to why it failed — "Build
- * anyway" when the build was sent past the size gate's warning (2026-11-21,
- * main._chat_build records confirm_large). Nothing on a delivered row. */
-export function failedRowTags(row: { status: 'ok' | 'failed'; confirm_large?: boolean }): string[] {
-  return row.status === 'failed' && row.confirm_large ? ['Build anyway'] : [];
+/** Admin → Generations: what a failed row says next to why it failed — how a
+ * build too big for one generation was run: "In parts" or "Core version"
+ * (2026-11-30, main._chat_build records parts / core), and on rows from
+ * before, "Build anyway" when it was sent past the size gate's warning
+ * (confirm_large). Nothing on a delivered row. */
+export function failedRowTags(row: { status: 'ok' | 'failed'; confirm_large?: boolean; parts?: boolean;
+  core?: boolean }): string[] {
+  if (row.status !== 'failed') return [];
+  return [row.parts ? 'In parts' : '', row.core ? 'Core version' : '', row.confirm_large ? 'Build anyway' : '']
+    .filter(Boolean);
 }
+
+/** What each of those tags means, for its tooltip. */
+export const ROW_TAG_HINTS: Record<string, string> = {
+  'In parts': 'Too big for one generation: written file by file, at a price by its size',
+  'Core version': 'Too big for one generation: a core first version at the tier\u2019s own price',
+  'Build anyway': 'Sent past the size warning with Build anyway',
+};
 
 /** Admin → Security → Connection check. The backend takes the visitor's IP
  * from one request header (CLIENT_IP_HEADER, cf-connecting-ip in production)

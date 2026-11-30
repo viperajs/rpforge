@@ -5,7 +5,7 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur, failedRowTags, failureParts, GENERATION_KIND_FILTERS } from '../../lib/adminFormat';
+import { eur, failedRowTags, failureParts, GENERATION_KIND_FILTERS, ROW_TAG_HINTS } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -18,8 +18,8 @@ export function Outcome({ status, retried }: { status: 'ok' | 'failed'; retried:
 
 /** Why a failed generation delivered nothing, on a line of its own under its
  * row (the table has no room for it in a column): the category, then the
- * reason — its start when it is long, the whole of it on hover — and "Build
- * anyway" when it was sent past the size gate's warning (failedRowTags). */
+ * reason — its start when it is long, the whole of it on hover — and how a
+ * build too big for one generation was run (failedRowTags). */
 function FailureReason({ failure, tags = [] }: { failure: string | null; tags?: string[] }) {
   const parts = failureParts(failure);
   if (!parts) return null;
@@ -29,7 +29,7 @@ function FailureReason({ failure, tags = [] }: { failure: string | null; tags?: 
       <span className="cell-strong">Why it failed: {parts.label}</span>
       {tags.map((tag) => (
         <span key={tag} className="status-pill is-warn" style={{ marginLeft: 8 }}
-              title="Sent past the size warning with Build anyway">{tag}</span>
+              title={ROW_TAG_HINTS[tag]}>{tag}</span>
       ))} · {short}
     </div>
   );

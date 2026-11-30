@@ -247,9 +247,12 @@ class EndpointChargingTest(unittest.TestCase):
             })
         self.assertEqual(res.status_code, 200)
         # What to do next (2026-10-28): it had said only that the limit was hit.
+        # Since 2026-11-30: in parts, or a core first version — never a larger
+        # tier to run the same request whole again.
         self.assertIn("too big to write in one go", res.text)
-        self.assertIn("Describe a smaller first version, then add the rest as changes", res.text)
-        self.assertNotIn("which writes more", res.text)       # RPForge 2.0 writes the most
+        self.assertIn("RPForge 2.0 reached its output limit before it finished", res.text)
+        self.assertIn("Build it in parts, or build a core first version and add the rest as changes", res.text)
+        self.assertNotIn("which writes more", res.text)
         self.assertNotIn("missing fxmanifest", res.text)
         self.assertNotIn('"done"', res.text)
         retry.assert_not_awaited()
@@ -287,11 +290,11 @@ class EndpointChargingTest(unittest.TestCase):
                 [{"name": "fxmanifest.lua", "content": "fx_version 'cerulean'"}], "a delivery job", "QBCore",
                 model="claude-sonnet-5-5"))
         self.assertEqual((build.category, update.category), ("truncated", "truncated"))
-        self.assertIn("Describe a smaller first version, then add the rest as changes, or pick Advanced, "
-                      "which writes more", str(build))
-        # An update writes every file again: a smaller change is what fits.
+        self.assertIn("Build it in parts, or build a core first version and add the rest as changes", str(build))
+        self.assertNotIn("pick Advanced", str(build))
+        # An update writes every file again: in parts, or a smaller change.
         self.assertIn("an update writes every file anew", str(update))
-        self.assertIn("Ask for a smaller change, or pick Advanced", str(update))
+        self.assertIn("Build the update in parts, or ask for a smaller change", str(update))
 
     def test_empty_expand_prompt_no_charge(self):
         with mock.patch.object(main, "expand_script_prompt",
