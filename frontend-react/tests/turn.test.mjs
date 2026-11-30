@@ -231,3 +231,26 @@ test('a plan streams with its own label and no note', () => {
   assert.equal(s.label, 'Writing a plan…');
   assert.equal(s.note, '');
 });
+
+test('readTurn: text, files, the commit point, a restart and the terminal event', async () => {
+  const { readTurn } = await import('../src/lib/turn.ts');
+  async function* events(list) { for (const e of list) yield e; }
+  const seen = [];
+  const on = { chunk: (t) => seen.push(['chunk', t]), file: (n) => seen.push(['file', n]),
+    written: () => seen.push(['written']), restart: () => seen.push(['restart']) };
+  const done = await readTurn(events([
+    { type: 'chunk', text: '=== fxmanifest.lua ===' }, { type: 'file_start', name: 'fxmanifest.lua' },
+    // The model's call was refused and is sent once more: what was shown is to go.
+    { type: 'restart' },
+    { type: 'chunk', text: '=== fxmanifest.lua ===' }, { type: 'file_start', name: 'fxmanifest.lua' },
+    { type: 'committed' }, { type: 'done', generation_id: 7 },
+  ]), on);
+  assert.deepEqual(seen, [['chunk', '=== fxmanifest.lua ==='], ['file', 'fxmanifest.lua'], ['restart'],
+    ['chunk', '=== fxmanifest.lua ==='], ['file', 'fxmanifest.lua'], ['written']]);
+  assert.deepEqual(done, { type: 'done', generation_id: 7 });
+  // A stream that ends without its done or error event: null. Unknown events and missing handlers are fine.
+  assert.equal(await readTurn(events([{ type: 'chunk', text: 'x' }, { type: 'restart' }, { type: 'committed' },
+    { type: 'something_new' }]), { chunk: () => {}, file: () => {} }), null);
+  const failed = await readTurn(events([{ type: 'error', message: 'no' }]), on);
+  assert.equal(failed.type, 'error');
+});

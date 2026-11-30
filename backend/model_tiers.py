@@ -110,6 +110,15 @@ NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
 })
 
+# Models that take an operator message inside `messages` ({"role": "system"},
+# no beta header): where a note added to one request goes, so the cached
+# prompt before it is still read. Any other model gets it as a last block of
+# the top-level system prompt (ai_generator._with_refusal_note).
+SYSTEM_MESSAGE_MODELS = frozenset({
+    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+})
+
 # Models that used to back a tier. Generations recorded under them keep grouping
 # under that tier in history and /admin/costs (their spend is still priced by
 # their own PRICING row, since usage_cost_usd prices by model id).

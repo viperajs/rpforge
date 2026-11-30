@@ -439,6 +439,19 @@ class Generation(Base):
     # rows from before. Until then the reason was only in the chat and the logs,
     # and Admin → Generations showed "Failed" alone.
     failure = Column(Text, nullable=True)
+    # How the run went (2026-11-30, _migrate_generation_run): every model
+    # call's stop reason in order ("end_turn", "max_tokens,end_turn",
+    # "refusal:cyber,refusal:cyber", "interrupted"), the output tokens it was
+    # billed, how many model calls it made and the stage it was in when it
+    # ended ("writing", "continuing", "checking", "correcting", a step of a
+    # build in parts). Until then the stop reason was only in the logs, and a
+    # failed row could not say whether the model had been cut off, had refused
+    # or had never been reached. NULL on rows from before, and where no call
+    # was tracked.
+    stop_reason = Column(String, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    attempts = Column(Integer, nullable=True)
+    last_stage = Column(String, nullable=True)
     # UI Preview (2026-10-26): the version shown (NULL = the output itself,
     # version 1) and how many of the free element edits are used.
     ui_version = Column(Integer, nullable=True)
@@ -848,6 +861,7 @@ def create_tables():
     _migrate_admin_audit(engine)
     _migrate_generation_images(engine)
     _migrate_generation_failure(engine)
+    _migrate_generation_run(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
     _migrate_token_version(engine)
@@ -1125,6 +1139,27 @@ def _migrate_generation_failure(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN failure TEXT"))
+
+
+_GENERATION_RUN_COLUMNS = (("stop_reason", "VARCHAR"), ("output_tokens", "INTEGER"), ("attempts", "INTEGER"),
+                           ("last_stage", "VARCHAR"))
+
+
+def _migrate_generation_run(target_engine):
+    """Additive migration (2026-11-30): how each run went — `stop_reason`,
+    `output_tokens`, `attempts` and `last_stage` — on a pre-existing
+    generations table. Each added only if absent, so safe to re-run; older
+    rows read NULL."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    have = {c["name"] for c in inspector.get_columns("generations")}
+    with target_engine.begin() as conn:
+        for name, kind in _GENERATION_RUN_COLUMNS:
+            if name not in have:
+                conn.execute(text(f"ALTER TABLE generations ADD COLUMN {name} {kind}"))
 
 
 def _migrate_admin_audit(target_engine):

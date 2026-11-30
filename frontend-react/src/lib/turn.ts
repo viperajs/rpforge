@@ -147,3 +147,31 @@ export async function settleTurn(rereadThread: () => Promise<void>, rereadBalanc
   try { await rereadThread(); } catch { /* the page keeps what it shows */ }
   rereadBalance();
 }
+
+/** What a turn's stream does to the page while it runs. */
+export interface TurnHandlers {
+  /** Text the model wrote. */
+  chunk: (text: string) => void;
+  /** A file it started. */
+  file: (name: string) => void;
+  /** The code is written (the commit point): leaving no longer cancels it. */
+  written?: () => void;
+  /** The model's call was refused and is sent once more (backend
+   * ai_generator.REFUSAL_NOTE): what was streamed so far is no draft of
+   * anything, and the answer starts again. */
+  restart?: () => void;
+}
+
+/** Reads one turn's events. Resolves with its terminal event (done or error),
+ * or null when the stream ended without one. */
+export async function readTurn(events: AsyncIterable<SSEEvent>, on: TurnHandlers): Promise<SSEEvent | null> {
+  let terminal: SSEEvent | null = null;
+  for await (const evt of events) {
+    if (evt.type === 'chunk') on.chunk(evt.text);
+    else if (evt.type === 'file_start') on.file(evt.name);
+    else if (evt.type === 'committed') on.written?.();
+    else if (evt.type === 'restart') on.restart?.();
+    else if (evt.type === 'done' || evt.type === 'error') terminal = evt;
+  }
+  return terminal;
+}

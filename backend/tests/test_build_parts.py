@@ -514,11 +514,15 @@ class ContinuationTest(unittest.TestCase):
         self.assertFalse(result["truncated"])
         self.assertEqual(files_of(result)["client.lua"], "print('hi')")
 
-    def test_a_refused_continuation_fails_the_build(self):
-        client = Client((self.CUT, "max_tokens", FULL), ("", "refusal", SMALL))
+    def test_a_continuation_refused_twice_fails_the_build(self):
+        """A refused call is sent once more with what this service is
+        (ai_generator.REFUSAL_NOTE; tests/test_failure_detail.py); refused
+        again, the build ends."""
+        client = Client((self.CUT, "max_tokens", FULL), ("", "refusal", SMALL), ("", "refusal", SMALL))
         events = self.build(client)
         self.assertEqual(events[-1][0], "refused")
         self.assertIn("declined", str(events[-1][1]))
+        self.assertEqual(len(client.requests), 3)
 
     def test_an_update_is_continued_too(self):
         files = [{"name": "fxmanifest.lua", "language": "lua",

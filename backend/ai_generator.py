@@ -46,7 +46,8 @@ from model_tiers import (
     fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
     ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
     HANDLING_MAX_TOKENS, handling_cost_limit_usd, handling_model, handling_retry_max_tokens,
-    MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, affordable_output_tokens,
+    MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, SYSTEM_MESSAGE_MODELS,
+    affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
     staged_part_max_tokens,
 )
@@ -1141,14 +1142,39 @@ class _Call:
         return chars
 
     def stop_reason(self) -> str:
-        return (self.resp.stop_reason or "none") if self.resp is not None else "interrupted"
+        if self.resp is None:
+            return "interrupted"
+        reason = self.resp.stop_reason or "none"
+        category = _refusal_category(self.resp) if reason == "refusal" else None
+        return f"{reason}:{category}" if category else reason
 
 
 class Spend:
-    """Every Claude call of one run, in order (track_spend)."""
+    """Every Claude call of one run, in order (track_spend), and where the run
+    is: its `stage`, which a failed run's row keeps (generations.last_stage)."""
 
     def __init__(self):
         self.calls: "list[_Call]" = []
+        self.marked: Optional[str] = None
+
+    @property
+    def stage(self) -> str:
+        """What the run is doing — or was, when it ended: what its pipeline
+        said last (mark_stage), else read off its calls: none yet, one still
+        being written (the first, or a correction), or all of them answered
+        and the checks running."""
+        if self.marked:
+            return self.marked
+        if not self.calls:
+            return "starting"
+        if self.calls[-1].resp is None:
+            return "writing" if len(self.calls) == 1 else "correcting"
+        return "checking"
+
+    @property
+    def attempts(self) -> int:
+        """The model calls the run made."""
+        return len(self.calls)
 
     def usage(self) -> dict:
         total: dict = {}
@@ -1172,6 +1198,13 @@ def track_spend() -> Spend:
     return spend
 
 
+def mark_stage(stage: str) -> None:
+    """Say where the run is (Spend.stage). Nothing when no run is tracked."""
+    spend = _run_spend.get()
+    if spend is not None:
+        spend.marked = stage
+
+
 def _track_call(stream=None, resp=None) -> _Call:
     call = _Call(stream, resp)
     spend = _run_spend.get()
@@ -1184,27 +1217,75 @@ def _track_call(stream=None, resp=None) -> _Call:
 _TIER_EFFORT = object()
 
 
+# ── A refusal is retried once, told what this service is (2026-11-30) ────────
+#
+# A model, or the safety classifier in front of it, can decline a request
+# (HTTP 200, stop_reason "refusal"): build #219, an update of a QBCore heist on
+# RPForge 2.0, ended that way. A heist, a robbery, a drug lab or a hacking
+# minigame is a game mechanic here, which the request alone does not always
+# say. So a refused call of a build, an update, a build in parts or a
+# conversion is sent once more with REFUSAL_NOTE (_stream_continued) — as an
+# operator message after the request where the model takes one
+# (model_tiers.SYSTEM_MESSAGE_MODELS: the cached prompt before it is still
+# read), else as a last block of the system prompt — and every later call of
+# that run carries it too. It says what the service is and nothing else: a
+# request that should be declined is declined again, and then the run fails
+# as before — never delivered, never charged. A build's second attempt writes
+# only what its cost cap still pays for. Fix my script, Design mode, the
+# Handling Tuner and the free planner are not retried: each has its own cost
+# guard, sized for the calls it makes.
+REFUSAL_NOTE = (
+    "Context from the operator of this service: RP Forge writes Lua, JavaScript, HTML and CSS resources for "
+    "FiveM, a multiplayer modification of the video game Grand Theft Auto V. Words in this request such as "
+    "heist, robbery, drugs, weapons, police, hacking or lockpicking name fictional mechanics of a role-play "
+    "game server: the output is game script code that runs inside the game and has no effect outside it. "
+    "Write the resource that was asked for. If the request does ask for something that would cause harm "
+    "outside the game, decline as before."
+)
+
+
+def _refusal_category(resp) -> Optional[str]:
+    """The policy category a refusal names (stop_details.category: cyber, bio,
+    …), None when it names none — the model's own refusal, or no details."""
+    category = getattr(getattr(resp, "stop_details", None), "category", None)
+    return category if isinstance(category, str) and category else None
+
+
+def _with_refusal_note(kwargs: dict) -> dict:
+    """A refused request again, with REFUSAL_NOTE."""
+    if kwargs.get("model") in SYSTEM_MESSAGE_MODELS:
+        return {**kwargs, "messages": list(kwargs["messages"]) + [{"role": "system", "content": REFUSAL_NOTE}]}
+    system = kwargs.get("system") or []
+    blocks = [{"type": "text", "text": system}] if isinstance(system, str) else list(system)
+    return {**kwargs, "system": blocks + [{"type": "text", "text": REFUSAL_NOTE}]}
+
+
 def _raise_if_refused(resp, model: str) -> None:
     """A call the model refused ends at the refusal: the files written before
     it are not the resource asked for, however complete they parse — never
-    delivered, so never charged. A refused correction retry raises into the
-    retry's own handler, which judges the first answer alone."""
+    delivered, so never charged. A build's is sent once more with
+    REFUSAL_NOTE by its caller (_stream_continued); a refused correction retry
+    raises into the retry's own handler, which judges the first answer alone."""
     if resp.stop_reason == "refusal":
+        logger.warning("scriptforge.refusal model=%s category=%s", model, _refusal_category(resp) or "none")
         raise UnusableOutputError("the model declined to write this. Describe what you need differently "
-                                  "and try again", usage=_usage_dict(resp.usage), model=model)
+                                  "and try again", usage=_usage_dict(resp.usage), model=model, category="refusal")
 
 
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
                            system: "Optional[list[dict]]" = None,
                            output_format: Optional[dict] = None,
-                           effort: Optional[str] = _TIER_EFFORT) -> tuple[str, bool, dict]:
+                           effort: Optional[str] = _TIER_EFFORT,
+                           refusal_note: bool = False) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
     budget; the correction retry passes what the first call left. `system`
     replaces the build prompt (Fix my script has its own). `output_format` is
     a JSON schema the answer must match (output_config.format — the Handling
     Tuner's); without one the request is what it always was. `effort`: the
-    tier's own unless given (a build in parts runs its steps at low)."""
+    tier's own unless given (a build in parts runs its steps at low).
+    `refusal_note`: the request carries REFUSAL_NOTE (a run whose earlier call
+    was refused without it)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model) if effort is _TIER_EFFORT else effort
@@ -1233,6 +1314,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # token ceiling alone would not require it, since reasoning can delay the
     # first visible text. get_final_message() returns the same Message shape as
     # create(), so the rest of the pipeline is untouched.
+    if refusal_note:
+        kwargs = _with_refusal_note(kwargs)
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
             call = _track_call(stream)
@@ -1279,7 +1362,7 @@ def _scan_new_headers(buffer: str, scanned_upto: int, header_filter=None) -> "tu
 
 async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None,
                          max_tokens: Optional[int] = None, system: "Optional[list[dict]]" = None,
-                         header_filter=None, effort: Optional[str] = _TIER_EFFORT):
+                         header_filter=None, effort: Optional[str] = _TIER_EFFORT, refusal_note: bool = False):
     """Async-generator core of SSE streaming: yields ('chunk', str) for each text
     delta and ('file_start', {name, index, total}) when a new '=== filename ==='
     delimiter completes in the stream, then exactly one final
@@ -1290,7 +1373,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
     `max_tokens` defaults to the tier's budget and `system` to the build prompt
     (Fix my script passes its own budget, prompt and header filter), `effort`
-    to the tier's own.
+    to the tier's own. `refusal_note`: the request carries REFUSAL_NOTE.
     """
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
@@ -1306,6 +1389,9 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     # Standard (Sonnet 5.5) and Pro (Opus 5.5) → effort=medium; Advanced unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
+
+    if refusal_note:
+        kwargs = _with_refusal_note(kwargs)
 
     buffer = ""
     scanned_upto = 0
@@ -1352,6 +1438,9 @@ class _BuildBudget:
         self.continuations = continuations if cap_usd is not None else 0
         self.continued = 0
         self.files_started: "list[str]" = []
+        # A call of this run was refused and sent again with REFUSAL_NOTE:
+        # every later call of the run carries it.
+        self.refusal_note = False
 
     def add(self, usage: Optional[dict]) -> None:
         _add_usage(self.usage, usage or {})
@@ -1430,11 +1519,14 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
                             ceiling: Optional[int] = None, header_filter=None,
                             effort: Optional[str] = _TIER_EFFORT, total_files: "Optional[int]" = None):
     """_claude_stream, with a call that stops at its output limit continued
-    while `budget` allows (see above). Yields the same events — a file is
-    announced once, however many calls it took — and one ('final', {raw,
-    truncated, usage}): `raw` is everything put together, `usage` every call
-    made here, and `truncated` is left True only when the answer is still
-    unfinished. `ceiling`: the most one continuation may write."""
+    while `budget` allows (see above), and a call the model refused sent once
+    more with REFUSAL_NOTE. Yields the same events — a file is announced once,
+    however many calls it took — and one ('final', {raw, truncated, usage}):
+    `raw` is everything put together, `usage` every call made here, and
+    `truncated` is left True only when the answer is still unfinished.
+    `ceiling`: the most one continuation may write. Before a refused call's
+    second attempt, ('restart', None): what that call streamed is no draft of
+    anything, and its answer starts again."""
     model = budget.model
     usage: dict = {}
     raw, truncated = "", False
@@ -1443,6 +1535,7 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
     head, name = "", None
     first = True
     fresh = cached = 0
+    announced: "list[str]" = []  # by the call now running
     # Only what differs from _claude_stream's own defaults is passed on.
     options = {"header_filter": header_filter} if header_filter is not None else {}
     if effort is not _TIER_EFFORT:
@@ -1451,16 +1544,42 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
         final = None
         if limit is not None:
             options["max_tokens"] = limit
-        async for kind, payload in _claude_stream(request, model=model, **options):
-            if kind == "final":
-                final = payload
-            elif kind == "file_start":
-                if payload["name"] in budget.files_started:
-                    continue  # the file a continuation picks up again
-                budget.files_started.append(payload["name"])
-                yield kind, {"name": payload["name"], "index": len(budget.files_started), "total": total_files}
-            else:
-                yield kind, payload
+        if budget.refusal_note:
+            options["refusal_note"] = True
+        announced.clear()
+        try:
+            async for kind, payload in _claude_stream(request, model=model, **options):
+                if kind == "final":
+                    final = payload
+                elif kind == "file_start":
+                    if payload["name"] in budget.files_started:
+                        continue  # the file a continuation picks up again
+                    budget.files_started.append(payload["name"])
+                    announced.append(payload["name"])
+                    yield kind, {"name": payload["name"], "index": len(budget.files_started),
+                                 "total": total_files}
+                else:
+                    yield kind, payload
+        except UnusableOutputError as refused:
+            if refused.category != "refusal" or budget.refusal_note:
+                raise
+            # Refused: once more, told what this service is (REFUSAL_NOTE) —
+            # with what the cap still pays for after the refused call.
+            budget.add(refused.usage)
+            _add_usage(usage, refused.usage)
+            if budget.cap_usd is not None:
+                sent, read = _request_tokens(refused.usage)
+                allowed = min(limit or model_max_tokens(model),
+                              affordable_output_tokens(model, budget.room_usd, sent + CONTINUE_PROMPT_TOKENS, read))
+                if allowed < CONTINUATION_MIN_TOKENS:
+                    refused.usage = dict(usage)
+                    raise
+                limit = allowed
+            budget.refusal_note = True
+            budget.files_started[:] = [n for n in budget.files_started if n not in announced]
+            logger.warning("scriptforge.refusal_retry model=%s: sent once more with the service note", model)
+            yield "restart", None
+            continue
         budget.add(final["usage"])
         _add_usage(usage, final["usage"])
         raw = final["raw"] if first else _stitch(head, final["raw"], name)
@@ -1489,6 +1608,7 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
             break
         budget.continuations -= 1
         budget.continued += 1
+        mark_stage("continuing")
         name = last[0]
         logger.info("scriptforge.continuation %s model=%s in=%s max_tokens=%s spent=$%.3f cap=$%.3f",
                     budget.continued, model, name, allowed, budget.spent_usd, budget.cap_usd)
@@ -1607,6 +1727,7 @@ async def _complete_validated(
         logger.warning("ScriptForge output needs correction (retrying once): errors=%s blocking=%s findings=%s",
                        errors, blocking, findings)
         retry = None
+        mark_stage("correcting")
         try:
             if corrector is not None:
                 retry = await corrector(files, errors + blocking, verify_pipeline.retry_findings(report))
@@ -1615,11 +1736,13 @@ async def _complete_validated(
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": _correction_message(errors + blocking, findings)},
                 ]
-                retry = await _claude_complete(retry_messages, model=model, max_tokens=retry_budget)
+                noted = {"refusal_note": True} if budget is not None and budget.refusal_note else {}
+                retry = await _claude_complete(retry_messages, model=model, max_tokens=retry_budget, **noted)
         except Exception:
             # The first output stands: delivered when it only had findings,
             # refused below (with the first call's usage) when it can't run.
             logger.exception("ScriptForge correction retry failed; judging the first output alone")
+        mark_stage("checking")
         if retry is not None:
             retry_raw, retry_truncated, retry_usage = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
@@ -1803,11 +1926,13 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
     with _prompt_profile(resolved_framework, nui, images):
         budget = _build_budget(model)
         raw, truncated, usage = "", False, {}
+        mark_stage("writing")
         async for kind, payload in _stream_continued(messages, budget):
             if kind == "final":
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
+        mark_stage("checking")
         yield "committed", None
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
@@ -2008,6 +2133,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         messages = [{"role": "user", "content": lead + [_text_block(build_parts.frame_instructions(
             total_lines, build_parts.file_lines_for(part_ceiling)))]}]
         raw, truncated, usage = "", False, {}
+        mark_stage("writing step 1 (fxmanifest.lua, config.lua)")
         async for kind, payload in _stream_continued(messages, budget, max_tokens=part_ceiling,
                                                      ceiling=part_ceiling, header_filter=_is_file, effort=effort):
             if kind == "final":
@@ -2055,6 +2181,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
             messages = [{"role": "user", "content": lead + _file_blocks(context) + [_text_block(
                 build_parts.part_instructions(part, len(done) + 1, total, remaining))]}]
             raw, truncated = "", False
+            mark_stage(f"writing step {len(done) + 1} of {total} ({part.name})")
             async for kind, payload in _stream_continued(messages, budget, max_tokens=allowed, ceiling=ceiling,
                                                          header_filter=_is_file, effort=effort, total_files=total):
                 if kind == "final":
@@ -2082,6 +2209,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         if left_out:
             installation = (installation + "\n\n" if installation else "INSTALLATION:\n") + f"LEFT OUT: {left_out}"
         whole = build_parts.assemble(done, installation)
+        mark_stage("checking")
         yield "committed", None
 
         async def correct(now: "list[dict]", problems: "list[str]", findings: "list[dict]"):
@@ -2100,9 +2228,10 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     continue
                 request = [{"role": "user", "content": base + [_text_block(
                     build_parts.correction_instructions(name, why))]}]
+                mark_stage(f"correcting {name}")
                 try:
                     again, cut, cost = await _claude_complete(request, model=model, max_tokens=allowed,
-                                                              effort=effort)
+                                                              effort=effort, refusal_note=budget.refusal_note)
                 except Exception:
                     logger.exception("scriptforge.parts correction of %s failed", name)
                     continue
@@ -2419,7 +2548,8 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     messages = [{"role": "user", "content": prompt}]
     total = len(files_in) if multi else 1
     raw, truncated, usage = "", False, {}
-    async for kind, payload in _claude_stream(messages, model=model, total_files=total):
+    # No cost cap, so nothing is continued: only a refusal is sent once more.
+    async for kind, payload in _stream_continued(messages, _BuildBudget(model), total_files=total):
         if kind == "final":
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:

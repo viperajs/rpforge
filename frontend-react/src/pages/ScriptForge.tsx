@@ -335,7 +335,7 @@ export default function ScriptForge() {
     const lostText = lostNotice(paid);
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; },
-        markWritten);
+        markWritten, resetLive);
       ended = evt;
       if (evt?.type === 'done') {
         trackEvent('action', `${label} finished`);

@@ -24,6 +24,10 @@ the page then shows what it can be built as instead above the composer — in
 parts, at the offer's price, or as a core first version — and both of those
 are delivered here. The next build of about as much sent as one generation is
 refused with the same offer (cut_off_before).
+FAKE_VARIANT=refused_once makes every build's first attempt write a few lines
+and end refused, as a real refusal can: the stream says `restart` (the page
+drops what it showed) and the second attempt, the one sent with
+ai_generator.REFUSAL_NOTE, writes the resource.
 
 Screenshots (Generate mode) go through as on the real server: the plan says
 it was made from them, and a build sent them writes its SCREENSHOT NAMES line
@@ -245,6 +249,7 @@ _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
 
 
 CUT_OFF = os.getenv("FAKE_VARIANT") == "cut_off"
+REFUSED_ONCE = os.getenv("FAKE_VARIANT") == "refused_once"
 
 
 async def _fake_files(model, title, images=None, own_words="", plan_edits=(), update=False, whole=True,
@@ -259,6 +264,14 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
     if images:
         # A build sent screenshots lists the names it reads in them first.
         yield "chunk", f"SCREENSHOT NAMES: {'; '.join(SCREENSHOT_NAMES) or 'none'}\n\n"
+    if REFUSED_ONCE:
+        # The first attempt: a file started, then refused. It is sent once more.
+        yield "chunk", "=== fxmanifest.lua ===\n"
+        yield "file_start", {"name": "fxmanifest.lua", "index": 1, "total": None}
+        async for chunk in _type("fx_version 'cerulean' -- THE REFUSED ATTEMPT, NEVER PART OF THE RESULT\n", 0.05):
+            yield "chunk", chunk
+        await asyncio.sleep(1.0)
+        yield "restart", None
     for i, (name, content) in enumerate(FILES, start=1):
         yield "chunk", f"=== {name} ===\n"
         yield "file_start", {"name": name, "index": i, "total": len(FILES)}
