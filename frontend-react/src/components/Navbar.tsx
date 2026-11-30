@@ -7,6 +7,7 @@ import BrandMark from './BrandMark';
 import UsageBadge from './UsageBadge';
 import { NAV_LINKS, type NavItem, accountLinks, navMenuKey } from '../lib/frame';
 import { Pumpkin, useHalloween } from './Halloween';
+import { SantaHat, useChristmas } from './Christmas';
 
 /** A top-level link, highlighted by its own rule rather than NavLink's path match. */
 function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
@@ -75,6 +76,7 @@ export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   const halloween = useHalloween();
+  const christmas = useChristmas();
 
   // Any navigation closes the drawer — otherwise it stays over the page.
   const closeOn = navMenuKey(location);
@@ -83,9 +85,12 @@ export default function Navbar() {
   return (
     <>
       <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
-        <div className="page flex h-16 items-center gap-3">
+        <div className="page flex h-14 items-center gap-3 sm:h-16">
           <Link to="/" className="brand-link flex items-center gap-2.5 min-w-0 mr-2" aria-label="RP Forge home">
-            <BrandMark />
+            <span className="relative shrink-0">
+              <BrandMark />
+              {christmas && <SantaHat size={20} className="pointer-events-none absolute -left-2 -top-3 -rotate-[24deg]" />}
+            </span>
             <span className="font-bold text-xl sm:text-[22px] tracking-tight font-display whitespace-nowrap">
               RP <span className="text-gradient">Forge</span>
             </span>

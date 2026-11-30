@@ -320,7 +320,7 @@ export default function ScriptChecker() {
           <dl className="mt-6 flex flex-col gap-4">
             {CHECKER_RULES.map((r) => (
               <div key={r.id} className="card !p-4">
-                <dt className="flex flex-wrap items-center gap-2">
+                <dt className="rule-head flex flex-wrap items-center gap-2">
                   <span className={pillClass(r.severity)}>{r.severity}</span>
                   <span className="font-medium">{r.title}</span>
                   <span className="mono text-xs text-faint">{r.id}</span>
