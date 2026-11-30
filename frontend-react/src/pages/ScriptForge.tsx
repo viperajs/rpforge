@@ -26,7 +26,8 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import {
-  sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel, splitTurn,
+  planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel,
+  splitTurn,
   type SizeWarning, type SplitKind,
 } from '../lib/sizeWarning';
 import {
@@ -527,7 +528,9 @@ export default function ScriptForge() {
               Use {tiers[biggerTier].label}
             </button>
           )}
-          <button type="button" className="btn-ghost btn-sm" onClick={planSmaller}>Plan a smaller first version</button>
+          {planSmallerOffered(sizeWarning) && (
+            <button type="button" className="btn-ghost btn-sm" onClick={planSmaller}>Plan a smaller first version</button>
+          )}
         </div>
       </div>
     </div>
