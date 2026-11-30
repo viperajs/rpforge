@@ -288,6 +288,50 @@ class CalibrationToolTest(unittest.TestCase):
             self.assertNotIn(word, text.lower())
 
 
+class ReplayPlanTest(unittest.TestCase):
+    """tests/manual_replay_cut_offs.py spends real money: how a build is
+    replayed and when it may start are decided without a model."""
+
+    def setUp(self):
+        import manual_replay_cut_offs
+        self.replay = manual_replay_cut_offs
+
+    def test_a_build_the_gate_stops_is_replayed_at_the_offers_price(self):
+        plan = self.replay.plan({"id": 1, "spec": TOURNAMENT, "words": TOURNAMENT}, "standard")
+        offer = build_size.split_offer(build_size.check_turn(TOURNAMENT, "standard"), "standard",
+                                       self.replay.USD_TO_EUR)
+        self.assertEqual((plan["stopped"], plan["measured"], plan["credits"]), (True, True, offer.parts_credits))
+        # Its worst case is its cost cap: the floor for every credit charged.
+        self.assertAlmostEqual(plan["worst_eur"], offer.parts_credits * model_tiers.COST_FLOOR_PER_CREDIT, places=3)
+
+    def test_one_the_gate_passes_or_never_measured_gets_the_offer_after_a_cut_off(self):
+        small = "A report tool with a list and a form."
+        for row in ({"id": 2, "spec": small, "words": small}, {"id": 3, "spec": "Framework: QBCore.\n" + small}):
+            with self.subTest(row=row["id"]):
+                plan = self.replay.plan(row, "standard")
+                self.assertEqual((plan["stopped"], plan["measured"]), (False, "words" in row))
+                grown = int(build_size.one_pass_code_tokens("standard") * build_size.CUT_OFF_GROWTH)
+                self.assertEqual(plan["credits"], model_tiers.staged_credits("standard", grown, self.replay.USD_TO_EUR))
+
+    def test_what_cannot_be_replayed_is_skipped(self):
+        self.assertIn("skip", self.replay.plan({"id": 4, "spec": "x", "words": "x", "edit": True}, "standard"))
+        self.assertIn("skip", self.replay.plan({"id": 5, "spec": ""}, "standard"))
+        shot = self.replay.plan({"id": 6, "spec": TOURNAMENT, "words": TOURNAMENT, "images": 2}, "standard")
+        self.assertIn("2 screenshot(s)", shot["notes"][0])
+
+    def test_a_build_starts_only_when_its_worst_case_fits(self):
+        self.assertTrue(self.replay.affordable(4.10, 0.90, 5.0))
+        self.assertFalse(self.replay.affordable(4.11, 0.90, 5.0))
+        self.assertEqual(self.replay.spent([{"eur": 0.5}, {"eur": 0.25}, {}]), 0.75)
+        self.assertTrue(self.replay.passed({"delivered": True, "stages": {"lint": "passed", "boot": "skipped"}}))
+        self.assertFalse(self.replay.passed({"delivered": True, "stages": {"lint": "failed"}}))
+        self.assertFalse(self.replay.passed({"delivered": False}))
+
+    def test_it_never_reads_or_writes_inside_a_repository(self):
+        self.assertTrue(self.replay.inside_a_repository(os.path.dirname(__file__)))
+        self.assertFalse(self.replay.inside_a_repository(os.path.expanduser("~")))
+
+
 class BudgetTest(unittest.TestCase):
     def test_the_room_is_the_code_one_generation_writes(self):
         self.assertEqual(build_size.code_budget("standard"), int(32768 * build_size.CODE_OF_OUTPUT["standard"]))
