@@ -21,7 +21,7 @@ import {
 } from '../../lib/images';
 import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
-import { controlsOnEntry, fixInputs, type ComposerMode } from '../../lib/composer';
+import { controlsOnEntry, controlsSummary, fixInputs, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
 
 export type { ComposerMode };
@@ -446,10 +446,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   }
 
   const tierLabel = p.tiers?.[p.tier]?.label ?? p.tier;
-  const summary = converting
-    ? `${from ?? 'From ?'} → ${p.framework}`
-    : fixing ? `Fix · ${p.framework} · ${p.tiers?.[fixTier]?.label ?? fixTier}${fixCost !== null ? ` · ${creditsText(fixCost)}` : ''}`
-    : `${tierLabel} · ${cost !== null ? creditsText(cost) : '…'} · Plan ${p.planOn ? 'on' : 'off'}`;
+  const summary = controlsSummary({
+    mode: p.mode, from, framework: p.framework, planOn: p.planOn,
+    tierLabel: fixing ? p.tiers?.[fixTier]?.label ?? fixTier : tierLabel,
+  });
 
   const fixSummary = fixSource && (
     <>
@@ -488,18 +488,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         </p>
       )}
 
-      {/* Below md the rest folds into one summary row to keep the thread visible. */}
-      <button
-        type="button"
-        className="composer-summary md:hidden"
-        aria-expanded={controlsOpen}
-        aria-controls="composer-controls"
-        onClick={() => setControlsOpen((v) => !v)}
-      >
-        <Icon name="sliders" /> <span className="truncate">{summary}</span>
-        <svg className={`ml-auto transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
-      </button>
-
+      {/* Below md these fold away to keep the thread visible; the summary beside
+          the send button opens them. */}
       <div id="composer-controls" className={`composer-controls ${controlsOpen ? 'is-open' : ''}`}>
         {converting ? (
           <>
@@ -724,7 +714,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       )}
 
       <div className="chat-composer-bar">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="composer-modes">
           <div className="mode-toggle" role="group" aria-label="Mode">
             <button type="button" aria-pressed={building} disabled={p.busy} onClick={() => p.onMode('build')}>
               <Icon name="sparkles" /> Generate
@@ -739,19 +729,32 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           {building && (
             <button
               type="button"
-              className="chat-icon-btn"
+              className="chat-icon-btn composer-shot"
               disabled={p.busy || shots.length >= MAX_IMAGES}
               title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 20 MB — big ones are shrunk first). You can also paste or drop one here."
               onClick={() => shotRef.current?.click()}
             >
-              <Icon name="image" /> Screenshot
+              <Icon name="image" /> <span className="sr-only md:not-sr-only">Screenshot</span>
             </button>
           )}
         </div>
-        <button type="submit" className="btn-primary btn-sm" disabled={!canSend}
-                title={overCap ? 'Over the size limit — shorten it to send' : undefined}>
-          {sendLabel}
-        </button>
+        <div className="composer-send">
+          {/* Phones only: what the folded controls are set to, and the way to them. */}
+          <button
+            type="button"
+            className="composer-summary md:hidden"
+            aria-expanded={controlsOpen}
+            aria-controls="composer-controls"
+            onClick={() => setControlsOpen((v) => !v)}
+          >
+            <Icon name="sliders" /> <span className="truncate">{summary}</span>
+            <svg className={`ml-auto flex-shrink-0 transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+          </button>
+          <button type="submit" className="btn-primary btn-sm" disabled={!canSend}
+                  title={overCap ? 'Over the size limit — shorten it to send' : undefined}>
+            {sendLabel}
+          </button>
+        </div>
       </div>
 
       {converting && !hasCode && !pasting && <p className="chat-hint">Convert rewrites a script for another framework. Attach the resource, pick From and To.</p>}

@@ -18,6 +18,10 @@ refuses any other amount.
 Black Friday 2026 (BLACK_FRIDAY_*): bonus credits on the one-time packs at the
 same prices, inside one window decided here on the server, and only while
 BLACK_FRIDAY_ENABLED is set. The subscription is not part of it.
+
+Christmas 2026 (CHRISTMAS_*): the same kind of promo, smaller, for December —
+Starter +1, Builder +5 at the same prices — only while CHRISTMAS_ENABLED is
+set. No subscription perk.
 """
 
 import os
@@ -141,6 +145,64 @@ def black_friday_active(now: Optional[datetime] = None) -> bool:
     return black_friday_status(now) == "live" and not promo_active(now)
 
 
+# ─── Christmas 2026 ───────────────────────────────────────────────────────────
+# Bonus credits on the one-time packs, same prices: Starter 10 + 1, Builder
+# 50 + 5 — half of Black Friday's, for a whole month (the owner's choice on
+# 2026-11-30, from the margins: Builder nets €0.354 a credit, Starter €0.425).
+# The window is 1 December 00:00 to 31 December 23:59:59 in Bulgaria, written
+# like Black Friday's as the first moment NOT in it (1 January 00:00
+# Europe/Sofia), so it starts exactly where Black Friday ends and the two never
+# overlap; were they made to, Black Friday wins. CHRISTMAS_STARTS_AT /
+# CHRISTMAS_ENDS_AT in the environment override the window (a naive value is
+# read in Europe/Sofia). Runs only while CHRISTMAS_ENABLED is 1/true/yes — off
+# by default — and never while the launch prices are on. The bonus credits are
+# ordinary pack credits: they never expire. The monthly plan is untouched and
+# has no Christmas perk (subscription_perk_months is Black Friday's alone).
+# The frontend's Christmas decor runs in the same window
+# (frontend-react/src/lib/christmas.ts, tests/christmas.test.mjs).
+CHRISTMAS_PROMO_ID = "christmas_2026"
+CHRISTMAS_BONUS: dict = {"starter": 1, "builder": 5}
+_DEFAULT_CHRISTMAS_START = "2026-12-01T00:00:00+02:00"
+_DEFAULT_CHRISTMAS_END = "2027-01-01T00:00:00+02:00"
+
+CHRISTMAS_STARTS_AT: datetime = _parse_iso(os.getenv("CHRISTMAS_STARTS_AT") or _DEFAULT_CHRISTMAS_START, SOFIA)
+CHRISTMAS_ENDS_AT: datetime = _parse_iso(os.getenv("CHRISTMAS_ENDS_AT") or _DEFAULT_CHRISTMAS_END, SOFIA)
+
+
+def christmas_enabled() -> bool:
+    """The CHRISTMAS_ENABLED flag, read on every call like Black Friday's."""
+    return (os.getenv("CHRISTMAS_ENABLED") or "").strip().lower() in ("1", "true", "yes")
+
+
+def christmas_status(now: Optional[datetime] = None) -> str:
+    """'off' / 'scheduled' / 'live' / 'ended', on the server's clock only."""
+    if not christmas_enabled():
+        return "off"
+    now = _now(now)
+    if now < CHRISTMAS_STARTS_AT:
+        return "scheduled"
+    if now < CHRISTMAS_ENDS_AT:
+        return "live"
+    return "ended"
+
+
+def christmas_active(now: Optional[datetime] = None) -> bool:
+    """Whether a pack bought at `now` gets its Christmas bonus: the flag on,
+    the window open, no launch prices and no Black Friday bonus instead."""
+    return christmas_status(now) == "live" and not promo_active(now) and not black_friday_active(now)
+
+
+def christmas_catalog(now: Optional[datetime] = None) -> dict:
+    now = _now(now)
+    return {
+        "status": christmas_status(now),
+        "active": christmas_active(now),
+        "starts_at": CHRISTMAS_STARTS_AT.isoformat().replace("+00:00", "Z"),
+        "ends_at": CHRISTMAS_ENDS_AT.isoformat().replace("+00:00", "Z"),
+        "bonus": dict(CHRISTMAS_BONUS),
+    }
+
+
 def subscription_perk_months(now: Optional[datetime] = None) -> int:
     """The renewals a subscription started at `now` carries over at
     BLACK_FRIDAY_ROLLOVER_PCT: BLACK_FRIDAY_ROLLOVER_MONTHS while the promo is
@@ -148,16 +210,25 @@ def subscription_perk_months(now: Optional[datetime] = None) -> int:
     return BLACK_FRIDAY_ROLLOVER_MONTHS if black_friday_status(now) == "live" else 0
 
 
+def _live_pack_promo(now: Optional[datetime] = None) -> "tuple[Optional[str], dict]":
+    """The pack promo a pack bought at `now` is under and its bonus table:
+    Black Friday, else Christmas, else none."""
+    if black_friday_active(now):
+        return BLACK_FRIDAY_PROMO_ID, BLACK_FRIDAY_BONUS
+    if christmas_active(now):
+        return CHRISTMAS_PROMO_ID, CHRISTMAS_BONUS
+    return None, {}
+
+
 def pack_bonus_credits(pack_key: str, now: Optional[datetime] = None) -> int:
-    """The bonus credits a pack bought at `now` brings — 0 outside the promo."""
-    if not black_friday_active(now):
-        return 0
-    return int(BLACK_FRIDAY_BONUS.get(pack_key, 0))
+    """The bonus credits a pack bought at `now` brings — 0 outside the promos."""
+    return int(_live_pack_promo(now)[1].get(pack_key, 0))
 
 
 def pack_promo_id(pack_key: str, now: Optional[datetime] = None) -> Optional[str]:
     """The promo a pack bought at `now` is under, or None."""
-    return BLACK_FRIDAY_PROMO_ID if pack_bonus_credits(pack_key, now) else None
+    promo, bonus = _live_pack_promo(now)
+    return promo if int(bonus.get(pack_key, 0)) else None
 
 
 def black_friday_catalog(now: Optional[datetime] = None) -> dict:
@@ -279,4 +350,5 @@ def catalog(now: Optional[datetime] = None) -> dict:
             "server_now": now.isoformat().replace("+00:00", "Z"),
         },
         "black_friday": black_friday_catalog(now),
+        "christmas": christmas_catalog(now),
     }
