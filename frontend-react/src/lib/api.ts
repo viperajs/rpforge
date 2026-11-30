@@ -137,9 +137,10 @@ export async function apiFetchForm<T = any>(path: string, formData: FormData): P
 
 /** One event from an SSE stream endpoint — `type` plus whatever fields that
  * event carries (chunk: text; file_start: name/index/total; committed: none,
- * the code is written; done: generation_id/result; error: message). */
+ * the code is written; restart: none, the model's answer starts again and
+ * what was streamed is to go; done: generation_id/result; error: message). */
 export interface SSEEvent {
-  type: 'chunk' | 'file_start' | 'committed' | 'done' | 'error';
+  type: 'chunk' | 'file_start' | 'committed' | 'restart' | 'done' | 'error';
   [key: string]: any;
 }
 

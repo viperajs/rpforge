@@ -1878,7 +1878,7 @@ def _failure_record(e: Optional[BaseException] = None, reason: str = "") -> str:
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
                     model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1,
                     trial: bool = False, stop_reason: Optional[str] = None,
-                    error: Optional[BaseException] = None):
+                    error: Optional[BaseException] = None, run: "Optional[Spend]" = None):
     """Record a failed generation (never charged — output is None) and surface
     an explicit no-credit-charged error to the user. Covers every non-streaming
     failure path: exceptions, timeouts, model errors, and unusable/empty output.
@@ -1888,12 +1888,35 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
     unusable output), `model`/`usage` are recorded so the admin cost view sees the
     real spend even though 0 credits were charged. `trial` is what the gate
     returned, so the refund goes back to the bucket the hold came from.
-    `stop_reason` is every call's (ai_generator.Spend), for the billing line.
+    `run` is the run's tracked calls (ai_generator.Spend): its stop reasons,
+    attempts and last stage go on the row and in the billing line.
     `error` is what ended the run, for the row's `failure` (else `message`)."""
     _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage,
-                     trial=trial, stop_reason=stop_reason,
+                     trial=trial, stop_reason=stop_reason, run=run,
                      failure=_failure_record(error) if error is not None else _failure_record(reason=message))
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
+
+
+STAGE_MAX_CHARS = 200
+
+
+def _run_fields(run: "Optional[Spend]", stop_reason: Optional[str], usage: Optional[dict]) -> dict:
+    """How a run went, as its generations row keeps it: every model call's stop
+    reason, the output tokens billed, the calls made and the stage it ended
+    in. A run that tracked no call (the legacy generators, a faked model)
+    keeps only what it was told."""
+    tokens = (usage or {}).get("output_tokens")
+    fields = {"stop_reason": (stop_reason or None), "output_tokens": tokens if isinstance(tokens, int) else None}
+    if run is not None:
+        fields["attempts"] = run.attempts
+        fields["last_stage"] = run.stage[:STAGE_MAX_CHARS]
+    return fields
+
+
+def _keep_run(gen: Generation, run: "Optional[Spend]", usage: Optional[dict]) -> None:
+    """_run_fields on a row that is written in place (a plan's)."""
+    for name, value in _run_fields(run, run.stop_reason() if run is not None else None, usage).items():
+        setattr(gen, name, value)
 
 
 def _lore_output_usable(output: Optional[dict]) -> bool:
@@ -1908,7 +1931,8 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
                      usage: Optional[dict] = None, trial: bool = False, image_count: int = 0,
-                     stop_reason: Optional[str] = None, failure: Optional[str] = None) -> Generation:
+                     stop_reason: Optional[str] = None, failure: Optional[str] = None,
+                     run: "Optional[Spend]" = None) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -1923,14 +1947,21 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
     failures. `image_count` is how many screenshots the call carried (they cost
-    no credits; their tokens are in `usage`). `stop_reason` is every call's
-    (ai_generator.Spend.stop_reason), for the billing line. `failure` is why a
-    failed one delivered nothing (_failure_record); a delivered one stores none.
+    no credits; their tokens are in `usage`). `run` is the run's tracked calls
+    (ai_generator.Spend): every call's stop reason, how many calls it made and
+    the stage it ended in are stored with the row (stop_reason, attempts,
+    last_stage — and output_tokens, from `usage`), so a failed run says in
+    Admin → Generations whether the model was cut off, refused or was never
+    reached, and where; `stop_reason` alone is for a caller without a run.
+    `failure` is why a failed one delivered nothing (_failure_record); a
+    delivered one stores none.
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
     never fails outright, so 'not None' alone does NOT mean usable."""
     charged = credits_cost if output is not None else 0
+    if run is not None:
+        stop_reason = run.stop_reason() or stop_reason
     gen = Generation(
         user_id=user.id,
         type=gen_type,
@@ -1941,6 +1972,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         credits_charged=charged,
         image_count=image_count,
         failure=failure if output is None else None,
+        **_run_fields(run, stop_reason, usage),
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
@@ -2192,6 +2224,12 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                         held = [_sse({"type": "chunk", "text": payload})]
                     elif kind == "file_start":
                         held.append(_sse({"type": "file_start", **payload}))
+                    elif kind == "restart":
+                        # The model's call was refused and is sent once more
+                        # (ai_generator.REFUSAL_NOTE): what the client has is
+                        # no draft of anything, and the answer starts again.
+                        held = []
+                        send(_sse({"type": "restart"}))
                     elif kind == "done":
                         result = payload
                     if kind in ("committed", "done"):
@@ -2216,7 +2254,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 # Stream ended without a usable result — treat as failure, release hold.
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, stop_reason=spend.stop_reason(),
+                                 image_count=image_count, run=spend,
                                  failure="no_result: the stream ended without a result")
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
@@ -2225,7 +2263,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 gen = _save_generation(db, user, gen_type, input_params, result,
                                        credits_cost=cost, model=result.get("model"),
                                        usage=spent(result.get("usage")), trial=trial, image_count=image_count,
-                                       stop_reason=spend.stop_reason())
+                                       run=spend)
                 reconciled = True
                 extra = _finish(gen, None)
                 done = {"type": "done", "generation_id": gen.id,
@@ -2238,7 +2276,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             user = db.get(User, user_id)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=cost, model=e.model, usage=spent(e.usage), trial=trial,
-                             image_count=image_count, stop_reason=spend.stop_reason(), failure=_failure_record(e))
+                             image_count=image_count, run=spend, failure=_failure_record(e))
             reconciled = True
             message = f"{_failure(e)} No credit was charged."
             # The category (_failure_record's): the page shows a cut-off's
@@ -2260,7 +2298,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 user = db.get(User, user_id)
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, stop_reason=spend.stop_reason(),
+                                 image_count=image_count, run=spend,
                                  failure=_failure_record(e))
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
@@ -2270,14 +2308,14 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 # Cancelled before any terminal outcome. CancelledError is a
                 # BaseException — it bypasses the `except Exception` handlers
                 # above — so without this the gate's hold would leak.
-                abandon(spent(), spend.stop_reason())
+                abandon(spent(), spend)
             try:
                 db.close()
             finally:
                 end_call()  # the abuse guard's call ends with the run (never raises)
                 queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
 
-    def abandon(usage=None, stop_reason=None):
+    def abandon(usage=None, run=None):
         """A run that ends with no outcome: release the hold and record the
         aborted run for stats."""
         try:
@@ -2286,7 +2324,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             _refund_credits(db, user, cost, trial=trial)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=0, model=fallback_model, usage=usage,
-                             image_count=image_count, stop_reason=stop_reason, failure=_CANCELLED_FAILURE)
+                             image_count=image_count, run=run, failure=_CANCELLED_FAILURE)
         except Exception:
             logger.exception("%s stream cleanup refund failed", gen_type)
         if on_abort is not None:
@@ -2554,17 +2592,17 @@ async def gen_script(
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
                         _failure(e), model=e.model, usage=spend.usage() or e.usage,
-                        cost=cost, trial=trial, stop_reason=spend.stop_reason(), error=e)
+                        cost=cost, trial=trial, run=spend, error=e)
     except Exception as e:
         logger.exception("script generation failed")
         _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.",
-                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason(),
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, run=spend,
                         error=e)
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
                            credits_cost=cost, model=output.get("model"),
                            usage=spend.usage() or output.get("usage"), trial=trial,
-                           stop_reason=spend.stop_reason())
+                           run=spend)
     return {"generation_id": gen.id, "result": output,
             "tier": tier, "credits_charged": gen.credits_charged}
 
@@ -2628,7 +2666,7 @@ async def gen_script_chat(
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
             None, credits_cost=cost, model=e.model, usage=spend.usage() or e.usage, trial=trial,
-            stop_reason=spend.stop_reason(), failure=_failure_record(e),
+            run=spend, failure=_failure_record(e),
         )
         raise HTTPException(status_code=500, detail=f"{_failure(e)} No credit was charged.")
     except Exception as e:
@@ -2638,7 +2676,7 @@ async def gen_script_chat(
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
             "AI generation failed.", model=model, usage=spend.usage(), cost=cost, trial=trial,
-            stop_reason=spend.stop_reason(), error=e,
+            run=spend, error=e,
         )
 
     if output.get("type") == "script":
@@ -2652,7 +2690,7 @@ async def gen_script_chat(
         gen = _save_generation(db, current_user, "script", input_params, result,
                                credits_cost=cost, model=result.get("model"),
                                usage=spend.usage() or result.get("usage"), trial=trial,
-                               stop_reason=spend.stop_reason())
+                               run=spend)
         return {
             "generation_id":   gen.id,
             "type":            "script",
@@ -2674,7 +2712,7 @@ async def gen_script_chat(
         {"framework": req.framework, "features": req.features or "",
          "messages": [m.model_dump() for m in req.messages], "model": tier},
         None, credits_cost=cost, model=output.get("model") or model,
-        usage=spend.usage() or output.get("usage"), trial=trial, stop_reason=spend.stop_reason(),
+        usage=spend.usage() or output.get("usage"), trial=trial, run=spend,
         failure=_QUESTION_FAILURE,
     )
     return {
@@ -2765,17 +2803,17 @@ async def gen_expand_prompt(
         logger.exception("script_prompt generation failed")
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.",
                         model=getattr(exc, "model", None) or PLAN_MODEL,
-                        usage=spend.usage() or getattr(exc, "usage", None), stop_reason=spend.stop_reason(),
+                        usage=spend.usage() or getattr(exc, "usage", None), run=spend,
                         trial=hold, error=exc)
 
     if not ((output or {}).get("prompt") or "").strip():
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.",
                         model=PLAN_MODEL, usage=spend.usage() or (output or {}).get("usage"),
-                        stop_reason=spend.stop_reason(), trial=hold)
+                        run=spend, trial=hold)
 
     gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output,
                            model=output.get("model"), usage=spend.usage() or output.get("usage"),
-                           stop_reason=spend.stop_reason(), trial=hold)
+                           run=spend, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -2807,17 +2845,17 @@ async def _run_convert(
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
                         _failure(e), model=e.model, usage=spend.usage() or e.usage,
-                        cost=cost, trial=trial, stop_reason=spend.stop_reason(), error=e)
+                        cost=cost, trial=trial, run=spend, error=e)
     except Exception as e:
         logger.exception("convert generation failed")
         _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.",
-                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason(),
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, run=spend,
                         error=e)
 
     gen = _save_generation(db, current_user, "convert", input_params, output,
                            credits_cost=cost, model=output.get("model"),
                            usage=spend.usage() or output.get("usage"), trial=trial,
-                           stop_reason=spend.stop_reason())
+                           run=spend)
     return gen, output
 
 
@@ -3096,6 +3134,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
             gen.output = json.dumps(result)
             gen.model = result.get("model") or PLAN_MODEL
             gen.token_usage = json.dumps(usage) if usage else None
+            _keep_run(gen, spend, usage)
             db.commit()
             recorded = True
             _log_plan_billing(gen, usage, spend.stop_reason())
@@ -3124,6 +3163,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     usage = spend.usage() or getattr(e, "usage", None)
                     if usage:
                         gen.token_usage = json.dumps(usage)
+                    _keep_run(gen, spend, usage)
                     _log_plan_billing(gen, usage, spend.stop_reason())
             _drop_edit(db, conversation_id, edit_message_id)
             db.commit()
@@ -3151,6 +3191,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     gen.failure = "cancelled: the client left before the plan was written"
                     if usage:
                         gen.token_usage = json.dumps(usage)
+                    _keep_run(gen, spend, usage)
                     db.commit()
                     if usage:
                         _log_plan_billing(gen, usage, spend.stop_reason())
@@ -7532,7 +7573,9 @@ async def admin_generations(
     rows from before 2026-10-28)."""
     query = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
                       Generation.model, Generation.token_usage, Generation.credits_charged,
-                      Generation.input_params, Generation.failure, Generation.output.is_(None).label("failed"),
+                      Generation.input_params, Generation.failure, Generation.stop_reason,
+                      Generation.output_tokens, Generation.attempts, Generation.last_stage,
+                      Generation.output.is_(None).label("failed"),
                       Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
              .join(User, User.id == Generation.user_id))
     if type:
@@ -7579,6 +7622,10 @@ async def admin_generations(
             "framework": admin_metrics.normalize_framework(params.get("framework") or params.get("to_framework")),
             "status": "failed" if r.failed else "ok",
             "failure": r.failure if r.failed else None,
+            # How the run went (2026-11-30): every model call's stop reason, the
+            # output tokens billed, the calls made and the stage it ended in.
+            "stop_reason": r.stop_reason, "output_tokens": r.output_tokens, "attempts": r.attempts,
+            "last_stage": r.last_stage,
             "retried": bool(r.retried) and not r.failed,
             # Sent past the size gate with "Build anyway" (main._chat_build, until
             # 2026-11-30); since then a build too big for one generation is built
