@@ -1,38 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cutOffAdviceFrom, cutOffAdviceFromTurn, cutOffAdviceShown, sizeWarningFrom, sizeWarningShown, smallerPlanText,
-  CUT_OFF_TURN_ADVICE, SMALLER_PLAN_PROMPT,
+  builtAsNote, offerFrom, planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits,
+  splitLabel, splitTurn, CUT_OFF_TURN_ADVICE, SMALLER_PLAN_PROMPT,
 } from '../src/lib/sizeWarning.ts';
 
+const offer = { parts: { credits: 3, lines: 4150 }, core: { credits: 1 } };
 const detail = {
   error: 'too_large_to_build',
   message: 'This asks for about 60 separate things — more than one Standard generation can write (about 45). '
-    + 'It would most likely be cut off before it finished, and nothing would be built. Describe a smaller first '
-    + 'version, then add the rest as changes, or pick Advanced. Nothing was charged.',
-  units: 60, capacity: 45, bigger_tier: 'advanced',
+    + 'It can be built in parts, file by file, for 3 credits, or as a core first version for 1 credit, with the '
+    + 'rest added as changes. Advanced writes it in one generation. Nothing was charged.',
+  units: 60, capacity: 45, bigger_tier: 'advanced', can_confirm: true, offer,
 };
 
-test('sizeWarningFrom: a too_large_to_build refusal becomes the warning, with the tier that fits', () => {
-  assert.deepEqual(sizeWarningFrom({ ...detail, can_confirm: true }, '  A HUD with 60 gauges  ', 'standard'), {
-    message: detail.message, biggerTier: 'advanced', canConfirm: true, text: 'A HUD with 60 gauges', tier: 'standard',
+test('sizeWarningFrom: a too_large_to_build refusal becomes the warning, with its offer and the tier that fits', () => {
+  assert.deepEqual(sizeWarningFrom(detail, '  A HUD with 60 gauges  ', 'standard'), {
+    message: detail.message, biggerTier: 'advanced', offer, text: 'A HUD with 60 gauges', tier: 'standard',
     source: 'message',
   });
   assert.equal(sizeWarningFrom({ ...detail, bigger_tier: null }, 'x', 'pro').biggerTier, null);
 });
 
-test('sizeWarningFrom: "Build anyway" only where the server takes it', () => {
-  // can_confirm is false on the largest tier, when no tier fits, and for a day
-  // after a build of the account was cut off (backend main._chat_build).
-  assert.equal(sizeWarningFrom({ ...detail, can_confirm: true }, 'x', 'standard').canConfirm, true);
-  assert.equal(sizeWarningFrom({ ...detail, can_confirm: false }, 'x', 'standard').canConfirm, false);
-  assert.equal(sizeWarningFrom(detail, 'x', 'standard').canConfirm, false);   // a server that does not say
+test('sizeWarningFrom: a repeat of a cut-off build carries the same offer', () => {
+  const repeat = {
+    error: 'cut_off_before',
+    message: 'A request this size was cut off 12 minutes ago on RPForge 2.0, so it is not run as one generation '
+      + 'again. It can be built in parts, file by file, for 9 credits, or as a core first version for 8 credits, '
+      + 'with the rest added as changes. Nothing was charged.',
+    cut_off_tier: 'pro', bigger_tier: null, can_confirm: true,
+    offer: { parts: { credits: 9, lines: 6550 }, core: { credits: 8 } },
+  };
+  const w = sizeWarningFrom(repeat, '', 'pro');
+  assert.equal(w.message, repeat.message);
+  assert.deepEqual(w.offer, repeat.offer);
+  assert.equal(w.source, 'plan');
+});
+
+test('offerFrom: only what the server offers, with whole positive prices', () => {
+  assert.deepEqual(offerFrom({ offer }), offer);
+  // After a build in parts ran out of room: no parts again. An update: no core.
+  assert.deepEqual(offerFrom({ offer: { parts: null, core: { credits: 1 } } }), { parts: null, core: { credits: 1 } });
+  assert.deepEqual(offerFrom({ offer: { parts: { credits: 4 }, core: null } }),
+    { parts: { credits: 4, lines: null }, core: null });
+  // A server that says nothing, or nonsense, offers nothing.
+  const none = { parts: null, core: null };
+  for (const bad of [undefined, null, 'x', {}, { offer: 'x' }, { offer: { parts: { credits: 0 }, core: { credits: -1 } } },
+    { offer: { parts: { credits: '3' }, core: { credits: 1.5 } } }]) {
+    assert.deepEqual(offerFrom(bad), none);
+  }
 });
 
 test('sizeWarningFrom: any other refusal is not a size warning', () => {
   assert.equal(sizeWarningFrom({ error: 'price_changed', message: 'x' }, 'x', 'standard'), null);
+  assert.equal(sizeWarningFrom({ error: 'cut_off_before' }, 'x', 'standard'), null);
   assert.equal(sizeWarningFrom('Describe your script first', 'x', 'standard'), null);
   assert.equal(sizeWarningFrom(undefined, 'x', 'standard'), null);
+});
+
+test('sizeWarningFromTurn: a build turn cut off at its output budget, with the offer its event carries', () => {
+  const cut = { type: 'error', category: 'truncated', offer, bigger_tier: null,
+    message: 'AI generation failed: this script is too big to write in one go. No credit was charged.' };
+  // The thread shows the server's message; above the composer, only the ways out.
+  assert.deepEqual(sizeWarningFromTurn(cut, 'build', 'standard'), {
+    message: CUT_OFF_TURN_ADVICE, biggerTier: null, offer, text: '', tier: 'standard', source: 'turn',
+  });
+  assert.match(CUT_OFF_TURN_ADVICE, /nothing was charged/);
+  assert.equal(sizeWarningFromTurn({ ...cut, category: 'validation' }, 'build', 'standard'), null);
+  assert.equal(sizeWarningFromTurn(cut, 'convert', 'standard'), null);
+  assert.equal(sizeWarningFromTurn({ ...cut, type: 'done' }, 'build', 'standard'), null);
+  assert.equal(sizeWarningFromTurn(null, 'build', 'standard'), null);
+  // An event without an offer (an admin's, an older server's) still says what happened.
+  assert.deepEqual(sizeWarningFromTurn({ type: 'error', category: 'truncated' }, 'build', 'pro').offer,
+    { parts: null, core: null });
 });
 
 test('sizeWarningShown: only while the same words go out on the same tier as a Plan-off message', () => {
@@ -46,51 +86,32 @@ test('sizeWarningShown: only while the same words go out on the same tier as a P
   assert.equal(sizeWarningShown(null, now), false);
 });
 
-test("sizeWarningShown: a plan card's Generate keeps its warning on the same tier, Plan on or off", () => {
+test("sizeWarningShown: a plan card's Generate and a cut-off turn keep theirs on the same tier, Plan on or off", () => {
   // No text: the server measured the idea the planner's plan was written from.
-  const w = sizeWarningFrom(detail, '', 'pro');
-  assert.equal(w.source, 'plan');
-  const now = { text: '', tier: 'pro', mode: 'build', planOn: true };
-  assert.equal(sizeWarningShown(w, now), true);
-  assert.equal(sizeWarningShown(w, { ...now, planOn: false, text: 'something new' }), true);
-  assert.equal(sizeWarningShown(w, { ...now, tier: 'advanced' }), false);
-  assert.equal(sizeWarningShown(w, { ...now, mode: 'fix' }), false);
+  const plan = sizeWarningFrom(detail, '', 'pro');
+  assert.equal(plan.source, 'plan');
+  const turn = sizeWarningFromTurn({ type: 'error', category: 'truncated', offer }, 'build', 'pro');
+  for (const w of [plan, turn]) {
+    const now = { text: '', tier: 'pro', mode: 'build', planOn: true };
+    assert.equal(sizeWarningShown(w, now), true);
+    assert.equal(sizeWarningShown(w, { ...now, planOn: false, text: 'something new' }), true);
+    assert.equal(sizeWarningShown(w, { ...now, tier: 'advanced' }), false);   // the offer's prices are this tier's
+    assert.equal(sizeWarningShown(w, { ...now, mode: 'fix' }), false);
+  }
 });
 
-const cutOffBefore = {
-  error: 'cut_off_before',
-  message: 'A request this size was cut off 12 minutes ago on RPForge 2.0, and Standard writes less: it would be cut '
-    + 'off again, and nothing would be built. Ask the planner for a smaller first version (free), then add the rest '
-    + 'as changes. Nothing was charged.',
-  cut_off_tier: 'pro', bigger_tier: null, can_confirm: false,
-};
-
-test('cutOffAdviceFrom: a cut_off_before refusal becomes the advice, any other is not', () => {
-  assert.deepEqual(cutOffAdviceFrom(cutOffBefore), { message: cutOffBefore.message });
-  assert.equal(cutOffAdviceFrom(detail), null);
-  assert.equal(cutOffAdviceFrom({ error: 'cut_off_before' }), null);
-  assert.equal(cutOffAdviceFrom('Describe your script first'), null);
-  assert.equal(cutOffAdviceFrom(undefined), null);
-});
-
-test('cutOffAdviceFromTurn: a build turn cut off at its output budget', () => {
-  const cut = { type: 'error', category: 'truncated', message: 'AI generation failed: this script is too big. No credit was charged.' };
-  // The thread shows the server's message; above the composer, only the way out.
-  assert.deepEqual(cutOffAdviceFromTurn(cut, 'build'), { message: CUT_OFF_TURN_ADVICE });
-  assert.match(CUT_OFF_TURN_ADVICE, /nothing was charged/);
-  assert.equal(cutOffAdviceFromTurn({ ...cut, category: 'validation' }, 'build'), null);
-  assert.equal(cutOffAdviceFromTurn(cut, 'convert'), null);
-  assert.equal(cutOffAdviceFromTurn({ ...cut, type: 'done' }, 'build'), null);
-  assert.equal(cutOffAdviceFromTurn(null, 'build'), null);
-});
-
-test('cutOffAdviceShown: in Generate mode, Plan on or off', () => {
-  // A plan card's Generate goes with Plan on: its refusal must show too.
-  const a = cutOffAdviceFrom(cutOffBefore);
-  assert.equal(cutOffAdviceShown(a, { mode: 'build' }), true);
-  assert.equal(cutOffAdviceShown(a, { mode: 'fix' }), false);
-  assert.equal(cutOffAdviceShown(a, { mode: 'convert' }), false);
-  assert.equal(cutOffAdviceShown(null, { mode: 'build' }), false);
+test('splitCredits, splitTurn, splitLabel: each way with the price the server named', () => {
+  const w = sizeWarningFrom(detail, 'x', 'standard');
+  assert.equal(splitCredits(w, 'parts'), 3);
+  assert.equal(splitCredits(w, 'core'), 1);
+  assert.equal(splitCredits(sizeWarningFrom({ ...detail, offer: { parts: null, core: null } }, 'x', 'standard'), 'parts'), null);
+  assert.equal(splitCredits(null, 'core'), null);
+  // The server reads the flag and refuses a price that is not the one it would charge.
+  assert.deepEqual(splitTurn('parts', 3), { confirm_large: true, expected_credits: 3 });
+  assert.deepEqual(splitTurn('core', 1), { core: true, expected_credits: 1 });
+  assert.equal(splitLabel('parts', 3), 'Build in parts · 3 credits');
+  assert.equal(splitLabel('core', 1), 'Core first version · 1 credit');
+  assert.equal(splitLabel('core', 8), 'Core first version · 8 credits');
 });
 
 test('smallerPlanText: the prompt, with a refused message the composer holds under it', () => {
@@ -101,4 +122,29 @@ test('smallerPlanText: the prompt, with a refused message the composer holds und
   assert.equal(smallerPlanText(' A tournament system '), `${SMALLER_PLAN_PROMPT}\n\nA tournament system`);
   const once = smallerPlanText('A tournament system');
   assert.equal(smallerPlanText(once), once);                         // a second click adds nothing
+});
+
+test('builtAsNote: a core first version and a build in parts say what is left for later', () => {
+  assert.equal(builtAsNote({ core: true, left_out: 'the boss menu; the delivery missions.' }),
+    'This is the core first version. Left for later: the boss menu; the delivery missions. '
+    + 'Ask for them as changes, one at a time.');
+  assert.equal(builtAsNote({ core: true }), 'This is the core first version. Add the rest as changes, one at a time.');
+  assert.equal(builtAsNote({ parts: 7, left_out: 'the admin panel' }),
+    'Built in 7 parts. Left for later: the admin panel. Ask for them as changes, one at a time.');
+  // An ordinary build, and a build in parts that built everything, say nothing.
+  assert.equal(builtAsNote({}), null);
+  assert.equal(builtAsNote({ parts: 7, left_out: '' }), null);
+  assert.equal(builtAsNote({ parts: 7 }), null);
+  assert.equal(builtAsNote({ left_out: 'x' }), null);
+});
+
+test('planSmallerOffered: for a first build, never for an update', () => {
+  const first = sizeWarningFrom({ error: 'too_large_to_build', message: 'm', offer: { parts: { credits: 3, lines: 3000 }, core: { credits: 1 } } }, 'x', 'standard');
+  const afterParts = sizeWarningFrom({ error: 'cut_off_before', message: 'm', offer: { parts: null, core: { credits: 1 } } }, 'x', 'standard');
+  // An update is offered no core first version: there is no first version to plan.
+  const update = sizeWarningFrom({ error: 'too_large_to_build', message: 'm', offer: { parts: { credits: 3, lines: 3000 }, core: null } }, 'x', 'standard');
+  assert.equal(planSmallerOffered(first), true);
+  assert.equal(planSmallerOffered(afterParts), true);
+  assert.equal(planSmallerOffered(update), false);
+  assert.equal(planSmallerOffered(null), false);
 });

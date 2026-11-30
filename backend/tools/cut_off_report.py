@@ -4,7 +4,7 @@ A cut-off build (generations.failure "truncated: …") is never charged, but its
 whole output budget is paid to Anthropic — about €2.25 on RPForge 2.0. This
 lists each one with how it got past the size gate (build_size.check_turn), and
 each delivered build with the output tokens it really took, so the gate's
-estimate (BASE_TOKENS, TOKENS_PER_UNIT, CODE_SHARE) can be recalibrated later.
+estimate can be recalibrated (tools/size_calibration.py does that from an export).
 
 Prints ids, sizes and euro sums — no emails, prompts or code.
 
@@ -19,11 +19,13 @@ build_size.requirement_units, the gate — how it passed the size gate: plan off
 was written from), revised plan or edited plan (not measured); recorded with
 the build since 2026-11-21, read off its conversation for older rows
 ("(inferred)") — and whether it was sent with "Build anyway" (confirm_large,
-recorded since 2026-11-21). A cut-off also says which earlier cut-off of the
-account it repeats as main._chat_build now judges it (build_size.repeated_cut_off
-within CUT_OFF_HOURS, on every tier after one sent with "Build anyway": those
-are the builds it would have refused before any hold); a delivered build adds its output tokens and the spec's first-build
-estimate, BASE_TOKENS + units × TOKENS_PER_UNIT.
+recorded from 2026-11-21 to 2026-11-30, when a build too big for one
+generation became a build in parts or a core first version). A cut-off also
+says which earlier cut-off of the account it repeats as main._chat_build now
+judges it (build_size.repeated_cut_off within CUT_OFF_HOURS, on whatever tier:
+those are the builds it now refuses as one generation before any hold); a
+delivered build adds its output tokens and the spec's first-build estimate,
+BASE_TOKENS + units × TOKENS_PER_UNIT.
 """
 import argparse
 import json
@@ -147,15 +149,17 @@ class Report:
             if gate != chat_store.GATE_PLAN_OFF:
                 thread = self.before_build(params, at)
                 words = chat_store.plan_words(thread) if thread and gate == chat_store.GATE_PLANNER_PLAN else None
-            request = build_size.build_request(spec, words=gate == chat_store.GATE_PLAN_OFF, word_text=words)
+            update = params.get("edit") is True
+            request = build_size.build_request(spec, words=gate == chat_store.GATE_PLAN_OFF, word_text=words,
+                                               update=update)
             earlier = [c for c in cut_offs[b["user_id"]] if at is None or c.at is None or at - c.at < window]
             # Admins are exempt (main._chat_build), as from the abuse guard.
-            repeat = None if b["is_admin"] else build_size.repeated_cut_off(request, tier, earlier)
+            repeat = None if b["is_admin"] else build_size.repeated_cut_off(request, earlier)
             row["repeat_of"] = f"#{repeat.generation_id}" if repeat else ""
             cut_rows.append(row)
             cut_offs[b["user_id"]].insert(0, build_size.CutOff(
                 b["id"], at, tier, spec, units, None if gate is None or inferred else gate == chat_store.GATE_PLAN_OFF,
-                anyway=params.get("confirm_large") is True))
+                update=update, in_parts=params.get("parts") is True))
         return cut_rows, delivered_rows
 
 
@@ -179,8 +183,8 @@ def render(cut_rows, delivered_rows, days):
     total = sum(r["eur"] for r in cut_rows)
     refused = [r for r in cut_rows if r["repeat_of"]]
     line(f"**{len(cut_rows)} cut-off builds, €{total:.2f}.** {len(refused)} of them, €{sum(r['eur'] for r in refused):.2f}, "
-         f"repeat an earlier cut-off of the account within {abuse_config.CUT_OFF_HOURS.value} hours on a tier that "
-         f"writes no more: the cut_off_before check refuses those now, before any hold.")
+         f"repeat an earlier cut-off of the account within {abuse_config.CUT_OFF_HOURS.value} hours, on whatever "
+         f"tier: the cut_off_before check refuses those as one generation now, before any hold.")
     line("")
     line("| Tier | Cut off | Cost |")
     line("|---|---|---|")

@@ -2,6 +2,7 @@ import FilesCard from './FilesCard';
 import FixCard from './FixCard';
 import type { UiView } from './DesignMode';
 import type { ChatMessage } from '../../lib/chat';
+import { builtAsNote } from '../../lib/sizeWarning';
 
 /** A result message as its full card: a fix as a FixCard, a build or a
  * conversion as a FilesCard. The thread renders it in place; from 1400px the
@@ -29,7 +30,12 @@ export default function ResultCard({ m, resourceTitle, onPatch }: {
       />
     );
   }
+  // A core first version, or a build in parts that left something out: what
+  // is still to add, above the files.
+  const note = builtAsNote(m);
   return (
+    <>
+    {note && <p className="notice notice-accent mb-2" role="note">{note}</p>}
     <FilesCard
       files={m.files || []}
       title={resourceTitle || m.title || ''}
@@ -44,5 +50,6 @@ export default function ResultCard({ m, resourceTitle, onPatch }: {
         files: view.files, ui_version: view.version, ...(view.verification ? { verification: view.verification } : {}),
       }))}
     />
+    </>
   );
 }

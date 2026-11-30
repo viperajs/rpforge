@@ -376,6 +376,14 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
         d["credits_charged"] = gen.credits_charged
         if out.get("verification"):
             d["verification"] = out["verification"]
+        # A build too big for one generation (2026-11-30): a core first
+        # version, or written in parts — and what either left for later.
+        if out.get("core"):
+            d["core"] = True
+        if out.get("parts"):
+            d["parts"] = out["parts"]
+        if out.get("left_out"):
+            d["left_out"] = out["left_out"]
         if out.get("kind") == FIX_KIND:
             d["fix"] = {k: out.get(k) for k in ("summary", "changes", "unchanged_count", "other_files_count",
                                                  "source_name", "notes_file")}

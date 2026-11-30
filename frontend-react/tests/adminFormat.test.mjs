@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
-  failedRowTags,
+  failedRowTags, ROW_TAG_HINTS,
   PROBE_IP, spoofProbeFromError, spoofVerdict, adjustmentInput, adjustResultText, signedCredits, MAX_CREDIT_CHANGE,
   CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON } from '../src/lib/adminFormat.ts';
 import { readFileSync } from 'node:fs';
@@ -104,6 +104,13 @@ test('failedRowTags: a failed build sent with "Build anyway" says so', () => {
   assert.deepEqual(failedRowTags({ status: 'failed', confirm_large: false }), []);
   assert.deepEqual(failedRowTags({ status: 'ok', confirm_large: true }), []);   // delivered: nothing to explain
   assert.deepEqual(failedRowTags({ status: 'failed' }), []);
+});
+
+test('failedRowTags: a failed build in parts or core first version says which', () => {
+  assert.deepEqual(failedRowTags({ status: 'failed', parts: true }), ['In parts']);
+  assert.deepEqual(failedRowTags({ status: 'failed', core: true }), ['Core version']);
+  assert.deepEqual(failedRowTags({ status: 'ok', parts: true, core: true }), []);
+  for (const tag of ['In parts', 'Core version', 'Build anyway']) assert.ok(ROW_TAG_HINTS[tag]);
 });
 
 test('failureParts: an unknown category reads as itself, rows from before say nothing', () => {

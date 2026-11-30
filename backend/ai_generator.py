@@ -30,12 +30,14 @@ from script_validator import (
 )
 from readme_generator import build_readme_file, build_fix_notes, FIX_NOTES_NAME
 import admin_metrics
+import build_parts
 import build_size
 import fix_edits
 import fix_input
 import handling_meta
 import handling_tune
 import nui_preview
+import security_scan
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
@@ -44,6 +46,9 @@ from model_tiers import (
     fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
     ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
     HANDLING_MAX_TOKENS, handling_cost_limit_usd, handling_model, handling_retry_max_tokens,
+    MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, affordable_output_tokens,
+    build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
+    staged_part_max_tokens,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -1175,6 +1180,10 @@ def _track_call(stream=None, resp=None) -> _Call:
     return call
 
 
+# "The tier's own effort" for a call's `effort` argument (None means none is sent).
+_TIER_EFFORT = object()
+
+
 def _raise_if_refused(resp, model: str) -> None:
     """A call the model refused ends at the refusal: the files written before
     it are not the resource asked for, however complete they parse — never
@@ -1188,15 +1197,17 @@ def _raise_if_refused(resp, model: str) -> None:
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
                            system: "Optional[list[dict]]" = None,
-                           output_format: Optional[dict] = None) -> tuple[str, bool, dict]:
+                           output_format: Optional[dict] = None,
+                           effort: Optional[str] = _TIER_EFFORT) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
     budget; the correction retry passes what the first call left. `system`
     replaces the build prompt (Fix my script has its own). `output_format` is
     a JSON schema the answer must match (output_config.format — the Handling
-    Tuner's); without one the request is what it always was."""
+    Tuner's); without one the request is what it always was. `effort`: the
+    tier's own unless given (a build in parts runs its steps at low)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
-    effort = model_effort(model)
+    effort = model_effort(model) if effort is _TIER_EFFORT else effort
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
@@ -1268,7 +1279,7 @@ def _scan_new_headers(buffer: str, scanned_upto: int, header_filter=None) -> "tu
 
 async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None,
                          max_tokens: Optional[int] = None, system: "Optional[list[dict]]" = None,
-                         header_filter=None):
+                         header_filter=None, effort: Optional[str] = _TIER_EFFORT):
     """Async-generator core of SSE streaming: yields ('chunk', str) for each text
     delta and ('file_start', {name, index, total}) when a new '=== filename ==='
     delimiter completes in the stream, then exactly one final
@@ -1278,11 +1289,12 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     whole point is live output — unlike _claude_complete, which only streams
     above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
     `max_tokens` defaults to the tier's budget and `system` to the build prompt
-    (Fix my script passes its own budget, prompt and header filter).
+    (Fix my script passes its own budget, prompt and header filter), `effort`
+    to the tier's own.
     """
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
-    effort = model_effort(model)
+    effort = model_effort(model) if effort is _TIER_EFFORT else effort
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
@@ -1318,6 +1330,174 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
             max_tokens, model,
         )
     yield "final", {"raw": buffer, "truncated": truncated, "usage": _usage_dict(resp.usage)}
+
+
+# ── A call that stops at its output limit is continued (2026-11-30) ───────────
+#
+# Until now a build whose first call reached max_tokens was cut off there:
+# never delivered, never charged, and paid in full. It is asked to go on from
+# the line it stopped at instead — at most MAX_CONTINUATIONS times a build,
+# and only with the output tokens the build's cost cap still pays for
+# (model_tiers.continuation_max_tokens). What comes back is put together with
+# what was written (_stitch) and judged like any answer.
+
+class _BuildBudget:
+    """One build's cost cap and what it has used: every finished call's usage,
+    and the continuations it has left. `cap_usd` None is no cap (the callers
+    that never had one), and then nothing is continued either."""
+
+    def __init__(self, model: str, cap_usd: Optional[float] = None, continuations: int = MAX_CONTINUATIONS):
+        self.model, self.cap_usd = model, cap_usd
+        self.usage: dict = {}
+        self.continuations = continuations if cap_usd is not None else 0
+        self.continued = 0
+        self.files_started: "list[str]" = []
+
+    def add(self, usage: Optional[dict]) -> None:
+        _add_usage(self.usage, usage or {})
+
+    @property
+    def spent_usd(self) -> float:
+        return usage_cost_usd(self.model, self.usage)
+
+    @property
+    def room_usd(self) -> float:
+        return float("inf") if self.cap_usd is None else self.cap_usd - self.spent_usd
+
+
+def _request_tokens(usage: Optional[dict]) -> "tuple[int, int]":
+    """(what a call's request held outside the prompt cache, what it read from
+    or wrote to it), from its usage: the next call of the same build reads the
+    second from the cache and sends the first again."""
+    u = usage or {}
+    return u.get("input_tokens", 0) or 0, ((u.get("cache_read_input_tokens", 0) or 0)
+                                           + (u.get("cache_creation_input_tokens", 0) or 0))
+
+
+def _cut_at_line(raw: str) -> str:
+    """What a call that stopped at its output limit wrote, up to its last whole
+    line: the line it stopped in is written again by the continuation."""
+    cut = (raw or "").rfind("\n")
+    return raw[:cut] if cut != -1 else ""
+
+
+def _last_header(text: str, header_filter=None) -> "Optional[tuple[str, int, int]]":
+    """The last file delimiter line in `text`: (name, where its line starts,
+    where the file's content starts). None when no file was started."""
+    found = None
+    at = 0
+    for line in text.splitlines(keepends=True):
+        m = _FILE_HEADER_LINE_RE.match(line.rstrip("\r\n"))
+        if m and (header_filter is None or header_filter(m.group(1).strip())):
+            found = (m.group(1).strip(), at, at + len(line))
+        at += len(line)
+    return found
+
+
+def _code_complete(raw: str) -> bool:
+    """A cut-off answer whose files are all there: the cut fell in the
+    INSTALLATION notes that follow the last file."""
+    last = _last_header(raw)
+    return bool(last and _INSTALLATION_MARKER_RE.search(raw[last[2]:]))
+
+
+def _first_lines(text: str, count: int = 3) -> "list[str]":
+    return [line.strip() for line in text.splitlines() if line.strip()][:count]
+
+
+def _stitch(head: str, more: str, name: Optional[str]) -> str:
+    """`head` — an answer cut at its last whole line, in the middle of the file
+    `name` — with its continuation `more`. The continuation opens with that
+    file's delimiter and goes on from the next line, so its lines join the
+    file; one that wrote the file again from its first line replaces what was
+    there; anything else (no delimiter, another file first) follows as it is."""
+    if not name:
+        return more
+    last = _last_header(head)
+    lines = more.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+    m = _FILE_HEADER_LINE_RE.match(lines[start].rstrip("\r\n")) if start < len(lines) else None
+    if m and last and safe_output_name(m.group(1)).lower() == safe_output_name(name).lower():
+        body = "".join(lines[start + 1:])
+        written = _first_lines(head[last[2]:])
+        if len(written) == 3 and _first_lines(body) == written:
+            return head[:last[1]] + "".join(lines[start:])
+        return head + "\n" + body
+    return head + "\n" + more
+
+
+async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Optional[int] = None,
+                            ceiling: Optional[int] = None, header_filter=None,
+                            effort: Optional[str] = _TIER_EFFORT, total_files: "Optional[int]" = None):
+    """_claude_stream, with a call that stops at its output limit continued
+    while `budget` allows (see above). Yields the same events — a file is
+    announced once, however many calls it took — and one ('final', {raw,
+    truncated, usage}): `raw` is everything put together, `usage` every call
+    made here, and `truncated` is left True only when the answer is still
+    unfinished. `ceiling`: the most one continuation may write."""
+    model = budget.model
+    usage: dict = {}
+    raw, truncated = "", False
+    request = messages
+    limit = max_tokens
+    head, name = "", None
+    first = True
+    fresh = cached = 0
+    # Only what differs from _claude_stream's own defaults is passed on.
+    options = {"header_filter": header_filter} if header_filter is not None else {}
+    if effort is not _TIER_EFFORT:
+        options["effort"] = effort
+    while True:
+        final = None
+        if limit is not None:
+            options["max_tokens"] = limit
+        async for kind, payload in _claude_stream(request, model=model, **options):
+            if kind == "final":
+                final = payload
+            elif kind == "file_start":
+                if payload["name"] in budget.files_started:
+                    continue  # the file a continuation picks up again
+                budget.files_started.append(payload["name"])
+                yield kind, {"name": payload["name"], "index": len(budget.files_started), "total": total_files}
+            else:
+                yield kind, payload
+        budget.add(final["usage"])
+        _add_usage(usage, final["usage"])
+        raw = final["raw"] if first else _stitch(head, final["raw"], name)
+        truncated = final["truncated"]
+        if not truncated:
+            break
+        if _code_complete(raw):
+            # Only the installation notes were cut short: every file is written.
+            logger.info("scriptforge.cut_off in the installation notes: the files are complete (model=%s)", model)
+            truncated = False
+            break
+        head = _cut_at_line(raw)
+        last = _last_header(head)
+        if last is None or budget.continuations <= 0:
+            break  # nothing written to go on from (all reasoning), or no continuation left
+        if first:
+            fresh, cached = _request_tokens(final["usage"])
+        # What the continuation sends back: at most every token written so far
+        # (reasoning included), and code is at least two bytes a token.
+        written = min(usage.get("output_tokens", 0) or 0, -(-len(head.encode("utf-8")) // 2))
+        allowed = continuation_max_tokens(model, budget.cap_usd, budget.spent_usd, written + fresh, cached,
+                                          ceiling or model_max_tokens(model))
+        if allowed is None:
+            logger.info("scriptforge.continuation skipped: the cost cap pays for no more (model=%s spent=$%.3f "
+                        "cap=$%.3f)", model, budget.spent_usd, budget.cap_usd)
+            break
+        budget.continuations -= 1
+        budget.continued += 1
+        name = last[0]
+        logger.info("scriptforge.continuation %s model=%s in=%s max_tokens=%s spent=$%.3f cap=$%.3f",
+                    budget.continued, model, name, allowed, budget.spent_usd, budget.cap_usd)
+        request = messages + [{"role": "assistant", "content": head.rstrip()},
+                              {"role": "user", "content": build_parts.continue_instructions(name)}]
+        limit = allowed
+        first = False
+        yield "chunk", "\n"  # the live view's unfinished line ends here
+    yield "final", {"raw": raw, "truncated": truncated, "usage": usage}
 
 
 def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", report: dict,
@@ -1361,9 +1541,19 @@ async def _complete_validated(
     screenshot: bool = False,
     own_words: str = "",
     plan_edits: "Sequence[tuple[str, str]]" = (),
+    budget: "Optional[_BuildBudget]" = None,
+    corrector=None,
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
+
+    `budget`: the build's cost cap (a build's; None for the callers that have
+    none) — the retry then also needs room under it for its whole input and
+    output (model_tiers.build_retry_max_tokens). `corrector`: what makes the
+    one correction instead of the whole-resource retry call — a build in parts
+    writes only the files with a problem again (stream_build_in_parts);
+    `await corrector(files, problems, findings)` answers (raw, truncated,
+    usage) like the retry call, or None when it corrected nothing.
 
     `screenshot`: the build was sent screenshots, so a name it said it read in
     them (SCREENSHOT NAMES) that turns up in the files is a validation error —
@@ -1405,26 +1595,33 @@ async def _complete_validated(
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
     first_report = None
-    retry_budget = retry_max_tokens(model, (usage or {}).get("output_tokens"))
+    if budget is not None and budget.cap_usd is not None:
+        retry_budget = build_retry_max_tokens(model, budget.cap_usd, budget.spent_usd, usage)
+    else:
+        retry_budget = retry_max_tokens(model, (usage or {}).get("output_tokens"))
 
-    if (errors or blocking or findings) and not truncated and retry_budget is None:
+    if (errors or blocking or findings) and not truncated and corrector is None and retry_budget is None:
         logger.warning("ScriptForge output needs correction but the first call used most of the output budget "
                        "(no retry): errors=%s blocking=%s findings=%s", errors, blocking, findings)
     elif (errors or blocking or findings) and not truncated:
         logger.warning("ScriptForge output needs correction (retrying once): errors=%s blocking=%s findings=%s",
                        errors, blocking, findings)
-        retry_messages = messages + [
-            {"role": "assistant", "content": raw},
-            {"role": "user", "content": _correction_message(errors + blocking, findings)},
-        ]
+        retry = None
         try:
-            retry_raw, retry_truncated, retry_usage = await _claude_complete(retry_messages, model=model,
-                                                                             max_tokens=retry_budget)
+            if corrector is not None:
+                retry = await corrector(files, errors + blocking, verify_pipeline.retry_findings(report))
+            else:
+                retry_messages = messages + [
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": _correction_message(errors + blocking, findings)},
+                ]
+                retry = await _claude_complete(retry_messages, model=model, max_tokens=retry_budget)
         except Exception:
             # The first output stands: delivered when it only had findings,
             # refused below (with the first call's usage) when it can't run.
             logger.exception("ScriptForge correction retry failed; judging the first output alone")
-        else:
+        if retry is not None:
+            retry_raw, retry_truncated, retry_usage = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
             retry_files, retry_installation = parse_script_output(retry_raw)
             retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
@@ -1499,66 +1696,52 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
     return reasons
 
 
-def too_big_to_write(model: str, update: bool = False, tried_tier: Optional[str] = None,
-                     anyway: bool = False) -> str:
-    """Why a build cut off at its output budget delivered nothing, and what to
-    do instead. A first build gets the plan step's advice; an update writes the
-    whole resource again, so a smaller change is what fits. A larger tier, when
-    there is one, writes more (build_size.larger_tier) — but only one larger
-    than every tier that already cut this spec off: `tried_tier`, the largest
-    (main._chat_build, build_size.largest_tried). On RPForge 2.0, or once it
-    cut the spec off, no model writes it in one generation (2026-11-21: one
-    account was sent from RPForge 2.0 to Standard and back by this advice).
-    `anyway`: the build was sent past the size warning with "Build anyway" —
-    the warning said it could not be written, and now no model builds it for
-    CUT_OFF_HOURS (main._chat_build), so no tier is offered."""
+def too_big_to_write(model: str, update: bool = False, in_parts: bool = False) -> str:
+    """Why a build cut off at its output limit delivered nothing, and what to
+    do instead. Since 2026-11-30 the same request never runs as one generation
+    again (main._chat_build): it is offered in parts, at a price by its size,
+    or as a core first version — the page shows both above the message box
+    (lib/sizeWarning.ts) — so the advice names them and no larger tier, which
+    until then sent one account from RPForge 2.0 to Standard and back. An
+    update writes the whole resource again: in parts, or a smaller change.
+    `in_parts`: a build in parts whose price could not pay for its last files
+    — the plan was bigger than its estimate, and only a smaller one is left."""
+    label = TIERS[tier_for_model(model) or "standard"]["label"]
+    if in_parts:
+        return ("this script turned out bigger than its price pays for, and writing stopped before the last file "
+                "was finished. Build a core first version and add the rest as changes, or ask the planner for a "
+                "smaller first version")
     if update:
-        what = ("the script is too big to write again in one go — an update writes every file anew, and the "
-                "model reached its output limit before it finished")
-        advice = "Ask for a smaller change"
-    else:
-        what = "this script is too big to write in one go — the model reached its output limit before it finished"
-        advice = "Describe a smaller first version, then add the rest as changes"
-    if anyway:
-        import abuse_config  # imports nothing of ours that imports this module
-        hours = abuse_config.CUT_OFF_HOURS.value
-        return (f"{what}. It was sent past the size warning with Build anyway, so no model builds it for "
-                f"{hours} hour{'s' if hours != 1 else ''}. {advice}")
-    tier = tier_for_model(model)
-    top = tier
-    if tried_tier in TIERS and (tier is None or TIERS[tried_tier]["max_tokens"] > TIERS[tier]["max_tokens"]):
-        top = tried_tier
-    larger = build_size.larger_tier(top)
-    if larger:
-        return f"{what}. {advice}, or pick {TIERS[larger]['label']}, which writes more"
-    label = TIERS[top]["label"]
-    why = (f"{label} writes the most" if top == tier
-           else f"a request this size was cut off on {label} too, and it writes the most")
-    return f"{what}. No model writes this in one generation: {why}. {advice}"
+        return (f"the script is too big to write again in one go — an update writes every file anew, and {label} "
+                "reached its output limit before it finished. Build the update in parts, or ask for a smaller change")
+    return (f"this script is too big to write in one go — {label} reached its output limit before it finished. "
+            "Build it in parts, or build a core first version and add the rest as changes")
 
 
 async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
                          resolved_framework: str, description: str, model: str, screenshot: bool = False,
                          own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                         update: bool = False, tried_tier: Optional[str] = None, anyway: bool = False) -> dict:
+                         update: bool = False, budget: "Optional[_BuildBudget]" = None, corrector=None,
+                         in_parts: bool = False) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
     non-streaming and streaming callers — the model call is the only thing that
     differs between them. `update`: an "Update script" (stream_edit_script),
-    for what a cut-off one tells the user; `tried_tier`, the largest tier that
-    already cut this spec off, and `anyway`, sent with "Build anyway"
-    (too_big_to_write)."""
+    for what a cut-off one tells the user (too_big_to_write). `budget`: the
+    build's cost cap, which the correction retry stays under; `corrector` and
+    `in_parts`: a build in parts (stream_build_in_parts) corrects single files
+    and says so when it ran out of room."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
                                         description=description, screenshot=screenshot, own_words=own_words,
-                                        plan_edits=plan_edits)
+                                        plan_edits=plan_edits, budget=budget, corrector=corrector)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses. Until
     # 2026-10-28 it said only that the limit was reached and that no retry was
     # made — a client asking RPForge 2.0 for a 200-feature HUD learned nothing
     # about what to do next.
     if checked["truncated"]:
-        raise UnusableOutputError(too_big_to_write(model, update, tried_tier, anyway), usage=checked["usage"],
+        raise UnusableOutputError(too_big_to_write(model, update, in_parts), usage=checked["usage"],
                                   model=model, category="truncated")
     if not has_usable_files(checked["files"]):
         raise UnusableOutputError(
@@ -1574,7 +1757,7 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
             usage=checked["usage"], model=model,
         )
     title = script_title(description)
-    return {
+    result = {
         "title":             title,
         "framework":         resolved_framework,
         "files":             _with_readme(checked["files"], resolved_framework, title, checked["installation"],
@@ -1588,6 +1771,9 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
         "model":             model,
         "usage":             checked["usage"],
     }
+    if budget is not None and budget.continued:
+        result["continuations"] = budget.continued  # calls that went on from an output limit
+    return result
 
 
 async def generate_script(description: str, framework: str, features: str = "",
@@ -1599,36 +1785,53 @@ async def generate_script(description: str, framework: str, features: str = "",
         return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
 
 
+def _build_budget(model: str) -> _BuildBudget:
+    """The cost cap of one build at its tier's own price (model_tiers.BUILD_COST_CAP_EUR)."""
+    return _BuildBudget(model, build_cost_cap_usd(tier_for_model(model), admin_metrics.USD_TO_EUR))
+
+
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
-                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False,
-                         tried_tier: Optional[str] = None, anyway: bool = False):
+                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False, core: bool = False):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
-    ('done', result)."""
+    ('done', result). A call that stops at its output limit is continued while
+    the build's cost cap pays for it (_stream_continued), before the commit
+    point: everything the client reads until then is still a first draft.
+    `core`: a core first version — what it left for later is in the result."""
     with _prompt_profile(resolved_framework, nui, images):
+        budget = _build_budget(model)
         raw, truncated, usage = "", False, {}
-        async for kind, payload in _claude_stream(messages, model=model):
+        async for kind, payload in _stream_continued(messages, budget):
             if kind == "final":
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
         yield "committed", None
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
-        if tried_tier:
-            extra["tried_tier"] = tried_tier
-        if anyway:
-            extra["anyway"] = True
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
-                                      update=update, **extra)
+                                      update=update, budget=budget, **extra)
+        if core:
+            result["core"] = True
+            result["left_out"] = build_parts.left_out(raw)
         yield "done", result
+
+
+# A core first version (2026-11-30): what a request too big for one generation
+# gets when its owner picks "Build a core first version" instead of the build
+# in parts — one generation at the tier's own price, told how much fits.
+CORE_SCOPE = """Scope: this specification is too large for one answer, so build its CORE FIRST VERSION now. Choose the features the resource cannot work without and build those completely, in at most about {lines} lines of code across all files; leave the rest for later changes. Every file you write must be complete, and the resource must run as it is. After the INSTALLATION section, end with one line `LEFT OUT: ...` that names each feature left for a later change, briefly."""
+
+
+def core_scope(model: str) -> str:
+    return CORE_SCOPE.format(lines=build_size.core_lines(tier_for_model(model)))
 
 
 async def stream_generate_script(description: str, framework: str, features: str = "",
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                                  own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                                 tried_tier: Optional[str] = None, anyway: bool = False):
+                                 core: bool = False):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -1643,15 +1846,16 @@ async def stream_generate_script(description: str, framework: str, features: str
     image blocks before the text, with SCREENSHOT_RULE and the NUI design module.
     `own_words`: what the user wrote in the thread, `plan_edits`: the plans
     they sent with the plan each replaced — names they wrote are theirs, not
-    copied from a screenshot (copied_screenshot_names). `tried_tier`: the
-    largest tier that already cut this spec off, and `anyway`: sent with
-    "Build anyway" — for what a cut-off says (too_big_to_write)."""
+    copied from a screenshot (copied_screenshot_names). `core`: a core first
+    version of a request too big for one generation (CORE_SCOPE)."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
+    if core:
+        user = f"{user}\n\n{core_scope(model)}"
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images), own_words=own_words,
-                                      plan_edits=plan_edits, tried_tier=tried_tier, anyway=anyway):
+                                      plan_edits=plan_edits, core=core):
         yield event
 
 
@@ -1707,8 +1911,7 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                             tried_tier: Optional[str] = None, anyway: bool = False):
+                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
@@ -1722,9 +1925,212 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
-                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True,
-                                      tried_tier=tried_tier, anyway=anyway):
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True):
         yield event
+
+
+# ── A build in parts (2026-11-30; build_parts has the design) ────────────────
+
+def _text_block(text: str, cache: bool = False) -> dict:
+    block = {"type": "text", "text": text}
+    if cache:
+        block["cache_control"] = {"type": "ephemeral"}
+    return block
+
+
+def _content_blocks(content) -> "list[dict]":
+    """A user turn's content as a list of blocks (it is a plain string without screenshots)."""
+    return [_text_block(content)] if isinstance(content, str) else list(content)
+
+
+def _file_blocks(files: "list[dict]") -> "list[dict]":
+    """The files written so far, one block each — a step's request is the one
+    before it plus one block, so each step reads the files before it from the
+    prompt cache — with the cache breakpoint on the newest."""
+    blocks = [_text_block(f"=== {f['name']} ===\n{f.get('content', '')}") for f in files]
+    if blocks:
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    return blocks
+
+
+def _is_file(name: str) -> bool:
+    return not build_parts.is_note(name)
+
+
+def _ran_out(budget: _BuildBudget, model: str, why: str) -> UnusableOutputError:
+    logger.warning("scriptforge.parts stopped: %s (model=%s spent=$%.3f cap=$%.3f)", why, model, budget.spent_usd,
+                   budget.cap_usd)
+    return UnusableOutputError(too_big_to_write(model, in_parts=True), usage=dict(budget.usage), model=model,
+                               category="truncated")
+
+
+async def stream_build_in_parts(description: str, framework: str, *, model: str, credits: int,
+                                files: "Optional[list[dict]]" = None, images: "Optional[list[dict]]" = None,
+                                own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
+    """A build too big for one generation, written file by file (build_parts):
+    the same events as stream_generate_script — every file announced as its
+    step starts, ('committed', None) once the last file is written, one
+    ('done', result) — and the same validation, verification and completeness
+    gate on the files put together. `credits` is what it charges: its cost cap
+    is COST_FLOOR_PER_CREDIT for each (model_tiers.build_cost_cap_usd), every
+    call is given only the output tokens that cap still pays for, and the
+    model is told how many lines of code that is before it plans the files.
+    `files`: the resource an update starts from. A step that stops at its
+    output limit is continued like any call (_stream_continued); a build that
+    runs out of room is not delivered and never charged, like every failure.
+
+    The one correction is a file's own: a file the checks found a problem in
+    is written again alone (build_parts.problems_by_file), never the whole
+    resource, and the better-scoring whole is kept."""
+    tier = tier_for_model(model)
+    budget = _BuildBudget(model, build_cost_cap_usd(tier, admin_metrics.USD_TO_EUR, credits))
+    update = bool(files)
+    if update:
+        spec, resolved_framework = _build_user_prompt(description, framework, "")
+        before = resource_blocks(files)
+        opening = build_parts.UPDATE_OPENING.format(file_blocks=before, spec=spec)
+        own_words = f"{own_words}\n{before}"
+    else:
+        opening, resolved_framework = _build_user_prompt(description, framework, "")
+    nui = bool(images) or wants_nui_design(description, files)
+    lead = _content_blocks(_with_images(opening, images, SCREENSHOT_TURN_NOTE))
+    part_ceiling = staged_part_max_tokens(tier)
+    # Every step at one effort, so they share the prompt cache; low where the
+    # tier sets one: the design is made in step 1 and written down for the rest.
+    effort = "low" if model_effort(model) else None
+    total_lines = build_parts.lines_for(staged_code_tokens(tier, credits, admin_metrics.USD_TO_EUR))
+
+    def room_for(fresh: int, cached: int, ceiling: int) -> int:
+        return min(ceiling, affordable_output_tokens(model, budget.room_usd, fresh + CONTINUE_PROMPT_TOKENS, cached))
+
+    with _prompt_profile(resolved_framework, nui, bool(images)):
+        # Step 1: the manifest, the config, CONTRACT and PARTS.
+        messages = [{"role": "user", "content": lead + [_text_block(build_parts.frame_instructions(
+            total_lines, build_parts.file_lines_for(part_ceiling)))]}]
+        raw, truncated, usage = "", False, {}
+        async for kind, payload in _stream_continued(messages, budget, max_tokens=part_ceiling,
+                                                     ceiling=part_ceiling, header_filter=_is_file, effort=effort):
+            if kind == "final":
+                raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+            else:
+                yield kind, payload
+        if truncated:
+            raise _ran_out(budget, model, "step 1 reached its output limit")
+        yield "chunk", "\n\n"
+        blocks, _ = parse_script_output(raw)
+        notes = {b["name"].strip().upper(): b["content"] for b in blocks if build_parts.is_note(b["name"])}
+        done = [b for b in blocks if build_parts.is_file_name(b["name"])]
+        # A sub-heading inside the notes ('=== Events ===') parses as a block
+        # of its own: it stays with the contract, and is never a file.
+        stray = [f"{b['name']}\n{b['content']}" for b in blocks
+                 if not build_parts.is_note(b["name"]) and not build_parts.is_file_name(b["name"])]
+        if stray:
+            notes[build_parts.CONTRACT_NAME] = "\n\n".join([notes.get(build_parts.CONTRACT_NAME, "")] + stray).strip()
+        manifest = next((f for f in done if f["name"].lower() == build_parts.MANIFEST_NAME), None)
+        if manifest is None:
+            raise UnusableOutputError("the model did not return a usable resource (missing fxmanifest.lua "
+                                      "or fewer than two non-empty files)", usage=dict(budget.usage), model=model)
+        roles_of = security_scan.Manifest(manifest["content"])
+        declared = manifest_references(manifest["content"])
+        parts = build_parts.plan_parts(declared, build_parts.parse_parts(notes.get(build_parts.PARTS_NAME, "")),
+                                       [f["name"] for f in done],
+                                       {name: roles_of.role_of(name) or "" for name in declared})
+        if len(parts) > build_parts.MAX_PARTS:
+            raise _ran_out(budget, model, f"{len(parts)} files planned")
+        left_out = build_parts.left_out(notes.get(build_parts.PARTS_NAME, ""))
+        contract = notes.get(build_parts.CONTRACT_NAME, "")
+        context = list(done)
+        if contract:
+            context.append({"name": build_parts.CONTRACT_NAME, "content": contract})
+        logger.info("scriptforge.parts model=%s credits=%s lines=%s step1=%s parts=%s", model, credits, total_lines,
+                    [f["name"] for f in done], [(p.name, p.lines) for p in parts])
+        total = len(done) + len(parts)
+        installation = ""
+        # Steps 2…: one file a call, the files before it above.
+        for index, part in enumerate(parts):
+            if any(f["name"].lower() == part.name.lower() for f in done):
+                continue  # an earlier step wrote it along with its own file
+            fresh, cached = _request_tokens(usage)
+            ceiling = build_parts.part_max_tokens(part, part_ceiling)
+            # Next to the last step's request: what it wrote is new, the rest is read from the cache.
+            allowed = room_for(fresh + (usage.get("output_tokens", 0) or 0), cached, ceiling)
+            if allowed < CONTINUATION_MIN_TOKENS:
+                raise _ran_out(budget, model, f"no room left for {part.name}")
+            remaining = [p.name for p in parts[index + 1:]
+                         if not any(f["name"].lower() == p.name.lower() for f in done)]
+            messages = [{"role": "user", "content": lead + _file_blocks(context) + [_text_block(
+                build_parts.part_instructions(part, len(done) + 1, total, remaining))]}]
+            raw, truncated = "", False
+            async for kind, payload in _stream_continued(messages, budget, max_tokens=allowed, ceiling=ceiling,
+                                                         header_filter=_is_file, effort=effort, total_files=total):
+                if kind == "final":
+                    raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+                else:
+                    yield kind, payload
+            if truncated:
+                raise _ran_out(budget, model, f"{part.name} reached its output limit")
+            written, notes_after = parse_script_output(raw)
+            written = [f for f in written if build_parts.is_file_name(f["name"]) and (f.get("content") or "").strip()
+                       and not any(d["name"].lower() == f["name"].lower() for d in done)]
+            if not any(f["name"].lower() == part.name.lower() for f in written):
+                if len(written) == 1 and written[0]["name"] == "output.lua":
+                    written[0]["name"] = part.name  # the file without its delimiter line
+                    ext = part.name.rsplit(".", 1)[-1].lower() if "." in part.name else "lua"
+                    written[0]["language"] = _EXT_LANG.get(ext, "lua")
+                else:
+                    raise UnusableOutputError(f"the generated resource is incomplete — `{part.name}` was never "
+                                              "produced. A script that cannot run is not charged",
+                                              usage=dict(budget.usage), model=model)
+            done.extend(written)
+            context.extend(written)
+            installation = notes_after or installation
+            yield "chunk", "\n\n"
+        if left_out:
+            installation = (installation + "\n\n" if installation else "INSTALLATION:\n") + f"LEFT OUT: {left_out}"
+        whole = build_parts.assemble(done, installation)
+        yield "committed", None
+
+        async def correct(now: "list[dict]", problems: "list[str]", findings: "list[dict]"):
+            """Write each file with a problem again, alone, while there is room."""
+            targets = build_parts.problems_by_file([f["name"] for f in now], problems, findings)
+            fixed: "dict[str, str]" = {}
+            spent: dict = {}
+            fresh, cached = _request_tokens(usage)
+            base = lead + _file_blocks(context)
+            for name, why in targets:
+                current = next(f for f in now if f["name"] == name)
+                size = -(-len((current.get("content") or "").encode("utf-8")) // 2)
+                allowed = room_for(fresh + (usage.get("output_tokens", 0) or 0), cached, part_ceiling)
+                if allowed < max(CONTINUATION_MIN_TOKENS, size // 2):
+                    logger.info("scriptforge.parts correction skipped for %s: no room", name)
+                    continue
+                request = [{"role": "user", "content": base + [_text_block(
+                    build_parts.correction_instructions(name, why))]}]
+                try:
+                    again, cut, cost = await _claude_complete(request, model=model, max_tokens=allowed,
+                                                              effort=effort)
+                except Exception:
+                    logger.exception("scriptforge.parts correction of %s failed", name)
+                    continue
+                budget.add(cost)
+                _add_usage(spent, cost)
+                rewritten = next((f for f in parse_script_output(again)[0]
+                                  if f["name"].lower() in (name.lower(), "output.lua")), None)
+                if cut or rewritten is None or not (rewritten.get("content") or "").strip():
+                    continue
+                fixed[name] = rewritten["content"]
+            if not fixed:
+                return None
+            after = [dict(f, content=fixed.get(f["name"], f["content"])) for f in now]
+            return build_parts.assemble(after, installation), False, spent
+
+        extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
+        result = await _finish_script(messages, whole, False, dict(budget.usage), resolved_framework, description,
+                                      model, update=update, budget=budget, corrector=correct, in_parts=True,
+                                      **extra)
+        result["parts"] = total
+        result["left_out"] = left_out
+        yield "done", result
 
 
 # A paste needs at least this many delimited blocks to count as a whole-resource

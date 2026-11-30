@@ -548,3 +548,174 @@ def _guarded_retry_tokens(budget: int, model: str, limit_usd: float, spent_usd: 
     by_cost = int(room_usd * 1_000_000.0 / price["output"]) if room_usd > 0 else 0
     allowed = min(budget - used, by_cost)
     return allowed if allowed >= used else None
+
+
+# ─── A build's cost cap, continuations and builds in parts (2026-11-30) ───────
+#
+# Until now a build that reached its tier's output budget was simply cut off:
+# never delivered, never charged, its whole budget paid to Anthropic (about
+# €0.30 on Standard, €2.25 on RPForge 2.0 — 17 of the 29 real-user failures
+# between 10 September and 30 November 2026, €14.8). Three things replace that:
+#
+# 1. BUILD_COST_CAP_EUR — the most one build at its tier's own price may cost in
+#    real API spend, every call counted: the first, each continuation and the
+#    correction retry. Standard and RPForge 2.0 are the owner's numbers;
+#    Advanced had none and gets today's worst case (64,000 output tokens and a
+#    half-budget retry, about €1.55), so nothing changes for it.
+#
+# 2. A continuation: a call that stops at max_tokens is asked to go on from the
+#    line it stopped at, at most MAX_CONTINUATIONS times a build and only with
+#    the output tokens the cap still pays for (continuation_max_tokens) — at
+#    least CONTINUATION_MIN_TOKENS, or it is not worth a call. A continuation's
+#    input is everything written so far at the input price, so after a full
+#    Standard budget (32,768 tokens, about €0.30) the €0.40 cap pays for some
+#    5,000 more; after a full RPForge 2.0 budget (128,000 tokens — the model's
+#    own maximum, about €2.24) it pays for none.
+#
+# 3. A build in parts ("staged"): a build the size estimate says does not fit
+#    one generation (build_size) is never run as one. It is written file by
+#    file — the manifest and config first, then each file in a call of its own
+#    with the files before it as context (ai_generator.stream_build_in_parts) —
+#    and priced by its size: staged_credits. Its cap is COST_FLOOR_PER_CREDIT
+#    for every credit it charges (build_cost_cap_usd), so the cost per credit
+#    stays at or under what a credit nets, continuations and corrections
+#    included; the model is told how many lines that pays for
+#    (staged_code_tokens) and plans the files inside it.
+BUILD_COST_CAP_EUR = {"standard": 0.40, "advanced": 1.60, "pro": 2.40}
+MAX_CONTINUATIONS = 2
+CONTINUATION_MIN_TOKENS = 1500
+# A continuation's or a part's own instruction text, in tokens (an upper bound).
+CONTINUE_PROMPT_TOKENS = 600
+
+# What a build in parts costs per token of code it delivers, as a multiple of
+# the model's prices: the code itself at the output price with the model's
+# reasoning on top (STAGED_THINKING, parts run at low effort), every file
+# written to the prompt cache once and read by the parts after it
+# (STAGED_READS, half of an average build's parts), and a margin for the
+# estimate being wrong (STAGED_MARGIN). STAGED_OVERHEAD_TOKENS is what every
+# part reads again: the system prompt, the specification and the instruction.
+# Measured on Standard on 2026-11-30 (a tournament system, 9 of its 11 files
+# in 8 calls): 22,859 output tokens billed for about 15,300 tokens of files —
+# reasoning half as much again — 27,867 tokens written to the cache and
+# 135,659 read from it, $0.33 in all.
+STAGED_THINKING = 0.5
+STAGED_READS = 5
+STAGED_MARGIN = 1.25
+STAGED_OVERHEAD_TOKENS = 9000
+STAGED_AVERAGE_PARTS = 9
+# One part's output ceiling — a call of this size ends well inside the prompt
+# cache's five minutes, which the next part's read needs — and the most code a
+# build in parts may hold on each tier: about three single generations on
+# Standard, within the run ceiling (main.RUN_MAX_SECONDS) on every tier.
+STAGED_PART_MAX_TOKENS = {"standard": 16000, "advanced": 20000, "pro": 20000}
+STAGED_MAX_CODE_TOKENS = {"standard": 90000, "advanced": 110000, "pro": 160000}
+# Code as the model writes it: tokens a line — how a token budget is told to
+# the model. The same run's Lua averaged 41 bytes a line, about 14 tokens, and
+# its files kept to the line budgets they were given within a quarter.
+TOKENS_PER_LINE = 14
+
+
+def build_cost_cap_usd(tier: Optional[str], usd_to_eur: float, credits: Optional[int] = None) -> float:
+    """What one build may spend in USD. At its tier's own price: the tier's
+    BUILD_COST_CAP_EUR. A build in parts charged `credits`: COST_FLOOR_PER_CREDIT
+    for each of them."""
+    key = resolve_tier(tier)
+    eur = BUILD_COST_CAP_EUR[key] if credits is None else credits * COST_FLOOR_PER_CREDIT
+    return eur / usd_to_eur
+
+
+def call_input_usd(model: Optional[str], fresh_tokens: int, cached_tokens: int = 0) -> float:
+    """What a call's input costs: `cached_tokens` read from the prompt cache,
+    `fresh_tokens` at the cache-write price (the dearer of the two prices new
+    input can have)."""
+    p = PRICING.get(model or "")
+    if not p:
+        return 0.0
+    return (max(0, fresh_tokens) * max(p["input"], p["cache_write"])
+            + max(0, cached_tokens) * p["cache_read"]) / 1_000_000.0
+
+
+def affordable_output_tokens(model: Optional[str], room_usd: float, fresh_tokens: int = 0,
+                             cached_tokens: int = 0) -> int:
+    """The output tokens a call may write with `room_usd` left of its build's
+    cap, once its own input is paid (call_input_usd). 0 when the input alone
+    is more than the room, or the model has no price."""
+    p = PRICING.get(model or "")
+    if not p:
+        return 0
+    room = room_usd - call_input_usd(model, fresh_tokens, cached_tokens)
+    return int(room * 1_000_000.0 / p["output"]) if room > 0 else 0
+
+
+def continuation_max_tokens(model: Optional[str], cap_usd: float, spent_usd: float, written_tokens: int,
+                            request_tokens: int = 0, ceiling: Optional[int] = None) -> Optional[int]:
+    """max_tokens for a continuation of a call that stopped at its limit, or
+    None when the cap no longer pays for one worth making. Its input is the
+    request again (`request_tokens`, read from the cache the first call wrote)
+    and everything written so far (`written_tokens`); `ceiling` is the most it
+    may write whatever the room (a tier's budget, a part's ceiling)."""
+    allowed = affordable_output_tokens(model, cap_usd - spent_usd, written_tokens + CONTINUE_PROMPT_TOKENS,
+                                       request_tokens)
+    if ceiling is not None:
+        allowed = min(allowed, ceiling)
+    return allowed if allowed >= CONTINUATION_MIN_TOKENS else None
+
+
+def _staged_usd_per_code_token(model: str) -> float:
+    p = PRICING[model]
+    return (p["output"] * (1 + STAGED_THINKING) + p["cache_write"] + STAGED_READS * p["cache_read"]) / 1_000_000.0
+
+
+def _staged_overhead_usd(model: str) -> float:
+    p = PRICING[model]
+    return STAGED_OVERHEAD_TOKENS * (p["cache_write"] + STAGED_AVERAGE_PARTS * p["cache_read"]) / 1_000_000.0
+
+
+def staged_cost_usd(tier: Optional[str], code_tokens: int) -> float:
+    """What a build in parts that writes `code_tokens` of code is expected to
+    cost, without the margin."""
+    model = tier_model(tier)
+    return _staged_overhead_usd(model) + max(0, code_tokens) * _staged_usd_per_code_token(model)
+
+
+def staged_min_credits(tier: Optional[str]) -> int:
+    """The least a build in parts costs: one generation of its tier."""
+    return tier_credits(tier)
+
+
+def staged_credits(tier: Optional[str], code_tokens: int, usd_to_eur: float) -> int:
+    """Credits a build in parts of about `code_tokens` of code costs on `tier`:
+    enough that its expected cost, with STAGED_MARGIN on top, stays at or under
+    COST_FLOOR_PER_CREDIT a credit — and never less than staged_min_credits."""
+    eur = staged_cost_usd(tier, code_tokens) * STAGED_MARGIN * usd_to_eur
+    return max(staged_min_credits(tier), ceil(round(eur / COST_FLOOR_PER_CREDIT, 6)))
+
+
+def staged_code_tokens(tier: Optional[str], credits: int, usd_to_eur: float) -> int:
+    """The code a build in parts charged `credits` has room for, in tokens —
+    what staged_credits prices, read the other way — at most the tier's
+    STAGED_MAX_CODE_TOKENS. The model is told this (in lines) before it plans
+    the files."""
+    model = tier_model(tier)
+    usd = credits * COST_FLOOR_PER_CREDIT / usd_to_eur / STAGED_MARGIN - _staged_overhead_usd(model)
+    tokens = int(usd / _staged_usd_per_code_token(model)) if usd > 0 else 0
+    return min(tokens, STAGED_MAX_CODE_TOKENS[resolve_tier(tier)])
+
+
+def staged_max_credits(tier: Optional[str], usd_to_eur: float) -> int:
+    """What the largest build in parts a tier writes costs."""
+    return staged_credits(tier, STAGED_MAX_CODE_TOKENS[resolve_tier(tier)], usd_to_eur)
+
+
+def staged_part_max_tokens(tier: Optional[str]) -> int:
+    return STAGED_PART_MAX_TOKENS[resolve_tier(tier)]
+
+
+def build_retry_max_tokens(model: Optional[str], cap_usd: float, spent_usd: float,
+                           first_usage: Optional[dict]) -> Optional[int]:
+    """max_tokens for a build's correction retry under its cost cap, or None to
+    skip it: retry_max_tokens' rule — what the first call left of the tier's
+    output budget, and only when that is at least what it used — and the
+    cap's: the retry's whole input and every token it may write keep the
+    build's spend under `cap_usd`."""
+    return _guarded_retry_tokens(model_max_tokens(model), model or "", cap_usd, spent_usd, first_usage)
