@@ -1,0 +1,519 @@
+<!doctype html>
+<!--
+  RP Forge "one build" loop — 12 s, 60 fps, 1080x1920 (9:16). Add ?format=wide
+  for the 1920x1080 cut.
+
+  Every visual is computed from time inside seek(t): no CSS transitions, no
+  timers, no state carried between frames (the only thing kept is the measured
+  geometry of the static layout). Any frame renders on its own, so
+  ../frames.js can screenshot them in any order.
+
+  One world, one camera (position + log-space zoom). The orange ball follows one
+  continuous route through it: ESX chip -> keys -> send -> file rows -> check
+  pills -> result card -> back to the chip, where frame 720 equals frame 0.
+
+  The build shown is real: the Standard run for the ESX coffee shop that the
+  home page replays (frontend-react/src/lib/demos/coffeeShop.ts) — its request,
+  its eight files with their line counts, its five check stages and the first
+  draft's finding. Change BUILD only to another real build.
+
+  Timeline: 120 BPM, a beat is 0.5 s, the film is 24 beats (6 bars). Every
+  contact is on the grid: beats, eighths (the hat) and, for the keys, 32nds.
+  window.BEATMAP lists them; window.CUES is the same list for the sound.
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../bin/fonts/local.css">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{overflow:hidden;background:#07070b}
+body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5;text-rendering:geometricPrecision;-webkit-font-smoothing:antialiased}
+#stage{position:absolute;left:0;top:0;overflow:hidden;background:#07070b}
+#grid{position:absolute;inset:0;background-image:radial-gradient(circle,rgba(255,255,255,.085) 1.4px,transparent 1.9px)}
+#view{position:absolute;inset:0}
+#world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+.abs{position:absolute}
+.mono{font-family:"JetBrains Mono","Liberation Mono",monospace}
+.panel{position:absolute;background:#13131a;border:1.5px solid rgba(255,255,255,.08);border-radius:30px}
+.label{position:absolute;font:600 22px "JetBrains Mono",monospace;letter-spacing:.18em;color:#a1a1aa}
+
+/* A control with two faces: charcoal, and orange revealed through a circle. */
+.ctl{position:absolute;overflow:hidden}
+.face{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:inherit}
+.face.base{background:#13131a;border:1.5px solid rgba(255,255,255,.1);color:#f0f0f5}
+.face.sel{background:#f97316;color:#07070b}
+.slot{flex:none;width:44px;height:44px;border-radius:50%;border:3px solid rgba(255,255,255,.2)}
+.sel .slot{border-color:rgba(7,7,11,.55)}
+
+.chip{top:0;width:270px;height:116px;border-radius:58px}
+.chip .face{gap:18px;font:700 46px Outfit,sans-serif;letter-spacing:-.01em}
+
+#composer{left:-430px;top:176px;width:860px;height:340px}
+#ph,#req{position:absolute;left:40px;top:30px;width:780px;font:500 46px/62px Inter,sans-serif}
+#ph{color:#62626e}
+#req{color:#f0f0f5;white-space:pre-wrap}
+#rest{visibility:hidden}
+#caret{display:inline-block;width:0;height:50px;vertical-align:-10px;position:relative}
+#caret i{position:absolute;left:1px;top:0;width:4px;height:50px;border-radius:2px;background:#f97316}
+#tier{position:absolute;left:40px;bottom:46px;font:600 24px "JetBrains Mono",monospace;color:#a1a1aa}
+#send{right:28px;bottom:28px;width:420px;height:80px;border-radius:40px}
+#send .face{gap:16px;font:600 30px Inter,sans-serif;justify-content:flex-start;padding-left:18px}
+#send .face.base{background:#1c1c25;border-color:rgba(255,255,255,.14)}
+
+#kbd{position:absolute;left:-430px;top:576px;width:860px;height:468px}
+.key{position:absolute;height:84px;border-radius:16px;background:#13131a;border:1.5px solid rgba(255,255,255,.08);
+  display:flex;align-items:center;justify-content:center;font:600 30px Inter,sans-serif;color:#f0f0f5}
+.key.wide{font:600 22px "JetBrains Mono",monospace;color:#a1a1aa;letter-spacing:.08em}
+
+#files{left:-430px;top:1280px;width:860px;height:884px}
+#folder{position:absolute;left:40px;top:44px;font:600 26px "JetBrains Mono",monospace;color:#a1a1aa}
+#counter{position:absolute;right:40px;top:24px;display:flex;align-items:baseline;gap:14px}
+#count{font:800 60px Outfit,sans-serif;letter-spacing:-.02em}
+#counter span{font:600 26px "JetBrains Mono",monospace;color:#a1a1aa}
+.row{position:absolute;left:0;width:860px;height:92px;border-top:1.5px solid rgba(255,255,255,.06)}
+.row .dot{position:absolute;left:38px;top:36px;width:20px;height:20px;border-radius:50%;border:3px solid rgba(255,255,255,.2)}
+.row .name{position:absolute;left:90px;top:22px;font:600 34px "JetBrains Mono",monospace;color:#f0f0f5}
+.row .lines{position:absolute;right:40px;top:26px;font:400 30px "JetBrains Mono",monospace;color:#a1a1aa}
+
+#checks{left:-430px;top:2364px;width:860px}
+#stripView{position:absolute;left:28px;top:78px;width:804px;height:84px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(to right,transparent 0,#000 26px,#000 778px,transparent 804px)}
+#strip{position:absolute;left:26px;top:0;display:flex;gap:14px}
+.pill{flex:none;height:84px;border-radius:42px;padding:0 30px 0 22px;display:flex;align-items:center;gap:16px;
+  background:#1a1a22;border:1.5px solid rgba(255,255,255,.1);font:600 28px "JetBrains Mono",monospace;white-space:nowrap}
+.pill .ico{flex:none;width:40px;height:40px;border-radius:50%;position:relative}
+.pill .ico svg{position:absolute;inset:0}
+#callout{position:absolute;left:54px;top:188px;width:760px;font:600 28px/44px "JetBrains Mono",monospace}
+#finding{position:absolute;left:0;top:0;color:#fbbf24;white-space:pre}
+#fixed{position:absolute;left:0;top:0;color:#f0f0f5;white-space:pre;display:flex;align-items:center;gap:14px}
+
+#card{left:-430px;top:2800px;width:860px;height:170px;display:flex;align-items:center;justify-content:center;gap:20px;
+  font:800 46px Outfit,sans-serif;letter-spacing:-.01em}
+#card b{color:#f97316;font-weight:800}
+.tag{position:absolute;left:-430px;width:860px;text-align:center;font:800 74px/88px Outfit,sans-serif;letter-spacing:-.025em}
+#brand{position:absolute;left:-430px;top:3272px;width:860px;display:flex;align-items:center;justify-content:center;gap:26px;
+  font:700 66px Outfit,sans-serif;letter-spacing:-.02em}
+#brand img{height:104px;display:block}
+
+#head{position:absolute;left:-430px;top:-236px;display:flex;align-items:center;gap:20px;font:800 54px Outfit,sans-serif;letter-spacing:-.02em}
+#head img{height:84px;display:block}
+#head b{color:#f97316;font-weight:800}
+#ball{position:absolute;left:0;top:0;border-radius:50%;background:#f97316;box-shadow:0 0 0 3px #07070b}
+#trail{position:absolute;left:0;top:0;overflow:visible}
+#cursor{position:absolute;left:0;top:0;transform-origin:0 0}
+#guides{position:absolute;inset:0;display:none}
+#guides div{position:absolute;background:rgba(239,68,68,.22);outline:1px dashed rgba(239,68,68,.8)}
+</style>
+
+<div id="stage">
+  <div id="grid"></div>
+  <div id="view"><div id="world">
+    <div id="head"><img src="../../../promo/logo/mark.png" alt=""><span>RP <b>Forge</b></span></div>
+    <div class="label" style="left:-426px;top:-58px">FRAMEWORK</div>
+    <div id="chips" class="abs" style="left:-430px;top:0"></div>
+
+    <div id="composer" class="panel">
+      <div id="ph">Describe your script…</div>
+      <div id="req"><span id="typed"></span><span id="caret"><i></i></span><span id="rest"></span></div>
+      <div id="tier">Standard</div>
+      <div id="send" class="ctl">
+        <div class="face base"><div class="slot"></div><span>Generate · 1 credit</span></div>
+        <div class="face sel"><div class="slot"></div><span>Generate · 1 credit</span></div>
+      </div>
+    </div>
+
+    <div id="kbd"></div>
+
+    <div id="files" class="panel">
+      <div id="folder"></div>
+      <div id="counter"><div id="count">0</div><span>lines</span></div>
+      <div id="rows" class="abs" style="left:0;top:120px;width:857px;height:740px;overflow:hidden"></div>
+    </div>
+
+    <div id="checks" class="panel">
+      <div class="label" style="left:40px;top:30px">CHECKS</div>
+      <div id="stripView"><div id="strip"></div></div>
+      <div id="callout"><div id="finding"></div><div id="fixed"></div></div>
+    </div>
+
+    <div id="card" class="panel"></div>
+    <div id="tag1" class="tag" style="top:3036px">Describe a script.</div>
+    <div id="tag2" class="tag" style="top:3124px;color:#f97316">Get every file.</div>
+    <div id="brand"><img src="../../../promo/logo/mark.png" alt=""><span>rpforge.co</span></div>
+  </div></div>
+  <svg id="trail" width="10" height="10"></svg>
+  <div id="ball"></div>
+  <svg id="cursor" width="72" height="100" viewBox="0 0 18 25">
+    <path d="M1.2 1.2 L1.2 19.2 L5.6 15.2 L8.7 22.6 L11.6 21.4 L8.5 14.2 L14.6 14.2 Z"
+          fill="#fff" stroke="#07070b" stroke-width="1.3" stroke-linejoin="round"/>
+  </svg>
+  <div id="guides"><div id="gTop"></div><div id="gBottom"></div><div id="gRight"></div></div>
+</div>
+
+<script>
+'use strict';
+/* ------------------------------------------------------------------ data */
+const BUILD = {
+  request: 'Coffee shop counter using ox_target: players buy a coffee for $5',
+  framework: 'ESX', tier: 'Standard', credits: 1, folder: 'coffee_counter',
+  files: [['fxmanifest.lua', 32], ['config.lua', 11], ['client.lua', 107], ['server.lua', 79],
+          ['sql/install.sql', 11], ['html/index.html', 24], ['html/style.css', 53], ['html/script.js', 125]],
+  checks: ['Validation', 'Lua compiles', 'Security', 'NUI wiring', 'Manifest'],
+  finding: ['server.lua: paid out without', 'checking the money was taken'],
+  fixed: 'fixed before delivery',
+};
+const TOTAL_LINES = BUILD.files.reduce((s, f) => s + f[1], 0);
+
+/* ------------------------------------------------------------ the clock */
+const BPM = 120, BEAT = 60 / BPM, DUR = 12, FPS = 60;
+const T = {
+  click: 0.5,            // beat 1: the cursor presses ESX
+  firstKey: 1.0,         // beat 2: the ball lands on the first key
+  send: 5.25,            // the ball lands on "Generate · 1 credit"
+  file0: 5.5, fileStep: 0.25,   // eight files, one per eighth
+  finding: 7.5,          // Validation shows the first draft's finding
+  fix: 8.0,              // the ball strikes it
+  tick0: 8.25, tickStep: 0.25,  // the other four stages
+  card: 9.5, line1: 9.75, line2: 10.0, brand: 10.25,
+  leave: 11.0, dock: 11.75, reset: 11.75,
+};
+// Three keys on sixteenths, then a steady run of 32nds.
+const keyTime = i => (i < 3 ? T.firstKey + i * BEAT / 4 : T.firstKey + 0.3125 + (i - 3) * BEAT / 8);
+const KEY_TIMES = [...BUILD.request].map((_, i) => keyTime(i));
+const FILE_TIMES = BUILD.files.map((_, i) => T.file0 + i * T.fileStep);
+const TICK_TIMES = BUILD.checks.map((_, i) => (i === 0 ? T.fix : T.tick0 + (i - 1) * T.tickStep));
+
+/* ---------------------------------------------------------------- format */
+const FORMAT = new URLSearchParams(location.search).get('format') === 'wide' ? 'wide' : 'tall';
+const FRAME = FORMAT === 'wide'
+  ? { w: 1920, h: 1080, ax: 960, ay: 540, safe: null }
+  // Words stay out of the top 220, the bottom 380 and the right 140 px.
+  : { w: 1080, h: 1920, ax: 490, ay: 880, safe: { top: 220, bottom: 380, right: 140 } };
+window.SCENE = { width: FRAME.w, height: FRAME.h, duration: DUR, fps: FPS };
+
+/* --------------------------------------------------------------- helpers */
+const $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, p) => a + (b - a) * p;
+const smooth = p => p * p * (3 - 2 * p);
+const easeOut = p => 1 - Math.pow(1 - p, 3);
+const easeIn = p => p * p * p;
+const TAU = 2 * Math.PI;
+// Closed-form underdamped spring. Step: 0 -> 1 with a small overshoot.
+function springStep(tau, f = 4.5, zeta = 0.6) {
+  if (tau <= 0) return 0;
+  const w = TAU * f, wd = w * Math.sqrt(1 - zeta * zeta);
+  return 1 - Math.exp(-zeta * w * tau) * (Math.cos(wd * tau) + zeta * w / wd * Math.sin(wd * tau));
+}
+// Impulse: 0 -> out -> a small swing back -> 0. What a struck control does.
+function springKick(tau, f = 7, zeta = 0.42) {
+  if (tau <= 0) return 0;
+  const w = TAU * f, wd = w * Math.sqrt(1 - zeta * zeta);
+  return Math.exp(-zeta * w * tau) * Math.sin(wd * tau);
+}
+const css = (el, o) => { for (const k in o) el.style[k] = o[k]; };
+const mix = (a, b, p) => `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], p))).join(',')})`;
+
+/* ------------------------------------------------------- build the world */
+const stage = $('stage');
+css(stage, { width: FRAME.w + 'px', height: FRAME.h + 'px' });
+if (FRAME.safe) {
+  const s = FRAME.safe, soft = 70;
+  $('view').style.webkitMaskImage = `linear-gradient(to bottom,transparent ${s.top}px,#000 ${s.top + soft}px,` +
+    `#000 ${FRAME.h - s.bottom - soft}px,transparent ${FRAME.h - s.bottom}px)`;
+  css($('gTop'), { left: 0, top: 0, width: '100%', height: s.top + 'px' });
+  css($('gBottom'), { left: 0, bottom: 0, width: '100%', height: s.bottom + 'px' });
+  css($('gRight'), { right: 0, top: 0, width: s.right + 'px', height: '100%' });
+  if (new URLSearchParams(location.search).has('guides')) $('guides').style.display = 'block';
+}
+
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+// Chips: QBCore · ESX · Qbox. ESX is the one the cursor clicks.
+const CHIPS = ['QBCore', 'ESX', 'Qbox'].map((name, i) => {
+  const c = el('div', 'ctl chip');
+  c.style.left = i * 295 + 'px';
+  c.append(el('div', 'face base', `<div class="slot"></div><span>${name}</span>`));
+  const sel = el('div', 'face sel', `<div class="slot"></div><span>${name}</span>`);
+  c.append(sel); $('chips').append(c);
+  return { name, el: c, sel, slot: c.querySelector('.base .slot') };
+});
+const ESX = CHIPS[1];
+const SEND = { el: $('send'), sel: $('send').querySelector('.sel'), slot: $('send').querySelector('.base .slot') };
+
+// Keyboard. Every character of the request has a key of its own, so the key
+// the ball strikes is always the character that appears.
+const KEY_ROWS = [[...'1234567890'], [...'QWERTYUIOP'], [...'ASDFGHJKL'], [...'$ZXCVBNM_:'], [',', ' ', '.']];
+const KW = 76, KGAP = 11, KPITCH = KW + KGAP, KH = 84, KROW = 96;
+const KEYS = {};
+KEY_ROWS.forEach((row, r) => {
+  const units = row.reduce((s, k) => s + (k === ' ' ? 8 : 1), 0);
+  let x = (860 - (units * KPITCH - KGAP)) / 2;
+  row.forEach(k => {
+    const w = k === ' ' ? 8 * KPITCH - KGAP : KW;
+    const e = el('div', 'key' + (k === ' ' ? ' wide' : ''), k === ' ' ? 'space' : k);
+    css(e, { left: x + 'px', top: r * KROW + 'px', width: w + 'px' });
+    $('kbd').append(e);
+    KEYS[k] = { el: e, cx: -430 + x + w / 2, cy: 576 + r * KROW + KH / 2, hits: [] };
+    x += w + KGAP;
+  });
+});
+const keyFor = ch => KEYS[ch === ' ' ? ' ' : ch.toUpperCase()];
+[...BUILD.request].forEach((ch, i) => {
+  const k = keyFor(ch); if (!k) throw new Error('no key for ' + JSON.stringify(ch));
+  k.hits.push(KEY_TIMES[i]);
+});
+
+// Files.
+$('folder').textContent = BUILD.folder + '/';
+const ROWS = BUILD.files.map(([name, lines], i) => {
+  const r = el('div', 'row', `<div class="dot"></div><div class="name">${name}</div><div class="lines">${lines}</div>`);
+  r.style.top = i * 92 + 'px'; $('rows').append(r);
+  return { el: r, dot: r.querySelector('.dot'), lines, cx: -430 + 48, cy: 1280 + 120 + i * 92 + 46 };
+});
+
+// Checks.
+const ICON = {
+  pending: '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="16.5" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="3"/></svg>',
+  finding: '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#fbbf24"/><path d="M20 10.5v12" stroke="#07070b" stroke-width="4" stroke-linecap="round"/><circle cx="20" cy="28.6" r="2.4" fill="#07070b"/></svg>',
+  passed: '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#f97316"/><path d="M11.5 20.6l5.8 5.7 11.4-12" fill="none" stroke="#07070b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const PILLS = BUILD.checks.map(name => {
+  const p = el('div', 'pill', `<div class="ico"></div><span>${name}</span>`);
+  $('strip').append(p);
+  return { el: p, ico: p.querySelector('.ico'), text: p.querySelector('span') };
+});
+$('finding').textContent = BUILD.finding.join('\n');
+$('fixed').innerHTML = `<span style="display:inline-block;width:34px;height:34px">${ICON.passed}</span><span>${BUILD.fixed}</span>`;
+$('card').innerHTML = `<span>${BUILD.files.length} files</span><b>·</b><span>${TOTAL_LINES} lines</span><b>·</b>` +
+  `<span>${BUILD.credits} credit</span>`;
+$('rest').textContent = BUILD.request;
+
+const TRAIL = Array.from({ length: 16 }, () => { const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  l.setAttribute('stroke', '#f97316'); l.setAttribute('stroke-linecap', 'round'); $('trail').append(l); return l; });
+
+/* ------------------------------------------------- geometry of the layout */
+// Read from the static layout (offset* ignores transforms), once the fonts are in.
+let GEO = null;
+document.fonts.ready.then(() => { GEO = null; });
+document.fonts.addEventListener('loadingdone', () => { GEO = null; });
+function inWorld(e) {           // centre of an element, in world units
+  let x = e.offsetWidth / 2, y = e.offsetHeight / 2;
+  for (let n = e; n && n.id !== 'world'; n = n.offsetParent) { x += n.offsetLeft + n.clientLeft * (n !== e); y += n.offsetTop + n.clientTop * (n !== e); }
+  return { x, y };
+}
+function geometry() {
+  if (GEO) return GEO;
+  const g = {};
+  g.chip = inWorld(ESX.slot);
+  g.chipBox = { x: -430 + 295, y: 0, w: 270, h: 116 };
+  g.send = inWorld(SEND.slot);
+  g.sendBox = { x: 430 - 28 - 420, y: 176 + 340 - 28 - 80, w: 420, h: 80 };
+  // Pills: icon centre measured along the strip; the strip scrolls in even steps.
+  g.stripW = $('strip').scrollWidth;
+  g.maxScroll = Math.max(0, g.stripW + 52 - 804);
+  g.pills = PILLS.map((p, i) => {
+    const s = g.maxScroll * i / (PILLS.length - 1);
+    return { scroll: s, x: -430 + 28 + 26 + p.el.offsetLeft + 22 + 20 - s, y: 2364 + 78 + 42 };
+  });
+  g.card = { x: 0, y: 2800 - 19 };
+  g.route = route(g);
+  return (GEO = g);
+}
+
+/* ------------------------------------------------------------ the ball */
+const R = 22;
+// Contacts in time order. `h` lifts the arc to the next contact (world px),
+// `side` bows it sideways; a pair at the same place is a rest.
+function route(g) {
+  const c = [{ t: 0, ...g.chip }, { t: T.click, ...g.chip, h: 460, launch: true }];
+  [...BUILD.request].forEach((ch, i) => {
+    const k = keyFor(ch), next = BUILD.request[i + 1];
+    let h = 90;
+    if (next != null) { const n = keyFor(next); h = clamp(12 + 0.11 * Math.hypot(n.cx - k.cx, n.cy - k.cy), 14, 48); }
+    c.push({ t: KEY_TIMES[i], x: k.cx, y: k.cy, h, land: i === 0 ? 0.34 : 0.13, what: 'key' });
+  });
+  c.push({ t: T.send, ...g.send, h: 150, land: 0.34 });
+  ROWS.forEach((r, i) => c.push({ t: FILE_TIMES[i], x: r.cx, y: r.cy, h: i < ROWS.length - 1 ? 44 : 270, land: 0.26 }));
+  g.pills.forEach((p, i) => c.push({ t: TICK_TIMES[i], x: p.x, y: p.y, h: i < 4 ? 52 : 170, land: i ? 0.26 : 0.36 }));
+  c.push({ t: T.card, ...g.card, land: 0.36 });
+  c.push({ t: T.leave, ...g.card, side: 430, launch: true });
+  c.push({ t: T.dock, ...g.chip, land: 0.34 });
+  c.push({ t: DUR, ...g.chip });
+  return c;
+}
+function ballAt(t, c) {
+  let i = 0; while (i < c.length - 2 && c[i + 1].t <= t) i++;
+  const a = c[i], b = c[i + 1], u = clamp((t - a.t) / (b.t - a.t));
+  const arc = 4 * u * (1 - u);
+  return { x: lerp(a.x, b.x, u) + (a.side || 0) * arc, y: lerp(a.y, b.y, u) - (a.h || 0) * arc, i };
+}
+
+/* ------------------------------------------------------------ the camera */
+// World point under the frame's anchor, and zoom. Hermite between the keys:
+// a key the camera stops on has zero velocity; one marked `pass` is flown through.
+const CAM = [
+  { t: 0, y: 300, z: 1 }, { t: T.click, y: 300, z: 1 },
+  { t: T.firstKey, y: 514, z: 1 }, { t: T.send, y: 520, z: 1.022 },
+  { t: 5.85, y: 1722, z: 1 }, { t: 7.25, y: 1722, z: 1 },
+  { t: 7.85, y: 2380, z: 1 }, { t: 9.0, y: 2380, z: 1 },
+  { t: T.card + 0.05, y: 2877, z: 1 }, { t: T.leave, y: 2877, z: 1 },
+  { t: 11.45, y: 1195, z: 0.44, pass: true }, { t: DUR, y: 300, z: 1 },
+];
+function cameraAt(t) {
+  let i = 0; while (i < CAM.length - 2 && CAM[i + 1].t <= t) i++;
+  const a = CAM[i], b = CAM[i + 1], d = b.t - a.t, u = clamp((t - a.t) / d);
+  const vel = (k, f) => { const K = CAM[k]; return K.pass ? (f(CAM[k + 1]) - f(CAM[k - 1])) / (CAM[k + 1].t - CAM[k - 1].t) : 0; };
+  const h = f => { const p0 = f(a), p1 = f(b), m0 = vel(i, f) * d, m1 = vel(i + 1, f) * d, u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1; };
+  return { x: 0, y: h(k => k.y), z: Math.exp(h(k => Math.log(k.z))) };
+}
+
+/* ------------------------------------------------------------ the cursor */
+// Screen space. One glide that crosses the loop point: it is under way in the
+// last frame and in the first, and presses ESX on beat 1.
+const CUR = { enter: 11.35, arrive: 0.40, leaveFrom: 0.64, gone: 1.2 };
+function cursorAt(t, g) {
+  const target = { x: FRAME.ax + g.chipBox.x + g.chipBox.w / 2 + 34, y: FRAME.ay + (g.chipBox.y + g.chipBox.h / 2 - CAM[0].y) + 16 };
+  const off = { x: -90, y: target.y + 560 }, out = { x: -90, y: target.y + 260 };
+  const since = (t - CUR.enter + DUR) % DUR, glide = CUR.arrive + DUR - CUR.enter;
+  let p, press = 0;
+  if (since <= glide) { const e = smooth(smooth(since / glide)) * 0.35 + smooth(since / glide) * 0.65;
+    p = { x: lerp(off.x, target.x, e), y: lerp(off.y, target.y, e) - 60 * Math.sin(Math.PI * e) }; }
+  else if (t < CUR.leaveFrom) p = target;
+  else { const e = easeIn(prog(t, CUR.leaveFrom, CUR.gone)); p = { x: lerp(target.x, out.x, e), y: lerp(target.y, out.y, e) }; }
+  if (t >= T.click - 0.05 && t < T.click + 0.14) press = t < T.click ? prog(t, T.click - 0.05, T.click) : 1 - prog(t, T.click + 0.04, T.click + 0.14);
+  return { ...p, press };
+}
+
+/* ---------------------------------------------------------------- seek(t) */
+const CHARCOAL = [19, 19, 26], PRESSED = [52, 52, 64];
+function seek(time) {
+  const t = ((time % DUR) + DUR) % DUR;
+  const g = geometry();
+  const cam = cameraAt(t);
+  const tx = FRAME.ax - cam.x * cam.z, ty = FRAME.ay - cam.y * cam.z;
+  $('world').style.transform = `translate(${tx}px,${ty}px) scale(${cam.z})`;
+  const gs = 56 * cam.z;
+  css($('grid'), { backgroundSize: `${gs}px ${gs}px`, backgroundPosition: `${tx - gs / 2}px ${ty - gs / 2}px` });
+
+  // Chips. ESX fills from the click point and empties into the ball when it is home.
+  const fill = t < T.click ? 0 : t < T.reset ? easeOut(prog(t, T.click, T.click + 0.2)) : 1 - smooth(prog(t, T.reset, T.reset + 0.2));
+  const origin = t < T.reset ? { x: 170, y: 74 } : { x: g.chip.x - g.chipBox.x, y: g.chip.y - g.chipBox.y };
+  ESX.sel.style.clipPath = `circle(${fill * 290}px at ${origin.x}px ${origin.y}px)`;
+  ESX.el.style.transform = `scale(${1 - 0.055 * springKick(t - T.click, 6, 0.4) + 0.03 * springKick(t - T.dock, 7, 0.45)})`;
+  for (const c of CHIPS) if (c !== ESX) c.sel.style.clipPath = 'circle(0px at 0 0)';
+
+  // Composer: the request up to the last key struck.
+  let typed = 0; while (typed < KEY_TIMES.length && KEY_TIMES[typed] <= t) typed++;
+  const clear = prog(t, T.reset, T.reset + 0.15);
+  $('typed').textContent = BUILD.request.slice(0, typed);
+  $('rest').textContent = BUILD.request.slice(typed);
+  $('req').style.opacity = 1 - clear;
+  $('ph').style.opacity = typed === 0 ? 1 : prog(t, T.reset + 0.07, T.reset + 0.22);
+  const typing = t >= T.firstKey && t < KEY_TIMES[KEY_TIMES.length - 1] + 0.2;
+  $('caret').style.opacity = (typing || Math.floor(t * 2) % 2 === 0) && t < T.send ? 1 : 0;
+  const sent = t < T.send ? 0 : t < T.reset ? easeOut(prog(t, T.send, T.send + 0.16)) : 1 - smooth(prog(t, T.reset, T.reset + 0.15));
+  SEND.sel.style.clipPath = `circle(${sent * 440}px at 40px 40px)`;
+  SEND.el.style.transform = `scale(${1 - 0.06 * springKick(t - T.send, 6, 0.4)})`;
+
+  // Keys: each dips under its latest strike and springs back.
+  for (const ch in KEYS) {
+    const k = KEYS[ch]; let last = -1;
+    for (const h of k.hits) if (h <= t) last = h;
+    const tau = last < 0 ? 9 : t - last;
+    const lit = Math.exp(-tau / 0.075);
+    k.el.style.transform = `translateY(${7 * springKick(tau, 9, 0.5) + 3 * lit}px)`;
+    k.el.style.background = mix(CHARCOAL, PRESSED, lit);
+  }
+
+  // Files: one row per eighth; the counter is the sum of the rows in view.
+  let sum = 0;
+  ROWS.forEach((r, i) => {
+    const tau = t - FILE_TIMES[i], vis = smooth(prog(tau, 0, 0.1));
+    sum += r.lines * vis;
+    r.el.style.opacity = vis;
+    r.el.style.transform = `translate(${70 * (1 - springStep(tau, 5, 0.62))}px,${5 * springKick(tau, 7, 0.45)}px)`;
+    const left = i < ROWS.length - 1 ? FILE_TIMES[i + 1] - 0.19 : FILE_TIMES[i] + 0.06;
+    css(r.dot, t >= left ? { background: '#f97316', borderColor: '#f97316' } : { background: 'transparent', borderColor: 'rgba(255,255,255,.2)' });
+  });
+  $('count').textContent = Math.round(sum);
+  $('count').style.transform = `scale(${1 + 0.06 * Math.max(0, ...FILE_TIMES.map(f => springKick(t - f, 8, 0.5)))})`;
+  $('count').style.transformOrigin = '100% 60%';
+
+  // Checks: the finding, the fix, then four ticks while the strip steps along.
+  let scroll = 0;
+  for (let i = 1; i < PILLS.length; i++) scroll += (g.pills[i].scroll - g.pills[i - 1].scroll) * smooth(prog(t, TICK_TIMES[i] - T.tickStep, TICK_TIMES[i] - 0.02));
+  $('strip').style.transform = `translateX(${-scroll}px)`;
+  PILLS.forEach((p, i) => {
+    const state = t >= TICK_TIMES[i] ? 'passed' : i === 0 && t >= T.finding ? 'finding' : 'pending';
+    if (p.state !== state) { p.ico.innerHTML = ICON[state]; p.state = state; }   // a cache of the DOM, not of the film
+    const shake = i === 0 ? 5 * springKick(t - T.finding, 11, 0.25) : 0;
+    p.el.style.transform = `translateX(${shake}px) scale(${1 + 0.07 * springKick(t - TICK_TIMES[i], 7, 0.42)})`;
+    p.el.style.borderColor = state === 'finding' ? '#fbbf24' : 'rgba(255,255,255,.1)';
+    p.text.style.color = state === 'pending' ? '#a1a1aa' : '#f0f0f5';
+  });
+  const open = springStep(t - T.finding, 4.5, 0.62), settle = springStep(t - T.fix, 4.5, 0.7);
+  $('checks').style.height = 196 + 114 * open - 46 * settle + 'px';
+  const fin = smooth(prog(t, T.finding, T.finding + 0.1)), fx = smooth(prog(t, T.fix, T.fix + 0.1));
+  css($('finding'), { opacity: fin * (1 - fx), transform: `translateY(${10 * (1 - fin) - 12 * fx}px)` });
+  css($('fixed'), { opacity: fx, transform: `translateY(${14 * (1 - springStep(t - T.fix, 5, 0.6))}px)` });
+
+  // Result.
+  const rise = (e, at, d = 34) => css(e, { opacity: smooth(prog(t, at, at + 0.12)), transform: `translateY(${d * (1 - springStep(t - at, 4, 0.7))}px)` });
+  css($('card'), { opacity: smooth(prog(t, T.card - 0.1, T.card)),
+    transform: `translateY(${6 * springKick(t - T.card, 6, 0.4)}px) scale(${0.94 + 0.06 * springStep(t - (T.card - 0.1), 5, 0.6)})` });
+  rise($('tag1'), T.line1); rise($('tag2'), T.line2); rise($('brand'), T.brand);
+
+  // Ball: where the route puts it, squashed on impact, stretched along its flight.
+  const c = g.route, b = ballAt(t, c), toScreen = p => ({ x: FRAME.ax + (p.x - cam.x) * cam.z, y: FRAME.ay + (p.y - cam.y) * cam.z });
+  const zr = R * Math.pow(cam.z, 0.7);
+  const e = 1 / 480, p0 = ballAt(Math.max(0, t - e), c), p1 = ballAt(Math.min(DUR, t + e), c);
+  const vx = (p1.x - p0.x) / (2 * e), vy = (p1.y - p0.y) / (2 * e), speed = Math.hypot(vx, vy);
+  const hit = c[b.i].land ? c[b.i].land * Math.exp(-(t - c[b.i].t) / 0.04) : 0;
+  const stretch = Math.min(0.22, speed / 14000) * (1 - Math.min(1, hit * 6));
+  const s = toScreen(b);
+  $('ball').style.width = $('ball').style.height = 2 * zr + 'px';
+  $('ball').style.transform = `translate(${s.x - zr}px,${s.y - zr + hit * zr * 0.7}px) rotate(${Math.atan2(vy, vx)}rad) scale(${1 + stretch},${1 - stretch * 0.6}) ` +
+    `rotate(${-Math.atan2(vy, vx)}rad) scale(${1 + hit * 0.7},${1 - hit})`;
+  // The path just flown, as a streak that tapers away behind the ball.
+  const SPAN = 0.06, N = TRAIL.length;
+  let prev = s;
+  TRAIL.forEach((ln, k) => {
+    const tk = t - (k + 1) * SPAN / N, q = toScreen(ballAt(Math.max(0, tk), c)), f = 1 - (k + 0.5) / N;
+    ln.setAttribute('x1', prev.x); ln.setAttribute('y1', prev.y); ln.setAttribute('x2', q.x); ln.setAttribute('y2', q.y);
+    ln.setAttribute('stroke-width', 2 * zr * (0.2 + 0.62 * f)); ln.setAttribute('stroke-opacity', 0.42 * f * f);
+    prev = q;
+  });
+
+  // Cursor.
+  const cu = cursorAt(t, g);
+  $('cursor').style.transform = `translate(${cu.x}px,${cu.y}px) scale(${1 - 0.12 * cu.press})`;
+}
+window.seek = seek; window.render = seek;
+
+/* -------------------------------------------- the beat map and the sound */
+// Every contact, with its time, its place on the grid and its sound. The sound
+// is rendered from this list, so picture and audio cannot drift.
+const beatLabel = t => { const b = t / BEAT; return `bar ${Math.floor(b / 4) + 1} beat ${(b % 4 + 1).toFixed(3).replace(/\.?0+$/, '')}`; };
+const EVENTS = [
+  { t: T.click, what: 'Cursor presses ESX; it fills orange, the ball springs free', sound: ['click'] },
+  ...KEY_TIMES.map((t, i) => ({ t, what: `Key ${JSON.stringify(BUILD.request[i])}`, key: true, sound: i === 0 ? ['wood', 'key'] : ['key'] })),
+  { t: T.send, what: 'Ball lands on "Generate · 1 credit"', sound: ['wood'] },
+  ...FILE_TIMES.map((t, i) => ({ t, what: `${BUILD.files[i][0]} ${BUILD.files[i][1]} — counter ${BUILD.files.slice(0, i + 1).reduce((s, f) => s + f[1], 0)}`, sound: ['wood', 'row'], n: i })),
+  { t: T.finding, what: 'Validation shows the finding in amber', sound: ['buzz'] },
+  { t: T.fix, what: 'Ball strikes Validation: "fixed before delivery", check', sound: ['wood', 'chime'] },
+  ...TICK_TIMES.slice(1).map((t, i) => ({ t, what: `${BUILD.checks[i + 1]} ticks`, sound: ['wood', 'tick'], n: i + 1 })),
+  { t: T.card, what: `Result card: ${BUILD.files.length} files · ${TOTAL_LINES} lines · ${BUILD.credits} credit`, sound: ['wood', 'chime'] },
+  { t: T.line1, what: '"Describe a script."', sound: [] },
+  { t: T.line2, what: '"Get every file."', sound: [] },
+  { t: T.brand, what: 'Logo and rpforge.co', sound: [] },
+  { t: T.leave, what: 'Ball leaves the card; the camera pulls back over the whole world', sound: [] },
+  { t: T.dock, what: 'Ball lands back in the ESX chip; chip and composer reset', sound: ['wood'] },
+].map(e => ({ ...e, grid: beatLabel(e.t) }));
+window.BEATMAP = EVENTS;
+window.CUES = EVENTS.flatMap(e => e.sound.map(k => ({ t: e.t, k, n: e.n || 0 })));
+window.MUSIC = { bpm: BPM, bars: [1, 2, 1, 2, 3, 4], key: 'A minor' };
+
+seek(0);
+</script>
