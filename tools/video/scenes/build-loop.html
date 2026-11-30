@@ -18,7 +18,8 @@
   draft's finding. Change BUILD only to another real build.
 
   Timeline: 120 BPM, a beat is 0.5 s, the film is 24 beats (6 bars). Every
-  contact is on the grid: beats, eighths (the hat) and, for the keys, 32nds.
+  contact is on the grid: beats, eighths (the hat), sixteenths for the run of
+  check ticks and 32nds for the keys.
   window.BEATMAP lists them; window.CUES is the same list for the sound.
 -->
 <meta charset="utf-8">
@@ -84,15 +85,26 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5;text-rendering
 .pill .ico svg{position:absolute;inset:0}
 #callout{position:absolute;left:54px;top:188px;width:760px;font:600 28px/44px "JetBrains Mono",monospace}
 #finding{position:absolute;left:0;top:0;color:#fbbf24;white-space:pre}
+#finding div{position:relative;width:fit-content}
+#finding s{position:absolute;left:-4px;top:21px;height:3px;border-radius:2px;background:#f0f0f5}
 #fixed{position:absolute;left:0;top:0;color:#f0f0f5;white-space:pre;display:flex;align-items:center;gap:14px}
 
 #card{left:-430px;top:2800px;width:860px;height:170px;display:flex;align-items:center;justify-content:center;gap:20px;
   font:800 46px Outfit,sans-serif;letter-spacing:-.01em}
 #card b{color:#f97316;font-weight:800}
+#card span,#card b{display:inline-block}
 .tag{position:absolute;left:-430px;width:860px;text-align:center;font:800 74px/88px Outfit,sans-serif;letter-spacing:-.025em}
+.tag span{display:inline-block;overflow:hidden;vertical-align:top;height:96px;margin-bottom:-8px}
+.tag i{display:inline-block;font-style:normal}
 #brand{position:absolute;left:-430px;top:3272px;width:860px;display:flex;align-items:center;justify-content:center;gap:26px;
   font:700 66px Outfit,sans-serif;letter-spacing:-.02em}
 #brand img{height:104px;display:block}
+#url{position:relative;display:inline-block}
+#url i{position:absolute;left:0;bottom:-4px;height:5px;border-radius:3px;background:#f97316}
+#bar{position:absolute;left:0;top:117px;width:857px;height:4px;background:rgba(255,255,255,.05)}
+#bar i{position:absolute;left:0;top:0;height:4px;background:#f97316}
+#ripple{position:absolute;left:0;top:0;border-radius:50%;border:3px solid #fff}
+.fresh{color:#f97316}
 
 #head{position:absolute;left:-430px;top:-236px;display:flex;align-items:center;gap:20px;font:800 54px Outfit,sans-serif;letter-spacing:-.02em}
 #head img{height:84px;display:block}
@@ -127,6 +139,7 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5;text-rendering
     <div id="files" class="panel">
       <div id="folder"></div>
       <div id="counter"><div id="count">0</div><span>lines</span></div>
+      <div id="bar"><i></i></div>
       <div id="rows" class="abs" style="left:0;top:120px;width:857px;height:740px;overflow:hidden"></div>
     </div>
     </div>
@@ -141,12 +154,13 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5;text-rendering
 
     <div id="gResult" class="abs">
     <div id="card" class="panel"></div>
-    <div id="tag1" class="tag" style="top:3036px">Describe a script.</div>
-    <div id="tag2" class="tag" style="top:3124px;color:#f97316">Get every file.</div>
-    <div id="brand"><img src="../../../promo/logo/mark.png" alt=""><span>rpforge.co</span></div>
+    <div id="tag1" class="tag" style="top:3036px"></div>
+    <div id="tag2" class="tag" style="top:3124px;color:#f97316"></div>
+    <div id="brand"><img src="../../../promo/logo/mark.png" alt=""><span id="url">rpforge.co<i></i></span></div>
     </div>
   </div></div>
   <svg id="trail" width="10" height="10"></svg>
+  <div id="ripple"></div>
   <div id="ball"></div>
   <svg id="cursor" width="72" height="100" viewBox="0 0 18 25">
     <path d="M1.2 1.2 L1.2 19.2 L5.6 15.2 L8.7 22.6 L11.6 21.4 L8.5 14.2 L14.6 14.2 Z"
@@ -168,6 +182,7 @@ const BUILD = {
   fixed: 'fixed before delivery',
 };
 const TOTAL_LINES = BUILD.files.reduce((s, f) => s + f[1], 0);
+const TAGLINE = ['Describe a script.', 'Get every file.'];
 
 /* ------------------------------------------------------------ the clock */
 const BPM = 120, BEAT = 60 / BPM, DUR = 12, FPS = 60;
@@ -177,8 +192,10 @@ const T = {
   send: 5.25,            // the ball lands on "Generate · 1 credit"
   file0: 5.5, fileStep: 0.25,   // eight files, one per eighth
   finding: 7.5,          // Validation shows the first draft's finding
-  fix: 8.0,              // the ball strikes it
-  tick0: 8.25, tickStep: 0.25,  // the other four stages
+  perch: 8.0,            // the ball lands on the checks panel and waits a beat
+  windup: 8.2,           // ...then hops
+  fix: 8.5,              // and strikes Validation
+  tick0: 8.625, tickStep: 0.125,  // the other four stages, a run of sixteenths
   card: 9.5, line1: 9.75, line2: 10.0, brand: 10.25,
   leave: 11.0, dock: 11.75, reset: 11.75,
 };
@@ -222,6 +239,7 @@ function springKick(tau, f = 7, zeta = 0.42) {
   const w = TAU * f, wd = w * Math.sqrt(1 - zeta * zeta);
   return Math.exp(-zeta * w * tau) * Math.sin(wd * tau);
 }
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const css = (el, o) => { for (const k in o) el.style[k] = o[k]; };
 const mix = (a, b, p) => `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], p))).join(',')})`;
 
@@ -231,8 +249,11 @@ for (const [id, k] of [['gFiles', 'files'], ['gChecks', 'checks'], ['gResult', '
 css(stage, { width: FRAME.w + 'px', height: FRAME.h + 'px' });
 if (FRAME.safe) {
   const s = FRAME.safe, soft = 70;
-  $('view').style.webkitMaskImage = `linear-gradient(to bottom,transparent ${s.top}px,#000 ${s.top + soft}px,` +
-    `#000 ${FRAME.h - s.bottom - soft}px,transparent ${FRAME.h - s.bottom}px)`;
+  // Nothing of the world is drawn in the three zones: it fades out before them,
+  // so the camera is free to move and zoom.
+  const down = `linear-gradient(to bottom,transparent ${s.top}px,#000 ${s.top + soft}px,#000 ${FRAME.h - s.bottom - soft}px,transparent ${FRAME.h - s.bottom}px)`;
+  const across = `linear-gradient(to right,#000 ${FRAME.w - s.right - 35}px,transparent ${FRAME.w - s.right}px)`;
+  css($('view'), { webkitMaskImage: `${down},${across}`, maskImage: `${down},${across}`, webkitMaskComposite: 'source-in', maskComposite: 'intersect' });
   css($('gTop'), { left: 0, top: 0, width: '100%', height: s.top + 'px' });
   css($('gBottom'), { left: 0, bottom: 0, width: '100%', height: s.bottom + 'px' });
   css($('gRight'), { right: 0, top: 0, width: s.right + 'px', height: '100%' });
@@ -266,7 +287,7 @@ KEY_ROWS.forEach((row, r) => {
     const e = el('div', 'key' + (k === ' ' ? ' wide' : ''), k === ' ' ? 'space' : k);
     css(e, { left: x + 'px', top: r * KROW + 'px', width: w + 'px' });
     $('kbd').append(e);
-    KEYS[k] = { el: e, cx: -430 + x + w / 2, cy: 576 + r * KROW + KH / 2, hits: [] };
+    KEYS[k] = { el: e, wide: k === ' ', cx: -430 + x + w / 2, cy: 576 + r * KROW + KH / 2, hits: [] };
     x += w + KGAP;
   });
 });
@@ -281,7 +302,7 @@ $('folder').textContent = BUILD.folder + '/';
 const ROWS = BUILD.files.map(([name, lines], i) => {
   const r = el('div', 'row', `<div class="dot"></div><div class="name">${name}</div><div class="lines">${lines}</div>`);
   r.style.top = i * 92 + 'px'; $('rows').append(r);
-  return { el: r, dot: r.querySelector('.dot'), lines, cx: -430 + 48 + SHIFT.files[0], cy: 1280 + 120 + i * 92 + 46 + SHIFT.files[1] };
+  return { el: r, dot: r.querySelector('.dot'), num: r.querySelector('.lines'), lines, cx: -430 + 48 + SHIFT.files[0], cy: 1280 + 120 + i * 92 + 46 + SHIFT.files[1] };
 });
 
 // Checks.
@@ -295,10 +316,15 @@ const PILLS = BUILD.checks.map(name => {
   $('strip').append(p);
   return { el: p, ico: p.querySelector('.ico'), text: p.querySelector('span') };
 });
-$('finding').textContent = BUILD.finding.join('\n');
+$('finding').innerHTML = BUILD.finding.map(l => `<div>${l}<s></s></div>`).join('');
+const FIND = [...$('finding').children].map(d => ({ el: d, strike: d.querySelector('s') }));
 $('fixed').innerHTML = `<span style="display:inline-block;width:34px;height:34px">${ICON.passed}</span><span>${BUILD.fixed}</span>`;
 $('card').innerHTML = `<span>${BUILD.files.length} files</span><b>·</b><span>${TOTAL_LINES} lines</span><b>·</b>` +
   `<span>${BUILD.credits} credit</span>`;
+const CARD_PARTS = [...$('card').children];
+// The tagline rises word by word out of its own line.
+const WORDS = TAGLINE.map((line, i) => { $('tag' + (i + 1)).innerHTML = line.split(' ').map(w => `<span><i>${w}</i></span>`).join(' ');
+  return [...$('tag' + (i + 1)).querySelectorAll('i')]; });
 $('rest').textContent = BUILD.request;
 
 const TRAIL = Array.from({ length: 16 }, () => { const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
@@ -329,6 +355,7 @@ function geometry() {
     return { scroll: s, x: -430 + 28 + 26 + p.el.offsetLeft + 22 + 20 - s + SHIFT.checks[0], y: 2364 + 78 + 42 + SHIFT.checks[1] };
   });
   g.card = { x: SHIFT.result[0], y: 2800 - 19 + SHIFT.result[1] };
+  g.perch = { x: g.pills[0].x, y: 2364 - 19 + SHIFT.checks[1] };
   g.route = route(g);
   return (GEO = g);
 }
@@ -346,8 +373,10 @@ function route(g) {
     c.push({ t: KEY_TIMES[i], x: k.cx, y: k.cy, h, land: i === 0 ? 0.34 : 0.13, what: 'key' });
   });
   c.push({ t: T.send, ...g.send, h: 150, land: 0.34 });
-  ROWS.forEach((r, i) => c.push({ t: FILE_TIMES[i], x: r.cx, y: r.cy, h: i < ROWS.length - 1 ? 44 : 270, land: 0.26 }));
-  g.pills.forEach((p, i) => c.push({ t: TICK_TIMES[i], x: p.x, y: p.y, h: i < 4 ? 52 : 170, land: i ? 0.26 : 0.36 }));
+  ROWS.forEach((r, i) => c.push({ t: FILE_TIMES[i], x: r.cx, y: r.cy, h: i < ROWS.length - 1 ? 44 : 250, land: 0.26 }));
+  c.push({ t: T.perch, ...g.perch, land: 0.3 });
+  c.push({ t: T.windup, ...g.perch, h: 150, launch: true });
+  g.pills.forEach((p, i) => c.push({ t: TICK_TIMES[i], x: p.x, y: p.y, h: i < 4 ? 34 : 170, land: i ? 0.2 : 0.4 }));
   c.push({ t: T.card, ...g.card, land: 0.36 });
   c.push({ t: T.leave, ...g.card, side: WIDE ? 0 : 430, h: WIDE ? 420 : 0, launch: true });
   c.push({ t: T.dock, ...g.chip, land: 0.34 });
@@ -366,17 +395,22 @@ function ballAt(t, c) {
 // a key the camera stops on has zero velocity; one marked `pass` is flown through.
 const CAM = WIDE ? [
   { t: 0, x: 135, y: 215, z: 1 }, { t: T.click, x: 135, y: 215, z: 1 },
-  { t: T.firstKey, x: 565, y: 404, z: 0.8 }, { t: 7.25, x: 600, y: 404, z: 0.8 },
-  { t: 7.85, x: 1695, y: 404, z: 0.8 }, { t: T.leave, x: 1695, y: 404, z: 0.8 },
+  { t: T.firstKey, x: 565, y: 404, z: 0.8 }, { t: 7.25, x: 610, y: 404, z: 0.82 },
+  { t: 7.95, x: 2190, y: 95, z: 1.12 }, { t: T.fix, x: 2190, y: 98, z: 1.15 },
+  { t: 9.0, x: 1695, y: 404, z: 0.8 }, { t: T.leave, x: 1700, y: 404, z: 0.815 },
   { t: 11.45, x: 1130, y: 404, z: 0.58, pass: true }, { t: DUR, x: 135, y: 215, z: 1 },
 ] : [
-  { t: 0, y: 300, z: 1 }, { t: T.click, y: 300, z: 1 },
-  { t: T.firstKey, y: 514, z: 1 }, { t: T.send, y: 520, z: 1.022 },
-  { t: 5.85, y: 1722, z: 1 }, { t: 7.25, y: 1722, z: 1 },
-  { t: 7.85, y: 2380, z: 1 }, { t: 9.0, y: 2380, z: 1 },
-  { t: T.card + 0.05, y: 2877, z: 1 }, { t: T.leave, y: 2877, z: 1 },
-  { t: 11.45, y: 1195, z: 0.44, pass: true }, { t: DUR, y: 300, z: 1 },
+  { t: 0, x: 8, y: 262, z: 1.045 }, { t: T.click, x: 8, y: 262, z: 1.045 },          // close on the chips
+  { t: T.firstKey, y: 514, z: 1 }, { t: T.send, x: 4, y: 520, z: 1.02 },             // composer and keys, a slow push
+  { t: 5.52, y: 1150, z: 0.93, pass: true },                                         // pulled back through the move
+  { t: 5.85, y: 1722, z: 1 }, { t: 7.25, x: 6, y: 1722, z: 1.03 },                   // the file list
+  { t: 7.95, x: -62, y: 2470, z: 1.22 }, { t: T.fix, x: -62, y: 2476, z: 1.25 },     // close on the finding
+  { t: 9.0, y: 2420, z: 1 },                                                         // out again while the stages tick
+  { t: T.card + 0.05, y: 2877, z: 1 }, { t: T.leave, y: 2877, z: 1.02 },             // the result
+  { t: 11.45, y: 1195, z: 0.44, pass: true }, { t: DUR, x: 8, y: 262, z: 1.045 },    // back over the whole world
 ];
+// What the frame does when something lands hard: a small push in that springs back.
+const PUNCH = [[T.click, 0.012], [T.send, 0.012], [T.fix, 0.018], [T.card, 0.014], [T.dock, 0.006]];
 function cameraAt(t) {
   let i = 0; while (i < CAM.length - 2 && CAM[i + 1].t <= t) i++;
   const a = CAM[i], b = CAM[i + 1], d = b.t - a.t, u = clamp((t - a.t) / d);
@@ -403,16 +437,31 @@ function cursorAt(t, g) {
   return { ...p, press };
 }
 
+// A check mark draws itself in over a tenth of a second.
+function drawCheck(host, since) {
+  const path = host.querySelector('path'); if (!path) return;
+  path.setAttribute('stroke-dasharray', 30); path.setAttribute('stroke-dashoffset', 30 * (1 - easeOut(prog(since, 0.02, 0.13))));
+}
+
 /* ---------------------------------------------------------------- seek(t) */
-const CHARCOAL = [19, 19, 26], PRESSED = [52, 52, 64];
+const CHARCOAL = [19, 19, 26], PRESSED = [52, 52, 64], INK = [240, 240, 245], ORANGE = [249, 115, 22];
+const TYPED = { html: null };   // what the composer's DOM holds now: a cache of the DOM, not of the film
 function seek(time) {
   const t = ((time % DUR) + DUR) % DUR;
   const g = geometry();
-  const cam = cameraAt(t);
+  const cam = cameraAt(t), route0 = g.route;
+  for (const [at, amount] of PUNCH) cam.z *= 1 + amount * springKick(t - at, 6, 0.45);
+  if (!WIDE) {
+    // While it types, the frame leans a little after the ball (its mean place over the last third of a second).
+    const lean = smooth(prog(t, T.firstKey, T.firstKey + 0.5)) * (1 - smooth(prog(t, T.send - 0.3, T.send)));
+    let my = 0; for (let k = 0; k < 8; k++) my += ballAt(Math.max(0, t - k * 0.045), route0).y / 8;
+    cam.y += lean * 0.07 * (my - 810);
+  }
   const tx = FRAME.ax - cam.x * cam.z, ty = FRAME.ay - cam.y * cam.z;
   $('world').style.transform = `translate(${tx}px,${ty}px) scale(${cam.z})`;
-  const gs = 56 * cam.z;
-  css($('grid'), { backgroundSize: `${gs}px ${gs}px`, backgroundPosition: `${tx - gs / 2}px ${ty - gs / 2}px` });
+  // The dot grid sits a little behind the world: it moves and scales less.
+  const gz = Math.pow(cam.z, 0.8), gs = 56 * gz;
+  css($('grid'), { backgroundSize: `${gs}px ${gs}px`, backgroundPosition: `${FRAME.ax - 0.8 * cam.x * gz - gs / 2}px ${FRAME.ay - 0.8 * cam.y * gz - gs / 2}px` });
 
   // Chips. ESX fills from the click point and empties into the ball when it is home.
   const fill = t < T.click ? 0 : t < T.reset ? easeOut(prog(t, T.click, T.click + 0.2)) : 1 - smooth(prog(t, T.reset, T.reset + 0.2));
@@ -424,7 +473,11 @@ function seek(time) {
   // Composer: the request up to the last key struck.
   let typed = 0; while (typed < KEY_TIMES.length && KEY_TIMES[typed] <= t) typed++;
   const clear = prog(t, T.reset, T.reset + 0.15);
-  $('typed').textContent = BUILD.request.slice(0, typed);
+  // The newest characters arrive in the ball's orange and cool to white.
+  let fresh = 0; while (fresh < typed && fresh < 4 && t - KEY_TIMES[typed - 1 - fresh] < 0.16) fresh++;
+  let html = esc(BUILD.request.slice(0, typed - fresh));
+  for (let k = typed - fresh; k < typed; k++) html += `<span style="color:${mix(INK, ORANGE, 1 - prog(t - KEY_TIMES[k], 0.02, 0.16))}">${esc(BUILD.request[k])}</span>`;
+  if (TYPED.html !== html) { $('typed').innerHTML = html; TYPED.html = html; }
   $('rest').textContent = BUILD.request.slice(typed);
   $('req').style.opacity = 1 - clear;
   $('ph').style.opacity = typed === 0 ? 1 : prog(t, T.reset + 0.07, T.reset + 0.22);
@@ -433,6 +486,8 @@ function seek(time) {
   const sent = t < T.send ? 0 : t < T.reset ? easeOut(prog(t, T.send, T.send + 0.16)) : 1 - smooth(prog(t, T.reset, T.reset + 0.15));
   SEND.sel.style.clipPath = `circle(${sent * 440}px at 40px 40px)`;
   SEND.el.style.transform = `scale(${1 - 0.06 * springKick(t - T.send, 6, 0.4)})`;
+  const flash = t >= T.send ? Math.exp(-(t - T.send) / 0.18) : 0;
+  $('composer').style.borderColor = `rgba(${Math.round(lerp(255, 249, flash))},${Math.round(lerp(255, 115, flash))},${Math.round(lerp(255, 22, flash))},${lerp(0.08, 0.9, flash)})`;
 
   // Keys: each dips under its latest strike and springs back.
   for (const ch in KEYS) {
@@ -442,6 +497,7 @@ function seek(time) {
     const lit = Math.exp(-tau / 0.075);
     k.el.style.transform = `translateY(${7 * springKick(tau, 9, 0.5) + 3 * lit}px)`;
     k.el.style.background = mix(CHARCOAL, PRESSED, lit);
+    if (!k.wide) k.el.style.color = mix(INK, ORANGE, lit * lit);
   }
 
   // Files: one row per eighth; the counter is the sum of the rows in view.
@@ -450,11 +506,14 @@ function seek(time) {
     const tau = t - FILE_TIMES[i], vis = smooth(prog(tau, 0, 0.1)) * (1 - clear);
     sum += r.lines * vis;
     r.el.style.opacity = vis;
+    r.el.style.background = `rgba(255,255,255,${tau >= 0 ? 0.075 * Math.exp(-tau / 0.13) : 0})`;
+    r.num.textContent = Math.round(r.lines * easeOut(prog(tau, 0.02, 0.2)));
     r.el.style.transform = `translate(${70 * (1 - springStep(tau, 5, 0.62))}px,${5 * springKick(tau, 7, 0.45)}px)`;
     const left = i < ROWS.length - 1 ? FILE_TIMES[i + 1] - 0.19 : FILE_TIMES[i] + 0.06;
     css(r.dot, t >= left ? { background: '#f97316', borderColor: '#f97316' } : { background: 'transparent', borderColor: 'rgba(255,255,255,.2)' });
   });
   $('count').textContent = Math.round(sum);
+  $('bar').firstElementChild.style.width = 100 * sum / TOTAL_LINES + '%';
   $('count').style.transform = `scale(${1 + 0.06 * Math.max(0, ...FILE_TIMES.map(f => springKick(t - f, 8, 0.5)))})`;
   $('count').style.transformOrigin = '100% 60%';
 
@@ -465,25 +524,44 @@ function seek(time) {
   PILLS.forEach((p, i) => {
     const state = t >= TICK_TIMES[i] ? 'passed' : i === 0 && t >= T.finding ? 'finding' : 'pending';
     if (p.state !== state) { p.ico.innerHTML = ICON[state]; p.state = state; }   // a cache of the DOM, not of the film
-    const shake = i === 0 ? 5 * springKick(t - T.finding, 11, 0.25) : 0;
-    p.el.style.transform = `translateX(${shake}px) scale(${1 + 0.07 * springKick(t - TICK_TIMES[i], 7, 0.42)})`;
+    const since = t - (state === 'passed' ? TICK_TIMES[i] : T.finding);
+    if (state === 'passed') drawCheck(p.ico, since);
+    p.ico.style.transform = state === 'pending' ? 'none' : `scale(${0.5 + 0.5 * springStep(since, 6, 0.5)})`;
+    const shake = i === 0 ? 6 * springKick(t - T.finding, 11, 0.25) : 0;
+    p.el.style.transform = `translateX(${shake}px) scale(${1 + 0.08 * springKick(t - TICK_TIMES[i], 8, 0.42)})`;
     p.el.style.borderColor = state === 'finding' ? '#fbbf24' : 'rgba(255,255,255,.1)';
+    p.el.style.boxShadow = state === 'passed' ? `inset 0 0 0 2.5px rgba(249,115,22,${Math.exp(-since / 0.16)})` : 'none';
     p.text.style.color = state === 'pending' ? '#a1a1aa' : '#f0f0f5';
   });
-  const open = springStep(t - T.finding, 4.5, 0.62), settle = springStep(t - T.fix, 4.5, 0.7);
+  // The finding is written in, held, struck through when the ball lands, and replaced.
+  const gone = T.fix + 0.1;
+  const open = springStep(t - T.finding, 4.5, 0.62), settle = springStep(t - gone, 4.5, 0.7);
   $('checks').style.height = 196 + 114 * open - 46 * settle + 'px';
-  const fin = smooth(prog(t, T.finding, T.finding + 0.1)), fx = smooth(prog(t, T.fix, T.fix + 0.1));
-  css($('finding'), { opacity: fin * (1 - fx), transform: `translateY(${10 * (1 - fin) - 12 * fx}px)` });
-  css($('fixed'), { opacity: fx, transform: `translateY(${14 * (1 - springStep(t - T.fix, 5, 0.6))}px)` });
+  const out = smooth(prog(t, gone, gone + 0.1));
+  css($('finding'), { opacity: (t >= T.finding ? 1 : 0) * (1 - out), transform: `translateY(${-12 * out}px)` });
+  FIND.forEach((f, i) => {
+    const w = easeOut(prog(t, T.finding + i * 0.09, T.finding + 0.16 + i * 0.09));
+    f.el.style.clipPath = `inset(0 ${100 * (1 - w)}% 0 -8px)`;
+    f.strike.style.width = `calc(${100 * easeOut(prog(t, T.fix + i * 0.03, T.fix + 0.09 + i * 0.03))}% + ${t >= T.fix ? 8 : 0}px)`;
+  });
+  const fx = smooth(prog(t, gone + 0.02, gone + 0.12));
+  css($('fixed'), { opacity: fx, transform: `translateY(${14 * (1 - springStep(t - gone - 0.02, 5, 0.6))}px)` });
+  drawCheck($('fixed'), t - gone - 0.02);
 
-  // Result.
-  const rise = (e, at, d = 34) => css(e, { opacity: smooth(prog(t, at, at + 0.12)), transform: `translateY(${d * (1 - springStep(t - at, 4, 0.7))}px)` });
+  // Result: the card and its three facts, the line word by word, then the mark and the address.
   css($('card'), { opacity: smooth(prog(t, T.card - 0.1, T.card)),
-    transform: `translateY(${6 * springKick(t - T.card, 6, 0.4)}px) scale(${0.94 + 0.06 * springStep(t - (T.card - 0.1), 5, 0.6)})` });
-  rise($('tag1'), T.line1); rise($('tag2'), T.line2); rise($('brand'), T.brand);
+    transform: `translateY(${7 * springKick(t - T.card, 6, 0.4)}px) scale(${0.92 + 0.08 * springStep(t - (T.card - 0.1), 5, 0.58)})` });
+  CARD_PARTS.forEach((e, i) => { const at = T.card + i * 0.035;
+    css(e, { opacity: smooth(prog(t, at, at + 0.1)), transform: `translateY(${18 * (1 - springStep(t - at, 5, 0.6))}px)` }); });
+  WORDS.forEach((line, l) => line.forEach((w, i) => { const at = (l ? T.line2 : T.line1) + i * 0.0625;
+    w.style.transform = `translateY(${104 * (1 - springStep(t - at, 3.6, 0.78))}%)`; }));
+  const logo = $('brand').firstElementChild;
+  css(logo, { opacity: smooth(prog(t, T.brand, T.brand + 0.1)), transform: `translateX(${-40 * (1 - springStep(t - T.brand, 4.5, 0.62))}px) scale(${0.7 + 0.3 * springStep(t - T.brand, 4.5, 0.55)})` });
+  $('url').style.clipPath = `inset(-10px ${100 * (1 - easeOut(prog(t, T.brand + 0.06, T.brand + 0.3)))}% -12px 0)`;
+  $('url').firstElementChild.style.width = 100 * easeOut(prog(t, T.brand + 0.25, T.brand + 0.55)) + '%';
 
   // Ball: where the route puts it, squashed on impact, stretched along its flight.
-  const c = g.route, b = ballAt(t, c), toScreen = p => ({ x: FRAME.ax + (p.x - cam.x) * cam.z, y: FRAME.ay + (p.y - cam.y) * cam.z });
+  const c = route0, b = ballAt(t, c), toScreen = p => ({ x: FRAME.ax + (p.x - cam.x) * cam.z, y: FRAME.ay + (p.y - cam.y) * cam.z });
   const zr = R * Math.pow(cam.z, 0.7);
   const e = 1 / 480, p0 = ballAt(Math.max(0, t - e), c), p1 = ballAt(Math.min(DUR, t + e), c);
   const vx = (p1.x - p0.x) / (2 * e), vy = (p1.y - p0.y) / (2 * e), speed = Math.hypot(vx, vy);
@@ -506,6 +584,9 @@ function seek(time) {
   // Cursor.
   const cu = cursorAt(t, g);
   $('cursor').style.transform = `translate(${cu.x}px,${cu.y}px) scale(${1 - 0.12 * cu.press})`;
+  // The press: one thin ring from the cursor's tip.
+  const rp = prog(t, T.click, T.click + 0.34), rr = 14 + 78 * easeOut(rp);
+  css($('ripple'), { width: 2 * rr + 'px', height: 2 * rr + 'px', opacity: t >= T.click ? 0.75 * Math.pow(1 - rp, 1.6) : 0, transform: `translate(${cu.x + 4 - rr}px,${cu.y + 4 - rr}px)` });
 }
 window.seek = seek; window.render = seek;
 
@@ -519,7 +600,8 @@ const EVENTS = [
   { t: T.send, what: 'Ball lands on "Generate · 1 credit"', sound: ['wood'] },
   ...FILE_TIMES.map((t, i) => ({ t, what: `${BUILD.files[i][0]} ${BUILD.files[i][1]} — counter ${BUILD.files.slice(0, i + 1).reduce((s, f) => s + f[1], 0)}`, sound: ['wood', 'row'], n: i })),
   { t: T.finding, what: 'Validation shows the finding in amber', sound: ['buzz'] },
-  { t: T.fix, what: 'Ball strikes Validation: "fixed before delivery", check', sound: ['wood', 'chime'] },
+  { t: T.perch, what: 'Ball lands on the checks panel; the camera is close on the finding', sound: ['wood'] },
+  { t: T.fix, what: 'Ball strikes Validation: the finding is struck out, "fixed before delivery", check', sound: ['wood', 'chime'] },
   ...TICK_TIMES.slice(1).map((t, i) => ({ t, what: `${BUILD.checks[i + 1]} ticks`, sound: ['wood', 'tick'], n: i + 1 })),
   { t: T.card, what: `Result card: ${BUILD.files.length} files · ${TOTAL_LINES} lines · ${BUILD.credits} credit`, sound: ['wood', 'chime'], n: 1 },
   { t: T.line1, what: '"Describe a script."', sound: [] },
