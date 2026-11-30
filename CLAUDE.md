@@ -144,7 +144,7 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   audio, no `drawtext`). `card.js` renders title cards through Chromium rather
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
-  to the first one's format.
+  to the first one's format. `scenes/build-loop.html` (2026-11-30) is the 12 s seamless loop of one real build — the home page's coffee shop run: its request typed key by key, its eight files and line counts, its five stages and the first draft's finding — rendered by `frames.js` (`?format=wide` for 1920x1080, `?guides` for the no-words zones of the 9:16 cut); every visual is a function of `seek(t)`, `window.BEATMAP`/`CUES` list each contact on the 120 BPM grid, and `loop-sound.js` synthesises the soundtrack from them at 48 kHz (music −18 LUFS, hits peaking −3 dBFS, 4 dB duck, tails wrapped so it loops). Outputs: `promo/rpforge-build-loop.mp4` and `-wide.mp4`. Change its `BUILD` only to another real build.
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

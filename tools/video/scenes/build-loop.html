@@ -123,22 +123,28 @@ body{font-family:Inter,"Liberation Sans",sans-serif;color:#f0f0f5;text-rendering
 
     <div id="kbd"></div>
 
+    <div id="gFiles" class="abs">
     <div id="files" class="panel">
       <div id="folder"></div>
       <div id="counter"><div id="count">0</div><span>lines</span></div>
       <div id="rows" class="abs" style="left:0;top:120px;width:857px;height:740px;overflow:hidden"></div>
     </div>
+    </div>
 
+    <div id="gChecks" class="abs">
     <div id="checks" class="panel">
       <div class="label" style="left:40px;top:30px">CHECKS</div>
       <div id="stripView"><div id="strip"></div></div>
       <div id="callout"><div id="finding"></div><div id="fixed"></div></div>
     </div>
+    </div>
 
+    <div id="gResult" class="abs">
     <div id="card" class="panel"></div>
     <div id="tag1" class="tag" style="top:3036px">Describe a script.</div>
     <div id="tag2" class="tag" style="top:3124px;color:#f97316">Get every file.</div>
     <div id="brand"><img src="../../../promo/logo/mark.png" alt=""><span>rpforge.co</span></div>
+    </div>
   </div></div>
   <svg id="trail" width="10" height="10"></svg>
   <div id="ball"></div>
@@ -184,7 +190,12 @@ const TICK_TIMES = BUILD.checks.map((_, i) => (i === 0 ? T.fix : T.tick0 + (i - 
 
 /* ---------------------------------------------------------------- format */
 const FORMAT = new URLSearchParams(location.search).get('format') === 'wide' ? 'wide' : 'tall';
-const FRAME = FORMAT === 'wide'
+const WIDE = FORMAT === 'wide';
+// The tall cut is one column the camera travels down. The wide cut puts the same
+// components side by side: input | files | checks and result.
+const SHIFT = WIDE ? { files: [1130, -1318], checks: [2260, -2425], result: [2260, -2507] }
+                   : { files: [0, 0], checks: [0, 0], result: [0, 0] };
+const FRAME = WIDE
   ? { w: 1920, h: 1080, ax: 960, ay: 540, safe: null }
   // Words stay out of the top 220, the bottom 380 and the right 140 px.
   : { w: 1080, h: 1920, ax: 490, ay: 880, safe: { top: 220, bottom: 380, right: 140 } };
@@ -216,6 +227,7 @@ const mix = (a, b, p) => `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], p))).jo
 
 /* ------------------------------------------------------- build the world */
 const stage = $('stage');
+for (const [id, k] of [['gFiles', 'files'], ['gChecks', 'checks'], ['gResult', 'result']]) css($(id), { left: SHIFT[k][0] + 'px', top: SHIFT[k][1] + 'px' });
 css(stage, { width: FRAME.w + 'px', height: FRAME.h + 'px' });
 if (FRAME.safe) {
   const s = FRAME.safe, soft = 70;
@@ -269,7 +281,7 @@ $('folder').textContent = BUILD.folder + '/';
 const ROWS = BUILD.files.map(([name, lines], i) => {
   const r = el('div', 'row', `<div class="dot"></div><div class="name">${name}</div><div class="lines">${lines}</div>`);
   r.style.top = i * 92 + 'px'; $('rows').append(r);
-  return { el: r, dot: r.querySelector('.dot'), lines, cx: -430 + 48, cy: 1280 + 120 + i * 92 + 46 };
+  return { el: r, dot: r.querySelector('.dot'), lines, cx: -430 + 48 + SHIFT.files[0], cy: 1280 + 120 + i * 92 + 46 + SHIFT.files[1] };
 });
 
 // Checks.
@@ -314,9 +326,9 @@ function geometry() {
   g.maxScroll = Math.max(0, g.stripW + 52 - 804);
   g.pills = PILLS.map((p, i) => {
     const s = g.maxScroll * i / (PILLS.length - 1);
-    return { scroll: s, x: -430 + 28 + 26 + p.el.offsetLeft + 22 + 20 - s, y: 2364 + 78 + 42 };
+    return { scroll: s, x: -430 + 28 + 26 + p.el.offsetLeft + 22 + 20 - s + SHIFT.checks[0], y: 2364 + 78 + 42 + SHIFT.checks[1] };
   });
-  g.card = { x: 0, y: 2800 - 19 };
+  g.card = { x: SHIFT.result[0], y: 2800 - 19 + SHIFT.result[1] };
   g.route = route(g);
   return (GEO = g);
 }
@@ -337,7 +349,7 @@ function route(g) {
   ROWS.forEach((r, i) => c.push({ t: FILE_TIMES[i], x: r.cx, y: r.cy, h: i < ROWS.length - 1 ? 44 : 270, land: 0.26 }));
   g.pills.forEach((p, i) => c.push({ t: TICK_TIMES[i], x: p.x, y: p.y, h: i < 4 ? 52 : 170, land: i ? 0.26 : 0.36 }));
   c.push({ t: T.card, ...g.card, land: 0.36 });
-  c.push({ t: T.leave, ...g.card, side: 430, launch: true });
+  c.push({ t: T.leave, ...g.card, side: WIDE ? 0 : 430, h: WIDE ? 420 : 0, launch: true });
   c.push({ t: T.dock, ...g.chip, land: 0.34 });
   c.push({ t: DUR, ...g.chip });
   return c;
@@ -352,7 +364,12 @@ function ballAt(t, c) {
 /* ------------------------------------------------------------ the camera */
 // World point under the frame's anchor, and zoom. Hermite between the keys:
 // a key the camera stops on has zero velocity; one marked `pass` is flown through.
-const CAM = [
+const CAM = WIDE ? [
+  { t: 0, x: 135, y: 215, z: 1 }, { t: T.click, x: 135, y: 215, z: 1 },
+  { t: T.firstKey, x: 565, y: 404, z: 0.8 }, { t: 7.25, x: 600, y: 404, z: 0.8 },
+  { t: 7.85, x: 1695, y: 404, z: 0.8 }, { t: T.leave, x: 1695, y: 404, z: 0.8 },
+  { t: 11.45, x: 1130, y: 404, z: 0.58, pass: true }, { t: DUR, x: 135, y: 215, z: 1 },
+] : [
   { t: 0, y: 300, z: 1 }, { t: T.click, y: 300, z: 1 },
   { t: T.firstKey, y: 514, z: 1 }, { t: T.send, y: 520, z: 1.022 },
   { t: 5.85, y: 1722, z: 1 }, { t: 7.25, y: 1722, z: 1 },
@@ -366,7 +383,7 @@ function cameraAt(t) {
   const vel = (k, f) => { const K = CAM[k]; return K.pass ? (f(CAM[k + 1]) - f(CAM[k - 1])) / (CAM[k + 1].t - CAM[k - 1].t) : 0; };
   const h = f => { const p0 = f(a), p1 = f(b), m0 = vel(i, f) * d, m1 = vel(i + 1, f) * d, u2 = u * u, u3 = u2 * u;
     return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1; };
-  return { x: 0, y: h(k => k.y), z: Math.exp(h(k => Math.log(k.z))) };
+  return { x: h(k => k.x || 0), y: h(k => k.y), z: Math.exp(h(k => Math.log(k.z))) };
 }
 
 /* ------------------------------------------------------------ the cursor */
@@ -374,8 +391,8 @@ function cameraAt(t) {
 // last frame and in the first, and presses ESX on beat 1.
 const CUR = { enter: 11.35, arrive: 0.40, leaveFrom: 0.64, gone: 1.2 };
 function cursorAt(t, g) {
-  const target = { x: FRAME.ax + g.chipBox.x + g.chipBox.w / 2 + 34, y: FRAME.ay + (g.chipBox.y + g.chipBox.h / 2 - CAM[0].y) + 16 };
-  const off = { x: -90, y: target.y + 560 }, out = { x: -90, y: target.y + 260 };
+  const c0 = CAM[0], target = { x: FRAME.ax + (g.chipBox.x + g.chipBox.w / 2 - (c0.x || 0)) * c0.z + 34, y: FRAME.ay + (g.chipBox.y + g.chipBox.h / 2 - c0.y) * c0.z + 16 };
+  const off = { x: -90, y: Math.min(target.y + 560, FRAME.h - 40) }, out = { x: -90, y: target.y + 260 };
   const since = (t - CUR.enter + DUR) % DUR, glide = CUR.arrive + DUR - CUR.enter;
   let p, press = 0;
   if (since <= glide) { const e = smooth(smooth(since / glide)) * 0.35 + smooth(since / glide) * 0.65;
@@ -430,7 +447,7 @@ function seek(time) {
   // Files: one row per eighth; the counter is the sum of the rows in view.
   let sum = 0;
   ROWS.forEach((r, i) => {
-    const tau = t - FILE_TIMES[i], vis = smooth(prog(tau, 0, 0.1));
+    const tau = t - FILE_TIMES[i], vis = smooth(prog(tau, 0, 0.1)) * (1 - clear);
     sum += r.lines * vis;
     r.el.style.opacity = vis;
     r.el.style.transform = `translate(${70 * (1 - springStep(tau, 5, 0.62))}px,${5 * springKick(tau, 7, 0.45)}px)`;
@@ -504,12 +521,12 @@ const EVENTS = [
   { t: T.finding, what: 'Validation shows the finding in amber', sound: ['buzz'] },
   { t: T.fix, what: 'Ball strikes Validation: "fixed before delivery", check', sound: ['wood', 'chime'] },
   ...TICK_TIMES.slice(1).map((t, i) => ({ t, what: `${BUILD.checks[i + 1]} ticks`, sound: ['wood', 'tick'], n: i + 1 })),
-  { t: T.card, what: `Result card: ${BUILD.files.length} files · ${TOTAL_LINES} lines · ${BUILD.credits} credit`, sound: ['wood', 'chime'] },
+  { t: T.card, what: `Result card: ${BUILD.files.length} files · ${TOTAL_LINES} lines · ${BUILD.credits} credit`, sound: ['wood', 'chime'], n: 1 },
   { t: T.line1, what: '"Describe a script."', sound: [] },
   { t: T.line2, what: '"Get every file."', sound: [] },
   { t: T.brand, what: 'Logo and rpforge.co', sound: [] },
   { t: T.leave, what: 'Ball leaves the card; the camera pulls back over the whole world', sound: [] },
-  { t: T.dock, what: 'Ball lands back in the ESX chip; chip and composer reset', sound: ['wood'] },
+  { t: T.dock, what: 'Ball lands back in the ESX chip; chip, composer and file list reset', sound: ['wood'] },
 ].map(e => ({ ...e, grid: beatLabel(e.t) }));
 window.BEATMAP = EVENTS;
 window.CUES = EVENTS.flatMap(e => e.sound.map(k => ({ t: e.t, k, n: e.n || 0 })));

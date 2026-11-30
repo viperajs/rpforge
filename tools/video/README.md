@@ -82,3 +82,25 @@ screenshot и го подава на ffmpeg — изходът е еднакъв
 - **Без звук.** Клиповете излизат тихи, както и предишните. Слагай музика при
   качване — библиотеката на YouTube избягва copyright claim-ове.
 - `bin/ffmpeg` е в `.gitignore` (80 MB). Пускай `setup.sh` при нов контейнер.
+
+## Loop на един build (`scenes/build-loop.html`)
+
+12 s, 60 fps, 120 BPM — безшевен loop за TikTok / Reels / Shorts и 16:9 версия:
+
+```bash
+node tools/video/frames.js tools/video/scenes/build-loop.html promo/rpforge-build-loop.mp4
+node tools/video/frames.js "tools/video/scenes/build-loop.html?format=wide" promo/rpforge-build-loop-wide.mp4
+node tools/video/frames.js "tools/video/scenes/build-loop.html?guides" kadar.png --still 3   # със забранените зони
+```
+
+Сцената показва **истински** build — Standard run-а за ESX кафенето, който
+началната страница върти (`frontend-react/src/lib/demos/coffeeShop.ts`):
+заявката, осемте файла с броя редове, петте проверки и находката от първата
+чернова. `BUILD` в сцената се сменя само с друг истински build.
+
+Всичко е функция на `seek(t)`. `window.BEATMAP` е списъкът с контактите (време,
+такт, звук); `window.CUES` е същият списък за звука, който `loop-sound.js`
+синтезира на 48 kHz: ударите + 4-тактов loop (kick на 1 и 3, hat на осмини,
+бас в ла минор), музиката на −18 LUFS, ударите с връх −3 dBFS, музиката −4 dB
+под всеки удар. Звук, който продължава след края, продължава в началото.
+

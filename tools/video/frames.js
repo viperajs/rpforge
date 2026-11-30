@@ -20,6 +20,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { synth } = require('./sfx');
+const loopSound = require('./loop-sound');
 
 const CHROME = ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
                 '/opt/pw-browsers/chromium/chrome-linux/chrome']
@@ -35,6 +36,7 @@ if (!scenePath || !out) {
   console.error('употреба: frames.js <сцена.html> <изход.mp4|png> [--still <сек>] [--no-audio]');
   process.exit(1);
 }
+if (!fs.existsSync(scenePath.split('?')[0])) { console.error('няма такава сцена: ' + scenePath); process.exit(1); }
 if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirname}/setup.sh`); process.exit(1); }
 
 (async () => {
@@ -43,7 +45,9 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     args: ['--allow-file-access-from-files'] });
   const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
   page.on('pageerror', e => { console.error('грешка в сцената:', e.message); process.exit(1); });
-  await page.goto('file://' + path.resolve(scenePath), { waitUntil: 'load' });
+  // "scene.html?format=wide": the part after ? goes to the scene (which cut to render).
+  const [sceneFile, query] = scenePath.split('?');
+  await page.goto('file://' + path.resolve(sceneFile) + (query ? '?' + query : ''), { waitUntil: 'load' });
   // Без изчакване на шрифтовете първите кадри излизат с резервния шрифт.
   // Шрифтовете се зареждат мързеливо — само когато нещо видимо ги ползва. Ако
   // първият кадър не ползва даден шрифт, document.fonts.ready не го чака и
@@ -70,9 +74,12 @@ if (!fs.existsSync(FF)) { console.error(`няма ffmpeg — пусни ${__dirn
     '-f', 'image2pipe', '-framerate', String(fps), '-i', '-'];
   let wav = null;
   const sfx = await page.evaluate(() => window.SFX || null);
-  if (sfx && !noAudio) {
+  // A looping scene lists its contacts in window.CUES; loop-sound.js makes its soundtrack.
+  const loop = await page.evaluate(() => (window.CUES ? { cues: window.CUES, music: window.MUSIC } : null));
+  if ((sfx || loop) && !noAudio) {
     wav = out.replace(/\.mp4$/, '') + '.wav';
-    fs.writeFileSync(wav, synth(sfx, duration));
+    if (loop) { const r = loopSound.render({ ...loop, duration, ffmpeg: FF }); fs.writeFileSync(wav, r.wav); console.log('звук:', JSON.stringify(r.report)); }
+    else fs.writeFileSync(wav, synth(sfx, duration));
     ffArgs.push('-i', wav, '-c:a', 'aac', '-b:a', '192k');
   }
   ffArgs.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p',
