@@ -31,8 +31,10 @@ from test_subscriptions import ApiBase, apply, invoice_event, make_row, subscrip
 
 SOFIA = ZoneInfo("Europe/Sofia")
 PACKS = ("starter", "builder")
-ON = {"BLACK_FRIDAY_ENABLED": "1"}
-OFF = {"BLACK_FRIDAY_ENABLED": ""}
+# Christmas (test_christmas.py) is held off here: its window follows this one
+# and would grant its own bonus to a test run in December with its flag set.
+ON = {"BLACK_FRIDAY_ENABLED": "1", "CHRISTMAS_ENABLED": ""}
+OFF = {"BLACK_FRIDAY_ENABLED": "", "CHRISTMAS_ENABLED": ""}
 
 
 def utc(*args):

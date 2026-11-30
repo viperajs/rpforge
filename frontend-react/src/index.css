@@ -1428,3 +1428,109 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 @media (prefers-reduced-motion: reduce) {
   .hw-anim, .hw-wings, .hw-lantern { animation: none !important; }
 }
+
+/* ═══════════════════════════════════════════════ CHRISTMAS (2026-12, components/Christmas.tsx)
+   Seasonal decor; lib/christmas.ts puts it up on 1 December and takes it down
+   after 31 December (Sofia). Outside @layer like the Halloween block, so none
+   of these set `display` on an element that might carry Tailwind's `hidden`. */
+.xm-banner {
+  position: relative;
+  border-bottom: 1px solid rgba(34, 197, 94, 0.35);
+  background:
+    radial-gradient(ellipse 36% 160% at 50% 0%, rgba(249, 115, 22, 0.16), transparent 70%),
+    radial-gradient(ellipse 30% 140% at 12% 100%, rgba(34, 197, 94, 0.16), transparent 70%),
+    radial-gradient(ellipse 30% 140% at 88% 100%, rgba(239, 68, 68, 0.14), transparent 70%),
+    linear-gradient(90deg, #06140d, #0d1310 50%, #170909);
+}
+
+/* A cold night glow behind the hero, high on the right. */
+.xm-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 42% 55% at 82% 8%, rgba(125, 211, 252, 0.12), transparent 70%),
+    radial-gradient(ellipse 30% 40% at 12% 0%, rgba(34, 197, 94, 0.08), transparent 70%);
+}
+
+/* A soft drift of snow along the hero's bottom edge. */
+.xm-drift {
+  position: absolute;
+  left: -5%;
+  right: -5%;
+  bottom: -18px;
+  height: 54px;
+  background:
+    radial-gradient(ellipse 18% 70% at 10% 100%, rgba(241, 245, 249, 0.14), transparent 72%),
+    radial-gradient(ellipse 22% 80% at 34% 100%, rgba(241, 245, 249, 0.11), transparent 72%),
+    radial-gradient(ellipse 20% 70% at 61% 100%, rgba(241, 245, 249, 0.12), transparent 72%),
+    radial-gradient(ellipse 24% 90% at 88% 100%, rgba(241, 245, 249, 0.16), transparent 72%);
+  filter: blur(2px);
+}
+
+/* Snow: each flake falls on transform; `--xm-rest` is where it sits when
+   motion is off. */
+.xm-flake {
+  position: absolute;
+  top: -16px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.55) 45%, transparent 72%);
+  opacity: var(--xm-o, 0.6);
+  transform: translate3d(0, var(--xm-rest, 120px), 0);
+  animation: xm-fall linear infinite;
+  will-change: transform;
+}
+.xm-crystal { background: none; color: rgba(224, 242, 254, 0.9); filter: drop-shadow(0 0 4px rgba(186, 230, 253, 0.6)); }
+.xm-crystal svg { display: block; animation: xm-spin 14s linear infinite; }
+@keyframes xm-fall {
+  0%   { transform: translate3d(0, -20px, 0); opacity: 0; }
+  8%   { opacity: var(--xm-o, 0.6); }
+  50%  { transform: translate3d(var(--xm-drift, 20px), calc(var(--xm-fall, 600px) * 0.5), 0); }
+  88%  { opacity: var(--xm-o, 0.6); }
+  100% { transform: translate3d(0, var(--xm-fall, 600px), 0); opacity: 0; }
+}
+@keyframes xm-spin { to { transform: rotate(360deg); } }
+
+/* String lights along the top edge: the wire stretches, the bulbs keep their
+   shape and twinkle out of step. */
+.xm-lights { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--xm-sag, 24px) + 22px); }
+.xm-wire { position: absolute; inset: 0 0 auto 0; width: 100%; height: calc(var(--xm-sag, 24px) + 6px); overflow: visible; }
+.xm-bulb {
+  position: absolute;
+  width: 8px;
+  height: 12px;
+  margin-left: -4px;
+  margin-top: 1px;
+  border-radius: 45% 45% 50% 50% / 38% 38% 62% 62%;
+  background: radial-gradient(circle at 40% 35%, #fff 0 12%, var(--xm-c) 46%);
+  box-shadow: 0 0 6px 1px var(--xm-c), 0 0 16px 2px var(--xm-c);
+  box-shadow: 0 0 6px 1px var(--xm-c), 0 0 18px 3px color-mix(in srgb, var(--xm-c) 45%, transparent);
+  animation: xm-twinkle ease-in-out infinite;
+}
+.xm-bulb::before {
+  content: '';
+  position: absolute;
+  left: 1.5px;
+  top: -3px;
+  width: 5px;
+  height: 4px;
+  border-radius: 1px;
+  background: #2b3530;
+}
+@keyframes xm-twinkle {
+  0%, 100% { opacity: 1; filter: brightness(1); }
+  50%      { opacity: 0.55; filter: brightness(0.7); }
+}
+@media (max-width: 639px) { .xm-alt { visibility: hidden; } }
+
+.xm-star { transform-box: fill-box; transform-origin: center; filter: drop-shadow(0 0 5px rgba(253, 224, 71, 0.85)); animation: xm-glint 2.8s ease-in-out infinite; }
+@keyframes xm-glint {
+  0%, 100% { filter: drop-shadow(0 0 5px rgba(253, 224, 71, 0.85)); transform: scale(1); }
+  50%      { filter: drop-shadow(0 0 11px rgba(250, 204, 21, 1)); transform: scale(1.08); }
+}
+
+.xm-bow { filter: drop-shadow(0 6px 14px rgba(220, 38, 38, 0.35)); }
+.xm-badge { background: rgba(34, 197, 94, 0.1); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.32); }
+
+@media (prefers-reduced-motion: reduce) {
+  .xm-anim, .xm-crystal svg, .xm-star { animation: none !important; }
+}

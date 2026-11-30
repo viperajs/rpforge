@@ -53,6 +53,8 @@ export type BuildCatalog = Record<string, BuildPack> & {
     status: 'off'; active: false; starts_at: string; ends_at: string; bonus: Record<string, number>;
     rollover_months: 0; rollover_pct: number; usual_rollover_pct: number;
   };
+  /** Never live at build time either, like black_friday (CHRISTMAS_ENABLED). */
+  christmas: { status: 'off'; active: false; starts_at: string; ends_at: string; bonus: Record<string, number> };
   subscription: BuildPlan;
   tiers: BuildTiers;
 };
@@ -74,6 +76,9 @@ export interface PricingSource {
   /** pricing.py's Black Friday window (_DEFAULT_BLACK_FRIDAY_START / _END) and
    *  BLACK_FRIDAY_BONUS, for the catalog's black_friday block. */
   blackFriday: { startsAt: string; endsAt: string; bonus: Record<string, number>; rolloverPct: number };
+  /** pricing.py's Christmas window (_DEFAULT_CHRISTMAS_START / _END) and
+   *  CHRISTMAS_BONUS, for the catalog's christmas block and the decor's dates. */
+  christmas: { startsAt: string; endsAt: string; bonus: Record<string, number> };
 }
 
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
@@ -100,7 +105,28 @@ export function parsePricingPy(src: string): PricingSource {
   }
   if (!Object.keys(packs).length) throw new Error('buildPricing: CREDIT_PACKS is empty');
   if (Number.isNaN(Date.parse(defaultPromoEnd))) throw new Error(`buildPricing: _DEFAULT_PROMO_END is not a date: ${defaultPromoEnd}`);
-  return { currency, packs, defaultPromoEnd, plan: parsePlan(src), blackFriday: parseBlackFriday(src, Object.keys(packs)) };
+  return {
+    currency, packs, defaultPromoEnd, plan: parsePlan(src),
+    blackFriday: parseBlackFriday(src, Object.keys(packs)), christmas: parseChristmas(src, Object.keys(packs)),
+  };
+}
+
+/** pricing.py's _DEFAULT_CHRISTMAS_START / _END and CHRISTMAS_BONUS. */
+function parseChristmas(src: string, packKeys: string[]): PricingSource['christmas'] {
+  const startsAt = /^_DEFAULT_CHRISTMAS_START\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+  const endsAt = /^_DEFAULT_CHRISTMAS_END\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+  const bonusLine = /^CHRISTMAS_BONUS\s*:\s*dict\s*=\s*\{([^}]*)\}/m.exec(src)?.[1];
+  if (!startsAt || !endsAt || bonusLine === undefined) throw new Error('buildPricing: pricing.py has no Christmas window or bonus');
+  for (const raw of [startsAt, endsAt]) {
+    if (Number.isNaN(Date.parse(raw))) throw new Error(`buildPricing: not a date: ${raw}`);
+  }
+  if (Date.parse(startsAt) >= Date.parse(endsAt)) throw new Error('buildPricing: the Christmas window ends before it starts');
+  const bonus: Record<string, number> = {};
+  for (const m of bonusLine.matchAll(/"(\w+)"\s*:\s*(\d+)/g)) bonus[m[1]] = Number(m[2]);
+  for (const key of packKeys) {
+    if (!Number.isSafeInteger(bonus[key])) throw new Error(`buildPricing: CHRISTMAS_BONUS has no "${key}"`);
+  }
+  return { startsAt, endsAt, bonus };
 }
 
 /** pricing.py's _DEFAULT_BLACK_FRIDAY_START / _END and BLACK_FRIDAY_BONUS. */
@@ -215,6 +241,11 @@ export function buildCatalog(source: PricingSource, now: Date, promoEnd: string 
     starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
     bonus: { ...source.blackFriday.bonus },
     rollover_months: 0, rollover_pct: source.blackFriday.rolloverPct, usual_rollover_pct: source.plan.carry_over_pct,
+  };
+  out.christmas = {
+    status: 'off', active: false,
+    starts_at: isoUtc(source.christmas.startsAt), ends_at: isoUtc(source.christmas.endsAt),
+    bonus: { ...source.christmas.bonus },
   };
   return out as BuildCatalog;
 }
