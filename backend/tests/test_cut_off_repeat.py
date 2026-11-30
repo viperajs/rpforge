@@ -180,6 +180,16 @@ class CutOffBase(tc.ChatEndpointBase):
                 "generations": self.db.query(Generation).count(), "model_calls": self.db.query(ModelCall).count(),
                 "strikes": self.db.query(AbuseStrike).count()}
 
+    def open_gate(self):
+        """These tests are about a build that got past the size gate and was
+        cut off anyway — a Generate from a plan, or words the estimate
+        passed — so the gate (build_size.check_turn, tested in
+        test_build_size and below) lets their specs through whatever they
+        count."""
+        patch = mock.patch.object(build_size, "TOKENS_PER_UNIT", 1)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def assert_cut_off_before(self, r):
         self.assertEqual(r.status_code, 409, r.text)
         detail = r.json()["detail"]
@@ -197,6 +207,7 @@ class ReplayTest(CutOffBase):
     model as one generation; a spec at half the size still builds."""
 
     def test_the_second_and_third_runs_are_refused_before_any_hold(self):
+        self.open_gate()
         # 1. The planner's plan for one short idea: Generate is measured by the
         #    idea (main._plan_words), so the size gate lets it through, and
         #    RPForge 2.0 writes until its budget runs out.
@@ -248,23 +259,36 @@ class ReplayTest(CutOffBase):
     def test_the_same_prompt_sent_seven_times_runs_once(self):
         """user:27, #173–#183: one cut-off, then the same words again and
         again — each paid in full until 2026-11-30."""
-        text = spec(40, word="module", head="A complete MDT with")
-        runs = []
-        for _ in range(7):
-            cid = self.create()["id"]
-            r = self.run_with(self.streams(generate=fake_cut_off),
-                              lambda: self.send_to(cid, action="build", text=text, model="standard",
-                                                   expected_credits=1))
-            runs.append(r.status_code)
-        self.assertEqual(runs, [200] + [409] * 6)
-        self.assertEqual(len(fake_cut_off.calls), 1)
-        self.assertEqual(self.db.query(Generation).count(), 1)
+        def seven(text):
+            runs = []
+            for _ in range(7):
+                cid = self.create()["id"]
+                r = self.run_with(self.streams(generate=fake_cut_off),
+                                  lambda: self.send_to(cid, action="build", text=text, model="standard",
+                                                       expected_credits=1))
+                runs.append((r.status_code, None if r.status_code == 200 else r.json()["detail"]["error"]))
+            return runs
+
+        # A complete MDT of 40 modules is stopped by its size: it never reaches a model.
+        self.assertEqual(seven(spec(40, word="module", head="A complete MDT with")),
+                         [(409, "too_large_to_build")] * 7)
+        self.assertEqual((len(fake_cut_off.calls), self.db.query(Generation).count()), (0, 0))
+        # A request the size estimate passes (12 things, nothing else asked
+        # for) and the model cuts off anyway: one run, then the offer.
+        passed = spec(12, word="screen", head="A report tool with")
+        self.assertTrue(build_size.check_turn(passed, "standard").fits)
+        self.assertEqual(seven(passed), [(200, None)] + [(409, "cut_off_before")] * 6)
+        self.assertEqual((len(fake_cut_off.calls), self.db.query(Generation).count()), (1, 1))
         self.assertEqual(self.reload_user().credits, 40)
 
 
 # ── 1. A cut-off is remembered ───────────────────────────────────────────────
 
 class RepeatRuleTest(CutOffBase):
+    def setUp(self):
+        super().setUp()
+        self.open_gate()
+
     def build(self, text, tier="pro", cid=None, generate=None, **extra):
         price = extra.pop("price", TIERS[tier]["credits"])
         return self.run_with(self.streams(generate=generate or fake_build_kw),
@@ -525,7 +549,7 @@ class RepeatsTest(unittest.TestCase):
         self.assertIsNone(build_size.repeated_cut_off(new, []))
 
     def test_the_offer(self):
-        size = build_size.check_turn(tc._many(60), "standard")
+        size = build_size.check_turn(tc._many(40), "standard")
         offer = build_size.split_offer(size, "standard", RATE)
         self.assertEqual(offer.parts_tokens, size.code_tokens)
         self.assertEqual(offer.parts_credits, model_tiers.staged_credits("standard", size.code_tokens, RATE))
@@ -533,7 +557,7 @@ class RepeatsTest(unittest.TestCase):
         # An update has no core version.
         self.assertIsNone(build_size.split_offer(size, "standard", RATE, update=True).core_credits)
         # After a cut-off: more than that tier wrote in one generation, and no larger tier to run it whole.
-        cut = self.cut(tc._many(60), tier="standard")
+        cut = self.cut(tc._many(40), tier="standard")
         again = build_size.split_offer(size, "standard", RATE, cut_off=cut)
         self.assertGreaterEqual(again.parts_tokens,
                                 int(build_size.one_pass_code_tokens("standard") * build_size.CUT_OFF_GROWTH))
@@ -564,10 +588,10 @@ class OfferTest(CutOffBase):
         return detail
 
     def test_it_is_never_run_as_one_generation(self):
-        detail = self.too_large(self.build(tc._many(60)))
+        detail = self.too_large(self.build(tc._many(40)))
         self.assertTrue(detail["can_confirm"])
         price = detail["offer"]["parts"]["credits"]
-        ev = self.events(self.build(tc._many(60), confirm_large=True, price=price))
+        ev = self.events(self.build(tc._many(40), confirm_large=True, price=price))
         self.assertEqual(ev[-1]["type"], "done")
         self.assertEqual(fake_build_kw.calls, [])
         gen = self.db.query(Generation).one()
@@ -586,9 +610,9 @@ class OfferTest(CutOffBase):
     def test_a_cut_off_of_another_script_changes_nothing(self):
         """Until 2026-11-30 any cut-off took "Build anyway" away for a day.
         The offer is not one generation, so it stays."""
-        plain = self.too_large(self.build(tc._many(60)))
+        plain = self.too_large(self.build(tc._many(40)))
         add_cut_off(self.db, self.user_id, spec(150), tier="pro")   # 60 things is not a repeat of 150
-        detail = self.too_large(self.build(tc._many(60)))
+        detail = self.too_large(self.build(tc._many(40)))
         self.assertEqual(detail["offer"], plain["offer"])
         self.assertEqual(detail["bigger_tier"], "advanced")
         self.assertEqual(detail["message"], plain["message"])
@@ -614,6 +638,10 @@ class AfterACutOffTest(CutOffBase):
     """A build cut off, and then sent again and again: one model run as one
     generation, then refusals before any hold — or the build in parts, or the
     core first version."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_gate()
 
     def send_new(self, text, tier, parts=None, **extra):
         cid = self.create()["id"]
