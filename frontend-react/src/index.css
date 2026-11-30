@@ -106,8 +106,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
      the product windows). */
   .page { @apply mx-auto w-full px-4 sm:px-6; max-width: 1240px; }
   .page-narrow { @apply mx-auto w-full px-4 sm:px-6; max-width: 760px; }
-  .section { @apply py-16 sm:py-24; }
-  .section-tight { @apply py-10 sm:py-14; }
+  .section { @apply py-12 sm:py-24; }
+  .section-tight { @apply py-8 sm:py-14; }
   .divider { border-top: 1px solid var(--line); }
 
   /* ── Type. One scale for every page: a tight, heavy display face over calm
@@ -569,6 +569,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     display: inline-flex; align-items: center; gap: 8px;
     min-height: 44px; font-size: 0.925rem; font-weight: 500; color: var(--text);
   }
+  .home-tools { display: flex; flex-wrap: wrap; column-gap: 24px; margin-top: 12px; }
   .home-tool .ui-icon { color: var(--muted); }
   .home-tool:hover { color: var(--accent); }
 
@@ -803,6 +804,101 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .replay-caret { animation: none; }
 }
 
+/* ── The home page on a phone (2026-11-30). Everything above is one column
+   below 640px; these rules give each piece a phone layout of its own instead
+   of the desktop one stacked: the hero's actions as thumb-wide buttons, the
+   replay at a fixed height that fits a screen, the HUD shots as a two-column
+   wall, the tools as one ruled list, the packs as rows. In the components
+   layer like the rest, so a utility on the same element still wins. */
+@layer components {
+  @media (max-width: 639px) {
+    /* Hero: one full-width action, the two other tools side by side under it. */
+    .home-actions { display: flex; flex-direction: column; }
+    .home-start { width: 100%; min-height: 52px; font-size: 1.05rem; justify-content: center; }
+    .home-tools { order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .home-tool {
+      justify-content: center; min-height: 46px; padding: 0 8px; font-size: 0.875rem;
+      border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.03);
+    }
+    .home-note { order: 3; text-align: center; }
+    .clip-caption { padding: 8px 8px 8px 14px; }
+
+    /* The replay: the thread is as tall as its fullest moment (the delivered
+       result, the finding) through the whole loop, so nothing under it moves;
+       the typed description starts where its bubble will sit and the stand-in
+       composer leaves once it is sent. */
+    .replay-thread { gap: 10px; min-height: 434px; padding: 14px; }
+    .replay-thread > * { flex-shrink: 0; }
+    .replay-user {
+      max-width: 100%; padding: 9px 12px; font-size: 0.8125rem;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+    }
+    .replay-composer { margin-top: 0; min-height: 0; flex-direction: column; align-items: stretch; padding: 12px; }
+    .replay-composer p { align-self: stretch; font-size: 0.8125rem; }
+    .replay-composer .btn-primary { align-self: flex-end; }
+    .frame:not([data-phase="typing"]) > .replay-body .replay-composer { display: none; }
+    .replay-result strong { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; }
+    .replay-stages { gap: 5px; font-size: 0.78rem; }
+    .stage-word { flex-basis: 74px; }
+    .replay-caught, .replay-note { font-size: 0.76rem; line-height: 1.45; }
+    .replay-caught { padding: 8px 10px; }
+    .replay-code { height: 216px; }
+    .code-pane { font-size: 0.7rem; padding: 10px 0; }
+    .code-line > i { flex-basis: 3em; padding-right: 0.9em; }
+    .frame-bar { min-height: 44px; padding: 0 6px 0 12px; }
+
+    /* The four steps: number beside the title, as the checks below are set. */
+    .step { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); gap: 2px 8px; padding: 14px 0; }
+    .step-index { padding-top: 5px; }
+    .step h3 { margin-top: 0; }
+    .step p { grid-column: 2; margin-top: 2px; }
+
+    .check-row { padding: 14px 0; }
+    .check-row p { font-size: 0.875rem; line-height: 1.55; }
+    .catch-code { font-size: 0.7rem; }
+
+    /* The wall: two columns, the wide shots across both, the two squarer ones
+       side by side. The three stacks dissolve into the grid. */
+    .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .wall-col { display: contents; }
+    .tile { grid-column: span 2; border-radius: 12px; }
+    .tile-half { grid-column: span 1; }
+    .tile-label { padding: 7px 10px; font-size: 0.6rem; }
+
+    /* A shown resource's files in two columns, sizes as bare numbers. */
+    .resource-files { margin-top: 10px; border-radius: 12px; }
+    .resource-files-head { padding: 12px; }
+    .resource-files-head .btn-outline { width: 100%; }
+    .resource-files ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .resource-files li { gap: 7px; padding: 9px 10px; font-size: 0.72rem; }
+    .resource-files li:last-child:nth-child(odd) { grid-column: span 2; }
+    .resource-files li small { font-size: 0.66rem; }
+    .file-unit { display: none; }
+
+    /* The tools: one ruled list, icon beside the words. */
+    .tools { overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); }
+    .tools > li + li { border-top: 1px solid var(--line); }
+    .tool {
+      display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 3px 12px;
+      padding: 14px 14px 13px; border: 0; border-radius: 0; background: transparent;
+    }
+    .tool .icon-tile { grid-row: 1 / span 3; width: 2.5rem; height: 2.5rem; font-size: 1.05rem; border-radius: 11px; }
+    .tool h3 { margin-top: 0; padding-right: 26px; font-size: 1rem; }
+    .tool p { font-size: 0.85rem; line-height: 1.5; }
+    .tool-price { margin-top: 3px; padding-top: 0; border-top: 0; font-size: 0.68rem; color: var(--accent); opacity: 0.85; }
+    .tool-go { right: 14px; top: 15px; }
+
+    .rule-list { gap: 10px; }
+    .rule-list li { font-size: 0.9rem; }
+
+    /* A pack: its name and price on one line, what it holds under them. */
+    .pack-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; padding: 14px 16px; }
+    .pack-name { font-size: 1.0625rem; }
+    .pack-price { line-height: 1.2; }
+    .pack-sub { grid-column: 1 / -1; line-height: 1.45; }
+  }
+}
+
 /* ═══════════════════════════════════════════════ RESPONSIVE */
 
 /* Touch devices: every interactive control clears the 44px minimum. */
@@ -821,6 +917,27 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .chat-icon-btn:not(.hidden), .chat-file-tab:not(.hidden) {
     display: inline-flex; align-items: center; justify-content: center;
   }
+}
+
+/* The footer on a phone: its link columns side by side, the legal links in
+   one row (it was a single column two screens tall). */
+@media (max-width: 639px) {
+  .footer-grid nav ul { gap: 0; }
+  .footer-grid .footer-legal ul { flex-direction: row; flex-wrap: wrap; column-gap: 22px; }
+  .footer-link { line-height: 1.3; }
+}
+
+/* A rule card's head on a phone (Script Checker, Handling Tuner): severity and
+   rule id on one line, the title under them — wrapped as flex items the three
+   landed on one, two or three lines from card to card. Pricing's "what a
+   credit buys": a ruled list, each price at the right edge. */
+@media (max-width: 639px) {
+  .rule-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; }
+  .rule-head > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .rule-head > :nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cost-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 18px; padding-bottom: 4px; }
+  .cost-list > .eyebrow { margin-bottom: 10px; }
+  .cost-list > span:not(.eyebrow) { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
 }
 
 /* Phones: tighter chrome, smaller code type, no wasted horizontal padding. */
@@ -1031,6 +1148,11 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .chat-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 4px 0 6px; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: 0.82rem; color: #d1d5db; }
 .chat-attach-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 6px; }
 .chat-composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+/* The bar's two halves: the mode (and the screenshot button), then send. On a
+   phone each is a row of its own, and send shares its row with the summary of
+   the folded controls. */
+.composer-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.composer-send { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mode-toggle { display: inline-flex; padding: 2px; gap: 2px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
 .mode-toggle button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 500; color: var(--muted); }
 .mode-toggle button:hover:not(:disabled) { color: var(--text); }
@@ -1241,16 +1363,53 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .chat-messages { padding: 16px 12px 20px; gap: 16px; }
   .chat-composer-wrap { padding: 0 8px 8px; }
   .chat-composer { padding: 8px 10px; border-radius: 16px; }
-  /* Controls fold behind the summary row so the thread keeps the screen. */
-  .composer-controls { display: none; }
-  .composer-controls.is-open { display: flex; padding-top: 6px; }
   .chat-empty { padding-top: 5vh; }
-  /* One scrollable row of framework chips instead of two wrapped rows. */
-  .composer-fw > div { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-  .composer-fw > div::-webkit-scrollbar { display: none; }
-  .composer-fw .fw-chip { flex-shrink: 0; }
+  /* A result's title may take two lines here: one line cut most titles short. */
+  .result-head .h-card { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+
+  /* The input bar on a phone: four short rows, so the thread keeps the screen.
+     Framework chips · the text · the mode and the screenshot button · the
+     folded controls' summary beside send. The model and the Plan switch (or
+     Convert's From → To) open above the text from that summary. */
+  .composer-controls { display: none; }
+  .composer-controls.is-open { display: flex; gap: 10px; padding: 2px 0 10px; }
+  .composer-control { flex: 1 1 100%; }
+  .composer-control-row { gap: 10px 12px; }
+  /* Four framework chips share one row, each as wide as its name needs; a
+     screen too narrow for that (under 340px) scrolls the row instead. */
+  .composer-fw { padding-bottom: 6px; }
+  .chat-composer .fw-chips {
+    flex: 1 1 100%; flex-wrap: nowrap; gap: 6px; min-width: 0;
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .chat-composer .fw-chips::-webkit-scrollbar { display: none; }
+  .chat-composer .fw-chip { flex: 1 0 auto; justify-content: center; gap: 5px; padding: 0 7px; font-size: 0.78rem; }
   .mini-seg { width: 100%; }
   .mini-seg button { flex: 1; justify-content: center; padding: 0 6px; white-space: nowrap; font-size: 0.78rem; }
+  .chat-composer-bar { gap: 6px; margin-top: 2px; }
+  .composer-modes { flex: 1 1 100%; flex-wrap: nowrap; gap: 6px; }
+  .mode-toggle { flex: 1 1 auto; min-width: 0; }
+  .mode-toggle button { flex: 1 1 auto; justify-content: center; padding: 0 8px; }
+  /* Icon only: the label is still there for a screen reader. */
+  .composer-shot { flex: 0 0 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); font-size: 1rem; }
+  .composer-send { flex: 1 1 100%; }
+  .composer-summary {
+    flex: 1 1 0; width: auto; min-width: 0; min-height: 44px; padding: 0 10px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  .composer-summary .ui-icon { color: var(--muted); }
+  .composer-summary[aria-expanded="true"] { border-color: var(--accent-line); }
+  .composer-send .btn-primary { flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 1rem; }
+}
+/* Under 400px the summary drops its icon so "Plan on / off" is never cut. */
+@media (max-width: 399px) {
+  .composer-summary > .ui-icon { display: none; }
+  .composer-send .btn-primary { padding: 0 0.8rem; }
+}
+/* The narrowest phones: the chips give up a little air before they scroll. */
+@media (max-width: 374px) {
+  .chat-composer .fw-chip { gap: 4px; padding: 0 5px; font-size: 0.74rem; }
+  .mode-toggle button { padding: 0 6px; font-size: 0.78rem; }
 }
 
 /* ── Admin panel (2026-10) ───────────────────────────────────────────────────

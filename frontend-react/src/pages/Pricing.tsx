@@ -464,7 +464,7 @@ export default function Pricing() {
         )}
 
         {/* What each action costs, in one row instead of a table. */}
-        <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 border-y border-line py-5">
+        <div className="cost-list mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 border-y border-line py-5">
           <span className="eyebrow">What a credit buys</span>
           {costRows.map((r) => (
             <span key={r.what} className="text-sm">

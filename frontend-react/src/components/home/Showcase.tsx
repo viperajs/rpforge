@@ -6,10 +6,12 @@
 import Icon from '../Icon';
 import { SHOWCASE_FILES, totalLines, type ShowcaseResource } from '../../lib/showcaseFiles';
 
-interface Shot { src: string; label: string; alt: string; width: number; height: number }
+/** `half`: on a phone, where the wall is two columns, this shot takes one
+ * (the squarer ones); the wide ones take the row. */
+interface Shot { src: string; label: string; alt: string; width: number; height: number; half?: boolean }
 
-const shot = (file: string, label: string, alt: string, width: number, height: number): Shot =>
-  ({ src: `/showcase/${file}.webp`, label, alt, width, height });
+const shot = (file: string, label: string, alt: string, width: number, height: number, half = false): Shot =>
+  ({ src: `/showcase/${file}.webp`, label, alt, width, height, half });
 
 // Three columns of the wall, each a stack.
 const HUD: Shot[][] = [
@@ -20,16 +22,16 @@ const HUD: Shot[][] = [
   ],
   [
     shot('hud-player-card', 'Player card', 'In game: a player card with the server name, the player ID, the job, cash and bank balance', 540, 307),
-    shot('hud-status-bars', 'Status · bars', 'In game: the same statuses as segmented bars with their values', 330, 288),
+    shot('hud-status-bars', 'Status · bars', 'In game: the same statuses as segmented bars with their values', 330, 288, true),
   ],
   [
-    shot('hud-notifications', 'Notifications', 'In game: four notifications — a dispatch call, a low fuel warning, a shop error and a seatbelt confirmation', 550, 508),
+    shot('hud-notifications', 'Notifications', 'In game: four notifications — a dispatch call, a low fuel warning, a shop error and a seatbelt confirmation', 550, 508, true),
   ],
 ];
 
 function Tile({ s }: { s: Shot }) {
   return (
-    <figure className="tile">
+    <figure className={s.half ? 'tile tile-half' : 'tile'}>
       <div className="tile-shot">
         <img src={s.src} alt={s.alt} width={s.width} height={s.height} loading="lazy" decoding="async" />
       </div>
@@ -56,7 +58,7 @@ function ResourceFiles({ res, label }: { res: ShowcaseResource; label: string })
           <li key={f.name}>
             <Icon name="code" />
             <span className="truncate">{f.name}</span>
-            <small>{f.lines.toLocaleString('en-US')} lines</small>
+            <small>{f.lines.toLocaleString('en-US')}<span className="file-unit"> lines</span></small>
           </li>
         ))}
       </ul>
