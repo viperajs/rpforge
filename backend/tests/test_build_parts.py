@@ -216,9 +216,19 @@ class PartsPriceTest(unittest.TestCase):
                                      model_tiers.build_cost_cap_usd(tier, RATE, credits) + 1e-9, (tier, code))
 
     def test_some_prices(self):
+        # What one Standard generation's code (about 21,000 tokens) costs in parts, and twice that.
+        self.assertEqual(model_tiers.staged_credits("standard", 21_000, RATE), 2)
         self.assertEqual(model_tiers.staged_credits("standard", 40_000, RATE), 3)
-        self.assertEqual(model_tiers.staged_max_credits("standard", RATE), 6)
-        self.assertEqual(model_tiers.staged_credits("pro", 70_000, RATE), 8)   # RPForge 2.0's own price
+        self.assertEqual(model_tiers.staged_max_credits("standard", RATE), 7)
+        self.assertEqual(model_tiers.staged_credits("pro", 50_000, RATE), 8)   # RPForge 2.0's own price
+
+    def test_the_cost_model_against_the_live_run_it_was_measured_on(self):
+        """2026-11-30, Standard, 9 of a tournament system's 11 files: $0.33
+        for about 15,300 tokens of files. The model's figure for that much
+        code is within a fifth of it, and the margin covers the rest."""
+        modelled = model_tiers.staged_cost_usd("standard", 15_300)
+        self.assertAlmostEqual(modelled, 0.33, delta=0.33 * 0.2)
+        self.assertGreater(modelled * model_tiers.STAGED_MARGIN, 0.33)
 
     def test_a_part_ends_inside_the_prompt_caches_five_minutes(self):
         """A step's request reads the files before it from the cache the step
@@ -298,10 +308,11 @@ LEFT OUT: the delivery missions; the boss menu"""
         self.assertEqual(build_parts.part_max_tokens(Part("a.lua", 5, ""), 16000), build_parts.PART_MIN_TOKENS)
 
     def test_a_budget_is_told_in_lines(self):
-        self.assertEqual(build_parts.lines_for(49_906), 4150)
+        self.assertEqual(model_tiers.TOKENS_PER_LINE, 14)
+        self.assertEqual(build_parts.lines_for(43_162), 3050)       # rounded down to 50
         self.assertEqual(build_parts.lines_for(10), 100)
         # The longest file a part's ceiling writes comfortably.
-        self.assertEqual(build_parts.file_lines_for(16000), 650)
+        self.assertEqual(build_parts.file_lines_for(16000), 500)
 
 
 class ProblemsByFileTest(unittest.TestCase):
@@ -731,6 +742,20 @@ class BuildInPartsTest(unittest.TestCase):
         self.assertEqual(build_parts.part_max_tokens(Part("s", 900, ""), 16000), 16000)
         self.assertTrue(model_tiers.CONTINUATION_MIN_TOKENS <= allowed < 16000, allowed)
         self.assertLessEqual(usage_cost_usd(STANDARD, used) + allowed * 10 / 1e6, cap)
+
+    def test_a_heading_inside_the_notes_is_never_a_file(self):
+        frame = FRAME.replace("net event shop:buy (client -> server): item name",
+                              "=== Events ===\nnet event shop:buy (client -> server): item name")
+        client = Client((frame, "end_turn", STEP), (SERVER, "end_turn", STEP), (CLIENT, "end_turn", STEP))
+        result = done(self.build(client))
+        self.assertEqual([f["name"] for f in result["files"]],
+                         ["fxmanifest.lua", "config.lua", "server/main.lua", "client/main.lua", "README.md"])
+        # It stays with the contract the later steps read.
+        contract = next(t for t in texts(client.requests[1]) if t.startswith("=== CONTRACT ==="))
+        self.assertIn("net event shop:buy", contract)
+        self.assertTrue(build_parts.is_file_name("html/app.js"))
+        for name in ("Events", "CONTRACT", "../x.lua", "logo.png", "Database Setup"):
+            self.assertFalse(build_parts.is_file_name(name), name)
 
     def test_a_file_that_never_comes_fails_the_build(self):
         other = "=== server/other.lua ===\nprint('x')\n"

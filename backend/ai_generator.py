@@ -2145,7 +2145,13 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         yield "chunk", "\n\n"
         blocks, _ = parse_script_output(raw)
         notes = {b["name"].strip().upper(): b["content"] for b in blocks if build_parts.is_note(b["name"])}
-        done = [b for b in blocks if _is_file(b["name"])]
+        done = [b for b in blocks if build_parts.is_file_name(b["name"])]
+        # A sub-heading inside the notes ('=== Events ===') parses as a block
+        # of its own: it stays with the contract, and is never a file.
+        stray = [f"{b['name']}\n{b['content']}" for b in blocks
+                 if not build_parts.is_note(b["name"]) and not build_parts.is_file_name(b["name"])]
+        if stray:
+            notes[build_parts.CONTRACT_NAME] = "\n\n".join([notes.get(build_parts.CONTRACT_NAME, "")] + stray).strip()
         manifest = next((f for f in done if f["name"].lower() == build_parts.MANIFEST_NAME), None)
         if manifest is None:
             raise UnusableOutputError("the model did not return a usable resource (missing fxmanifest.lua "
@@ -2191,7 +2197,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
             if truncated:
                 raise _ran_out(budget, model, f"{part.name} reached its output limit")
             written, notes_after = parse_script_output(raw)
-            written = [f for f in written if _is_file(f["name"]) and (f.get("content") or "").strip()
+            written = [f for f in written if build_parts.is_file_name(f["name"]) and (f.get("content") or "").strip()
                        and not any(d["name"].lower() == f["name"].lower() for d in done)]
             if not any(f["name"].lower() == part.name.lower() for f in written):
                 if len(written) == 1 and written[0]["name"] == "output.lua":

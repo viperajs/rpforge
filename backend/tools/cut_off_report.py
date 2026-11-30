@@ -4,7 +4,7 @@ A cut-off build (generations.failure "truncated: …") is never charged, but its
 whole output budget is paid to Anthropic — about €2.25 on RPForge 2.0. This
 lists each one with how it got past the size gate (build_size.check_turn), and
 each delivered build with the output tokens it really took, so the gate's
-estimate (BASE_TOKENS, TOKENS_PER_UNIT, CODE_SHARE) can be recalibrated later.
+estimate can be recalibrated (tools/size_calibration.py does that from an export).
 
 Prints ids, sizes and euro sums — no emails, prompts or code.
 

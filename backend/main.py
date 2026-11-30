@@ -3448,8 +3448,10 @@ def _credits_text(n: int) -> str:
     return f"{n} credit{'s' if n != 1 else ''}"
 
 
-def _offer_text(offer: "build_size.SplitOffer", update: bool) -> str:
-    """What a build too big for one generation can be built as, in a sentence."""
+def _offer_text(offer: "build_size.SplitOffer", update: bool, smaller: bool = True) -> str:
+    """What a build too big for one generation can be built as, in a sentence.
+    `smaller`: a smaller change would fit (not when the script alone is too
+    big to write again)."""
     ways = []
     if offer.parts_credits is not None:
         ways.append(f"{'The update' if update else 'It'} can be built in parts, file by file, for "
@@ -3457,8 +3459,10 @@ def _offer_text(offer: "build_size.SplitOffer", update: bool) -> str:
     if offer.core_credits is not None:
         ways.append(f"{'or as' if ways else 'It can be built as'} a core first version for "
                     f"{_credits_text(offer.core_credits)}, with the rest added as changes")
-    elif update:
+    elif update and smaller:
         ways.append("or ask for a smaller change" if ways else "Ask for a smaller change")
+    elif update and not ways:
+        ways.append("Start a fresh build from the plan, or use a model that writes more")
     if offer.parts_credits is None and not update:
         ways.append("or ask the planner for a smaller first version (free)")
     return ", ".join(ways) + "."
@@ -3487,20 +3491,24 @@ def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, off
     there. `from_plan`: a Generate from the planner's plan, measured by the
     idea it was written from."""
     label = TIERS[tier]["label"]
-    if update:
+    if update and size.capacity < 1:
+        # The script alone is past the room: no smaller change would fit.
+        what = (f"This script is too big for one {label} generation to write again, as every update does.")
+    elif update:
         what = (f"This change, with the whole script written again as every update does, is more than one {label} "
                 f"generation can write.")
-    elif from_plan:
-        what = (f"Your idea asks for about {size.units} separate things — more than one {label} generation can "
-                f"write (about {size.capacity}).")
     else:
-        what = (f"This asks for about {size.units} separate things — more than one {label} generation can write "
-                f"(about {size.capacity}).")
+        # What it asks for beyond the things it lists is why so few of them fit.
+        asked = [name for name, on in (("an on-screen interface", size.features.nui),
+                                       ("a database", size.features.database)) if on]
+        with_ = f", with {' and '.join(asked)}" if asked else ""
+        what = (f"{'Your idea' if from_plan else 'This'} asks for about {size.units} separate things{with_} — more "
+                f"than one {label} generation can write (about {size.capacity}).")
     bigger = (f" {TIERS[offer.bigger_tier]['label']} writes it in one generation."
               if offer.bigger_tier else "")
     return {
         "error": "too_large_to_build",
-        "message": f"{what} {_offer_text(offer, update)}{bigger} Nothing was charged.",
+        "message": f"{what} {_offer_text(offer, update, smaller=size.capacity >= 1)}{bigger} Nothing was charged.",
         "units": size.units, "capacity": size.capacity, "needed_tokens": size.needed,
         "budget_tokens": size.budget, **_offer_fields(offer),
     }
@@ -3627,24 +3635,15 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     new_images = _turn_images(db, user, req, req.text or "")
     latest = chat_store.latest_files(db, msgs)
     prior = None if req.fresh else latest
-    rebuilt_from_plan = False
-    if prior:
-        needed, allowed = edit_budget(prior, model)
-        if needed > allowed:
-            # An update re-emits every file, so this one would be cut off at the
-            # tier's ceiling. The latest plan already carries every requested
-            # change, so build it fresh from the plan at the same price instead
-            # of refusing — the refusal was a dead end for trial users, who can
-            # only pick Standard.
-            logger.info("chat.build too_large_to_update -> fresh build conv=%s tier=%s needed=%s allowed=%s",
-                        conv.id, tier, needed, allowed)
-            prior = None
-            rebuilt_from_plan = True
     # Only the user's own words are measured (build_size): the description or
     # change of a Plan-off turn, or the idea a Generate's plan was written from.
-    # An update writes the current resource again on top of them; a fresh
-    # build from the plan (asked for, or replacing an update too big to
-    # re-emit) writes this tier's own version of it, so only the words count.
+    # An update writes the current resource again on top of them — whatever
+    # its words, or with none measured — so a script too big to write again in
+    # one generation is offered as an update in parts (below). Until
+    # 2026-11-30 it was built fresh from the plan as one generation instead:
+    # of a script built in parts, which is bigger than one generation by
+    # definition, that could only be cut off. A fresh build the user asks for
+    # (`fresh`) writes this tier's own version of the plan: only the words count.
     text = (req.text or "").strip()
     edited = (req.plan or "").strip()
     words = None if edited else (text or _plan_words(msgs))
@@ -3661,9 +3660,9 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                                        update=bool(prior))
     repeat = build_size.repeated_cut_off(request, recent)
     size = None
-    if words:
-        existing = edit_budget(prior, model)[0] if prior else 0
-        size = build_size.check_turn(words, tier, existing)
+    existing = edit_budget(prior, model)[0] if prior else 0
+    if words or existing:
+        size = build_size.check_turn(words or "", tier, existing)
     # A build too big for one generation — by its size, or because one like it
     # was just cut off — is never run as one (2026-11-30). The page gets the
     # offer (409) and sends the build again as the user chose: in parts
@@ -3722,7 +3721,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # one copied from a screenshot. So is one in the thread's last build
         # (a screenshot of it running shows it again): an update counts the
         # files it re-emits (stream_edit_script); a build that starts over
-        # from the plan — too large to update, or `fresh` — gets them here.
+        # from the plan (`fresh`) gets them here.
         thread = chat_store.messages_for(db, conv.id)
         images = image_store.images_for_turn(db, thread)
         own_words = _own_words(thread)
@@ -3739,7 +3738,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             events = stream_generate_script(plan, req.framework, "", model=model, **extra,
                                             **({"core": True} if core else {}))
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
-                        "description": plan, "edit": bool(prior), "rebuilt_from_plan": rebuilt_from_plan,
+                        "description": plan, "edit": bool(prior),
                         "images": len(images), "gate": gate}
         if in_parts:
             # Written file by file at a price by its size (stream_build_in_parts).
