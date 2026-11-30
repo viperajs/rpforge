@@ -4,12 +4,14 @@ export const PACK_KEYS = ['starter', 'builder'] as const;
 export interface CatalogPack {
   /** The pack's own credits — what checkout sends and the webhook checks. */
   credits: number;
-  /** Black Friday (backend pricing.py BLACK_FRIDAY_*): the bonus the server
-   *  grants on this pack bought right now, 0 outside the promo, and what the
-   *  buyer gets in all. The server decides on its own clock. */
+  /** A pack promo's bonus (backend pricing.py BLACK_FRIDAY_* / CHRISTMAS_*):
+   *  what the server grants on this pack bought right now, 0 outside the
+   *  promos, and what the buyer gets in all. The server decides on its own
+   *  clock. */
   bonus_credits: number;
   total_credits: number;
-  /** The promo the bonus is under ("black_friday_2026"), null when none. */
+  /** The promo the bonus is under ("black_friday_2026", "christmas_2026"),
+   *  null when none. */
   promo: string | null;
   /** What checkout charges right now — the server decides launch vs regular. */
   amount_cents: number;
@@ -44,6 +46,17 @@ export interface BlackFridayStatus {
   usual_rollover_pct: number;
 }
 
+/** The Christmas promo as the server sees it (pricing.py CHRISTMAS_*), like
+ *  Black Friday's without the plan perk. An API from before it sends none:
+ *  parseCatalog then fills in an `off` block. */
+export interface ChristmasStatus {
+  status: 'off' | 'scheduled' | 'live' | 'ended';
+  active: boolean;
+  starts_at: string;
+  ends_at: string;
+  bonus: Record<string, number>;
+}
+
 /** One size of the monthly plan, priced by the server (backend/pricing.py
  *  SUBSCRIPTION_PLAN): the page looks a price up, it never computes one. */
 export interface PlanOption {
@@ -69,6 +82,7 @@ export const TIER_KEYS = ['standard', 'advanced', 'pro'] as const;
 export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
   black_friday: BlackFridayStatus;
+  christmas: ChristmasStatus;
   subscription: SubscriptionPlan;
   tiers: TierCosts;
 };
@@ -120,8 +134,21 @@ export function parseCatalog(value: unknown): Catalog {
     || (bf.rollover_months > 0 && !bf.active)) {
     throw new Error('Invalid credit catalog');
   }
-  // A bonus is only ever quoted while the promo is live.
-  if (!bf.active && PACK_KEYS.some((key) => data[key].bonus_credits > 0)) throw new Error('Invalid credit catalog');
+  // An API from before the Christmas promo has no block: it is off there.
+  if (data.christmas === undefined) {
+    data.christmas = { status: 'off', active: false, starts_at: promo.server_now, ends_at: promo.server_now, bonus: {} };
+  }
+  const xmas = data.christmas;
+  if (!xmas || !BLACK_FRIDAY_STATUSES.includes(xmas.status) || typeof xmas.active !== 'boolean'
+    || Number.isNaN(Date.parse(xmas.starts_at)) || Number.isNaN(Date.parse(xmas.ends_at))
+    || (xmas.active && xmas.status !== 'live')
+    || !xmas.bonus || typeof xmas.bonus !== 'object'
+    || !Object.values(xmas.bonus).every((n) => Number.isSafeInteger(n) && n >= 0)
+    || (bf.active && xmas.active)) {
+    throw new Error('Invalid credit catalog');
+  }
+  // A bonus is only ever quoted while a promo is live.
+  if (!bf.active && !xmas.active && PACK_KEYS.some((key) => data[key].bonus_credits > 0)) throw new Error('Invalid credit catalog');
   const plan = data.subscription;
   if (!plan || ![plan.min_credits, plan.max_credits, plan.step].every(isCents)
     || !Number.isSafeInteger(plan.carry_over_pct) || typeof plan.currency !== 'string'
@@ -161,8 +188,8 @@ const PACK_FIELDS = ['credits', 'bonus_credits', 'total_credits', 'promo', 'amou
   'launch_cents', 'discount_pct', 'currency', 'label'] as const;
 
 /** Whether two catalogs quote the same thing: every field a page shows or
- * checkout sends, for each pack (the Black Friday bonus included), the promo's
- * state and deadline, the Black Friday promo's state and window, every plan
+ * checkout sends, for each pack (a promo's bonus included), the promo's
+ * state and deadline, the Black Friday and Christmas promos' state and window, every plan
  * size's price and the tier costs. The server's clock (promo.server_now) is
  * not a price and is not compared. */
 export function samePrices(a: Catalog, b: Catalog): boolean {
@@ -175,6 +202,10 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && Date.parse(a.black_friday.ends_at) === Date.parse(b.black_friday.ends_at)
     && a.black_friday.rollover_months === b.black_friday.rollover_months
     && a.black_friday.rollover_pct === b.black_friday.rollover_pct
+    && a.christmas.status === b.christmas.status
+    && a.christmas.active === b.christmas.active
+    && Date.parse(a.christmas.starts_at) === Date.parse(b.christmas.starts_at)
+    && Date.parse(a.christmas.ends_at) === Date.parse(b.christmas.ends_at)
     && samePlan(a.subscription, b.subscription)
     && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);

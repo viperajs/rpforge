@@ -7436,7 +7436,23 @@ async def admin_overview(
         plan_ceiling_usd=usage_cost_usd(PLAN_MODEL, {"output_tokens": PLAN_MAX_TOKENS}),
     )
     out["black_friday"] = _black_friday_summary(db)
+    out["christmas"] = _christmas_summary(db)
     return out
+
+
+def _christmas_summary(db: Session) -> dict:
+    """The Christmas block of the admin overview, like Black Friday's: the
+    promo's state on the server's clock and, over all time, the paid packs
+    bought under it and the bonus credits they granted. No plans: Christmas
+    has no subscription perk."""
+    paid, bonus = db.query(func.count(Purchase.id), func.coalesce(func.sum(Purchase.promo_bonus_credits), 0)).filter(
+        Purchase.promo == pricing.CHRISTMAS_PROMO_ID, Purchase.payment_status == "paid").one()
+    return {
+        **pricing.christmas_catalog(datetime.now(timezone.utc)),
+        "enabled": pricing.christmas_enabled(),
+        "purchases": int(paid or 0),
+        "bonus_credits": int(bonus or 0),
+    }
 
 
 def _black_friday_summary(db: Session) -> dict:

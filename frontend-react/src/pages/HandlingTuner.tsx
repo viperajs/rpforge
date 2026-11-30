@@ -683,7 +683,7 @@ export default function HandlingTuner() {
           <dl className="mt-6 flex flex-col gap-4">
             {CHECKS.map((c) => (
               <div key={c.id} className="card !p-4">
-                <dt className="flex flex-wrap items-center gap-2">
+                <dt className="rule-head flex flex-wrap items-center gap-2">
                   <span className={pillClass(c.severity)}>{c.severity}</span>
                   <span className="font-medium">{c.title}</span>
                   <span className="mono text-xs text-faint">{c.id}</span>

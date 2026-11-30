@@ -28,3 +28,23 @@ export function fixInputs(s: { attached: boolean; pasting: boolean; errorText: s
     intro: !s.attached && !s.pasting && !s.threadHasFix,
   };
 }
+
+/** What the folded controls are set to, as the phone's summary button says it
+ * (below md the model and the Plan switch — or Convert's From → To — fold
+ * behind it). It sits beside the send button, which names the price, under
+ * the framework chips and the mode toggle, so it repeats none of the three:
+ * with all of them in it ("Fix · QBCore · Standard · 1 credit") it does not
+ * fit beside that button on a phone. */
+export function controlsSummary(s: {
+  mode: ComposerMode;
+  /** Convert's source framework; null until the user picks one. */
+  from: string | null;
+  framework: string;
+  /** The picked model's label (Fix: the fix's own model). */
+  tierLabel: string;
+  planOn: boolean;
+}): string {
+  if (s.mode === 'convert') return `${s.from ?? 'From ?'} → ${s.framework}`;
+  if (s.mode === 'fix') return s.tierLabel;
+  return `${s.tierLabel} · Plan ${s.planOn ? 'on' : 'off'}`;
+}

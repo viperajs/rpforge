@@ -63,6 +63,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
         </div>
         <Cards p={p} fx={data.usd_to_eur} />
         <BlackFriday bf={data.black_friday} />
+        {data.christmas && <ChristmasPromo xmas={data.christmas} />}
       </section>
 
       <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
@@ -133,6 +134,35 @@ function BlackFriday({ bf }: { bf: OverviewData['black_friday'] }) {
         <Kpi label="Black Friday plans" value={num(bf.subscriptions)}
              hint={`Monthly plans started while the promo was live and paid at least once, all time. Each carries unused credits over at ${bf.rollover_pct}% instead of ${bf.usual_rollover_pct}% for its first renewals; cancelling ends that.`}
              sub={`${bf.rollover_pct}% rollover, first ${bf.rollover_months_total} renewals`} />
+      </div>
+    </div>
+  );
+}
+
+/** The Christmas promo: bonus credits on the packs, same prices, all of
+ * December. Like Black Friday's block, without plans (it has no plan perk). */
+function ChristmasPromo({ xmas }: { xmas: NonNullable<OverviewData['christmas']> }) {
+  const status = BF_STATUS[xmas.status];
+  const bonus = Object.entries(xmas.bonus).map(([pack, n]) => `${pack} +${n}`).join(', ');
+  return (
+    <div className="panel mt-3" aria-labelledby="xmas-title">
+      <div className="panel-head">
+        <h3 id="xmas-title" className="panel-title">
+          Christmas
+          <Hint text={`Bonus credits on the one-time packs at the same prices (${bonus}). Off until CHRISTMAS_ENABLED is set on the server; then scheduled before the window, live in it, ended after. Purchases and bonus credits count every paid checkout made under the promo, all time.`} />
+        </h3>
+        <span className={`status-pill ${status.pill}`}>{status.label}</span>
+      </div>
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-2 lg:grid-cols-3 p-4">
+        <Kpi label="Window" value={`${sofia(xmas.starts_at)} – ${sofia(xmas.ends_at)}`}
+             hint="The promo's window in Bulgarian time (Europe/Sofia), as the server has it. The end is the first moment without the bonus."
+             sub={xmas.enabled ? 'Flag on' : 'Flag off (CHRISTMAS_ENABLED)'} />
+        <Kpi label="Christmas purchases" value={num(xmas.purchases)}
+             hint="Paid pack checkouts made while the promo was live, all time. Pending or unpaid checkouts are not counted."
+             sub="Paid packs with a bonus" />
+        <Kpi label="Bonus credits granted" value={num(xmas.bonus_credits)}
+             hint="Christmas bonus credits granted on those purchases, all time. The new-buyer bonus is not in this number."
+             sub={bonus} />
       </div>
     </div>
   );
