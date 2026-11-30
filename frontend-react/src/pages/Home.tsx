@@ -90,12 +90,12 @@ export default function Home() {
               <p className="mt-5 max-w-md text-base leading-relaxed text-muted sm:text-lg">
                 Tell ScriptForge what you want to build. Get a complete FiveM resource with automated checks and a README, ready to test on your server.
               </p>
-              <div className="mt-6">
+              <div className="home-actions mt-6">
                 <Link to="/scriptforge" className="btn-primary home-start">
                   Open ScriptForge <Icon name="arrowRight" />
                 </Link>
-                <p className="mt-3 text-sm text-muted">{t('home.hero.note')}</p>
-                <div className="mt-3 flex flex-wrap gap-x-6">
+                <p className="home-note mt-3 text-sm text-muted">{t('home.hero.note')}</p>
+                <div className="home-tools">
                   <Link to={FIX_LINK} className="home-tool"><Icon name="wrench" />Fix my script</Link>
                   <Link to={CONVERT_LINK} className="home-tool"><Icon name="convert" />Convert a script</Link>
                 </div>
@@ -138,7 +138,7 @@ export default function Home() {
           checks they went through. Ask for changes in the same conversation; every chat and its files stay in your
           history.
         </SectionHead>
-        <div className="mt-10">
+        <div className="mt-7 sm:mt-10">
           <BuildReplay tier={costs?.standard} />
         </div>
       </section>
@@ -150,10 +150,10 @@ export default function Home() {
             Every build goes through the same five stages before it reaches you. A draft that fails is corrected once;
             Lua that still won't compile after that is not delivered and not charged.
           </SectionHead>
-          <div className="mt-10">
+          <div className="mt-7 sm:mt-10">
             <Checks />
           </div>
-          <p className="mt-8 max-w-3xl text-sm text-subtle">{t('verify.disclaimer')} Test on a dev server first.</p>
+          <p className="mt-6 max-w-3xl text-sm text-subtle sm:mt-8">{t('verify.disclaimer')} Test on a dev server first.</p>
         </div>
       </section>
 
@@ -162,7 +162,7 @@ export default function Home() {
         <SectionHead eyebrow="Made with RP Forge" title="What it looks like in game">
           Two resources built with RP Forge: a HUD, in in-game screenshots, and a phone app.
         </SectionHead>
-        <div className="mt-10">
+        <div className="mt-7 sm:mt-10">
           <Showcase />
         </div>
       </section>
@@ -174,7 +174,7 @@ export default function Home() {
             Generate, convert and fix in the same conversation, then change the result by asking. Already have a
             resource from somewhere else? The Script Checker reads it for free.
           </SectionHead>
-          <div className="mt-10">
+          <div className="mt-7 sm:mt-10">
             <Tools tiers={costs} />
           </div>
         </div>
@@ -191,40 +191,40 @@ export default function Home() {
                 ? `A script costs ${creditsText(costs.standard.credits)} on ${costs.standard.label}, ${creditsText(costs.advanced.credits)} on ${costs.advanced.label} and ${creditsText(costs.pro.credits)} on ${costs.pro.label}.`
                 : ''}
             </p>
-            <ul className="rule-list mt-7">
+            <ul className="rule-list mt-6 sm:mt-7">
               {CHARGE_RULES.map((rule) => (
                 <li key={rule}><Icon name="check" /><span>{rule}</span></li>
               ))}
             </ul>
-            <Link to="/pricing" className="btn-outline mt-8">See pricing</Link>
+            <Link to="/pricing" className="btn-outline mt-6 w-full sm:mt-8 sm:w-auto">See pricing</Link>
           </div>
 
           <div>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-4">
               {PACK_KEYS.map((key) => {
                 const pack = catalog?.[key];
                 return (
-                  <Link key={key} to="/pricing" className="card card-link">
-                    <div className="font-display font-semibold">{PACK_NAMES[key]}</div>
-                    <div className="mt-4 font-display text-4xl font-bold tabular-nums">
+                  <Link key={key} to="/pricing" className="card card-link pack-card">
+                    <div className="pack-name font-display font-semibold">{PACK_NAMES[key]}</div>
+                    <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
                       {pack ? formatPrice(pack.amount_cents, pack.currency) : '—'}
                     </div>
-                    <div className="mt-1 text-sm text-subtle">
+                    <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
                       {pack ? `${pack.total_credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.total_credits), pack.currency)} per credit` : ' '}
                     </div>
-                    {pack && catalog && <div className="mt-1 text-sm text-subtle">{generationsText(pack.total_credits, catalog.tiers)}</div>}
+                    {pack && catalog && <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">{generationsText(pack.total_credits, catalog.tiers)}</div>}
                   </Link>
                 );
               })}
-              <Link to="/pricing#monthly" className="card card-link">
-                <div className="font-display font-semibold">Monthly</div>
-                <div className="mt-4 font-display text-4xl font-bold tabular-nums">
+              <Link to="/pricing#monthly" className="card card-link pack-card">
+                <div className="pack-name font-display font-semibold">Monthly</div>
+                <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
                   {catalog ? formatPrice(catalog.subscription.options[0].amount_cents, catalog.subscription.currency) : '—'}
                 </div>
-                <div className="mt-1 text-sm text-subtle">
+                <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
                   {catalog ? `from ${catalog.subscription.min_credits} credits a month, up to ${catalog.subscription.max_credits}` : ''}
                 </div>
-                <div className="mt-1 text-sm text-subtle">Cancel any time</div>
+                <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">Cancel any time</div>
               </Link>
             </div>
             <p className="mt-5 text-sm text-subtle">Pack credits never expire. Prices in EUR.</p>
@@ -235,7 +235,7 @@ export default function Home() {
 
       {/* CTA */}
       <section className="page pb-4">
-        <div className="frame relative px-6 py-14 text-center sm:px-10 sm:py-20">
+        <div className="frame relative px-5 py-10 text-center sm:px-10 sm:py-20">
           <div className="ground" aria-hidden="true" />
           <div className="relative">
             <h2 className="h-section">Start with one free credit</h2>
@@ -244,7 +244,7 @@ export default function Home() {
               {firstFix?.credits === 1 ? ` fix of up to ${firstFix.max_bytes / 1000} KB of code` : ' small fix'}.
               {costs ? ` A whole-resource conversion is ${creditsText(costs.advanced.credits)}, however many files it has.` : ''}
             </p>
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
+            <div className="mt-6 flex flex-col justify-center gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:gap-3">
               <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
               <Link to={FIX_LINK} className="btn-outline btn-lg"><Icon name="wrench" /> Fix my script</Link>
               <Link to={CONVERT_LINK} className="btn-outline btn-lg"><Icon name="convert" /> Convert a script</Link>

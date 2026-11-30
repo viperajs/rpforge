@@ -83,7 +83,7 @@ export default function Navbar() {
   return (
     <>
       <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
-        <div className="page flex h-16 items-center gap-3">
+        <div className="page flex h-14 items-center gap-3 sm:h-16">
           <Link to="/" className="brand-link flex items-center gap-2.5 min-w-0 mr-2" aria-label="RP Forge home">
             <BrandMark />
             <span className="font-bold text-xl sm:text-[22px] tracking-tight font-display whitespace-nowrap">

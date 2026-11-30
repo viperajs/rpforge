@@ -59,7 +59,7 @@ const TOOLS: Tool[] = [
 
 export default function Tools({ tiers }: { tiers: TierCosts | null }) {
   return (
-    <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-12">
+    <ul className="tools grid gap-0 sm:gap-4 md:grid-cols-2 lg:grid-cols-12">
       {TOOLS.map((tool) => (
         <li key={tool.name} className={tool.wide ? 'lg:col-span-4' : 'lg:col-span-3'}>
           <Link to={tool.to} className="tool h-full">

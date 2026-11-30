@@ -4,7 +4,7 @@ import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_
 
 export function SupportContact() {
   return SUPPORT_EMAIL
-    ? <a className="link break-all" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+    ? <a className="link whitespace-nowrap" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
     : <span className="text-amber-300">TODO: RPForge operator must provide a support email.</span>;
 }
 
