@@ -150,6 +150,21 @@ export function sendMessage(id: number, body: SendBody, onOpen?: () => void): As
   return streamSSE(`/chat/conversations/${id}/message`, body, onOpen);
 }
 
+/** Come back to the run in flight in this chat: its events from the start,
+ * then the live ones. A chat run is a job of the server's own (backend
+ * generation_jobs): a reload, another tab or a dropped connection picks it up
+ * where it is, and leaving again ends nothing. Rejects with a 404
+ * (`not_running`) when nothing runs here in the process that answered — it
+ * ended, or another instance has it — and the thread is re-read instead. */
+export function followRun(id: number, signal?: AbortSignal): AsyncGenerator<SSEEvent> {
+  return streamSSE(`/chat/conversations/${id}/stream`, undefined, undefined, signal);
+}
+
+/** Stop the run in this chat: cancelled and refunded while its code is still
+ * being written; a 409 `already_written` once it is — it finishes then. */
+export const stopRun = (id: number) =>
+  apiFetch<{ stopped: boolean }>(`/chat/conversations/${id}/stop`, { method: 'POST' });
+
 export type DayGroup = 'Today' | 'Yesterday' | 'Earlier';
 
 export function groupByDay(

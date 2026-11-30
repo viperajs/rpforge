@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  discardRefusedChat, failureLog, scrollKey, settleTurn, streamStatus, turnMessage, turnNotice, withTurnMessage,
+  canStop, discardRefusedChat, failureLog, runningAction, scrollKey, settleTurn, stopRefusal, streamStatus,
+  turnMessage, turnNotice, withoutPlaceholder, withTurnMessage,
 } from '../src/lib/turn.ts';
 
 // A chat turn whose stream was lost (src/lib/turn.ts). The page re-reads the
@@ -206,12 +207,50 @@ test("a re-read of an unchanged thread doesn't scroll, the live row's growth doe
 
 const files = ['fxmanifest.lua', 'client.lua', 'server.lua'];
 
-test('while the code is being written, closing the tab cancels it for free', () => {
+test('while the code is being written, closing the tab ends nothing and Stop cancels it for free', () => {
+  // A chat run is a job of the server's own (2026-11-30): until then a tab
+  // closed while the code was being written cancelled it.
   const s = streamStatus({ kind: 'build', text: 'local x', files, written: false });
   assert.equal(s.label, 'Generating your script…');
   assert.equal(s.filesDone, 2);   // the last one is still being written
-  assert.match(s.note, /Closing the tab while the code is still being written cancels it, and nothing is charged/);
-  assert.equal(streamStatus({ kind: 'fix', text: '', files: [], written: false }).filesDone, 0);
+  assert.match(s.note, /close this tab: it keeps running on the server, and the result is saved in this chat/);
+  assert.match(s.note, /Stop cancels it while the code is still being written, and nothing is charged/);
+  assert.doesNotMatch(s.note, /Closing the tab .* cancels/);
+  const fix = streamStatus({ kind: 'fix', text: '', files: [], written: false });
+  assert.equal(fix.filesDone, 0);
+  assert.match(fix.note, /Stop cancels it while the fix is still being written/);
+});
+
+test('canStop: a paid run whose code is not written yet', () => {
+  assert.equal(canStop({ kind: 'build', text: '', files: [], written: false }), true);
+  assert.equal(canStop({ kind: 'convert', text: 'x', files, written: false }), true);
+  assert.equal(canStop({ kind: 'fix', text: 'x', files, written: false }), true);
+  // Once it is written it finishes on the server whatever the page does.
+  assert.equal(canStop({ kind: 'build', text: 'x', files, written: true }), false);
+  assert.equal(canStop({ kind: 'plan', text: 'x', files: [], written: false }), false);   // free, and short
+  assert.equal(canStop(null), false);
+});
+
+test('runningAction: the run a thread says is still in flight, to come back to', () => {
+  assert.equal(runningAction([...before, msg(3, 'user', 'text', 'add a cooldown'), msg(4, 'assistant', 'pending', 'build')]), 'build');
+  assert.equal(runningAction([msg(1, 'user', 'text', 'Convert ESX → QBCore'), msg(2, 'assistant', 'pending', 'convert')]), 'convert');
+  assert.equal(runningAction([msg(1, 'user', 'fix_request', '{}'), msg(2, 'assistant', 'pending', 'fix')]), 'fix');
+  assert.equal(runningAction([msg(1, 'user', 'text', 'x'), msg(2, 'assistant', 'pending', '')]), 'build');   // an older row
+  assert.equal(runningAction(before), null);
+  assert.equal(runningAction([]), null);
+});
+
+test('withoutPlaceholder: the live row stands in for the "still running" placeholder', () => {
+  const thread = [...before, msg(3, 'user', 'text', 'add a cooldown'), msg(4, 'assistant', 'pending', 'build')];
+  assert.deepEqual(withoutPlaceholder(thread, true).map((m) => m.id), [1, 2, 3]);
+  assert.equal(withoutPlaceholder(thread, false), thread);       // not followed here: the placeholder says it runs
+});
+
+test('stopRefusal: why Stop did not stop it', () => {
+  assert.match(stopRefusal('already_written'), /already written: the checks finish on the server/);
+  assert.match(stopRefusal('already_written'), /charged only if it is delivered/);
+  assert.equal(stopRefusal('not_running'), 'It has already finished.');
+  assert.equal(stopRefusal(undefined), 'It has already finished.');
 });
 
 test('once it is written, the row says it is being checked and that leaving no longer cancels', () => {

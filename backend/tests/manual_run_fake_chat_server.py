@@ -590,4 +590,7 @@ if __name__ == "__main__":
     # makes goes to the stand-in, which refuses all but a fix and the UI Preview's jobs.
     ai_generator._anthropic_client = ModelStandIn()
     print(f"Fake-AI backend on http://localhost:{port} — log in as {EMAIL} / {PASSWORD}")
-    uvicorn.run(main.app, host="127.0.0.1", port=port)
+    # As production starts it (render.yaml): open responses get this long after
+    # SIGTERM, then the app's own shutdown drains its jobs (JOB_DRAIN_SECONDS).
+    uvicorn.run(main.app, host="127.0.0.1", port=port,
+                timeout_graceful_shutdown=int(os.getenv("FAKE_GRACEFUL_SECONDS", "200")))

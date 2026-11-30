@@ -600,7 +600,11 @@ class LeftMidSendTest(unittest.TestCase):
     never ran, and the run went on to charge a build the client had left
     while it was still being written — unless the garbage collector happened
     to finalise the relay first (disabled here, so it can't rescue the run).
-    Every paid stream's response closes its body itself."""
+    Every paid stream's response closes its body itself.
+
+    A chat run is the exception since 2026-11-30: it is a job of the server's
+    own (generation_jobs), which a client leaving does not end at all — it is
+    written, checked and charged once when delivered."""
 
     PATHS = {
         "/generate/script/stream": ("stream_generate_script",
@@ -686,6 +690,8 @@ class LeftMidSendTest(unittest.TestCase):
 
     def test_leaving_while_an_event_is_sent_cancels_the_run_and_refunds(self):
         for name in self.PATHS:
+            if name == "chat build":
+                continue
             with self.subTest(name):
                 self.tearDown()
                 self.setUp()
@@ -697,12 +703,23 @@ class LeftMidSendTest(unittest.TestCase):
                     self.assertEqual(db.get(User, self.user_id).credits, 5)
                     gen = db.query(Generation).one()
                     self.assertEqual((gen.credits_charged, gen.output), (0, None))
-                    if name == "chat build":
-                        last = db.query(ChatMessage).order_by(ChatMessage.id.desc()).first()
-                        self.assertEqual(last.kind, "error")
-                        self.assertIn("cancelled", last.content)
                 finally:
                     db.close()
+
+    def test_a_chat_build_left_while_an_event_is_sent_is_still_delivered(self):
+        pipeline = self.leave_mid_send("chat build")
+        self.assertFalse(pipeline.cancelled)
+        self.assertTrue(pipeline.finished)
+        db = self.Session()
+        try:
+            self.assertEqual(db.get(User, self.user_id).credits, 4)      # charged once, for a delivered build
+            gen = db.query(Generation).one()
+            self.assertEqual(gen.credits_charged, 1)
+            self.assertIsNotNone(gen.output)
+            last = db.query(ChatMessage).order_by(ChatMessage.id.desc()).first()
+            self.assertEqual((last.kind, last.generation_id), ("build", gen.id))
+        finally:
+            db.close()
 
 
 class CommitMarkerTest(unittest.TestCase):
