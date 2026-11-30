@@ -142,6 +142,14 @@ export function builtAsNote(m: { core?: boolean; parts?: number; left_out?: stri
     : null;
 }
 
+/** Whether "Plan a smaller first version" is offered: where a first version
+ * is — a first build. An update is offered no core version, and has no first
+ * version to plan either: its ways out are in parts, a larger tier, or a
+ * smaller change. */
+export function planSmallerOffered(warning: SizeWarning | null): boolean {
+  return warning?.offer.core != null;
+}
+
 /** What "Plan a smaller first version" puts in the composer, with Plan on. */
 export const SMALLER_PLAN_PROMPT = 'Plan a smaller first version of this: only the core. List what is left for later changes.';
 
