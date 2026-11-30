@@ -9,29 +9,55 @@ cars, aircraft, boats and motorcycles) asked of one generation.
 
 `requirement_units` counts the separate things a text asks for: every list
 item and sentence, and every item of an enumeration in one ("health, armor,
-hunger and thirst" is four). `check_turn` turns that into a deliberately LOW
-estimate of the code they need — BASE_TOKENS for a resource's frame plus
-TOKENS_PER_UNIT for each thing, about 45 lines — and compares it with the
-share of the tier's budget code can use (the rest is the model's reasoning).
-On the builds of 2026-10-28 the estimate stayed under what was really written
-(a /carry command: 4,100 estimated, 4,938 written; a six-gauge HUD 6,300 /
-6,653; a car dealership 5,200 / 23,940), and EMPIRE Hud's 230 things come to
-129,500, more than RPForge 2.0's code can use (108,800) — where it was cut off.
-The rate sits between the two: a HUD gauge took about 600 tokens, and EMPIRE
-Hud's things at least 465 each, or they would have fit. Only a request that does not fit even at that rate is stopped,
-before any credit is held or any model called, with "Build anyway" a click
-away (ChatSendRequest.confirm_large).
+hunger and thirst" is four). `check_turn` turns that into the code the build
+is expected to write and compares it with the code one generation on the tier
+really writes (`one_pass_code_tokens`). A request that does not fit is stopped
+before any credit is held or any model called, and offered in parts or as a
+core first version (`split_offer`).
+
+Until 2026-11-30 the estimate was a deliberately low one — 3000 tokens plus
+550 a thing — against 85% of the tier's max_tokens, and it stopped only an
+enumerated giant like EMPIRE Hud: 45 things on Standard, 192 on RPForge 2.0.
+Seventeen builds of real users were cut off between 10 September and 30
+November with the check silent on every one, for three reasons:
+
+- the room was not there. The model reasons inside max_tokens, and RPForge
+  2.0's tokens are small: a 35-request casino app took 112,233 of its 128,000
+  output tokens for 113,595 bytes of files, a third of what 85% promised.
+  Standard writes about 68 KB of code in one generation, RPForge 2.0 about
+  127 KB, Advanced about 143 KB (CODE_OF_OUTPUT);
+- 550 tokens a thing is what a HUD gauge takes. The things of a system cost
+  more: that casino app's 35 came to 35,500 tokens of code, a 15-request
+  tournament system to 23,000 (TOKENS_PER_UNIT);
+- and what is asked in a word costs as much as what is listed: an on-screen
+  interface is three files whether it is asked for in one word or ten
+  (NUI_TOKENS), a database its tables and queries (DATABASE_TOKENS), and
+  "complete", "advanced" or "ultimate" the admin side, the edge cases and the
+  settings nobody listed (SCOPE_TOKENS). A car dealership asked for in one
+  sentence — a catalog, test drives, a purchase, saved vehicles — took
+  23,940 of Standard's 32,768 tokens.
+
+The estimate is rough — a six-gauge HUD comes out three times what it took —
+but it only has to tell what fits from what does not: of the builds it was
+set on (tests/test_build_size.py) it stops the ones that were cut off and
+passes the ones that were delivered. A request it passes can still be cut
+off: that build is not charged, it is continued inside its cost cap
+(ai_generator._stream_continued), and the same request never runs as one
+generation again (`repeats`). `tools/size_calibration.py` prints the estimate
+beside what every build of an export really wrote; run it before changing a
+constant.
 
 Only the user's own words are counted — a Plan-off description or change, or
 for a Generate from the planner's plan the request it was written from
 (main._plan_words). A plan's own lines are details of one resource, not
 separate features: a 4,106-character plan for a two-item shop counts 87 and
 built in about 6,000 tokens. And the planner does not refuse a spec like
-EMPIRE Hud: it wrote it an 8,321-character plan keeping nearly all of it. An update
-also writes the whole current resource again (ai_generator.edit_budget), so its
-re-emit estimate comes on top of the change; a fresh build from the plan (asked
-for, or replacing an update too big to re-emit) writes the tier's own version
-of it, and only the words count.
+EMPIRE Hud: it wrote it an 8,321-character plan keeping nearly all of it. An
+update also writes the whole current resource again (ai_generator.edit_budget),
+so its re-emit estimate comes on top of the change's things — and decides
+alone when no words are measured: a script too big to write again is offered
+as an update in parts. A fresh build from the plan, when the user asks for
+one, writes the tier's own version of it, and only the words count.
 
 A build that is cut off anyway is remembered (2026-11-21, `repeats`): one
 account had RPForge 2.0, then Standard, then RPForge 2.0 again in a new chat cut
@@ -51,18 +77,36 @@ import re
 from datetime import datetime
 from typing import Iterable, NamedTuple, Optional
 
+import bg_translate
+import script_preprocess
 from model_tiers import (
     STAGED_MAX_CODE_TOKENS, TIERS, TOKENS_PER_LINE, resolve_tier, staged_credits, tier_credits,
 )
 
+# Code is measured in tokens of 3.2 bytes — what Lua, JavaScript and CSS come
+# to — whatever a model's own tokens are.
+#
 # A resource's frame — fxmanifest.lua, config.lua, the event wiring — before
 # any requested thing.
 BASE_TOKENS = 3000
-# The least code one requested thing needs: about 45 lines of Lua, JS or CSS.
-TOKENS_PER_UNIT = 550
-# The share of a tier's output budget a build's code can use. The model reasons
-# inside the same budget (Standard and RPForge 2.0 think by default).
-CODE_SHARE = 0.85
+# The code one requested thing takes in a resource big enough for the
+# question to matter: about 55 lines. (35 things with an interface, 35,500
+# tokens on RPForge 2.0; 15 with an interface and a database, 23,000 on
+# Standard.)
+TOKENS_PER_UNIT = 800
+# An on-screen interface: index.html, style.css and script.js, about 430
+# lines, however few words ask for it.
+NUI_TOKENS = 6000
+# A database: the tables, the queries and their checks.
+DATABASE_TOKENS = 1500
+# A request for the "complete", "advanced" or "ultimate" version of
+# something: what such a build writes that nobody listed. ("Everything" is
+# not one of the words: "everything in config.lua" asks for nothing more.)
+SCOPE_TOKENS = 6000
+_SCOPE_RE = re.compile(
+    r"\b(?:complete|advanced|ultimate|comprehensive|all[- ]in[- ]one|fully?[- ]featured|feature[- ]rich)\b"
+    r"|\b(?:пълн|цялостн|напреднал|ултимативн)\w{0,4}\b",
+    re.IGNORECASE)
 
 _FENCE_RE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
@@ -105,10 +149,39 @@ def requirement_units(text: str) -> int:
     return sum(_items(s) for s in _statements(text))
 
 
+# The share of a tier's output budget that is code in one ordinary generation,
+# in tokens of 3.2 bytes: the rest is the model's reasoning, which Standard
+# (low effort) and RPForge 2.0 (medium effort) bill as output inside the same
+# max_tokens, and what the model's own, smaller tokens take. Standard: 73 KB of
+# files and notes in 40,043 output tokens, a correction among them
+# (2026-11-30); RPForge 2.0: 113,595 bytes of files in 112,233; Advanced:
+# 51,389 bytes of files in each of two attempts' 21,900.
+CODE_OF_OUTPUT = {"standard": 0.65, "advanced": 0.7, "pro": 0.31}
+
+
+def one_pass_code_tokens(tier: Optional[str]) -> int:
+    """The code one ordinary generation on `tier` writes at most, in tokens."""
+    key = resolve_tier(tier)
+    return int(TIERS[key]["max_tokens"] * CODE_OF_OUTPUT[key])
+
+
+def code_budget(tier: Optional[str]) -> int:
+    """The code one generation on `tier` has room for (one_pass_code_tokens)."""
+    return one_pass_code_tokens(tier)
+
+
+def capacity_units(tier: Optional[str]) -> int:
+    """The most requested things a first build on `tier` fits when it asks for
+    nothing else — no interface, no database."""
+    return max(0, (code_budget(tier) - BASE_TOKENS) // TOKENS_PER_UNIT)
+
+
 def _larger_tiers(tier: Optional[str]) -> "list[str]":
-    """Tiers whose output budget is larger than `tier`'s, smallest first."""
-    own = TIERS[resolve_tier(tier)]["max_tokens"]
-    return sorted((k for k in TIERS if TIERS[k]["max_tokens"] > own), key=lambda k: TIERS[k]["max_tokens"])
+    """Tiers that write more code in one generation than `tier`, cheapest
+    first. Not the order of their max_tokens: RPForge 2.0 reasons inside its
+    128,000, and Advanced, which does not, writes more code in its 64,000."""
+    own = code_budget(tier)
+    return sorted((k for k in TIERS if code_budget(k) > own), key=lambda k: (tier_credits(k), code_budget(k)))
 
 
 def larger_tier(tier: Optional[str]) -> Optional[str]:
@@ -117,23 +190,39 @@ def larger_tier(tier: Optional[str]) -> Optional[str]:
     return larger[0] if larger else None
 
 
-def code_budget(tier: Optional[str]) -> int:
-    """The output tokens a build's code can use on `tier`."""
-    return int(TIERS[resolve_tier(tier)]["max_tokens"] * CODE_SHARE)
+class Features(NamedTuple):
+    """What a request asks for beyond the things it lists."""
+    nui: bool = False        # an on-screen interface
+    database: bool = False   # a database
+    scope: bool = False      # the "complete" / "advanced" / "ultimate" version
+
+    @property
+    def tokens(self) -> int:
+        return NUI_TOKENS * self.nui + DATABASE_TOKENS * self.database + SCOPE_TOKENS * self.scope
 
 
-def capacity_units(tier: Optional[str]) -> int:
-    """The most requested things a first build on `tier` fits at the low rate."""
-    return max(0, (code_budget(tier) - BASE_TOKENS) // TOKENS_PER_UNIT)
+def features(text: str) -> Features:
+    """The interface, database and scope `text` asks for, by the detectors a
+    build's own prompt is assembled with (script_preprocess.detect_needs: an
+    explicit "no UI" or "no database" wins). Bulgarian is read as the build
+    reads it, through the glossary."""
+    if not (text or "").strip():
+        return Features()
+    english = (bg_translate.translate_bulgarian_to_english(text)
+               if bg_translate.contains_cyrillic(text) else text)
+    needs = script_preprocess.detect_needs(english)
+    return Features(needs["nui"] is True, needs["database"] is True,
+                    bool(_SCOPE_RE.search(text) or _SCOPE_RE.search(english)))
 
 
 class SizeCheck(NamedTuple):
     units: int              # things the user's text asks for
-    needed: int             # low estimate of the output tokens the build needs
-    budget: int             # what the tier's code can use (code_budget)
-    capacity: int           # requested things a first build on the tier fits
+    needed: int             # the code the build is expected to write, in tokens
+    budget: int             # the code one generation on the tier writes (code_budget)
+    capacity: int           # the things a build like this one fits on the tier
     bigger_tier: Optional[str]  # the smallest larger tier the estimate fits, if any
-    code_tokens: int = 0    # the code the build is expected to write: what a build in parts is priced by
+    code_tokens: int = 0    # the same estimate: what a build in parts is priced by
+    features: Features = Features()
 
     @property
     def fits(self) -> bool:
@@ -143,15 +232,19 @@ class SizeCheck(NamedTuple):
 def check_turn(text: str, tier: Optional[str], existing_tokens: int = 0) -> SizeCheck:
     """Whether a build from the user's `text` fits one generation on `tier`.
     `existing_tokens`: what an update writes again of the current resource
-    (ai_generator.edit_budget's estimate), 0 for a first build."""
+    (ai_generator.edit_budget's estimate), 0 for a first build. An update
+    counts only the things its change lists: the interface or the database it
+    names is usually the one the resource has."""
     units = requirement_units(text)
-    needed = (existing_tokens or BASE_TOKENS) + units * TOKENS_PER_UNIT
+    asked = Features() if existing_tokens else features(text)
+    fixed = (existing_tokens or BASE_TOKENS) + asked.tokens
+    needed = fixed + units * TOKENS_PER_UNIT
     key = resolve_tier(tier)
     budget = code_budget(key)
     bigger = None
     if needed > budget:
         bigger = next((k for k in _larger_tiers(key) if needed <= code_budget(k)), None)
-    return SizeCheck(units, needed, budget, capacity_units(key), bigger, needed)
+    return SizeCheck(units, needed, budget, max(0, (budget - fixed) // TOKENS_PER_UNIT), bigger, needed, asked)
 
 
 # ── A cut-off, remembered (2026-11-21; the split, 2026-11-30) ────────────────
@@ -235,23 +328,12 @@ def repeated_cut_off(new: BuildRequest, cut_offs: "Iterable[CutOff]") -> Optiona
 
 # ── The split: in parts, or a core first version (2026-11-30) ────────────────
 
-# The share of a tier's output budget that is code in one ordinary generation:
-# the rest is the model's reasoning, which Standard (low effort) and RPForge 2.0
-# (medium effort) bill as output inside the same max_tokens. Advanced runs
-# without reasoning.
-CODE_OF_OUTPUT = {"standard": 0.8, "advanced": 0.95, "pro": 0.45}
 # A core first version is told to stay inside this share of what one
 # generation's code can be, so it lands with room to spare.
 CORE_SHARE = 0.6
 # A request that was cut off needed more code than its tier writes in one
 # generation; a build in parts of it is priced for at least this much more.
 CUT_OFF_GROWTH = 1.5
-
-
-def one_pass_code_tokens(tier: Optional[str]) -> int:
-    """The code one ordinary generation on `tier` writes at most, in tokens."""
-    key = resolve_tier(tier)
-    return int(TIERS[key]["max_tokens"] * CODE_OF_OUTPUT[key])
 
 
 def core_lines(tier: Optional[str]) -> int:

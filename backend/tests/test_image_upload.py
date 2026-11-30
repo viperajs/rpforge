@@ -1253,13 +1253,15 @@ class ChatTurnTest(ImageApiBase):
 
     def test_a_rebuild_from_the_plan_keeps_the_names_of_the_last_build(self):
         """The planner named the shop, the build the user accepted kept it, and
-        a screenshot of that build running shows it. An update too large to
-        re-emit is built fresh from the plan instead (as is one sent `fresh`):
-        it has no files to update, but the name is no more a copy than on the
-        edit path — it was refused after a correction retry."""
+        a screenshot of that build running shows it. A build that starts over
+        from the plan (`fresh`) has no files to update, but the name is no
+        more a copy than on the edit path — it was refused after a correction
+        retry. (Until 2026-11-30 an update too large to re-emit started over
+        the same way; it is an update in parts now, which re-emits its files
+        like any update.)"""
         resource = ScreenshotNamesTest.RESOURCE
         kept = "SCREENSHOT NAMES: Night Owl Market\n\n" + resource.format(name="Night Owl Market")
-        for how in ("too large to update", "fresh"):
+        for how in ("fresh",):
             with self.subTest(how=how):
                 self.db.get(User, self.user_id).credits = 5
                 self.db.commit()
@@ -1276,8 +1278,7 @@ class ChatTurnTest(ImageApiBase):
                 image_id = self.upload().json()["id"]
                 client = answers(kept, kept)
                 fresh = {"fresh": True} if how == "fresh" else {}
-                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
-                        mock.patch.object(main, "edit_budget", return_value=(10**6, 1)):
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
                     r = self.send(action="build", text="make the cart look like this", image_ids=[image_id],
                                   expected_credits=1, **fresh)
                 self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-600:])
@@ -1289,8 +1290,7 @@ class ChatTurnTest(ImageApiBase):
                 image_id = self.upload().json()["id"]
                 copied = "SCREENSHOT NAMES: Night Owl Market; MEGAMART\n\n" + resource.format(name="MEGAMART")
                 client = answers(copied, kept)
-                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
-                        mock.patch.object(main, "edit_budget", return_value=(10**6, 1)):
+                with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client):
                     self.send(action="build", text="now make the header look like this", image_ids=[image_id],
                               expected_credits=1, **fresh)
                 correction = client.calls[1]["messages"][-1]["content"]

@@ -41,8 +41,8 @@ MANIFEST_NAME = "fxmanifest.lua"
 # A file's output ceiling over its line budget: the model keeps to a budget
 # loosely, and its reasoning shares the call's max_tokens.
 PART_SLACK = 1.75
-PART_THINKING_TOKENS = 2000
-PART_MIN_TOKENS = 3000
+PART_THINKING_TOKENS = 3000
+PART_MIN_TOKENS = 4000
 # A file without a budget of its own (the manifest declares it, PARTS forgot it).
 DEFAULT_PART_LINES = 250
 # Files written again because the checks found a problem in them: the ones
@@ -89,6 +89,13 @@ def _key(name: str) -> str:
 def is_note(name: str) -> bool:
     """Whether a block of step 1 is one of the build's notes (CONTRACT, PARTS)."""
     return (name or "").strip().upper() in NOTE_NAMES
+
+
+def is_file_name(name: str) -> bool:
+    """Whether a block's name is a file a step can have written: a plain
+    relative path with a text extension. A sub-heading the model put inside
+    its notes ('=== Events ===') parses as a block too, and is not one."""
+    return _clean(name) is not None
 
 
 def parse_parts(text: str) -> "list[Part]":

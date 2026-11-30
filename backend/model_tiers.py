@@ -603,7 +603,11 @@ CONTINUE_PROMPT_TOKENS = 600
 # (STAGED_READS, half of an average build's parts), and a margin for the
 # estimate being wrong (STAGED_MARGIN). STAGED_OVERHEAD_TOKENS is what every
 # part reads again: the system prompt, the specification and the instruction.
-STAGED_THINKING = 0.25
+# Measured on Standard on 2026-11-30 (a tournament system, 9 of its 11 files
+# in 8 calls): 22,859 output tokens billed for about 15,300 tokens of files —
+# reasoning half as much again — 27,867 tokens written to the cache and
+# 135,659 read from it, $0.33 in all.
+STAGED_THINKING = 0.5
 STAGED_READS = 5
 STAGED_MARGIN = 1.25
 STAGED_OVERHEAD_TOKENS = 9000
@@ -614,9 +618,10 @@ STAGED_AVERAGE_PARTS = 9
 # Standard, within the run ceiling (main.RUN_MAX_SECONDS) on every tier.
 STAGED_PART_MAX_TOKENS = {"standard": 16000, "advanced": 20000, "pro": 20000}
 STAGED_MAX_CODE_TOKENS = {"standard": 90000, "advanced": 110000, "pro": 160000}
-# Code as the model writes it: tokens a line (Lua, JS, CSS and HTML average
-# about 35 characters a line) — how a token budget is told to the model.
-TOKENS_PER_LINE = 12
+# Code as the model writes it: tokens a line — how a token budget is told to
+# the model. The same run's Lua averaged 41 bytes a line, about 14 tokens, and
+# its files kept to the line budgets they were given within a quarter.
+TOKENS_PER_LINE = 14
 
 
 def build_cost_cap_usd(tier: Optional[str], usd_to_eur: float, credits: Optional[int] = None) -> float:
