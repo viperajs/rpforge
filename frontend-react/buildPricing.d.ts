@@ -56,6 +56,14 @@ export type BuildCatalog = Record<string, BuildPack> & {
         rollover_pct: number;
         usual_rollover_pct: number;
     };
+    /** Never live at build time either, like black_friday (CHRISTMAS_ENABLED). */
+    christmas: {
+        status: 'off';
+        active: false;
+        starts_at: string;
+        ends_at: string;
+        bonus: Record<string, number>;
+    };
     subscription: BuildPlan;
     tiers: BuildTiers;
 };
@@ -84,6 +92,13 @@ export interface PricingSource {
         endsAt: string;
         bonus: Record<string, number>;
         rolloverPct: number;
+    };
+    /** pricing.py's Christmas window (_DEFAULT_CHRISTMAS_START / _END) and
+     *  CHRISTMAS_BONUS, for the catalog's christmas block and the decor's dates. */
+    christmas: {
+        startsAt: string;
+        endsAt: string;
+        bonus: Record<string, number>;
     };
 }
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it

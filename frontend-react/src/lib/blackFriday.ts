@@ -1,4 +1,5 @@
 import type { BlackFridayStatus, CatalogPack } from './catalog';
+import { CHRISTMAS_NAME, CHRISTMAS_PROMO_ID } from './christmas.ts';
 
 /** Black Friday 2026: bonus credits on the one-time packs at the same prices
  * (backend/pricing.py BLACK_FRIDAY_*). Everything here is display: the server
@@ -14,9 +15,16 @@ export const BLACK_FRIDAY_NAME = 'Black Friday';
 export const blackFridayOn = (bf: Pick<BlackFridayStatus, 'active'>, packs: Pick<CatalogPack, 'bonus_credits'>[]): boolean =>
   bf.active && packs.some((p) => p.bonus_credits > 0);
 
-/** "includes +2 Black Friday bonus" — the pack's bonus line; null when none. */
-export const bonusLine = (pack: Pick<CatalogPack, 'bonus_credits'>): string | null =>
-  pack.bonus_credits > 0 ? `includes +${pack.bonus_credits} ${BLACK_FRIDAY_NAME} bonus` : null;
+/** The name a pack promo goes by on the page, from the promo id the server
+ * sent with the pack's bonus ("christmas_2026" → "Christmas"); an id the page
+ * does not know reads as a plain "bonus". */
+const PROMO_NAMES: Record<string, string> = { black_friday_2026: BLACK_FRIDAY_NAME, [CHRISTMAS_PROMO_ID]: CHRISTMAS_NAME };
+const bonusWord = (promo: string | null): string => (promo && PROMO_NAMES[promo] ? `${PROMO_NAMES[promo]} bonus` : 'bonus');
+
+/** "includes +2 Black Friday bonus" / "includes +5 Christmas bonus" — the
+ * pack's bonus line; null when none. */
+export const bonusLine = (pack: Pick<CatalogPack, 'bonus_credits' | 'promo'>): string | null =>
+  pack.bonus_credits > 0 ? `includes +${pack.bonus_credits} ${bonusWord(pack.promo)}` : null;
 
 /** Whether the monthly plan's perk shows: the promo live and a plan started
  * now getting perk renewals. */
@@ -41,8 +49,8 @@ export const subscriptionPerkLine = (bf: BlackFridayStatus, timeZone?: string): 
   + `(normally ${bf.usual_rollover_pct}%).`;
 
 /** "10 + 2 Black Friday bonus" — how the review box splits the credits. */
-export const creditsBreakdown = (pack: Pick<CatalogPack, 'credits' | 'bonus_credits'>): string =>
-  pack.bonus_credits > 0 ? `${pack.credits} + ${pack.bonus_credits} ${BLACK_FRIDAY_NAME} bonus` : `${pack.credits}`;
+export const creditsBreakdown = (pack: Pick<CatalogPack, 'credits' | 'bonus_credits' | 'promo'>): string =>
+  pack.bonus_credits > 0 ? `${pack.credits} + ${pack.bonus_credits} ${bonusWord(pack.promo)}` : `${pack.credits}`;
 
 /** The server's clock as the page sees it: `serverNow` is the server's own
  * time in its last answer and `receivedAt` the page's clock then, so the

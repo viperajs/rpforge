@@ -130,6 +130,13 @@ test('any price the API quotes differently replaces the build-time catalog', () 
     blackFridayScheduled: (c) => { c.black_friday.status = 'scheduled'; },
     blackFridayPerk: (c) => { c.black_friday.status = 'live'; c.black_friday.active = true; c.black_friday.rollover_months = 3; },
     blackFridayWindow: (c) => { c.black_friday.ends_at = '2026-12-02T00:00:00Z'; },
+    christmas: (c) => {
+      c.christmas.status = 'live'; c.christmas.active = true;
+      c.starter.bonus_credits = 1; c.starter.total_credits = 11; c.starter.promo = 'christmas_2026';
+      c.builder.bonus_credits = 5; c.builder.total_credits = 55; c.builder.promo = 'christmas_2026';
+    },
+    christmasScheduled: (c) => { c.christmas.status = 'scheduled'; },
+    christmasWindow: (c) => { c.christmas.ends_at = '2027-01-02T00:00:00Z'; },
   };
   for (const [what, change] of Object.entries(changes)) {
     const fresh = apiAnswer(END + 1000);

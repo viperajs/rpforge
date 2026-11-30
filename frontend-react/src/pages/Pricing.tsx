@@ -11,6 +11,8 @@ import AuthModal from '../components/AuthModal';
 import LeadCapture from '../components/LeadCapture';
 import PlanSlider from '../components/PlanSlider';
 import { HalloweenCorner, Pumpkin, useHalloween } from '../components/Halloween';
+import { ChristmasCorner, GiftBow, Snowflake, useChristmas } from '../components/Christmas';
+import { christmasBadge, christmasBonusOn } from '../lib/christmas';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
@@ -170,15 +172,18 @@ export default function Pricing() {
     if (!serverPromo) return;
     const skew = Date.parse(serverPromo.server_now) - Date.now();
     const bf = catalog.black_friday;
+    const xmas = catalog.christmas;
     const boundaries = [
       serverPromo.active ? Date.parse(serverPromo.ends_at) : NaN,
       bf.status === 'scheduled' ? Date.parse(bf.starts_at) : NaN,
       bf.status === 'live' ? Date.parse(bf.ends_at) : NaN,
+      xmas.status === 'scheduled' ? Date.parse(xmas.starts_at) : NaN,
+      xmas.status === 'live' ? Date.parse(xmas.ends_at) : NaN,
     ].map((at) => at - (Date.now() + skew)).filter((left) => left > 0 && left <= 2_147_000_000);
     if (!boundaries.length) return;
     const id = window.setTimeout(loadCatalog, Math.min(...boundaries) + 1000);
     return () => window.clearTimeout(id);
-  }, [serverPromo, catalog.black_friday, loadCatalog]);
+  }, [serverPromo, catalog.black_friday, catalog.christmas, loadCatalog]);
 
   // The Black Friday countdown: once a second while the promo is live.
   const bfOn = !!serverPromo && blackFridayOn(catalog.black_friday, PACK_KEYS.map((key) => catalog[key]));
@@ -189,6 +194,8 @@ export default function Pricing() {
     return () => window.clearInterval(id);
   }, [bfOn]);
   const bfSeconds = bfOn && serverPromo ? secondsLeft(catalog.black_friday.ends_at, serverTime(serverPromo.server_now, receivedAt, now)) : 0;
+  // The Christmas bonus badge: only once the server says it is live (never the build's catalog).
+  const xmasOn = !!serverPromo && christmasBonusOn(Date.now(), catalog.christmas, PACK_KEYS.map((key) => catalog[key]));
   // The monthly plan's perk line: only while the server says a plan started now gets it.
   const perkLine = !!serverPromo && subscriptionPerkOn(catalog.black_friday) ? subscriptionPerkLine(catalog.black_friday) : null;
 
@@ -257,6 +264,7 @@ export default function Pricing() {
   const promoEnds = catalog.promo.active ? promoLastDay(catalog.promo.ends_at) : null;
   const promoEndsShort = catalog.promo.active ? promoLastDayShort(catalog.promo.ends_at) : null;
   const halloween = useHalloween();
+  const christmas = useChristmas();
 
   const costRows: { what: string; cost: string }[] = tiers ? [
     ...(['standard', 'advanced', 'pro'] as const).filter((k) => tiers[k]).map((k) => ({
@@ -272,6 +280,7 @@ export default function Pricing() {
     <>
       <section className="relative">
       <HalloweenCorner />
+      <ChristmasCorner />
       <div className="page relative pt-12 sm:pt-16 pb-4">
         <div className="max-w-2xl">
           <div className="eyebrow mb-3">Pricing</div>
@@ -290,6 +299,11 @@ export default function Pricing() {
           {promoEnds && (
             <span className={`badge !text-xs !normal-case !tracking-normal !py-1.5 !px-3 ${halloween ? 'badge-amber' : 'badge-neutral'}`}>
               {halloween && <Pumpkin size={16} className="mr-1" />}{SALE_NAME} prices for packs until {promoEnds}
+            </span>
+          )}
+          {xmasOn && (
+            <span className="badge xm-badge !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
+              <Snowflake size={14} className="mr-1.5" />{christmasBadge(catalog.christmas)}
             </span>
           )}
           {bfOn && (
@@ -312,6 +326,7 @@ export default function Pricing() {
             return (
               <div key={key} className={`card relative flex flex-col ${featured ? 'pack-featured' : isSelected ? 'card-accent' : ''}`}>
                 {halloween && featured && <Pumpkin size={44} glow className="pointer-events-none absolute -top-6 right-6 rotate-6" />}
+                {christmas && featured && <GiftBow size={76} className="pointer-events-none absolute -top-9 right-4 rotate-6" />}
                 <div className={`font-display text-lg font-semibold ${featured ? 'text-accent' : ''}`}>{PACKS[key].name}</div>
                 <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{PACKS[key].blurb}</p>
                 <div className="mt-6 flex flex-wrap items-end gap-x-2">

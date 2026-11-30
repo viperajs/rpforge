@@ -222,6 +222,18 @@ export interface Overview {
     /** The perk's length as configured (rollover_months is 0 outside the window). */
     rollover_months_total: number;
   };
+  /** The Christmas promo (backend pricing.py CHRISTMAS_*), like Black Friday's
+   *  without plans; absent from a backend from before it. */
+  christmas?: {
+    status: 'off' | 'scheduled' | 'live' | 'ended';
+    active: boolean;
+    enabled: boolean;
+    starts_at: string;
+    ends_at: string;
+    bonus: Record<string, number>;
+    purchases: number;
+    bonus_credits: number;
+  };
 }
 
 // ─── Lists ───────────────────────────────────────────────────────────────────

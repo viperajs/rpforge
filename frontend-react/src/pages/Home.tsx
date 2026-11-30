@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import LeadCapture from '../components/LeadCapture';
 import { HalloweenHero } from '../components/Halloween';
+import { ChristmasHero } from '../components/Christmas';
 import { FRAMEWORKS, FrameworkMark } from '../components/FrameworkPicker';
 import BuildReplay from '../components/home/BuildReplay';
 import Checks from '../components/home/Checks';
@@ -79,6 +80,7 @@ export default function Home() {
       <section className="relative overflow-hidden border-b border-line">
         <div className="ground" aria-hidden="true" />
         <HalloweenHero />
+        <ChristmasHero />
         <div className="page relative pb-8 pt-9 sm:pb-10 sm:pt-12 lg:pt-16">
           <div className="grid items-center gap-7 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-12">
             <div>
