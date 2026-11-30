@@ -1225,11 +1225,14 @@ class ChatReviewFixesTest(ChatEndpointBase):
 
 
 class ChatCommitPointTest(ChatEndpointBase):
-    """A paid turn whose client leaves (2026-10-09, main._sse_response): while
-    the code is still being written that cancels it, uncharged; once it has
-    been written the checks finish on the server and the outcome lands in the
-    thread the user reopens. Before, leaving during the checks refunded a
-    build whose whole first draft the client already had."""
+    """A paid turn whose client leaves. Since 2026-11-30 a chat run is a job
+    of the server's own (generation_jobs; tests/test_generation_jobs.py):
+    leaving ends nothing, on either side of the commit point — the build is
+    written, checked, charged once when delivered, and lands in the thread
+    the user reopens. Until then a tab closed while the code was being
+    written cancelled it (#209, #215). What cancels a run now is its owner's
+    Stop, before the commit point (2026-10-09, main._sse_response): the code
+    is not written yet, so nothing is charged; after it, the checks finish."""
 
     def leave(self, pipeline, until, action="build", stream="stream_generate_script", how="cancel", **body):
         async def scenario():
@@ -1264,23 +1267,62 @@ class ChatCommitPointTest(ChatEndpointBase):
                 self.assertEqual(last["kind"], "build")
                 self.assertTrue(last["files"])
 
-    def test_leaving_while_the_code_is_written_cancels_the_build(self):
+    def test_leaving_while_the_code_is_written_ends_nothing(self):
         # "send": the client went while an event was being sent to it, which
-        # Starlette ends without closing the body (2026-10-10) — the build
-        # went on to its commit point and was charged, the thread got it.
+        # Starlette ends without closing the body (2026-10-10).
         for how in ("cancel", "send"):
             with self.subTest(how=how):
                 self.setUp()
                 self.seed_plan()
                 pipeline = Pipeline(pause={"writing"})
                 self.leave(pipeline, lambda r: text_of(r) != "", how=how)
-                self.assertTrue(pipeline.cancelled)
-                self.assertEqual(self.reload_user().credits, 5)
-                self.assertEqual(self.db.query(Generation).one().credits_charged, 0)
+                self.assertFalse(pipeline.cancelled)
+                self.assertTrue(pipeline.finished)
+                gen = self.db.query(Generation).filter(Generation.type == "script").one()
+                self.assertEqual(gen.credits_charged, 1)
+                self.assertEqual(self.reload_user().credits, 4)
                 msgs = chat_store.messages_for(self.db, self.cid)
                 self.assertIsNone(chat_store.running_message(msgs))
-                self.assertEqual(msgs[-1].kind, "error")
-                self.assertIn("cancelled", msgs[-1].content)
+                self.assertEqual((msgs[-1].kind, msgs[-1].generation_id), ("build", gen.id))
+
+    def stop(self, pipeline, until):
+        """Start a build, read until `until`, then stop it as its owner."""
+        outcome = {}
+
+        async def scenario():
+            user = self.db.get(User, self.user_id)
+            req = main.ChatSendRequest(action="build", model="standard")
+            with mock.patch.object(main, "stream_generate_script", pipeline.events):
+                response = await main.chat_send(self.cid, req, current_user=user, db=self.db,
+                                                adm=main.abuse_guard.Admission(self.db, None, user))
+            self.db.close()
+            await leave(response, until, "cancel")
+            outcome["stopped"] = main.generation_jobs.get(self.cid).stop()
+            pipeline.release()
+            await settle()
+        asyncio.run(scenario())
+        return outcome["stopped"]
+
+    def test_stopped_while_the_code_is_written_it_is_cancelled_and_refunded(self):
+        self.seed_plan()
+        pipeline = Pipeline(pause={"writing"})
+        self.assertTrue(self.stop(pipeline, lambda r: text_of(r) != ""))
+        self.assertTrue(pipeline.cancelled)
+        self.assertEqual(self.reload_user().credits, 5)
+        gen = self.db.query(Generation).one()
+        self.assertEqual((gen.credits_charged, gen.failure.split(":")[0]), (0, "cancelled"))
+        msgs = chat_store.messages_for(self.db, self.cid)
+        self.assertIsNone(chat_store.running_message(msgs))
+        self.assertEqual(msgs[-1].kind, "error")
+        self.assertEqual(msgs[-1].content, main._STOPPED_TEXT)
+
+    def test_stopped_after_the_code_is_written_it_finishes(self):
+        self.seed_plan()
+        pipeline = Pipeline(pause={"checks"})
+        self.assertFalse(self.stop(pipeline, lambda r: text_of(r) == FULL_TEXT))
+        self.assertTrue(pipeline.finished)
+        self.assertEqual(self.reload_user().credits, 4)
+        self.assertEqual(chat_store.messages_for(self.db, self.cid)[-1].kind, "build")
 
     def test_the_refund_is_in_before_the_thread_says_cancelled(self):
         # The page re-reads the balance after the thread (lib/turn.ts
@@ -1295,7 +1337,7 @@ class ChatCommitPointTest(ChatEndpointBase):
             return resolve(db, *args, **kwargs)
 
         with mock.patch.object(chat_store, "resolve_pending", resolving):
-            self.leave(Pipeline(pause={"writing"}), lambda r: text_of(r) != "")
+            self.stop(Pipeline(pause={"writing"}), lambda r: text_of(r) != "")
         self.assertEqual(seen, [5])
         self.assertIn("cancelled", chat_store.messages_for(self.db, self.cid)[-1].content)
 

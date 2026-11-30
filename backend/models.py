@@ -522,6 +522,41 @@ class UploadedImage(Base):
     deleted_at = Column(DateTime, nullable=True)
 
 
+class GenerationJob(Base):
+    """A paid chat run on record (2026-11-30, generation_jobs.py): a build, a
+    conversion or a fix that runs as a job of the server's own, not of the
+    HTTP response that started it. `status` goes from `running` to `done`
+    (delivered: `generation_id` says which), `failed` or `cancelled` — or to
+    `interrupted` when a shutdown ended the process under it, and back to
+    `running` when the next process starts it again from `spec` (JSON: what
+    main._start_chat_build needs; NULL for a job that cannot be started
+    again). `runner` is the process running it and `heartbeat_at` when that
+    process last said so: a running job whose runner stopped beating is taken
+    over, at most generation_jobs.MAX_RESUMES times (`attempts`).
+    `pending_message_id` is its placeholder in the thread and `hold_id` its
+    credit hold, both kept across a restart. Brand-new table — created by
+    create_all, no migration."""
+    __tablename__ = "generation_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    conversation_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String, nullable=False)              # build | convert | fix
+    status = Column(String, nullable=False, default="running", index=True)
+    runner = Column(String, nullable=False)
+    heartbeat_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    attempts = Column(Integer, nullable=False, default=0)
+    spec = Column(Text, nullable=True)
+    # What the starts before this one spent (token usage, JSON): a job a
+    # shutdown interrupted keeps it, and the row the job ends as carries it.
+    usage = Column(Text, nullable=True)
+    pending_message_id = Column(Integer, nullable=True)
+    hold_id = Column(Integer, nullable=True)
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
+
+
 class Conversation(Base):
     """ScriptForge chat thread (2026-09-26). Brand-new table — created by
     create_all, no migration. `framework`/`tier` remember the composer's last

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SSEEvent } from './api';
-import { localMessage, sendMessage, type ChatMessage, type SendBody } from './chat';
+import { followRun, localMessage, sendMessage, type ChatMessage, type SendBody } from './chat';
 import { readTurn } from './turn';
 
 export interface Live { text: string; files: string[]; written: boolean }
@@ -58,6 +58,19 @@ export function streamTurn(
   onWritten?: () => void, onRestart?: () => void,
 ): Promise<SSEEvent | null> {
   return readTurn(sendMessage(conversationId, body, onOpen), {
+    chunk: (text) => queue(text), file: (name) => queue('', name), written: onWritten, restart: onRestart,
+  });
+}
+
+/** Follows the run in flight in a chat into `queue` (lib/chat.ts followRun):
+ * what it wrote so far, then the rest, to its terminal event. Rejects with
+ * the ApiError when nothing runs there, and with an AbortError when `signal`
+ * leaves it — which ends nothing on the server. */
+export function followTurn(
+  conversationId: number, queue: (text: string, file?: string) => void, onWritten?: () => void,
+  onRestart?: () => void, signal?: AbortSignal,
+): Promise<SSEEvent | null> {
+  return readTurn(followRun(conversationId, signal), {
     chunk: (text) => queue(text), file: (name) => queue('', name), written: onWritten, restart: onRestart,
   });
 }

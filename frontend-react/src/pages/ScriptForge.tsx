@@ -17,11 +17,11 @@ import { ApiError, type SSEEvent } from '../lib/api';
 import { trackEvent } from '../lib/presence';
 import {
   CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
-  localMessage, renameConversation,
+  localMessage, renameConversation, stopRun,
   type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
 import { PANEL_MIN_WIDTH, isResult, newestResultKey, panelResult, resultKey } from '../lib/chatPanel';
-import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { followTurn, messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
@@ -37,7 +37,7 @@ import { useLimits } from '../lib/useLimits';
 import { planEditTooLong } from '../lib/plan';
 import { useToast } from '../lib/toast';
 import {
-  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
+  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage, canStop, runningAction, stopRefusal, withoutPlaceholder,
 } from '../lib/turn';
 import {
   SCRIPT_TIERS, activePlanId, creditsText, emptyState, errorMessage, planControls, planTurn, readLastFramework,
@@ -222,6 +222,69 @@ export default function ScriptForge() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // A run in flight in the chat on screen that this page is not reading —
+  // started in another tab, before a reload, or on a connection that dropped:
+  // come back to it (a chat run is a job of the server's own, backend
+  // generation_jobs). The live row shows what it has written and follows it
+  // to its end; leaving again — another chat, a closed tab — ends nothing.
+  // Once per placeholder: where nothing runs in the process that answered (it
+  // ended, or another instance has it) the poll below brings the outcome.
+  const followed = useRef<number | null>(null);
+  const following = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!running || busy || inFlight.current || activeId === null) return;
+    const placeholder = messages.find((m) => m.kind === 'pending');
+    if (!placeholder || followed.current === placeholder.id) return;
+    followed.current = placeholder.id;
+    const id = activeId;
+    const action = runningAction(messages) ?? 'build';
+    const leave = new AbortController();
+    following.current = leave;
+    inFlight.current = true;
+    resetLive();
+    setStreamKind(action);
+    void (async () => {
+      let ended: SSEEvent | null = null;
+      try {
+        ended = await followTurn(id, queue, markWritten, resetLive, leave.signal);
+        if (ended?.type === 'error') {
+          const cut = sizeWarningFromTurn(ended, action, tier);
+          if (cut) setSizeWarning(cut);
+        }
+      } catch { /* nothing runs here, or this page left it: the thread says the rest */ }
+      finally {
+        if (following.current === leave) following.current = null;
+        resetLive();
+        setStreamKind(null);
+        inFlight.current = false;
+        if (!leave.signal.aborted) {
+          try {
+            const c = await getConversation(id);
+            if (activeIdRef.current === id) setMessages(withTurnMessage(c.messages, turnMessage(ended)));
+          } catch { /* the poll reads it */ }
+          notifyCreditsChanged();
+          refreshList();
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, busy, activeId, messages]);
+
+  // Stop the run on screen: cancelled and refunded while its code is still
+  // being written (the server's thread then says so); once it is written it
+  // finishes there, and the page says that.
+  async function stop() {
+    const id = activeIdRef.current;
+    if (id === null) return;
+    trackEvent('action', 'Stopped a run');
+    try {
+      await stopRun(id);
+    } catch (e) {
+      const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
+      show(stopRefusal(typeof detail.error === 'string' ? detail.error : undefined), 'error', 'Stop refused');
+    }
+  }
+
   // While a build started elsewhere is running here, re-read the thread until
   // it lands (then the balance changed too).
   useEffect(() => {
@@ -231,6 +294,10 @@ export default function ScriptForge() {
       try {
         const c = await getConversation(id);
         if (activeIdRef.current !== id) return;
+        // Still running and not followed here (the server let its readers
+        // go for a restart, or another instance has the run): try to come
+        // back to it again with this read.
+        followed.current = null;
         setMessages(c.messages);
         if (!c.messages.some((m) => m.kind === 'pending')) { notifyCreditsChanged(); refreshList(); }
       } catch { /* try again next tick */ }
@@ -238,8 +305,19 @@ export default function ScriptForge() {
     return () => window.clearInterval(timer);
   }, [running, busy, activeId, refreshList]);
 
+  // A run this page only follows can be left for another chat: it goes on.
+  function leaveFollowed(): boolean {
+    if (!following.current) return !(busy || inFlight.current);
+    following.current.abort();
+    following.current = null;
+    inFlight.current = false;
+    resetLive();
+    setStreamKind(null);
+    return true;
+  }
+
   async function openConversation(id: number) {
-    if (busy || inFlight.current) return;
+    if (!leaveFollowed()) return;
     setSidebarOpen(false);
     setActive(id);
     setMessages([]);
@@ -262,7 +340,7 @@ export default function ScriptForge() {
   }
 
   function newChat(nextMode: ComposerMode = 'build') {
-    if (busy || inFlight.current) return;
+    if (!leaveFollowed()) return;
     setActive(null);
     setMessages([]);
     setLoadingThread(false);
@@ -688,8 +766,9 @@ export default function ScriptForge() {
               </div>
             ) : (
               <MessageList
-                messages={messages}
+                messages={withoutPlaceholder(messages, !!stream)}
                 stream={stream}
+                onStop={canStop(stream) ? stop : undefined}
                 resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
                 actions={{
                   framework,
