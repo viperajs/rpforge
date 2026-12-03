@@ -14,9 +14,10 @@ Everything is code: the picture is a [Remotion](https://www.remotion.dev)
 composition, the soundtrack is synthesised by a script, and the voice is one
 cached ElevenLabs take. A build is reproducible to the frame and the sample.
 
-> **Before this runs as an ad:** the cached voice is a stand-in made on a free
-> ElevenLabs plan, which is non-commercial. Generate the final take on a paid
-> plan (see [Voice-over](#voice-over)); nothing else needs to change.
+> **Before this runs as an ad:** the voice is the right one (Noah) but the take
+> was made on a free ElevenLabs plan, which is non-commercial. Generate the
+> final take on a paid plan (see [Voice-over](#voice-over)); nothing else needs
+> to change.
 
 ## Build
 
@@ -41,7 +42,15 @@ npm run build
 | `npm run audio` | `scripts/audio.mjs` | `public/audio/mix.wav` — music + effects + voice, mastered |
 | `npm run render` | `scripts/render.mjs` | the film and the cover |
 | `npm run sheet` | `scripts/contact-sheet.mjs` | the contact sheet |
-| `npm run check` | `scripts/check.mjs` | nothing: fails unless the file is 1080 × 1920, 30 fps, H.264, 450 frames, ≤ 15.0 s, −14 LUFS ± 0.5, true peak ≤ −1 dBTP, and says when the voice is the stand-in |
+| `npm run check` | `scripts/check.mjs` | nothing: fails unless the file is 1080 × 1920, 30 fps, H.264, 450 frames, ≤ 15.0 s, −14 LUFS ± 0.5, true peak ≤ −1 dBTP, and says which voice it carries and whether the take is non-commercial |
+
+Not in `build`, because it calls the API: **`npm run listen`**
+(`scripts/listen.mjs`) sends the finished film's soundtrack — voice, music and
+effects together — to speech-to-text and compares the answer with the
+captions: every word has to be understood over the music, and heard within
+200 ms of its caption. On the committed film all 147 letters of the captions
+are heard and the caption furthest from its word is 173 ms off (most are
+within 30 ms).
 
 While working on it: `npm run studio` (Remotion's preview), `npm run typecheck`,
 and `node scripts/stills.mjs 0 119 253 --guides` (single frames with the
@@ -49,14 +58,14 @@ platform safe zones drawn, into `.work/stills/`).
 
 ## Voice-over
 
-The text (`vo/script.json`, about 14 s):
+The text (`vo/script.json`, 14 s):
 
 > Need a FiveM script but can't code it? Describe it in one sentence, and
 > RP Forge writes the whole resource. Script broken? Paste the error, get the
 > fix. ESX to QBCore? Converted. rpforge.co
 
-- Voice: **Noah – Confident Canadian Narrator**, `9hb1f7xQcMLB90qbYSY3`.
-  Model `eleven_v4`, the with-timestamps endpoint.
+- Voice: **Noah – Confident Canadian Narrator**, `9hb1f7xQcMLB90qbYSY3`,
+  model `eleven_v4`. The committed film carries this voice.
 - Three words are spelled for the voice and shown as written: "Five-M",
   "QB-Core?", "RP Forge dot co."
 - The key is read from `ELEVENLABS_API_KEY` in `marketing/video/.env.local`
@@ -71,23 +80,44 @@ The text (`vo/script.json`, about 14 s):
   captions, the mouth and the cues all read from there, so a new take re-syncs
   everything.
 
-**The cached take is a stand-in.** ElevenLabs refuses library voices such as
-Noah to free plans (402 `paid_plan_required`), so `vo.mjs` fell back to a
-premade voice the free plan may use (Liam, `TX3LPaxmHKxFdv7VOQHJ`). A free plan
-is also non-commercial. For the final film, on a paid plan:
+### The committed take is a draft: free plan, non-commercial
+
+`vo.mjs` asks the with-timestamps endpoint for the take. For this voice that
+needs a paid plan: ElevenLabs refuses library voices such as Noah to free
+plans over the API (402 `paid_plan_required`). The account that was available
+is on the free plan, so the committed take was made another way:
+
+1. generated once in the ElevenLabs app (text to speech, Noah, `eleven_v4`,
+   the text above — 197 credits);
+2. transcribed with character timestamps (speech-to-text,
+   `timestamps_granularity=character`);
+3. filed by `scripts/vo-import.mjs`, which matches the transcription to the
+   script letter by letter, corrects it on the recording's own pauses, and
+   writes the alignment in the shape the with-timestamps endpoint returns.
+
+The cache entry says so (`source`, `alignment_from`, `non_commercial: true`),
+and `npm run check` repeats it. **A free plan's audio is non-commercial, so
+this film is a draft until the final take is generated on a paid plan:**
 
 ```bash
-npm run vo
+npm run vo -- --fresh
 ```
 
 ```bash
 npm run build
 ```
 
-The first asks for Noah (one request, 197 characters) and caches it; the
-second rebuilds picture and sound around the new take's timing. Check the
-contact sheet again afterwards: a different voice paces the lines differently,
-and each line must still end before the next one's `at`.
+`--fresh` asks the API for a new take although one is cached (one request,
+197 characters, with the endpoint's own per-character alignment);
+`build` then re-syncs picture and sound to it. Afterwards look at the contact
+sheet again and run `npm run listen`: a new take paces the lines a little
+differently, and each line must still end before the next one's `at` (the
+script stops with the line's name when one does not).
+
+`standIn` in `vo/script.json` is a premade voice the free plan may use over
+the API. `vo.mjs` falls back to it, loudly, when the configured voice is
+refused and no take of it is cached — a scratch track for timing work, never
+the film's voice.
 
 ## How it is put together
 
@@ -106,6 +136,11 @@ src/components/Captions.tsx  word-by-word captions
 src/scenes/*.tsx          Hook, Generate, Fix, Convert, EndCard
 src/Video.tsx             the stage: layers, camera, flashes, loop
 scripts/audio.mjs         the soundtrack
+scripts/vo.mjs            the take: cache, the with-timestamps request, the lines
+                          laid on the film's clock
+scripts/vo-import.mjs     files a take made outside the API, with its alignment
+scripts/lib/take.mjs      what both share: the script, the cache, the pauses
+scripts/listen.mjs        transcribes the finished film and checks the captions
 ```
 
 Every frame is a pure function of the frame number (analytic springs,

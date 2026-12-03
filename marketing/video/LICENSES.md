@@ -19,18 +19,18 @@ the hammer's clang and boom, the file ticks and the check chimes.
 
 ## Voice-over
 
-ElevenLabs text-to-speech, `eleven_v4`. The script is in `vo/script.json`; the
-take the API returned is cached in `vo/cache/` (audio + character timestamps).
+ElevenLabs text-to-speech, `eleven_v4`, voice **Noah – Confident Canadian
+Narrator** (`9hb1f7xQcMLB90qbYSY3`). The script is in `vo/script.json`; the
+take is cached in `vo/cache/` (audio + character timestamps).
 
-- Wanted voice: **Noah – Confident Canadian Narrator**, `9hb1f7xQcMLB90qbYSY3`.
-- **The cached take is a stand-in** (Liam, `TX3LPaxmHKxFdv7VOQHJ`): ElevenLabs
-  refuses library voices such as Noah to free plans (402 `paid_plan_required`),
-  and audio made on a free plan is **non-commercial only** and must credit
-  ElevenLabs.
-- **Before this film runs as an ad, generate the final take on a paid ElevenLabs
-  plan** (a paid plan carries the commercial licence): put the key in
-  `.env.local`, run `npm run vo`, then `npm run build`. `npm run check` says
-  whether the film still carries the stand-in.
+- **The committed take was generated on a free ElevenLabs plan.** Audio made
+  on a free plan is **non-commercial only** and must credit ElevenLabs, so the
+  film in `out/` is a draft: it must not run as an ad or on a monetised
+  channel.
+- **Before it does, generate the final take on a paid ElevenLabs plan** (a
+  paid plan carries the commercial licence): put the key in `.env.local`, run
+  `npm run vo -- --fresh`, then `npm run build`. `npm run check` says whether
+  the film still carries a non-commercial take.
 
 ## Fonts
 

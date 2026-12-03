@@ -514,6 +514,25 @@ const duck = new Float32Array(N);
     duck[n] = Math.min(1, e / 0.09);
   }
 }
+/** A copy of `x` holding only 300 Hz – 4 kHz (two biquads), for measuring. */
+function speechBand(x) {
+  const biquad = (input, type, f) => {
+    const w = (2 * Math.PI * f) / SR;
+    const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
+    const c = Math.cos(w);
+    const a0 = 1 + alpha;
+    const b = type === 'hp' ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2];
+    const out = new Float32Array(input.length);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let n = 0; n < input.length; n++) {
+      const y = (b[0] * input[n] + b[1] * x1 + b[2] * x2 - (-2 * c) * y1 - (1 - alpha) * y2) / a0;
+      x2 = x1; x1 = input[n]; y2 = y1; y1 = y;
+      out[n] = y;
+    }
+    return out;
+  };
+  return biquad(biquad(x, 'hp', 300), 'lp', 4000);
+}
 const rms = (ch, from = 0, to = ch.length) => { let q = 0; for (let n = from; n < to; n++) q += ch[n] * ch[n]; return Math.sqrt(q / Math.max(1, to - from)); };
 const db = (x) => (20 * Math.log10(x + 1e-9)).toFixed(1);
 const fromDb = (d) => 10 ** (d / 20);
@@ -538,8 +557,8 @@ const BED_GAIN = fromDb(-21) / rms(bed[0], Math.round(at(5) * SR), Math.round(at
 let sfxPeak = 0;
 for (let n = 0; n < N; n++) sfxPeak = Math.max(sfxPeak, Math.abs(sfx[0][n]), Math.abs(sfx[1][n]));
 const SFX_GAIN = fromDb(-5) / sfxPeak;
-const DUCK_BED = 0.68;
-const DUCK_SFX = 0.42;
+const DUCK_BED = 0.72;
+const DUCK_SFX = 0.8;
 
 const musicStem = newBus();
 const sfxStem = newBus();
@@ -605,6 +624,19 @@ for (const l of voData.lines) {
   const b = Math.round(l.end * SR);
   const bg = new Float32Array(b - a);
   for (let n = a; n < b; n++) bg[n - a] = musicStem[0][n] + sfxStem[0][n];
-  console.log(`audio:   ${l.id.padEnd(9)} voice ${db(rms(vo, a, b) * VO_GAIN)} dBFS, under it ${db(rms(bg))} dBFS`);
+  // …and the moment the voice has least room, where speech is understood
+  // (300 Hz – 4 kHz): 150 ms windows while a syllable is being said.
+  const voiceBand = speechBand(vo.subarray(a, b));
+  const bgBand = speechBand(bg);
+  const win = Math.round(0.15 * SR);
+  let worst = Infinity;
+  let worstAt = 0;
+  for (let n = 0; n + win <= b - a; n += Math.round(win / 3)) {
+    const v = rms(voiceBand, n, n + win) * VO_GAIN;
+    if (v < fromDb(-27)) continue;          // a syllable, not a tail
+    const margin = 20 * Math.log10(v / (rms(bgBand, n, n + win) + 1e-9));
+    if (margin < worst) { worst = margin; worstAt = (a + n) / SR; }
+  }
+  console.log(`audio:   ${l.id.padEnd(9)} voice ${db(rms(vo, a, b) * VO_GAIN)} dBFS, under it ${db(rms(bg))} dBFS; least room in the speech band ${worst.toFixed(1)} dB at ${worstAt.toFixed(2)} s`);
 }
 console.log(`audio: wrote public/audio/mix.wav — ${read.lufs.toFixed(1)} LUFS integrated, true peak ${read.peak.toFixed(1)} dBFS, LRA ${read.lra.toFixed(1)} LU`);

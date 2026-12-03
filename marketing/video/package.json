@@ -13,6 +13,7 @@
     "render": "node scripts/render.mjs",
     "sheet": "node scripts/contact-sheet.mjs",
     "check": "node scripts/check.mjs",
+    "listen": "node scripts/listen.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run assets && npm run vo && npm run audio && npm run render && npm run sheet && npm run check"
   },

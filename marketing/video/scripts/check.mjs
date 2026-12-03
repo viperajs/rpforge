@@ -33,9 +33,13 @@ if (existsSync(video)) {
   console.log(`       ${(statSync(video).size / 1e6).toFixed(1)} MB, ${(Number(probe.format.bit_rate) / 1e6).toFixed(1)} Mbit/s`);
 }
 const vo = JSON.parse(readFileSync(join(paths.data, 'vo.json'), 'utf8'));
+console.log(`\n       voice: ${vo.take.voice.name} (${vo.take.voice.id}), ${vo.take.model}`);
 if (vo.take.standIn) {
-  console.log(`\n NOTE  the voice is a stand-in (${vo.take.voice.name}), not ${vo.take.wanted.name}.`);
-  console.log('       ElevenLabs refuses that voice to free plans, and a free plan is non-commercial anyway:');
-  console.log('       generate the final take on a paid plan with `npm run vo`, then `npm run build`.');
+  console.log(` NOTE  that is a stand-in, not ${vo.take.wanted.name}: a scratch track.`);
+}
+if (vo.take.nonCommercial) {
+  console.log(' NOTE  this take was made on a free ElevenLabs plan, which is non-commercial: the film is a draft.');
+  console.log('       Before it runs as an ad, generate the final take on a paid plan:');
+  console.log('       `npm run vo -- --fresh`, then `npm run build`.');
 }
 process.exit(failed ? 1 : 0);

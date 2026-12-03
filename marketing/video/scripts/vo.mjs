@@ -2,8 +2,10 @@
 // then cut at the pauses between its lines and laid on the video's timeline.
 //
 //   node scripts/vo.mjs            generate (or reuse the cache), retime, write
+//   node scripts/vo.mjs --fresh    ask the API for a new take even if one is cached
+//                                  (the final take, once the key is a paid plan's)
 //   node scripts/vo.mjs --natural  print the take's own timing and stop
-//   node scripts/vo.mjs --offline  never call the API (fail if the take is not cached)
+//   node scripts/vo.mjs --offline  never call the API (fail if no take is cached)
 //
 // Writes  vo/cache/<hash>.mp3 + .json   the take as the API returned it (committed:
 //                                       a re-render never bills again)
@@ -13,11 +15,14 @@
 //
 // The key comes from ELEVENLABS_API_KEY in .env.local and goes into one request
 // header. It is never printed, logged or written anywhere.
-import { createHash } from 'node:crypto';
+//
+// A take made in the ElevenLabs app is filed into the same cache by
+// vo-import.mjs; this script then uses it like any other.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { elevenLabsKey, paths } from './lib/env.mjs';
+import { cacheFiles, cached as cachedTake, readScript, silences } from './lib/take.mjs';
 import { readWav, writeWav } from './lib/wav.mjs';
 
 const FPS = 30;
@@ -25,34 +30,8 @@ const RATE = 48000;
 const VIDEO_SECONDS = 15;
 
 const args = new Set(process.argv.slice(2));
-const script = JSON.parse(readFileSync(paths.script, 'utf8'));
-
-// ── The text the voice reads, and where each caption word sits in it.
-const words = [];
-let spoken = '';
-for (const line of script.lines) {
-  for (const w of line.words) {
-    const [shown, said] = Array.isArray(w) ? w : [w, w];
-    if (spoken) spoken += ' ';
-    words.push({ line: line.id, text: shown, said, from: spoken.length, to: spoken.length + said.length });
-    spoken += said;
-  }
-}
-
-const request = {
-  text: spoken,
-  model_id: script.model,
-  ...(script.settings ? { voice_settings: script.settings } : {}),
-};
-const hashOf = (voice) => createHash('sha256')
-  .update(JSON.stringify({ voice: voice.id, format: script.outputFormat, request }))
-  .digest('hex')
-  .slice(0, 16);
-const cached = (voice) => {
-  const hash = hashOf(voice);
-  const files = { hash, mp3: join(paths.voCache, `${hash}.mp3`), meta: join(paths.voCache, `${hash}.json`) };
-  return existsSync(files.mp3) && existsSync(files.meta) ? files : null;
-};
+const { script, words, spoken, request } = readScript();
+const cached = (voice) => cachedTake(script, request, voice);
 
 mkdirSync(paths.voCache, { recursive: true });
 mkdirSync(paths.audio, { recursive: true });
@@ -61,7 +40,7 @@ mkdirSync(paths.work, { recursive: true });
 
 // The configured voice's take when it is cached; else ask for one. A cached
 // stand-in is used only when the configured voice cannot be had (see below).
-let files = cached(script.voice);
+let files = args.has('--fresh') ? null : cached(script.voice);
 let standIn = false;
 if (files) {
   console.log(`vo: reusing the cached take vo/cache/${files.hash}.mp3 (no API call)`);
@@ -115,9 +94,7 @@ async function requestTake(voice, key) {
   if (!res.ok) fail(`ElevenLabs answered ${res.status}: ${body.slice(0, 600)}`);
   const json = JSON.parse(body);
   if (!json.audio_base64 || !json.alignment) fail('ElevenLabs returned no audio or no alignment for this model.');
-  const out = { hash: hashOf(voice) };
-  out.mp3 = join(paths.voCache, `${out.hash}.mp3`);
-  out.meta = join(paths.voCache, `${out.hash}.json`);
+  const out = cacheFiles(script, request, voice);
   writeFileSync(out.mp3, Buffer.from(json.audio_base64, 'base64'));
   writeFileSync(out.meta, JSON.stringify({
     voice, model: script.model, output_format: script.outputFormat,
@@ -153,6 +130,18 @@ const lines = script.lines.map((line) => {
   const mine = words.filter((w) => w.line === line.id);
   return { id: line.id, at: line.at, start: mine[0].start, end: mine[mine.length - 1].end, words: mine };
 });
+// Where a line really stops is where the recording goes quiet: an alignment's
+// last character can run on through the pause after it.
+const quiet = silences(takeAudio, RATE, { min: 0.08 });
+for (const line of lines) {
+  const last = line.words[line.words.length - 1];
+  const pause = quiet.find(([from, to]) => from > last.start + 0.05 && from < line.end && to > line.end - 0.02);
+  if (pause) {
+    line.end = pause[0] + 0.03;
+    last.end = Math.min(last.end, line.end);
+    last.chars = last.chars.map((c) => ({ ...c, start: Math.min(c.start, line.end), end: Math.min(c.end, line.end) }));
+  }
+}
 
 if (args.has('--natural')) {
   console.log(`take: ${takeSeconds.toFixed(2)} s`);
@@ -213,7 +202,8 @@ for (let f = 0; f < VIDEO_SECONDS * FPS * 2; f++) {      // two samples a frame
 const data = {
   fps: FPS,
   seconds: VIDEO_SECONDS,
-  take: { hash, model: take.model, voice: take.voice, wanted: script.voice, standIn, text: spoken },
+  // nonCommercial: made on a free plan — a draft, not a take an ad may run with.
+  take: { hash, model: take.model, voice: take.voice, wanted: script.voice, standIn, nonCommercial: standIn || take.non_commercial === true, source: take.source ?? 'ElevenLabs API (with timestamps)', text: spoken },
   lines: placed.map((p) => ({ id: p.id, start: r3(p.start), end: r3(p.end) })),
   words: words.map((w) => ({
     line: w.line, text: w.text, said: w.said,
