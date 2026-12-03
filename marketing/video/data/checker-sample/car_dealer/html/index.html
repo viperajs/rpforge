@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Dealer</title></head>
+<body>
+  <div id="app" style="display:none">Dealer</div>
+  <script>
+    window.addEventListener('message', (e) => {
+      if (e.data.action === 'open') document.getElementById('app').style.display = 'block';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+ "note": "Which voice scripts/vo.py uses. 'final' is the voice the video is made for: Noah - Confident Canadian Narrator on eleven_v4. It needs a paid ElevenLabs plan: the API refuses library voices on the free plan, and a free plan's audio is for non-commercial use only. 'draft' is a premade voice the free plan's API allows. The cut in out/ was timed with a local placeholder (scripts/vo_placeholder.py) because the account's monthly characters had run out; see README.md.",
+ "use": "final",
+ "voices": {
+  "final": {
+   "voice_id": "9hb1f7xQcMLB90qbYSY3",
+   "name": "Noah - Confident Canadian Narrator",
+   "model_id": "eleven_v4"
+  },
+  "draft": {
+   "voice_id": "TX3LPaxmHKxFdv7VOQHJ",
+   "name": "Liam - Energetic, Social Media Creator (premade)",
+   "model_id": "eleven_v4"
+  }
+ },
+ "output_format": "mp3_44100_128"
+}

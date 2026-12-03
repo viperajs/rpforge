@@ -1,0 +1,3 @@
+/* Only what the video adds on top of the site's index.css. */
+.video-root { font-family: var(--font-sans); color: var(--text); background: var(--bg); overflow: hidden; }
+.video-root * { -webkit-font-smoothing: antialiased; }

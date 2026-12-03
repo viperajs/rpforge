@@ -1,0 +1,8 @@
+# Dependencies and work in progress (stills, sheets, silent renders, the mix).
+node_modules/
+build/
+# The ElevenLabs key (scripts/vo.py reads it from here; never commit it).
+.env.local
+# The finished videos, covers and contact sheets are committed: the
+# repository's .gitignore ignores every out/ folder, this one is kept.
+!out/

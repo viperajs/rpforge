@@ -1,0 +1,100 @@
+{
+  "source": "qb-broken-shop.zip",
+  "framework": "QBCore",
+  "detected": {
+    "framework": "QBCore",
+    "reason": "fxmanifest.lua names qb-core"
+  },
+  "code_bytes": 1573,
+  "console": "[ script:qb-broken-shop] Error parsing script @qb-broken-shop/client.lua in resource qb-broken-shop: @qb-broken-shop/client.lua:16: unexpected symbol near ')'\n[ script:qb-broken-shop] Failed to load script client.lua.\n[ script:qb-broken-shop] SCRIPT ERROR: @qb-broken-shop/server.lua:1: No such export GetCoreObjects in resource qb-core\n[ script:qb-broken-shop] > fn (@qb-broken-shop/server.lua:1)",
+  "excerpt": {
+    "file": "client.lua",
+    "from": 8,
+    "lines": [
+      "        if dist < 2.0 then",
+      "            sleep = 0",
+      "            QBCore.Functions.DrawText3D(Config.Shop.x, Config.Shop.y, Config.Shop.z, '[E] Corner shop')",
+      "            if IsControlJustPressed(0, 38) then",
+      "                TriggerServerEvent('qb-broken-shop:server:buy', 1)",
+      "        end",
+      "        Wait(sleep)",
+      "    end",
+      "end)"
+    ]
+  },
+  "files": 4,
+  "summary": {
+    "wrong": [
+      "server.lua line 1: qb-core has no export called GetCoreObjects.",
+      "client.lua line 11: this if is never closed, so client.lua does not load."
+    ],
+    "changed": [
+      "server.lua: GetCoreObjects \u2192 GetCoreObject.",
+      "client.lua: closed the if with end."
+    ]
+  },
+  "changes": [
+    {
+      "name": "client.lua",
+      "status": "modified",
+      "diff": "--- a/client.lua\n+++ b/client.lua\n@@ -10,6 +10,7 @@\n             QBCore.Functions.DrawText3D(Config.Shop.x, Config.Shop.y, Config.Shop.z, '[E] Corner shop')\n             if IsControlJustPressed(0, 38) then\n                 TriggerServerEvent('qb-broken-shop:server:buy', 1)\n+            end\n         end\n         Wait(sleep)\n     end",
+      "added": 1,
+      "removed": 0
+    },
+    {
+      "name": "server.lua",
+      "status": "modified",
+      "diff": "--- a/server.lua\n+++ b/server.lua\n@@ -1,4 +1,4 @@\n-local QBCore = exports['qb-core']:GetCoreObjects()\n+local QBCore = exports['qb-core']:GetCoreObject()\n \n RegisterNetEvent('qb-broken-shop:server:buy', function(index)\n     local src = source",
+      "added": 1,
+      "removed": 1
+    }
+  ],
+  "unchanged": 2,
+  "checks_before": {
+    "errors": 1,
+    "findings": [
+      {
+        "rule": "lua-syntax-error",
+        "severity": "error",
+        "file": "client.lua",
+        "line": 16,
+        "message": "Lua syntax error: unexpected symbol near ')'",
+        "fix": "Fix the line the Lua 5.4 compiler points at."
+      }
+    ]
+  },
+  "checks_after": {
+    "errors": 0,
+    "warnings": 0
+  },
+  "verification": {
+    "stages": [
+      {
+        "id": "validation",
+        "status": "passed"
+      },
+      {
+        "id": "lint",
+        "status": "passed"
+      },
+      {
+        "id": "security",
+        "status": "passed"
+      },
+      {
+        "id": "nui",
+        "status": "skipped"
+      },
+      {
+        "id": "manifest",
+        "status": "passed"
+      }
+    ],
+    "counts": {
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    }
+  }
+}

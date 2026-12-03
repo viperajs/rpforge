@@ -1,0 +1,23 @@
+{
+  "note": "The narration, one entry per chapter. Every claim is checked against the code in README.md (Claims). Change a line here, then run scripts/vo.py to regenerate the voice-over and its timings.",
+  "chapters": [
+    { "id": "problem", "title": "The problem",
+      "text": "You run a FiveM server. You need a script, a job, a heist, a shop, and you can't write it. Or you bought one and it throws errors. Or it's ESX, and your server runs QBCore." },
+    { "id": "reveal", "title": "RP Forge",
+      "text": "This is RP Forge." },
+    { "id": "build", "title": "Describe it",
+      "text": "Describe what you want in plain words. It can plan it first, and the plan is free. Then it writes the whole resource: manifest, config, client, server, database, even the UI. For QBCore, ESX, Qbox or standalone." },
+    { "id": "screenshot", "title": "Screenshot to script",
+      "text": "Have a screenshot of a UI you like? Drop it in, and it builds one like it." },
+    { "id": "fix", "title": "Fix my script",
+      "text": "Script broken? Upload it, paste the console error, and get the fix back as a diff: what was wrong and what changed." },
+    { "id": "convert", "title": "Convert",
+      "text": "Need it on another framework? Convert it." },
+    { "id": "trust", "title": "Checked",
+      "text": "Every build is checked before you download it. If a build fails, you don't pay, and pack credits never expire." },
+    { "id": "checker", "title": "Free Script Checker",
+      "text": "Got a script from somewhere else? Run it through the free Script Checker first." },
+    { "id": "end", "title": "Start",
+      "text": "rpforge.co. Start with one free credit." }
+  ]
+}

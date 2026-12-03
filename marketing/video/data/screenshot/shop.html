@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8">
+<!-- The "screenshot of a UI you like" in the Screenshot to script chapter: an
+     in-game shop drawn for the video (after the layout of the repo's fixture
+     backend/tests/fixtures/screenshots/shop_ui.html), with no brand name and
+     its own drawn icons. scripts/make-screenshot.mjs renders it to
+     public/img/shop-screenshot.jpg. -->
+<style>
+body{margin:0;width:1600px;height:900px;background:radial-gradient(circle at 30% 20%,#2a3a4a,#0b1118 70%);font-family:Arial,Helvetica,sans-serif;display:flex;align-items:center;justify-content:center}
+.shop{width:1060px;height:620px;background:#f4f1ea;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.5);display:flex;overflow:hidden}
+.side{width:230px;background:#1f7a4d;color:#fff;padding:26px 22px;display:flex;flex-direction:column;gap:14px}
+.logo{height:64px;background:#ffd23f;border-radius:10px;display:flex;align-items:center;justify-content:center}
+.cat{padding:10px 12px;border-radius:8px;font-weight:bold;display:flex;align-items:center;gap:10px}.cat.on{background:rgba(255,255,255,.18)}
+.cat svg{width:20px;height:20px}
+.main{flex:1;padding:26px 28px;display:flex;flex-direction:column}
+h1{margin:0 0 4px;font-size:26px;color:#1d2b3a}.sub{color:#6b7280;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.item{background:#fff;border-radius:12px;padding:14px;border:2px solid #e5e1d6}
+.pic{height:86px;border-radius:8px;background:#ffe9a8;display:flex;align-items:center;justify-content:center}
+.pic svg{width:60px;height:60px}
+.name{font-weight:bold;margin-top:10px;color:#1d2b3a}.price{color:#1f7a4d;font-weight:900;font-size:20px;margin-top:4px}
+.add{margin-top:10px;width:100%;padding:8px;border:0;border-radius:8px;background:#1f7a4d;color:#fff;font-weight:bold}
+.cart{width:260px;background:#fffdf7;border-left:2px solid #e5e1d6;padding:24px 20px;display:flex;flex-direction:column}
+.cart h2{margin:0 0 12px;font-size:20px;color:#1d2b3a}.line{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed #d6d0c0;color:#374151}
+.total{display:flex;justify-content:space-between;font-weight:900;font-size:20px;margin:16px 0;color:#1d2b3a}
+.pay{display:flex;gap:8px;margin-bottom:12px}.pay div{flex:1;text-align:center;padding:9px;border-radius:8px;border:2px solid #1f7a4d;font-weight:bold;color:#1f7a4d}.pay .on{background:#1f7a4d;color:#fff}
+.buy{padding:14px;border:0;border-radius:10px;background:#ffd23f;color:#1d2b3a;font-weight:900;font-size:18px}
+</style></head><body>
+<div class="shop">
+ <div class="side">
+  <div class="logo"><svg width="46" height="40" viewBox="0 0 46 40" fill="none" stroke="#1f7a4d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7l5 22h22l5-16H13"/><circle cx="18" cy="34" r="3" fill="#1f7a4d"/><circle cx="34" cy="34" r="3" fill="#1f7a4d"/></svg></div>
+  <div class="cat on"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2"><path d="M3 9h14M5 9l1 8h8l1-8M7 9V6a3 3 0 0 1 6 0v3"/></svg>Food</div>
+  <div class="cat"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2"><path d="M6 3h8l-1 15H7L6 3zM6 7h8"/></svg>Drinks</div>
+  <div class="cat"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2"><path d="M4 16l7-7M12 3a4 4 0 0 0 5 5l-3 3-5-5 3-3z"/></svg>Tools</div>
+  <div class="cat"><svg viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2"><rect x="6" y="2" width="8" height="16" rx="2"/><path d="M9 15h2"/></svg>Electronics</div>
+ </div>
+ <div class="main"><h1>Food</h1><div class="sub">Pick what you need, pay at the till.</div><div class="grid">
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><path d="M8 34 L30 14 L52 34 Z" fill="#f2c27b"/><rect x="8" y="34" width="44" height="6" fill="#7cc36a"/><rect x="8" y="40" width="44" height="5" fill="#e5533d"/><rect x="8" y="45" width="44" height="7" rx="2" fill="#f2c27b"/></svg></div><div class="name">Sandwich</div><div class="price">$5</div><button class="add">Add to cart</button></div>
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><circle cx="30" cy="31" r="21" fill="#d08a4a"/><circle cx="30" cy="31" r="17" fill="#f06ba8"/><circle cx="30" cy="31" r="7" fill="#ffe9a8"/><path d="M20 22l3 2M37 21l2 3M41 35l3 1M18 38l3-1M28 45l1 3" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg></div><div class="name">Donut</div><div class="price">$3</div><button class="add">Add to cart</button></div>
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><rect x="10" y="18" width="40" height="24" rx="12" fill="#e8c48a" transform="rotate(-20 30 30)"/><path d="M14 36 Q30 26 46 24" stroke="#c9974f" stroke-width="2.5" fill="none"/><circle cx="44" cy="20" r="5" fill="#7cc36a"/></svg></div><div class="name">Burrito</div><div class="price">$7</div><button class="add">Add to cart</button></div>
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><rect x="14" y="12" width="32" height="38" rx="3" fill="#6b3a1f"/><path d="M14 25h32M14 37h32M30 12v38" stroke="#4a2612" stroke-width="2.5"/><path d="M14 12h32v10L14 30z" fill="#d23b3b"/></svg></div><div class="name">Chocolate</div><div class="price">$2</div><button class="add">Add to cart</button></div>
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><path d="M8 30 h44 a22 18 0 0 1 -44 0z" fill="#f5f5f5" stroke="#d9d4c7" stroke-width="2"/><circle cx="20" cy="27" r="7" fill="#7cc36a"/><circle cx="31" cy="24" r="8" fill="#5aa84a"/><circle cx="42" cy="27" r="6" fill="#7cc36a"/><circle cx="26" cy="28" r="3" fill="#e5533d"/><circle cx="37" cy="29" r="3" fill="#e5533d"/></svg></div><div class="name">Salad</div><div class="price">$6</div><button class="add">Add to cart</button></div>
+  <div class="item"><div class="pic"><svg viewBox="0 0 60 60"><path d="M30 18 C 18 10 8 22 12 36 C 15 48 24 52 30 48 C 36 52 45 48 48 36 C 52 22 42 10 30 18 Z" fill="#e23b3b"/><path d="M30 18 C 30 12 32 8 35 6" stroke="#6b3a1f" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M32 12 C 38 6 44 8 45 10 C 40 14 35 14 32 12 Z" fill="#5aa84a"/></svg></div><div class="name">Apple</div><div class="price">$1</div><button class="add">Add to cart</button></div>
+ </div></div>
+ <div class="cart"><h2>Cart</h2><div class="line"><span>2× Sandwich</span><span>$10</span></div><div class="line"><span>1× Donut</span><span>$3</span></div><div class="line"><span>1× Apple</span><span>$1</span></div>
+ <div style="flex:1"></div><div class="total"><span>Total</span><span>$14</span></div><div class="pay"><div class="on">Cash</div><div>Bank</div></div><button class="buy">BUY NOW</button></div>
+</div>
+</body></html>

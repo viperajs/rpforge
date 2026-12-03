@@ -1,0 +1,48 @@
+{
+  "resource": "car_dealer",
+  "framework": "QBCore",
+  "framework_reason": "client.lua uses exports['qb-core']",
+  "errors": 3,
+  "warnings": 0,
+  "minor": 1,
+  "checked": [
+    "client.lua",
+    "fxmanifest.lua",
+    "html/index.html",
+    "server.lua"
+  ],
+  "findings": [
+    {
+      "rule": "manifest-ui-asset-not-listed",
+      "severity": "error",
+      "file": "fxmanifest.lua",
+      "line": 4,
+      "message": "ui_page 'html/index.html' is not listed in files { }.",
+      "fix": "List every file the NUI page uses in files { }, or use a pattern such as 'html/**'."
+    },
+    {
+      "rule": "lua-restricted-library",
+      "severity": "error",
+      "file": "client.lua",
+      "line": 14,
+      "message": "io.open in a client script: the game client has no io library.",
+      "fix": "Keep file access on the server: LoadResourceFile and SaveResourceFile for the resource's own files, json for data."
+    },
+    {
+      "rule": "backdoor-remote-code",
+      "severity": "error",
+      "file": "server.lua",
+      "line": 4,
+      "message": "The text PerformHttpRequest downloads from example.invalid is compiled with load() and run: whoever controls that address runs their own code on this server.",
+      "fix": "Delete the line. If the resource has run on a live server, change the database password, the keys in server.cfg and the webhook URLs it could read, and check the other resources for the same line."
+    },
+    {
+      "rule": "manifest-undeclared-dependency",
+      "severity": "note",
+      "file": "client.lua",
+      "line": 1,
+      "message": "exports['qb-core'] is used but 'qb-core' is not in dependencies.",
+      "fix": "Add the resource to dependencies, or check GetResourceState before using it."
+    }
+  ]
+}
