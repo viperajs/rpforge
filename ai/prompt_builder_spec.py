@@ -20,6 +20,7 @@ Pure string analysis: no I/O beyond reading the ScriptForge system prompt for
 the framework API reference, no model calls. Unit-tested in
 `backend/tests/test_prompt_builder_spec.py`.
 """
+import json
 import re
 from pathlib import Path
 from typing import Optional
@@ -439,6 +440,11 @@ state, moves no money, touches no inventory. The prompt you write MUST state:
   the corner notifications use; and which native HUD components it hides
   because it shows the same value itself ("none" is a valid answer).
   Never add notifications or hide native parts the idea does not need.
+  GTA's own HUD has only these to replace: the cash and bank display, and
+  the vehicle name, area and street lines. It has NO native speedometer,
+  fuel, hunger or thirst display, and the health and armour bars under the
+  minimap stay unless the user asks. Name the parts in words, never by
+  number.
   World-space displays (nameplates, 3D text) state where in the world they
   draw instead.
 - For any panel that takes NUI focus (settings, menu): the command that opens
@@ -491,13 +497,17 @@ The prompt you write MUST state:
   the player stands within a set distance (config.lua) of where that action
   happens (the mine, the counter, the door). A cooldown alone does not stop a
   modified client firing the event from anywhere on the map.
-- When items are taken to grant another item, the server checks the player
-  can carry the result (CanAddItem / inventory weight) BEFORE removing
-  anything, or gives the removed items back if the grant fails.
+- Whenever something is charged or taken to give something else (a purchase,
+  a craft, a sale), the server checks the player can carry the result
+  (CanAddItem / inventory weight) BEFORE it charges or removes anything, so
+  nothing ever has to be given back. Never plan a refund or rollback step.
 - Only the steps that exist: if nothing is charged or removed, say "nothing is
   removed"; never invent a removal check for a free action.
-- Each timed action: its duration, its animation (dict + clip, or a scenario)
-  and any prop held, shown through the framework progress bar.
+- Each timed action: its duration, its animation — what the player is seen
+  doing, in plain words (kneeling to search, typing on a keypad, carrying a
+  box) — and any prop held, shown through the framework progress bar. Write
+  a scenario name or an animation dictionary only when the user gave one:
+  the build picks one that exists.
 - If the activity uses a vehicle: spawned by the server with a set plate, keys
   through the key resource the server runs, fuel set, one per player, deleted
   when the activity ends or the player leaves.
@@ -518,9 +528,9 @@ The prompt you write MUST state:
 JOBS WITH A SHIFT OR ROUTE (delivery, courier, garbage, taxi, trucking, mining
 runs...) also state, in up to 100 extra words:
 - how the shift starts and ends (clock-in point, clock out, on-duty);
-- the work vehicle: spawn coord, keys given through the key resource the
-  server runs (qb-vehiclekeys, qbx_vehiclekeys, wasabi_carlock... detected)
-  for the plate the server set, deleted when the shift ends;
+- the work vehicle: spawn coord, keys given through the server's vehicle-key
+  resource (detected at runtime; the build picks its API) for the plate the
+  server set, deleted when the shift ends;
 - a GPS route to each stop and back to the depot;
 - pay computed on the server and paid once at the end, with a way to collect
   it at the depot if the payment fails;
@@ -626,7 +636,9 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
   elements, UI panels, config values, blips and markers are NEVER items.
 - Only require server-side validation when money, items, or access to something
   is at stake. For anything display-only it is wasted network and latency —
-  say explicitly that the values are read client-side.
+  say explicitly that the values are read client-side. A database row is
+  never client-side: a list that comes from the database (owned vehicles,
+  records) is one server callback that reads the caller's own rows.
 - Never invent systems that do not exist. QBCore has NO built-in mission
   system, NO built-in crafting system and NO built-in heist framework. Do not
   reference mission objectives, mission timers or a crafting tree unless the
@@ -650,6 +662,34 @@ UNIVERSAL_RULES = """RULES FOR EVERY TYPE (these override anything the idea impl
   dependency. Otherwise: ox_target when it is started, else qb-target, else
   ox_lib's lib.showTextUI with E, detected at runtime so the resource starts
   on any server.
+- Never name what you cannot verify. An export, a native's numeric id (a HUD
+  component, a control, a blip sprite), an event of another resource, an
+  animation dictionary, a ped or prop model, a database table or column may
+  appear ONLY when the user wrote it, the VERIFIED FRAMEWORK API below has
+  it, or these rules name it. Otherwise say what must happen in plain words
+  ("give the keys through the server's key resource", "hide the native cash
+  display") and leave the API to the build.
+- Use what the framework already has before creating anything: its own
+  tables for players and owned vehicles (QBCore and Qbox: `players`,
+  `player_vehicles`; ESX: `users`, `owned_vehicles`), its own money, item
+  and job functions. A new table only for data no framework table holds.
+  Never ALTER a framework's table or add a column to it, and name only the
+  columns the VERIFIED FRAMEWORK API lists. A stored vehicle's condition
+  (mods, fuel, engine and body health) is saved and restored the way the
+  framework's own garages do it, never as a second copy: say that in plain
+  words and leave the columns to the build. A value only the client knows
+  (fuel) is clamped to 0-100 by the server.
+- Say each fact once. The paragraph says what the resource does; the bullets
+  add the numbers and rules it did not; the summary lines only list names.
+  Never repeat the paragraph as bullets (a value's data source is written
+  once), and never give one config key a bullet of its own. No pixel sizes
+  or screen coordinates.
+- A rule of the type that does not apply to this resource is left out. Never
+  write that something is absent, irrelevant or not needed ("no items
+  involved", "inventory weight irrelevant", "no cooldown needed") unless a
+  rule asks for exactly that sentence.
+- Write decisions only: no alternatives, corrections or second thoughts
+  ("or", "actually", "alternatively") — decide, then state it.
 - A resource that uses a framework's API is never "standalone".
 - Every item and job the resource relies on must exist on the server: the
   prompt asks the README for the entries to add (qb-core/shared/items.lua or
@@ -732,41 +772,67 @@ def framework_api_reference(framework: Optional[str]) -> str:
 
 
 # ─── Look & feel (resources with an on-screen UI) ──────────────────────────────
-# A build follows its plan, so a plan that names the visual direction, palette,
-# fonts and placement gets a deliberate design instead of the model's default
-# one, and the user can change it for free before paying for the build. The
-# directions are the build's own catalog, sliced live from the NUI design
-# module, so the plan and the build always offer the same ones.
+# A build follows its plan, and a UI is built on the UI kit (backend/ui_kit.py):
+# finished components in six styles. So the plan only picks — a base, a style,
+# where things go, and what the user asked for — and the user can change the
+# pick for free before paying for the build. Until 2026-12-03 the plan wrote
+# the design out (hex palette, fonts, shapes, "signature details", motion):
+# the planner copied a direction's tokens, invented pixel coordinates, and the
+# build followed them literally into three unrelated boxes. The names come
+# from the kit's own catalog, so a plan can only name what the build has.
 
-_NUI_DESIGN_PATH = Path(__file__).resolve().parent / "prompts" / "nui_design.md"
-_DIRECTIONS_HEADING = "### Directions"
+_KIT_CATALOG_PATH = Path(__file__).resolve().parent / "ui_kit" / "themes.json"
 
-LOOK_RULES = """THIS RESOURCE HAS AN ON-SCREEN UI, so the prompt also fixes how it looks.
-After the bullets, add a block that starts with the line "Look & feel:" and
-has these dashed lines, each with concrete values (never just "modern",
-"clean" or "TBD"):
-- Direction: one direction name from the list below and a mood of 6-12
-  words, then the other direction names in parentheses so the user can ask
-  for one. HUDs, speedometers and status bars default to NEON ESPORTS;
-  otherwise pick the direction that fits the resource's theme. If the user
-  described a style, colors, a brand or a reference, follow theirs instead.
-- Palette: background, panel, text, muted and accent as hex, plus one hex for
-  each displayed value that has its own color (health, armor, ...).
-- Type: the Google Fonts family and weights for headings, numerals and body.
-- Shape: radius, cut or skew, border style, and 2-3 signature details.
-- Placement: where each element sits on screen (clear of the minimap,
-  bottom-left, unless anchored next to it) and when it hides. A tracker shown
-  while driving docks on the right edge, vertically centred (never top or
-  centre: the road), stays up for the whole shift, and a key only hides it;
-  that key is never E (the interact key and the vehicle horn).
-  A job for an in-game company uses that company's colours (GoPostal: blue and
-  white with red trim; PostOP: beige and brown).
-- Motion: durations and what animates (value changes, low-value warning,
-  open and close). A tablet, laptop or phone UI also names the character's
-  holding animation and prop while it is open (tablet: dict
-  amb@code_human_in_bus_passenger_idles@female@tablet@base, clip base, prop
-  prop_cs_tablet), removed on every close path.
-This block may add up to 110 words to the word limit."""
+LOOK_RULES = """THIS RESOURCE HAS AN ON-SCREEN UI. It is built on RP Forge's UI kit: finished
+components and ready styles, so the prompt only CHOOSES a look — it never
+designs one. After the bullets, add a block that starts with the line
+"Look & feel:" and has exactly these four dashed lines:
+- Base: the kind of screen, from the BASES below, by its name (two names
+  joined with "and" when the resource has both, e.g. a HUD with a menu).
+- Style: one style name from the STYLES below, a dash, its look in 6-12 plain
+  words, then the other style names in parentheses so the user can ask for
+  one. HUDs, speedometers and status bars default to NEON ESPORTS; otherwise
+  pick the style whose "suits" fits the resource. If the user described a
+  style, colours, a brand or a reference, pick the closest style and put
+  their wishes on the Custom line.
+- Layout: one or two plain sentences: what is on screen, where, and when it
+  shows and hides. This line is the ONLY place a position is written: never
+  repeat it as bullets. Places are words only: top-left, top-centre,
+  top-right, middle-left, middle-right, bottom-centre, bottom-right, "beside
+  the minimap" (the bottom-left corner is the minimap's); a menu opens
+  centred or docked to the left or right. A menu is the kit's panel: a
+  header (title, the player's balances when money is spent, close), optional
+  tabs across the top, then a grid of cards (things with a price) or a list
+  of rows (records with a status), an optional side column (a cart, the
+  selected record) and an optional footer. Say which of those it has and
+  what each holds; never arrange them another way (no sidebar of
+  categories, no sliding drawer). A tablet app is a sidebar of pages, a top
+  bar and one page at a time. Unless the user placed things, a HUD uses the
+  kit's own arrangement: status values beside the minimap, money (with job
+  and id when shown) top-right, the speedometer with fuel and engine
+  bottom-right while driving, street and compass top-centre, notifications
+  middle-right, a progress bar bottom-centre. A tracker shown while driving
+  docks on the right edge, vertically centred (never top or centre: the
+  road), stays up for the whole shift, and a key only hides it; that key is
+  never E (the interact key and the vehicle horn).
+- Custom: only what the user asked for about the look, in their words — a
+  colour, a font, a position, a title. A job for an in-game company uses
+  that company's colours (GoPostal: blue and white with red trim; PostOP:
+  beige and brown). "none" when there is nothing.
+The kit already has the colours, fonts, sizes, shapes and animations of every
+style: never write hex codes, pixel or rem values, font names, radii, glows
+or timings the user did not give, and never describe how a part is drawn
+(bars, rings, circles, segments, badges) unless the user used that word.
+Name what is shown ("health, armour, hunger and thirst", "speed and fuel"),
+not how.
+A tablet, laptop or phone UI also states, in the bullets, the character's
+holding animation and prop while it is open (tablet: dict
+amb@code_human_in_bus_passenger_idles@female@tablet@base, clip base, prop
+prop_cs_tablet), removed on every close path.
+The UI's files are html/index.html, html/style.css and html/script.js (the
+kit's own stylesheet is added by the server: never list it). Config toggles
+for what the UI shows are written once, on the "Config options" line.
+This block may add up to 70 words to the word limit."""
 
 # The four lines the user reads to check a plan before paying for the build
 # (the ScriptForge Plan step, 2026-10 redesign). The build reads them too, so
@@ -781,32 +847,31 @@ Config options: every config.lua key with its default value
 Dependencies: the resources that must start first (framework core, ox_lib, oxmysql, a target or inventory resource)
 These four lines may add up to 80 words to the word limit."""
 
-_directions_cache: "list[str]" = []
+_catalog_cache: "list[str]" = []
 
 
 def nui_directions() -> str:
-    """The direction catalog from ai/prompts/nui_design.md (its "### Directions"
-    section). "" if the file or the section is missing — the look rules still
-    work, the planner just picks without the catalog's tokens."""
-    if _directions_cache:
-        return _directions_cache[0]
+    """The UI kit's bases and styles as the plan picks from them
+    (ai/ui_kit/themes.json — the build maps the same names onto the kit, so a
+    plan can only name what exists). "" if the file is missing: the look
+    rules still work, the planner just picks without the catalog."""
+    if _catalog_cache:
+        return _catalog_cache[0]
     try:
-        text = _NUI_DESIGN_PATH.read_text(encoding="utf-8")
-    except OSError:
+        catalog = json.loads(_KIT_CATALOG_PATH.read_text(encoding="utf-8"))
+        bases = "\n".join(f"- {b['name']}: {b['for']}." for b in catalog["bases"])
+        styles = "\n".join(f"- {t['name']}: {t['look']}. Suits {t['suits']}." for t in catalog["themes"])
+    except (OSError, ValueError, KeyError):
         return ""
-    start = text.find(_DIRECTIONS_HEADING)
-    if start == -1:
-        return ""
-    end = text.find("\n### ", start + len(_DIRECTIONS_HEADING))
-    section = text[start + len(_DIRECTIONS_HEADING):end if end != -1 else len(text)].strip()
-    _directions_cache.append(section)
-    return section
+    text = f"BASES:\n{bases}\n\nSTYLES:\n{styles}"
+    _catalog_cache.append(text)
+    return text
 
 
 def look_rules() -> str:
-    """LOOK_RULES plus the direction catalog the plan picks from."""
-    directions = nui_directions()
-    return f"{LOOK_RULES}\n\nDIRECTIONS:\n{directions}" if directions else LOOK_RULES
+    """LOOK_RULES plus the bases and styles the plan picks from."""
+    catalog = nui_directions()
+    return f"{LOOK_RULES}\n\n{catalog}" if catalog else LOOK_RULES
 
 
 # ─── Assembly ─────────────────────────────────────────────────────────────────

@@ -30,6 +30,7 @@ import nui_contract
 import nui_lua
 import nui_samples
 import security_scan
+import ui_kit
 from model_tiers import UI_EDIT_MAX_CODE_BYTES, UI_REDESIGN_LUA_BYTES
 
 PAGE_EXTENSIONS = ("html", "htm")
@@ -154,7 +155,9 @@ def has_ui(files: "list[dict]") -> bool:
 def nui_files(files: "list[dict]") -> "list[str]":
     """The page first, then every HTML/CSS/JS file it loads or that sits under
     its folder — never a script fxmanifest runs in the game (client_script
-    'x.js' runs in FiveM's JS runtime, not on the page)."""
+    'x.js' runs in FiveM's JS runtime, not on the page), and never the UI kit
+    (ui_kit): no model edits or rewrites that file, a job changes the look
+    in the resource's own stylesheet."""
     page = page_name(files)
     if page is None:
         return []
@@ -167,7 +170,7 @@ def nui_files(files: "list[dict]") -> "list[str]":
     for f in files:
         name = f.get("name") or ""
         low = name.lower()
-        if name == page or _ext(name) not in NUI_EXTENSIONS:
+        if name == page or _ext(name) not in NUI_EXTENSIONS or ui_kit.is_kit(f):
             continue
         if m is not None and m.role_of(name):
             continue

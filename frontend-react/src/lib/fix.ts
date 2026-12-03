@@ -24,6 +24,8 @@ const CODE_EXTENSIONS = new Set(['lua', 'js', 'html', 'htm', 'css', 'json']);
 const IGNORED_DIRS = new Set(['node_modules', '.git', '__macosx', 'stream']);
 const MINIFIED_LINE_CHARS = 3000;
 const MINIFIABLE = new Set(['js', 'css', 'json']);
+/** How RP Forge's own stylesheet opens (backend `ui_kit.MARKER`). */
+export const UI_KIT_MARKER = '/* RP Forge UI kit';
 const SKIP_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
 const MANIFEST_NAMES = new Set(['fxmanifest.lua', '__resource.lua']);
 
@@ -89,12 +91,20 @@ export function isMinified(name: string, content?: string): boolean {
   return false;
 }
 
+/** The UI kit of a resource RP Forge built: kit.css opening with the kit's
+ *  marker. The same file in every such resource and never where a bug is, so
+ *  it stays in the zip (backend `fix_input.is_ui_kit`). */
+export function isUiKit(name: string, content?: string): boolean {
+  if (baseName(name).toLowerCase() !== 'kit.css' || !content) return false;
+  return content.replace(/^[\uFEFF \t\r\n]+/, '').startsWith(UI_KIT_MARKER);
+}
+
 /** 'code' is sent to the model; 'other' stays in the zip untouched. */
 export function classifyPath(name: string, content?: string): 'code' | 'other' {
   const dirs = name.split('/').slice(0, -1);
   if (dirs.some((d) => IGNORED_DIRS.has(d.toLowerCase()))) return 'other';
   if (!CODE_EXTENSIONS.has(extension(name))) return 'other';
-  return isMinified(name, content) ? 'other' : 'code';
+  return isMinified(name, content) || isUiKit(name, content) ? 'other' : 'code';
 }
 
 /** Text saved as UTF-16: a UTF-16 BOM, or Latin text with a NUL in every
@@ -305,15 +315,18 @@ export function parsePastedFiles(text: string, errorText = '', maxCodeBytes: num
   if (files.some((f) => f.content.replace(/^﻿/, '').startsWith('FXAP'))) {
     throw new FixInputError(ESCROW_MESSAGE, 'escrow');
   }
-  for (const f of files) {
+  // A whole resource pasted with RP Forge's own stylesheet: left out, not refused.
+  const kits = files.filter((f) => isUiKit(f.name, f.content)).map((f) => f.name);
+  const code = files.filter((f) => !isUiKit(f.name, f.content));
+  for (const f of code) {
     if (!isSafePath(f.name) || classifyPath(f.name, f.content) !== 'code') {
       throw new FixInputError(`${f.name} can't be sent to Fix — only .lua, .js, .html, .css and .json files.`,
         'not_code');
     }
   }
-  if (!files.length) throw new FixInputError('Paste the code first.', 'no_files');
-  const codeBytes = checkSize(files, maxCodeBytes);
-  return { kind: 'paste', label: 'Pasted code', files: sortFiles(files), otherFiles: [], codeBytes,
+  if (!code.length) throw new FixInputError('Paste the code first.', 'no_files');
+  const codeBytes = checkSize(code, maxCodeBytes);
+  return { kind: 'paste', label: 'Pasted code', files: sortFiles(code), otherFiles: kits.filter(isSafePath), codeBytes,
     rootPrefix: '', zip: null };
 }
 

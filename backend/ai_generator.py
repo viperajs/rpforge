@@ -19,7 +19,7 @@ import logging
 import re
 import httpx
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import NamedTuple, Optional, Sequence
 from dotenv import load_dotenv
 
 from bg_translate import to_english
@@ -38,6 +38,7 @@ import handling_meta
 import handling_tune
 import nui_preview
 import security_scan
+import ui_kit
 import verify_pipeline
 from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
@@ -377,6 +378,20 @@ _generation_nui = ContextVar("scriptforge_generation_nui", default=False)
 # Did the user attach screenshots (Screenshot → script)? Adds SCREENSHOT_RULE.
 _generation_images = ContextVar("scriptforge_generation_images", default=False)
 
+
+class KitUse(NamedTuple):
+    """A generation whose UI is built on the UI kit (ui_kit): the bases its
+    prompt documents, and for an update the kit file the resource already has
+    (given back as it is: its owner may have edited it)."""
+    bases: "tuple[str, ...]"
+    existing: Optional[dict] = None
+
+
+# The UI kit this generation builds on, None for a UI without one (a
+# screenshot rebuild, a resource from before the kit) — then the build gets
+# the older design module, rules without a stylesheet.
+_generation_kit: "ContextVar[Optional[KitUse]]" = ContextVar("scriptforge_generation_kit", default=None)
+
 # Screenshot → script (2026-10-08): the build's extra system block when the
 # user attached screenshots — after the cached blocks, so they stay cached.
 SCREENSHOT_RULE = ("The user attached a screenshot of a UI. Rebuild its layout, structure, colors and flow as "
@@ -625,17 +640,19 @@ def failed_validation(errors: "list[str]") -> str:
 
 
 @contextmanager
-def _prompt_profile(framework: str, nui: bool, images: bool = False):
+def _prompt_profile(framework: str, nui: bool, images: bool = False, kit: Optional[KitUse] = None):
     """Select the focused system prompt for every model call made inside: the
-    framework's profile, plus the NUI design module when `nui` and the
-    screenshot rule when `images`. Correction calls of the same generation
-    therefore see the same prompt."""
+    framework's profile, plus the UI block when `nui` — the UI kit's when
+    `kit`, else the design module — and the screenshot rule when `images`.
+    Correction calls of the same generation therefore see the same prompt."""
     fw_token = _generation_framework.set(framework)
     nui_token = _generation_nui.set(bool(nui))
     img_token = _generation_images.set(bool(images))
+    kit_token = _generation_kit.set(kit if nui else None)
     try:
         yield
     finally:
+        _reset_in_own_context(_generation_kit, kit_token)
         _reset_in_own_context(_generation_images, img_token)
         _reset_in_own_context(_generation_nui, nui_token)
         _reset_in_own_context(_generation_framework, fw_token)
@@ -691,6 +708,31 @@ def wants_nui_design(text: str, files: "Optional[list[dict]]" = None) -> bool:
     return any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or [])
 
 
+def kit_use(text: str, files: "Optional[list[dict]]" = None, images: bool = False) -> Optional[KitUse]:
+    """The UI kit a build with an on-screen UI starts from, None when it gets
+    the design module instead: a screenshot rebuild (it recreates another
+    UI's look), or an update of a resource whose page was built before the kit
+    (an update re-emits every file; moving its UI onto the kit would restyle
+    what the user did not ask to change)."""
+    if images:
+        return None
+    existing = ui_kit.find(files)
+    if existing is not None:
+        asked = ui_kit.bases_for(text, default=())
+        used = ui_kit.bases_in(files)
+        return KitUse(tuple(b for b in ui_kit.BASES if b in asked or b in used), existing)
+    if any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or []):
+        return None
+    return KitUse(ui_kit.bases_for(text))
+
+
+def _with_kit(files: "list[dict]") -> "list[dict]":
+    """A generation's parsed files with the UI kit its page links (ui_kit.attach)
+    — the model never writes that file. Unchanged outside a kit build."""
+    kit = _generation_kit.get()
+    return ui_kit.attach(files, kit.existing) if kit is not None else files
+
+
 def _load_system_prompt() -> list[dict]:
     framework = _generation_framework.get()
     if framework is not None:
@@ -700,14 +742,16 @@ def _load_system_prompt() -> list[dict]:
         # A second block with its own breakpoint: the common prompt above stays
         # a shared cache entry for UI and non-UI builds of the same framework.
         if _generation_nui.get():
-            blocks.append({"type": "text", "text": nui_design_prompt(),
+            kit = _generation_kit.get()
+            blocks.append({"type": "text", "text": ui_kit.build_prompt(kit.bases) if kit else nui_design_prompt(),
                            "cache_control": {"type": "ephemeral"}})
         # After the last breakpoint: a build with screenshots still reads the
         # cached blocks above.
         if _generation_images.get():
             blocks.append({"type": "text", "text": SCREENSHOT_RULE})
-        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s images=%s bytes=%s",
-                    framework, _generation_nui.get(), _generation_images.get(),
+        logger.info("scriptforge.prompt mode=focused framework=%s nui=%s kit=%s images=%s bytes=%s",
+                    framework, _generation_nui.get(), ",".join(_generation_kit.get().bases) if _generation_kit.get() else "-",
+                    _generation_images.get(),
                     sum(len(b["text"].encode("utf-8")) for b in blocks))
         return blocks
     global _system_blocks
@@ -986,7 +1030,9 @@ def _build_user_prompt(description: str, framework: str, features: str) -> tuple
     # Bulgarian in, English out: preprocess hands back the English rendering of
     # a Cyrillic description (values preserved verbatim), and that is what the
     # system prompt sees. Generated code and comments stay English either way.
-    description = pre["description"]
+    # A plan's Style line reaches the build as the style's name alone: the
+    # words after it describe the theme to the user and are not work to do.
+    description = ui_kit.plan_for_build(pre["description"])
 
     integrations: list[str] = []
     flags: list[str] = []
@@ -1585,6 +1631,7 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
+    files = _with_kit(files)
     names = screenshot_names(raw) if screenshot else []
     if screenshot:
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
@@ -1624,6 +1671,7 @@ async def _complete_validated(
             retry_raw, retry_truncated, retry_usage = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
             retry_files, retry_installation = parse_script_output(retry_raw)
+            retry_files = _with_kit(retry_files)
             retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
                                                  framework=framework, description=description,
                                                  external_files=external_files)
@@ -1779,7 +1827,8 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
 async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
-    with _prompt_profile(resolved_framework, wants_nui_design(f"{description}\n{features}")):
+    text = f"{description}\n{features}"
+    with _prompt_profile(resolved_framework, wants_nui_design(text), kit=kit_use(text)):
         messages = [{"role": "user", "content": user}]
         raw, truncated, usage = await _claude_complete(messages, model=model)
         return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
@@ -1792,7 +1841,8 @@ def _build_budget(model: str) -> _BuildBudget:
 
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
-                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False, core: bool = False):
+                         plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False, core: bool = False,
+                         kit: Optional[KitUse] = None):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -1800,7 +1850,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
     the build's cost cap pays for it (_stream_continued), before the commit
     point: everything the client reads until then is still a first draft.
     `core`: a core first version — what it left for later is in the result."""
-    with _prompt_profile(resolved_framework, nui, images):
+    with _prompt_profile(resolved_framework, nui, images, kit):
         budget = _build_budget(model)
         raw, truncated, usage = "", False, {}
         async for kind, payload in _stream_continued(messages, budget):
@@ -1855,7 +1905,8 @@ async def stream_generate_script(description: str, framework: str, features: str
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images), own_words=own_words,
-                                      plan_edits=plan_edits, core=core):
+                                      plan_edits=plan_edits, core=core,
+                                      kit=kit_use(f"{description}\n{features}", images=bool(images))):
         yield event
 
 
@@ -1879,9 +1930,11 @@ def _is_auto_readme(f: dict) -> bool:
 
 def _edit_context_files(files: "list[dict]") -> "list[dict]":
     """The files an edit sends back to the model: everything except the README
-    RP Forge generated itself (rebuilt after validation from the new files). A
-    README the model or the user wrote is part of the resource and is kept."""
-    return [f for f in files if not _is_auto_readme(f)]
+    RP Forge generated itself (rebuilt after validation from the new files) and
+    the UI kit (ui_kit: never read or written by a model, given back as it
+    is). A README the model or the user wrote is part of the resource and is
+    kept."""
+    return [f for f in ui_kit.without(files) if not _is_auto_readme(f)]
 
 
 def resource_blocks(files: "list[dict]") -> str:
@@ -1925,7 +1978,8 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     nui = bool(images) or wants_nui_design(plan, files)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
-                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True):
+                                      own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True,
+                                      kit=kit_use(plan, files, bool(images))):
         yield event
 
 
@@ -1993,6 +2047,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
     else:
         opening, resolved_framework = _build_user_prompt(description, framework, "")
     nui = bool(images) or wants_nui_design(description, files)
+    kit = kit_use(description, files, bool(images))
     lead = _content_blocks(_with_images(opening, images, SCREENSHOT_TURN_NOTE))
     part_ceiling = staged_part_max_tokens(tier)
     # Every step at one effort, so they share the prompt cache; low where the
@@ -2003,7 +2058,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
     def room_for(fresh: int, cached: int, ceiling: int) -> int:
         return min(ceiling, affordable_output_tokens(model, budget.room_usd, fresh + CONTINUE_PROMPT_TOKENS, cached))
 
-    with _prompt_profile(resolved_framework, nui, bool(images)):
+    with _prompt_profile(resolved_framework, nui, bool(images), kit):
         # Step 1: the manifest, the config, CONTRACT and PARTS.
         messages = [{"role": "user", "content": lead + [_text_block(build_parts.frame_instructions(
             total_lines, build_parts.file_lines_for(part_ceiling)))]}]
@@ -2031,7 +2086,9 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
             raise UnusableOutputError("the model did not return a usable resource (missing fxmanifest.lua "
                                       "or fewer than two non-empty files)", usage=dict(budget.usage), model=model)
         roles_of = security_scan.Manifest(manifest["content"])
-        declared = manifest_references(manifest["content"])
+        # The UI kit is the server's file: never a part for the model to write.
+        declared = [name for name in manifest_references(manifest["content"])
+                    if kit is None or name.rsplit("/", 1)[-1].lower() != ui_kit.KIT_NAME]
         parts = build_parts.plan_parts(declared, build_parts.parse_parts(notes.get(build_parts.PARTS_NAME, "")),
                                        [f["name"] for f in done],
                                        {name: roles_of.role_of(name) or "" for name in declared})
@@ -2159,7 +2216,20 @@ def _convert_blocks(code: str) -> "list[tuple[str, str]]":
 def _detect_convert_files(code: str) -> "list[dict]":
     """Parse a paste in ScriptForge's '=== filename ===' delimited format.
     Returns [] when the input has fewer than _MULTI_FILE_MIN_BLOCKS blocks —
-    that's single-file conversion, handled by the legacy code path unchanged."""
+    that's single-file conversion, handled by the legacy code path unchanged.
+    The UI kit of a resource RP Forge built is left out (_convert_input)."""
+    return _convert_input(code)[0]
+
+
+def _convert_input(code: str) -> "tuple[list[dict], Optional[dict]]":
+    """(the files a whole-resource conversion sends the model, the resource's
+    UI kit file or None). The kit is no framework code: it is not sent, not
+    expected back, and the converted resource gets it as it came."""
+    files = _convert_files(code)
+    return ui_kit.without(files), ui_kit.find(files)
+
+
+def _convert_files(code: str) -> "list[dict]":
     blocks = _convert_blocks(code)
     if len(blocks) < _MULTI_FILE_MIN_BLOCKS:
         return []
@@ -2235,7 +2305,18 @@ Files:
 _FX_VERSION_RE = re.compile(r"^[ \t]*fx_version\b", re.MULTILINE)
 
 
-def _source_external_files(files_in: "list[dict]") -> "tuple[str, ...]":
+@contextmanager
+def _kit_scope(kit: Optional[dict]):
+    """Inside, a parsed answer whose page links the UI kit gets `kit` back
+    (_with_kit): a conversion of a resource that came with one."""
+    token = _generation_kit.set(KitUse((), kit) if kit is not None else None)
+    try:
+        yield
+    finally:
+        _reset_in_own_context(_generation_kit, token)
+
+
+def _source_external_files(files_in: "list[dict]", kit: Optional[dict] = None) -> "tuple[str, ...]":
     """Paths the source's own fxmanifest.lua declares that the input does not
     carry: images, sounds and fonts (a zip upload keeps only source files), or a
     file the user left out. They are already in the user's resource folder, so
@@ -2246,6 +2327,8 @@ def _source_external_files(files_in: "list[dict]") -> "tuple[str, ...]":
     if manifest is None:
         return ()
     names = {(f.get("name") or "").lower() for f in files_in}
+    if kit is not None:
+        names.add((kit.get("name") or "").lower())   # given back with the result, not left to the user
     return tuple(dict.fromkeys(ref for ref in manifest_references(manifest.get("content") or "")
                                if ref.lower() not in names))
 
@@ -2385,14 +2468,17 @@ async def _convert_single(code: str, from_framework: str, to_framework: str, mod
                                         _single_convert_external(code))
 
 
-async def _convert_multi(files_in: "list[dict]", from_framework: str, to_framework: str, model: str) -> dict:
+async def _convert_multi(files_in: "list[dict]", from_framework: str, to_framework: str, model: str,
+                         kit: Optional[dict] = None) -> dict:
     """Whole-resource conversion: every file goes into ONE model call so event
     names, fxmanifest deps, config keys, job-grade types and money/item APIs
-    stay consistent across the converted resource."""
+    stay consistent across the converted resource. `kit` is the resource's UI
+    kit file (_convert_input): not sent, given back with the result."""
     messages = [{"role": "user", "content": _multi_convert_prompt(files_in, from_framework, to_framework)}]
     raw, truncated, usage = await _claude_complete(messages, model=model)
-    return await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                       len(files_in), model, _source_external_files(files_in))
+    with _kit_scope(kit):
+        return await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
+                                           len(files_in), model, _source_external_files(files_in, kit))
 
 
 async def convert_script(code: str, from_framework: str, to_framework: str,
@@ -2401,9 +2487,9 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
     from `code`'s '=== filename ===' delimiters (the same format both a
     ScriptForge-generation paste and a zip-derived input use) — callers should
     gate credits with is_multi_file_convert(code) BEFORE calling this."""
-    files_in = _detect_convert_files(code)
+    files_in, kit = _convert_input(code)
     if files_in:
-        return await _convert_multi(files_in, from_framework, to_framework, model=model)
+        return await _convert_multi(files_in, from_framework, to_framework, model=model, kit=kit)
     return await _convert_single(code, from_framework, to_framework, model=model)
 
 
@@ -2416,7 +2502,7 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     once the first attempt has been streamed in full (see
     stream_generate_script), then exactly one ('done', result). `note` is the
     chat's optional instruction for the conversion."""
-    files_in = _detect_convert_files(code)
+    files_in, kit = _convert_input(code)
     multi = bool(files_in)
     prompt = (
         _multi_convert_prompt(files_in, from_framework, to_framework, note) if multi
@@ -2432,8 +2518,9 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
             yield kind, payload
     yield "committed", None
     if multi:
-        result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                             len(files_in), model, _source_external_files(files_in))
+        with _kit_scope(kit):
+            result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
+                                                 len(files_in), model, _source_external_files(files_in, kit))
     else:
         result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
                                               _single_convert_external(code))
@@ -2942,7 +3029,12 @@ def _english(text: str) -> str:
     return to_english(text.strip())["text"].strip() if (text or "").strip() else ""
 
 
-def build_ui_edit_message(files: "list[dict]", targets, instruction: str) -> str:
+def _kit_note(kit: bool) -> "list[str]":
+    """What a Design mode job is told about a page built on the UI kit."""
+    return [ui_kit.DESIGN_NOTE, ""] if kit else []
+
+
+def build_ui_edit_message(files: "list[dict]", targets, instruction: str, kit: bool = False) -> str:
     """The element edit request: the picked element(s), the owner's words (in
     English), then the files that make them. `targets` is one element or
     ui_edit_targets' list (Design mode's pins: each with its own words, and
@@ -2964,6 +3056,7 @@ def build_ui_edit_message(files: "list[dict]", targets, instruction: str) -> str
                       own or "(the instruction for all of them below)", ">>>", ""]
         if general:
             parts += ["The owner's instruction for all of them:", "<<<", general, ">>>", ""]
+    parts += _kit_note(kit)
     parts += [f"The files you may edit ({len(files)}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
@@ -2982,25 +3075,28 @@ def _contract_lines(contract: Optional[dict]) -> "list[str]":
     return out or ["(the Lua sends the page nothing it dispatches on)"]
 
 
-def build_ui_redesign_message(files: "list[dict]", lua_excerpts: str, contract: Optional[dict], note: str) -> str:
+def build_ui_redesign_message(files: "list[dict]", lua_excerpts: str, contract: Optional[dict], note: str,
+                              kit: bool = False) -> str:
     parts = ["The contract the new page keeps:", *_contract_lines(contract), "",
              "The client Lua's NUI lines (for the fields each message carries — not editable):", "<<<",
              lua_excerpts or "(none)", ">>>", ""]
     note = to_english((note or "").strip())["text"].strip()
     if note:
         parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
+    parts += _kit_note(kit)
     parts += [f"The NUI files to rewrite, every one in full under the same path ({len(files)}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
 
 
-def build_ui_restyle_message(files: "list[dict]", contract: Optional[dict], note: str) -> str:
+def build_ui_restyle_message(files: "list[dict]", contract: Optional[dict], note: str, kit: bool = False) -> str:
     """A restyle request: the contract, the owner's note (in English), then
     every NUI file — LF text, what the SEARCH lines must match."""
     parts = ["The contract the restyled page keeps:", *_contract_lines(contract), ""]
     note = _english(note)
     if note:
         parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
+    parts += _kit_note(kit)
     parts += [f"The NUI files you may edit ({len(files)}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
@@ -3223,7 +3319,8 @@ async def stream_ui_edit(files: "list[dict]", targets, instruction: str, framewo
     targets = ui_edit_targets(targets)
     sent = _lf_files(nui_preview.relevant_files(files, [t["element"] for t in targets]))
     sent_names = {f["name"] for f in sent}
-    messages = [{"role": "user", "content": build_ui_edit_message(sent, targets, instruction)}]
+    messages = [{"role": "user", "content": build_ui_edit_message(
+        sent, targets, instruction, kit=ui_kit.find(files) is not None)}]
     original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
 
     async def judge(raw, truncated):
@@ -3253,8 +3350,8 @@ async def stream_ui_redesign(files: "list[dict]", note: str, framework: str, *, 
     by_name = {f["name"]: f for f in _lf_files(files)}
     nui = [by_name[n] for n in names]
     before = nui_preview.contract(files)
-    messages = [{"role": "user", "content": build_ui_redesign_message(nui, nui_preview.lua_excerpts(files),
-                                                                      before, note)}]
+    messages = [{"role": "user", "content": build_ui_redesign_message(
+        nui, nui_preview.lua_excerpts(files), before, note, kit=ui_kit.find(files) is not None)}]
     original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
     wanted = {n.lower(): n for n in names}
 
@@ -3298,7 +3395,8 @@ async def stream_ui_restyle(files: "list[dict]", note: str, framework: str, *, t
     by_name = {f["name"]: f for f in _lf_files(files)}
     sent = [by_name[n] for n in names]
     before = nui_preview.contract(files)
-    messages = [{"role": "user", "content": build_ui_restyle_message(sent, before, note)}]
+    messages = [{"role": "user", "content": build_ui_restyle_message(
+        sent, before, note, kit=ui_kit.find(files) is not None)}]
     original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
 
     async def judge(raw, truncated):

@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
+import ui_kit
 from model_tiers import FIX_EXCERPTS_MAX_BYTES, FIX_HEADERS_MAX_BYTES, FIX_MAX_CODE_BYTES
 from zip_extract import _is_safe_member_name, resource_root_prefix
 
@@ -81,9 +82,17 @@ def is_minified(name: str, content: Optional[str]) -> bool:
     return False
 
 
+def is_ui_kit(name: str, content: Optional[str]) -> bool:
+    """RP Forge's own stylesheet in a resource it built (ui_kit): the same
+    file in every such resource, 60 KB of it, and never where a bug is — sent,
+    it alone would fill the first price bracket."""
+    return ui_kit.is_kit({"name": name, "content": content})
+
+
 def classify(name: str, content: Optional[str] = None) -> str:
     """'code' (sent to the model) or 'other' (kept in the zip, not sent)."""
-    if _in_ignored_dir(name) or _ext(name) not in CODE_EXTENSIONS or is_minified(name, content):
+    if _in_ignored_dir(name) or _ext(name) not in CODE_EXTENSIONS or is_minified(name, content) \
+            or is_ui_kit(name, content):
         return "other"
     return "code"
 
@@ -162,7 +171,7 @@ def prepare_fix_files(files: "list[dict]", other_files: "Iterable[str]" = ()) ->
     prefix = resource_root_prefix(names + others)
     strip = (lambda n: n[len(prefix):]) if prefix else (lambda n: n)
 
-    out, seen, total, sizes = [], set(), 0, []
+    out, seen, total, sizes, kit_names = [], set(), 0, [], []
     for item, name in zip(files, names):
         name = strip(name)
         content = item.get("content")
@@ -176,6 +185,9 @@ def prepare_fix_files(files: "list[dict]", other_files: "Iterable[str]" = ()) ->
         problem = _content_problem(name, content)
         if problem:
             raise problem
+        if is_ui_kit(name, content):     # a page from before lib/fix.ts kept it back: not an error
+            kit_names.append(name)
+            continue
         if classify(name, content) != "code":
             raise FixInputError(f"{name} can't be sent to Fix — only .lua, .js, .html, .css and .json source "
                                 f"files are (not minified bundles, node_modules or stream/).", code="not_code")
@@ -196,7 +208,10 @@ def prepare_fix_files(files: "list[dict]", other_files: "Iterable[str]" = ()) ->
             f"that have nothing to do with the error and try again. Biggest: {biggest}.",
             status=413, code="too_large")
     out.sort(key=lambda x: (x["name"].lower() != "fxmanifest.lua", x["name"].lower()))
-    return PreparedFix(files=out, other_files=[strip(o) for o in others], code_bytes=total, root_prefix=prefix)
+    if not out:
+        raise FixInputError("Attach the resource (a .zip) or paste its files first.", code="no_files")
+    return PreparedFix(files=out, other_files=[strip(o) for o in others] + kit_names, code_bytes=total,
+                       root_prefix=prefix)
 
 
 # ─── Framework ────────────────────────────────────────────────────────────────

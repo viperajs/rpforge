@@ -1,0 +1,73 @@
+/* ================= APP: a tablet, laptop or MDT with pages (uses the panel's buttons, inputs, lists and pills) ================= */
+/* <div class="screen"><div class="device"><div class="app"> aside.app-side + main.app-main </div></div></div> */
+.device {
+  width: 82rem; max-width: 100%; height: 50rem; max-height: 100%; padding: .7rem; background: #05060a;
+  border: 1px solid rgba(255, 255, 255, .1); border-radius: 1.6rem;
+  box-shadow: 0 2rem 5rem rgba(0, 0, 0, .7), inset 0 0 0 .125rem rgba(255, 255, 255, .04);
+  animation: rp-pop .3s var(--ease) both;
+}
+.device--laptop { border-radius: .9rem .9rem .4rem .4rem; }
+.app {
+  display: grid; grid-template-columns: 15rem minmax(0, 1fr); height: 100%; overflow: hidden;
+  background: var(--panel); border-radius: 1rem;
+}
+.device--laptop .app { border-radius: .45rem; }
+
+.app-side { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.25rem 1rem; background: var(--solid); border-right: 1px solid var(--line); }
+.app-brand { display: flex; align-items: center; gap: .75rem; padding: 0 .25rem; }
+.app-brand > b { font: var(--w-head) 1rem/1.15 var(--font-head), var(--fallback); text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .5); }
+.app-brand .panel-ico { width: 2.4rem; height: 2.4rem; font-size: 1rem; }
+/* <nav class="nav"><button class="nav-item is-active"><i class="ico ico-home"></i>Dashboard<b>3</b></button>…</nav> */
+.nav { display: flex; flex-direction: column; gap: .2rem; flex: 1; }
+.nav-item {
+  display: flex; align-items: center; gap: .7rem; padding: .65rem .75rem; background: none; border: 0; border-radius: var(--r);
+  color: var(--text-2); text-align: left; font: 600 .875rem/1.2 var(--font-body), var(--fallback);
+  transition: background .15s, color .15s;
+}
+.nav-item > .ico { color: var(--muted); font-size: 1rem; }
+.nav-item:hover, .nav-item:focus-visible { background: var(--panel-2); color: var(--text); outline: none; }
+.nav-item.is-active { background: var(--panel-2); color: var(--text); box-shadow: inset .1875rem 0 0 var(--accent); }
+.nav-item.is-active > .ico { color: var(--accent-hi); }
+.nav-item > b { margin-left: auto; padding: .1rem .4rem; background: var(--accent); color: var(--on-accent); border-radius: 99rem; font-size: .6875rem; }
+/* who is signed in: <div class="app-user"><span class="avatar">JD</span><div><b>John Doe</b><small>Sergeant</small></div></div> */
+.app-user { display: flex; align-items: center; gap: .7rem; padding: .75rem .5rem 0; border-top: 1px solid var(--line); }
+.app-user b { display: block; font-size: .8125rem; }
+.avatar {
+  display: grid; place-items: center; flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--accent-hi);
+  font: var(--w-head) .75rem/1 var(--font-head), var(--fallback);
+}
+
+.app-main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+/* <header class="app-top"><h2>Dashboard</h2><label class="search">…</label><button class="btn-x">…</button></header> */
+.app-top { display: flex; align-items: center; gap: 1rem; padding: 1.1rem 1.5rem; border-bottom: 1px solid var(--line); }
+.app-top > h2 { flex: 1; }
+.app-top > .search { width: 17rem; }
+.app-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.25rem; padding: 1.4rem 1.5rem; overflow-y: auto; }
+
+/* numbers at a glance: <div class="tiles"><div class="tile"><small class="over">Active units</small><b>12</b><span>3 on patrol</span></div>…</div> */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .9rem; }
+.tile { position: relative; padding: 1rem 1.1rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.tile::before { content: ''; position: absolute; left: 0; top: 0; width: 2rem; height: .125rem; background: var(--accent); }
+.tile > b { display: block; margin: .45rem 0 .2rem; font: var(--w-head) 1.9rem/1 var(--font-num), var(--fallback); }
+.tile > span { color: var(--muted); font-size: .75rem; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+
+/* <table class="table"><thead><tr><th>Name</th>…</tr></thead><tbody><tr class="is-selected"><td>…</td></tr></tbody></table> */
+.table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.table th {
+  padding: .6rem .8rem; border-bottom: 1px solid var(--line); color: var(--muted); text-align: left;
+  font: var(--w-head) .6875rem/1.2 var(--font-head), var(--fallback); text-transform: var(--caps); letter-spacing: var(--track-em);
+}
+.table td { padding: .7rem .8rem; border-bottom: 1px solid var(--line); color: var(--text-2); }
+.table td:first-child { color: var(--text); font-weight: 600; }
+.table tbody tr { transition: background .12s; }
+.table tbody tr:hover { background: var(--panel-2); }
+.table tbody tr.is-selected { background: var(--panel-2); box-shadow: inset .1875rem 0 0 var(--accent); }
+
+/* a record's details beside the page: <section class="app-page app-page--split"><div class="app-col">…</div><aside class="drawer">…</aside></section> */
+.app-page--split { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 1.25rem; overflow: hidden; }
+.app-col { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; overflow-y: auto; }
+.drawer { display: flex; flex-direction: column; gap: .8rem; padding: 1.1rem; background: var(--solid); border: 1px solid var(--line); border-radius: var(--r); overflow-y: auto; }
+.drawer > h3 { padding-bottom: .7rem; border-bottom: 1px solid var(--line); }
+.note { padding: .7rem .8rem; background: var(--panel-2); border-left: .1875rem solid var(--accent); border-radius: var(--r); color: var(--text-2); font-size: .8125rem; line-height: 1.45; }

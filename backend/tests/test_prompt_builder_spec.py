@@ -386,6 +386,10 @@ class TemplateTest(unittest.TestCase):
         self.assertIn("minimap (bottom-left)", display)
         self.assertIn("the corner notifications use", display)
         self.assertIn("native HUD components it hides", display)
+        # 2026-12-03: a plan hid "the native vehicle speedometer" with
+        # DisplayHud(false) — GTA has none, and that call hides everything.
+        self.assertIn("It has NO native speedometer,\n  fuel, hunger or thirst display", display)
+        self.assertIn("Name the parts in words, never by\n  number.", display)
         self.assertIn("the exact NUI message type that shows it", display)
         self.assertIn("posts on Escape/close to release focus", display)
         self.assertIn('never shown as "--"', display)
@@ -427,7 +431,11 @@ class TemplateTest(unittest.TestCase):
         # An alert is not a gate.
         self.assertIn("An alert is not a permission check", econ)
         # Plans asked for no animation or vehicle handling and builds came out bare.
-        self.assertIn("its animation (dict + clip, or a scenario)", econ)
+        # ... and plans that named a dictionary invented one
+        # ("anim@mp_fm_intro_cut" for storing a car): the plan says what the
+        # player is seen doing, the build picks an animation that exists.
+        self.assertIn("its animation — what the player is seen\n  doing, in plain words", econ)
+        self.assertIn("Write\n  a scenario name or an animation dictionary only when the user gave one", econ)
         self.assertIn("keys\n  through the key resource the server runs", econ)
 
     def test_economic_rewards_check_where_the_player_stands(self):
@@ -441,15 +449,19 @@ class TemplateTest(unittest.TestCase):
     def test_economic_checks_capacity_before_taking_items(self):
         # Smelting 3 ore into 1 metal lost the ore when the inventory was full.
         econ = self._sys(ECONOMIC)
-        self.assertIn("can carry the result (CanAddItem", econ)
-        self.assertIn("BEFORE removing", econ)
+        self.assertIn("can carry the result\n  (CanAddItem", econ)
+        self.assertIn("BEFORE it charges or removes anything", econ)
+        # A plan that offered a give-back got one built: the validator refuses
+        # a rollback, and the Standard shop build failed after its retry.
+        self.assertNotIn("gives the removed items back", econ)
+        self.assertIn("Never plan a refund or rollback step.", econ)
         self.assertIn('say "nothing is\n  removed"', econ)
 
     def test_economic_spells_out_shift_jobs(self):
         # The GoPostal plan had no vehicle keys, no table creation, no GPS back
         # and a tracker with no next stop: the build left all of them out.
         econ = self._sys(ECONOMIC)
-        for needle in ("JOBS WITH A SHIFT OR ROUTE", "keys given through the key resource",
+        for needle in ("JOBS WITH A SHIFT OR ROUTE", "keys given through the server's vehicle-key\n  resource",
                        "CREATE TABLE IF NOT EXISTS", "collect\n  it at the depot",
                        "next stop and its distance", "end-of-shift summary"):
             self.assertIn(needle, econ)
@@ -606,14 +618,38 @@ class TemplateTest(unittest.TestCase):
         # The no-extra-scope rule must not read as "no distance checks".
         self.assertIn("never drops the server-side distance check", rules)
 
+    def test_universal_rules_forbid_what_cannot_be_verified(self):
+        # 2026-12-03: plans named native ids, exports of resources nobody
+        # asked for, animation dictionaries and a table beside the
+        # framework's own, said every fact two or three times (612-971 words
+        # under a 250-word rule) and corrected themselves mid-sentence.
+        rules = " ".join(UNIVERSAL_RULES.split())
+        self.assertIn("Never name what you cannot verify.", rules)
+        self.assertIn("a native's numeric id", rules)
+        self.assertIn("leave the API to the build", rules)
+        self.assertIn("QBCore and Qbox: `players`, `player_vehicles`; ESX: `users`, `owned_vehicles`", rules)
+        self.assertIn("A new table only for data no framework table holds.", rules)
+        self.assertIn("Say each fact once.", rules)
+        self.assertIn("never give one config key a bullet of its own", rules)
+        self.assertIn("No pixel sizes or screen coordinates.", rules)
+        self.assertIn("Write decisions only", rules)
+        self.assertIn("Never ALTER a framework's table or add a column to it", rules)
+        self.assertIn("never as a second copy", rules)
+        # A garage plan: "values are read client-side from the owned_vehicles
+        # table row already in memory; no server event is needed".
+        self.assertIn("A database row is never client-side", rules)
+        self.assertIn("A rule of the type that does not apply to this resource is left out.", rules)
+
     def test_universal_rules_are_shared_text(self):
         self.assertIn(UNIVERSAL_RULES, self._sys(ECONOMIC))
 
 
 class LookAndFeelTest(unittest.TestCase):
-    """A plan for a resource with an on-screen UI fixes its look — direction,
-    palette, fonts, placement, motion — so the build gets a deliberate design
-    and the user can change it before paying. Plans without a UI never see it."""
+    """A plan for a resource with an on-screen UI picks its look from the UI
+    kit — a base, a style, where things go, the user's own wishes — and the
+    user can change the pick before paying. It never writes a design out: the
+    plans that did (hex palette, fonts, shapes, pixel positions) were followed
+    literally into three unrelated boxes. Plans without a UI never see it."""
 
     def test_only_resources_with_a_ui_get_the_look_rules(self):
         for rtype in (DISPLAY_ONLY, ECONOMIC, JOB_GATED, UTILITY):
@@ -635,19 +671,39 @@ class LookAndFeelTest(unittest.TestCase):
         self.assertTrue(prompt.rstrip().endswith(OUTPUT_FORMAT_RULES))
         self.assertLess(prompt.index('"Look & feel:"'), prompt.index("END THE PROMPT WITH"))
 
-    def test_directions_come_from_the_build_catalog(self):
+    def test_the_catalog_is_the_ui_kits(self):
+        # The names the build maps onto the kit (tests/test_ui_kit.py ties
+        # every line to backend/ui_kit.py): a plan can only name what exists.
+        import json
+        catalog_path = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "ai", "ui_kit", "themes.json")
+        with open(catalog_path, encoding="utf-8") as fh:
+            catalog = json.load(fh)
         directions = nui_directions()
-        module_path = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir,
-                                   "ai", "prompts", "nui_design.md")
-        with open(module_path, encoding="utf-8") as fh:
-            module = fh.read()
-        self.assertIn(directions, module)
-        self.assertTrue(directions.startswith("- NEON ESPORTS"))
-        for name in ("CLEAN MINIMAL", "TACTICAL", "LUXURY", "SYNTHWAVE", "GTA NATIVE"):
-            self.assertIn(name, directions)
-        # Only the catalog: the build-only rendering and craft rules stay out.
+        self.assertTrue(directions.startswith("BASES:\n- HUD: "))
+        self.assertIn("\n\nSTYLES:\n- NEON ESPORTS: ", directions)
+        self.assertEqual([t["name"] for t in catalog["themes"]],
+                         ["NEON ESPORTS", "CLEAN MINIMAL", "TACTICAL", "LUXURY", "SYNTHWAVE", "GTA NATIVE"])
+        for entry in catalog["themes"] + catalog["bases"]:
+            self.assertIn(f"- {entry['name']}: ", directions)
+        # Names and one phrase each: nothing a plan could copy as a design.
         self.assertNotIn("###", directions)
-        self.assertNotIn("backdrop-filter", directions)
+        self.assertNotRegex(directions, r"#[0-9a-fA-F]{3,8}\b")
+        self.assertNotIn("px", directions)
+
+    def test_the_block_is_four_choices_not_a_design(self):
+        look = " ".join(LOOK_RULES.split())
+        for line in ("- Base:", "- Style:", "- Layout:", "- Custom:"):
+            self.assertIn(line, LOOK_RULES)
+        self.assertIn("exactly these four dashed lines", look)
+        self.assertIn("never write hex codes, pixel or rem values, font names", look)
+        self.assertIn("This line is the ONLY place a position is written", look)
+        self.assertIn("status values beside the minimap", look)
+        self.assertIn("A menu is the kit's panel", look)
+        self.assertIn("never arrange them another way", look)
+        self.assertIn("html/index.html, html/style.css and html/script.js", look)
+        self.assertIn("This block may add up to 70 words", look)
+        for old in ("Direction:", "Palette:", "Signature", "Motion:"):
+            self.assertNotIn(old, LOOK_RULES)
 
 
 class FrameworkApiTest(unittest.TestCase):

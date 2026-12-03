@@ -81,7 +81,9 @@ true, animation = {type = 'anim', dict = d, lib = clip}, onFinish = fn, onCancel
 fn}) does not block: act in onFinish. Vehicles: server
 ESX.OneSync.SpawnVehicle(model, coords, heading, {plate = plate}, function(netId)
 end); ESX ships no key system, so give keys only through the key resource the
-server runs. ESX.RegisterUsableItem callbacks must remove the item (using does not
+server runs. Owned vehicles are owned_vehicles rows: owner, plate, stored, and
+vehicle = the JSON of client ESX.Game.GetVehicleProperties(veh) (model, mods,
+fuel, health; restore with ESX.Game.SetVehicleProperties) - no other state columns. ESX.RegisterUsableItem callbacks must remove the item (using does not
 consume it).
 Client: ESX.GetPlayerData(), esx:playerLoaded, esx:onPlayerLogout,
 esx:setAccountMoney and esx:setJob. Hunger/thirst come only from esx_status:onTick
