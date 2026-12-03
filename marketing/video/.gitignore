@@ -1,0 +1,12 @@
+node_modules/
+.work/
+.env.local
+
+# Written by `npm run assets`, `npm run vo` and `npm run audio`.
+public/fonts/
+public/brand/
+public/audio/
+
+# The finished film, its cover and its contact sheet are the deliverable: they
+# are kept, although the repository ignores out/ everywhere else.
+!out/

@@ -1,0 +1,42 @@
+{
+  "voice": {
+    "id": "9hb1f7xQcMLB90qbYSY3",
+    "name": "Noah – Confident Canadian Narrator"
+  },
+  "standIn": {
+    "id": "TX3LPaxmHKxFdv7VOQHJ",
+    "name": "Liam - Energetic, Social Media Creator",
+    "why": "A premade voice the free plan may use through the API. ElevenLabs refuses library voices such as Noah to free accounts (402 paid_plan_required); on a paid plan this entry is never used."
+  },
+  "model": "eleven_v4",
+  "outputFormat": "mp3_44100_128",
+  "settings": null,
+  "note": "Each word is what the caption shows; a [shown, spoken] pair gives the voice a spelling it pronounces correctly. `at` is where the line starts in the finished video (seconds).",
+  "lines": [
+    {
+      "id": "hook",
+      "at": 0.12,
+      "words": ["Need", "a", ["FiveM", "Five-M"], "script", "but", "can't", "code", "it?"]
+    },
+    {
+      "id": "describe",
+      "at": 2.42,
+      "words": ["Describe", "it", "in", "one", "sentence,", "and", "RP", "Forge", "writes", "the", "whole", "resource."]
+    },
+    {
+      "id": "fix",
+      "at": 6.62,
+      "words": ["Script", "broken?", "Paste", "the", "error,", "get", "the", "fix."]
+    },
+    {
+      "id": "convert",
+      "at": 9.46,
+      "words": ["ESX", "to", ["QBCore?", "QB-Core?"], "Converted."]
+    },
+    {
+      "id": "cta",
+      "at": 12.36,
+      "words": [["rpforge.co", "RP Forge dot co."]]
+    }
+  ]
+}

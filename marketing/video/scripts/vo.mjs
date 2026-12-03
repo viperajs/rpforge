@@ -1,0 +1,247 @@
+// The voice-over: one ElevenLabs take (text-to-speech with timestamps), cached,
+// then cut at the pauses between its lines and laid on the video's timeline.
+//
+//   node scripts/vo.mjs            generate (or reuse the cache), retime, write
+//   node scripts/vo.mjs --natural  print the take's own timing and stop
+//   node scripts/vo.mjs --offline  never call the API (fail if the take is not cached)
+//
+// Writes  vo/cache/<hash>.mp3 + .json   the take as the API returned it (committed:
+//                                       a re-render never bills again)
+//         public/audio/vo.wav           the retimed voice, 48 kHz mono
+//         src/data/vo.json              words, characters and loudness on the
+//                                       video's clock — captions and lip-sync
+//
+// The key comes from ELEVENLABS_API_KEY in .env.local and goes into one request
+// header. It is never printed, logged or written anywhere.
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { elevenLabsKey, paths } from './lib/env.mjs';
+import { readWav, writeWav } from './lib/wav.mjs';
+
+const FPS = 30;
+const RATE = 48000;
+const VIDEO_SECONDS = 15;
+
+const args = new Set(process.argv.slice(2));
+const script = JSON.parse(readFileSync(paths.script, 'utf8'));
+
+// ── The text the voice reads, and where each caption word sits in it.
+const words = [];
+let spoken = '';
+for (const line of script.lines) {
+  for (const w of line.words) {
+    const [shown, said] = Array.isArray(w) ? w : [w, w];
+    if (spoken) spoken += ' ';
+    words.push({ line: line.id, text: shown, said, from: spoken.length, to: spoken.length + said.length });
+    spoken += said;
+  }
+}
+
+const request = {
+  text: spoken,
+  model_id: script.model,
+  ...(script.settings ? { voice_settings: script.settings } : {}),
+};
+const hashOf = (voice) => createHash('sha256')
+  .update(JSON.stringify({ voice: voice.id, format: script.outputFormat, request }))
+  .digest('hex')
+  .slice(0, 16);
+const cached = (voice) => {
+  const hash = hashOf(voice);
+  const files = { hash, mp3: join(paths.voCache, `${hash}.mp3`), meta: join(paths.voCache, `${hash}.json`) };
+  return existsSync(files.mp3) && existsSync(files.meta) ? files : null;
+};
+
+mkdirSync(paths.voCache, { recursive: true });
+mkdirSync(paths.audio, { recursive: true });
+mkdirSync(paths.data, { recursive: true });
+mkdirSync(paths.work, { recursive: true });
+
+// The configured voice's take when it is cached; else ask for one. A cached
+// stand-in is used only when the configured voice cannot be had (see below).
+let files = cached(script.voice);
+let standIn = false;
+if (files) {
+  console.log(`vo: reusing the cached take vo/cache/${files.hash}.mp3 (no API call)`);
+} else if (args.has('--offline')) {
+  files = script.standIn ? cached(script.standIn) : null;
+  if (!files) fail('No take is cached and --offline was given.');
+  standIn = true;
+  console.log(`vo: reusing the cached STAND-IN take vo/cache/${files.hash}.mp3 (no API call)`);
+} else {
+  const key = elevenLabsKey();
+  if (!key) {
+    fail('ELEVENLABS_API_KEY is missing: add it to marketing/video/.env.local (or the repository\'s .env.local).');
+  }
+  let got = await requestTake(script.voice, key);
+  if (got.refused && script.standIn) {
+    // A free ElevenLabs plan cannot use library voices through the API.
+    console.warn(`vo: ${script.voice.name} was refused (${got.refused}).`);
+    files = cached(script.standIn);
+    if (files) {
+      console.warn(`vo: reusing the cached STAND-IN take vo/cache/${files.hash}.mp3 (${script.standIn.name}).`);
+    } else {
+      console.warn(`vo: generating a STAND-IN take with ${script.standIn.name}. It is a scratch track, not the final voice.`);
+      got = await requestTake(script.standIn, key);
+    }
+    standIn = true;
+  }
+  if (!files) {
+    if (got.refused) fail(`ElevenLabs refused the request: ${got.refused}`);
+    files = got.files;
+  }
+}
+const { hash, mp3, meta } = files;
+
+/** One take from the API, written to the cache. `refused` instead when the
+ * plan may not use this voice. */
+async function requestTake(voice, key) {
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${voice.id}/with-timestamps`
+    + `?output_format=${script.outputFormat}`;
+  console.log(`vo: requesting a take (${spoken.length} characters, ${script.model}, voice ${voice.id})`);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'xi-api-key': key, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(request),
+  });
+  const body = await res.text();
+  if (res.status === 402) {
+    let why = 'payment required';
+    try { why = JSON.parse(body).detail?.message ?? why; } catch { /* keep the default */ }
+    return { refused: why };
+  }
+  if (!res.ok) fail(`ElevenLabs answered ${res.status}: ${body.slice(0, 600)}`);
+  const json = JSON.parse(body);
+  if (!json.audio_base64 || !json.alignment) fail('ElevenLabs returned no audio or no alignment for this model.');
+  const out = { hash: hashOf(voice) };
+  out.mp3 = join(paths.voCache, `${out.hash}.mp3`);
+  out.meta = join(paths.voCache, `${out.hash}.json`);
+  writeFileSync(out.mp3, Buffer.from(json.audio_base64, 'base64'));
+  writeFileSync(out.meta, JSON.stringify({
+    voice, model: script.model, output_format: script.outputFormat,
+    text: spoken, created: new Date().toISOString(),
+    alignment: json.alignment, normalized_alignment: json.normalized_alignment ?? null,
+  }, null, 1));
+  console.log(`vo: cached the take as vo/cache/${out.hash}.mp3`);
+  return { files: out };
+}
+
+// ── The take's own timing.
+const take = JSON.parse(readFileSync(meta, 'utf8'));
+const al = take.alignment;
+const chars = al.characters.map((c, i) => ({
+  c, start: al.character_start_times_seconds[i], end: al.character_end_times_seconds[i],
+}));
+const index = locate(chars.map((c) => c.c), spoken);
+for (const w of words) {
+  const mine = [];
+  for (let i = w.from; i < w.to; i++) if (index[i] !== -1) mine.push(chars[index[i]]);
+  if (!mine.length) fail(`The alignment has no characters for "${w.said}".`);
+  w.chars = mine;
+  w.start = mine[0].start;
+  w.end = mine[mine.length - 1].end;
+}
+
+const wavIn = join(paths.work, 'vo-take.wav');
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', mp3, '-ac', '1', '-ar', String(RATE), '-c:a', 'pcm_s16le', wavIn]);
+const takeAudio = readWav(wavIn).channels[0];
+const takeSeconds = takeAudio.length / RATE;
+
+const lines = script.lines.map((line) => {
+  const mine = words.filter((w) => w.line === line.id);
+  return { id: line.id, at: line.at, start: mine[0].start, end: mine[mine.length - 1].end, words: mine };
+});
+
+if (args.has('--natural')) {
+  console.log(`take: ${takeSeconds.toFixed(2)} s`);
+  for (const l of lines) {
+    console.log(`  ${l.id.padEnd(9)} ${l.start.toFixed(2)} → ${l.end.toFixed(2)}  (${(l.end - l.start).toFixed(2)} s)  `
+      + l.words.map((w) => `${w.text}@${w.start.toFixed(2)}`).join(' '));
+  }
+  process.exit(0);
+}
+
+// ── Cut the take between its lines and lay each line where the video wants it.
+// A cut sits in the pause between two lines; each piece keeps up to PAD of the
+// silence around it (its breath and its tail) and gets a short fade.
+const PAD_BEFORE = 0.06;
+const PAD_AFTER = 0.22;
+const FADE = 0.012;
+const out = new Float32Array(VIDEO_SECONDS * RATE);
+const placed = [];
+lines.forEach((line, i) => {
+  const prevEnd = i ? lines[i - 1].end : 0;
+  const nextStart = i < lines.length - 1 ? lines[i + 1].start : takeSeconds;
+  const from = Math.max(line.start - PAD_BEFORE, (prevEnd + line.start) / 2, 0);
+  let to = Math.min(line.end + PAD_AFTER, (line.end + nextStart) / 2 + 0.04, takeSeconds);
+  const shift = line.at - line.start;
+  // Never run into the next line or past the end of the video.
+  const limit = i < lines.length - 1 ? lines[i + 1].at - PAD_BEFORE : VIDEO_SECONDS - 0.02;
+  if (line.end + shift > limit) {
+    fail(`Line "${line.id}" ends at ${(line.end + shift).toFixed(2)} s, after ${limit.toFixed(2)} s: move its "at" or the next line's.`);
+  }
+  to = Math.min(to, limit - shift);
+  const a = Math.round(from * RATE);
+  const b = Math.round(to * RATE);
+  const fade = Math.round(FADE * RATE);
+  const dst = Math.round((from + shift) * RATE);
+  for (let n = 0; n < b - a; n++) {
+    const gain = Math.min(1, n / fade, (b - a - 1 - n) / fade);
+    if (dst + n >= 0 && dst + n < out.length) out[dst + n] += takeAudio[a + n] * gain;
+  }
+  placed.push({ id: line.id, shift, start: line.start + shift, end: line.end + shift });
+});
+writeWav(join(paths.audio, 'vo.wav'), [out], RATE);
+
+// ── What the video reads: words and characters on its own clock, and how loud
+// the voice is in every frame (the mouth opens with it).
+const shiftOf = Object.fromEntries(placed.map((p) => [p.id, p.shift]));
+const r3 = (x) => Math.round(x * 1000) / 1000;
+const envelope = [];
+const win = Math.round(RATE / FPS);
+let peak = 0;
+for (let f = 0; f < VIDEO_SECONDS * FPS * 2; f++) {      // two samples a frame
+  const a = Math.round((f / 2) * win);
+  let sum = 0;
+  for (let n = a; n < a + win && n < out.length; n++) sum += out[n] * out[n];
+  const rms = Math.sqrt(sum / win);
+  envelope.push(rms);
+  peak = Math.max(peak, rms);
+}
+const data = {
+  fps: FPS,
+  seconds: VIDEO_SECONDS,
+  take: { hash, model: take.model, voice: take.voice, wanted: script.voice, standIn, text: spoken },
+  lines: placed.map((p) => ({ id: p.id, start: r3(p.start), end: r3(p.end) })),
+  words: words.map((w) => ({
+    line: w.line, text: w.text, said: w.said,
+    start: r3(w.start + shiftOf[w.line]), end: r3(w.end + shiftOf[w.line]),
+    chars: w.chars.map((c) => [c.c, r3(c.start + shiftOf[w.line]), r3(c.end + shiftOf[w.line])]),
+  })),
+  // Loudness, 60 values a second, 0..1 against the take's loudest moment.
+  loudness: envelope.map((v) => Math.round(Math.min(1, v / (peak || 1)) * 1000) / 1000),
+};
+writeFileSync(join(paths.data, 'vo.json'), JSON.stringify(data));
+console.log('vo: wrote public/audio/vo.wav and src/data/vo.json');
+for (const p of placed) console.log(`  ${p.id.padEnd(9)} ${p.start.toFixed(2)} → ${p.end.toFixed(2)}`);
+
+/** Where each character of `text` is in the alignment's character list (-1
+ * when the API dropped or changed it). The API returns the input's own
+ * characters, so this is usually the identity. */
+function locate(got, text) {
+  const map = new Array(text.length).fill(-1);
+  let j = 0;
+  for (let i = 0; i < text.length; i++) {
+    for (let k = j; k < Math.min(got.length, j + 6); k++) {
+      if (got[k] === text[i]) { map[i] = k; j = k + 1; break; }
+    }
+  }
+  return map;
+}
+
+function fail(message) {
+  console.error(`vo: ${message}`);
+  process.exit(1);
+}
