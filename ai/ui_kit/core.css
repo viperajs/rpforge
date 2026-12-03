@@ -1,0 +1,276 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Chakra+Petch:wght@500;600;700&family=Cinzel:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;700;800&family=Montserrat:wght@500;600;800&family=Orbitron:wght@600;800&family=Rajdhani:wght@500;600;700&display=swap');
+
+/* ---------- themes: <html data-theme="neon | minimal | tactical | luxury | synthwave | native"> ----------
+   Change a colour for one resource by overriding its token in style.css, e.g. :root { --accent: #ff2d55; } */
+:root {
+  --bg: rgba(5, 7, 16, .62);            /* scrim behind a full-screen menu */
+  --panel: rgba(11, 14, 30, .95);       /* panels over the game */
+  --panel-2: rgba(30, 38, 76, .55);     /* raised: tiles, rows, inputs */
+  --solid: #0b0e1e;                     /* the panel colour without transparency */
+  --line: #222a52;                      /* hairlines */
+  --track: #1b2244;                     /* the empty part of a meter */
+  --text: #f2f4ff;
+  --text-2: #b3b9d9;
+  --muted: #7a83a8;
+  --accent: #2e4bff;
+  --accent-hi: #7088ff;                 /* the accent as text on the panel */
+  --on-accent: #ffffff;                 /* text on the accent */
+  --ok: #37e386; --warn: #ffb020; --bad: #ff2d55; --info: #3d8bff;
+  --c-health: #ff2d55; --c-armor: #3b82ff; --c-hunger: #ff9f1a; --c-thirst: #19c8ff;
+  --c-stamina: #a3ff12; --c-stress: #d13cff; --c-oxygen: #7ae7ff; --c-voice: #8f9bff;
+  --c-fuel: #ff9f1a; --c-engine: #a3ff12; --c-cash: #2bff88; --c-bank: #5c8dff;
+  --r: .1875rem;                        /* small radius: buttons, tiles, inputs */
+  --r-lg: .25rem;                       /* panels */
+  --skew: -12deg;                       /* tags and badges */
+  --glow: 1;                            /* 0 turns every glow off */
+  --tab: 1;                             /* 0 hides the accent tab on a panel's corner */
+  --caps: uppercase;                    /* headings and labels */
+  --track-em: .1em;                     /* their letter spacing */
+  --w-head: 800; --w-body: 500;
+  --font-head: 'Montserrat'; --font-body: 'Montserrat'; --font-num: 'Montserrat';
+  --shape: polygon(25% 4%, 75% 4%, 99% 50%, 75% 96%, 25% 96%, 1% 50%);   /* status badges */
+  --shadow: 0 .6rem 1.6rem rgba(0, 0, 0, .5);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --fallback: 'Bahnschrift', 'Segoe UI', sans-serif;
+}
+[data-theme="minimal"] {
+  --bg: rgba(8, 9, 11, .55); --panel: rgba(22, 24, 29, .96); --panel-2: rgba(255, 255, 255, .06); --solid: #16181d;
+  --line: rgba(255, 255, 255, .09); --track: rgba(255, 255, 255, .1);
+  --text: #f5f5f7; --text-2: #c9c9d2; --muted: #9a9aa5;
+  --accent: #0a84ff; --accent-hi: #4da3ff; --on-accent: #ffffff;
+  --ok: #34c759; --warn: #ff9f0a; --bad: #ff453a; --info: #0a84ff;
+  --c-health: #ff453a; --c-armor: #0a84ff; --c-hunger: #ff9f0a; --c-thirst: #64d2ff;
+  --c-stamina: #30d158; --c-stress: #bf5af2; --c-oxygen: #9bdcff; --c-voice: #c9c9d2;
+  --c-fuel: #ff9f0a; --c-engine: #30d158; --c-cash: #30d158; --c-bank: #4da3ff;
+  --r: .625rem; --r-lg: 1rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: none; --track-em: 0em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Manrope'; --font-body: 'Manrope'; --font-num: 'Manrope';
+  --shape: circle(50%);
+}
+[data-theme="tactical"] {
+  --bg: rgba(8, 10, 6, .6); --panel: rgba(17, 20, 13, .96); --panel-2: rgba(230, 223, 200, .07); --solid: #11140d;
+  --line: #3a3f2c; --track: #2a2e20;
+  --text: #e6dfc8; --text-2: #bdb69d; --muted: #8b8770;
+  --accent: #ffb000; --accent-hi: #ffc23d; --on-accent: #14160d;
+  --ok: #9bd13a; --warn: #ffb000; --bad: #ff3b30; --info: #7fb4c9;
+  --c-health: #ff3b30; --c-armor: #7fb4c9; --c-hunger: #ffb000; --c-thirst: #58c4dd;
+  --c-stamina: #9bd13a; --c-stress: #d07fd8; --c-oxygen: #a9dbe6; --c-voice: #e6dfc8;
+  --c-fuel: #ffb000; --c-engine: #9bd13a; --c-cash: #9bd13a; --c-bank: #7fb4c9;
+  --r: 0rem; --r-lg: 0rem; --skew: 0deg; --glow: 0; --caps: uppercase; --track-em: .12em;
+  --w-head: 600; --w-body: 500;
+  --font-head: 'Chakra Petch'; --font-body: 'Chakra Petch'; --font-num: 'IBM Plex Mono';
+  --shape: polygon(18% 0, 100% 0, 100% 82%, 82% 100%, 0 100%, 0 18%);
+}
+[data-theme="luxury"] {
+  --bg: rgba(4, 4, 3, .66); --panel: rgba(13, 12, 9, .96); --panel-2: rgba(201, 162, 74, .08); --solid: #0d0c09;
+  --line: rgba(201, 162, 74, .32); --track: rgba(244, 239, 230, .1);
+  --text: #f4efe6; --text-2: #cfc8b9; --muted: #948b78;
+  --accent: #c9a24a; --accent-hi: #f3d98b; --on-accent: #17130a;
+  --ok: #b8c47a; --warn: #e0b354; --bad: #c8553d; --info: #c9a24a;
+  --c-health: #c8553d; --c-armor: #a9b4c4; --c-hunger: #e0b354; --c-thirst: #9fc3cf;
+  --c-stamina: #b8c47a; --c-stress: #b48ac2; --c-oxygen: #c5dbe0; --c-voice: #f4efe6;
+  --c-fuel: #e0b354; --c-engine: #b8c47a; --c-cash: #f3d98b; --c-bank: #cfc8b9;
+  --r: .125rem; --r-lg: .125rem; --skew: 0deg; --glow: 0; --caps: uppercase; --track-em: .18em;
+  --w-head: 600; --w-body: 500;
+  --font-head: 'Cinzel'; --font-body: 'Montserrat'; --font-num: 'Montserrat';
+  --shape: circle(50%);
+}
+[data-theme="synthwave"] {
+  --bg: rgba(10, 2, 20, .62); --panel: rgba(20, 6, 36, .95); --panel-2: rgba(255, 43, 214, .09); --solid: #140624;
+  --line: #4a1c6e; --track: #2d1148;
+  --text: #fbe9ff; --text-2: #d6b3e6; --muted: #9a78b3;
+  --accent: #ff2bd6; --accent-hi: #ff7be5; --on-accent: #1a0326;
+  --ok: #22e4ff; --warn: #ffd319; --bad: #ff3864; --info: #22e4ff;
+  --c-health: #ff3864; --c-armor: #22e4ff; --c-hunger: #ffd319; --c-thirst: #5ef2ff;
+  --c-stamina: #7dff6a; --c-stress: #c77dff; --c-oxygen: #b8f7ff; --c-voice: #ff7be5;
+  --c-fuel: #ffd319; --c-engine: #22e4ff; --c-cash: #7dff6a; --c-bank: #22e4ff;
+  --r: .125rem; --r-lg: .375rem; --skew: -14deg; --glow: 1.4; --caps: uppercase; --track-em: .14em;
+  --w-head: 800; --w-body: 600;
+  --font-head: 'Orbitron'; --font-body: 'Rajdhani'; --font-num: 'Orbitron';
+  --shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+[data-theme="native"] {
+  --bg: rgba(0, 0, 0, .55); --panel: rgba(0, 0, 0, .78); --panel-2: rgba(255, 255, 255, .08); --solid: #0a0a0a;
+  --line: rgba(255, 255, 255, .14); --track: rgba(255, 255, 255, .16);
+  --text: #ffffff; --text-2: #d9d9d9; --muted: #a8a8a8;
+  --accent: #f0c850; --accent-hi: #f0c850; --on-accent: #000000;
+  --ok: #72cc72; --warn: #f0c850; --bad: #e03232; --info: #5db6e5;
+  --c-health: #5fb65a; --c-armor: #4a90e2; --c-hunger: #e8a33d; --c-thirst: #5db6e5;
+  --c-stamina: #f0c850; --c-stress: #b574c9; --c-oxygen: #a9d8ee; --c-voice: #ffffff;
+  --c-fuel: #e8a33d; --c-engine: #72cc72; --c-cash: #72cc72; --c-bank: #5db6e5;
+  --r: 0rem; --r-lg: 0rem; --skew: 0deg; --glow: 0; --caps: uppercase; --track-em: .04em;
+  --w-head: 600; --w-body: 500;
+  --font-head: 'Barlow Condensed'; --font-body: 'Barlow Condensed'; --font-num: 'Barlow Condensed';
+  --shape: inset(0);
+}
+
+/* A meter's level, 0-100: set it from script.js with el.style.setProperty('--v', n) and it animates. */
+@property --v { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+/* ---------- base ---------- */
+/* 1rem = 16px on a 1080p screen and follows the screen height, so the UI keeps its size on 1440p, 4K and ultrawide. */
+html { font-size: max(11px, 1.4815vh); }
+html[data-theme="native"] { font-size: max(12px, 1.63vh); }   /* condensed type reads small */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+body {
+  color: var(--text); font: var(--w-body) .875rem/1.4 var(--font-body), var(--fallback);
+  -webkit-font-smoothing: antialiased; user-select: none; pointer-events: none;
+}
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2, h3, h4 {
+  font-family: var(--font-head), var(--fallback); font-weight: var(--w-head); line-height: 1.15;
+  text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .5);
+}
+h1 { font-size: 1.75rem; } h2 { font-size: 1.375rem; } h3 { font-size: 1.0625rem; } h4 { font-size: .875rem; }
+b, strong { font-weight: var(--w-head); }
+small { font-size: .75rem; color: var(--muted); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.is-hidden, [hidden] { display: none !important; }
+.num, b, output { font-variant-numeric: tabular-nums; }
+.grow { flex: 1; }                     /* takes the free space in a row or column */
+.accent { color: var(--accent-hi); }
+.muted { color: var(--muted); }
+
+/* a small label above a value or a title */
+.over {
+  display: block; color: var(--muted); font: var(--w-head) .6875rem/1.2 var(--font-head), var(--fallback);
+  text-transform: var(--caps); letter-spacing: var(--track-em);
+}
+.over--accent { color: var(--accent-hi); }
+
+/* ---------- icons: <i class="ico ico-heart"></i>, coloured by `color`, sized by `font-size` ---------- */
+.ico {
+  display: inline-block; flex: none; width: 1.25em; height: 1.25em; vertical-align: -.25em; background: currentColor;
+  -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat;
+}
+
+/* ---------- surfaces ---------- */
+.card {
+  position: relative; padding: 1rem 1.125rem; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+/* the accent tab on the corner of a card */
+.card--tab::before {
+  content: ''; position: absolute; left: -1px; top: -1px; width: 2.4rem; height: .125rem; background: var(--accent);
+  box-shadow: 0 0 calc(.6rem * var(--glow)) var(--accent); opacity: var(--tab);
+}
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.card-head h3 { margin-top: .3rem; }
+.divider { height: 1px; margin: .75rem 0; background: var(--line); }
+
+/* a slanted badge: ID 10, a gear, a count */
+.tag {
+  position: relative; z-index: 0; display: inline-flex; align-items: center; gap: .3rem; padding: .22rem .7rem;
+  color: var(--on-accent); font: var(--w-head) .8125rem/1.2 var(--font-head), var(--fallback);
+  text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .5); white-space: nowrap;
+}
+.tag::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; background: var(--accent); border-radius: var(--r);
+  transform: skewX(var(--skew)); box-shadow: 0 0 calc(.7rem * var(--glow)) var(--accent);
+}
+.tag--quiet { color: var(--text); }
+.tag--quiet::before { background: var(--panel-2); box-shadow: none; border: 1px solid var(--line); }
+
+/* a status word: <span class="pill pill--ok">Stored</span> */
+.pill {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .6rem; border-radius: 99rem;
+  background: var(--panel-2); color: var(--text-2); font: var(--w-head) .6875rem/1.3 var(--font-head), var(--fallback);
+  text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .6); white-space: nowrap;
+}
+.pill::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; }
+.pill--ok { color: var(--ok); } .pill--warn { color: var(--warn); } .pill--bad { color: var(--bad); }
+.pill--accent { color: var(--accent-hi); }
+[data-theme="tactical"] .pill, [data-theme="native"] .pill, [data-theme="neon"] .pill { border-radius: var(--r); }
+
+/* a label and its value on one line: <div class="kv"><i class="ico ico-cash"></i><span>Cash</span><b>$120</b></div> */
+.kv { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
+.kv > .ico { color: var(--c, var(--muted)); font-size: .95rem; }
+.kv > span {
+  flex: 1; color: var(--muted); font: var(--w-head) .75rem/1.2 var(--font-head), var(--fallback);
+  text-transform: var(--caps); letter-spacing: var(--track-em);
+}
+.kv > b { color: var(--c, var(--text)); font: var(--w-head) 1.125rem/1 var(--font-num), var(--fallback); }
+[data-kv="cash"] { --c: var(--c-cash); } [data-kv="bank"] { --c: var(--c-bank); }
+[data-kv="black"] { --c: var(--warn); } [data-kv="crypto"] { --c: var(--accent-hi); }
+[data-theme="neon"] .kv > b, [data-theme="synthwave"] .kv > b { text-shadow: 0 0 .7rem var(--c, transparent); }
+
+/* ---------- meters: the level is --v (0-100) on the element or any parent ---------- */
+[data-stat="health"] { --c: var(--c-health); } [data-stat="armor"] { --c: var(--c-armor); }
+[data-stat="hunger"] { --c: var(--c-hunger); } [data-stat="thirst"] { --c: var(--c-thirst); }
+[data-stat="stamina"] { --c: var(--c-stamina); } [data-stat="stress"] { --c: var(--c-stress); }
+[data-stat="oxygen"] { --c: var(--c-oxygen); } [data-stat="voice"] { --c: var(--c-voice); }
+[data-stat="fuel"] { --c: var(--c-fuel); } [data-stat="engine"] { --c: var(--c-engine); }
+[data-stat="body"] { --c: var(--c-armor); } [data-stat="xp"] { --c: var(--accent-hi); }
+
+.bar {
+  display: block; flex: 1; min-width: 3rem; height: .5rem; border-radius: var(--r);
+  background: linear-gradient(var(--c, var(--accent)), var(--c, var(--accent))) 0 0 / calc(var(--v) * 1%) 100% no-repeat, var(--track);
+  transition: --v .4s var(--ease);
+}
+/* cut into ten segments */
+.bar--seg {
+  height: .625rem; border-radius: 0;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(10% - .1875rem), transparent 0 10%);
+  mask: repeating-linear-gradient(90deg, #000 0 calc(10% - .1875rem), transparent 0 10%);
+}
+.bar--thin { height: .25rem; }
+/* an icon, a bar and the number: <div class="meter" data-stat="fuel" style="--v:64"><i class="ico ico-fuel"></i><span class="bar bar--seg"></span><b>64%</b></div> */
+.meter { display: flex; align-items: center; gap: .7rem; transition: --v .4s var(--ease); }
+.meter > .ico { color: var(--text-2); font-size: 1rem; }
+.meter > small { min-width: 3.2rem; }
+.meter > b { min-width: 2.6rem; text-align: right; font: var(--w-head) .875rem/1 var(--font-num), var(--fallback); }
+.is-low { --c: var(--bad); }
+.is-low > .ico, .is-low > b { color: var(--bad); animation: rp-pulse 1s ease-in-out infinite; }
+
+/* ---------- key hint, progress, toasts ---------- */
+.kbd {
+  display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; padding: 0 .4rem;
+  background: var(--accent); color: var(--on-accent); border-radius: var(--r);
+  font: var(--w-head) .8125rem/1 var(--font-head), var(--fallback); box-shadow: 0 0 calc(.6rem * var(--glow)) var(--accent);
+}
+/* <div class="hint"><span class="kbd">E</span>Open the shop</div> */
+.hint {
+  display: inline-flex; align-items: center; gap: .65rem; padding: .5rem .9rem .5rem .5rem; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-lg); font-weight: 600; box-shadow: var(--shadow);
+}
+/* <div class="progress" style="--v:40"><div class="progress-top"><span>Repairing</span><b>40%</b></div><span class="bar"></span></div> */
+.progress {
+  width: 22rem; padding: .75rem .9rem .85rem; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--shadow); transition: --v .2s linear;
+}
+.progress-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .55rem; }
+.progress-top > span {
+  font: var(--w-head) .75rem/1.2 var(--font-head), var(--fallback); text-transform: var(--caps); letter-spacing: var(--track-em);
+}
+.progress-top > b { color: var(--accent-hi); font: var(--w-head) .875rem/1 var(--font-num), var(--fallback); }
+
+/* <div class="toasts"><div class="toast toast--ok"><i class="ico ico-check"></i><div><b>Paid</b><p>You received $250</p></div></div></div> */
+.toasts { display: flex; flex-direction: column; gap: .6rem; width: 20rem; }
+.toast {
+  --c: var(--info); position: relative; display: flex; gap: .75rem; align-items: flex-start; overflow: hidden;
+  padding: .8rem .95rem .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--shadow); animation: rp-in .28s var(--ease) both;
+}
+.toast > .ico { margin-top: .05rem; color: var(--c); font-size: 1.05rem; }
+.toast b {
+  display: block; font: var(--w-head) .8125rem/1.25 var(--font-head), var(--fallback);
+  text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .6);
+}
+.toast p { margin-top: .15rem; color: var(--text-2); font-size: .8125rem; line-height: 1.35; }
+/* the time left: set --ms (the toast's duration in ms) on the toast */
+.toast::after {
+  content: ''; position: absolute; left: 0; bottom: 0; width: 100%; height: .125rem; background: var(--c);
+  box-shadow: 0 0 calc(.6rem * var(--glow)) var(--c); transform-origin: left;
+  animation: rp-drain calc(var(--ms, 5000) * 1ms) linear forwards;
+}
+.toast--ok { --c: var(--ok); } .toast--warn { --c: var(--warn); } .toast--bad { --c: var(--bad); }
+.toast.is-leaving { animation: rp-out .22s ease-in both; }
+
+@keyframes rp-in { from { opacity: 0; transform: translateY(.5rem); } }
+@keyframes rp-out { to { opacity: 0; transform: translateY(-.4rem); } }
+@keyframes rp-pop { from { opacity: 0; transform: translateY(.75rem) scale(.985); } }
+@keyframes rp-fade { from { opacity: 0; } }
+@keyframes rp-drain { to { transform: scaleX(0); } }
+@keyframes rp-pulse { 50% { opacity: .55; } }

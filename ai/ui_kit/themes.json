@@ -1,0 +1,16 @@
+{
+  "_comment": "The UI kit's six looks and three bases, as the planner and the build name them. core.css holds each theme's tokens under [data-theme=\"<key>\"].",
+  "themes": [
+    {"key": "neon", "name": "NEON ESPORTS", "look": "navy-black panels, electric blue, a neon colour per value, heavy uppercase type, hexagon badges and slanted tags", "suits": "HUDs, racing, gangs, drugs, anything loud"},
+    {"key": "minimal", "name": "CLEAN MINIMAL", "look": "soft dark grey, rounded cards, one calm blue, quiet sentence-case type", "suits": "shops, banks, garages, phones, everyday menus"},
+    {"key": "tactical", "name": "TACTICAL", "look": "olive-black and amber, square corners with one cut, monospaced numbers", "suits": "police, EMS, military, MDT, dispatch, heists"},
+    {"key": "luxury", "name": "LUXURY", "look": "black and gold, thin gold lines, engraved serif headings with wide spacing", "suits": "casinos, car dealers, VIP, real estate, jewellery"},
+    {"key": "synthwave", "name": "SYNTHWAVE", "look": "purple night, magenta and cyan glow, wide futuristic type", "suits": "nightclubs, arcades, drift and street racing"},
+    {"key": "native", "name": "GTA NATIVE", "look": "flat black panels, white condensed type, the game's own yellow, no rounding", "suits": "anything that should look like part of GTA itself"}
+  ],
+  "bases": [
+    {"key": "hud", "name": "HUD", "for": "passive overlays the player never clicks: status, money, speedometer, compass, notifications, a progress bar"},
+    {"key": "panel", "name": "MENU PANEL", "for": "one menu the player clicks: a shop, garage, boss menu, crafting, bank, a form or dialog"},
+    {"key": "app", "name": "TABLET APP", "for": "a tablet, laptop or MDT with several pages and a sidebar"}
+  ]
+}

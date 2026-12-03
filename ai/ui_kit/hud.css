@@ -1,0 +1,157 @@
+/* ================= HUD: passive overlays (status, money, vehicle, compass) ================= */
+.hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .25s ease; }
+.hud.is-off { opacity: 0; }
+
+/* Eight places on screen. bl sits to the right of the minimap; nothing else may use the bottom-left corner. */
+.hud-zone { position: absolute; display: flex; gap: .75rem; }
+.hud-zone--tl { top: 2rem; left: 2rem; flex-direction: column; align-items: flex-start; }
+.hud-zone--tc { top: 1.5rem; left: 50%; transform: translateX(-50%); flex-direction: column; align-items: center; }
+.hud-zone--tr { top: 2rem; right: 2rem; flex-direction: column; align-items: flex-end; }
+.hud-zone--ml { top: 50%; left: 2rem; transform: translateY(-50%); flex-direction: column; align-items: flex-start; }
+.hud-zone--mr { top: 50%; right: 2rem; transform: translateY(-50%); flex-direction: column; align-items: flex-end; }
+.hud-zone--bl { bottom: 1.6rem; left: calc(27.5vh + 2rem); align-items: flex-end; }
+.hud-zone--bc { bottom: 2rem; left: 50%; transform: translateX(-50%); flex-direction: column; align-items: center; }
+.hud-zone--br { bottom: 2rem; right: 2rem; align-items: flex-end; }
+
+/* ---------- status badges ----------
+   <div class="stats">
+     <div class="stat" data-stat="health" style="--v:82"><i class="ico ico-heart"></i><b>82</b></div>
+   </div>
+   The outline of each badge fills with --v. The theme decides the shape (hexagon, circle, diamond, square). */
+.stats { display: flex; gap: .55rem; align-items: flex-end; }
+.stat {
+  position: relative; width: 3.5rem; padding-top: 3.85rem; text-align: center; transition: --v .45s var(--ease);
+  filter: drop-shadow(0 .25rem .5rem rgba(0, 0, 0, .55)) drop-shadow(0 0 calc(.35rem * var(--glow)) var(--c));
+}
+.stat::before, .stat::after { content: ''; position: absolute; -webkit-clip-path: var(--shape); clip-path: var(--shape); }
+.stat::before {
+  left: 0; top: 0; width: 3.5rem; height: 3.5rem;
+  background: conic-gradient(from 180deg, var(--c) calc(var(--v) * 1%), var(--track) 0);
+}
+.stat::after { left: .25rem; top: .25rem; width: 3rem; height: 3rem; background: var(--solid); }
+.stat > .ico {
+  position: absolute; z-index: 1; left: 50%; top: 1.75rem; transform: translate(-50%, -50%); color: var(--c);
+  font-size: 1.25rem;
+}
+.stat > b {
+  display: inline-block; min-width: 2.35rem; padding: .16rem .3rem .14rem; background: var(--panel);
+  border-bottom: .125rem solid var(--c); border-radius: var(--r) var(--r) 0 0;
+  font: var(--w-head) .8125rem/1 var(--font-num), var(--fallback);
+}
+.stat.is-low > b { color: var(--bad); }
+.stat.is-low { animation: rp-pulse 1s ease-in-out infinite; }
+.stat.is-low > .ico, .stat.is-low > b { animation: none; }   /* the badge pulses as one: twice would fade it out */
+/* smaller badges, no number */
+.stats--sm .stat { width: 2.75rem; padding-top: 2.75rem; }
+.stats--sm .stat::before { width: 2.75rem; height: 2.75rem; }
+.stats--sm .stat::after { left: .2rem; top: .2rem; width: 2.35rem; height: 2.35rem; }
+.stats--sm .stat > .ico { top: 1.375rem; font-size: 1.05rem; }
+.stats--sm .stat > b { display: none; }
+/* the same markup as a list of bars: <div class="stats stats--bars card"> */
+.stats--bars { flex-direction: column; align-items: stretch; gap: .6rem; width: 15rem; }
+.stats--bars .stat {
+  display: flex; align-items: center; gap: .7rem; width: auto; padding: 0; filter: none; text-align: left;
+}
+.stats--bars .stat::before {
+  position: static; order: 2; flex: 1; width: auto; height: .5rem; -webkit-clip-path: none; clip-path: none;
+  border-radius: var(--r);
+  background: linear-gradient(var(--c), var(--c)) 0 0 / calc(var(--v) * 1%) 100% no-repeat, var(--track);
+}
+.stats--bars .stat::after { display: none; }
+.stats--bars .stat > .ico { position: static; order: 1; transform: none; font-size: 1.05rem; }
+.stats--bars .stat > b {
+  order: 3; min-width: 2.1rem; padding: 0; background: none; border: 0; text-align: right; font-size: .875rem;
+}
+
+/* ---------- player card (server, job, id, money) ----------
+   <div class="card card--tab hud-card">
+     <div class="card-head"><div><small class="over over--accent">My Server</small><h3>Police · Sergeant</h3></div><span class="tag">ID 10</span></div>
+     <div class="kv" data-kv="cash"><i class="ico ico-cash"></i><span>Cash</span><b>$120,000</b></div>
+     <div class="kv" data-kv="bank"><i class="ico ico-bank"></i><span>Bank</span><b>$338,238</b></div>
+   </div> */
+.hud-card { width: 19rem; padding: .95rem 1.1rem .45rem; }
+.hud-card h3 { font-size: 1rem; }
+.hud-card .card-head { margin-bottom: .8rem; }
+/* money alone, without a card: <div class="money"><div class="kv" data-kv="cash">…</div></div> */
+.money { display: flex; flex-direction: column; gap: .35rem; min-width: 13rem; }
+.money .kv {
+  padding: .45rem .8rem; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+
+/* ---------- speedometer ----------
+   <div class="speedo" style="--v:38; --rpm:62">           --v: speed as % of the dial's top speed; --rpm: 0-100,
+                                                            the outer ticks (they follow --v when --rpm is not set)
+     <span class="tag speedo-gear">3</span>
+     <b class="speedo-num"><i>0</i>85</b>                   leading zeros go in <i> and are drawn dim
+     <small>KM/H</small>
+   </div> */
+.speedo {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 13.5rem; height: 13.5rem; border-radius: 50%; transition: --v .25s linear;
+  background: radial-gradient(closest-side, var(--solid) 0 73%, transparent 74%);
+  filter: drop-shadow(0 .4rem 1rem rgba(0, 0, 0, .55));   /* also makes the dial its own layer, for the z-index below */
+}
+.speedo::before, .speedo::after, .speedo > small::before { content: ''; position: absolute; z-index: -1; border-radius: 50%; }
+/* the outer ring of ticks follows --rpm */
+.speedo::before {
+  inset: 0;
+  background: conic-gradient(from 225deg, var(--text) calc(var(--rpm, var(--v)) * 2.7deg), rgba(255, 255, 255, .16) 0 270deg, transparent 0);
+  -webkit-mask: repeating-conic-gradient(from 225deg, #000 0 4.6deg, transparent 0 7.5deg), radial-gradient(closest-side, transparent 0 89%, #000 90% 99%, transparent 100%);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+/* the inner arc: its track (drawn by the unit label, so the glow is the arc's alone) and the part --v fills */
+.speedo::after, .speedo > small::before {
+  inset: 1.15rem;
+  -webkit-mask: radial-gradient(closest-side, transparent 0 88%, #000 89% 99%, transparent 100%);
+  mask: radial-gradient(closest-side, transparent 0 88%, #000 89% 99%, transparent 100%);
+}
+.speedo > small::before { background: conic-gradient(from 225deg, var(--track) 0 270deg, transparent 0); }
+.speedo::after {
+  background: conic-gradient(from 225deg, var(--accent) calc(var(--v) * 2.7deg), transparent 0);
+  filter: drop-shadow(0 0 calc(.3rem * var(--glow)) var(--accent));
+}
+.speedo-gear { position: absolute; top: 2.55rem; min-width: 2.2rem; justify-content: center; font-size: .9375rem; }
+.speedo-num { margin-top: 1.1rem; font: var(--w-head) 3.5rem/1 var(--font-num), var(--fallback); letter-spacing: -.01em; }
+.speedo-num > i { font-style: normal; opacity: .22; }
+.speedo > small {
+  margin-top: .35rem; color: var(--muted);
+  font: var(--w-head) .75rem/1 var(--font-head), var(--fallback); letter-spacing: .28em; text-indent: .28em;
+}
+/* speed without a dial: <div class="speedo speedo--flat card card--tab">…same children…</div> */
+.speedo--flat {
+  flex-direction: row; align-items: baseline; gap: .5rem; width: auto; height: auto; padding: .7rem 1.1rem;
+  border-radius: var(--r-lg); background: var(--panel); filter: none;
+}
+.speedo--flat::after, .speedo--flat > small::before { display: none; }
+.speedo--flat.card::before { inset: -1px auto auto -1px; z-index: 0; border-radius: 0; -webkit-mask: none; mask: none; background: var(--accent); }
+.speedo--flat .speedo-num { margin: 0; font-size: 2.75rem; }
+.speedo--flat .speedo-gear { position: static; align-self: center; order: 3; }
+.speedo--flat > small { margin: 0; }
+
+/* ---------- vehicle card (fuel, engine, lamps) beside the speedometer ----------
+   <div class="card card--tab veh">
+     <div class="meter" data-stat="fuel" style="--v:64"><i class="ico ico-fuel"></i><span class="bar bar--seg"></span><b>64%</b></div>
+     <div class="meter" data-stat="engine" style="--v:92"><i class="ico ico-engine"></i><span class="bar bar--seg"></span><b>92%</b></div>
+     <div class="lamps"><i class="ico ico-belt is-on"></i><i class="ico ico-gauge"></i><i class="ico ico-lights is-on"></i></div>
+   </div> */
+.veh { display: flex; flex-direction: column; gap: .75rem; width: 16.5rem; padding: 1rem 1.1rem; }
+.lamps { display: flex; gap: 1rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.lamps > .ico { color: var(--muted); opacity: .55; font-size: 1.15rem; transition: color .2s, opacity .2s; }
+.lamps > .ico.is-on { color: var(--ok); opacity: 1; filter: drop-shadow(0 0 calc(.3rem * var(--glow)) var(--ok)); }
+.lamps > .ico.is-warn { color: var(--bad); opacity: 1; animation: rp-pulse 1s ease-in-out infinite; }
+
+/* ---------- compass and street: top centre ----------
+   <div class="compass"><b>NW</b><span class="compass-deg">315°</span><div><small class="over">Vinewood Blvd</small><span>Downtown</span></div></div> */
+.compass {
+  display: flex; align-items: center; gap: .85rem; padding: .5rem 1rem; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+.compass > b { color: var(--accent-hi); font: var(--w-head) 1.25rem/1 var(--font-head), var(--fallback); }
+.compass-deg { padding-right: .85rem; border-right: 1px solid var(--line); color: var(--muted); font: var(--w-head) .8125rem/1 var(--font-num), var(--fallback); }
+.compass > div > span { display: block; margin-top: .15rem; font-weight: 600; font-size: .8125rem; }
+
+/* a small label and a value on their own: job badge, zone name, clock
+   <div class="card card--tab chip"><small class="over over--accent">Job</small><b>Mechanic · Boss</b></div> */
+.chip { padding: .6rem .9rem .65rem; }
+.chip > b { display: block; margin-top: .25rem; font: var(--w-head) .9375rem/1.15 var(--font-head), var(--fallback); text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .5); }

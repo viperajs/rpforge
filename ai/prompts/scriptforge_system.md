@@ -1043,6 +1043,7 @@ end
 | Notify | `xPlayer.showNotification(msg, 'info' \| 'success' \| 'error' \| 'warning')`; client `ESX.ShowNotification(msg, type, length)` |
 | Progress bar (client) | `ESX.Progressbar(label, ms, { FreezePlayer = true, onFinish = fn, onCancel = fn })` — returns at once; act in `onFinish` |
 | Usable item | `ESX.RegisterUsableItem(name, function(source) ... end)` — remove the item yourself |
+| Owned vehicles (DB) | `owned_vehicles`: `owner` (identifier), `plate`, `vehicle` (JSON of the client's `ESX.Game.GetVehicleProperties(veh)`: model, plate, health, fuel, colours, mods — restore with `ESX.Game.SetVehicleProperties(veh, props)`), `type`, `job`, `stored`, `parking`, `pound`. No other columns: a vehicle's fuel and health live in that JSON |
 | Society funds | `TriggerEvent('esx_addonaccount:getSharedAccount', 'society_' .. job, function(account) end)` — check `account.money` before `account.removeMoney(n)` (no checks of its own) |
 
 Functions on the ESX object are callable tables, not Lua functions: guard

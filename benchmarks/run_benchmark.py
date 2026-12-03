@@ -61,6 +61,7 @@ import model_tiers  # noqa: E402
 import security_scan  # noqa: E402
 import verify_pipeline  # noqa: E402
 from admin_metrics import USD_TO_EUR  # noqa: E402
+import ui_kit  # noqa: E402
 from script_prompt import generation_system_prompt, nui_design_prompt  # noqa: E402
 from script_validator import (  # noqa: E402
     find_incomplete_files, find_missing_manifest_files, has_usable_files, validate_script_files,
@@ -220,12 +221,21 @@ def _has_ui(task: dict) -> bool:
     return ai_generator.wants_nui_design(task.get("description") or task["prompt"])
 
 
+def _kit(task: dict):
+    """The UI kit production builds this task's UI on (ai_generator.kit_use),
+    None for a task without a UI."""
+    return ai_generator.kit_use(task.get("description") or task["prompt"]) if _has_ui(task) else None
+
+
 def _input_tokens(system: System, task: dict) -> int:
     chars = len(task["prompt"])
     if system.kind == "rpforge":
         user, resolved = ai_generator._build_user_prompt(task["prompt"], task["framework"], "")
         chars = len(user) + len(generation_system_prompt(resolved))
-        if _has_ui(task):
+        kit = _kit(task)
+        if kit is not None:
+            chars += len(ui_kit.build_prompt(kit.bases))
+        elif _has_ui(task):
             chars += len(nui_design_prompt())
     return int(chars / CHARS_PER_TOKEN) + 50
 
@@ -317,14 +327,22 @@ def _scorable(files: "list[dict]") -> "list[dict]":
 
 
 async def score_output(raw_or_files, framework: str, prompt: str, truncated: bool,
-                       title: str = "") -> dict:
+                       title: str = "", kit: bool = False) -> dict:
     """Objective score of one output. `works` = a usable, complete resource
     whose Lua compiles, whose NUI JS parses, whose manifest is valid and which
     (when the FXServer stage is configured) boots without console errors.
     `pass` = works AND no critical/high security/manifest finding. RPForge's
     own style validator is recorded but never decides pass/fail."""
-    files = _scorable(ai_generator.parse_script_output(raw_or_files)[0]
-                      if isinstance(raw_or_files, str) else raw_or_files)
+    if isinstance(raw_or_files, str):
+        files = ai_generator.parse_script_output(raw_or_files)[0]
+        if kit:
+            # RPForge's raw answer never holds the UI kit its page links: the
+            # server adds that file (ui_kit.attach), so the score reads the
+            # resource as it is delivered. A no-op for a page that links none.
+            files = ui_kit.attach(files)
+    else:
+        files = raw_or_files
+    files = _scorable(files)
     style_errors = validate_script_files(files, framework=framework, description=prompt) if files else []
     report = await verify_pipeline.verify(files, framework, [], title)
     counts = verify_pipeline.counts(report)
@@ -401,7 +419,7 @@ async def _run_rpforge(system: System, task: dict) -> dict:
     """The production path of generate_script, with the first model output
     kept aside so first-try quality can be scored too."""
     user, resolved = ai_generator._build_user_prompt(task["prompt"], task["framework"], "")
-    with ai_generator._prompt_profile(resolved, _has_ui(task)):
+    with ai_generator._prompt_profile(resolved, _has_ui(task), kit=_kit(task)):
         messages = [{"role": "user", "content": user}]
         try:
             raw, truncated, usage = await ai_generator._claude_complete(messages, model=system.model)
@@ -466,12 +484,14 @@ async def run_one(system: System, task: dict, out_dir: Path, caller=None) -> dic
     if run.get("final_raw") is not None and run["final_raw"] != run["first"]["raw"]:
         (raw_dir / f"{system.name}.final.txt").write_text(run["final_raw"], encoding="utf-8")
     framework = run.get("framework") or task["framework"]
+    ours = system.kind == "rpforge"
     first = await score_output(run["first"]["raw"], framework, task["prompt"], run["first"]["truncated"],
-                               task["id"])
+                               task["id"], kit=ours)
     if run.get("final_files") is not None:
         final = await score_output(run["final_files"], framework, task["prompt"], run["final_truncated"], task["id"])
     elif run.get("final_raw") is not None:
-        final = await score_output(run["final_raw"], framework, task["prompt"], run["final_truncated"], task["id"])
+        final = await score_output(run["final_raw"], framework, task["prompt"], run["final_truncated"], task["id"],
+                                   kit=ours)
     else:
         final = dict(first, works=False, **{"pass": False})
         record["error"] = run.get("error")
@@ -904,12 +924,14 @@ async def rescore_existing(out_dir: Path, note: str, tasks_file: Path = TASKS_FI
             continue
         task = by_id[r["task"]]
         first_raw = first_path.read_text(encoding="utf-8")
-        first = await score_output(first_raw, task["framework"], task["prompt"], r["first"]["truncated"], task["id"])
+        ours = r["system"].startswith("rpforge")
+        first = await score_output(first_raw, task["framework"], task["prompt"], r["first"]["truncated"], task["id"],
+                                   kit=ours)
         if r.get("delivered"):
             final_path = first_path.with_name(f"{r['system']}.final.txt")
             final_raw = final_path.read_text(encoding="utf-8") if final_path.exists() else first_raw
             final = await score_output(final_raw, task["framework"], task["prompt"], r["final"]["truncated"],
-                                       task["id"])
+                                       task["id"], kit=ours)
         else:
             final = dict(first, works=False, **{"pass": False})
         before = (verdict(r["first"]), verdict(r["final"]), r["final"]["critical_high"])

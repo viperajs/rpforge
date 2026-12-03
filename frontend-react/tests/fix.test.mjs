@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {
   ESCROW_MESSAGE, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FixInputError, assembleFixedZip, binaryProblem,
-  classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice, parsePastedFiles,
-  readFixZip, sizeText, staleFixedFiles,
+  UI_KIT_MARKER, classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice,
+  isUiKit, parsePastedFiles, readFixZip, sizeText, staleFixedFiles,
 } from '../src/lib/fix.ts';
 
 // Fix my script, the browser half (src/lib/fix.ts): reading the zip, what is
@@ -22,6 +22,35 @@ async function zipOf(entries, folder = 'qb-shop/') {
 }
 
 const reject = (promise, code) => assert.rejects(promise, (e) => e instanceof FixInputError && e.code === code);
+
+// RP Forge's own stylesheet in a resource it built (backend ui_kit.py): the
+// same 60 KB in every such resource and never where a bug is. Sent, it alone
+// would fill the first price bracket.
+const KIT = `${UI_KIT_MARKER} 1 - the base look of this resource's UI: themes, icons and components. */\n`
+  + ':root { --accent: #2d7dff; }\n'.repeat(2500);
+
+test('the UI kit of a resource RP Forge built stays in the zip', async () => {
+  assert.ok(KIT.length > 60_000);
+  assert.equal(isUiKit('html/kit.css', KIT), true);
+  assert.equal(isUiKit('ui/KIT.css', `\uFEFF\n${KIT}`), true);
+  assert.equal(isUiKit('html/kit.css', 'body { margin: 0 }'), false);      // the user's own file of that name
+  assert.equal(isUiKit('html/style.css', KIT), false);
+  assert.equal(isUiKit('html/kit.css'), false);
+  assert.equal(classifyPath('html/kit.css', KIT), 'other');
+  assert.equal(classifyPath('html/kit.css', 'body { margin: 0 }'), 'code');
+
+  const source = await readFixZip(await zipOf({
+    'fxmanifest.lua': MANIFEST, 'client.lua': 'print(1)\n', 'server.lua': 'print(2)\n',
+    'html/index.html': '<link rel="stylesheet" href="kit.css">', 'html/kit.css': KIT, 'html/style.css': 'b{}',
+  }), 'qb-shop.zip');
+  assert.deepEqual(source.files.map((f) => f.name).filter((n) => n.endsWith('.css')), ['html/style.css']);
+  assert.ok(source.otherFiles.includes('html/kit.css'));
+  assert.ok(source.codeBytes < 1000);                                      // priced without it
+
+  const pasted = parsePastedFiles(`=== client.lua ===\nprint(1)\n\n=== html/kit.css ===\n${KIT}`);
+  assert.deepEqual(pasted.files.map((f) => f.name), ['client.lua']);
+  assert.deepEqual(pasted.otherFiles, ['html/kit.css']);
+});
 
 test('only source code is sent; assets, SQL, node_modules and bundles stay', () => {
   for (const name of ['fxmanifest.lua', 'client/main.lua', 'html/index.html', 'html/app.js', 'html/style.css', 'locales/en.json']) {
