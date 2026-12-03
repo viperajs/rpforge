@@ -109,7 +109,9 @@ npm run build
 
 `--fresh` asks the API for a new take although one is cached (one request,
 197 characters, with the endpoint's own per-character alignment);
-`build` then re-syncs picture and sound to it. Afterwards look at the contact
+`build` then re-syncs picture and sound to it. With a key whose plan may not
+use the voice, `--fresh` stops with ElevenLabs' own reason, changes nothing and
+bills nothing: the cached take stays the film's voice. Afterwards look at the contact
 sheet again and run `npm run listen`: a new take paces the lines a little
 differently, and each line must still end before the next one's `at` (the
 script stops with the line's name when one does not).

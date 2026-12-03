@@ -55,6 +55,13 @@ if (files) {
     fail('ELEVENLABS_API_KEY is missing: add it to marketing/video/.env.local (or the repository\'s .env.local).');
   }
   let got = await requestTake(script.voice, key);
+  if (got.refused && cached(script.voice)) {
+    // --fresh on a plan that may not use the voice: the take that is cached
+    // stays the film's voice. Never trade it for a stand-in, never bill for one.
+    fail(`${script.voice.name} was refused (${got.refused}). Nothing was changed and nothing was billed: `
+      + `the cached take vo/cache/${cached(script.voice).hash}.mp3 is still the film's voice. `
+      + '--fresh needs a key from a paid ElevenLabs plan.');
+  }
   if (got.refused && script.standIn) {
     // A free ElevenLabs plan cannot use library voices through the API.
     console.warn(`vo: ${script.voice.name} was refused (${got.refused}).`);
