@@ -15,17 +15,20 @@ import type { SceneProps } from './common';
 /** pages/Home.tsx FRAMEWORK_NOTE. */
 const NOTE: Record<string, string> = { QBCore: 'qb-core', ESX: 'es_extended', Qbox: 'qbx_core', Standalone: 'No framework' };
 
+/** The button stands apart from the heading and its note, low enough that the
+ * robot's head stays under the note when it strikes (`deep` is its size there,
+ * a share of `scale`); the robot keeps to the right of the text in both cuts. */
 export function endLayout(L: Layout) {
   return L.portrait
     ? {
       cx: 540, mark: { cy: 425, w: 400 }, word: { y: 540, size: 116 }, url: { y: 690, size: 58 },
-      strip: { y: 800, w: 1000, scale: 1.6 }, cta: { y: 925, w: 960, scale: 1.5 }, button: { x: 540, y: 1112 },
-      home: { x: 905, y: L.floor }, scale: 0.82,
+      strip: { y: 800, w: 1000, scale: 1.6 }, cta: { y: 925, w: 960, scale: 1.5 }, button: { x: 540, y: 1210 },
+      home: { x: 905, y: L.floor }, scale: 0.82, deep: 0.75, jump: 14,
     }
     : {
-      cx: 960, mark: { cy: 205, w: 340 }, word: { y: 300, size: 104 }, url: { y: 432, size: 52 },
-      strip: { y: 535, w: 1040, scale: 1.3 }, cta: { y: 650, w: 1000, scale: 1.3 }, button: { x: 960, y: 818 },
-      home: { x: L.mascot.x, y: L.floor }, scale: L.mascot.scale,
+      cx: 960, mark: { cy: 155, w: 340 }, word: { y: 250, size: 104 }, url: { y: 382, size: 52 },
+      strip: { y: 485, w: 1040, scale: 1.3 }, cta: { y: 600, w: 1000, scale: 1.3 }, button: { x: 960, y: 890 },
+      home: { x: 1600, y: L.floor }, scale: L.mascot.scale, deep: 0.58, jump: 30,
     };
 }
 
@@ -38,6 +41,7 @@ export function End({ frame, B, L }: SceneProps) {
   const wordK = pop(frame, e.logo + 4, fps, { damping: 11, stiffness: 200 });
   const urlK = pop(frame, e.url, fps, { damping: 10, stiffness: 220 });
   const startK = pop(frame, e.start, fps, { damping: 12, stiffness: 190 });
+  const buttonK = pop(frame, e.start + 4, fps, { damping: 12, stiffness: 190 });
   const creditK = interpolate(frame, [e.credit - 2, e.credit + 5, e.credit + 30], [0, 1, 0.55], clamp);
   const hitK = interpolate(frame, [e.hit, e.hit + 3, e.hit + 30], [0, 1, 0.4], clamp);
   const q = shake(frame, e.hit, 12, 12);
@@ -82,7 +86,7 @@ export function End({ frame, B, L }: SceneProps) {
       {frame >= e.frameworks - 1 && (
         <div style={{ position: 'absolute', left: G.cx - G.strip.w / 2, top: G.strip.y }}>
           <UI width={G.strip.w / G.strip.scale} scale={G.strip.scale}>
-            <ul className="fw-strip" aria-label="Supported frameworks">
+            <ul className="fw-strip" aria-label="Supported frameworks" data-probe="end.strip">
               {FRAMEWORKS.map((fw, i) => (
                 <li key={fw} style={{ opacity: Math.min(1, fwK(i) * 1.6), transform: `translateY(${(1 - fwK(i)) * 24}px)` }}>
                   <div className="fw-cell">
@@ -107,20 +111,26 @@ export function End({ frame, B, L }: SceneProps) {
         }}>
           <UI width={G.cta.w / G.cta.scale} scale={G.cta.scale}>
             <div className="text-center">
-              <h2 className="h-section" style={{ fontSize: P ? 38 : 40 }}>
+              <h2 className="h-section" data-probe="end.heading" style={{ fontSize: P ? 38 : 40 }}>
                 Start with <span style={creditK ? { color: `rgba(253,186,116,${0.6 + 0.4 * creditK})`, textShadow: `0 0 ${22 * creditK}px rgba(249,115,22,0.85)` } : undefined}>one free credit</span>
               </h2>
-              <p className="mt-2 text-muted" style={{ fontSize: P ? 17 : 16 }}>1 free credit when you verify your email.</p>
-              <div className="mt-5 flex justify-center">
-                <span className="btn-primary btn-lg" data-probe="end.button" style={{
-                  transform: frame >= e.hit - 1 && frame <= e.hit + 3 ? 'scale(0.94)' : undefined,
-                  boxShadow: hitK ? `0 0 0 ${5 * hitK}px rgba(249,115,22,0.3), 0 12px ${44 * hitK}px -6px rgba(249,115,22,1)` : undefined,
-                }}>
-                  <Icon name="sparkles" /> Open ScriptForge
-                </span>
-              </div>
+              <p className="mt-2 text-muted" data-probe="end.note" style={{ fontSize: P ? 17 : 16 }}>1 free credit when you verify your email.</p>
             </div>
           </UI>
+        </div>
+      )}
+      {frame >= e.start + 3 && (
+        <div style={{
+          position: 'absolute', left: G.button.x, top: G.button.y, whiteSpace: 'nowrap',
+          transform: `translate(-50%, -50%) translateY(${(1 - buttonK) * 50}px) scale(${G.cta.scale})`,
+          opacity: Math.min(1, buttonK * 1.6),
+        }}>
+          <span className="btn-primary btn-lg" data-probe="end.button" style={{
+            transform: frame >= e.hit - 1 && frame <= e.hit + 3 ? 'scale(0.94)' : undefined,
+            boxShadow: hitK ? `0 0 0 ${5 * hitK}px rgba(249,115,22,0.3), 0 12px ${44 * hitK}px -6px rgba(249,115,22,1)` : undefined,
+          }}>
+            <Icon name="sparkles" /> Open ScriptForge
+          </span>
         </div>
       )}
 
@@ -137,19 +147,21 @@ export function endSteps(B: Beats, L: Layout): { start: { x: number; y: number; 
   const e = B.end;
   const G = endLayout(L);
   const P = L.portrait;
-  const deep = G.scale * 0.75;
+  const deep = G.scale * G.deep;
   // The blow lands on the button's right end, struck from its right.
   const hit = standToHit(G.button.x + (P ? 150 : 130), G.button.y, deep, -1);
   const steps: Step[] = [
     { kind: 'mood', f0: 0, f1: e.end, expression: 'happy' },
-    { kind: 'look', f0: 0, f1: e.start, look: P ? -0.5 : 0.8 },
+    { kind: 'look', f0: 0, f1: e.start, look: -0.5 },
+    // In 16:9 it lands here from the checker's left side, still facing its leap.
+    { kind: 'face', at: e.logo + 4, facing: -1 },
     { kind: 'hop', at: e.logo + 2, height: 50 },
-    { kind: 'point', f0: e.url - 2, f1: e.frameworks + 14, angle: P ? -150 : -120 },
-    { kind: 'jump', f0: e.hit - 15, f1: e.hit - 1, x: hit.x, y: hit.y, height: P ? 90 : 140, scale: deep },
+    { kind: 'point', f0: e.url - 2, f1: e.frameworks + 14, angle: -150 },
+    { kind: 'jump', f0: e.hit - 15, f1: e.hit - 1, x: hit.x, y: hit.y, height: G.jump, scale: deep },
     { kind: 'face', at: e.hit - 1, facing: -1 },
     { kind: 'hit', at: e.hit },
-    { kind: 'jump', f0: e.hit + 9, f1: e.hit + 23, x: G.home.x, y: G.home.y, height: 70, scale: G.scale },
-    { kind: 'face', at: e.hit + 24, facing: P ? -1 : 1 },
+    { kind: 'jump', f0: e.hit + 9, f1: e.hit + 23, x: G.home.x, y: G.home.y, height: G.jump, scale: G.scale },
+    { kind: 'face', at: e.hit + 24, facing: -1 },
     { kind: 'wave', f0: e.hit + 26, f1: e.end - 4 },
   ];
   return { start: { ...G.home, scale: G.scale, facing: P ? -1 : 1 }, steps };
