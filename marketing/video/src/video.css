@@ -1,3 +1,10 @@
 /* Only what the video adds on top of the site's index.css. */
 .video-root { font-family: var(--font-sans); color: var(--text); background: var(--bg); overflow: hidden; }
 .video-root * { -webkit-font-smoothing: antialiased; }
+
+/* Each frame is shot at whatever moment the browser's clock is at, so nothing
+   may move on that clock: the site's transitions and keyframe animations are
+   off, and what moves is worked out from the frame number instead (the chat
+   dot's pulse: ChatDot; the Plan switch's knob: --knob, 0 off to 1 on). */
+.video-root *, .video-root *::before, .video-root *::after { transition: none !important; animation: none !important; }
+.video-root .switch::after, .video-root .switch[aria-checked="true"]::after { transform: translate(calc(var(--knob, 0) * 18px), -50%); }

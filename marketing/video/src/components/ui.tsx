@@ -4,7 +4,7 @@
 // with the state a moment of the video needs. Where a part is the site's own
 // pure component (Icon, DiffView, CodeLines) it is imported, not copied.
 import type { CSSProperties, ReactNode } from 'react';
-import { Img, staticFile } from 'remotion';
+import { Easing, Img, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import Icon from '../../../../frontend-react/src/components/Icon';
 import DiffView from '../../../../frontend-react/src/components/chat/DiffView';
 import { CodeLines } from '../../../../frontend-react/src/components/home/code';
@@ -112,6 +112,8 @@ export function Composer(p: {
   placeholder?: string;
   caret?: number | null;
   planOn?: boolean;
+  /** The Plan switch's knob, 0 off to 1 on (the site slides it in 0.18 s). */
+  planK?: number;
   showPlan?: boolean;
   sendLabel: string;
   sendPressed?: boolean;
@@ -159,7 +161,8 @@ export function Composer(p: {
           ) : (
             <div className="composer-control composer-control-row">
               <label className="plan-toggle">
-                <button type="button" role="switch" aria-checked={!!p.planOn} className="switch" />
+                <button type="button" role="switch" aria-checked={!!p.planOn} className="switch"
+                  style={{ ['--knob' as string]: p.planK ?? (p.planOn ? 1 : 0) } as CSSProperties} />
                 <span>Plan <span className="text-subtle">· free</span></span>
               </label>
             </div>
@@ -273,6 +276,18 @@ export function PlanCard({ body, generateLabel = 'Generate', pressed, freeGlow, 
   );
 }
 
+const PULSE_EASE = Easing.bezier(0.42, 0, 0.58, 1);
+
+/** The chat's status dot (.chat-dot) with the site's chat-pulse keyframes —
+ * 1.2 s, opacity 0.35 → 1 → 0.35, ease-in-out — worked out from the frame. */
+export function ChatDot() {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = ((frame / fps) % 1.2) / 1.2;
+  const k = PULSE_EASE(t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5);
+  return <span className="chat-dot" style={{ opacity: t < 0.5 ? 0.35 + 0.65 * k : 1 - 0.65 * k }} />;
+}
+
 /** MessageList's StreamingRow for a build: status, the files so far, the note. */
 export function StreamingRow({ label, files, tail, note }: {
   label: string; files: { name: string; done: boolean; lines?: number }[]; tail?: ReactNode; note?: string;
@@ -280,7 +295,7 @@ export function StreamingRow({ label, files, tail, note }: {
   return (
     <AssistantRow>
       <div className="chat-assistant">
-        <div className="chat-status"><span className="chat-dot" /> {label}</div>
+        <div className="chat-status"><ChatDot /> {label}</div>
         {files.length > 0 && (
           <ul className="chat-file-progress">
             {files.map((f) => (

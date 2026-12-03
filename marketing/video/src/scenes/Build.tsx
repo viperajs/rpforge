@@ -2,7 +2,7 @@
 // first, then every file of the resource written — the real Standard build
 // the home page replays (frontend-react/src/lib/demos/coffeeShop.ts) — and
 // the four frameworks of the composer's picker.
-import { interpolate } from 'remotion';
+import { Easing, interpolate } from 'remotion';
 import { COFFEE_SHOP } from '../../../../frontend-react/src/lib/demos/coffeeShop';
 import { clamp, pop, ramp, typed } from '../lib/anim';
 import type { Step } from '../lib/choreo';
@@ -57,6 +57,8 @@ export function Build({ frame, B, L, ch }: SceneProps) {
   const chars = typed(frame, b.typeStart, COFFEE_SHOP.description.length, (COFFEE_SHOP.description.length / (b.typeEnd - b.typeStart)) * fps, fps);
   const sent = frame >= b.send + 2;
   const planOn = frame >= b.planOn;
+  // The knob slides over the site's 0.18 s, eased.
+  const planK = interpolate(frame, [b.planOn, b.planOn + 5], [0, 1], { ...clamp, easing: Easing.bezier(0.25, 0.1, 0.25, 1) });
   const pressing = frame >= b.send - 1 && frame <= b.send + 3;
 
   // Phase C: the frameworks.
@@ -86,7 +88,7 @@ export function Build({ frame, B, L, ch }: SceneProps) {
           text={sent ? '' : COFFEE_SHOP.description.slice(0, chars)}
           placeholder="Describe your script — English or Bulgarian"
           caret={frame >= b.typeStart && !sent ? frame : null}
-          showPlan planOn={planOn}
+          showPlan planOn={planOn} planK={planK}
           sendLabel={planOn ? 'Plan · free' : 'Generate'}
           sendPressed={pressing}
           sendGlow={frame >= b.typeEnd && frame < b.send + 2}

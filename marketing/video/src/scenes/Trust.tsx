@@ -14,7 +14,7 @@ import type { Step } from '../lib/choreo';
 import type { Beats } from '../lib/beats';
 import type { Layout } from '../lib/layout';
 import { Flash, Sparks } from '../components/Fx';
-import { CreditCard, ErrorRow, Icon, ReplayStages, ResultHead, type Fw } from '../components/ui';
+import { ChatDot, CreditCard, ErrorRow, Icon, ReplayStages, ResultHead, type Fw } from '../components/ui';
 import { Place, type SceneProps } from './common';
 
 const FAILED = 'AI generation failed.';
@@ -75,7 +75,7 @@ export function Trust({ frame, B, L, ch }: SceneProps) {
           <div className="replay-progress" style={{ ['--p' as string]: progress } as CSSProperties} aria-hidden="true" />
           <div className="replay-body" style={{ display: 'block', height: 'auto' }}>
             <div className="replay-thread" style={{ minHeight: 0, borderRight: 0 }}>
-              <div className="chat-status !mb-0" style={{ opacity: 1 - statusOut }}><span className="chat-dot" /> Checking your script…</div>
+              <div className="chat-status !mb-0" style={{ opacity: 1 - statusOut }}><ChatDot /> Checking your script…</div>
               <ul className="replay-files">
                 <li data-state="done">
                   <Icon name="check" />

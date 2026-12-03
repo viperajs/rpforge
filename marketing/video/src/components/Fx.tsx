@@ -56,30 +56,40 @@ const KEYWORDS = new Set([
   'broken', 'fix', 'whole', 'resource', 'ui', 'credit',
 ]);
 
-/** Captions: a few words at a time, each word popping in as it is said; the
- * word being said and the key words are orange. A line ends at a full stop, so
- * the stop itself is left off ("rpforge.co." would read as the address). */
+/** Captions: a few words at a time. A line arrives whole, its words dim, and
+ * each word comes up to full as it is said (orange while it is said; the key
+ * words stay orange), so a short last word is never a one-frame flash. A line
+ * that runs straight into the next is cut to it; one followed by a pause rises
+ * and fades. A line ends at a full stop, so the stop itself is left off
+ * ("rpforge.co." would read as the address). */
 export function Captions({ frame, tl, x, y, size, maxWidth }: { frame: number; tl: Timeline; x: number; y: number; size: number; maxWidth: number }) {
-  const group: CaptionGroup | undefined = tl.captions.find((g) => frame >= g.start && frame < g.end);
-  if (!group) return null;
-  const out = Math.max(0, Math.min(1, (frame - (group.end - 5)) / 5));
+  const i = tl.captions.findIndex((g) => frame >= g.start && frame < g.end);
+  if (i < 0) return null;
+  const group: CaptionGroup = tl.captions[i];
+  const prev: CaptionGroup | undefined = tl.captions[i - 1];
+  const next: CaptionGroup | undefined = tl.captions[i + 1];
+  const cutIn = prev !== undefined && prev.end >= group.start;
+  const cutOut = next !== undefined && next.start <= group.end;
+  const arrive = cutIn ? 1 : Math.min(1, (frame - group.start + 1) / 4);
+  const out = cutOut ? 0 : Math.max(0, Math.min(1, (frame - (group.end - 5)) / 5));
   return (
     <div style={{
-      position: 'absolute', left: x, top: y, transform: `translate(-50%, -50%) translateY(${-out * 18}px)`,
-      width: maxWidth, textAlign: 'center', opacity: 1 - out,
+      position: 'absolute', left: x, top: y,
+      transform: `translate(-50%, -50%) translateY(${(1 - arrive) * 14 - out * 18}px)`,
+      width: maxWidth, textAlign: 'center', opacity: arrive * (1 - out),
       fontFamily: 'Outfit, system-ui, sans-serif', fontWeight: 800, fontSize: size, lineHeight: 1.12,
       letterSpacing: '-0.02em', color: '#f0f0f5',
     }}>
-      {group.words.map((w, i) => {
-        const shown = frame >= w.start - 1;
-        const k = shown ? pop(frame, w.start - 1, tl.fps, { damping: 12, stiffness: 260 }) : 0;
-        const speaking = frame >= w.start - 1 && frame <= w.end + 1;
+      {group.words.map((w, j) => {
+        const said = frame >= w.start - 1;
+        const k = said ? pop(frame, w.start - 1, tl.fps, { damping: 12, stiffness: 260 }) : 0;
+        const speaking = said && frame <= w.end + 1;
         const key = KEYWORDS.has(w.key);
         return (
-          <span key={i} style={{
+          <span key={j} style={{
             display: 'inline-block', marginRight: '0.26em',
-            opacity: Math.min(1, k * 1.4),
-            transform: `translateY(${(1 - k) * 0.38}em) scale(${0.8 + 0.2 * k + (speaking ? 0.04 : 0)})`,
+            opacity: 0.34 + 0.66 * Math.min(1, k),
+            transform: `translateY(${(1 - Math.min(1, k)) * 0.08}em) scale(${0.95 + 0.05 * k + (speaking ? 0.04 : 0)})`,
             color: speaking || key ? '#ff8a3d' : '#f0f0f5',
             textShadow: '0 4px 18px rgba(0,0,0,0.85), 0 0 2px rgba(0,0,0,0.9)',
           }}>{w.text.replace(/(?<!\.)\.$/, '')}</span>

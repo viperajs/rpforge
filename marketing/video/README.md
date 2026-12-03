@@ -136,12 +136,12 @@ Measured on the final files with ffmpeg's `ebur128` (true peak on):
 
 | File | Integrated | True peak | LRA |
 |---|---|---|---|
-| 9x16 | MEASURE_9 | | |
-| 16x9 | MEASURE_16 | | |
+| 9x16 | -14.1 LUFS | -1.3 dBTP | 1.8 LU |
+| 16x9 | -14.1 LUFS | -1.3 dBTP | 1.8 LU |
 
 ## Making it
 
-Requirements: Node 20+, Python 3.10+ with numpy and scipy, ffmpeg (with `drawtext` for the contact sheets),
+Requirements: Node 20+, Python 3.10+ with numpy and scipy, ffmpeg (libx264 for the encode, `drawtext` for the contact sheets),
 Chromium: `REMOTION_BROWSER` names one; otherwise the headless shell of this repository's cloud sessions when it
 is there, else Remotion downloads its own (`webpack.cjs`).
 
@@ -154,6 +154,15 @@ node scripts/render.mjs stills 9x16 600,1200 0.5     # spot checks → build/sti
 node scripts/render.mjs sheet 16x9 0.25              # one still a second → build/sheet-16x9/
 node scripts/render.mjs cover 9x16                   # → out/rpforge-unaware-explainer-9x16.jpg
 ```
+
+`render.mjs video` draws every frame in a page of its own (`renderStill`, four pages at a time,
+`REMOTION_CONCURRENCY`) into `build/frames-<cut>/`, then encodes them in one pass with ffmpeg (H.264, CRF 16,
+BT.709) into `build/<cut>-silent.mp4`; `REMOTION_RESUME=1` keeps the frames of an interrupted run. Remotion's
+`renderMedia` draws frame after frame in the same few pages, and there a page now and then kept a region of an
+earlier frame: a caption that had already gone, half a word of the one before. Two renders of the same cut differed
+on about 200 of their 2,229 frames. A page that has drawn nothing before cannot keep anything. For a related reason the
+site's CSS transitions and keyframe animations are off in the video (`src/video.css`): they run on the browser's
+clock, not the frame, so the chat's pulsing dot and the Plan switch's knob are worked out from the frame instead.
 
 The sample data is regenerated from the backend with `python marketing/video/scripts/sample_data.py` (the
 backend's requirements installed), the screenshot with `node scripts/make-screenshot.mjs` (Playwright), the reveal's spark
