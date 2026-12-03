@@ -142,7 +142,8 @@ Measured on the final files with ffmpeg's `ebur128` (true peak on):
 ## Making it
 
 Requirements: Node 20+, Python 3.10+ with numpy and scipy, ffmpeg (with `drawtext` for the contact sheets),
-Chromium: `REMOTION_BROWSER` names one, otherwise Remotion downloads its own (`webpack.cjs`).
+Chromium: `REMOTION_BROWSER` names one; otherwise the headless shell of this repository's cloud sessions when it
+is there, else Remotion downloads its own (`webpack.cjs`).
 
 ```bash
 cd marketing/video

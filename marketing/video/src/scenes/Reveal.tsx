@@ -122,8 +122,10 @@ export function Reveal({ frame, B, L }: SceneProps) {
       <Anvil x={anvil.x} top={anvil.top} w={anvil.w} glow={glow} />
       <Sparks frame={frame} at={r.hit} x={strike.x} y={strike.y} count={60} power={1.5} seed={41} spread={0.5} up={0.6} />
       <Sparks frame={frame} at={r.word} x={word.cx} y={word.y + word.size * 0.55} count={34} power={1.1} seed={9} />
-      <Flash frame={frame} at={r.hit} strength={0.55} frames={10} />
-      <Flash frame={frame} at={r.word} color="#ffffff" strength={0.18} frames={8} />
+      {/* The blow lights the anvil and what is near it, not the whole screen. */}
+      <Flash frame={frame} at={r.hit} strength={0.6} frames={10} origin={strike} radius={L.portrait ? 640 : 720} />
+      <Flash frame={frame} at={r.word} color="#ffffff" strength={0.2} frames={8}
+        origin={{ x: word.cx, y: word.y + word.size * 0.5 }} radius={L.portrait ? 560 : 640} />
     </div>
   );
 }

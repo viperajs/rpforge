@@ -35,7 +35,7 @@ export function End({ frame, B, L }: SceneProps) {
   const fps = L.fps;
   const P = L.portrait;
   const markK = pop(frame, e.logo, fps, { damping: 10, stiffness: 160 });
-  const wordK = pop(frame, e.logo + 6, fps, { damping: 11, stiffness: 200 });
+  const wordK = pop(frame, e.logo + 4, fps, { damping: 11, stiffness: 200 });
   const urlK = pop(frame, e.url, fps, { damping: 10, stiffness: 220 });
   const startK = pop(frame, e.start, fps, { damping: 12, stiffness: 190 });
   const creditK = interpolate(frame, [e.credit - 2, e.credit + 5, e.credit + 30], [0, 1, 0.55], clamp);
@@ -127,7 +127,7 @@ export function End({ frame, B, L }: SceneProps) {
       <Sparks frame={frame} at={e.logo + 2} x={G.cx} y={G.mark.cy} count={44} power={1.3} seed={121} spread={1.6} />
       <Sparks frame={frame} at={e.url} x={G.cx} y={G.url.y + 40} count={20} power={0.7} seed={122} />
       <Sparks frame={frame} at={e.hit} x={G.button.x + (P ? 150 : 130)} y={G.button.y} count={50} power={1.4} seed={123} spread={1.4} />
-      <Flash frame={frame} at={e.logo} strength={0.3} frames={10} />
+      <Flash frame={frame} at={e.logo} strength={0.35} frames={10} origin={{ x: G.cx, y: G.mark.cy }} radius={L.portrait ? 620 : 700} />
       <Flash frame={frame} at={e.hit} strength={0.4} frames={10} origin={G.button} radius={L.portrait ? 560 : 640} />
     </div>
   );

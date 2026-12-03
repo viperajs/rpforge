@@ -57,7 +57,8 @@ const KEYWORDS = new Set([
 ]);
 
 /** Captions: a few words at a time, each word popping in as it is said; the
- * word being said and the key words are orange. */
+ * word being said and the key words are orange. A line ends at a full stop, so
+ * the stop itself is left off ("rpforge.co." would read as the address). */
 export function Captions({ frame, tl, x, y, size, maxWidth }: { frame: number; tl: Timeline; x: number; y: number; size: number; maxWidth: number }) {
   const group: CaptionGroup | undefined = tl.captions.find((g) => frame >= g.start && frame < g.end);
   if (!group) return null;
@@ -81,7 +82,7 @@ export function Captions({ frame, tl, x, y, size, maxWidth }: { frame: number; t
             transform: `translateY(${(1 - k) * 0.38}em) scale(${0.8 + 0.2 * k + (speaking ? 0.04 : 0)})`,
             color: speaking || key ? '#ff8a3d' : '#f0f0f5',
             textShadow: '0 4px 18px rgba(0,0,0,0.85), 0 0 2px rgba(0,0,0,0.9)',
-          }}>{w.text}</span>
+          }}>{w.text.replace(/(?<!\.)\.$/, '')}</span>
         );
       })}
     </div>

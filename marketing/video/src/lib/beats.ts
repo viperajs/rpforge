@@ -116,7 +116,9 @@ export function beats(tl: Timeline) {
   };
 
   const end = {
-    logo: ch('end').from + 2,
+    // The slam waits for the checker's shot to leave (Stage OVERLAP 7: its exit
+    // fades late), so the mark never lands on that page's heading.
+    logo: ch('end').from + 5,
     url: A('end', 'rpforgeco'),
     frameworks: A('end', 'rpforgeco') + 22,
     start: A('end', 'start'),
