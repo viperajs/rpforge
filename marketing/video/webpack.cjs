@@ -3,12 +3,15 @@
 // (frontend-react/src/index.css) and a few of its components, so CSS goes
 // through the site's PostCSS setup (Tailwind + autoprefixer, nothing else),
 // and code outside this folder resolves its packages from here.
+const fs = require('node:fs');
 const path = require('node:path');
 
 const here = __dirname;
 
-const browserExecutable = process.env.REMOTION_BROWSER
-  ?? '/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell';
+// REMOTION_BROWSER, else the headless shell this repository's cloud sessions
+// have, else null: Remotion downloads its own.
+const preinstalled = '/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell';
+const browserExecutable = process.env.REMOTION_BROWSER ?? (fs.existsSync(preinstalled) ? preinstalled : null);
 
 function webpackOverride(config) {
   return {

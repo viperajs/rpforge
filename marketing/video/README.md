@@ -21,9 +21,9 @@ Loudness, measured on the final files: see [Sound](#sound).
 
 | # | Chapter | Narration | On screen |
 |---|---|---|---|
-| 1 | The problem | You run a FiveM server. You need a script, a job, a heist, a shop, and you can't write it. Or you bought one and it throws errors. Or it's ESX, and your server runs QBCore. | The viewer's own server: an empty resource list, a wish list, a console full of script errors, an ESX resource bouncing off a QBCore server. Not RP Forge's UI. |
+| 1 | The problem | You run a FiveM server. You need a script, a job, a heist, a shop, and you can't write it. Or you bought one and it throws errors. Or it's ESX, and your server runs QBCore. | The viewer's own server: 0 players, the things it needs, an empty editor, a bought `shop.zip` whose console fills with script errors, an ESX script against a QBCore server. Not RP Forge's UI. |
 | 2 | Reveal | This is RP Forge. | One blow on the anvil; the sparks settle into the mark, the wordmark lands. |
-| 3 | Describe it | Describe what you want in plain words. It can plan it first, and the plan is free. Then it writes the whole resource: manifest, config, client, server, database, even the UI. For QBCore, ESX, Qbox or standalone. | ScriptForge's composer, the Plan switch, a plan card with *Plan · free*, Generate, the files of a real build written one by one, the four frameworks. |
+| 3 | Describe it | Describe what you want in plain words. It can plan it first, and the plan is free. Then it writes the whole resource: manifest, config, client, server, database, even the UI. For QBCore, ESX, Qbox or standalone. | ScriptForge's composer, the Plan switch and its *Plan · free* button, the plan card and Generate, the files of a real build written one by one, the four frameworks. |
 | 4 | Screenshot to script | Have a screenshot of a UI you like? Drop it in, and it builds one like it. | A shop screenshot dropped on the composer, sent, and a shop UI built from it. |
 | 5 | Fix my script | Script broken? Upload it, paste the console error, and get the fix back as a diff: what was wrong and what changed. | A file cracking on its compile error, the Fix composer with the zip and the console error, the fix card: what was wrong, what changed, the checks, the diff. |
 | 6 | Convert | Need it on another framework? Convert it. | The build's ESX `server.lua` lines turning into QBCore's on *Convert to QBCore*. |
@@ -79,7 +79,7 @@ Written or drawn for the video (an illustration of what the product does, not a 
 - The plan card's text in chapter 3 (the build itself ran with Plan off).
 - The screenshot in chapter 4 (`data/screenshot/shop.html`, no brand) and the "General Store" UI built from it.
 - The QBCore lines of chapter 6, written with qb-core's own API (`docs/framework-research/qbcore.md`).
-- The problem montage of chapter 1 (the viewer's server, its console, its resource list), the robot, and the
+- The problem montage of chapter 1 (the viewer's server, the empty editor, the console), the robot, and the
   covers' composition.
 
 Every UI piece is the site's own markup and CSS: the video imports `frontend-react/src/index.css` itself
@@ -94,7 +94,7 @@ Every UI piece is the site's own markup and CSS: the video imports `frontend-rea
 | Final voice | **Noah – Confident Canadian Narrator**, voice id `9hb1f7xQcMLB90qbYSY3` |
 | Model | `eleven_v4`, `POST /v1/text-to-speech/{voice}/with-timestamps`, `mp3_44100_128` |
 | Script | `src/data/vo-script.json` (866 characters) |
-| Cache | `vo/cache/<sha256 of voice, model, format, text>.mp3` + `.json` (the endpoint's character alignment); a text already cached is never sent again |
+| Cache | `vo/cache/<first 16 hex of the sha256 of voice, model, format and text>.mp3` + `.json` (the endpoint's character alignment); a text already cached is never sent again |
 | In use | `public/audio/vo.mp3` and `src/data/vo-alignment.json` |
 
 **This cut uses a local placeholder voice**: Kokoro-82M, voice `am_michael` (Apache-2.0), spoken by
@@ -126,7 +126,7 @@ than 75 s, shorten a line in `vo-script.json` rather than speeding the take up.
   samples, no loops, no third-party or generated audio of any kind, so no licence from anyone else is needed;
   they belong to this repository like its code. The score: a D-minor drone with a heartbeat kick under the
   problem, silence and a D-major swell on the reveal, a 100 BPM groove (D–A–Bm–G) from the first tool to the end
-  card, dropping out when the script breaks, and a final chord on the last hit. Every effect (whooshes, pops,
+  card, its drums out for a bar when the script breaks, and a final chord on the last hit. Every effect (whooshes, pops,
   hammer hits, sparks, keys, the paste, the crack, the chime) is placed on the frame the picture uses.
 - **Mix**: voice high-passed and gently compressed; music ducked 10 dB under the voice (40 ms in, 450 ms out);
   master to **-14 LUFS integrated, true peak -1.5 dBTP** (ceiling -1 dBTP), 48 kHz. `build/mix-report.json` has
@@ -142,7 +142,7 @@ Measured on the final files with ffmpeg's `ebur128` (true peak on):
 ## Making it
 
 Requirements: Node 20+, Python 3.10+ with numpy and scipy, ffmpeg (with `drawtext` for the contact sheets),
-Chromium (Remotion's own download, or `browserExecutable` in `webpack.cjs`).
+Chromium: `REMOTION_BROWSER` names one, otherwise Remotion downloads its own (`webpack.cjs`).
 
 ```bash
 cd marketing/video
@@ -155,7 +155,7 @@ node scripts/render.mjs cover 9x16                   # → out/rpforge-unaware-e
 ```
 
 The sample data is regenerated from the backend with `python marketing/video/scripts/sample_data.py` (the
-backend's requirements installed), the screenshot with `node scripts/make-screenshot.mjs`, the reveal's spark
+backend's requirements installed), the screenshot with `node scripts/make-screenshot.mjs` (Playwright), the reveal's spark
 targets with `python3 scripts/logo_points.py`.
 
 Layout rules: every scene lays out from `src/lib/layout.ts`. The 9:16 cut keeps the top 220 px and the bottom
@@ -169,5 +169,5 @@ captions. Where the robot's hammer meets a button, the button's position comes f
   licence ([remotion.dev/license](https://www.remotion.dev/license)).
 - Fonts (Outfit, Inter, JetBrains Mono, through @fontsource): SIL Open Font License 1.1.
 - highlight.js: BSD-3-Clause.
-- Kokoro-82M (placeholder voice only, not part of the final video): Apache-2.0.
+- Kokoro-82M (the placeholder voice in this cut, replaced by the final take): Apache-2.0.
 - Music, sound effects, the robot and every drawing: original, made for this repository.
