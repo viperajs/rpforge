@@ -103,8 +103,10 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   /* ── Layout */
   /* One measure for every page, so the navbar, the page and the footer share
      their edges (1120px until the 2026-11 redesign, which needs the room for
-     the product windows). */
-  .page { @apply mx-auto w-full px-4 sm:px-6; max-width: 1240px; }
+     the product windows). From a 1550px window it grows with it, 80% of the
+     window up to 1760px, so a wide monitor is not a narrow column with empty
+     sides. */
+  .page { @apply mx-auto w-full px-4 sm:px-6; max-width: clamp(1240px, 80vw, 1760px); }
   .page-narrow { @apply mx-auto w-full px-4 sm:px-6; max-width: 760px; }
   .section { @apply py-12 sm:py-24; }
   .section-tight { @apply py-8 sm:py-14; }
@@ -563,6 +565,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     line-height: 1.07;
     letter-spacing: -0.018em;
   }
+  @media (min-width: 1680px) { .home-title { font-size: clamp(3.875rem, 2.6vw, 4.75rem); } }
   .home-title span { color: #ff9144; }
   .home-start { min-height: 48px; gap: 16px; color: var(--bg); }
   .home-tool {

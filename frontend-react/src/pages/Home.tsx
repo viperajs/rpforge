@@ -77,11 +77,12 @@ export default function Home() {
   return (
     <>
       {/* HERO: the claim, and a resource built with the product running in game. */}
-      <section className="relative overflow-hidden border-b border-line">
+      {/* The whole screen under the sticky navbar (64px + its border). */}
+      <section className="relative flex min-h-[calc(100svh-65px)] flex-col overflow-hidden border-b border-line">
         <div className="ground" aria-hidden="true" />
         <HalloweenHero />
         <ChristmasHero />
-        <div className="page relative pb-8 pt-9 sm:pb-10 sm:pt-12 lg:pt-16">
+        <div className="page relative my-auto pb-8 pt-9 sm:pb-10 sm:pt-12 lg:pt-16">
           <div className="grid items-center gap-7 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-12">
             <div>
               <div className="eyebrow mb-4">FiveM script generator</div>
