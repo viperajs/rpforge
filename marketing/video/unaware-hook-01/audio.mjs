@@ -1,22 +1,25 @@
-// The soundtrack: an original 150 BPM cue synthesised here from arithmetic, a
-// hit on every cut, the clips' own effects under it where they are worth
-// keeping, and the master at -14 LUFS.
+// The soundtrack: the voice, an original 150 BPM cue synthesised here from
+// arithmetic, a hit on every cut, the clips' own effects under it where they
+// are worth keeping, and the master at -14 LUFS.
 //
 //   node unaware-hook-01/audio.mjs
 //
-// Reads   edit.mjs (the cuts and the frames words pop on), the three clips
+// Reads   edit.mjs (the cuts, the frames words pop on, where the voice speaks),
+//         the three clips, the voice take (assets/…/voice/, made by voice.mjs)
 // Writes  .work/…/master.wav   48 kHz stereo, the film's audio
-//         .work/…/music.wav    the cue alone, before the clips' sound
+//         .work/…/music.wav    the cue alone, before the clips' sound and the voice
 //         .work/…/audio.json   what was decided and measured
 //
-// No sample, loop or third-party recording is used: every sound is an
-// oscillator, seeded noise, an envelope and a filter. The same edit gives the
-// same file. The instruments are the ones written for the "unaware" 15 s short
+// In the music and the designed effects no sample, loop or third-party
+// recording is used: every sound is an oscillator, seeded noise, an envelope
+// and a filter. The voice is the one recording. The same edit and take give
+// the same file. The instruments are the ones written for the "unaware" 15 s short
 // (feature/unaware-short-15s); the cue is new.
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BEAT, BPM, CLIPS, FPS, timeline } from './edit.mjs';
+import { BEAT, BPM, CLIPS, FPS, VOICE, timeline } from './edit.mjs';
 import { ensureDirs, ffmpeg, ffprobe, loudness, paths, requireClips } from './lib/env.mjs';
+import { takeAudio } from './lib/take.mjs';
 import { readWav, writeWav } from './lib/wav.mjs';
 
 const SR = 48000;
@@ -25,7 +28,7 @@ const N = Math.round((tl.frames / FPS) * SR);
 const B = 60 / BPM;
 const fr = (frame) => frame / FPS;
 const TARGET_LUFS = -14;
-const CEILING = 0.78;                     // sample peak; keeps the true peak under -1 dBTP
+const CEILING = 0.7;                      // sample peak; keeps the true peak under -1 dBTP after the AAC encode, which adds up to 1 dB to a voice
 const TAU = Math.PI * 2;
 
 // ── Building blocks
@@ -332,11 +335,12 @@ function harmony(s, name, from, to, { arp = 0.15, bassGain = 0.3, padGain = 0.08
     }
   }
 }
-/** What leads into a cut: air rising for the last beats, a whoosh over the last frames. */
-function leadIn(cut, seed, { beats = 4, gain = 0.4, roll = false } = {}) {
+/** What leads into a cut: air rising for the last beats, a whoosh over the last
+ * frames. Quieter than the hit it leads to — the cut has to be the loud moment. */
+function leadIn(cut, seed, { beats = 4, gain = 0.2, roll = false } = {}) {
   const dur = Math.max(0.2, Math.min(beats * B, cut) - 0.02);
   sound(sfx, cut - dur - 0.01, riser(dur, seed), gain, 0, 0.2);
-  sound(sfx, cut - 0.22, whoosh(0.4, 600, 5000, 1000, seed + 100), 0.4, seed % 2 ? 0.2 : -0.2, 0.2);
+  sound(sfx, cut - 0.22, whoosh(0.4, 600, 5000, 1000, seed + 100), 0.2, seed % 2 ? 0.2 : -0.2, 0.2);
   if (roll) {
     // A roll that tightens: eighths, then sixteenths, louder into the cut.
     const hits = [2, 1.5, 1, 0.75, 0.5, 0.25];
@@ -344,7 +348,7 @@ function leadIn(cut, seed, { beats = 4, gain = 0.4, roll = false } = {}) {
   }
 }
 /** The hit on a cut: the hammer, the thud under it, a cymbal over it. */
-function strike(t, { f0 = 540, gain = 0.8, seed = 23, boomGain = 0.4, crashGain = 0.22 } = {}) {
+function strike(t, { f0 = 540, gain = 0.9, seed = 23, boomGain = 0.6, crashGain = 0.3 } = {}) {
   sound(sfx, t, clang(f0, seed), gain, 0.1, 0.45);
   sound(sfx, t, boom(gain > 0.9 ? 1.2 : 0.7, seed + 10), boomGain, 0, 0.2);
   put(drums, t, crash(seed + 20), crashGain);
@@ -354,7 +358,7 @@ const [A, Bs, C, E] = tl.segments.map(stretch);
 
 // A — the problem. No groove yet: a low hum with the note that grates, a clock
 // that tightens, a kick that lands off the beat.
-strike(A.t0, { f0: 500, gain: 0.55, seed: 20, boomGain: 0.5, crashGain: 0.12 });
+strike(A.t0, { f0: 500, gain: 0.8, seed: 20, boomGain: 0.6, crashGain: 0.2 });
 {
   const drone = pad([38, 45, 51], A.beats * B - 0.1, 520);            // D, A and the E-flat above
   put(music, A.t0, drone, 0.22);
@@ -376,7 +380,7 @@ strike(A.t0, { f0: 500, gain: 0.55, seed: 20, boomGain: 0.5, crashGain: 0.12 });
 leadIn(A.end, 52);
 
 // B — the fix. The groove arrives on the cut and the harmony climbs.
-strike(Bs.t0, { f0: 540, gain: 0.8, seed: 23 });
+strike(Bs.t0, { f0: 540, seed: 23 });
 groove(Bs, 0, Bs.beats);
 {
   // The harmony lifts where the hammer lands — the word the edit tags `strike`
@@ -390,7 +394,7 @@ groove(Bs, 0, Bs.beats);
 leadIn(Bs.end, 53);
 
 // C — a new script. Brighter, open hats, and a roll into the logo.
-strike(C.t0, { f0: 600, gain: 0.8, seed: 24 });
+strike(C.t0, { f0: 600, seed: 24 });
 groove(C, 0, C.beats, { openHats: true });
 {
   const third = Math.floor(C.beats / 3);
@@ -398,21 +402,22 @@ groove(C, 0, C.beats, { openHats: true });
   harmony(C, 'Bb', third, 2 * third, { bright: 1.2 });
   harmony(C, 'C', 2 * third, C.beats, { bright: 1.35 });
 }
-leadIn(C.end, 54, { gain: 0.46, roll: true });
+leadIn(C.end, 54, { gain: 0.23, roll: true });
 
 // End card — the big strike, F major, bells climbing, and air back into the loop.
-strike(E.t0, { f0: 500, gain: 1.0, seed: 25, boomGain: 0.6, crashGain: 0.3 });
+strike(E.t0, { f0: 500, gain: 1.0, seed: 25, boomGain: 0.7, crashGain: 0.34 });
 groove(E, 0, Math.floor(E.beats), { clapOn: 1 });
 harmony(E, 'F', 0, E.beats, { bright: 1.3, padGain: 0.11 });
 [77, 81, 84, 89].forEach((note, i) => {
   if (0.5 + i * 0.5 < E.beats - 0.5) sound(sfx, E.at(0.5 + i * 0.5), bell(midi(note), 1.2), 0.13, -0.35 + i * 0.23, 0.7);
 });
-leadIn(E.end, 57, { beats: Math.min(2, E.beats - 0.5), gain: 0.3 });
+leadIn(E.end, 57, { beats: Math.min(2, E.beats - 0.5), gain: 0.15 });
 
 // Words. Every word that pops is a key; the ones the edit tags get a sound of their own.
 const tagged = {
   error: (t) => sound(sfx, t, buzz(0.14), 0.3, -0.35, 0.2),
-  again: (t) => { sound(sfx, t, buzz(0.3), 0.4, 0.2, 0.3); sound(sfx, t, boom(0.6, 33), 0.4, 0, 0.2); },
+  again: (t) => sound(sfx, t, buzz(0.3), 0.4, 0.2, 0.3),
+  thud: (t) => sound(sfx, t, boom(0.6, 33), 0.4, 0, 0.2),
   paste: (t) => { sound(sfx, t, blip(520, 1040, 0.08), 0.3, 0, 0.3); sound(sfx, t - 0.1, whoosh(0.14, 900, 4200, 2400, 44), 0.22, 0.3); },
   strike: (t) => {
     sound(sfx, t, clang(640, 26), 0.6, -0.1, 0.45);
@@ -428,7 +433,7 @@ tl.segments.forEach((seg, si) => {
   if (seg.kind !== 'clip') return;
   seg.words.forEach((w, wi) => {
     const t = fr(seg.from + w.at);
-    sound(sfx, t, keyClick(500 + si * 40 + wi), w.accent ? 0.5 : 0.34, ((wi * 37) % 9) / 9 - 0.5);
+    sound(sfx, t, keyClick(500 + si * 40 + wi), (w.accent ? 0.5 : 0.34) * VOICE.clicks, ((wi * 37) % 9) / 9 - 0.5);
     if (w.sfx) {
       if (!tagged[w.sfx]) throw new Error(`audio: edit.mjs tags "${w.text}" with an unknown sound "${w.sfx}"`);
       tagged[w.sfx](t);
@@ -521,10 +526,15 @@ let sfxPeak = 0;
 for (let n = 0; n < N; n++) sfxPeak = Math.max(sfxPeak, Math.abs(sfx[0][n]), Math.abs(sfx[1][n]));
 const SFX_GAIN = fromDb(-4) / sfxPeak;
 
-const mix = newBus();
-for (let c = 0; c < 2; c++) for (let n = 0; n < N; n++) mix[c][n] = bed[c][n] * BED_GAIN + sfx[c][n] * SFX_GAIN;
+// The band, and everything that is an effect (the designed ones, then the
+// clips' own): two buses, because the voice pushes each down by its own amount.
+const band = newBus();
+const effects = newBus();
+for (let c = 0; c < 2; c++) for (let n = 0; n < N; n++) { band[c][n] = bed[c][n] * BED_GAIN; effects[c][n] = sfx[c][n] * SFX_GAIN; }
+const cue = newBus();
+for (let c = 0; c < 2; c++) for (let n = 0; n < N; n++) cue[c][n] = band[c][n] + effects[c][n];
 ensureDirs();
-writeWav(paths.music, mix.map((ch) => ch.map((v) => v * 0.7)), SR);
+writeWav(paths.music, cue.map((ch) => ch.map((v) => v * 0.7)), SR);
 
 // ── The clips' own sound. Kept only when it is effects: hits and sparks have
 // transients and no pitch; a voice (or a tune) is pitched for most of its
@@ -598,18 +608,76 @@ tl.segments.forEach((seg, i) => {
   // against the band in this stretch, never turned up by more than 12 dB.
   const from = smp(fr(seg.from));
   const to = smp(fr(seg.to));
-  const bedLevel = rms(mix[0], from, to);
+  const bedLevel = rms(cue[0], from, to);
   const shaped = channels.slice(0, 2).map((ch) => fadeEnds(svf(ch, 140, 0.7, 'high'), 10));
   const own = Math.max(rms(shaped[0]), 1e-6);
   const gain = Math.min(fromDb(12), (bedLevel * fromDb(clip.gainDb)) / own);
   for (let c = 0; c < 2; c++) {
     const src = shaped[c] ?? shaped[0];
-    for (let n = 0; n < src.length && from + n < to; n++) mix[c][from + n] += src[n] * gain;
+    for (let n = 0; n < src.length && from + n < to; n++) effects[c][from + n] += src[n] * gain;
   }
   entry.kept = true;
   entry.why = clip.audio === 'keep' ? `kept in edit.mjs (${verdict.why})` : verdict.why;
   entry.gainDb = +db(gain).toFixed(1);
 });
+
+// ── The voice. One take (voice.mjs), cleaned and evened out, cut into the
+// sentences the edit places, each put where its anchored word meets the picture.
+if (!existsSync(takeAudio)) { console.error(`audio: ${takeAudio} is missing — run voice.mjs`); process.exit(1); }
+const voiceWav = join(paths.work, 'voice.wav');
+// No rumble, the quiet ends of sentences brought up toward the rest (a voice
+// falls 6–9 dB on its last word), a little presence to stand over the band.
+ffmpeg(['-i', takeAudio, '-af', 'highpass=f=85,acompressor=threshold=-32dB:ratio=3.5:attack=5:release=140:knee=6,equalizer=f=3200:t=q:w=1.1:g=2.5', '-ar', String(SR), '-ac', '1', '-c:a', 'pcm_s16le', voiceWav]);
+const take = readWav(voiceWav).channels[0];
+const voice = new Float32Array(N);
+const speaking = new Uint8Array(N);                 // 1 where a word is being said
+for (const piece of tl.voice) {
+  const a = smp(piece.from);
+  const cut = fadeEnds(take.slice(a, Math.min(take.length, Math.round(piece.to * SR))), 12);
+  const i0 = Math.round(piece.film * SR);
+  for (let n = 0; n < cut.length && i0 + n < N; n++) if (i0 + n >= 0) voice[i0 + n] += cut[n];
+  for (let n = smp(piece.says[0]); n < smp(piece.says[1]); n++) speaking[n] = 1;
+}
+const during = (x, mask) => { let q = 0; let k = 0; for (let n = 0; n < N; n++) if (mask[n]) { q += x[n] * x[n]; k++; } return Math.sqrt(q / Math.max(1, k)); };
+const VOICE_GAIN = fromDb(VOICE.levelDb) / during(voice, speaking);
+for (let n = 0; n < N; n++) voice[n] *= VOICE_GAIN;
+// The band and the effects step down while the voice speaks: down over 60 ms,
+// starting just before the word, back up over 280 ms after it.
+const duck = new Float32Array(N);                   // 0 = nobody speaking … 1 = speaking
+{
+  const lead = Math.round(0.05 * SR);
+  const down = Math.round(0.06 * SR);
+  const up = Math.round(0.28 * SR);
+  for (const piece of tl.voice) {
+    const a = smp(piece.says[0]) - lead;
+    const b = smp(piece.says[1]) + Math.round(0.04 * SR);
+    for (let n = a - down; n < b + up; n++) {
+      if (n < 0 || n >= N) continue;
+      const k = n < a ? (n - (a - down)) / down : n < b ? 1 : 1 - (n - b) / up;
+      duck[n] = Math.max(duck[n], 0.5 - 0.5 * Math.cos(Math.PI * k));
+    }
+  }
+}
+const mix = newBus();
+for (let c = 0; c < 2; c++) {
+  for (let n = 0; n < N; n++) {
+    mix[c][n] = band[c][n] * fromDb(VOICE.duckDb * duck[n]) + effects[c][n] * fromDb(VOICE.duckSfxDb * duck[n]) + voice[n] * Math.SQRT1_2;
+  }
+}
+// How far the voice stands over everything else, sentence by sentence and for
+// its hardest word (the same samples, before the master).
+const rest = new Float32Array(N);
+for (let n = 0; n < N; n++) rest[n] = mix[0][n] - voice[n] * Math.SQRT1_2;
+const over = (a, b) => +(db(rms(voice, a, b) * Math.SQRT1_2) - db(rms(rest, a, b))).toFixed(1);
+const spoken = tl.voice.map((piece) => ({ text: piece.text, from: +piece.says[0].toFixed(2), to: +piece.says[1].toFixed(2), overRestDb: over(smp(piece.says[0]), smp(piece.says[1])) }));
+const hardest = tl.segments.filter((seg) => seg.kind === 'clip').flatMap((seg) => {
+  const words = seg.words;
+  return words.map((w, i) => {
+    const a = smp(fr(seg.from + w.at));
+    const b = Math.max(a + Math.round(0.08 * SR), smp(fr(seg.from + w.at) + (w.end - w.start)));
+    return { word: w.text, clip: seg.clip.file, overRestDb: over(a, b) };
+  });
+}).sort((x, y) => x.overRestDb - y.overRestDb);
 
 // ── The master: gain to the target loudness, a look-ahead limiter under the
 // ceiling, measured with ffmpeg's EBU R128 meter until it reads -14 LUFS.
@@ -642,21 +710,50 @@ for (let pass = 0; pass < 8; pass++) {
   gain *= 10 ** ((TARGET_LUFS - read.lufs) / 20);
 }
 
-// A hit on every cut: the 60 ms after each cut against the track's own level.
-const whole = rms(mastered[0]);
+// A hit on every cut. A peak proves nothing — every kick has one — so the hit is
+// judged as it is heard: the 200 ms that start on the cut, in the band and the
+// effects as they go to the master (the voice left out), against the 400 ms
+// that lead into it and against what an ordinary beat of the film starts with.
+const bandAndEffects = new Float32Array(N);
+for (let n = 0; n < N; n++) {
+  bandAndEffects[n] = (band[0][n] + band[1][n]) / 2 * fromDb(VOICE.duckDb * duck[n]) + (effects[0][n] + effects[1][n]) / 2 * fromDb(VOICE.duckSfxDb * duck[n]);
+}
+const span = (t0, seconds) => {                     // RMS from t0, round the loop when it runs off either end
+  let q = 0;
+  const a = Math.round(t0 * SR);
+  const len = Math.round(seconds * SR);
+  for (let n = 0; n < len; n++) { const v = bandAndEffects[(((a + n) % N) + N) % N]; q += v * v; }
+  return Math.sqrt(q / len);
+};
+const beatStarts = [];
+for (let f = 0; f + BEAT <= tl.frames; f += BEAT) if (f !== 0 && !tl.cuts.includes(f)) beatStarts.push(db(span(fr(f), 0.2)));
+beatStarts.sort((x, y) => x - y);
+const ordinary = beatStarts[Math.floor(beatStarts.length / 2)];
 const hits = [0, ...tl.cuts].map((frame) => {
   const a = smp(fr(frame));
   let pk = 0;
   for (let n = a; n < Math.min(N, a + 0.06 * SR); n++) pk = Math.max(pk, Math.abs(mastered[0][n]), Math.abs(mastered[1][n]));
-  return { frame, peakDb: +db(pk).toFixed(1), overTrackDb: +(db(pk) - db(whole)).toFixed(1) };
+  const level = db(span(fr(frame), 0.2));
+  return {
+    frame, peakDb: +db(pk).toFixed(1),
+    overLeadInDb: +(level - db(span(fr(frame) - 0.4, 0.4))).toFixed(1),
+    overBeatDb: +(level - ordinary).toFixed(1),
+    louderBeats: beatStarts.filter((v) => v > level).length,
+  };
 });
 
 const report = {
   seconds: N / SR, bpm: BPM, lufs: read.lufs, truePeakDb: read.peak, lra: read.lra,
-  cuts: tl.cuts, hits, clips: decisions,
+  cuts: tl.cuts, hits, beats: beatStarts.length, clips: decisions,
+  voice: {
+    service: VOICE.service, name: VOICE.voiceName, model: VOICE.model, gainDb: +db(VOICE_GAIN).toFixed(1),
+    duckDb: VOICE.duckDb, duckSfxDb: VOICE.duckSfxDb, spoken, hardestWords: hardest.slice(0, 4),
+  },
 };
 writeFileSync(paths.audioReport, JSON.stringify(report, null, 2));
 for (const d of decisions) console.log(`audio: ${d.clip} — ${d.kept ? `its own sound is kept at ${d.gainDb} dB` : 'muted'}: ${d.why}`);
-console.log(`audio: hits on frames ${hits.map((h) => `${h.frame} (${h.peakDb} dBFS)`).join(', ')}`);
+for (const sp of spoken) console.log(`audio: voice ${sp.from.toFixed(2)}–${sp.to.toFixed(2)} s "${sp.text}" — ${sp.overRestDb} dB over everything else`);
+console.log(`audio: the voice's hardest words — ${hardest.slice(0, 4).map((h) => `${h.word} ${h.overRestDb} dB`).join(', ')}`);
+for (const h of hits) console.log(`audio: hit on frame ${h.frame} — ${h.overLeadInDb} dB over its lead-in, ${h.overBeatDb} dB over an ordinary beat (${h.louderBeats} of ${beatStarts.length} beats start louder)`);
 console.log(`audio: wrote master.wav — ${(N / SR).toFixed(3)} s, ${read.lufs.toFixed(1)} LUFS integrated, true peak ${read.peak.toFixed(1)} dBFS, LRA ${read.lra.toFixed(1)} LU`);
 if (!existsSync(paths.master)) process.exit(1);

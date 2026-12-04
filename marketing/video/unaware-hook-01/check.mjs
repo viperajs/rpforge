@@ -3,8 +3,9 @@
 //
 //   node unaware-hook-01/check.mjs
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { CAPTIONS, CLIPS, END_CARD, FPS, H, W, caption, timeline } from './edit.mjs';
+import { CAPTIONS, CLIPS, END_CARD, FPS, H, VOICE, W, caption, timeline, voiceScript } from './edit.mjs';
 import { ffmpegLog, ffprobe, loudness, paths } from './lib/env.mjs';
+import { loadTake } from './lib/take.mjs';
 
 const tl = timeline();
 const failures = [];
@@ -61,10 +62,40 @@ if (!existsSync(paths.film)) {
   ok(existsSync(paths.sheet), 'contact sheet written', 'the contact sheet is missing — run sheet.mjs');
 }
 
+// ── What is said: the take read the caption lines and the address, in that
+// order, and nothing else.
+const take = loadTake();
+const lines4 = [...CAPTIONS, END_CARD.url];
+if (take) {
+  const sent = voiceScript().map((w) => w.say).join(' ');
+  ok(take.text === sent, `the voice was sent the captions and the address: "${take.text}"`, `the take read "${take.text}"; the captions and the address are "${sent}" — make a new take`);
+  lines4.forEach((line, i) => {
+    const words = take.words.filter((w) => w.line === i).map((w) => w.word).join(' ');
+    ok(words === line, `spoken line ${i + 1} is "${line}"`, `spoken line ${i + 1} is "${words}", not "${line}"`);
+  });
+  ok(take.voiceId === VOICE.voiceId && take.model === VOICE.model, `voice: ${take.voiceName}, ${take.service} ${take.model}`, `the take is ${take.voiceName} / ${take.model}, the edit names ${VOICE.voiceName} / ${VOICE.model}`);
+  for (const s of tl.voice) lines.push(`  note  ${s.says[0].toFixed(2)}–${s.says[1].toFixed(2)} s  "${s.text}"`);
+} else {
+  ok(false, '', 'the voice take is missing — run voice.mjs');
+}
+
 // ── The sound.
 if (existsSync(paths.audioReport)) {
   const audio = JSON.parse(readFileSync(paths.audioReport, 'utf8'));
-  for (const h of audio.hits) ok(h.overTrackDb >= 6, `a hit on frame ${h.frame} (${h.overTrackDb} dB over the track)`, `no hit on the cut at frame ${h.frame} (${h.overTrackDb} dB over the track)`);
+  // A hit is heard as one when it is louder than what leads into it and than
+  // the film's ordinary beat.
+  for (const h of audio.hits) {
+    ok(h.overLeadInDb >= 1 && h.overBeatDb >= 3,
+      `a hit on frame ${h.frame}: ${h.overLeadInDb} dB over its lead-in, ${h.overBeatDb} dB over an ordinary beat`,
+      `the hit on frame ${h.frame} does not stand out: ${h.overLeadInDb} dB over its lead-in, ${h.overBeatDb} dB over an ordinary beat`);
+  }
+  // The voice has to be followed without effort: 6 dB over everything else in
+  // every sentence, and over it by 3 dB even in its hardest word.
+  for (const s of audio.voice.spoken) {
+    ok(s.overRestDb >= 6, `"${s.text}" is ${s.overRestDb} dB over the music and effects`, `"${s.text}" is only ${s.overRestDb} dB over the music and effects`);
+  }
+  const worst = audio.voice.hardestWords[0];
+  ok(worst.overRestDb >= 3, `the hardest word to hear, "${worst.word}", is ${worst.overRestDb} dB over the music and effects`, `"${worst.word}" is only ${worst.overRestDb} dB over the music and effects`);
   for (const c of audio.clips) lines.push(`  note  ${c.clip}: its own sound is ${c.kept ? 'kept' : 'muted'} — ${c.why}`);
 } else {
   ok(false, '', 'audio.json is missing — run audio.mjs');

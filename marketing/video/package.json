@@ -6,6 +6,7 @@
   "scripts": {
     "hook01": "node unaware-hook-01/build.mjs",
     "hook01:probe": "node unaware-hook-01/probe.mjs",
+    "hook01:voice": "node unaware-hook-01/voice.mjs",
     "hook01:check": "node unaware-hook-01/check.mjs"
   },
   "devDependencies": {
