@@ -33,7 +33,7 @@ function page() {
   const data = {
     W, H, SAFE, END, END_CARD,
     segments: tl.segments.map((s) => (s.kind === 'clip'
-      ? { kind: 'clip', from: s.from, to: s.to, y: s.clip.caption.y, size: s.clip.caption.size, lines: s.clip.caption.lines.length, words: s.words }
+      ? { kind: 'clip', from: s.from, to: s.to, size: s.clip.caption.size, pages: s.pages, words: s.words }
       : { kind: 'end', from: s.from, to: s.to })),
   };
   return `<!doctype html>
@@ -61,7 +61,7 @@ body { font-family: '${t.family}', sans-serif; color: ${t.text}; -webkit-font-sm
 .wordmark .grad { background: ${t.gradient}; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .url { font-weight: 900; font-size: 136px; letter-spacing: -0.025em; line-height: 1; white-space: nowrap; }
 .bar { height: 12px; width: 300px; border-radius: 6px; background: ${t.gradient}; transform-origin: 50% 50%; }
-.fw { font-weight: 600; font-size: 42px; letter-spacing: 0.01em; line-height: 1; white-space: nowrap; color: ${t.text}; }
+.fw { font-weight: 600; font-size: 48px; letter-spacing: 0.01em; line-height: 1; white-space: nowrap; color: ${t.text}; }
 .fw { white-space: pre; }
 .fw i { font-style: normal; color: ${t.accent}; padding: 0 0.14em; }
 
@@ -102,33 +102,51 @@ const easeOut = (x) => 1 - (1 - clamp01(x)) ** 3;
 let report = { captions: [] };
 function setup() {
   const caps = $('#caps');
+  const boxes = [];
   D.segments.forEach((seg, si) => {
     if (seg.kind !== 'clip') return;
-    const box = el('div', 'cap');
-    box.style.top = seg.y + 'px';
-    const lines = [];
-    for (let l = 0; l < seg.lines; l++) { const line = el('span', 'line'); box.appendChild(line); lines.push(line); }
-    seg.nodes = seg.words.map((w) => { const n = el('span', 'w fg' + (w.accent ? ' accent' : ''), w.text); lines[w.line].appendChild(n); return n; });
-    caps.appendChild(box);
-    // Fit: as large as the cap allows while every word, at the peak of its
-    // pop and with its outline, still clears the side margins.
-    const overflow = () => {
-      let worst = 0;
-      seg.nodes.forEach((n, i) => {
-        const r = n.getBoundingClientRect();
-        const peak = Math.max(...(seg.words[i].accent ? POP_ACCENT : POP).map((p) => p[0]));
-        const half = (r.width * peak) / 2 + parseFloat(getComputedStyle(n).fontSize) * 0.0525 + 2;
-        const cx = (r.left + r.right) / 2;
-        worst = Math.max(worst, D.SAFE.side - (cx - half), cx + half - (D.W - D.SAFE.side));
+    const text = [];
+    seg.nodes = [];
+    seg.pages.forEach((page, pi) => {
+      const box = el('div', 'cap');
+      box.style.top = page.y + 'px';
+      const lines = [];
+      for (let l = 0; l < page.lines; l++) { const line = el('span', 'line'); box.appendChild(line); lines.push(line); }
+      const nodes = [];
+      seg.words.forEach((w, wi) => {
+        if (w.page !== pi) return;
+        const n = el('span', 'w fg' + (w.accent ? ' accent' : ''), w.text);
+        lines[w.line].appendChild(n);
+        seg.nodes[wi] = n;
+        nodes.push([n, w]);
       });
-      return worst;
-    };
-    let size = seg.size;
-    box.style.fontSize = size + 'px';
-    while (overflow() > 0 && size > 40) { size -= 1; box.style.fontSize = size + 'px'; }
-    seg.box = box;
-    report.captions.push({ segment: si, fontSize: size, text: lines.map((l) => [...l.children].map((c) => c.textContent).join(' ')) });
+      caps.appendChild(box);
+      page.box = box;
+      // Fit: as large as the cap allows while every word, at the peak of its
+      // pop and with its outline, still clears the side margins.
+      const overflow = () => {
+        let worst = 0;
+        for (const [n, w] of nodes) {
+          const r = n.getBoundingClientRect();
+          const peak = Math.max(...(w.accent ? POP_ACCENT : POP).map((p) => p[0]));
+          const half = (r.width * peak) / 2 + parseFloat(getComputedStyle(n).fontSize) * 0.0525 + 2;
+          const cx = (r.left + r.right) / 2;
+          worst = Math.max(worst, D.SAFE.side - (cx - half), cx + half - (D.W - D.SAFE.side));
+        }
+        return worst;
+      };
+      let size = seg.size;
+      box.style.fontSize = size + 'px';
+      while (overflow() > 0 && size > 40) { size -= 1; box.style.fontSize = size + 'px'; }
+      boxes.push({ box, size });
+      for (const l of lines) text.push([...l.children].map((c) => c.textContent).join(' '));
+    });
+    report.captions.push({ segment: si, text });
   });
+  // One size for every caption in the film: the largest that fits them all.
+  const size = Math.min(...boxes.map((b) => b.size));
+  for (const b of boxes) b.box.style.fontSize = size + 'px';
+  for (const c of report.captions) c.fontSize = size;
   const wm = $('.wordmark');
   wm.appendChild(document.createTextNode(D.END_CARD.wordmark[0] + ' '));
   wm.appendChild(el('span', 'grad', D.END_CARD.wordmark[1]));
@@ -155,11 +173,15 @@ function draw(f) {
   let key = '';
   for (const seg of D.segments) {
     if (seg.kind === 'clip') {
+      const k = f - seg.from;
       const on = f >= seg.from && f < seg.to;
-      seg.box.style.display = on ? 'block' : 'none';
-      if (!on) continue;
-      key += 'c' + seg.from + ':';
-      seg.words.forEach((w, i) => { key += place(seg.nodes[i], pop(f - seg.from - w.at, w.accent)); });
+      seg.pages.forEach((page, pi) => {
+        const shown = on && k >= page.from && k < page.to;
+        page.box.style.display = shown ? 'block' : 'none';
+        if (!shown) return;
+        key += 'c' + seg.from + '.' + pi + ':';
+        seg.words.forEach((w, i) => { if (w.page === pi) key += place(seg.nodes[i], pop(k - w.at, w.accent)); });
+      });
     } else {
       const on = f >= seg.from && f < seg.to;
       const k = f - seg.from;

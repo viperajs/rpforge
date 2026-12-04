@@ -34,9 +34,25 @@ Mastered to −14 LUFS integrated with the true peak under −1 dBTP;
 The three clips are Higgsfield generations supplied by the owner
 (`clip1.mp4`, `clip2.mp4`, `clip3.mp4` in this folder). A clip's own sound is
 kept, under the music, only when it measures as effects — hits and sparks — and
-not as a voice, a tune or hiss; otherwise it is muted. What was decided for
-each clip, and why, is printed by the build and stored in the build's
-`audio.json`; the pull request quotes it.
+not as a voice, a tune or hiss; otherwise it is muted. The build prints what it
+decided for each clip and stores it in its `audio.json`.
+
+**All three are kept, under the music.** None holds a voice or a tune:
+
+| Clip | What is in it | Measured | Level in the mix |
+|---|---|---|---|
+| `clip1.mp4` | the burst of sparks, three clanks after the facepalm | 1% of it pitched, crest 17.7 dB | −7.1 dB |
+| `clip2.mp4` | the pull out of the screen, the hammer on the anvil, a short beep | 0% pitched, crest 19.8 dB | −0.8 dB |
+| `clip3.mp4` | footsteps, the rack powering up, a chime on the thumbs-up | 0% pitched, crest 20.4 dB | −1.5 dB |
+
+Each is high-passed at 140 Hz and set 9 dB under the music bed of its stretch
+(the level column is the gain that took). "Pitched" is the share of the clip
+that has a steady pitch in a voice's range; the crest is how far its peaks stand
+over its average — hits, not a hum or hiss.
+
+This was decided by measurement and by reading each clip's spectrogram, not by
+ear. To mute a clip, set its `audio` to `'mute'` in `unaware-hook-01/edit.mjs`
+and build again; the music and the designed effects carry the film without it.
 
 Their use is covered by the Higgsfield plan they were generated on — that
 licence is the account holder's to confirm; nothing in this repository can

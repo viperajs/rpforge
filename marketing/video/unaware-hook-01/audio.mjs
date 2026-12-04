@@ -379,9 +379,13 @@ leadIn(A.end, 52);
 strike(Bs.t0, { f0: 540, gain: 0.8, seed: 23 });
 groove(Bs, 0, Bs.beats);
 {
-  const half = Math.floor(Bs.beats / 2);
-  harmony(Bs, 'Bb', 0, half);
-  harmony(Bs, 'C', half, Bs.beats, { bright: 1.2 });
+  // The harmony lifts where the hammer lands — the word the edit tags `strike`
+  // — when that is on a beat with room either side; else half way.
+  const hammer = tl.segments[1].words.find((w) => w.sfx === 'strike');
+  const onBeat = hammer && hammer.at % BEAT === 0 && hammer.at / BEAT >= 2 && hammer.at / BEAT <= Bs.beats - 2;
+  const turn = onBeat ? hammer.at / BEAT : Math.floor(Bs.beats / 2);
+  harmony(Bs, 'Bb', 0, turn);
+  harmony(Bs, 'C', turn, Bs.beats, { bright: 1.2 });
 }
 leadIn(Bs.end, 53);
 
@@ -414,6 +418,7 @@ const tagged = {
     sound(sfx, t, clang(640, 26), 0.6, -0.1, 0.45);
     [81, 84, 89].forEach((note, i) => sound(sfx, t + 0.06 + i * 0.055, bell(midi(note), 1.1), 0.2, -0.3 + i * 0.3, 0.6));
   },
+  whip: (t) => sound(sfx, t - 0.12, whoosh(0.26, 500, 4600, 1400, 46), 0.3, -0.2, 0.2),
   chime: (t) => {
     sound(sfx, t, shimmer(0.6, 62), 0.34, 0, 0.5);
     [79, 84, 88, 91].forEach((note, i) => sound(sfx, t + i * 0.055, bell(midi(note), 1.1), 0.19, 0.3 - i * 0.2, 0.6));
@@ -429,6 +434,11 @@ tl.segments.forEach((seg, si) => {
       tagged[w.sfx](t);
     }
   });
+  // Sounds tied to the picture: a cut inside the clip, a gesture.
+  for (const mark of seg.marks) {
+    if (!tagged[mark.sfx]) throw new Error(`audio: edit.mjs marks frame ${mark.at} of ${seg.clip.file} with an unknown sound "${mark.sfx}"`);
+    tagged[mark.sfx](fr(seg.from + mark.at));
+  }
 });
 
 // ── Effects. Each runs twice round the loop; the second lap, which starts with

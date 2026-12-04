@@ -16,10 +16,10 @@ card that loops back into the first frame. No voice.
 
 | | |
 |---|---|
-| Clips | `assets/unaware-hook-01/clip1.mp4`, `clip2.mp4`, `clip3.mp4` (5 s each) |
+| Clips | `assets/unaware-hook-01/clip1.mp4`, `clip2.mp4`, `clip3.mp4` (5 s each, 1080 × 1920, 24 fps) |
 | Film | `out/rpforge-unaware-hook-01.mp4` — 1080 × 1920, 30 fps, H.264 + AAC, −14 LUFS |
 | Cover | `out/rpforge-unaware-hook-01-cover.jpg` |
-| Contact sheet | `out/rpforge-unaware-hook-01-contact-sheet.jpg` — the frame each second starts on |
+| Contact sheet | `out/rpforge-unaware-hook-01-contact-sheet.jpg` — one frame of every second, the same frame of each, picked so none is the light on a cut |
 | Music licence | `assets/unaware-hook-01/MUSIC_LICENSE.md` |
 
 ### Build
@@ -52,8 +52,21 @@ stops at once when a clip is missing, and otherwise runs, in order:
 ### Cutting
 
 Everything about the cut is in `unaware-hook-01/edit.mjs`: which frames of each
-clip are used, whether its own sound is kept, each caption's lines, position and
-the frame every word pops on, the end card, the cover frame.
+clip are used, whether its own sound is kept, the caption, the end card, the
+cover frame.
+
+A caption is shown a phrase at a time. Each phrase (a `page`) has its own place
+on screen, so the words never sit on what the picture is showing at that moment
+— in clip 2 the first phrase is over the anvil while the arm is in the screen,
+and the second under the block the hammer is about to hit. Every word names the
+frame it pops on; the frames are eighth notes of the music, and the words that
+matter land on the action ("Again." on the facepalm, "fix." on the hammer,
+"sentence." as the rack turns green). All three captions are drawn at one size.
+
+The clips are 24 fps and the film is 30: every fourth source frame is shown
+twice, nothing is interpolated. Frame numbers in `edit.mjs` are counted after
+that. Sounds tied to the picture and not to a word (the clip's own cut in
+clip 2) are `marks`.
 
 ```bash
 npm run hook01:probe
