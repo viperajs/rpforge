@@ -1,0 +1,6 @@
+node_modules/
+.work/
+
+# The finished film, its cover and its contact sheet are the deliverable: they
+# are kept, although the repository ignores out/ everywhere else.
+!out/

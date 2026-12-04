@@ -1,0 +1,14 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "type": "module",
+  "description": "RP Forge short-form video builds. Each short has a folder of its own.",
+  "scripts": {
+    "hook01": "node unaware-hook-01/build.mjs",
+    "hook01:probe": "node unaware-hook-01/probe.mjs",
+    "hook01:check": "node unaware-hook-01/check.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/outfit": "5.3.0"
+  }
+}

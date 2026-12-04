@@ -1,0 +1,84 @@
+# RP Forge — short-form video
+
+Each short has a folder of its own here; its raw footage is under
+`assets/<name>/` and the finished file under `out/`.
+
+| Short | Folder | Film |
+|---|---|---|
+| "unaware hook 01" — three mascot clips, 15–16 s, vertical | `unaware-hook-01/` | `out/rpforge-unaware-hook-01.mp4` |
+
+## unaware-hook-01
+
+A 15–16 s vertical short for FiveM server owners who have never heard of
+RP Forge: three Higgsfield clips of the robot mascot cut together, captions that
+pop in word by word, an original soundtrack with a hit on every cut, and an end
+card that loops back into the first frame. No voice.
+
+| | |
+|---|---|
+| Clips | `assets/unaware-hook-01/clip1.mp4`, `clip2.mp4`, `clip3.mp4` (5 s each) |
+| Film | `out/rpforge-unaware-hook-01.mp4` — 1080 × 1920, 30 fps, H.264 + AAC, −14 LUFS |
+| Cover | `out/rpforge-unaware-hook-01-cover.jpg` |
+| Contact sheet | `out/rpforge-unaware-hook-01-contact-sheet.jpg` — the frame each second starts on |
+| Music licence | `assets/unaware-hook-01/MUSIC_LICENSE.md` |
+
+### Build
+
+Needs Node 20+, ffmpeg (with libx264) and Playwright's Chromium.
+
+```bash
+cd marketing/video && npm install
+```
+
+```bash
+npm install --no-save playwright && npx playwright install chromium
+```
+
+```bash
+npm run hook01
+```
+
+The second command is only for a machine that has no Playwright yet. `hook01`
+stops at once when a clip is missing, and otherwise runs, in order:
+
+| Step | Writes |
+|---|---|
+| `unaware-hook-01/overlay.mjs` | `.work/…/overlay/*.png` — the captions and the end card, one transparent frame each, drawn by Chromium in the site's font and colours; stops if a word or the logo leaves the safe area |
+| `unaware-hook-01/audio.mjs` | `.work/…/master.wav` — the synthesised cue, the clips' own effects where they are kept, mastered to −14 LUFS |
+| `unaware-hook-01/render.mjs` | the film and the cover |
+| `unaware-hook-01/sheet.mjs` | the contact sheet (`--guides` draws the platform bands, into `.work/`) |
+| `unaware-hook-01/check.mjs` | nothing: fails unless the captions are the brief's lines exactly, everything drawn is inside the safe area, the file is 1080 × 1920 / 30 fps / H.264 / AAC / 15–16 s, −14 LUFS ± 0.7 with the true peak under −1 dBTP, there is a hit on every cut and the last frame is the first |
+
+### Cutting
+
+Everything about the cut is in `unaware-hook-01/edit.mjs`: which frames of each
+clip are used, whether its own sound is kept, each caption's lines, position and
+the frame every word pops on, the end card, the cover frame.
+
+```bash
+npm run hook01:probe
+```
+
+prints, for each clip, what the file is, where it moves and where it is dead,
+and writes a picture of every sixth frame and of its sound into `.work/` — what
+the trims are chosen from.
+
+### Rules the build holds
+
+- **Words on screen** are the three caption lines, `rpforge.co`, the logo's own
+  "RP Forge" and `QBCore · ESX · Qbox · Standalone`. `check.mjs` compares what
+  the page drew with those strings; nothing else can be added without failing it.
+- **Safe zones**: nothing of ours in the top 220 px or the bottom 380 px of the
+  1080 × 1920 frame, nor within 56 px of the sides — measured on every frame,
+  at the peak of every word's pop.
+- **Brand**: the colours are read from `frontend-react/src/index.css` `:root`
+  and the display font from `frontend-react/tailwind.config.ts` at build time;
+  the logo is `promo/logo/mark.png`, the master that
+  `frontend-react/public/logo-mark.png` was scaled down from.
+- **Sound**: no voice. The music and effects are synthesised by `audio.mjs`; a
+  clip's own sound is kept only when it measures as effects (see
+  `assets/unaware-hook-01/MUSIC_LICENSE.md`).
+
+`HOOK01_ASSETS`, `HOOK01_OUT` and `HOOK01_WORK` point a build at other folders —
+that is how the pipeline is tried on stand-in footage without a stand-in ever
+landing in `assets/` or `out/`.
