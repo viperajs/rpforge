@@ -15,6 +15,8 @@ import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, ty
 import { useT } from '../lib/i18n';
 import { LANDING_LINK_LABELS, OX_STACK_LINE } from '../lib/landingPages';
 import { PrerenderCatalog } from '../lib/prerenderCatalog';
+import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
+import { freeStart, isV2Catalog, parseCatalogV2, perCredit, signupNote, type CatalogV2 } from '../lib/creditsV2';
 import { creditsText, useTiers } from '../lib/scriptforge';
 
 const CONVERT_LINK = '/scriptforge?mode=convert';
@@ -63,14 +65,22 @@ export default function Home() {
   const { tiers } = useTiers();
   // The prerender's build-time prices; null in the browser (lib/prerenderCatalog.ts).
   const [catalog, setCatalog] = useState<Catalog | null>(useContext(PrerenderCatalog));
+  // Credits v2, only once the server says it is live: the catalog the build
+  // read from it until this page's own read answers (lib/buildCatalogV2.ts).
+  const [v2, setV2] = useState<CatalogV2 | null>(BUILD_CATALOG_V2);
   useEffect(() => {
-    apiFetch<unknown>('/credits/packs').then((data) => setCatalog(parseCatalog(data))).catch(() => setCatalog(null));
+    apiFetch<unknown>('/credits/packs').then((data) => {
+      if (isV2Catalog(data)) { setV2(parseCatalogV2(data)); setCatalog(null); return; }
+      setV2(null);
+      setCatalog(parseCatalog(data));
+    }).catch(() => { setCatalog(null); setV2(null); });
   }, []);
 
   // The tier prices: the chat's own once they load, the catalog's until then.
   const costs: TierCosts | null = tiers?.standard && tiers.advanced && tiers.pro
     ? { standard: tiers.standard, advanced: tiers.advanced, pro: tiers.pro }
-    : catalog?.tiers ?? null;
+    : v2?.tiers ?? catalog?.tiers ?? null;
+  const start = v2 ? freeStart(v2.signup_credits) : null;
   // What the free credit covers in Fix mode: the smallest Standard fix bracket (/models/tiers).
   const firstFix = tiers?.standard?.fix?.slice().sort((a, b) => a.max_bytes - b.max_bytes)[0];
 
@@ -97,7 +107,7 @@ export default function Home() {
                 <Link to="/scriptforge" className="btn-primary home-start">
                   Open ScriptForge <Icon name="arrowRight" />
                 </Link>
-                <p className="home-note mt-3 text-sm text-muted">{t('home.hero.note')}</p>
+                <p className="home-note mt-3 text-sm text-muted">{v2 ? signupNote(v2.signup_credits) : t('home.hero.note')}</p>
                 <div className="home-tools">
                   <Link to={FIX_LINK} className="home-tool"><Icon name="wrench" />Fix my script</Link>
                   <Link to={CONVERT_LINK} className="home-tool"><Icon name="convert" />Convert a script</Link>
@@ -178,7 +188,7 @@ export default function Home() {
             resource from somewhere else? The Script Checker reads it for free.
           </SectionHead>
           <div className="mt-7 sm:mt-10">
-            <Tools tiers={costs} />
+            <Tools tiers={costs} actions={v2?.actions} />
           </div>
         </div>
       </section>
@@ -190,7 +200,7 @@ export default function Home() {
             <div className="eyebrow mb-4">Pricing</div>
             <h2 className="h-section">Pay only for what's delivered</h2>
             <p className="lead mt-4">
-              Buy a credit pack once, or get credits every month. {costs
+              {v2 ? 'Pick a monthly plan, or buy the Starter pack once. ' : 'Buy a credit pack once, or get credits every month. '}{costs
                 ? `A script costs ${creditsText(costs.standard.credits)} on ${costs.standard.label}, ${creditsText(costs.advanced.credits)} on ${costs.advanced.label} and ${creditsText(costs.pro.credits)} on ${costs.pro.label}.`
                 : ''}
             </p>
@@ -203,34 +213,65 @@ export default function Home() {
           </div>
 
           <div>
-            <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-4">
-              {PACK_KEYS.map((key) => {
-                const pack = catalog?.[key];
-                return (
-                  <Link key={key} to="/pricing" className="card card-link pack-card">
-                    <div className="pack-name font-display font-semibold">{PACK_NAMES[key]}</div>
+            {v2 ? (
+              <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-4">
+                {v2.plans.map((p) => (
+                  <Link key={p.key} to="/pricing" className="card card-link pack-card">
+                    <div className="pack-name font-display font-semibold">{p.label}</div>
                     <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
-                      {pack ? formatPrice(pack.amount_cents, pack.currency) : '—'}
+                      {formatPrice(p.amount_cents, p.currency)}
                     </div>
                     <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
-                      {pack ? `${pack.total_credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.total_credits), pack.currency)} per credit` : ' '}
+                      {p.credits} credits a month · {perCredit(p.amount_cents, p.credits, p.currency)} per credit
                     </div>
-                    {pack && catalog && <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">{generationsText(pack.total_credits, catalog.tiers)}</div>}
+                    <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">{generationsText(p.credits, v2.tiers)}</div>
                   </Link>
-                );
-              })}
-              <Link to="/pricing#monthly" className="card card-link pack-card">
-                <div className="pack-name font-display font-semibold">Monthly</div>
-                <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
-                  {catalog ? formatPrice(catalog.subscription.options[0].amount_cents, catalog.subscription.currency) : '—'}
-                </div>
-                <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
-                  {catalog ? `from ${catalog.subscription.min_credits} credits a month, up to ${catalog.subscription.max_credits}` : ''}
-                </div>
-                <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">Cancel any time</div>
-              </Link>
-            </div>
-            <p className="mt-5 text-sm text-subtle">Pack credits never expire. Prices in EUR.</p>
+                ))}
+                {v2.packs.map((p) => (
+                  <Link key={p.key} to="/pricing" className="card card-link pack-card">
+                    <div className="pack-name font-display font-semibold">{p.label}</div>
+                    <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
+                      {formatPrice(p.amount_cents, p.currency)}
+                    </div>
+                    <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
+                      {p.credits} credits, one-time · {perCredit(p.amount_cents, p.credits, p.currency)} per credit
+                    </div>
+                    <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">{generationsText(p.credits, v2.tiers)}</div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-4">
+                {PACK_KEYS.map((key) => {
+                  const pack = catalog?.[key];
+                  return (
+                    <Link key={key} to="/pricing" className="card card-link pack-card">
+                      <div className="pack-name font-display font-semibold">{PACK_NAMES[key]}</div>
+                      <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
+                        {pack ? formatPrice(pack.amount_cents, pack.currency) : '—'}
+                      </div>
+                      <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
+                        {pack ? `${pack.total_credits} credits · ${formatPrice(Math.round(pack.amount_cents / pack.total_credits), pack.currency)} per credit` : ' '}
+                      </div>
+                      {pack && catalog && <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">{generationsText(pack.total_credits, catalog.tiers)}</div>}
+                    </Link>
+                  );
+                })}
+                <Link to="/pricing#monthly" className="card card-link pack-card">
+                  <div className="pack-name font-display font-semibold">Monthly</div>
+                  <div className="pack-price font-display text-[1.625rem] font-bold tabular-nums sm:mt-4 sm:text-4xl">
+                    {catalog ? formatPrice(catalog.subscription.options[0].amount_cents, catalog.subscription.currency) : '—'}
+                  </div>
+                  <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">
+                    {catalog ? `from ${catalog.subscription.min_credits} credits a month, up to ${catalog.subscription.max_credits}` : ''}
+                  </div>
+                  <div className="pack-sub text-[0.8125rem] text-subtle sm:mt-1 sm:text-sm">Cancel any time</div>
+                </Link>
+              </div>
+            )}
+            <p className="mt-5 text-sm text-subtle">
+              {v2 ? 'Starter pack credits never expire. Monthly credits roll over once. Prices in EUR.' : 'Pack credits never expire. Prices in EUR.'}
+            </p>
             <LeadCapture className="mt-6" />
           </div>
         </div>
@@ -241,12 +282,14 @@ export default function Home() {
         <div className="frame relative px-5 py-10 text-center sm:px-10 sm:py-20">
           <div className="ground" aria-hidden="true" />
           <div className="relative">
-            <h2 className="h-section">Start with one free credit</h2>
-            <p className="lead mx-auto mt-4 max-w-xl">
-              Verify your email and it's yours: one Standard build, one single-file conversion or one
-              {firstFix?.credits === 1 ? ` fix of up to ${firstFix.max_bytes / 1000} KB of code` : ' small fix'}.
-              {costs ? ` A whole-resource conversion is ${creditsText(costs.advanced.credits)}, however many files it has.` : ''}
-            </p>
+            <h2 className="h-section">{start ? start.title : 'Start with one free credit'}</h2>
+            {start ? <p className="lead mx-auto mt-4 max-w-xl">{start.body}</p> : (
+              <p className="lead mx-auto mt-4 max-w-xl">
+                Verify your email and it's yours: one Standard build, one single-file conversion or one
+                {firstFix?.credits === 1 ? ` fix of up to ${firstFix.max_bytes / 1000} KB of code` : ' small fix'}.
+                {costs ? ` A whole-resource conversion is ${creditsText(costs.advanced.credits)}, however many files it has.` : ''}
+              </p>
+            )}
             <div className="mt-6 flex flex-col justify-center gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:gap-3">
               <Link to="/scriptforge" className="btn-primary btn-lg"><Icon name="sparkles" /> Open ScriptForge</Link>
               <Link to={FIX_LINK} className="btn-outline btn-lg"><Icon name="wrench" /> Fix my script</Link>

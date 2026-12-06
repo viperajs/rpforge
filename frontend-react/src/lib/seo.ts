@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 import { BUILD_CATALOG } from './buildCatalog';
+import { BUILD_CATALOG_V2 } from './buildCatalogV2';
+import { pricingDescription } from './creditsV2';
 import { formatPrice, starterOffer } from './catalog';
 import { EDITOR_PATH, EDITOR_SEO } from './checkerEditor';
 import { GUIDE_PAGES } from './guidePages';
@@ -120,7 +122,13 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
       'Describe a FiveM resource in plain English and get a validated multi-file Lua script, or paste an existing one and convert it between ESX, QBCore and Qbox.',
     path: '/scriptforge',
   },
-  '/pricing': {
+  // Credits v2, when the build saw the server live on it (lib/buildCatalogV2.ts):
+  // the plans and the Starter pack; else the packs pricing.py set at build time.
+  '/pricing': BUILD_CATALOG_V2 ? {
+    title: 'Pricing — RP Forge Credits and Monthly Plans',
+    description: pricingDescription(BUILD_CATALOG_V2, formatPrice),
+    path: '/pricing',
+  } : {
     title: 'Pricing — Prepaid RP Forge Credits',
     // The Starter price pricing.py set at build time (lib/buildCatalog.ts).
     description:

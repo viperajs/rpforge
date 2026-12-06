@@ -31,6 +31,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from model_tiers import (FIX_TIERS, HANDLING_COST_CAP_EUR, HANDLING_CREDITS, HANDLING_MAX_TOKENS, PRICING, TIERS,
                          UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets, handling_model, tier_for_model,
                          ui_max_tokens, usage_cost_usd)
+import pricing
 from pricing import COST_FLOOR_PER_CREDIT, STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
 
 HEARTBEAT_INTERVAL = 30
@@ -378,7 +379,8 @@ class PurchaseFact(NamedTuple):
 # has no alert.
 COST_ALERTS = {
     "standard": {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"},
-    "pro": {"limit_eur": round(TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation"},
+    "pro": {"limit_eur": round(TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation",
+            "tier": "pro"},
 }
 # Fix my script rows (2026-10-08): a fix is priced by code size, so it is
 # judged per credit it was charged, at the cost floor, on every tier. Screenshot
@@ -392,6 +394,52 @@ _UI_JOBS = {UI_EDIT_TYPE: ("edit", [0, UI_EDIT_CREDITS]), UI_REDESIGN_TYPE: ("re
 # (model_tiers.HANDLING_COST_CAP_EUR, half the floor a credit nets) — a tune
 # that cost more than that got past its guard.
 HANDLING_COST_ALERT = {"limit_eur": HANDLING_COST_CAP_EUR, "basis": "per_generation"}
+
+
+
+def per_credit_floor() -> float:
+    """What a credit's real cost is judged against: COST_FLOOR_PER_CREDIT
+    while a credit is a Standard build, and once the server is on credits v2
+    what the cheapest credit on sale nets (pricing.v2_floor_per_credit)."""
+    return pricing.v2_floor_per_credit() if pricing.credits_v2_live() else COST_FLOOR_PER_CREDIT
+
+
+def _limit(alert: Optional[dict]) -> Optional[float]:
+    """An alert's limit in EUR. Once the server is on credits v2 a per-credit
+    one follows the credit's unit, and so does a tier's per-generation one —
+    it is what the tier's build credits net at the floor, in either unit. A
+    limit that is a cap on real cost (the Handling Tuner's) stays."""
+    if not alert:
+        return None
+    if not pricing.credits_v2_live():
+        return alert["limit_eur"]
+    if alert["basis"] == "per_credit":
+        return per_credit_floor()
+    if alert.get("tier"):
+        return round(pricing.v2_action_credits(f"build:{alert['tier']}") * per_credit_floor(), 2)
+    return alert["limit_eur"]
+
+
+def _live_prices(kind: str, key: str, cfg: dict) -> "List[int]":
+    """The credits a row's action costs today, smallest and largest: the
+    tier's / model_tiers' until credits v2, the cost basis's after it."""
+    if not pricing.credits_v2_live():
+        if kind == "fix":
+            return [b["credits"] for b in fix_brackets(key)] or [cfg["credits"]]
+        if kind == "handling":
+            return [HANDLING_CREDITS]
+        if kind in UI_TYPES:
+            return _UI_JOBS[kind][1]
+        return [cfg["credits"]]
+    if kind == "fix":
+        found = [pricing.v2_action_credits(a) for a in pricing.CREDITS_V2_BASIS["actions"] if a.startswith(f"fix:{key}@")]
+        return found or [pricing.v2_action_credits(f"build:{key}")]
+    if kind == "handling":
+        return [pricing.v2_action_credits("handling")]
+    if kind in UI_TYPES:
+        return [pricing.v2_action_credits(kind)]
+    return [pricing.v2_action_credits(f"{'screenshot' if kind == 'screenshot' else 'build'}:{key}")]
+
 
 FRAMEWORKS = ("QBCore", "ESX", "Qbox", "Standalone")
 _FRAMEWORK_KEYS = {fw.lower(): fw for fw in FRAMEWORKS}
@@ -492,9 +540,9 @@ def _cost_row(key: str, label: str, kind: str, model: str, credits: int, credits
         "worst_generation_id": worst_id,
         "worst_per_credit_eur": _round(per_credit),
         "ceiling_eur": _round(ceiling_eur),
-        "limit_eur": alert["limit_eur"] if alert else None,
+        "limit_eur": _limit(alert),
         "limit_basis": alert["basis"] if alert else None,
-        "over_limit": bool(measure is not None and measure > alert["limit_eur"]),
+        "over_limit": bool(measure is not None and measure > _limit(alert)),
     }
 
 
@@ -512,28 +560,26 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
     rows = []
     for key, cfg in TIERS.items():
         runs = [g for g in window if kinds[g.id] == "build" and tier_for_model(g.model) == key]
-        rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], cfg["credits"],
-                              _credits_label([cfg["credits"]]), runs, cost, attributed, COST_ALERTS.get(key),
+        price = _live_prices("build", key, cfg)
+        rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], price[0],
+                              _credits_label(price), runs, cost, attributed, COST_ALERTS.get(key),
                               output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
     for kind in ("fix", "screenshot", "handling", *UI_TYPES):
         for key, cfg in TIERS.items():
             runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
             if not runs:
                 continue
+            prices = _live_prices(kind, key, cfg)
             if kind == "fix":
-                prices = [b["credits"] for b in fix_brackets(key)] or [cfg["credits"]]
                 alert = FIX_COST_ALERT
                 ceiling = fix_output_ceiling_usd(key) if key in FIX_TIERS else None
             elif kind == "handling":
-                prices = [HANDLING_CREDITS]
                 alert = HANDLING_COST_ALERT
                 ceiling = handling_output_ceiling_usd()
             elif kind in UI_TYPES:
-                prices = _UI_JOBS[kind][1]
                 alert = UI_COST_ALERT
                 ceiling = ui_output_ceiling_usd(kind)
             else:
-                prices = [cfg["credits"]]
                 alert = COST_ALERTS.get(key)
                 ceiling = output_ceiling_usd(key, plan_ceiling_usd)
             rows.append(_cost_row(f"{kind}:{key}", f"{_KIND_LABELS[kind]} · {cfg['label']}", kind, cfg["model"],
@@ -606,8 +652,8 @@ def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int
             "avg_eur_per_credit": _round(avg_usd * usd_to_eur if avg_usd is not None else None),
             "worst_eur_per_credit": _round(worst_eur),
             "worst_generation_id": worst[1] if worst else None,
-            "cost_floor_eur": COST_FLOOR_PER_CREDIT,
-            "over_floor": bool(worst_eur is not None and worst_eur > COST_FLOOR_PER_CREDIT),
+            "cost_floor_eur": round(per_credit_floor(), 4),
+            "over_floor": bool(worst_eur is not None and worst_eur > per_credit_floor()),
         })
     out.sort(key=lambda r: r["label"])
     return out

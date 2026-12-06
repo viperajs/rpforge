@@ -249,7 +249,8 @@ test('switchAt: the page asks the server again when the scheduled moment comes',
   assert.ok(Number.isNaN(switchAt({ status: 'off', starts_at: '2026-12-31T22:00:00Z' })));
   assert.ok(Number.isNaN(switchAt({ status: 'live', starts_at: '2026-12-31T22:00:00Z' })));
   assert.match(PRICING_TSX, /switchAt\(catalog\.prices_2027\),/);
-  assert.match(PRICING_TSX, /\[serverPromo, catalog\.black_friday, catalog\.christmas, catalog\.prices_2027, loadCatalog\]/);
+  // (v2StartsAt: credits v2's own scheduled start, tests/creditsV2.test.mjs.)
+  assert.match(PRICING_TSX, /\[serverPromo, catalog\.black_friday, catalog\.christmas, catalog\.prices_2027, v2StartsAt, loadCatalog\]/);
 });
 
 test('riseNotice: said before the switch, on the server’s word, in the visitor’s own date', () => {

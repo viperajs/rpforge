@@ -6,6 +6,16 @@ Acceptance is recorded by the server; never inferred for historical purchases.
 
 TERMS_VERSION = "2026-10-18"
 REFUND_POLICY_VERSION = "2026-10-18"
+# Credits v2 (2027-01-01): the Terms describe usage-based credits, the three
+# monthly plans and their rollover (one month's credits, once). A checkout on
+# a server that has switched records this version; the site shows that text
+# only once the server says it is live (frontend pages/Legal.tsx).
+TERMS_VERSION_V2 = "2027-01-01"
+
+
+def terms_version(v2_live: bool) -> str:
+    """The Terms a checkout made now agrees to."""
+    return TERMS_VERSION_V2 if v2_live else TERMS_VERSION
 CONSENT_TEXT = (
     "I agree to the Terms of Service and Refund Policy and request immediate access "
     "to the purchased digital credits. I understand that once credits are used, my "

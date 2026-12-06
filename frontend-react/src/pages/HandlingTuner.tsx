@@ -8,8 +8,8 @@ import { useAuth } from '../lib/auth';
 import { covers, notifyCreditsChanged, useCredits } from '../lib/credits';
 import { formatShortDate, saveBlob } from '../lib/format';
 import {
-  CHECKS, DRIVETRAINS, HANDLING_CREDITS, HANDLING_FAQ, HONESTY, MAX_HANDLING_BYTES, MAX_VEHICLES_BYTES, NEVER_TUNED,
-  PRESETS, SLIDERS, TUNED_GROUPS, TUNE_PRICE, adjustedText, changesText, checkErrorMessage, countedFindings, defaultForm,
+  CHECKS, DRIVETRAINS, HANDLING_CREDITS, HONESTY, MAX_HANDLING_BYTES, MAX_VEHICLES_BYTES, NEVER_TUNED,
+  PRESETS, SLIDERS, TUNED_GROUPS, adjustedText, handlingFaq, tunePrice, changesText, checkErrorMessage, countedFindings, defaultForm,
   defaultPick, fileProblem, formProblem, fromBase64, installNotes, itemLine, manifestLines, noteFindings, noteLength,
   sizeText, sliderWord, summaryText, textBytes, topSpeedHint, topSpeedLine, tuneBody, tuneErrorMessage, tuneResult,
   tuneStatus, toBase64,
@@ -22,6 +22,9 @@ import { guardRefusal } from '../lib/limits';
 import { trackEvent } from '../lib/presence';
 import { CHECKER_PATH } from '../lib/scriptChecker';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
+import { buildActionCredits } from '../lib/buildCatalogV2';
+import { usageLine } from '../lib/creditsV2';
+import { usePrices, useV2 } from '../lib/prices';
 import { useLimits } from '../lib/useLimits';
 
 const pillClass = (severity: Severity) =>
@@ -172,6 +175,12 @@ function TuneResultCard({ result }: { result: TuneResult }) {
 export default function HandlingTuner() {
   const { token } = useAuth();
   const { credits, paid, trial } = useCredits();
+  // What one tune costs: the server's price (GET /credits/prices), until it
+  // answers the one the build read from it, else the old one (lib/handling.ts).
+  const { prices, reload: reloadPrices } = usePrices();
+  const v2 = useV2();
+  const tuneCost = prices?.handling ?? buildActionCredits('handling') ?? HANDLING_CREDITS;
+  const tunePriceText = tunePrice(tuneCost);
   const limits = useLimits();
   const [params] = useSearchParams();
 
@@ -295,8 +304,8 @@ export default function HandlingTuner() {
     setTuneError(null);
     if (problem) { setTuneError(problem); return; }
     if (!token) { setAuthMode('register'); return; }
-    if (credits !== null && !covers(credits, trial, HANDLING_CREDITS, true)) {
-      setShortfall(shortfallFor(HANDLING_CREDITS, paid, trial?.credits ?? 0, true));
+    if (credits !== null && !covers(credits, trial, tuneCost, true)) {
+      setShortfall(shortfallFor(tuneCost, paid, trial?.credits ?? 0, true));
       return;
     }
     const controller = new AbortController();
@@ -307,7 +316,7 @@ export default function HandlingTuner() {
     let opened = false;
     try {
       let outcome: 'done' | 'error' | null = null;
-      const body = tuneBody(toBase64(source.bytes), source.name, item.name, form);
+      const body = tuneBody(toBase64(source.bytes), source.name, item.name, form, tuneCost);
       for await (const evt of tuneHandling(body, () => { opened = true; }, controller.signal)) {
         if (evt.type === 'committed') setRunning({ written: true });
         else if (evt.type === 'done') {
@@ -327,7 +336,9 @@ export default function HandlingTuner() {
       if (controller.signal.aborted) return;
       if (err instanceof ApiError) {
         const detail = err.body?.detail;
-        if (err.status === 402) setShortfall(shortfallFor(HANDLING_CREDITS, paid, trial?.credits ?? 0, true));
+        if (err.status === 402) setShortfall(shortfallFor(tuneCost, paid, trial?.credits ?? 0, true));
+        // The price moved since the page read it (a 409): show the server's.
+        if (err.status === 409) reloadPrices();
         const refusal = guardRefusal(err.status, detail, Date.now());
         setTuneError(refusal?.message || tuneErrorMessage(err.status, err.body));
         trackEvent('error', `Handling tune refused: ${typeof detail?.error === 'string' ? detail.error : `HTTP ${err.status}`}`);
@@ -362,7 +373,7 @@ export default function HandlingTuner() {
           <p className="lead mt-5">
             Upload a vehicle's handling.meta and say how it should drive. You get the same file back with new
             values, and a list of every value that changed and why. Checking the file is free and needs no account;
-            a tune costs {TUNE_PRICE}.
+            a tune costs {tunePriceText}.
           </p>
           <p className="mt-4 text-sm text-subtle">{HONESTY[0]}</p>
         </div>
@@ -606,11 +617,15 @@ export default function HandlingTuner() {
                     <div className="flex flex-wrap items-center gap-4">
                       <button type="submit" className="btn-primary" disabled={checking}>
                         <Icon name="sliders" /> {token ? `Tune ${item.name}` : 'Sign up to tune it'}
-                        <span className="mini-seg-cost"><Icon name="credits" />{HANDLING_CREDITS}</span>
+                        <span className="mini-seg-cost"><Icon name="credits" />{tuneCost}</span>
                       </button>
                       <span className="text-xs text-subtle">
-                        {TUNE_PRICE}, charged only when the tuned file is delivered.
-                        {token && credits !== null ? ` You have ${credits}${trial ? ` and ${trial.credits} trial` : ''}.` : ''}
+                        {v2 && token
+                          ? `${usageLine(tuneCost, credits, { trial: trial?.credits })} Charged only when the tuned file is delivered.`
+                          : <>
+                            {tunePriceText}, charged only when the tuned file is delivered.
+                            {token && credits !== null ? ` You have ${credits}${trial ? ` and ${trial.credits} trial` : ''}.` : ''}
+                          </>}
                       </span>
                     </div>
                   )}
@@ -715,7 +730,7 @@ export default function HandlingTuner() {
         <section aria-labelledby="handling-faq">
           <h2 id="handling-faq" className="h-section">Frequently asked questions</h2>
           <div className="mt-6 flex flex-col gap-3">
-            {HANDLING_FAQ.map((f) => (
+            {handlingFaq(tuneCost).map((f) => (
               <div key={f.q} className="card">
                 <h3 className="h-card">{f.q}</h3>
                 <p className="mt-2 text-muted leading-relaxed">{f.a}</p>

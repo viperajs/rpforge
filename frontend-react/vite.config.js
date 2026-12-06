@@ -5,6 +5,7 @@ import { injectCsp } from './csp';
 import { prerenderPages } from './prerender';
 import { fetchServerCatalog, readBuildCatalog } from './buildPricing';
 import { readBuildLaunchBonus } from './buildLaunchBonus';
+import { liveCatalogV2 } from './buildCreditsV2';
 /** On `vite build` only: the Content-Security-Policy <meta> (csp.ts), with the
  * API origin from VITE_API_URL — the same value the bundle calls. */
 function contentSecurityPolicy(apiUrl) {
@@ -23,6 +24,9 @@ export default defineConfig(async ({ command, mode }) => {
     // Whether the 2027 prices are live, asked of the same API (buildPricing.ts):
     // only the server knows, and the static text never quotes them before it does.
     const serverCatalog = command === 'build' ? await fetchServerCatalog(apiUrl) : null;
+    // The credits v2 catalog, only when that same answer says the server is
+    // live on it (buildCreditsV2.ts); null on the dev server, which never asks.
+    const catalogV2 = liveCatalogV2(serverCatalog);
     return {
         plugins: [
             react(),
@@ -36,6 +40,7 @@ export default defineConfig(async ({ command, mode }) => {
         define: {
             __BUILD_CATALOG__: JSON.stringify(readBuildCatalog(fileURLToPath(new URL('.', import.meta.url)), env, new Date(), serverCatalog)),
             __BUILD_LAUNCH_BONUS__: JSON.stringify(launchBonus),
+            __BUILD_CATALOG_V2__: JSON.stringify(catalogV2),
         },
         server: {
             port: 5500,

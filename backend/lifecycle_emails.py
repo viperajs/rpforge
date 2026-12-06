@@ -294,10 +294,20 @@ class Account:
 def account(db: Session, user: User, now: datetime) -> Account:
     sub_live = bucket_live(user.sub_expires_at, now)
     trial_live = bucket_live(user.trial_expires_at, now)
-    plan = db.query(Subscription.id, Subscription.full_rollover_months_left).filter(
+    plan = db.query(Subscription.id, Subscription.full_rollover_months_left, Subscription.plan_key).filter(
         Subscription.user_id == user.id, Subscription.status.in_(("active", "trialing")),
         Subscription.cancel_at_period_end.is_(False)).first()
     renews = plan is not None
+    if plan is not None and plan.plan_key:      # a credits v2 plan: one month's amount rolls over, once
+        from pricing import CREDITS_V2_ROLLOVER_PCT
+        return Account(pack=user.credits or 0,
+                       sub_fresh=(user.sub_credits or 0) if sub_live else 0,
+                       sub_carry=(user.sub_carry_credits or 0) if sub_live else 0,
+                       sub_plan=user.sub_plan_credits,
+                       sub_expires_at=user.sub_expires_at if sub_live else None,
+                       trial=(user.trial_credits or 0) if trial_live else 0,
+                       trial_expires_at=user.trial_expires_at if trial_live else None,
+                       renews=True, carry_pct=CREDITS_V2_ROLLOVER_PCT)
     return Account(pack=user.credits or 0,
                    sub_fresh=(user.sub_credits or 0) if sub_live else 0,
                    sub_carry=(user.sub_carry_credits or 0) if sub_live else 0,
@@ -336,8 +346,13 @@ def _plan_text(a: Account, when: str) -> str:
         return text + (f"If you don't use {them} by then, "
                        f"{_verb(left, 'it carries', f'all {left} carry')} over into the next month.")
     if carry:
+        # Credits v2 plans (and a Black Friday plan while its perk lasts) carry
+        # every credit of this month, up to one month's amount; what was
+        # carried in already cannot carry again.
+        cap = (f"at most half of your {a.sub_plan}-credit plan" if a.carry_pct < 100
+               else "credits carry over once, up to one month's amount")
         return text + (f"If you don't use them by then, {carry} {_verb(carry, 'carries', 'carry')} over into the next month "
-                       f"(at most half of your {a.sub_plan}-credit plan) and {left - carry} "
+                       f"({cap}) and {left - carry} "
                        f"{_verb(left - carry, 'expires', 'expire')}.")
     if a.sub_fresh > 0:
         return text + f"{_verb(left, 'It expires', 'They expire')} then."
@@ -362,7 +377,7 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             "Hi,\n\nYou've used all your RPForge credits.\n\n"
             f"- Credit packs: {packs}{until}. Pack credits never expire.\n"
             f"- Monthly plan: from {f.monthly_min_credits} credits for {f.monthly_from} a month. "
-            "Unused credits carry over for one month, up to half the plan. Cancel any time in your account.\n"
+            f"{f.rollover} Cancel any time in your account.\n"
             f"- A script costs {_n(f.standard_credits)} on Standard, {f.advanced_credits} on {f.advanced_label} "
             f"and {f.pro_credits} on {f.pro_label}. Planning a script is free and failed builds are not charged.\n\n"
             f"Buy credits: {f.site}/pricing" + footer)
@@ -404,8 +419,9 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             f"{_verb(a.balance, 'With it', 'With them')} you can describe a FiveM resource in ScriptForge "
             f"and get its files ({_n(f.standard_credits)} on Standard), fix a script that shows an error "
             "on your server, or convert a script between ESX, QBCore and Qbox "
-            f"({_n(f.standard_credits)} for a single file on Standard, {f.advanced_credits} for a whole resource). "
-            "Planning a script is free.\n\n"
+            + (f.convert_text or f"({_n(f.standard_credits)} for a single file on Standard, "
+                                 f"{f.advanced_credits} for a whole resource). ")
+            + "Planning a script is free.\n\n"
             f"ScriptForge: {f.site}/scriptforge" + footer)
         return f"You still have {a.balance} RPForge {_verb(a.balance, 'credit', 'credits')}", body
     raise ValueError(kind)

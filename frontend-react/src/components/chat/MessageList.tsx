@@ -19,6 +19,9 @@ export interface PlanActions {
   onUseFramework: (fw: string) => void;
   /** "Generate · 1 credit" — the price is the selected tier's. */
   generateLabel: string;
+  /** Credits v2: "This will use ~10 credits (balance: 190)." under the plan
+   * card's Generate — absent before the switch. */
+  generateNote?: string;
   canGenerate: boolean;
   /** Editing a plan is free: a balance short of the tier never locks it. */
   canEdit: boolean;
@@ -247,6 +250,7 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                 </button>
               )}
             </div>
+            {actions.generateNote && <p className="text-xs text-subtle mt-2" aria-live="polite">{actions.generateNote}</p>}
             <p className="text-xs text-subtle mt-2">
               {editor ? 'The script is built from this text.' : 'Want something different? Edit it, or type a change below — plans are free.'}
             </p>

@@ -14,8 +14,11 @@ export const HANDLING_PATH = '/fivem-handling-tuner';
 
 /** model_tiers.HANDLING_CREDITS: what one tune costs (tools/check_claims.py compares the two). */
 export const HANDLING_CREDITS = 1;
-/** The price as every sentence on the page says it: the number and the word. */
-export const TUNE_PRICE = `${HANDLING_CREDITS} credit${HANDLING_CREDITS === 1 ? '' : 's'}`;
+/** The price as every sentence on the page says it: the number and the word.
+ * Under credits v2 the number is the server's (GET /credits/prices
+ * `handling`, or the catalog the build read), never this file's. */
+export const tunePrice = (credits: number): string => `${credits} credit${credits === 1 ? '' : 's'}`;
+export const TUNE_PRICE = tunePrice(HANDLING_CREDITS);
 /** handling_meta.MAX_HANDLING_BYTES / MAX_VEHICLES_BYTES. */
 export const MAX_HANDLING_BYTES = 300_000;
 export const MAX_VEHICLES_BYTES = 1_000_000;
@@ -277,7 +280,9 @@ export function formProblem(form: TuneForm, noteCap: number = NOTE_MAX_CHARS): s
 }
 
 /** The body of POST /handling/tune. */
-export function tuneBody(fileB64: string, fileName: string, handlingName: string, form: TuneForm): Record<string, unknown> {
+export function tuneBody(
+  fileB64: string, fileName: string, handlingName: string, form: TuneForm, expectedCredits: number = HANDLING_CREDITS,
+): Record<string, unknown> {
   const speed = topSpeedValue(form.topSpeed);
   return {
     handling_b64: fileB64,
@@ -289,7 +294,8 @@ export function tuneBody(fileB64: string, fileName: string, handlingName: string
     top_speed: speed === null || Number.isNaN(speed) ? null : speed,
     top_speed_unit: form.unit,
     note: form.note.trim(),
-    expected_credits: HANDLING_CREDITS,
+    // The price the page showed; the server refuses a tune that costs more.
+    expected_credits: expectedCredits,
   };
 }
 
@@ -458,7 +464,10 @@ export const TUNED_GROUPS = [
 export const NEVER_TUNED = ['handlingName', 'nInitialDriveGears', 'strModelFlags', 'strHandlingFlags', 'strDamageFlags',
   'AIHandling', 'SubHandlingData'] as const;
 
-export const HANDLING_FAQ: { q: string; a: string }[] = [
+/** The page's questions, with what a tune costs in the "What does it cost?"
+ * answer — the old price unless the caller knows the server's. */
+export function handlingFaq(credits: number = HANDLING_CREDITS): { q: string; a: string }[] {
+  return [
   {
     q: 'Do I still have to test-drive the car?',
     a: 'Yes. A tune is a starting point worked out from the file\'s current values and what you asked for, not tested in-game. Drive the car and adjust: the diff tells you which values moved and why, which is where to start.',
@@ -477,7 +486,7 @@ export const HANDLING_FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'What does it cost?',
-    a: `Checking a file is free and needs no account. A tune costs ${TUNE_PRICE} and is charged only when the tuned file is delivered: if the AI's answer cannot be used, nothing is charged.`,
+    a: `Checking a file is free and needs no account. A tune costs ${tunePrice(credits)} and is charged only when the tuned file is delivered: if the AI's answer cannot be used, nothing is charged.`,
   },
   {
     q: 'Is my file stored?',
@@ -487,13 +496,16 @@ export const HANDLING_FAQ: { q: string; a: string }[] = [
     q: 'Does it work for bikes, boats and aircraft?',
     a: 'Cars and bikes can be tuned. Boats, aircraft, submarines and trailers use the same fields on different scales, so they are checked for structure and names but not tuned, and their values are not compared with the ranges.',
   },
-];
+  ];
+}
 
-export function handlingFaqJsonLd(): object {
+export const HANDLING_FAQ = handlingFaq();
+
+export function handlingFaqJsonLd(credits: number = HANDLING_CREDITS): object {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: HANDLING_FAQ.map((f) => ({
+    mainEntity: handlingFaq(credits).map((f) => ({
       '@type': 'Question',
       name: f.q,
       acceptedAnswer: { '@type': 'Answer', text: f.a },

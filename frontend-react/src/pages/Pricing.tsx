@@ -1,10 +1,10 @@
 import Icon from '../components/Icon';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useToast } from '../lib/toast';
-import { notifyCreditsChanged, useCredits } from '../lib/credits';
+import { useCredits } from '../lib/credits';
 import { CREDIT_DISCLOSURE, CONSENT_END, SUBSCRIPTION_CONSENT_END, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
 import { SupportContact } from './Legal';
 import AuthModal from '../components/AuthModal';
@@ -15,6 +15,10 @@ import { ChristmasCorner, GiftBow, Snowflake, useChristmas } from '../components
 import { christmasBadge, christmasBonusOn } from '../lib/christmas';
 import { buildPricesMayBeStale, riseNotice, switchAt } from '../lib/prices2027';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
+import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
+import { useCheckoutReturn } from '../lib/checkoutReturn';
+import { isV2Catalog, parseCatalogV2, scheduledStart, type CatalogV2 } from '../lib/creditsV2';
+import PricingV2 from './PricingV2';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
 import { promoLastDay, promoLastDayShort, SALE_NAME } from '../lib/halloween';
@@ -31,13 +35,7 @@ import { trackEvent } from '../lib/presence';
 import { creditsText, useTiers } from '../lib/scriptforge';
 import { isLive, type SubscriptionInfo } from '../lib/subscription';
 import { TIER_STRENGTHS } from '../lib/tierStrengths';
-import { getSubscription, startSubscriptionCheckout, subscriptionCheckoutStatus } from '../lib/subscriptionApi';
-
-interface PurchaseStatus {
-  granted: boolean;
-  credits: number;
-  bonus_credits: number;
-}
+import { getSubscription, startSubscriptionCheckout } from '../lib/subscriptionApi';
 
 /** What the review box is about: a pack, or the monthly plan at a size. */
 type Selection = { kind: 'pack'; pack: PackKey } | { kind: 'plan'; credits: number };
@@ -53,13 +51,29 @@ const PACKS: Record<PackKey, { name: string; blurb: string }> = {
   builder: { name: 'Builder', blurb: 'For servers that ship new scripts every week.' },
 };
 
+/** The page under either catalog. Credits v2 (lib/creditsV2.ts) is shown only
+ * once the server says it is live — in GET /credits/packs, or in the catalog
+ * the build read from that same endpoint (lib/buildCatalogV2.ts); until then
+ * this is the page it always was. */
 export default function Pricing() {
+  const [v2, setV2] = useState<{ catalog: CatalogV2; fromServer: boolean } | null>(
+    BUILD_CATALOG_V2 ? { catalog: BUILD_CATALOG_V2, fromServer: false } : null);
+  // A plan that became active after a return from checkout: re-read it.
+  const [planTick, setPlanTick] = useState(0);
+  useCheckoutReturn(useCallback(() => setPlanTick((n) => n + 1), []));
+  const onV2 = useCallback((catalog: CatalogV2) => setV2({ catalog, fromServer: true }), []);
+  const onV1 = useCallback(() => setV2(null), []);
+  return v2
+    ? <PricingV2 initial={v2.catalog} fromServer={v2.fromServer} onV1={onV1} planTick={planTick} />
+    : <PricingV1 onV2={onV2} planTick={planTick} />;
+}
+
+function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; planTick: number }) {
   const t = useT();
   const { token } = useAuth();
   const { credits } = useCredits();
   const { show } = useToast();
   const { tiers } = useTiers();
-  const [params, setParams] = useSearchParams();
   const [modalMode, setModalMode] = useState<'login' | 'register' | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [planCredits, setPlanCredits] = useState(DEFAULT_PLAN_CREDITS);
@@ -100,66 +114,15 @@ export default function Pricing() {
   useEffect(() => {
     if (!token) { setMyPlan(null); return; }
     getSubscription().then((s) => setMyPlan(isLive(s.subscription) ? s.subscription : null)).catch(() => setMyPlan(null));
-  }, [token]);
-
-  useEffect(() => {
-    const sessionId = params.get('session_id');
-    if (params.get('success') === '1') {
-      trackEvent('action', 'Returned from checkout');
-      show('Returned from checkout. Your balance updates after payment confirmation.', 'info');
-      notifyCreditsChanged();
-      params.delete('success');
-      params.delete('session_id');
-      setParams(params, { replace: true });
-      if (sessionId && token) watchPurchase(sessionId);
-    } else if (params.get('subscribed') === '1') {
-      trackEvent('action', 'Returned from subscription checkout');
-      show('Returned from checkout. Your plan starts once Stripe confirms the payment.', 'info');
-      params.delete('subscribed');
-      params.delete('session_id');
-      setParams(params, { replace: true });
-      if (sessionId && token) watchSubscription(sessionId);
-    }
-  }, [params, setParams, show, token]);
-
-  // The webhook usually lands a few seconds after Stripe sends the buyer back:
-  // poll their own purchase until it is granted, then say what it brought —
-  // the new-buyer bonus is only mentioned to a buyer who actually got it.
-  function watchPurchase(sessionId: string) {
-    let tries = 0;
-    const check = () => {
-      apiFetch<PurchaseStatus>(`/credits/purchase-status?session_id=${encodeURIComponent(sessionId)}`)
-        .then((p) => {
-          if (!p.granted) { if (++tries < 10) window.setTimeout(check, 3000); return; }
-          notifyCreditsChanged();
-          show(p.bonus_credits > 0
-            ? `Payment confirmed: +${p.credits} credits, plus +${p.bonus_credits} bonus credits.`
-            : `Payment confirmed: +${p.credits} credits.`, 'success');
-        })
-        .catch(() => { /* the balance badge still refreshes on its own */ });
-    };
-    window.setTimeout(check, 2000);
-  }
-
-  function watchSubscription(sessionId: string) {
-    let tries = 0;
-    const check = () => {
-      subscriptionCheckoutStatus(sessionId)
-        .then((s) => {
-          if (!s.granted) { if (++tries < 10) window.setTimeout(check, 3000); return; }
-          notifyCreditsChanged();
-          getSubscription().then((st) => setMyPlan(isLive(st.subscription) ? st.subscription : null)).catch(() => {});
-          show(s.bonus_credits > 0
-            ? `Monthly plan active: +${s.credits} credits this month, plus +${s.bonus_credits} bonus credits.`
-            : `Monthly plan active: +${s.credits} credits this month.`, 'success');
-        })
-        .catch(() => { /* the balance badge still refreshes on its own */ });
-    };
-    window.setTimeout(check, 2000);
-  }
+  }, [token, planTick]);
+  // Credits v2 scheduled (the server says when): the catalog is re-read then.
+  const [v2StartsAt, setV2StartsAt] = useState<string | null>(null);
 
   const loadCatalog = useCallback(() => {
     apiFetch<unknown>('/credits/packs').then((data) => {
+      // The server has switched to credits v2: its catalog is another page's.
+      if (isV2Catalog(data)) { onV2(parseCatalogV2(data)); return; }
+      setV2StartsAt(scheduledStart(data));
       const fresh = parseCatalog(data);
       setCatalog((shown) => settleCatalog(shown, fresh));
       setServerPromo(fresh.promo);
@@ -167,7 +130,7 @@ export default function Pricing() {
       setCatalogError(false);
     })
       .catch(() => setCatalogError(true));
-  }, []);
+  }, [onV2]);
   useEffect(loadCatalog, [loadCatalog]);
 
   // When a promo starts or ends while the page is open — the launch prices
@@ -186,11 +149,12 @@ export default function Pricing() {
       xmas.status === 'scheduled' ? Date.parse(xmas.starts_at) : NaN,
       xmas.status === 'live' ? Date.parse(xmas.ends_at) : NaN,
       switchAt(catalog.prices_2027),
+      v2StartsAt ? Date.parse(v2StartsAt) : NaN,
     ].map((at) => at - (Date.now() + skew)).filter((left) => left > 0 && left <= 2_147_000_000);
     if (!boundaries.length) return;
     const id = window.setTimeout(loadCatalog, Math.min(...boundaries) + 1000);
     return () => window.clearTimeout(id);
-  }, [serverPromo, catalog.black_friday, catalog.christmas, catalog.prices_2027, loadCatalog]);
+  }, [serverPromo, catalog.black_friday, catalog.christmas, catalog.prices_2027, v2StartsAt, loadCatalog]);
 
   // The Black Friday countdown: once a second while the promo is live.
   const bfOn = !!serverPromo && blackFridayOn(catalog.black_friday, PACK_KEYS.map((key) => catalog[key]));

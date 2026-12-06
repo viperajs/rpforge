@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 import nui_preview
+import credits_v2
 from model_tiers import UI_EDIT_CREDITS, UI_EDIT_FREE_PER_GENERATION, UI_REDESIGN_CREDITS
 from models import Generation, GenerationVersion
 
@@ -239,8 +240,8 @@ def info(db: Session, gen: Generation) -> dict:
         "can_undo": current > 1,
         "changes": changes,
         "free_edits_left": left,
-        "edit_credits": 0 if left else UI_EDIT_CREDITS,
-        "redesign_credits": UI_REDESIGN_CREDITS,
+        "edit_credits": 0 if left else credits_v2.ui_price("edit"),
+        "redesign_credits": credits_v2.ui_price("redesign"),
     }
 
 

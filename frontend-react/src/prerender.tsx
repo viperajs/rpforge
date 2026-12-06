@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import App from './App';
 import { BUILD_CATALOG } from './lib/buildCatalog';
+import { BUILD_CATALOG_V2, buildActionCredits } from './lib/buildCatalogV2';
 import { EDITOR_PATH, editorFaqJsonLd } from './lib/checkerEditor';
 import { GUIDE_PAGES, guideJsonLd } from './lib/guidePages';
 import { HANDLING_PATH, handlingFaqJsonLd } from './lib/handling';
@@ -27,7 +28,7 @@ export function render(url: string): string {
 }
 
 /** Every indexable page carries the site's graph (lib/structuredData.ts). */
-const site = siteJsonLd(SITE_URL, BUILD_CATALOG);
+const site = siteJsonLd(SITE_URL, BUILD_CATALOG, BUILD_CATALOG_V2);
 
 /** The indexable routes to prerender, with the head tags each one gets — the
  * same ROUTE_SEO entries RouteSeo applies in the browser. */
@@ -38,7 +39,7 @@ export const routes = [
     // The Script Checker's FAQ rides along as FAQPage data, like a landing
     // page's; so do its editor page's and the Handling Tuner's.
     const faq = path === CHECKER_PATH ? checkerFaqJsonLd() : path === EDITOR_PATH ? editorFaqJsonLd()
-      : path === HANDLING_PATH ? handlingFaqJsonLd() : null;
+      : path === HANDLING_PATH ? handlingFaqJsonLd(buildActionCredits('handling') ?? undefined) : null;
     const jsonLd = faq ? [site, faq] : [site];
     return { path, title: seo.title, description: seo.description, jsonLd };
   }),

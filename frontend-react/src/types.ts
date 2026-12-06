@@ -30,6 +30,11 @@ export interface ModelTier {
   /** Fix my script's price on this tier by code size, smallest first; null =
    * no fix on this tier (backend model_tiers.FIX_TIERS). */
   fix?: { max_bytes: number; credits: number }[] | null;
+  /** Credits v2 only (backend credits_v2.tier_prices): a build sent with
+   * screenshots, and what a conversion on this tier is quoted by its size —
+   * null for a tier the converter never picks. Absent before the switch. */
+  screenshot_credits?: number;
+  convert?: { max_chars: number; credits: number }[] | null;
 }
 export type ModelTiers = Record<string, ModelTier>;
 

@@ -12,6 +12,10 @@
 Пусни го след всяка промяна в цени, тирове или кредити при регистрация
 (SIGNUP_FREE_CREDITS — даряват се при потвърждаване на имейла).
 
+Credits v2 (2027-01-01, зад флаг): проверките за „1 кредит“, 1/4/8 кредита на
+тир и €-цените на пакетите пазят копито, което сайтът показва при ИЗКЛЮЧЕН
+флаг. Копито под v2 няма изписани числа — check_credits_v2 пази точно това.
+
     python3 tools/check_claims.py        # 0 = чисто, 1 = има разминаване
 """
 from __future__ import annotations
@@ -140,6 +144,68 @@ def check_handling_price() -> None:
                         f"а model_tiers.HANDLING_CREDITS = {backend.group(1)}")
 
 
+def _v2_items() -> dict:
+    """Какво се продава под credits v2: pricing.CREDITS_V2_PACKS / CREDITS_V2_PLANS."""
+    src = read(ROOT / "backend" / "pricing.py")
+    ns: dict = {}
+    for name in ("CREDITS_V2_PACKS", "CREDITS_V2_PLANS"):
+        m = re.search(rf"^{name}: dict = \{{.*?\n\}}", src, re.S | re.M)
+        if not m:
+            problems.append(f"pricing.py: не намирам {name} — проверката за credits v2 е сляпа")
+            return {}
+        exec(compile(m.group(), "<v2>", "exec"), ns)
+    return {**ns["CREDITS_V2_PACKS"], **ns["CREDITS_V2_PLANS"]}
+
+
+def check_credits_v2() -> None:
+    """Credits v2 (от 2027-01-01, зад CREDITS_V2_ENABLED): кредитът следва реалния
+    разход, така че „1 кредит = 1 Standard build“ и всяка твърда цена в кредити
+    вече не важат. Новите страници четат ВСЯКО число от сървъра
+    (/credits/packs, /credits/prices, /models/tiers) — затова в тях не бива да
+    има изписана цена или брой кредити. Старото копи остава в кода за сървър
+    с изключен флаг и се пази от проверките по-горе.
+
+    Пази и: цените завършват на .99; версията на Условията е една и съща в
+    backend/legal.py и lib/legal.ts; черновите на съобщенията (docs/pricing/)
+    цитират само цени от pricing.py и не обещават намаление („was/now“)."""
+    items = _v2_items()
+    for key, cfg in items.items():
+        if cfg["price_cents"] % 100 != 99:
+            problems.append(f"pricing.py: v2 цената на {key} (€{cfg['price_cents'] / 100:.2f}) не завършва на .99")
+    v2_prices = {cfg["price_cents"] / 100 for cfg in items.values()}
+
+    typed = re.compile(r"[€$]\s?\d|\b\d+\s+credits?\b", re.I)
+    for f in (FE / "pages" / "PricingV2.tsx", FE / "lib" / "creditsV2.ts"):
+        if not f.exists():
+            problems.append(f"{f.relative_to(ROOT)}: липсва — credits v2 няма страница")
+            continue
+        for i, line in enumerate(read(f).splitlines(), 1):
+            if line.lstrip().startswith(("//", "*", "/*")):
+                continue
+            m = typed.search(line)
+            if m:
+                problems.append(f"{f.relative_to(ROOT)}:{i}: изписана цена/кредити „{m.group(0)}“ — "
+                                "под credits v2 числата идват само от сървъра")
+
+    back = re.search(r'^TERMS_VERSION_V2 = "([^"]+)"', read(ROOT / "backend" / "legal.py"), re.M)
+    front = re.search(r"^export const TERMS_VERSION_V2 = '([^']+)';", read(FE / "lib" / "legal.ts"), re.M)
+    if not back or not front:
+        problems.append("credits v2: не намирам TERMS_VERSION_V2 в backend/legal.py или lib/legal.ts")
+    elif back.group(1) != front.group(1):
+        problems.append(f"lib/legal.ts: Условията за credits v2 са версия {front.group(1)}, а backend/legal.py казва {back.group(1)}")
+
+    promised = re.compile(r"\bwas\s+[€$]?\d|\bnow only\b|\bsave\s+\d|\d+\s?% off|-\d+\s?%|намалени[ея]|вместо\s+[€$]?\d", re.I)
+    for name in ("credits-v2-announcement.md", "credits-v2-subscriber-notice.md"):
+        f = ROOT / "docs" / "pricing" / name
+        for i, line in enumerate(read(f).splitlines(), 1):
+            for m in re.finditer(r"€\s?(\d+\.\d\d)", line):
+                if float(m.group(1)) not in v2_prices:
+                    problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от pricing.CREDITS_V2_PACKS / CREDITS_V2_PLANS")
+            m = promised.search(line)
+            if m:
+                problems.append(f"{f.relative_to(ROOT)}:{i}: „{m.group(0)}“ — обявява намаление (EU Omnibus: няма was/now)")
+
+
 def check_stale_positioning() -> None:
     """GTA 6 копито — продуктът е FiveM инструмент."""
     for f in sorted(FE.rglob("*.tsx")) + [ROOT / "frontend-react" / "index.html", FE / "lib" / "seo.ts"]:
@@ -158,6 +224,7 @@ def main() -> int:
     check_tier_costs(t)
     check_subscription_claims()
     check_handling_price()
+    check_credits_v2()
     check_stale_positioning()
     if problems:
         print(f"🔴 {len(problems)} разминавания:\n")

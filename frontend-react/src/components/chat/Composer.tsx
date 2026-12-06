@@ -10,6 +10,7 @@ import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
 import { charCount, counterText, counterVisible, overBy } from '../../lib/limits';
 import { useLimits } from '../../lib/useLimits';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
+import { buildPrice, convertPrice, isMetered, priceLabel, usageLine, type Prices } from '../../lib/creditsV2';
 import { tierTitle } from '../../lib/tierStrengths';
 import {
   FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
@@ -74,6 +75,15 @@ interface Props {
   onFix: (turn: FixTurn) => Promise<boolean>;
   /** Signed in: screenshots are uploaded the moment they are picked. */
   signedIn: boolean;
+  /** Credits v2 (lib/creditsV2.ts), all optional — without them, and until
+   * the server says it is live, the composer is what it always was: what GET
+   * /credits/prices said, what can pay for a turn (pack and plan credits, and
+   * the trial credits), and whether a build would use screenshots the thread
+   * already holds (a plan made from one), which has its own price. */
+  prices?: Prices | null;
+  balance?: number | null;
+  trialCredits?: number;
+  threadShots?: boolean;
 }
 
 /** What the page can do with the composer: send what it holds, as its own
@@ -164,9 +174,17 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   }, [p.mode, p.blocked]);
   const hasCode = !!code && code.trim().length > 0;
   const convertKey = hasCode ? convertTier(code!) : null;
-  const convertCost = convertKey ? p.tiers?.[convertKey]?.credits ?? null : null;
-  const cost = p.tiers?.[p.tier]?.credits ?? null;
+  // A conversion is quoted by its size once the server sends size brackets
+  // (credits v2); until then it is the tier's price and nothing is counted.
+  const convertBrackets = convertKey ? p.tiers?.[convertKey]?.convert : null;
+  const convertChars = useMemo(() => (convertBrackets?.length && code ? charCount(code) : 0), [convertBrackets, code]);
+  const convertCost = convertKey ? convertPrice(p.tiers?.[convertKey], convertChars) : null;
+  // A build that uses screenshots — attached here, or already in the thread —
+  // has its own price where the server sends one (credits v2).
+  const withShots = shots.length > 0 || !!p.threadShots;
+  const cost = buildPrice(p.tiers?.[p.tier], withShots);
   const planning = building && p.planOn;
+  const v2 = !!p.prices?.credits_v2;
 
   // The server's input caps in force (GET /limits; the env can lower them).
   const limits = useLimits();
@@ -223,10 +241,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         && (planning ? p.plansLeft !== 0 : cost !== null && !p.paidLocked && !p.blocked));
 
   const sendLabel = converting
-    ? `Convert to ${p.framework}${convertCost !== null ? ` · ${creditsText(convertCost)}` : ''}`
-    : fixing ? `Fix${fixCost !== null ? ` · ${creditsText(fixCost)}` : ''}`
+    ? `Convert to ${p.framework}${convertCost !== null ? ` · ${priceLabel(convertCost, isMetered(p.prices ?? null, 'convert'))}` : ''}`
+    : fixing ? `Fix${fixCost !== null ? ` · ${priceLabel(fixCost, isMetered(p.prices ?? null, 'fix'))}` : ''}`
     : planning ? 'Plan · free'
     : `${p.hasBuild ? 'Update' : 'Generate'} · ${cost !== null ? creditsText(cost) : '…'}`;
+  // Credits v2: what this turn will use and what can pay for it, before it is
+  // sent — a plan is free and says nothing.
+  const paidCost = planning ? null : converting ? convertCost : fixing ? fixCost : cost;
+  const paidTier = converting ? convertKey : fixing ? fixTier : p.tier;
+  const usage = v2 && paidCost !== null && p.signedIn
+    ? usageLine(paidCost, p.balance ?? null, {
+      metered: isMetered(p.prices ?? null, converting ? 'convert' : fixing ? 'fix' : 'build'),
+      trial: paidTier && p.tiers?.[paidTier]?.trial ? p.trialCredits : 0,
+    })
+    : null;
 
   const rows = converting || fixing ? 1 : 2;
   const placeholder = converting ? 'Anything to keep in mind? (optional)'
@@ -533,13 +561,13 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
                   key={key}
                   type="button"
                   aria-pressed={p.tier === key}
-                  title={p.tiers?.[key] ? tierTitle(key, p.tiers[key].label, creditsText(p.tiers[key].credits)) : undefined}
+                  title={p.tiers?.[key] ? tierTitle(key, p.tiers[key].label, creditsText(buildPrice(p.tiers[key], withShots)!)) : undefined}
                   onClick={() => p.onTier(key)}
                 >
                   {p.tiers?.[key]?.label ?? key}
                   <span className="mini-seg-cost">
-                    <Icon name="credits" />{p.tiers?.[key] ? p.tiers[key].credits : '…'}
-                    <span className="sr-only"> {p.tiers?.[key]?.credits === 1 ? 'credit' : 'credits'}</span>
+                    <Icon name="credits" />{p.tiers?.[key] ? buildPrice(p.tiers[key], withShots) : '…'}
+                    <span className="sr-only"> {buildPrice(p.tiers?.[key], withShots) === 1 ? 'credit' : 'credits'}</span>
                   </span>
                 </button>
               ))}
@@ -760,7 +788,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       {converting && !hasCode && !pasting && <p className="chat-hint">Convert rewrites a script for another framework. Attach the resource, pick From and To.</p>}
       {converting && hasCode && !from && <p className="chat-warning">Pick the framework the code is written for (From).</p>}
       {converting && p.tiers?.standard && p.tiers?.advanced && (
-        <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
+        p.tiers.standard.convert?.length && p.tiers.advanced.convert?.length ? (
+          // Credits v2: quoted by size, charged by what the run really used.
+          <p className="chat-hint">
+            A single file costs up to {creditsText(p.tiers.standard.convert[0].credits)}, a whole resource (on {p.tiers.advanced.label}) up
+            to {creditsText(p.tiers.advanced.convert[0].credits)}; very large ones more. The button shows the most this one can cost.
+          </p>
+        ) : (
+          <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
+        )
       )}
       {fixing && fixLayout.intro && (
         <p className="chat-hint">
@@ -784,6 +820,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             : `Say what the UI does (at least ${SCREENSHOT_TEXT_MIN_CHARS} characters) — the screenshot only shows how it looks.`}
         </p>
       )}
+      {usage && <p className="chat-hint" aria-live="polite">{usage}</p>}
       {!converting && !fixing && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}
       {p.paidLocked && <p className="chat-warning">A build is still running in this chat.</p>}
     </form>

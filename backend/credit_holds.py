@@ -30,6 +30,14 @@ process is gone — on any instance, with nothing in memory to keep in step.
 The functions here change rows inside the caller's transaction and leave the
 commit to the caller (sweep commits each hold itself).
 Spec: docs/superpowers/specs/2026-11-09-credit-holds-design.md.
+
+Credits v2 (2026-12-06) adds two things. A hold carries the UNIT it was taken
+in (1 = old credits, 2 = v2 credits): one taken before the switch and given
+back after it goes back converted (credits_v2.to_live), so a refund is worth
+what was held. And a kept hold may charge LESS than it held (`keep(...,
+charged=)`, a run charged by its real usage): the rest goes back in the same
+UPDATE's transaction, to the columns spent last first, and the row records
+what was charged. Never more than the hold: the quote is the ceiling.
 """
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+import credits_v2
 from models import CreditHold, User
 from subscriptions import SubHold
 
@@ -63,13 +72,15 @@ class Hold:
     carried and current credits, `paid` from the pack credits. Every release
     path hands it back as `trial=`. True exactly when the trial paid — what
     the bool it replaces said — so `if trial:` code reads it as before; test a
-    hold's presence with `is not None`, never by its truth."""
+    hold's presence with `is not None`, never by its truth. `unit` is the
+    unit its figures are in (1 = old credits, 2 = credits v2)."""
     id: Optional[int]
     cost: int
     trial: int = 0
     carry: int = 0
     fresh: int = 0
     paid: int = 0
+    unit: int = 1
 
     def __bool__(self) -> bool:
         return self.trial > 0
@@ -90,12 +101,31 @@ class Hold:
 def open_hold(db: Session, user_id: int, *, trial: int = 0, carry: int = 0, fresh: int = 0,
               paid: int = 0) -> Hold:
     """Record a hold whose conditional debit just matched, in the same
-    transaction — the caller commits both together."""
+    transaction — the caller commits both together. Stamped with the unit the
+    server is on."""
+    unit = credits_v2.unit()
     row = CreditHold(user_id=user_id, cost=trial + carry + fresh + paid, trial=trial, carry=carry,
-                     fresh=fresh, paid=paid, status=HELD)
+                     fresh=fresh, paid=paid, status=HELD, unit=unit)
     db.add(row)
     db.flush()
-    return Hold(row.id, row.cost, trial, carry, fresh, paid)
+    return Hold(row.id, row.cost, trial, carry, fresh, paid, unit)
+
+
+def _from_row(r: CreditHold) -> Hold:
+    return Hold(r.id, r.cost, r.trial, r.carry, r.fresh, r.paid, r.unit or 1)
+
+
+def remainder(hold: Hold, charged: int) -> Hold:
+    """The part of `hold` a run charged only `charged` gives back: taken from
+    the columns spent last first (pack credits, then this month's, then the
+    carried ones — the reverse of the spend order), a trial hold from the
+    trial. Its `cost` is what goes back; 0 when the run charged all of it."""
+    back = max(0, hold.cost - max(0, charged))
+    parts = {}
+    for name in ("paid", "fresh", "carry", "trial"):
+        parts[name] = min(getattr(hold, name), back)
+        back -= parts[name]
+    return Hold(None, sum(parts.values()), unit=hold.unit, **parts)
 
 
 def _settle(db: Session, hold_id: int, status: str, now: Optional[datetime], **values) -> bool:
@@ -110,20 +140,34 @@ def _settle(db: Session, hold_id: int, status: str, now: Optional[datetime], **v
 def _give_back(db: Session, user_id: int, hold: Hold) -> None:
     """Each part back to the column it came from. A trial that expired
     meanwhile stays expired, an ended plan period's parts stay ended, and a
-    hold that spanned a renewal lands in the new period (as before)."""
+    hold that spanned a renewal lands in the new period (as before). A hold
+    taken in old credits and given back after the switch to credits v2 goes
+    back in v2 credits (credits_v2.to_live)."""
     parts = ((User.trial_credits, hold.trial), (User.sub_carry_credits, hold.carry),
              (User.sub_credits, hold.fresh), (User.credits, hold.paid))
-    changes = {column: column + amount for column, amount in parts if amount}
+    changes = {column: column + credits_v2.to_live(amount, hold.unit) for column, amount in parts if amount}
     if changes:
         db.query(User).filter(User.id == user_id).update(changes, synchronize_session=False)
 
 
-def keep(db: Session, hold: Hold, generation_id: int, now: Optional[datetime] = None) -> bool:
+def keep(db: Session, hold: Hold, generation_id: int, now: Optional[datetime] = None,
+         charged: Optional[int] = None, user_id: Optional[int] = None) -> bool:
     """The run was delivered: close the hold as kept. False when it was
-    settled already (swept — the credits went back)."""
-    if hold.id is None:
-        return True
-    return _settle(db, hold.id, KEPT, now, generation_id=generation_id)
+    settled already (swept — the credits went back). `charged` less than the
+    hold's cost (a run charged by its real usage — `user_id` is then needed):
+    the rest goes back to its columns in the same transaction and the row
+    records what was charged. A `charged` above the cost is the cost: a hold
+    is the most a run can take."""
+    partial = charged is not None and 0 <= charged < hold.cost
+    if hold.id is not None:
+        values = {"generation_id": generation_id, **({"charged": charged} if partial else {})}
+        if not _settle(db, hold.id, KEPT, now, **values):
+            return False
+    if partial:
+        if user_id is None:
+            raise ValueError("keep(charged=) needs the user the rest goes back to")
+        _give_back(db, user_id, remainder(hold, charged))
+    return True
 
 
 def release(db: Session, hold: Hold, user_id: int, reason: str = REFUND, now: Optional[datetime] = None) -> bool:
@@ -143,7 +187,7 @@ def sweep(db: Session, now: Optional[datetime] = None) -> int:
     cutoff = now - STALE_AFTER
     swept, after = 0, 0
     while True:
-        rows = [(r.id, r.user_id, Hold(r.id, r.cost, r.trial, r.carry, r.fresh, r.paid))
+        rows = [(r.id, r.user_id, _from_row(r))
                 for r in db.query(CreditHold)
                 .filter(CreditHold.status == HELD, CreditHold.created_at <= cutoff, CreditHold.id > after)
                 .order_by(CreditHold.id).limit(_SWEEP_BATCH)]

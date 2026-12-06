@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import Icon from '../Icon';
 import DiffView from './DiffView';
 import { useToast } from '../../lib/toast';
-import { notifyCreditsChanged } from '../../lib/credits';
+import { notifyCreditsChanged, useCredits } from '../../lib/credits';
+import { usageLine } from '../../lib/creditsV2';
+import { usePrices } from '../../lib/prices';
 import { trackEvent } from '../../lib/presence';
 import { creditsText } from '../../lib/scriptforge';
 import type { ChatFile } from '../../lib/chat';
@@ -162,6 +164,12 @@ export default function DesignMode({ generationId, files, version, resourceName,
   const post = (msg: Record<string, unknown>) => frameRef.current?.contentWindow?.postMessage(msg, '*');
   const price = info?.edit_credits ?? 0;
   const freeLeft = info?.free_edits_left ?? 0;
+  // Credits v2: what an edit or a new design will use and what can pay for
+  // it, said before either is sent. Nothing before the switch.
+  const { prices } = usePrices();
+  const { credits: balance, trial: trialBalance } = useCredits();
+  const usage = (cost: number) => (prices?.credits_v2 && cost > 0
+    ? usageLine(cost, balance, { trial: trialBalance?.credits }) : null);
   const busy = job !== null || !!info?.busy;
   const canEdit = generationId !== null && !narrow && !!info;
 
@@ -774,6 +782,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
                 : `An edit costs ${creditsText(price)}, charged only if it passes the checks.`} Every change is a new
               version — Undo is free.
             </p>
+            {freeLeft === 0 && usage(price) && <p className="text-subtle">{usage(price)}</p>}
           </div>
         )}
         {entries.map((e) => {
@@ -938,6 +947,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
                 ? 'This UI is big, so its layout and code stay: the colours, fonts, shapes and icons change.'
                 : 'The whole page (HTML, CSS, JS) is redrawn.'} The Lua stays as it is. Charged only if it passes the checks.
             </p>
+            {usage(info.redesign_credits) && <p className="design-popover-note">{usage(info.redesign_credits)}</p>}
             <button type="submit" className="btn-primary btn-sm btn-block"
                     disabled={busy || charCount(note) > limits.ui_instruction_chars}>
               Generate · {creditsText(info.redesign_credits)}

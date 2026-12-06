@@ -7,7 +7,7 @@ import {
   TUNED_GROUPS, TUNE_PRICE, adjustedText, changesText, checkErrorMessage, countedFindings, defaultForm, defaultPick, fileProblem,
   formProblem, fromBase64, handlingFaqJsonLd, installNotes, itemLine, manifestLines, noteFindings, noteLength, sizeText,
   sliderWord, speedText, summaryText, textBytes, toBase64, topSpeedHint, topSpeedLine, topSpeedProblem, topSpeedValue,
-  tuneBody, tuneErrorMessage, tuneResult, tuneStatus,
+  tuneBody, tuneErrorMessage, tuneResult, tuneStatus, handlingFaq, tunePrice,
 } from '../src/lib/handling.ts';
 import { DEFAULT_LIMITS } from '../src/lib/limits.ts';
 import { PUBLIC_PATHS } from '../src/lib/routes.ts';
@@ -284,13 +284,25 @@ test('the route is a public, prerendered page with its own title, description an
   assert.deepEqual(faq.mainEntity.map((q) => q.name), HANDLING_FAQ.map((f) => f.q));
   assert.ok(HANDLING_FAQ.length >= 6);
   assert.match(read('../src/lib/seo.ts'), /\[HANDLING_PATH\]: \{ \.\.\.HANDLING_SEO, path: HANDLING_PATH \}/);
-  assert.match(read('../src/prerender.tsx'), /path === HANDLING_PATH \? handlingFaqJsonLd\(\)/);
+  // The FAQ data carries the tune's price: the server's once the build saw it on credits v2.
+  assert.match(read('../src/prerender.tsx'), /path === HANDLING_PATH \? handlingFaqJsonLd\(buildActionCredits\('handling'\) \?\? undefined\)/);
   assert.match(read('../src/App.tsx'), /<Route path="\/fivem-handling-tuner" element=\{<HandlingTuner \/>\} \/>/);
 });
 
 test('the page says what a check and a tune cost, and never names a file in the journey log', () => {
-  assert.match(PAGE, /Checking the file is free and needs no account;\s+a tune costs \{TUNE_PRICE\}\./);
+  assert.match(PAGE, /Checking the file is free and needs no account;\s+a tune costs \{tunePriceText\}\./);
   assert.equal(TUNE_PRICE, '1 credit');
+  // The page's price is the server's (GET /credits/prices), then the build's
+  // read of it, and only then this file's constant — the old price.
+  assert.match(PAGE, /const tuneCost = prices\?\.handling \?\? buildActionCredits\('handling'\) \?\? HANDLING_CREDITS;/);
+  assert.match(PAGE, /const tunePriceText = tunePrice\(tuneCost\);/);
+  assert.match(PAGE, /tuneBody\(toBase64\(source\.bytes\), source\.name, item\.name, form, tuneCost\)/);
+  assert.equal(tunePrice(10), '10 credits');
+  assert.match(handlingFaq(10).find((f) => f.q === 'What does it cost?').a, /A tune costs 10 credits and is charged only when the tuned file is delivered/);
+  assert.deepEqual(handlingFaq(), HANDLING_FAQ);
+  assert.match(JSON.stringify(handlingFaqJsonLd(10)), /A tune costs 10 credits/);
+  assert.equal(tuneBody('QUJD', '', 'X', defaultForm(), 10).expected_credits, 10);
+  assert.equal(tuneBody('QUJD', '', 'X', defaultForm()).expected_credits, 1);
   assert.match(HANDLING_FAQ.find((f) => f.q === 'What does it cost?').a, /A tune costs 1 credit and is charged only when the tuned file is delivered/);
   // The price is written from the constant, never typed out beside it.
   assert.doesNotMatch(PAGE + LIB.replace(/^.*TUNE_PRICE = .*$/m, ''), /\b\d+ credits?\b/);
