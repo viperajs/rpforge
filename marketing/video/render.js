@@ -186,9 +186,23 @@ const toStage = (label, start, end, frames) =>
     `[0:a]asplit=2[b0][h0]`,
     `[b0]atrim=start=${scene.clip.in}:end=${scene.clip.out},asetpts=PTS-STARTPTS,afade=t=out:st=${(cut - 0.012).toFixed(4)}:d=0.012[body]`,
     `[h0]atrim=start=0:end=${scene.clip.in},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.1,adelay=${Math.round(loopAt * 1000)}:all=1[head]`,
-    `[body][head][1:a]amix=inputs=3:normalize=0:duration=longest,apad,atrim=end=${total}[m]`,
-  ].join(';');
-  ff(['-i', clipWav, '-i', synthWav, '-filter_complex', mixGraph, '-map', '[m]', '-c:a', 'pcm_f32le', premix]);
+  ];
+  // A voice line (scene.voice: { file, at, tempo }) sits on top of the
+  // synthesised sound, which ducks under it. A scene may name one before its
+  // file exists: the render then says so and goes on without it.
+  const voice = scene.voice && path.resolve(path.dirname(scenePath), scene.voice.file);
+  const hasVoice = !!voice && fs.existsSync(voice);
+  if (voice && !hasVoice) console.warn(`NO VOICE: ${path.relative(ROOT, voice)} is missing, rendering without it`);
+  if (hasVoice) {
+    mixGraph.push(
+      `[2:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,atempo=${scene.voice.tempo || 1},volume=${scene.voice.gain || 0}dB,`
+        + `adelay=${Math.round(scene.voice.at * 1000)}:all=1,apad,atrim=end=${total},asplit=2[vo][key]`,
+      `[1:a][key]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=260:makeup=1[bed]`,
+      `[body][head][bed][vo]amix=inputs=4:normalize=0:duration=longest,apad,atrim=end=${total}[m]`);
+  } else {
+    mixGraph.push(`[body][head][1:a]amix=inputs=3:normalize=0:duration=longest,apad,atrim=end=${total}[m]`);
+  }
+  ff(['-i', clipWav, '-i', synthWav, ...(hasVoice ? ['-i', voice] : []), '-filter_complex', mixGraph.join(';'), '-map', '[m]', '-c:a', 'pcm_f32le', premix]);
   // One fixed gain to the target, then a limiter for the peaks; measured again
   // because the limiter takes a little off.
   const master = path.join(tmp, 'master.wav');
